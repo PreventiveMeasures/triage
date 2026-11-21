@@ -83,6 +83,7 @@ export function fetchBundleDependencyReview(...args) { return call('fetchBundleD
 export function fetchBundleValidation(...args) { return call('fetchBundleValidation', args) }
 export function runBundleValidation(...args) { return call('runBundleValidation', args) }
 export function fetchTeamDependencies(...args) { return call('fetchTeamDependencies', args) }
+export function fetchTeamReviewChanges(...args) { return call('fetchTeamReviewChanges', args) }
 export function fetchNpmDeltas(...args) { return call('fetchNpmDeltas', args) }
 export function fetchRepositoryPulse(...args) { return callKnowing('fetchRepositoryPulse', args) }
 export function fetchRepositoryPulseItems(...args) { return callKnowing('fetchRepositoryPulseItems', args) }
