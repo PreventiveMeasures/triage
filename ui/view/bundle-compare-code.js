@@ -25,7 +25,7 @@ import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } fr
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
-import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, whitespaceKept } from './bundle-compare-code-model.js'
+import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceKept, whitespaceLanguage, whitespaceMode } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
@@ -99,8 +99,8 @@ const SIGNS = { '+': { name: 'add', label: 'Added' }, '−': { name: 'del', labe
 
 // The settings whether a diff of printed copies has rows depends on (_noteRowless).
 const rowlessSettings = () => `${prefs.ignoreWhitespace}\0${prefs.ignoreRenames}`
-// Hiding whitespace is diff -b, and only in code whose whitespace means nothing
-// (whitespaceInsensitive): re-indents and trailing blanks read as unchanged.
+// Hiding whitespace is diff -b, or indentation alone, by the file's language
+// (whitespaceLanguage): re-indents, and with diff -b trailing blanks, read as unchanged.
 const HIDE_RENAMES = 'Hide renamed names', HIDE_TYPES = 'Hide type-only changes', HIDE_WHITESPACE = 'Hide whitespace changes'
 // The settings a file's diff is drawn under, which the tree keys its counts
 // by (JSON's pretty layout a JSON file's alone); and what those set aside.
@@ -113,6 +113,7 @@ const drawnCounts = (model, drawn) => ({ additions: model.additions, deletions: 
 const WHITESPACE_KEPT = {
   mixed: 'Whitespace changes are shown: hiding them would hide blanks of more than one kind changing.',
   literal: 'Whitespace changes are shown: some are inside strings, where they change the value.',
+  spans: 'Whitespace changes are shown: the file has multi-line strings or preformatted text, where indentation is part of the value.',
 }
 // The format a stasis bundle records for a file (its own spelling of the
 // file's language); undefined for another bundle, or a file it records none for.
@@ -679,11 +680,11 @@ export class BundleCompareCode extends LitElement {
         return null
       }
       // As _fileState diffs it: whitespace changes hidden where the setting and
-      // the file's language hide them, but for blanks of more than one kind or
-      // within a literal (whitespaceKept).
-      const hide = prefs.ignoreWhitespace && !this._unlisted(path, this._entries.get(path), { before, after })
-      let blocks = changeBlocks(before, after, hide)
-      if (hide && whitespaceKept(path, before, after, blocks)) blocks = changeBlocks(before, after)
+      // the file's language hide them, as the language does, but where
+      // whitespaceKept keeps them.
+      const language = prefs.ignoreWhitespace ? this._language(path, this._entries.get(path), { before, after }) : null
+      let blocks = changeBlocks(before, after, language !== null && whitespaceMode(language))
+      if (language !== null && whitespaceKept(language, before, after, blocks)) blocks = changeBlocks(before, after)
       this._blocks.set(kept, blocks)
       return blocks
     }
@@ -1041,7 +1042,7 @@ export class BundleCompareCode extends LitElement {
     const large = textual && !this._forced.has(path) && this._large(path, before, after)
     const { basePath = path } = entry
     const diffed = ignoreWhitespace => {
-      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, ignoreWhitespace, this._repaint, pretty.hashes,
+      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, !!ignoreWhitespace, this._repaint, pretty.hashes,
         !counting && this._renamesAlone, this.scope)
       const asked = renames && !large ? ask() : null
       // The server's blocks are drawn only where they take its old side to the
@@ -1067,12 +1068,14 @@ export class BundleCompareCode extends LitElement {
       if (folded && model) model.typeFolds = folds
       return { key, changes, warned, renamed, hiding, shown, model, ignoreWhitespace }
     }
-    // Whitespace changes hidden as diff -b, only where it means nothing on both
-    // sides, and not where blanks of more than one kind change, or blanks within
-    // a literal (whitespaceKept: `mixed`, `literal`, kept on the model, `false` for none).
-    const unlisted = this._unlisted(path, entry, contents)
-    let found = diffed(prefs.ignoreWhitespace && !unlisted)
-    const kept = prefs.ignoreWhitespace && !unlisted && !!found.model ? (found.model.kept ??= whitespaceKept(path, found.shown, after, found.model.blocks) ?? false) || null : null
+    // Whitespace changes hidden as the file's language has them (whitespaceMode:
+    // diff -b, or indentation alone), only where it has one on both sides, and
+    // not where whitespaceKept keeps them (`mixed`, `literal`, `spans`, kept on
+    // the model, `false` for none).
+    const language = this._language(path, entry, contents)
+    const unlisted = language === null
+    let found = diffed(prefs.ignoreWhitespace && !unlisted && whitespaceMode(language))
+    const kept = prefs.ignoreWhitespace && !unlisted && !!found.model ? (found.model.kept ??= whitespaceKept(language, found.shown, after, found.model.blocks) ?? false) || null : null
     if (kept) found = diffed(false)
     const { key, changes, warned, renamed, hiding, shown, model } = found
     // A source map's listings are drawn only where their diff reads back to
@@ -1094,9 +1097,8 @@ export class BundleCompareCode extends LitElement {
       this._aligned.set(model.blocks, model)
     }
     // Whether hiding whitespace hides a change here (`hideable`), or would but
-    // may not as blanks of more than one kind change, or within a literal
-    // (`mixed`, `literal`); else not offered.
-    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after, path) : null
+    // may not as whitespaceKept would keep them; else not offered.
+    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after, language) : null
     const whitespace = model === null || unlisted ? null
       : kept ?? (prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
         : off.hides && !off.mixed && !off.literal ? 'hideable' : null)
@@ -1107,16 +1109,20 @@ export class BundleCompareCode extends LitElement {
       whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
   }
 
-  // Whether a file's whitespace may mean something on either side, its changes shown whatever the setting.
-  _unlisted(path, { basePath = path }, { before, after }) {
-    return !whitespaceInsensitive(path, after, stasisFormat(this.other, path))
-      || !whitespaceInsensitive(basePath, before, stasisFormat(this.base, basePath))
+  // The language a file's whitespace changes are hidden by (whitespaceLanguage):
+  // the new side's, or the side's that hides only indentation where the two
+  // hide it apart; null where either side's whitespace may mean something,
+  // its changes shown whatever the setting.
+  _language(path, { basePath = path }, { before, after }) {
+    const now = whitespaceLanguage(path, after, stasisFormat(this.other, path)), was = whitespaceLanguage(basePath, before, stasisFormat(this.base, basePath))
+    if (now === null || was === null) return null
+    return whitespaceMode(was) === 'leading' && whitespaceMode(now) !== 'leading' ? was : now
   }
 
-  // What diff -b would hide between the texts a file shows, kept as models
-  // are; `path`, how the file's literals read.
-  _whitespaceHidden(key, before, after, path = '') {
-    return remembered(this._spaced, key, [before, after], () => whitespaceHidden(before, after, path), this._modelCap)
+  // What hiding whitespace would hide between the texts a file shows, kept as
+  // models are, by the file's language.
+  _whitespaceHidden(key, before, after, language) {
+    return remembered(this._spaced, key, [before, after], () => whitespaceHidden(before, after, language), this._modelCap)
   }
 
   // Whether both sides are minified and the server can diff them: renamed

@@ -17,7 +17,7 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { bundleCompareFiles, bundleCompareScopes, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { scanScopeOptions } from '../ui/scan/scopes.js'
-import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, hidesLiteralWhitespace, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, whitespaceKept } from '../ui/view/bundle-compare-code-model.js'
+import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, hidesLiteralWhitespace, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceKept, whitespaceLanguage, whitespaceMode } from '../ui/view/bundle-compare-code-model.js'
 import { changeBlocks } from '../common/line-diff.js'
 import { bundlePackageVersions } from '../common/bundle-sources.js'
 import { bundleFileMeta, comparePackages, compareSemver, computeBundleDiff, computeVersionUpdates, versionDirection } from '../common/bundle-compare-diff.js'
@@ -760,8 +760,8 @@ describe('Code view model', () => {
       ['x = `\\${a + b}`\n', 'x = `\\${a  +  b}`\n', 'an escaped `${`, which is text'],
       ['x = `a ${`b  c`} d`\n', 'x = `a ${`b c`} d`\n', 'a template nested in an interpolation'],
     ]) {
-      assert.deepEqual(whitespaceHidden(before, after, 'src/a.js'), { hides: true, mixed: false, literal: true }, why)
-      assert.equal(hidesLiteralWhitespace('src/a.js', before, after, changeBlocks(before, after, true)), true, why)
+      assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, mixed: false, literal: true }, why)
+      assert.equal(hidesLiteralWhitespace('js', before, after, changeBlocks(before, after, true)), true, why)
     }
     for (const [before, after, why] of [
       ["  s.split(' ')\n", "    s.split(' ')\n", 'code re-indented, its string as it was'],
@@ -772,48 +772,88 @@ describe('Code view model', () => {
       ['x = `${{ a: 1 }.a}`\n', 'x = `${{ a:  1 }.a}`\n', 'braces inside an interpolation'],
       ['x = `a ${\n  f(b)\n} c`\n', 'x = `a ${\n      f(b)\n} c`\n', 'an interpolation over lines, re-indented'],
       ['x = `a ${`b ${c + d}`} e`\n', 'x = `a ${`b ${c  +  d}`} e`\n', "code inside a nested template's interpolation"],
-    ]) assert.deepEqual(whitespaceHidden(before, after, 'src/a.js'), { hides: true, mixed: false, literal: false }, why)
-    // Only JavaScript's backtick strings are templates: Go's raw strings hold no code.
-    assert.equal(whitespaceHidden('s := `x ${a  b}`\n', 's := `x ${a b}`\n', 'main.go').literal, true, "a Go raw string's `${`")
+    ]) assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, mixed: false, literal: false }, why)
     // Templates nested deep are read in one pass, with no recursion to run out of stack.
     const deep = '`${'.repeat(100_000)
-    assert.equal(whitespaceHidden(`${deep}\`a  b\n`, `${deep}\`a b\n`, 'src/a.js').literal, true, 'a template 100,000 deep')
-    assert.equal(whitespaceHidden(`${deep}a  b\n`, `${deep}a b\n`, 'src/a.js').literal, false, "its innermost `${…}`, which is code")
+    assert.equal(whitespaceHidden(`${deep}\`a  b\n`, `${deep}\`a b\n`, 'js').literal, true, 'a template 100,000 deep')
+    assert.equal(whitespaceHidden(`${deep}a  b\n`, `${deep}a b\n`, 'js').literal, false, "its innermost `${…}`, which is code")
     // A stylesheet's strings by its own reading, a `//` in it no comment.
-    assert.equal(whitespaceHidden('a { content: "x y" }\n', 'a { content: "x  y" }\n', 'a.css').literal, true)
-    assert.equal(whitespaceHidden('a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', 'a.css').literal, false)
+    assert.equal(whitespaceHidden('a { content: "x y" }\n', 'a { content: "x  y" }\n', 'css').literal, true)
+    assert.equal(whitespaceHidden('a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', 'css').literal, false)
     // The reason a view keeps whitespace changes shown: blanks mixing kinds first, then a literal's.
-    assert.equal(whitespaceKept('src/a.js', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', true)), 'mixed')
-    assert.equal(whitespaceKept('src/a.js', "f(' ')\n", "f('  ')\n", changeBlocks("f(' ')\n", "f('  ')\n", true)), 'literal')
-    assert.equal(whitespaceKept('src/a.js', '  a()\n', '    a()\n', changeBlocks('  a()\n', '    a()\n', true)), null)
+    assert.equal(whitespaceKept('js', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', true)), 'mixed')
+    assert.equal(whitespaceKept('js', "f(' ')\n", "f('  ')\n", changeBlocks("f(' ')\n", "f('  ')\n", true)), 'literal')
+    assert.equal(whitespaceKept('js', '  a()\n', '    a()\n', changeBlocks('  a()\n', '    a()\n', true)), null)
   })
 
-  test('whitespace is hidden only in files whose whitespace means nothing, told by extension or #! line', () => {
-    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.jsx', 'src/a.ts', 'types/a.d.ts', 'src/a.tsx', 'package.json', 'tsconfig.jsonc', 'styles/a.css', 'styles/a.SCSS',
-      'styles/a.less', 'index.html', 'icon.svg', 'pom.xml', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go', 'src/lib.rs', 'App.cs', 'App.swift', 'index.php', 'install.sh']) {
-      assert.equal(whitespaceInsensitive(path), true, path)
+  test('whitespace is hidden by language, told by extension, #! line or a stasis format: as diff -b, or indentation alone', () => {
+    const language = whitespaceLanguage
+    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.jsx', 'src/a.ts', 'types/a.d.ts', 'src/a.tsx', 'package.json', 'tsconfig.jsonc']) {
+      assert.equal(language(path), 'js', path)
     }
+    for (const path of ['styles/a.css', 'styles/a.SCSS', 'styles/a.less']) assert.equal(language(path), 'css', path)
+    // Languages whose strings aren't read: indentation alone hidden.
+    for (const [path, as] of [['index.html', 'markup'], ['icon.svg', 'markup'], ['pom.xml', 'markup'], ['index.php', 'php'], ['install.sh', 'shell'], ['src/a.c', 'brace'],
+      ['src/a.h', 'brace'], ['src/a.cpp', 'brace'], ['src/A.java', 'brace'], ['build.gradle.kts', 'brace'], ['main.go', 'brace'], ['src/lib.rs', 'brace'], ['App.cs', 'brace'],
+      ['App.swift', 'brace']]) {
+      assert.equal(language(path), as, path)
+    }
+    assert.deepEqual(['js', 'css', 'markup', 'php', 'shell', 'brace', 'gradle', 'cmake'].map(whitespaceMode),
+      ['change', 'change', 'leading', 'leading', 'leading', 'leading', 'leading', 'leading'])
     for (const path of ['tools/gen.py', '.github/workflows/ci.yml', 'Makefile', 'README.md', 'src/a.coffee', 'views/a.pug', 'styles/a.sass', 'data/a.tsv', 'src/Main.lagda',
       'src/App.vue', 'LICENSE', 'notes.txt', 'binding.gyp', 'pyproject.toml', 'src/a.jsonl', 'src/a.json.py']) {
-      assert.equal(whitespaceInsensitive(path), false, `${path}: whatever its type might be, its whitespace shows`)
+      assert.equal(language(path), null, `${path}: whatever its type might be, its whitespace shows`)
     }
     // An extensionless script, by its #! line, one known whole.
-    for (const line of ['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/local/bin/node', '#!/bin/sh', '#!/bin/bash -e', '#!/usr/bin/env deno']) {
-      assert.equal(whitespaceInsensitive('bin/tool', `${line}\nrun()\n`), true, line)
-      assert.equal(whitespaceInsensitive('bin/tool', line), true, `${line}, alone`)
+    for (const [line, as] of [['#!/usr/bin/env node', 'js'], ['#! /usr/bin/env node', 'js'], ['#!/usr/local/bin/node', 'js'], ['#!/usr/bin/env deno', 'js'], ['#!/bin/sh', 'shell'],
+      ['#!/bin/bash -e', 'shell']]) {
+      assert.equal(language('bin/tool', `${line}\nrun()\n`), as, line)
+      assert.equal(language('bin/tool', line), as, `${line}, alone`)
     }
     for (const line of ['#!/usr/bin/env python3', '#!/usr/bin/env -S -u node python3', '#!/usr/bin/env -S node --no-warnings', '#!/usr/bin/env node2',
       '#!/usr/bin/env node # python', '#!/usr/bin/env node\r', '#!/usr/bin/env shellcheck', '#!/usr/bin/coffee', '// #!/usr/bin/env node', ' #!/bin/sh']) {
-      assert.equal(whitespaceInsensitive('bin/tool', `${line}\nrun()\n`), false, JSON.stringify(line))
+      assert.equal(language('bin/tool', `${line}\nrun()\n`), null, JSON.stringify(line))
     }
-    assert.equal(whitespaceInsensitive('bin/tool', 'run()\n'), false, 'nor one with no #! line')
-    assert.equal(whitespaceInsensitive('bin/tool', null), false, 'nor a side that is not text')
+    assert.equal(language('bin/tool', 'run()\n'), null, 'nor one with no #! line')
+    assert.equal(language('bin/tool', null), null, 'nor a side that is not text')
     // A stasis bundle's own format for the file, where it records one, over its name.
-    for (const [path, format, insensitive] of [['src/a.js', 'module', true], ['CMakeLists.txt', 'cmake', true], ['gradlew', 'shell', true], ['App.xcodeproj/project.pbxproj', 'pbxproj', true],
-      ['src/a.js', 'resource', false], ['src/a.js', 'resource:base64', false], ['tools/gen.py', 'python', false], ['Podfile', 'podfile', false], ['ios/Podfile.lock', 'podfile-lock', false],
-      ['fix.patch', 'patch', false], ['src/a.js', 'a-format-no-one-knows', false]]) {
-      assert.equal(whitespaceInsensitive(path, '', format), insensitive, `${path} as ${format}`)
+    for (const [path, format, as] of [['src/a.js', 'module', 'js'], ['package.json', 'json', 'js'], ['CMakeLists.txt', 'cmake', 'cmake'], ['gradlew', 'shell', 'shell'],
+      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'brace'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
+      ['Podfile', 'podfile', null], ['ios/Podfile.lock', 'podfile-lock', null], ['fix.patch', 'patch', null], ['src/a.js', 'a-format-no-one-knows', null], ['x', 'constructor', null]]) {
+      assert.equal(language(path, '', format), as, `${path} as ${format}`)
     }
+  })
+
+  // A one-line string never holds a line's indentation, so where strings aren't read only indentation is hidden; a
+  // string or preformatted text running over lines is, so where a file has one, whitespace changes show.
+  test('where only indentation is hidden, a file with a string or text over lines shows its whitespace changes', () => {
+    assert.deepEqual(changeBlocks('  a()\n', '    a()\n', 'leading'), [], 're-indented')
+    assert.deepEqual(changeBlocks('a()\n', '\ta()\n', 'leading'), [], 'indented from none')
+    for (const [before, after, why] of [['a b\n', 'a  b\n', 'blanks between other characters'], ['a \n', 'a\n', 'blanks ending a line'], ['a\n', 'a', 'the last newline']]) {
+      assert.equal(changeBlocks(before, after, 'leading').length, 1, why)
+    }
+    const kept = (language, before, after) => whitespaceKept(language, before, after, changeBlocks(before, after, 'leading'))
+    for (const [language, before, after, why] of [
+      ['brace', 'class A {\n  void a() {}\n}\n', 'class A {\n    void a() {}\n}\n', 'Java re-indented'],
+      ['brace', 'if (a) {\n  puts("it\'s");\n}\n', 'if (a) {\n    puts("it\'s");\n}\n', 'C with a one-line string'],
+      ['brace', 'type A struct {\n  B int `json:"b"`\n}\n', 'type A struct {\n    B int `json:"b"`\n}\n', "Go's struct tags, each on its line"],
+      ['markup', '<ul>\n  <li>a</li>\n</ul>\n', '<ul>\n    <li>a</li>\n</ul>\n', 'HTML re-indented'],
+      ['shell', '# don\'t panic\nif a; then\n  echo "it\'s"\nfi\n', '# don\'t panic\nif a; then\n    echo "it\'s"\nfi\n', "a shell script's comment and string"],
+      ['php', '<?php\n// it\'s\nif ($a) {\n  f();\n}\n', '<?php\n// it\'s\nif ($a) {\n    f();\n}\n', "PHP's comment"],
+    ]) assert.equal(kept(language, before, after), null, why)
+    for (const [language, before, after, why] of [
+      ['shell', 'cat > a.yml <<EOF\nkey:\n  a: 1\nEOF\n', 'cat > a.yml <<EOF\nkey:\n    a: 1\nEOF\n', 'a heredoc'],
+      ['brace', 'String s = """\n    a\n      b\n    """;\n', 'String s = """\n    a\n    b\n    """;\n', 'a Java text block'],
+      ['brace', 'let s = "a\n    b";\n', 'let s = "a\n  b";\n', 'a Rust string over lines'],
+      ['brace', 'auto s = R"(a\n    b)";\n', 'auto s = R"(a\n  b)";\n', 'a C++ raw string'],
+      ['brace', 's := `a\n    b`\n', 's := `a\n  b`\n', 'a Go raw string'],
+      ['brace', 'char *s = "a\\\n    b";\n', 'char *s = "a\\\n  b";\n', "a C string continued over a line's end"],
+      ['php', '$s = <<<EOT\n  a\n    b\nEOT;\n', '$s = <<<EOT\n  a\n  b\nEOT;\n', 'a PHP heredoc'],
+      ['markup', '<pre>\n  a\n    b\n</pre>\n', '<pre>\n  a\n  b\n</pre>\n', 'HTML <pre>'],
+      ['cmake', 'set(A [[\n  a\n]])\n', 'set(A [[\n    a\n]])\n', 'a CMake bracket argument'],
+    ]) assert.equal(kept(language, before, after), 'spans', why)
+    assert.deepEqual(whitespaceHidden('class A {\n  a();\n}\n', 'class A {\n    a();\n}\n', 'brace'), { hides: true, mixed: false, literal: false })
+    assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'brace'), { hides: false, mixed: false, literal: false }, 'blanks between other characters are not indentation')
   })
 
   test('changed lines pair with the added line they were edited into, in unified and split rows alike', () => {

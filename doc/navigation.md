@@ -130,7 +130,8 @@ The first picker chooses what to compare with, the second the side that is open,
 Its Overview counts files, size and lines of code on each side, and its Code view shows the diffs beside a tree of changed files.
 Each file is flagged where it is hard to review or risky: unusual characters, large or obfuscated content, entry points and licenses, install scripts, code capabilities (`eval`, `child_process`, `credentials`, `whole env`, `publish`, `shell`, `persistence`) and hosts known from malicious packages, each marked when new.
 Between stasis bundles it also compares each file's recorded format, execute bit and entry-point status.
-Whitespace changes can be hidden, as `diff -b` does, in languages where whitespace has no meaning outside strings.
-They still show, with a note, where tabs and spaces are mixed, or where a change is inside a string, template or regular expression.
+Whitespace changes can be hidden, as `diff -b` does, in JavaScript, TypeScript, JSON and CSS.
+In HTML, XML, PHP, shell, C, C++, Java, Kotlin, Swift, C#, Go and Rust, only changes to indentation can be hidden; other languages, such as Python and YAML, always show them.
+They still show, with a note, where tabs and spaces are mixed, where a change is inside a string, template or regular expression, or, where only indentation is hidden, where the file has a multi-line string or preformatted text.
 A changed line too long for a word diff, a minified one's, has what changed in it marked between what its two sides share at either end.
 For repository directories, see [code-viewer.md](./code-viewer.md).
