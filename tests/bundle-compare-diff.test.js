@@ -758,6 +758,7 @@ describe('Code view model', () => {
       ['x = `${/ /.test(s)}`\n', 'x = `${/  /.test(s)}`\n', 'a regular expression inside an interpolation'],
       ['x = `${a} b`\n', 'x = `${a}  b`\n', "a template's text after an interpolation"],
       ['x = `\\${a + b}`\n', 'x = `\\${a  +  b}`\n', 'an escaped `${`, which is text'],
+      ['x = `a ${`b  c`} d`\n', 'x = `a ${`b c`} d`\n', 'a template nested in an interpolation'],
     ]) {
       assert.deepEqual(whitespaceHidden(before, after, 'src/a.js'), { hides: true, mixed: false, literal: true }, why)
       assert.equal(hidesLiteralWhitespace('src/a.js', before, after, changeBlocks(before, after, true)), true, why)
@@ -770,7 +771,14 @@ describe('Code view model', () => {
       ['x = `${a + b}`\n', 'x = `${a  +  b}`\n', "code inside a template's interpolation"],
       ['x = `${{ a: 1 }.a}`\n', 'x = `${{ a:  1 }.a}`\n', 'braces inside an interpolation'],
       ['x = `a ${\n  f(b)\n} c`\n', 'x = `a ${\n      f(b)\n} c`\n', 'an interpolation over lines, re-indented'],
+      ['x = `a ${`b ${c + d}`} e`\n', 'x = `a ${`b ${c  +  d}`} e`\n', "code inside a nested template's interpolation"],
     ]) assert.deepEqual(whitespaceHidden(before, after, 'src/a.js'), { hides: true, mixed: false, literal: false }, why)
+    // Only JavaScript's backtick strings are templates: Go's raw strings hold no code.
+    assert.equal(whitespaceHidden('s := `x ${a  b}`\n', 's := `x ${a b}`\n', 'main.go').literal, true, "a Go raw string's `${`")
+    // Templates nested deep are read in one pass, with no recursion to run out of stack.
+    const deep = '`${'.repeat(100_000)
+    assert.equal(whitespaceHidden(`${deep}\`a  b\n`, `${deep}\`a b\n`, 'src/a.js').literal, true, 'a template 100,000 deep')
+    assert.equal(whitespaceHidden(`${deep}a  b\n`, `${deep}a b\n`, 'src/a.js').literal, false, "its innermost `${…}`, which is code")
     // A stylesheet's strings by its own reading, a `//` in it no comment.
     assert.equal(whitespaceHidden('a { content: "x y" }\n', 'a { content: "x  y" }\n', 'a.css').literal, true)
     assert.equal(whitespaceHidden('a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', 'a.css').literal, false)

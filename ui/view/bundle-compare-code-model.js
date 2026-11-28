@@ -137,52 +137,71 @@ export const hidesWhitespace = (before, after, blocks = changeBlocks(before, aft
 const CSS_STRING = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//gu
 const STYLESHEET = /\.(?:css|scss|less)$/iu
 
-// Inside a template's `${…}`: a literal or comment, or a brace.
+// JavaScript's literals (risk's JS_STRING_OR_COMMENT), its own copy, as
+// literalLines moves its lastIndex; inside a template's `${…}`, a brace too.
+const JS_LITERAL = new RegExp(JS_STRING_OR_COMMENT.source, 'gmu')
 const INTERPOLATED = new RegExp(`${JS_STRING_OR_COMMENT.source}|[{}]`, 'gmu')
+// Files whose backtick strings are JavaScript templates, `${…}` code in them:
+// not Go's raw strings, nor a shell's command substitution.
+const INTERPOLATES = /\.(?:[cm]?[jt]s|[jt]sx|html?|xhtml|svg)$/iu
 
-// The ranges of a template, `text` from `from` to `to`, that are its value:
-// its own text, and any literal inside its `${…}`. The code there is left out,
-// so `${a + b}` reformatted counts as code, not as the template's value.
-function templateRanges(text, from, to) {
-  const ranges = []
+// The ranges of the template opening at `from` that are its value, and where
+// it ends: its own text, and any literal inside its `${…}`, a template nested
+// there too. The code there is left out, so `${a + b}` reformatted counts as
+// code, not as the template's value. A stack, not recursion, holds the
+// templates open: each one's brace depth in its `${…}`, 0 in its text.
+function templateRanges(text, from) {
+  const open = [0], ranges = []
   let at = from + 1, start = from
-  while (at < to) {
-    if (text[at] === '\\') { at += 2; continue }
-    if (text[at] !== '$' || text[at + 1] !== '{') { at++; continue }
-    ranges.push([start, at + 2])
-    INTERPOLATED.lastIndex = at + 2
-    let depth = 1, match = null
-    while (depth > 0 && (match = INTERPOLATED.exec(text)) !== null && match.index + match[0].length <= to && match[1]?.[0] !== '`') {
-      if (match[0] === '{') depth++
-      else if (match[0] === '}') depth--
-      else if (match[1] !== undefined) {
-        const begin = match.index + match[0].indexOf(match[1])
-        ranges.push([begin, begin + match[1].length])
-      }
+  while (at < text.length) {
+    if (open.at(-1) === 0) {
+      if (text[at] === '\\') at += 2
+      else if (text[at] === '`') {
+        ranges.push([start, ++at])
+        open.pop()
+        if (open.length === 0) return { ranges, end: at }
+      } else if (text[at] === '$' && text[at + 1] === '{') {
+        ranges.push([start, at += 2])
+        open[open.length - 1] = 1
+      } else at++
+      continue
     }
-    // An interpolation left open runs to the template's end as code.
-    if (depth > 0) return ranges
-    start = match.index
-    at = start + 1
+    INTERPOLATED.lastIndex = at
+    const match = INTERPOLATED.exec(text)
+    // An interpolation left open runs to the text's end as code.
+    if (match === null) return { ranges, end: text.length }
+    at = match.index + match[0].length
+    if (match[0] === '{') open[open.length - 1]++
+    else if (match[0] === '}') {
+      if (--open[open.length - 1] === 0) start = match.index
+    } else if (match[1]?.[0] === '`') {
+      open.push(0)
+      start = match.index
+      at = start + 1
+    } else if (match[1] !== undefined) ranges.push([match.index, at])
   }
-  ranges.push([start, to])
-  return ranges
+  ranges.push([start, text.length])
+  return { ranges, end: text.length }
 }
 
 // A text's literals by line: the parts of its strings, templates and regular
 // expressions on each line, NUL apart, as risk's JS_STRING_OR_COMMENT reads
-// them, a template without its `${…}` code (templateRanges); a stylesheet's
-// strings by its own reading. `path` says which.
+// them, a template without its `${…}` code where it is JavaScript's
+// (templateRanges); a stylesheet's strings by its own reading. `path` says which.
 function literalLines(path, text) {
-  const pattern = STYLESHEET.test(path) ? CSS_STRING : JS_STRING_OR_COMMENT
+  const pattern = STYLESHEET.test(path) ? CSS_STRING : JS_LITERAL
+  const interpolates = INTERPOLATES.test(path)
   const starts = [0]
   for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1)
   const pieces = starts.map(() => [])
   let line = 0
-  for (const match of text.matchAll(pattern)) {
+  pattern.lastIndex = 0
+  for (let match; (match = pattern.exec(text)) !== null;) {
     if (match[1] === undefined) continue
-    const from = match.index + match[0].indexOf(match[1]), to = from + match[1].length
-    for (const [start, stop] of match[1][0] === '`' ? templateRanges(text, from, to) : [[from, to]]) {
+    const from = match.index + match[0].indexOf(match[1])
+    let ranges = [[from, from + match[1].length]]
+    if (interpolates && match[1][0] === '`') ({ ranges, end: pattern.lastIndex } = templateRanges(text, from))
+    for (const [start, stop] of ranges) {
       while (line + 1 < starts.length && starts[line + 1] <= start) line++
       for (let at = line; at < starts.length && starts[at] < stop; at++) {
         const end = at + 1 < starts.length ? starts[at + 1] - 1 : text.length
