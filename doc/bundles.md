@@ -92,6 +92,10 @@ They are built as `stasis bundle` builds them:
   Its `excludeModules` leaves the packages it names out, as if they weren't installed: an entry point in one fails the same way, as does a build whose only unresolved imports are of them.
 - A `stasis.config.json` whose entries can't be read, whose options Stasis refuses, or whose `lockfiles` it can't lay out, fails the build (`422 config-invalid`).
 
+A repository opens at its default branch's root, unless the root has no `stasis.config.json` and the [dependency review](./dependency-review.md#stasis-entries) settings name exactly one, whether the review is on or off.
+Then it opens at that file's directory, as if browsed to from the root, with the path above it to go back up.
+That happens only when that directory still holds the file at the head, and the reader's grants reach all of it.
+
 Creating a bundle requires:
 
 - the manager or admin role, a same-origin request and a valid CSRF token;

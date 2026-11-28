@@ -269,6 +269,85 @@ test('refs withDefault populates a cold cache and can clear a missing default', 
   assert.equal(commitReads, 2, 'plain refs does not fetch contents')
 })
 
+// A repository for Create a bundle to open: `root`'s files at the default
+// branch's root, and each directory of `directories` holding a
+// stasis.config.json listing its index.ts, but where `bare` names it; its
+// dependency review naming the lockfiles `paths` (`include`), where it names some.
+async function openedAt(t, { role = 'admin', root = ['README.md'], directories = ['packages/app'], bare = [], failing = [], paths = null } = {}) {
+  const { db, request } = await fixture(t, { role })
+  if (paths) await db.setRepoDependencyReview(1, { enabled: false, required: 1, since: null, lockfiles: { mode: 'include', paths } })
+  const text = Buffer.from(JSON.stringify({ entries: { 'index.ts': {} } }))
+  const blob = 'd'.repeat(40)
+  const listed = []
+  t.mock.method(globalThis, 'fetch', url => {
+    const { pathname, searchParams } = new URL(url)
+    if (pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
+    if (pathname.endsWith('/branches') || pathname.endsWith('/tags')) return Promise.resolve(Response.json([]))
+    if (pathname.endsWith('/commits/heads%2Fmain')) return Promise.resolve(Response.json({ sha: commit }))
+    if (pathname === `/repos/org/repo/git/blobs/${blob}`) return Promise.resolve(Response.json({ encoding: 'base64', size: text.length, content: text.toString('base64') }))
+    const directory = decodeURIComponent(pathname.slice('/repos/org/repo/contents/'.length))
+    assert.equal(searchParams.get('ref'), commit)
+    listed.push(directory)
+    if (failing.includes(directory)) return Promise.resolve(Response.json({ message: 'Server Error' }, { status: 500 }))
+    const file = (path, size = 1, sha = 'e'.repeat(40)) => ({ name: path.split('/').at(-1), path, type: 'file', size, sha })
+    if (!directory) return Promise.resolve(Response.json(root.map(name => file(name))))
+    if (!directories.includes(directory)) return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+    return Promise.resolve(Response.json([file(`${directory}/index.ts`), ...bare.includes(directory) ? [] : [file(`${directory}/stasis.config.json`, text.length, blob)]]))
+  })
+  const { status, body } = await request({ repoId: '1', withDefault: 'true' }, { route: 'refs' })
+  assert.equal(status, 200)
+  assert.equal(body.defaultContents.path, '')
+  return { body, listed }
+}
+
+test('Create a bundle opens at the directory of the one stasis.config.json the dependency review names, where the root holds none', async t => {
+  const { body, listed } = await openedAt(t, { paths: ['package-lock.json', 'packages/app/stasis.config.json'] })
+  assert.deepEqual(body.configContents, { path: 'packages/app', commit, limited: false, configEntryPoints: ['packages/app/index.ts'], entries: [
+    { name: 'index.ts', path: 'packages/app/index.ts', type: 'file' }, { name: 'stasis.config.json', path: 'packages/app/stasis.config.json', type: 'file' }] })
+  assert.deepEqual(body.defaultContents.entries, [{ name: 'README.md', path: 'README.md', type: 'file' }], 'beside the root, to browse back to')
+  assert.deepEqual(listed, ['', 'packages/app'])
+})
+
+test('Create a bundle stays at the root where it holds a stasis.config.json, or the dependency review names none or many', async t => {
+  for (const [why, options] of [
+    ['the root holds one', { root: ['stasis.config.json'], paths: ['packages/app/stasis.config.json'] }],
+    ['the review names none', {}],
+    ['the review names only lockfiles', { paths: ['packages/app/package-lock.json'] }],
+    ['the review names two', { directories: ['packages/app', 'packages/api'], paths: ['packages/api/stasis.config.json', 'packages/app/stasis.config.json'] }],
+    ['the review names the root’s, which is gone', { paths: ['stasis.config.json'] }],
+  ]) {
+    await t.test(why, async sub => {
+      const { body, listed } = await openedAt(sub, options)
+      assert.equal(body.configContents, undefined)
+      assert.deepEqual(listed, [''], 'no other directory is read')
+    })
+  }
+})
+
+test('Create a bundle stays at the root where the directory the review names is gone, holds no stasis.config.json, or can’t be read', async t => {
+  for (const [why, options] of [
+    ['it is gone', { directories: [] }],
+    ['it holds no stasis.config.json', { bare: ['packages/app'] }],
+    ['GitHub fails it', { failing: ['packages/app'] }],
+  ]) {
+    await t.test(why, async sub => {
+      const { body, listed } = await openedAt(sub, { ...options, paths: ['packages/app/stasis.config.json'] })
+      assert.equal(body.configContents, undefined)
+      assert.deepEqual(listed, ['', 'packages/app'])
+    })
+  }
+})
+
+test('Create a bundle opens a directory the review names only where the reader’s grants reach all of it', async t => {
+  const reached = await openedAt(t, { role: 'manage', directories: ['src/allowed/pkg'], paths: ['src/allowed/pkg/stasis.config.json'] })
+  assert.equal(reached.body.configContents.path, 'src/allowed/pkg')
+  assert.deepEqual(reached.body.defaultContents.entries, [{ name: 'src', path: 'src', type: 'dir' }], 'the root as their grants show it')
+  assert.deepEqual(reached.listed, ['src/allowed/pkg'], 'the root of their grants alone is never read')
+  const unreached = await openedAt(t, { role: 'manage', paths: ['packages/app/stasis.config.json'] })
+  assert.equal(unreached.body.configContents, undefined)
+  assert.deepEqual(unreached.listed, [])
+})
+
 test('browsing for Create a bundle refreshes the tag cache, and answers each branch\'s and tag\'s commit', async t => {
   const { db, request } = await fixture(t, { role: 'admin' })
   const tagged = 'b'.repeat(40)
