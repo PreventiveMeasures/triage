@@ -138,12 +138,13 @@ export const hidesWhitespace = (before, after, blocks = changeBlocks(before, aft
 // doesn't, as a one-line string never holds a line's indentation. For those,
 // what tells a string or preformatted text running over lines, whose
 // indentation is its value (spansLines): a quote left open at a line's end
-// (`quotes`, outside `comments`), or what opens one (`opens`: a heredoc,
+// (`quotes`, outside `comments` and character literals such as `'"'`, where
+// `chars`), or what opens one (`opens`: a heredoc,
 // `<pre>`). Python's, YAML's or a Makefile's indentation, and anything not
 // listed, show all of it.
 const MARKUP = /<(?:pre|textarea|listing|xmp|plaintext)\b|xml:space|white-space\s*:\s*pre/iu
 const LANGUAGES = {
-  brace: { mode: 'leading', quotes: '"`', comments: ['//'], opens: null },
+  brace: { mode: 'leading', quotes: '"`', comments: ['//'], chars: true, opens: null },
   cmake: { mode: 'leading', quotes: '"', comments: ['#'], opens: /\[=*\[/u },
   css: { mode: 'change' },
   gradle: { mode: 'leading', quotes: '"\'', comments: ['//'], opens: null },
@@ -259,7 +260,7 @@ function literalLines(language, text) {
 // running over lines (LANGUAGES): a quote it leaves open at a line's end, a
 // backslash escaping the next character but a newline, or what opens one.
 function spansLines(language, text) {
-  const { quotes, comments, opens } = LANGUAGES[language]
+  const { quotes, comments, chars, opens } = LANGUAGES[language]
   if (opens?.test(text)) return true
   let inside = null
   for (let at = 0; at < text.length; at++) {
@@ -269,7 +270,8 @@ function spansLines(language, text) {
       if (inside !== null) return true
     } else if (inside !== null) {
       if (char === inside) inside = null
-    } else if (quotes.includes(char)) inside = char
+    } else if (chars && char === "'" && text[at + 2] === "'" && text[at + 1] !== '\n') at += 2
+    else if (quotes.includes(char)) inside = char
     else if (comments.some(comment => text.startsWith(comment, at) && (comment !== '#' || at === 0 || /\s/u.test(text[at - 1])))) {
       at = text.indexOf('\n', at) - 1
       if (at < 0) break
