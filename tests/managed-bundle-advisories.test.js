@@ -7,12 +7,13 @@ import { bundleSummary } from '../server-managed/bundle-cache.ts'
 
 const ghsa = 'GHSA-2345-6789-cfgh'
 const signal = () => new AbortController().signal
-// GitHub's answer for a repository anyone may read, where `url` asks for
-// one, as an audit asks whether a `github` package's is public; else null.
-function publicRepo(url) {
-  const named = /^https:\/\/api\.github\.com\/repos\/([^/?]+\/[^/?]+)$/u.exec(String(url))
-  return named && Response.json({ full_name: decodeURIComponent(named[1]), private: false })
-}
+// The repository a request for its refs on github.com asks of, as upstream
+// asks with no credentials whether github.com serves a `github` package's to
+// anyone, before it asks OSV of it; else null.
+const refsOf = url => /^https:\/\/github\.com\/([^/?]+\/[^/?]+)\.git\/info\/refs\?service=git-upload-pack$/u.exec(String(url))?.[1] ?? null
+// github.com's answer for a repository it serves anyone, where `url` asks
+// for its refs; else null.
+const publicRepo = url => refsOf(url) && new Response('001e# service=git-upload-pack\n0000', { status: 200 })
 function mixedBundle() {
   return { kind: 'stasis', bundle: Bundle.parse(new Bundle({ modules: new Map([
     ['.', { ecosystem: 'npm', name: 'app', version: '1.0.0', files: { 'app.js': 'private source' } }],
@@ -232,7 +233,7 @@ test('managed audits use the real upstream API and authenticate only GitHub acro
       assert.equal(parsed.searchParams.get('project_name'), 'solpkg')
       return Promise.resolve(Response.json({ data: [{ name: 'solpkg', github_url: 'https://github.com/org/dep' }] }))
     }
-    if (parsed.pathname === '/repos/org/dep') return Promise.resolve(publicRepo(url))
+    if (publicRepo(url)) return Promise.resolve(publicRepo(url))
     assert.equal(parsed.pathname, '/repos/org/dep/security-advisories')
     assert.equal(parsed.searchParams.get('state'), 'published')
     assert.equal(options.redirect, 'manual')
@@ -402,8 +403,8 @@ test('a rejected token is not reused for later repositories in the same audit', 
   assert.ok(rejected > 0 && rejected < packages.length, 'queued repositories use the anonymous client directly')
 })
 
-test('a github package is asked of OSV only where GitHub says its repository is public, one private or gone of its own listing alone', async t => {
-  const listed = [], osv = []
+test('a github package is asked of OSV only where github.com serves its repository to anyone, one private or gone of its own listing alone', async t => {
+  const listed = [], osv = [], served = []
   t.mock.method(globalThis, 'fetch', (url, options) => {
     if (url.endsWith('/v1/querybatch')) {
       const { queries } = JSON.parse(options.body)
@@ -411,19 +412,23 @@ test('a github package is asked of OSV only where GitHub says its repository is 
       return Promise.resolve(Response.json({ results: queries.map(() => ({})) }))
     }
     const { pathname } = new URL(url)
-    if (pathname === '/repos/org/open') return Promise.resolve(publicRepo(url))
-    if (pathname === '/repos/org/secret') return Promise.resolve(Response.json({ full_name: 'org/secret', private: true }))
-    if (pathname === '/repos/org/gone') return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+    // As github.com answers anyone: a private repository with 401, one gone with 404.
+    const repo = refsOf(url)
+    if (repo) {
+      served.push(repo)
+      assert.equal(new Headers(options?.headers).get('authorization'), null, 'github.com asked with no credentials')
+      return Promise.resolve(repo === 'org/secret' ? new Response('', { status: 401 }) : repo === 'org/gone' ? new Response('', { status: 404 }) : publicRepo(url))
+    }
     listed.push(pathname)
     return Promise.resolve(Response.json(pathname === '/repos/org/secret/security-advisories' ? [{ ghsa_id: ghsa, state: 'published', summary: 'Private advisory',
       vulnerabilities: [{ package: { ecosystem: 'actions', name: 'org/secret' }, vulnerable_version_range: '< 2.0.0' }] }] : []))
   })
   const packages = ['org/open', 'org/secret', 'org/gone'].map(name => ({ ecosystem: 'github', name, versions: ['1.0.0'] }))
-  // One that says, as an Actions scan knows, is taken as it says, GitHub not asked whether it is public.
+  // One said internal, as an Actions scan knows, is never asked of OSV, nor github.com asked of it.
   const told = [{ ecosystem: 'github', name: 'org/said-open', versions: ['1.0.0'], internal: false }, { ecosystem: 'github', name: 'org/said-internal', versions: ['1.0.0'], internal: true }]
   assert.equal((await fetchBundleAdvisories(told, signal(), { githubToken: 'viewer-token' })).status, 200)
-  assert.deepEqual([osv, listed.toSorted()], [['org/said-open'], ['/repos/org/said-internal/security-advisories', '/repos/org/said-open/security-advisories']])
-  osv.length = listed.length = 0
+  assert.deepEqual([osv, listed.toSorted(), served], [['org/said-open'], ['/repos/org/said-internal/security-advisories', '/repos/org/said-open/security-advisories'], ['org/said-open']])
+  osv.length = listed.length = served.length = 0
   const result = await fetchBundleAdvisories(packages, signal(), { githubToken: 'viewer-token' })
   assert.equal(result.status, 200)
   assert.deepEqual(result.body.map(({ name, source, id, versions }) => [name, source, id, versions]), [['org/secret', 'repository', ghsa, ['1.0.0']]],
@@ -432,7 +437,7 @@ test('a github package is asked of OSV only where GitHub says its repository is 
   assert.deepEqual(listed.toSorted(), ['/repos/org/gone/security-advisories', '/repos/org/open/security-advisories', '/repos/org/secret/security-advisories'])
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ message: 'API rate limit exceeded' }, { status: 403 })))
   assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { githubToken: 'viewer-token' }), { status: 502, body: { error: 'upstream-unavailable' } },
-    'where GitHub doesn\'t say, the audit fails, none sent to OSV')
+    'where github.com doesn\'t say, the audit fails, none sent to OSV')
 })
 
 for (const status of [401, 403, 429, 500]) {
@@ -440,6 +445,7 @@ for (const status of [401, 403, 429, 500]) {
     const credentials = []
     t.mock.method(globalThis, 'fetch', (url, options) => {
       if (url.endsWith('/v1/querybatch')) return Promise.resolve(Response.json({ results: JSON.parse(options.body).queries.map(() => ({})) }))
+      if (publicRepo(url)) return Promise.resolve(publicRepo(url))
       credentials.push(new Headers(options.headers).get('authorization'))
       return Promise.resolve(Response.json({ message: 'Rejected' }, { status }))
     })
@@ -454,6 +460,7 @@ test('an aborted audit does not retry a rejected GitHub token', async t => {
   let calls = 0
   t.mock.method(globalThis, 'fetch', (url, options) => {
     if (url.endsWith('/v1/querybatch')) return Promise.resolve(Response.json({ results: JSON.parse(options.body).queries.map(() => ({})) }))
+    if (publicRepo(url)) return Promise.resolve(publicRepo(url))
     calls++
     controller.abort()
     return Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 }))

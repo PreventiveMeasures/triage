@@ -9,13 +9,15 @@ import type { ManagedSql } from './sql.ts'
 
 // Records @preventive/upstream would otherwise keep in its disk cache, shared
 // by every instance: each repository's published advisory listing, written by
-// dependency audits that ask repositories, keyed `github/advisories/owner/name`,
-// and each npm package npm's registry serves anyone, written by audits that ask
-// OSV, keyed `npm/public/name`. Upstream stamps, validates and expires each
-// value (90 minutes for a listing, a month for a public name); a refresh
-// replaces the row, and there is one row per repository or name, so rows are
-// not evicted. Only public repositories publish advisories, and only names
-// anyone may read are kept: rows are shared across viewers.
+// dependency audits that ask repositories, keyed `github/advisories/owner/name`;
+// and, written by audits that ask OSV, each npm package npm's registry serves
+// anyone, keyed `npm/public/name`, and each GitHub repository github.com
+// serves anyone, a `github` package's, keyed `github/public/owner/name`.
+// Upstream stamps, validates and expires each value (90 minutes for a listing,
+// a month for a public name); a refresh replaces the row, and there is one row
+// per repository or name, so rows are not evicted. Only public repositories
+// publish advisories, and only names anyone may read are kept: rows are shared
+// across viewers.
 export const UPSTREAM_CACHE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_upstream_cache (
   cache_key TEXT PRIMARY KEY,
@@ -99,18 +101,22 @@ export function auditCache(cacheDir: string | null | undefined, db: UpstreamCach
 // not written.
 const LISTINGS = 'github/advisories'
 const PUBLIC_NAMES = 'npm/public'
-const CACHED_TYPES = new Set([LISTINGS, PUBLIC_NAMES])
+const PUBLIC_REPOS = 'github/public'
+const CACHED_TYPES = new Set([LISTINGS, PUBLIC_NAMES, PUBLIC_REPOS])
 
 // What an audit of `packages` reads first, where it is already known: the
 // listings of the repositories it knows, each `github` package, each `soldeer`
 // package's given repository, and with `repoAdvisories`, every other
-// package's, upstream looking up the rest itself; and whether each npm package
-// is public, as upstream asks before it asks OSV of it. Each as upstream asks
-// for it, a listing by its repository's lowercased name.
+// package's, upstream looking up the rest itself; and whether each npm package,
+// and each `github` package's repository but one said `internal`, is public, as
+// upstream asks before it asks OSV of it. Each as upstream asks for it, a
+// listing and a repository by its lowercased name.
 export function auditedKeys(packages: Iterable<Package>, repoAdvisories: boolean): string[] {
   return [...new Set([...packages].flatMap(pkg => {
     const repo = pkg.ecosystem === 'github' ? pkg.name : pkg.ecosystem === 'soldeer' || repoAdvisories ? pkg.github : undefined
-    return [...pkg.ecosystem === 'npm' ? [`${PUBLIC_NAMES}/${pkg.name}`] : [], ...repo === undefined ? [] : [`${LISTINGS}/${repo.toLowerCase()}`]]
+    const asked = pkg.ecosystem === 'npm' ? [`${PUBLIC_NAMES}/${pkg.name}`]
+      : pkg.ecosystem === 'github' && pkg.internal !== true ? [`${PUBLIC_REPOS}/${pkg.name.toLowerCase()}`] : []
+    return [...asked, ...repo === undefined ? [] : [`${LISTINGS}/${repo.toLowerCase()}`]]
   }))]
 }
 

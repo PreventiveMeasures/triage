@@ -263,7 +263,10 @@ The bundle view's **Advisories** tab audits the bundle's dependencies:
 | --- | --- |
 | npm | The registry, plus OSV for public packages |
 | Cargo, Composer | OSV |
-| Soldeer, GitHub | Published repository advisories |
+| Soldeer | Published repository advisories |
+| GitHub | Published repository advisories, plus OSV's, as a GitHub Action, for a repository github.com serves to anyone |
+
+- A `github` dependency's repository counts as public only when github.com serves it without credentials; that answer is kept for a month, and a private or deleted repository's name is never sent to OSV.
 
 - A dependency counts only when the bundle records an evidence file for it, as `stasis audit` does.
 - The audit can be limited to the packages one of the bundle's reasons recorded (`?reason=`), or to those one of its entry points reaches through its imports instead (`?entry=`).
