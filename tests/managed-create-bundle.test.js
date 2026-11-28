@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import './_polyfills.js'
 import { ManagedCreateBundle } from '../ui/managed/create-bundle.js'
 import { RevisionSelect } from '../ui/view/revision-select.js'
-import { templates } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 
 const commit = 'a'.repeat(40)
 const entries = [{ name: 'entry.ts', path: 'src/entry.ts', type: 'file' }]
@@ -33,6 +33,39 @@ test('repository selection loads refs and default contents in one request and se
   assert.equal(page._soliditySuggestionsLimited, true)
   await page.loadDirectory('')
   assert.equal(calls.length, 1, 'initial contents seeds the same commit-pinned cache as normal navigation')
+})
+
+test('a repository opens at the directory refs name in the root’s place, as if browsed to from the root', async t => {
+  const calls = []
+  const root = [{ name: 'packages', path: 'packages', type: 'dir' }, { name: 'package.json', path: 'package.json', type: 'file' }]
+  const app = [{ name: 'index.ts', path: 'packages/app/index.ts', type: 'file' }, { name: 'stasis.config.json', path: 'packages/app/stasis.config.json', type: 'file' }]
+  let configContents = { path: 'packages/app', commit, entries: app, limited: false, configEntryPoints: ['packages/app/index.ts'] }
+  t.mock.method(globalThis, 'fetch', url => {
+    calls.push(new URL(url, 'https://test.invalid'))
+    return Promise.resolve(Response.json({ defaultBranch: 'main', branches: ['main'], tags: [],
+      defaultContents: { path: '', commit, entries: root, limited: false, packageEntryPoints: ['src/index.ts'] }, configContents }))
+  })
+  const page = new ManagedCreateBundle()
+  await page.selectRepository(1)
+  assert.equal(page._path, 'packages/app')
+  assert.equal(page._commit, commit)
+  assert.deepEqual(page._entries, app)
+  assert.deepEqual([...page._selected], ['packages/app/index.ts'], 'its entries in place of the root’s suggestions, as browsing there selects them')
+  assert.equal(page.configOf(), 'packages/app')
+  assert.match(templateText(page.renderBrowser()), /aria-label="Repository directory">.*>Repository<\/button>.*>packages<\/button>.*aria-current=location.*>app<\/button><\/nav>/su,
+    'its path from the root, each part to browse back to')
+  await page.loadDirectory('')
+  assert.equal(page._path, '')
+  assert.deepEqual(page._entries, [root[0], root[1]])
+  assert.deepEqual([...page._selected], ['packages/app/index.ts'])
+  await page.loadDirectory('packages/app')
+  assert.deepEqual(page._entries, app)
+  assert.equal(calls.length, 1, 'both directories are kept, to browse between without reading either again')
+
+  configContents = { ...configContents, commit: 'b'.repeat(40) }
+  await page.selectRepository(2)
+  assert.equal(page._path, '', 'none of another commit than the root’s')
+  assert.deepEqual([...page._selected], ['src/index.ts'])
 })
 
 test('late combined refs cannot overwrite a newer repository, revision, or detached view', async t => {

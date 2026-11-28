@@ -193,6 +193,7 @@ import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, 
 import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
 import { SHA, timeOf } from './github-values.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
+import { STASIS_CONFIG } from './stasis-config.ts'
 import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
@@ -1641,6 +1642,35 @@ async function readRepositoryRefs(db: ManagedDb, reader: RepositoryReader, repo:
   return { ...refs.value, defaultContents: contents.value }
 }
 
+// Whether `user`'s grants reach all of repository `repoId`'s directory `path`.
+async function reachesDirectory(deps: ManagedHttpDeps, user: StoredUser, repoId: number, path: string) {
+  return repositoryAccessIn(await repositoryGrants(deps, user), repoId, path)?.virtualEntries === null
+}
+
+const holdsConfig = (contents: { entries: RepositoryEntry[] }) => contents.entries.some(entry => entry.name === STASIS_CONFIG && entry.type === 'file')
+
+// The directory Create a bundle opens at in place of the default branch's
+// root, `root`, as if browsed to from there: where the root, as the reader is
+// shown it, holds no stasis.config.json, that of the one stasis.config.json
+// the repository's dependency review names, where it names one alone, the
+// reader's grants reach all of it, and it holds that file at the root's
+// commit. Null otherwise, as where GitHub fails reading it.
+async function reviewedConfigContents(deps: ManagedHttpDeps, reader: RepositoryReader, user: StoredUser, repoId: number,
+  root: RepositoryContents | null, listed: ListedAt): Promise<RepositoryContents | null> {
+  if (!root || holdsConfig(root)) return null
+  const configs = stasisConfigs((await deps.db.repoDependencyReview(repoId))?.lockfiles ?? EVERY_LOCKFILE)
+  if (configs.length !== 1) return null
+  const path = configs[0]!.includes('/') ? configs[0]!.slice(0, configs[0]!.lastIndexOf('/')) : ''
+  if (!path || !await reachesDirectory(deps, user, repoId, path)) return null
+  try {
+    const contents = { ...await listed(root.commit, path, () => reader.directory(path, root.commit)), path, commit: root.commit }
+    return holdsConfig(contents) ? contents : null
+  } catch (err) {
+    if (err instanceof GithubApiError) return null
+    throw err
+  }
+}
+
 function scopeRepositoryContents(contents: RepositoryContents | null, virtualEntries: RepositoryEntry[] | null) {
   return contents && { ...contents, ...(virtualEntries ? {
     entries: virtualEntries, limited: false, configEntryPoints: [], packageEntryPoints: [], solidityEntryPoints: [], soliditySuggestionsLimited: false,
@@ -1726,6 +1756,9 @@ function answerGithubFailure(res: ServerResponse, err: unknown): void {
 }
 
 // Recheck repository/path grants after upstream reads, before returning names.
+// Refs read `withDefault`, as Create a bundle opens a repository, carry its
+// default branch's root (`defaultContents`) and, where it opens elsewhere,
+// that directory too (`configContents`, reviewedConfigContents).
 async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams, refs: boolean): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
@@ -1749,6 +1782,7 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
     const trees = repositoryTreesOf(deps)
     const listedAt: ListedAt = (commit, at, read) => trees.listing(`${repoId}\0${LISTING_READ}\0${commit}\0${at}`, read)
     const revisions = refs ? await readRepositoryRefs(deps.db, reader, access.repo, withDefault, access.virtualEntries, listedAt) : null
+    const configContents = withDefault ? await reviewedConfigContents(deps, reader, access.user, repoId, revisions?.defaultContents ?? null, listedAt) : null
     const contents = refs ? null : commitOnly ? { path, commit: await reader.commit(ref) } : await readRepositoryContents(reader, ref, path, access.virtualEntries, listedAt)
     const { tagCommits, tagsComplete, ...listed } = revisions ?? { tagCommits: [], tagsComplete: false }
     // Every refs read (Create a bundle's, and the code viewer's) refreshes the
@@ -1762,8 +1796,10 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
     // This request (or another reader) may have refreshed the shared hint.
     const current = await stillAuthorized(res, reader, authorize, access.repo)
     if (!current) return
+    // The directory opened in the root's place, where the grants checked again still reach all of it.
+    const opened = configContents && await reachesDirectory(deps, current.user, repoId, configContents.path) ? configContents : null
     sendJson(res, 200, refs ? { ...listed, tagCommits, ...(withDefault ? {
-      defaultContents: scopeRepositoryContents(revisions?.defaultContents ?? null, current.virtualEntries),
+      defaultContents: scopeRepositoryContents(revisions?.defaultContents ?? null, current.virtualEntries), ...(opened && { configContents: opened }),
     } : {}) } : commitOnly ? contents : scopeRepositoryContents(contents as RepositoryContents, current.virtualEntries))
   } catch (err) {
     answerGithubFailure(res, err)

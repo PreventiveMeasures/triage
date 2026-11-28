@@ -152,12 +152,16 @@ export class ManagedCreateBundle extends LitElement {
     this._refsRequest = request
     this._loadingRefs = true
     try {
-      const { defaultContents, ...refs } = await browseRepository('refs', { repoId, withDefault: 'true' }, request.signal)
+      const { defaultContents, configContents, ...refs } = await browseRepository('refs', { repoId, withDefault: 'true' }, request.signal)
       if (request.signal.aborted) return
       this._refs = refs
       this._refName = refs.defaultBranch || refs.branches[0] || ''
-      if (defaultContents) this.useDirectory(defaultContents, '')
-      else if (this._refName) void this.loadDirectory('')
+      if (defaultContents) {
+        this.useDirectory(defaultContents, '')
+        // Where the root holds no stasis.config.json, the directory of the one
+        // the dependency review names, opened as if browsed to from the root.
+        if (configContents?.commit === defaultContents.commit && configContents.path) this.useDirectory(configContents, configContents.path)
+      } else if (this._refName) void this.loadDirectory('')
     } catch (error) {
       if (!request.signal.aborted) this._refsError = error.message
     } finally {
