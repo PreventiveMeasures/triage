@@ -40,7 +40,7 @@ const LOCK = 'SELECT pg_advisory_xact_lock(1937006964, 1835101793)'
 // Whether every version up to the latest is recorded, in one round trip at
 // a cold start: a database with no versions table yet (undefined_table) has
 // none. Outside a transaction, so the failed read aborts nothing.
-const SCHEMA_VERSIONS = 37
+const SCHEMA_VERSIONS = 38
 async function currentSchema(db: PgConnection): Promise<boolean> {
   try {
     const { rows } = await db.query(`SELECT count(*) AS n FROM managed_schema_version WHERE version BETWEEN 1 AND ${SCHEMA_VERSIONS}`)
@@ -142,6 +142,10 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   // Whether a report may open on Confirmed, existing ones read for it as the
   // reports page lists them (report-opening.ts), and none switched yet.
   await migration(db, 37, `ALTER TABLE managed_report ${addColumns(REPORT_OPENING_COLUMNS)}`)
+  // When a dependency review was last published to a team, none of those
+  // published before: a time in milliseconds, so BIGINT, as postgresSchema
+  // makes SQLite's INTEGER.
+  await migration(db, 38, postgresSchema(`ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`))
 }
 
 async function initialize(db: PgConnection): Promise<void> {
