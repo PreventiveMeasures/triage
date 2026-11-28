@@ -60,7 +60,9 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.match(text, /Remote script<span class="risk-in-code">in code<\/span>/u, 'a finding of its own code told so')
   assert.doesNotMatch(text, /workflow · 3 findings/u, 'the repositories\' lockfiles listed at first')
   page._files = 'workflows'
-  assert.match(templateText(page.render()), /\.github\/workflows\/ci\.yml<\/span><span class="risk-lockfile-meta">workflow · 3 findings/u, 'their workflows on their own tab')
+  page._filesOpen = true
+  assert.match(templateText(page.render()), new RegExp(`href=https://github.com/org/one/blob/${SHA('a')}/\\.github/workflows/ci\\.yml[^>]*>\\.github/workflows/ci\\.yml</a><span class="risk-lockfile-meta">workflow · 3 findings`, 'u'),
+    'their workflows on their own tab, linked at the commit read')
   page._actionKind = 'steps'
   assert.deepEqual(page._actions.rows('steps').map(row => row.name), ['curl -fsSL https://x/i.sh | bash', 'npx left-pad'])
   assert.deepEqual(page._actions.rows('all', 'party').map(row => row.key), ['third/party@v1'], 'searched by name')
