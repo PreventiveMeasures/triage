@@ -780,6 +780,16 @@ describe('Code view model', () => {
     // A stylesheet's strings by its own reading, a `//` in it no comment.
     assert.equal(whitespaceHidden('a { content: "x y" }\n', 'a { content: "x  y" }\n', 'css').literal, true)
     assert.equal(whitespaceHidden('a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', 'css').literal, false)
+    // Sass's and Less's `//` comments, but for an unquoted url(…)'s `//`.
+    for (const [before, after, literal, why] of [
+      ['// Use "a b" as the example\n', '// Use "a  b" as the example\n', false, 'quoted text in a comment'],
+      ["// don't\n.a { content: \"x y\" }\n", "// don't\n.a { content: \"x  y\" }\n", true, 'a string after a comment'],
+      ['a { content: "x y" }\n', 'a { content: "x  y" }\n', true, 'a string'],
+      ['a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', false, "an unquoted url(…)'s `//`, no comment"],
+      ['a { background: url(https://x.y/z) } // "a b"\n', 'a { background: url(https://x.y/z) } // "a  b"\n', false, 'a comment after a url(…)'],
+      ['a { background: url("https://x.y/a b") }\n', 'a { background: url("https://x.y/a  b") }\n', true, "a quoted url(…)'s string"],
+    ]) assert.equal(whitespaceHidden(before, after, 'scss').literal, literal, why)
+    assert.equal(whitespaceHidden('// Use "a b"\n', '// Use "a  b"\n', 'css').literal, true, 'plain CSS has no `//` comments, so its quotes stay a string')
     // The reason a view keeps whitespace changes shown: blanks mixing kinds first, then a literal's.
     assert.equal(whitespaceKept('js', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', true)), 'mixed')
     assert.equal(whitespaceKept('js', "f(' ')\n", "f('  ')\n", changeBlocks("f(' ')\n", "f('  ')\n", true)), 'literal')
@@ -791,13 +801,14 @@ describe('Code view model', () => {
     for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.jsx', 'src/a.ts', 'types/a.d.ts', 'src/a.tsx', 'package.json', 'tsconfig.jsonc']) {
       assert.equal(language(path), 'js', path)
     }
-    for (const path of ['styles/a.css', 'styles/a.SCSS', 'styles/a.less']) assert.equal(language(path), 'css', path)
+    assert.equal(language('styles/a.css'), 'css')
+    for (const path of ['styles/a.SCSS', 'styles/a.less']) assert.equal(language(path), 'scss', path)
     // Languages whose strings aren't read: indentation alone hidden.
     for (const path of ['index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go',
       'src/lib.rs', 'App.cs', 'App.swift']) {
       assert.equal(language(path), 'indent', path)
     }
-    assert.deepEqual(['js', 'css', 'indent'].map(whitespaceMode), ['change', 'change', 'leading'])
+    assert.deepEqual(['js', 'css', 'scss', 'indent'].map(whitespaceMode), ['change', 'change', 'change', 'leading'])
     for (const path of ['tools/gen.py', '.github/workflows/ci.yml', 'Makefile', 'README.md', 'src/a.coffee', 'views/a.pug', 'styles/a.sass', 'data/a.tsv', 'src/Main.lagda',
       'src/App.vue', 'LICENSE', 'notes.txt', 'binding.gyp', 'pyproject.toml', 'src/a.jsonl', 'src/a.json.py']) {
       assert.equal(language(path), null, `${path}: whatever its type might be, its whitespace shows`)

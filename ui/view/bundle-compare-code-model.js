@@ -133,7 +133,8 @@ export function fileLineCounts(before, after) {
 export const hidesWhitespace = (before, after, blocks = changeBlocks(before, after, true)) => !blocksHold(before, after, blocks)
 
 // The languages a view hides whitespace changes in: `js` (JavaScript,
-// TypeScript, JSON) and `css`, as diff -b, their strings read (literalLines);
+// TypeScript, JSON), `css` and `scss` (Sass, Less), as diff -b, their strings
+// read (literalLines);
 // `indent`, the others listed, by their lines' indentation alone. Python's,
 // YAML's or a Makefile's indentation, and anything not listed, show all of it.
 // Told by the format a stasis bundle records, else by extension, or by a
@@ -143,7 +144,8 @@ const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescri
     .map(format => [format, 'indent'])])
 const EXTENSIONS = [
   [/\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc)$/u, 'js'],
-  [/\.(?:css|scss|less)$/u, 'css'],
+  [/\.css$/u, 'css'],
+  [/\.(?:scss|less)$/u, 'scss'],
   [/\.(?:html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
 ]
 const SCRIPTS = new Map([
@@ -164,6 +166,8 @@ export const whitespaceMode = language => (language === 'indent' ? 'leading' : '
 // A stylesheet's strings, as risk reads them (risk/files/script.js): no `//`
 // comments, so `url(https://…)` is code.
 const CSS_STRING = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//gu
+// Sass's and Less's: `//` a comment too, but in an unquoted `url(…)`.
+const SCSS_STRING = new RegExp(`${CSS_STRING.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
 
 // JavaScript's literals (risk's JS_STRING_OR_COMMENT), its own copy, as
 // literalLines moves its lastIndex; inside a template's `${…}`, a brace too.
@@ -214,7 +218,7 @@ function templateRanges(text, from) {
 // them, a template without its `${…}` code (templateRanges); a stylesheet's
 // strings by its own reading.
 function literalLines(language, text) {
-  const pattern = language === 'css' ? CSS_STRING : JS_LITERAL
+  const pattern = language === 'css' ? CSS_STRING : language === 'scss' ? SCSS_STRING : JS_LITERAL
   const starts = [0]
   for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1)
   const pieces = starts.map(() => [])
