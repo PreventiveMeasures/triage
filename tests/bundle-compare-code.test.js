@@ -1769,6 +1769,14 @@ test('a file whose whitespace changes lie within a literal is diffed as it is wh
   assert.doesNotMatch(renderText(view('src/split.js', split).render()), /accessible-label=Hide whitespace changes/u, 'not offered while they show, as it may hide none here')
 })
 
+test('a Node script with no extension, told by its #! line, reads its templates as JavaScript\'s', t => {
+  const tool = [{ 'bin/tool': '#!/usr/bin/env node\nconsole.log(`${a + b}`)\n' }, { 'bin/tool': '#!/usr/bin/env node\nconsole.log(`${a  +  b}`)\n' }]
+  const element = view('bin/tool', tool)
+  element._setWhitespace(true)
+  t.after(() => element._setWhitespace(false))
+  assert.match(renderText(element.render()), /Only whitespace changed in this file\./u, 'the code in its `${…}` reformatted, its value the same')
+})
+
 test('a Java file re-indented hides its indentation, and one with a text block shows it, saying why', t => {
   const plain = [{ 'src/A.java': 'class A {\n  void a() {}\n}\n' }, { 'src/A.java': 'class A {\n    void a() {}\n}\n' }]
   const block = [{ 'src/B.java': 'String s = """\n    a\n      b\n    """;\n' }, { 'src/B.java': 'String s = """\n    a\n    b\n    """;\n' }]
