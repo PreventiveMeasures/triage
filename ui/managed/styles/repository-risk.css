@@ -1,5 +1,5 @@
-/* The scan's progress: a metric each, then its state at the line's end,
-   wrapping where they don't fit. */
+/* The scan's progress: a metric each, wrapping where they don't fit, then
+   the arrow showing its details at the line's end. */
 .risk-progress {
   display: flex;
   flex-wrap: wrap;
@@ -9,6 +9,47 @@
   color: var(--muted);
   font-size: .8rem;
 }
+.risk-progress-line { display: flex; align-items: center; gap: .5rem 1.25rem; margin: 0 0 1rem; }
+.risk-progress-line > .risk-progress { flex: 1; margin: 0; }
+/* The arrow ending the progress: muted till hovered or open, turning up
+   while open; how many couldn't be read in a bubble in its corner, the
+   toggles' count bubble (.risk-scope .n) in a critical risk score's colors
+   (.risk-score), set solid over the arrow's hover, the button
+   wide enough to hold it clear of the arrow and within the edge the page's
+   scroller (common.css .wrap) clips at. */
+.risk-files-toggle {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius, 6px);
+  background: transparent;
+  color: var(--muted);
+}
+.risk-files-toggle:hover, .risk-files-toggle[aria-expanded=true] { color: var(--text); }
+.risk-files-toggle:hover { background: var(--surface-active); }
+.risk-files-toggle .n {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 11px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--critical) 14%, var(--bg));
+  color: var(--critical);
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 11px;
+  text-align: center;
+}
+.risk-files-chevron { width: 1.35rem; height: 1.35rem; transition: transform .15s; }
+.risk-files-toggle[aria-expanded=true] .risk-files-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .risk-files-chevron { transition: none; } }
 .risk-progress-idle { margin: 0; }
 .risk-state {
   display: inline-flex;
@@ -63,8 +104,13 @@
 .risk-bar-malware { background: var(--critical); }
 .risk-section { margin-top: 1rem; }
 .risk-section:first-child { margin-top: 0; }
-.risk-section h2 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; }
-.risk-section > .risk-tabs { width: max-content; margin-bottom: .5rem; }
+/* The files a scan reads, shown from the arrow ending the progress: their
+   tabs and filter, then a line a repository, in a panel of their own. */
+.risk-files { margin-bottom: 1rem; padding: .5rem .75rem .25rem; border: 1px solid var(--border); border-radius: 6px; }
+.risk-files-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .25rem; }
+.risk-files-head .risk-tabs { margin-bottom: 0; }
+.risk-files-head h2 { margin: 0; font-size: .875rem; font-weight: 600; }
+.risk-files .risk-repos > li:last-child { border-bottom: 0; }
 /* The results' tabs and controls stay at the top of the scroll pane
    (common.css .manage-list) as the rows scroll under them. */
 .risk-results-head {

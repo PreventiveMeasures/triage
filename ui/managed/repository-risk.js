@@ -250,25 +250,33 @@ function rank(row) {
 
 const tabList = (name, tabs, current, choose) => html`<div class="risk-tabs" role="tablist" aria-label=${name}>${tabs.map(([tab, label]) => html`<button type="button" role="tab"
   aria-selected=${current === tab} @click=${() => choose(tab)}>${label}</button>`)}</div>`
+// A tab's label, how many in a balloon after it where any.
+const counted = (label, n) => html`${label}${n > 0 ? html`<span class="n">${formatCount.format(n)}</span>` : nothing}`
+// `n` of `one`, else of `many`.
+const plural = (n, one, many = `${one}s`) => `${formatCount.format(n)} ${n === 1 ? one : many}`
+const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>`
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
   static properties = { selection: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _files: { state: true },
-    _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true } }
+    _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
+    _filesOpen: { state: true }, _filesShown: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
 
   constructor() {
     super()
     // _state: idle, running, stopped or done. _kind: the advisories' KINDS,
     // _packageKind the packages', _actionKind the Actions tab's. _tab:
-    // packages, advisories or actions; _files: lockfiles or workflows.
+    // packages, advisories or actions; _files: lockfiles or workflows, hidden
+    // till _filesOpen, of all repositories or of those with what couldn't be
+    // read as _filesShown is `all` or `failed`.
     // _scope (SCOPES) names a team's or repository's id in _target; _choices
     // are the teams and repositories, as Teams has them. `selection` is the
     // scope the page's route names (_follow); _unlisted the scope of one it
     // names that _choices don't list.
     Object.assign(this, { selection: null, _state: 'idle', _filter: 'all', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _query: '',
-      _tab: 'packages', _files: 'lockfiles', _scope: 'all', _target: '', _choices: null, _unlisted: null })
+      _tab: 'packages', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -697,7 +705,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   _tabs() {
-    const counted = (label, n) => html`${label}${n > 0 ? html`<span class="n">${formatCount.format(n)}</span>` : nothing}`
     const tabs = [['packages', 'Packages'], ['advisories', counted('Advisories', this._advisories.size)], ['actions', counted('Actions', this._actions.rows('actions').length)]]
     return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
   }
@@ -787,7 +794,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const tip = ({ split = [], note = [] }) => html`${split.length > 0 ? html`<div class="tooltip-counts">${split.map(([kind, value, total]) => html`<span class="tooltip-count">${count(value)}${
       total === undefined ? nothing : html`<span class="tooltip-count-of"><span class="tooltip-slash">/</span>${count(total)}</span>`}</span><span>${kind}</span>`)}</div>` : nothing}${
       note.map(line => html`<div class="tooltip-counts-note">${line}</div>`)}`
-    return html`<div class="risk-progress" role="status">${this._metrics().map(metric => {
+    return html`<div class="risk-progress-line"><div class="risk-progress" role="status">${this._metrics().map(metric => {
       const { label, value, of, scale = of ?? value, bar, tone } = metric, text = said(metric)
       return html`<span class=${tone ? `risk-metric risk-${tone}` : 'risk-metric'} data-tooltip=${text || nothing} .tooltipContent=${text ? tip(metric) : null}>
         <span class="risk-metric-label">${label}</span>
@@ -795,7 +802,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         <span class="risk-bar" aria-hidden="true">${bar.filter(([, some]) => some > 0).map(([kind, some]) => html`<span class=${`risk-bar-${kind}`}
           style=${styleMap({ width: `${some / scale * 100}%` })}></span>`)}</span>
       </span>`
-    })}</div>`
+    })}</div>${this._filesToggle()}</div>`
   }
 
   _pending(running, otherwise) {
@@ -818,26 +825,81 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return lockfile.packages === null ? this._pending('Reading…', 'Not read') : `${formatCount.format(lockfile.packages)} packages`
   }
 
-  // A line per repository: its lockfiles (format, packages) or, on their tab,
-  // its workflows and own actions (findings), or why there are none.
+  // The files a scan reads, shown from the arrow ending its progress
+  // (_filesToggle):
+  // Lockfiles or Workflows, each counted; those of all repositories or of
+  // those with what couldn't be read, offered where there are some; and a
+  // line per repository: its lockfiles (format, packages) or, on their tab,
+  // its workflows and own actions (findings), or why there are none, each
+  // linked on GitHub at the commit read. Drawn only while shown, as there may
+  // be hundreds.
   _lockfiles() {
-    const workflows = this._actions.listed.size > 0 && this._files === 'workflows'
-    return html`<section class="risk-section" aria-label="Lockfiles and workflows">
-      ${this._actions.listed.size > 0 ? tabList('Files', [['lockfiles', 'Lockfiles'], ['workflows', 'Workflows']], this._files, files => { this._files = files }) : html`<h2>Lockfiles</h2>`}
-      <ul class="risk-repos">${[...this._repos.values()].map(repo => html`<li>
-        <span class="risk-repo-name" data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</span>
+    if (!this._filesOpen) return nothing
+    const hasWorkflows = this._actions.listed.size > 0
+    const workflows = hasWorkflows && this._files === 'workflows'
+    const { lockfiles, workflows: workflowCount } = this._filesTold()
+    const repos = [...this._repos.values()]
+    const failed = repos.filter(repo => this._failed(repo, workflows))
+    const shown = this._filesShown === 'failed' && failed.length > 0 ? failed : repos
+    return html`<section id="risk-files" class="risk-files" aria-label=${hasWorkflows ? 'Lockfiles and workflows' : 'Lockfiles'}>
+      <div class="risk-files-head">
+        ${hasWorkflows ? tabList('Files', [['lockfiles', counted('Lockfiles', lockfiles)], ['workflows', counted('Workflows', workflowCount)]], this._files, files => { this._files = files })
+          : html`<h2>${counted('Lockfiles', lockfiles)}</h2>`}
+        ${failed.length > 0 ? this._kindToggle('Show repositories', { all: 'All', failed: 'Couldn’t be read' }, { all: repos.length, failed: failed.length },
+          shown === failed ? 'failed' : 'all', kind => { this._filesShown = kind }) : nothing}
+      </div>
+      <ul class="risk-repos">${repeat(shown, repo => repo.id, repo => html`<li>
+        ${repo.commit ? html`<a class="risk-repo-name risk-name" href=${githubHref(repo.fullName, repo.commit, '', 'tree')} target="_blank" rel="noopener noreferrer"
+          data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</a>` : html`<span class="risk-repo-name" data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</span>`}
         ${this._repoStatus(repo, workflows) ?? html`<ul class="risk-lockfiles">${workflows ? this._workflowItems(repo) : [...repo.lockfiles.values()].map(lockfile => html`<li>
-          <span class="mono">${lockfile.path}</span><span class="risk-lockfile-meta">${lockfile.format} · ${this._lockfileStatus(lockfile)}</span>
+          ${this._fileLink(repo, lockfile.path)}<span class="risk-lockfile-meta">${lockfile.format} · ${this._lockfileStatus(lockfile)}</span>
         </li>`)}</ul>`}
       </li>`)}</ul>
     </section>`
+  }
+
+  // How many lockfiles and workflows were found, and how many repositories
+  // and files couldn't be read.
+  _filesTold() {
+    const repos = [...this._repos.values()]
+    const lockfiles = repos.flatMap(repo => [...repo.lockfiles?.values() ?? []])
+    const listings = [...this._actions.listed.values()]
+    const workflowFiles = [...this._actions.files.values()].flatMap(files => [...files.values()])
+    return { lockfiles: lockfiles.length, workflows: this._actions.counts().workflows, reposFailed: repos.filter(repo => repo.error).length,
+      filesFailed: lockfiles.filter(lockfile => lockfile.error).length + listings.filter(line => line.error).length + workflowFiles.filter(file => file.error).length }
+  }
+
+  // The arrow showing or hiding the files read, at the progress's end, how
+  // many couldn't be read in a bubble on it, its tooltip and name which.
+  _filesToggle() {
+    if (this._repos.size === 0) return nothing
+    const { reposFailed, filesFailed } = this._filesTold()
+    const failed = [reposFailed > 0 ? plural(reposFailed, 'repository', 'repositories') : '', filesFailed > 0 ? plural(filesFailed, 'file') : ''].filter(Boolean).join(' and ')
+    const said = failed && `${failed} couldn’t be read`
+    return html`<button type="button" class="risk-files-toggle" aria-label=${['Progress details', ...said ? [said] : []].join(', ')}
+      aria-expanded=${this._filesOpen} aria-controls=${this._filesOpen ? 'risk-files' : nothing} data-tooltip=${['Progress details', ...said ? [said] : []].join('\n')}
+      @click=${() => { this._filesOpen = !this._filesOpen }}>${CHEVRON}${said ? html`<span class="n" aria-hidden="true">${formatCount.format(reposFailed + filesFailed)}</span>` : nothing}</button>`
+  }
+
+  // Whether a repository, or a file of it on its tab (`workflows` or its
+  // lockfiles'), couldn't be read.
+  _failed(repo, workflows) {
+    if (repo.error) return true
+    if (!workflows) return [...repo.lockfiles?.values() ?? []].some(lockfile => lockfile.error)
+    return Boolean(this._actions.listed.get(repo.id)?.error) || this._actions.filesOf(repo.id).some(file => file.error)
+  }
+
+  // A file's path, linked on GitHub at the commit read.
+  _fileLink(repo, path) {
+    return repo.commit ? html`<a class="mono risk-name" href=${githubHref(repo.fullName, repo.commit, path)} target="_blank" rel="noopener noreferrer">${path}</a>`
+      : html`<span class="mono">${path}</span>`
   }
 
   _workflowItems(repo) {
     const listed = this._actions.listed.get(repo.id)
     if (!listed) return nothing
     if (listed.error) return html`<li><span class="mono">.github/workflows</span><span class="risk-lockfile-meta">${failure(listed)}</span></li>`
-    return this._actions.filesOf(repo.id).map(file => html`<li><span class="mono">${file.path}</span><span class="risk-lockfile-meta">${file.kind} · ${file.error ? failure(file)
+    return this._actions.filesOf(repo.id).map(file => html`<li>${this._fileLink(repo, file.path)}<span class="risk-lockfile-meta">${file.kind} · ${file.error ? failure(file)
       : `${formatCount.format(file.findings.length)} findings`}</span></li>`)
   }
 

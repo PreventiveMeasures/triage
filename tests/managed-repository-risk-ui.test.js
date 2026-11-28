@@ -41,6 +41,7 @@ test('a package is told by its risk score, in its level’s color, and its findi
     { type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: 'high', score: 7, findings: [{ id: 'publisher', severity: 'high' }] },
     { type: 'risk', name: 'left-pad', version: '1.3.0', error: 'upstream-unavailable', detail: 'fetch failed' },
   ]) page._apply(line)
+  page._filesOpen = true
   const text = templateText(page.render())
   assert.match(text, /<div class="manage-list">[\s\S]*Lockfiles[\s\S]*<th>Findings<\/th>/u, 'lockfiles, then the results, in one scroll pane')
   assert.match(text, />Risk<\/span><\/th><th>Findings<\/th><th class="risk-used-column">Used in/u)
@@ -48,7 +49,7 @@ test('a package is told by its risk score, in its level’s color, and its findi
   assert.match(text, /<span class=risk-score risk-low>7<\/span>/u, 'plain under 25, however severe its findings')
   assert.deepEqual(page._rows().map(row => row.name), ['chalk', 'debug', 'left-pad'], 'the riskiest first, one that couldn\'t be told after')
   assert.equal(text.split('>org/one<').length - 1, 1, 'a repository named once, its lockfiles beside it')
-  assert.match(text, /package-lock\.json<\/span><span class="risk-lockfile-meta">npm · 3 packages/u)
+  assert.match(text, /package-lock\.json<\/a><span class="risk-lockfile-meta">npm · 3 packages/u)
   assert.match(text, /data-tooltip=not YAML>Unreadable/u)
   assert.match(text, /data-tooltip=listing its lockfiles: TimeoutError[^>]*>GitHub unreachable/u)
   assert.match(text, />Exfiltration host<\/li>[\s\S]*>Too new<\/li>/u)
@@ -745,4 +746,65 @@ test('a scope chosen on the page shows at once and opens its page, a team by its
   page._state = 'running'
   page._pick('team', 't1')
   assert.deepEqual([page._scope, events.length], ['all', 4])
+})
+
+// Two repositories: one read, its second lockfile unreadable; one GitHub
+// couldn't be asked of.
+const filesRead = [
+  { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
+  { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/pnpm-lock.yaml', format: 'pnpm' }] },
+  { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
+  { type: 'lockfile', repo: 1, path: 'web/pnpm-lock.yaml', format: 'pnpm', error: 'lockfile-unreadable', detail: 'not YAML' },
+  { type: 'repo', id: 2, error: 'github-unreachable' },
+]
+// The arrow ending the progress, and the files it shows.
+const filesToggle = page => /<button type="button" class="risk-files-toggle"[^]*?<\/button>/u.exec(templateText(page.render()))?.[0] ?? null
+const filesShown = page => /<section id="risk-files"[^]*?<\/section>/u.exec(templateText(page.render()))?.[0] ?? null
+
+test('the files a scan reads are hidden behind an arrow ending its progress, a bubble on it telling how many couldn\'t be read', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  assert.equal(filesToggle(page), null, 'none before a scan')
+  page._state = 'done'
+  page._apply(filesRead[0])
+  page._apply({ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] })
+  assert.match(filesToggle(page), /aria-label=Progress details\s+aria-expanded=false[^]*?data-tooltip=Progress details\s+@click/u, 'collapsed, its name and tooltip alone where all was read')
+  assert.doesNotMatch(filesToggle(page), /class="n"/u, 'no bubble')
+  assert.equal(filesShown(page), null, 'hidden, its tabs too')
+  for (const line of filesRead.slice(1)) page._apply(line)
+  assert.match(filesToggle(page), /aria-label=Progress details, 1 repository and 1 file couldn’t be read\s+aria-expanded=false/u)
+  assert.match(filesToggle(page), /data-tooltip=Progress details\n1 repository and 1 file couldn’t be read\s+@click/u)
+  assert.match(filesToggle(page), /<span class="n" aria-hidden="true">2<\/span><\/button>$/u, 'how many, in a bubble')
+  page._filesOpen = true
+  assert.match(filesToggle(page), /aria-expanded=true aria-controls=risk-files/u)
+  assert.match(filesShown(page), /<h2>Lockfiles<span class="n">2<\/span><\/h2>/u, 'shown, counted, with no workflows to tab to')
+  assert.match(filesShown(page), new RegExp(`href=https://github.com/org/one/tree/${'a'.repeat(40)}[^>]*>org/one</a>`, 'u'), 'a repository linked at the commit read')
+  assert.match(filesShown(page), new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/package-lock\\.json[^>]*>package-lock\\.json</a>`, 'u'), 'a lockfile too')
+  assert.match(filesShown(page), /<span class="risk-repo-name"[^>]*>org\/two<\/span>/u, 'one not read, unlinked')
+})
+
+test('the files shown are all repositories\', or those with what couldn\'t be read where there are some, on each tab', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  page._filesOpen = true
+  for (const line of filesRead) page._apply(line)
+  const repos = () => [...filesShown(page).matchAll(/class="risk-repo-name[^>]*>([^<]+)</gu)].map(([, name]) => name)
+  const toggle = () => {
+    const group = /aria-label=Show repositories>([^]*?)<\/div>/u.exec(filesShown(page))?.[1]
+    return group == null ? null : [...group.matchAll(/>([^<>]+)<span class="n">(\d+)<\/span><\/button>/gu)].map(([, label, n]) => `${label} ${n}`).join(' ')
+  }
+  assert.deepEqual([repos(), toggle()], [['org/one', 'org/two'], 'All 2 Couldn’t be read 2'])
+  page._filesShown = 'failed'
+  assert.deepEqual(repos(), ['org/one', 'org/two'], 'both, a lockfile of one unreadable')
+  page._apply({ type: 'lockfile', repo: 1, path: 'web/pnpm-lock.yaml', format: 'pnpm', packages: [] })
+  assert.deepEqual([repos(), toggle()], [['org/two'], 'All 2 Couldn’t be read 1'], 'read since')
+  page._apply({ type: 'repo', id: 2, commit: 'b'.repeat(40), lockfiles: [] })
+  assert.deepEqual([repos(), toggle()], [['org/one', 'org/two'], null], 'all, none failing: no filter offered')
+  // Workflows: of the second repository unlisted, on their tab alone.
+  page._apply({ type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] })
+  page._apply({ type: 'workflows', repo: 2, error: 'github-unreachable' })
+  assert.match(filesShown(page), /aria-label=Files>[^]*>Lockfiles<span class="n">2<\/span>[^]*>Workflows<span class="n">1<\/span>/u, 'each tab counted')
+  assert.equal(toggle(), null, 'their lockfiles all read')
+  page._files = 'workflows'
+  assert.deepEqual([repos(), toggle()], [['org/two'], 'All 2 Couldn’t be read 1'], 'still asked for')
+  assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read\s/u)
 })
