@@ -18,13 +18,24 @@ const packages = [{ ecosystem: 'github', name: 'org/dep', versions: ['1.0.0'] }]
 const advisory = { ghsa_id: 'GHSA-2345-6789-cfgh', state: 'published', summary: 'Repository vulnerability', description: '# Details',
   author: { login: 'maintainer' }, vulnerabilities: [{ package: { ecosystem: 'npm', name: 'dep' }, vulnerable_version_range: '<2.0.0' }] }
 
-// GitHub's listing of org/dep, each ask noted; org/dep public, as an audit
-// asks first; and OSV, asked of it as an Action, having none of it.
+// github.com's answer for a repository it serves anyone, asked for its refs
+// with no credentials, as upstream asks before it asks OSV of a `github`
+// package: the repository, lowercased, where `url` asks so; else null.
+const served = url => /^https:\/\/github\.com\/([^/?]+\/[^/?]+)\.git\/info\/refs\?service=git-upload-pack$/u.exec(url)?.[1].toLowerCase() ?? null
+const serving = () => new Response('001e# service=git-upload-pack\n0000', { status: 200 })
+
+// GitHub's listing of org/dep, each ask noted (`calls.served` those of
+// github.com whether it serves it to anyone, which it does); and OSV, asked of
+// it as an Action, having none of it.
 function stubGithub(t, answer = () => Response.json([advisory])) {
   const calls = []
+  calls.served = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
     if (url === OSV) return Promise.resolve(osvNone(init))
-    if (url === 'https://api.github.com/repos/org/dep') return Promise.resolve(Response.json({ full_name: 'org/dep', private: false }))
+    if (served(url) === 'org/dep') {
+      calls.served.push(url)
+      return Promise.resolve(serving())
+    }
     calls.push(url)
     assert.equal(url, listing)
     return Promise.resolve(answer())
@@ -59,6 +70,8 @@ test('repository listings are shared across audits, viewers and details through 
   assert.deepEqual(anonymous, { status: 200, body: first.body.map(({ details: _details, ...row }) => row) })
   assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { details: true, cache: upstreamCache(db, signal()) }), first)
   assert.equal(calls.length, 1, 'GitHub is asked once')
+  assert.equal(calls.served.length, 1, 'and github.com whether anyone may read it')
+  assert.equal(JSON.parse(await db.getUpstreamCacheEntry('github/public/org/dep')).public, true)
   const stored = JSON.parse(await db.getUpstreamCacheEntry('github/advisories/org/dep'))
   assert.equal(stored.name, 'org/dep')
   assert.deepEqual(stored.advisories.map(entry => entry.ghsa), ['GHSA-2345-6789-cfgh'])
@@ -104,7 +117,7 @@ test('database failures are cache misses, never failed audits', async t => {
     assert.equal(result.body[0].id, 'GHSA-2345-6789-cfgh')
   }
   assert.equal(calls.length, 2)
-  assert.equal(warn.mock.callCount(), 2, 'debug logs the failed read and write')
+  assert.equal(warn.mock.callCount(), 4, 'debug logs each failed read and write: the listing\'s, and whether github.com serves its repository to anyone')
   const malformed = { getUpstreamCacheEntry: () => Promise.resolve('{not json'), setUpstreamCacheEntry: () => Promise.resolve() }
   assert.equal((await fetchBundleAdvisories(packages, signal(), { cache: upstreamCache(malformed, signal()) })).status, 200)
   assert.equal(calls.length, 3)
@@ -218,7 +231,7 @@ test('an audit asks for the listings of the repositories it knows, and whether i
   t.after(() => db.close())
   const integrity = `sha512-${createHash('sha512').update('found').digest('base64')}`
   const repos = ['org/a', 'org/b', 'org/c', 'org/found', 'org/dep']
-  const github = [], latest = []
+  const github = [], latest = [], refs = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
     const { hostname, pathname } = new URL(url)
     if (pathname.endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
@@ -232,7 +245,10 @@ test('an audit asks for the listings of the repositories it knows, and whether i
       return Promise.resolve(Response.json({ name: 'found', version: '1.0.0', repository: 'https://github.com/org/found',
         dist: { tarball: 'https://registry.npmjs.org/found/-/found-1.0.0.tgz', integrity } }))
     }
-    if (url.toLowerCase() === 'https://api.github.com/repos/org/dep') return Promise.resolve(Response.json({ full_name: 'Org/Dep', private: false }))
+    if (served(url) === 'org/dep') {
+      refs.push(url)
+      return Promise.resolve(serving())
+    }
     const repo = repos.find(name => url.toLowerCase() === `https://api.github.com/repos/${name}/security-advisories?state=published&per_page=100`)
     assert.ok(repo, url)
     github.push(repo)
@@ -254,13 +270,16 @@ test('an audit asks for the listings of the repositories it knows, and whether i
   assert.deepEqual(github.toSorted(), repos.toSorted())
   assert.deepEqual(latest.toSorted(), ['/a/latest', '/b/latest', '/c/latest', '/found/latest'], 'npm asked whether each is public')
   assert.deepEqual(written.filter(key => key.startsWith('npm/public/')).toSorted(), ['npm/public/a', 'npm/public/b', 'npm/public/c', 'npm/public/found'], 'those public kept')
+  assert.deepEqual([refs, written.filter(key => key.startsWith('github/public/'))], [['https://github.com/Org/Dep.git/info/refs?service=git-upload-pack'], ['github/public/org/dep']],
+    'github.com asked whether it serves the github package\'s repository to anyone, which it does, kept by its name lowercased')
   reads.batched.length = 0
   reads.single.length = 0
   assert.deepEqual(await recheck(), first)
   assert.equal(github.length, repos.length, 'every listing is answered from the database')
   assert.equal(latest.length, 4, 'and whether each is public')
+  assert.equal(refs.length, 1, 'whether the repository is public too')
   assert.deepEqual(reads.batched, [['npm/public/a', 'github/advisories/org/a', 'npm/public/b', 'github/advisories/org/b', 'npm/public/c', 'github/advisories/org/c',
-    'npm/public/found', 'github/advisories/org/dep']])
+    'npm/public/found', 'github/public/org/dep', 'github/advisories/org/dep']])
   assert.deepEqual(reads.single, ['github/advisories/org/found'], 'a repository looked up is read alone')
 
   // A failed batch read is read key by key instead, not answered from GitHub nor npm.
@@ -271,7 +290,8 @@ test('an audit asks for the listings of the repositories it knows, and whether i
   assert.deepEqual(fallback, first)
   assert.equal(github.length, repos.length)
   assert.equal(latest.length, 4)
-  assert.equal(reads.single.length, repos.length + 4)
+  assert.equal(refs.length, 1)
+  assert.equal(reads.single.length, repos.length + 4 + 1)
 })
 
 test('whether an npm package is public is kept a month, shared through the database; a private one\'s never, and asked again', async t => {
@@ -311,16 +331,19 @@ test('whether an npm package is public is kept a month, shared through the datab
   assert.deepEqual(asked.toSorted(), ['/@acme/open/latest', '/@acme/secret/latest', '/open/latest', 'HEAD /@acme/secret'], 'a month on, each asked again')
 })
 
-test('audits batch what they ask for: github packages\' and soldeer repositories\' listings, npm packages\' public names, and the rest\'s listings only on a recheck', () => {
+test('audits batch what they ask for: github packages\' and soldeer repositories\' listings, npm packages\' and github packages\' public names, and the rest\'s listings only on a recheck', () => {
   const mixed = [
     { ecosystem: 'github', name: 'Org/Tool', versions: ['0.0.0'] },
     { ecosystem: 'soldeer', name: 'lib', versions: ['1.0.0'], github: 'org/lib' },
     { ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/dep' },
     { ecosystem: 'cargo', name: 'dep', versions: ['1.0.0'], github: 'org/dep' },
     { ecosystem: 'npm', name: 'unknown', versions: ['1.0.0'] },
+    { ecosystem: 'github', name: 'org/internal', versions: ['1.0.0'], internal: true },
   ]
-  assert.deepEqual(auditedKeys(mixed, false), ['github/advisories/org/tool', 'github/advisories/org/lib', 'npm/public/dep', 'npm/public/unknown'])
-  assert.deepEqual(auditedKeys(mixed, true), ['github/advisories/org/tool', 'github/advisories/org/lib', 'npm/public/dep', 'github/advisories/org/dep', 'npm/public/unknown'])
+  assert.deepEqual(auditedKeys(mixed, false), ['github/public/org/tool', 'github/advisories/org/tool', 'github/advisories/org/lib', 'npm/public/dep', 'npm/public/unknown',
+    'github/advisories/org/internal'], 'one said internal, never asked of OSV, read as its listing alone')
+  assert.deepEqual(auditedKeys(mixed, true), ['github/public/org/tool', 'github/advisories/org/tool', 'github/advisories/org/lib', 'npm/public/dep', 'github/advisories/org/dep',
+    'npm/public/unknown', 'github/advisories/org/internal'])
 })
 
 test('an abandoned audit leaves the database alone', async () => {

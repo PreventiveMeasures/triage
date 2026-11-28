@@ -1107,7 +1107,8 @@ test('persisted inventories exclude stubs per reason and retain scoped skipped d
     if (url === 'https://registry.npmjs.org/ws/latest') return Promise.resolve(Response.json({ name: 'ws', version: '8.21.1' }))
     if (url.includes('registry.npmjs.org')) return Promise.resolve(Response.json({}))
     if (url === OSV) return Promise.resolve(osvNone(options))
-    if (url === 'https://api.github.com/repos/org/dep') return Promise.resolve(Response.json({ full_name: 'org/dep', private: false }))
+    // github.com serves org/dep to anyone, as upstream asks before it asks OSV of it.
+    if (url === 'https://github.com/org/dep.git/info/refs?service=git-upload-pack') return Promise.resolve(new Response('', { status: 200 }))
     assert.match(url, /\/repos\/org\/dep\/security-advisories/u)
     return Promise.resolve(Response.json([]))
   })
@@ -1220,10 +1221,11 @@ for (const mode of ['refresh', 'expired', 'revoked', 'rejected']) {
       : { accessToken: 'expired-token', refreshToken: mode === 'expired' ? null : 'refresh-token', expiresAt: 1 })
     const calls = []
     t.mock.method(globalThis, 'fetch', async (url, init) => {
-      // OSV, asked of org/dep as an Action, with no credential.
-      if (url === OSV) {
-        assert.equal(new Headers(init.headers).get('authorization'), null)
-        return osvNone(init)
+      // Whether github.com serves org/dep to anyone, then OSV, asked of it as an
+      // Action, each with no credential.
+      if (url === OSV || url === 'https://github.com/org/dep.git/info/refs?service=git-upload-pack') {
+        assert.equal(new Headers(init?.headers).get('authorization'), null)
+        return url === OSV ? osvNone(init) : new Response('', { status: 200 })
       }
       calls.push(url)
       if (url === 'https://github.com/login/oauth/access_token') {
@@ -1232,16 +1234,16 @@ for (const mode of ['refresh', 'expired', 'revoked', 'rejected']) {
         if (mode === 'revoked') await h.db.setTeamMember(h.team, h.users.viewer.userId, { dependencies: false, security: false })
         return Response.json({ access_token: 'refreshed-token', expires_in: 3600 })
       }
-      // Whether org/dep is public, then its listing, each with the same credential.
-      assert.match(url, /^https:\/\/api\.github\.com\/repos\/org\/dep(?:\/security-advisories|$)/u)
+      // Its listing, with the viewer's credential.
+      assert.match(url, /^https:\/\/api\.github\.com\/repos\/org\/dep\/security-advisories/u)
       const authorization = new Headers(init.headers).get('authorization')
       if (mode === 'rejected' && authorization === 'Bearer rejected-token') return Response.json({ message: 'Bad credentials' }, { status: 401 })
       assert.equal(authorization, mode === 'expired' || mode === 'rejected' ? null : 'Bearer refreshed-token')
-      return url.endsWith('/repos/org/dep') ? Response.json({ full_name: 'org/dep', private: false }) : Response.json([])
+      return Response.json([])
     })
     const response = await h.send(`/api/bundles/${record.id}/advisories`, 'viewer')
     assert.equal(response.status, mode === 'revoked' ? 403 : 200)
-    assert.equal(calls.length, { refresh: 3, expired: 2, revoked: 1, rejected: 3 }[mode], 'a rejected token asked once, its fallback kept for the listing')
+    assert.equal(calls.length, { refresh: 2, expired: 1, revoked: 1, rejected: 2 }[mode], 'a rejected token asked once, the listing asked again without it')
     if (mode === 'revoked') assert.deepEqual(response.json(), { error: 'security-access-required' })
     else assert.deepEqual(response.json().advisories, [])
     if (mode === 'refresh') assert.equal((await h.db.getUserTokens(h.users.viewer.userId)).accessToken, 'refreshed-token')
