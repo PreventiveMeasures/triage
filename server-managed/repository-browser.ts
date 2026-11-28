@@ -286,9 +286,10 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
         && item.type === 'file' && !item.submodule_git_url && typeof item.size === 'number' && item.size >= 0 && item.size <= maxBytes
         && typeof item.sha === 'string' && /^[a-f\d]{40}$/iu.test(item.sha))
       // The entries stasis.config.json lists are suggested before any guess:
-      // a build takes them alone, with their options there.
+      // a build takes them alone, with their options there. Its patterns
+      // are matched in this listing, and the trees it names.
       const config = listed(STASIS_CONFIG, MAX_STASIS_CONFIG_BYTES)
-      const configEntryPoints = config ? await readConfigEntryPoints(config.sha, path, read) : []
+      const configEntryPoints = config ? await readConfigEntryPoints(config.sha, path, read, data) : []
       if (configEntryPoints.length > 0) return { entries, limited: data.length >= 1000, configEntryPoints }
       const manifest = listed('package.json', MAX_PACKAGE_BYTES)
       // Both optional suggestions, read together: neither fails, each

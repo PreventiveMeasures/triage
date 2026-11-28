@@ -78,6 +78,10 @@ They are built as `stasis bundle` builds them:
 
 - An entry point is listed when the nearest `stasis.config.json` at or above it that lists it in `entries` does.
   One may be in what the lockfile installs, such as a package's file in `node_modules`, which the repository doesn't hold: Stasis builds it from the tree it lays out.
+- An entry may be a glob pattern, such as `src/*.ts`: it lists the files it matches from the file's directory in its place, none in `node_modules` and none whose name a `*` would have to start with a `.`, as Stasis matches them.
+  Only `*` is matched here, within one name: a pattern holding `**`, or other glob syntax beside a `*` (`src/*.{js,ts}`), lists none, and one with other syntax but no `*` (`app/[id].ts`) lists the path it is.
+  Suggestions read at most 20 directories for patterns, the file's own among them.
+  A file a pattern matches that another entry also names fails the build (`422 config-invalid`), as Stasis refuses it.
 - Listed entry points are built from that file's directory, where Stasis builds each with its options there (see Stasis's [github-bundle Entries](https://github.com/PreventiveMeasures/stasis/blob/main/doc/github-bundle.md#entries)).
   They take no conditions, so the conditions chooser is hidden while only they are selected (`422 config-conditions` if a request gives some).
 - Listed entry points are never combined with others, or with another file's (`422 config-mixed`).

@@ -244,8 +244,30 @@ test('entries a stasis.config.json lists are never built with others, nor with c
   assert.deepEqual(solidity.builds[0].entries, ['contracts/Token.sol'], 'Solidity takes no conditions either way')
 })
 
+test('an entry a stasis.config.json’s pattern matches is listed, by a `*` within a name alone', async () => {
+  const files = [file('package.json'), file('app/package.json'), file('app/stasis.config.json')]
+  const contents = { 'app/stasis.config.json': config({ 'src/*.ts': {}, '*/index.js': {}, 'lib/**/*.js': {}, 'src/*.{js,jsx}': {} }) }
+  const f = await fixture(['app/src/main.ts', 'app/src/other.ts', 'app/bin/index.js'], files, { contents, conditions: null })
+  await f.run()
+  assert.equal(f.builds[0].directory, 'app')
+  assert.deepEqual(f.builds[0].entries, ['src/main.ts', 'src/other.ts', 'bin/index.js'])
+  for (const [entries, code] of [
+    [['app/src/main.ts', 'app/src/deep/main.ts'], 'config-mixed'],
+    [['app/src/.main.ts'], 'bad-conditions'],
+    [['app/lib/a/b.js'], 'bad-conditions'],
+    [['app/src/view.jsx'], 'bad-conditions'],
+  ]) {
+    const unlisted = await fixture(entries, files, { contents, conditions: null })
+    await assert.rejects(unlisted.run(), { message: code }, JSON.stringify(entries))
+  }
+  const named = await fixture(['app/src/main.ts'], files, { contents: { 'app/stasis.config.json': config({ 'src/*.ts': {}, './src/main.ts': {} }) }, conditions: null })
+  await assert.rejects(named.run(), error => error.message === 'config-invalid'
+    && error.cause.message.endsWith('entries "./src/main.ts" names the same entry as "src/*.ts": src/main.ts'), 'one a pattern and a path both name, as Stasis refuses it')
+  assert.equal(named.builds.length, 0)
+})
+
 test('a stasis.config.json whose entries Stasis can’t tell fails builds below it, which it may list', async () => {
-  for (const text of ['{', JSON.stringify({ entries: [] }), config({ '../index.js': {} }), config({ 'index.js': {}, './index.js': {} }), 'x'.repeat(256 * 1024 + 1)]) {
+  for (const text of ['{', JSON.stringify({ entries: [] }), config({ '../index.js': {} }), config({ 'index.js': {}, './index.js': {} }), config({ 'app/../*.js': {} }), 'x'.repeat(256 * 1024 + 1)]) {
     const f = await fixture(['app/other.js'], [file('stasis.config.json'), file('app/package.json')], { contents: { 'stasis.config.json': text } })
     await assert.rejects(f.run(), { message: 'config-invalid' })
     assert.equal(f.builds.length, 0)

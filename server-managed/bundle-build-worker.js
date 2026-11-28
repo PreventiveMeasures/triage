@@ -12,7 +12,7 @@ import { HttpError, createClient } from '@preventive/upstream/github.js'
 import { githubBundleFilename } from './bundle-build.ts'
 import { isDirectoryPackage } from '../common/managed/directory-packages.ts'
 import { bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
-import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesLockfiles, parseStasisConfig } from './stasis-config.ts'
+import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesEntry, namesLockfiles, parseStasisConfig } from './stasis-config.ts'
 
 // A bundle's JSON, before compression, at most: a project producing it is
 // what a build's heap is sized for (bundle-build.ts buildHeapLimitMib).
@@ -64,6 +64,17 @@ async function directoryConfig(configText, directory) {
   }
 }
 
+// Whether the stasis.config.json in `directory`, whose entries are `config`,
+// names `entry`: by its path, or by a pattern matching it. One naming it twice
+// Stasis refuses, config-invalid.
+function namesSelected(config, directory, entry) {
+  try {
+    return config !== null && namesEntry(config, posix.relative(`/${directory}`, `/${entry}`))
+  } catch (error) {
+    throw new Error('config-invalid', { cause: error })
+  }
+}
+
 // The directory of the stasis.config.json listing the selected entries: for
 // each entry, the nearest one at or above it whose `entries` names it. null
 // where none lists any. Stasis reads the one in the directory it builds from
@@ -72,8 +83,7 @@ async function directoryConfig(configText, directory) {
 async function listingConfig(input, configText) {
   const found = await Promise.all(input.entries.map(async entry => {
     for (let directory = parentOf(entry); ; directory = parentOf(directory)) {
-      const config = await directoryConfig(configText, directory)
-      if (config?.has(posix.relative(`/${directory}`, `/${entry}`))) return { entry, directory }
+      if (namesSelected(await directoryConfig(configText, directory), directory, entry)) return { entry, directory }
       if (!directory) return { entry, directory: null }
     }
   }))

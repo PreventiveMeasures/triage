@@ -1,10 +1,13 @@
 import { Buffer } from 'node:buffer'
 import { buildableEntry } from './bundle-build.ts'
 import { normalizeTeamPath } from './repo-path.ts'
-import { MAX_STASIS_CONFIG_BYTES, parseStasisConfig } from './stasis-config.ts'
+import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.ts'
 
 export const MAX_PACKAGE_BYTES = 256 * 1024
 const MAX_ENTRY_POINTS = 100
+// The directories a stasis.config.json's patterns are matched in, at most,
+// its own among them: past these, a pattern matches none of what is below.
+const MAX_PATTERN_LISTINGS = 20
 
 // Declared paths, not a Node resolver: never guess defaults, expand export
 // patterns, or execute package code. Keep every suggestion in its package.
@@ -35,11 +38,54 @@ export function packageEntryPoints(manifest: unknown, directory: string): string
   return [...paths]
 }
 
+type ListingEntry = { name?: unknown; path?: unknown; type?: unknown; sha?: unknown; submodule_git_url?: unknown }
+type ListedName = { name: string; directory: boolean; sha: string | null }
+
+const listingEntries = (listing: unknown): ListingEntry[] =>
+  Array.isArray(listing) ? listing.filter((entry): entry is ListingEntry => !!entry && typeof entry === 'object') : []
+const listedName = (name: unknown, directory: boolean, sha: unknown): ListedName[] =>
+  typeof name !== 'string' || !name || name.includes('/') || name === '.' || name === '..' ? []
+    : [{ name, directory, sha: typeof sha === 'string' && /^[a-f\d]{40}$/iu.test(sha) ? sha : null }]
+
+// The names of `directory` as its contents list them: each a directory's,
+// with its tree, or a file's (a symlink's too). A submodule's are none.
+const contentsNames = (listing: unknown, directory: string) => listingEntries(listing).flatMap(entry =>
+  entry.path !== (directory ? `${directory}/${String(entry.name)}` : entry.name) || entry.submodule_git_url ? []
+    : entry.type === 'dir' || ['file', 'symlink'].includes(entry.type as string) ? listedName(entry.name, entry.type === 'dir', entry.sha) : [])
+
+// The names a tree lists, as contentsNames gives them.
+const treeNames = (tree: unknown) => listingEntries(tree).flatMap(entry =>
+  entry.type === 'tree' || entry.type === 'blob' ? listedName(entry.path, entry.type === 'tree', entry.sha) : [])
+
+// The directories under a stasis.config.json's, as its patterns are matched
+// in them: its own as `listing`, its contents, names it, each below as the
+// tree its parent's names, read once, at most MAX_PATTERN_LISTINGS of them.
+// One past those, or whose tree can't be read, lists none.
+function patternListings(directory: string, listing: unknown, read: (suffix: string) => Promise<unknown>): (path: string) => Promise<ConfigListing | null> {
+  const listed = new Map<string, Promise<ListedName[] | null>>([['', Promise.resolve(contentsNames(listing, directory))]])
+  const list = (path: string): Promise<ListedName[] | null> => {
+    const known = listed.get(path)
+    if (known) return known
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    const name = path.slice(parent ? parent.length + 1 : 0)
+    const reading = listed.size >= MAX_PATTERN_LISTINGS ? Promise.resolve(null) : list(parent).then(async names => {
+      const tree = names?.find(entry => entry.name === name && entry.directory)?.sha
+      return tree ? treeNames((await read(`/git/trees/${tree}`) as { tree?: unknown } | null)?.tree) : null
+    }).catch(() => null)
+    listed.set(path, reading)
+    return reading
+  }
+  return list
+}
+
 // The entries a stasis.config.json in `directory` lists, as repository paths:
-// the ones a server build takes, which it builds with their options there.
-export function configEntryPoints(text: string, directory: string): string[] {
+// the ones a server build takes, which it builds with their options there. A
+// pattern's are the files it matches, as `list` lists the directories below
+// the file's ('' for its own).
+export async function configEntryPoints(text: string, directory: string, list: (path: string) => Promise<ConfigListing | null> = () => Promise.resolve(null)): Promise<string[]> {
+  const config = parseStasisConfig(text, directory)
   const paths: string[] = []
-  for (const key of parseStasisConfig(text, directory) ?? []) {
+  for (const key of config ? await configEntries(config, list) : []) {
     const path = directory ? `${directory}/${key}` : key
     if (buildableEntry(path) && paths.length < MAX_ENTRY_POINTS) paths.push(path)
   }
@@ -69,10 +115,12 @@ export async function readPackageEntryPoints(sha: string, directory: string, rea
 
 // A stasis.config.json whose entries Stasis can't tell lists none here;
 // building them reports why (config-invalid), as it does options Stasis refuses.
-export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>): Promise<string[]> {
+// Its patterns are matched in `listing`, the contents of its directory, and
+// the trees below it.
+export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = []): Promise<string[]> {
   try {
     const text = await readBlobText(sha, read, MAX_STASIS_CONFIG_BYTES)
-    return text === null ? [] : configEntryPoints(text, directory)
+    return text === null ? [] : await configEntryPoints(text, directory, patternListings(directory, listing, read))
   } catch {
     return []
   }
