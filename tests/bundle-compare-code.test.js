@@ -1777,18 +1777,13 @@ test('a Node script with no extension, told by its #! line, reads its templates 
   assert.match(renderText(element.render()), /Only whitespace changed in this file\./u, 'the code in its `${…}` reformatted, its value the same')
 })
 
-test('a Java file re-indented hides its indentation, and one with a text block shows it, saying why', t => {
+test('a Java file re-indented hides its indentation, though not blanks between other characters', t => {
   const plain = [{ 'src/A.java': 'class A {\n  void a() {}\n}\n' }, { 'src/A.java': 'class A {\n    void a() {}\n}\n' }]
-  const block = [{ 'src/B.java': 'String s = """\n    a\n      b\n    """;\n' }, { 'src/B.java': 'String s = """\n    a\n    b\n    """;\n' }]
-  assert.match(renderText(view('src/A.java', plain).render()), /accessible-label=Hide whitespace changes/u, 'offered where it hides indentation alone')
-  assert.doesNotMatch(renderText(view('src/B.java', block).render()), /accessible-label=Hide whitespace changes/u, 'not offered beside a text block')
+  assert.match(renderText(view('src/A.java', plain).render()), /accessible-label=Hide whitespace changes/u, 'offered where it hides indentation')
   const element = view('src/A.java', plain)
   element._setWhitespace(true)
   t.after(() => element._setWhitespace(false))
   assert.match(renderText(element.render()), /Only whitespace changed in this file\./u)
-  const shown = renderText(view('src/B.java', block).render())
-  assert.match(shown, /class=bundle-compare-diff-table/u, 'its whitespace changes show')
-  assert.match(shown, /Whitespace changes are shown: the file has multi-line strings or preformatted text, where indentation is part of the value\./u)
   const spaced = [{ 'src/C.java': 'int a  = 1;\n' }, { 'src/C.java': 'int a = 1;\n' }]
   assert.match(renderText(view('src/C.java', spaced).render()), /class=diff-row del[^]*class=diff-row add/u, 'blanks between other characters still a change')
 })

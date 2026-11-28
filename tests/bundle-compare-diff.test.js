@@ -793,20 +793,18 @@ describe('Code view model', () => {
     }
     for (const path of ['styles/a.css', 'styles/a.SCSS', 'styles/a.less']) assert.equal(language(path), 'css', path)
     // Languages whose strings aren't read: indentation alone hidden.
-    for (const [path, as] of [['index.html', 'markup'], ['icon.svg', 'markup'], ['pom.xml', 'markup'], ['index.php', 'php'], ['install.sh', 'shell'], ['src/a.c', 'brace'],
-      ['src/a.h', 'brace'], ['src/a.cpp', 'brace'], ['src/A.java', 'brace'], ['build.gradle.kts', 'brace'], ['main.go', 'brace'], ['src/lib.rs', 'brace'], ['App.cs', 'brace'],
-      ['App.swift', 'brace']]) {
-      assert.equal(language(path), as, path)
+    for (const path of ['index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go',
+      'src/lib.rs', 'App.cs', 'App.swift']) {
+      assert.equal(language(path), 'indent', path)
     }
-    assert.deepEqual(['js', 'css', 'markup', 'php', 'shell', 'brace', 'gradle', 'cmake'].map(whitespaceMode),
-      ['change', 'change', 'leading', 'leading', 'leading', 'leading', 'leading', 'leading'])
+    assert.deepEqual(['js', 'css', 'indent'].map(whitespaceMode), ['change', 'change', 'leading'])
     for (const path of ['tools/gen.py', '.github/workflows/ci.yml', 'Makefile', 'README.md', 'src/a.coffee', 'views/a.pug', 'styles/a.sass', 'data/a.tsv', 'src/Main.lagda',
       'src/App.vue', 'LICENSE', 'notes.txt', 'binding.gyp', 'pyproject.toml', 'src/a.jsonl', 'src/a.json.py']) {
       assert.equal(language(path), null, `${path}: whatever its type might be, its whitespace shows`)
     }
     // An extensionless script, by its #! line, one known whole.
-    for (const [line, as] of [['#!/usr/bin/env node', 'js'], ['#! /usr/bin/env node', 'js'], ['#!/usr/local/bin/node', 'js'], ['#!/usr/bin/env deno', 'js'], ['#!/bin/sh', 'shell'],
-      ['#!/bin/bash -e', 'shell']]) {
+    for (const [line, as] of [['#!/usr/bin/env node', 'js'], ['#! /usr/bin/env node', 'js'], ['#!/usr/local/bin/node', 'js'], ['#!/usr/bin/env deno', 'js'], ['#!/bin/sh', 'indent'],
+      ['#!/bin/bash -e', 'indent']]) {
       assert.equal(language('bin/tool', `${line}\nrun()\n`), as, line)
       assert.equal(language('bin/tool', line), as, `${line}, alone`)
     }
@@ -817,46 +815,23 @@ describe('Code view model', () => {
     assert.equal(language('bin/tool', 'run()\n'), null, 'nor one with no #! line')
     assert.equal(language('bin/tool', null), null, 'nor a side that is not text')
     // A stasis bundle's own format for the file, where it records one, over its name.
-    for (const [path, format, as] of [['src/a.js', 'module', 'js'], ['package.json', 'json', 'js'], ['CMakeLists.txt', 'cmake', 'cmake'], ['gradlew', 'shell', 'shell'],
-      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'brace'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
+    for (const [path, format, as] of [['src/a.js', 'module', 'js'], ['package.json', 'json', 'js'], ['CMakeLists.txt', 'cmake', 'indent'], ['gradlew', 'shell', 'indent'],
+      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'indent'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
       ['Podfile', 'podfile', null], ['ios/Podfile.lock', 'podfile-lock', null], ['fix.patch', 'patch', null], ['src/a.js', 'a-format-no-one-knows', null], ['x', 'constructor', null]]) {
       assert.equal(language(path, '', format), as, `${path} as ${format}`)
     }
   })
 
-  // A one-line string never holds a line's indentation, so where strings aren't read only indentation is hidden; a
-  // string or preformatted text running over lines is, so where a file has one, whitespace changes show.
-  test('where only indentation is hidden, a file with a string or text over lines shows its whitespace changes', () => {
+  // Where strings aren't read, only a line's indentation is hidden.
+  test('in a language whose strings are not read, only indentation is hidden', () => {
     assert.deepEqual(changeBlocks('  a()\n', '    a()\n', 'leading'), [], 're-indented')
     assert.deepEqual(changeBlocks('a()\n', '\ta()\n', 'leading'), [], 'indented from none')
     for (const [before, after, why] of [['a b\n', 'a  b\n', 'blanks between other characters'], ['a \n', 'a\n', 'blanks ending a line'], ['a\n', 'a', 'the last newline']]) {
       assert.equal(changeBlocks(before, after, 'leading').length, 1, why)
     }
-    const kept = (language, before, after) => whitespaceKept(language, before, after, changeBlocks(before, after, 'leading'))
-    for (const [language, before, after, why] of [
-      ['brace', 'class A {\n  void a() {}\n}\n', 'class A {\n    void a() {}\n}\n', 'Java re-indented'],
-      ['brace', 'if (a) {\n  puts("it\'s");\n}\n', 'if (a) {\n    puts("it\'s");\n}\n', 'C with a one-line string'],
-      ['brace', 'type A struct {\n  B int `json:"b"`\n}\n', 'type A struct {\n    B int `json:"b"`\n}\n', "Go's struct tags, each on its line"],
-      ['brace', 'switch (c) {\n  case \'"\': q();\n}\n', 'switch (c) {\n    case \'"\': q();\n}\n', "a C or Java character literal '\"'"],
-      ['brace', 'if r == \'`\' {\n  t()\n}\n', 'if r == \'`\' {\n    t()\n}\n', "a Go rune '`'"],
-      ['brace', 'fn f<\'a>(s: &\'a str) {\n  g("x");\n}\n', 'fn f<\'a>(s: &\'a str) {\n    g("x");\n}\n', "Rust's lifetimes, no character literal"],
-      ['markup', '<ul>\n  <li>a</li>\n</ul>\n', '<ul>\n    <li>a</li>\n</ul>\n', 'HTML re-indented'],
-      ['shell', '# don\'t panic\nif a; then\n  echo "it\'s"\nfi\n', '# don\'t panic\nif a; then\n    echo "it\'s"\nfi\n', "a shell script's comment and string"],
-      ['php', '<?php\n// it\'s\nif ($a) {\n  f();\n}\n', '<?php\n// it\'s\nif ($a) {\n    f();\n}\n', "PHP's comment"],
-    ]) assert.equal(kept(language, before, after), null, why)
-    for (const [language, before, after, why] of [
-      ['shell', 'cat > a.yml <<EOF\nkey:\n  a: 1\nEOF\n', 'cat > a.yml <<EOF\nkey:\n    a: 1\nEOF\n', 'a heredoc'],
-      ['brace', 'String s = """\n    a\n      b\n    """;\n', 'String s = """\n    a\n    b\n    """;\n', 'a Java text block'],
-      ['brace', 'let s = "a\n    b";\n', 'let s = "a\n  b";\n', 'a Rust string over lines'],
-      ['brace', 'auto s = R"(a\n    b)";\n', 'auto s = R"(a\n  b)";\n', 'a C++ raw string'],
-      ['brace', 's := `a\n    b`\n', 's := `a\n  b`\n', 'a Go raw string'],
-      ['brace', 'char *s = "a\\\n    b";\n', 'char *s = "a\\\n  b";\n', "a C string continued over a line's end"],
-      ['php', '$s = <<<EOT\n  a\n    b\nEOT;\n', '$s = <<<EOT\n  a\n  b\nEOT;\n', 'a PHP heredoc'],
-      ['markup', '<pre>\n  a\n    b\n</pre>\n', '<pre>\n  a\n  b\n</pre>\n', 'HTML <pre>'],
-      ['cmake', 'set(A [[\n  a\n]])\n', 'set(A [[\n    a\n]])\n', 'a CMake bracket argument'],
-    ]) assert.equal(kept(language, before, after), 'spans', why)
-    assert.deepEqual(whitespaceHidden('class A {\n  a();\n}\n', 'class A {\n    a();\n}\n', 'brace'), { hides: true, mixed: false, literal: false })
-    assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'brace'), { hides: false, mixed: false, literal: false }, 'blanks between other characters are not indentation')
+    assert.deepEqual(whitespaceHidden('class A {\n  a();\n}\n', 'class A {\n    a();\n}\n', 'indent'), { hides: true, mixed: false, literal: false })
+    assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'indent'), { hides: false, mixed: false, literal: false }, 'blanks between other characters are not indentation')
+    assert.equal(whitespaceKept('indent', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', 'leading')), 'mixed', 'tabs and spaces mixed still show')
   })
 
   test('changed lines pair with the added line they were edited into, in unified and split rows alike', () => {

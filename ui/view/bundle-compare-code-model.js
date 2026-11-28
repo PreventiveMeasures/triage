@@ -132,45 +132,25 @@ export function fileLineCounts(before, after) {
 // `blocks` (diff -b's by default) pair as unchanged lines that differ.
 export const hidesWhitespace = (before, after, blocks = changeBlocks(before, after, true)) => !blocksHold(before, after, blocks)
 
-// The languages a view hides whitespace changes in, and how (`mode`):
-// `change`, as diff -b, where it reads their strings (literalLines):
-// JavaScript, JSON, CSS; `leading`, only a line's indentation, where it
-// doesn't, as a one-line string never holds a line's indentation. For those,
-// what tells a string or preformatted text running over lines, whose
-// indentation is its value (spansLines): a quote left open at a line's end
-// (`quotes`, outside `comments` and character literals such as `'"'`, where
-// `chars`), or what opens one (`opens`: a heredoc,
-// `<pre>`). Python's, YAML's or a Makefile's indentation, and anything not
-// listed, show all of it.
-const MARKUP = /<(?:pre|textarea|listing|xmp|plaintext)\b|xml:space|white-space\s*:\s*pre/iu
-const LANGUAGES = {
-  brace: { mode: 'leading', quotes: '"`', comments: ['//'], chars: true, opens: null },
-  cmake: { mode: 'leading', quotes: '"', comments: ['#'], opens: /\[=*\[/u },
-  css: { mode: 'change' },
-  gradle: { mode: 'leading', quotes: '"\'', comments: ['//'], opens: null },
-  js: { mode: 'change' },
-  markup: { mode: 'leading', quotes: '"`', comments: [], opens: MARKUP },
-  php: { mode: 'leading', quotes: '"\'`', comments: ['//', '#'], opens: new RegExp(`${MARKUP.source}|<<<`, 'iu') },
-  shell: { mode: 'leading', quotes: '"\'`', comments: ['#'], opens: /<</u },
-}
-// A file's language (LANGUAGES), told by the format a stasis bundle records,
-// else by extension, or by a whole #! line known to run Node, Deno, Bun or a shell.
-const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescript', 'js'], ['commonjs-typescript', 'js'], ['json', 'js'], ['xml', 'markup'],
-  ['php', 'php'], ['shell', 'shell'], ['gradle', 'gradle'], ['cmake', 'cmake'],
-  ...['solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj'].map(format => [format, 'brace'])])
+// The languages a view hides whitespace changes in: `js` (JavaScript,
+// TypeScript, JSON) and `css`, as diff -b, their strings read (literalLines);
+// `indent`, the others listed, by their lines' indentation alone. Python's,
+// YAML's or a Makefile's indentation, and anything not listed, show all of it.
+// Told by the format a stasis bundle records, else by extension, or by a
+// whole #! line known to run Node, Deno, Bun or a shell.
+const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescript', 'js'], ['commonjs-typescript', 'js'], ['json', 'js'],
+  ...['xml', 'php', 'shell', 'gradle', 'cmake', 'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj']
+    .map(format => [format, 'indent'])])
 const EXTENSIONS = [
   [/\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc)$/u, 'js'],
   [/\.(?:css|scss|less)$/u, 'css'],
-  [/\.(?:html?|xhtml|xml|svg)$/u, 'markup'],
-  [/\.php$/u, 'php'],
-  [/\.(?:sh|bash|zsh)$/u, 'shell'],
-  [/\.(?:c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'brace'],
+  [/\.(?:html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
 ]
 const SCRIPTS = new Map([
   ...['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun']
     .map(line => [line, 'js']),
   ...['#!/bin/sh', '#! /bin/sh', '#!/bin/sh -e', '#!/usr/bin/env sh', '#!/bin/bash', '#! /bin/bash', '#!/bin/bash -e', '#!/usr/bin/env bash', '#!/bin/zsh',
-    '#!/usr/bin/env zsh', '#!/bin/dash'].map(line => [line, 'shell']),
+    '#!/usr/bin/env zsh', '#!/bin/dash'].map(line => [line, 'indent']),
 ])
 export function whitespaceLanguage(path, text = '', format = undefined) {
   if (typeof format === 'string') return FORMATS.get(format) ?? null
@@ -179,7 +159,7 @@ export function whitespaceLanguage(path, text = '', format = undefined) {
 }
 
 // How a language's whitespace changes are hidden: `change` or `leading`.
-export const whitespaceMode = language => LANGUAGES[language].mode
+export const whitespaceMode = language => (language === 'indent' ? 'leading' : 'change')
 
 // A stylesheet's strings, as risk reads them (risk/files/script.js): no `//`
 // comments, so `url(https://…)` is code.
@@ -256,44 +236,18 @@ function literalLines(language, text) {
   return pieces.map(list => list.join('\0'))
 }
 
-// Whether a text in a `leading` language has a string or preformatted text
-// running over lines (LANGUAGES): a quote it leaves open at a line's end, a
-// backslash escaping the next character but a newline, or what opens one.
-function spansLines(language, text) {
-  const { quotes, comments, chars, opens } = LANGUAGES[language]
-  if (opens?.test(text)) return true
-  let inside = null
-  for (let at = 0; at < text.length; at++) {
-    const char = text[at]
-    if (char === '\\' && text[at + 1] !== '\n') at++
-    else if (char === '\n') {
-      if (inside !== null) return true
-    } else if (inside !== null) {
-      if (char === inside) inside = null
-    } else if (chars && char === "'" && text[at + 2] === "'" && text[at + 1] !== '\n') at += 2
-    else if (quotes.includes(char)) inside = char
-    else if (comments.some(comment => text.startsWith(comment, at) && (comment !== '#' || at === 0 || /\s/u.test(text[at - 1])))) {
-      at = text.indexOf('\n', at) - 1
-      if (at < 0) break
-    }
-  }
-  return inside !== null
-}
-
 // Whether hiding whitespace, as `blocks` were found with it, hides a change of
 // a value: a line kept as unchanged that differs in its strings, templates or
-// regular expressions (`"a b"` and `"a  b"`, a template's line indented anew),
-// or, in a `leading` language, any where the file has a string or text
-// running over lines (spansLines). Each text is read only once a kept line differs.
+// regular expressions (`"a b"` and `"a  b"`, a template's line indented anew).
+// Only `js` and `css` are read; each text only once a kept line differs.
 export function hidesLiteralWhitespace(language, before, after, blocks) {
-  const leading = whitespaceMode(language) === 'leading'
+  if (whitespaceMode(language) !== 'change') return false
   const a = textLines(before), b = textLines(after)
   let ai = 0, bi = 0, news = null, olds = null
   for (let run = 0; run <= blocks.length; run++) {
     const end = run < blocks.length ? blocks[run].a0 : a.length
     for (; ai < end; ai++, bi++) {
       if (a[ai] === b[bi]) continue
-      if (leading) return spansLines(language, before) || spansLines(language, after)
       olds ??= literalLines(language, before)
       news ??= literalLines(language, after)
       if (olds[ai] !== news[bi]) return true
@@ -306,15 +260,13 @@ export function hidesLiteralWhitespace(language, before, after, blocks) {
 // Why hiding whitespace, as `blocks` were found with it, may not hide what it
 // would in a file of `language`, or null where it may: blanks of more than one
 // kind changing (`mixed`, which also takes blocks that are none for it), else
-// a value's whitespace (`literal`), or, where only indentation is hidden, a
-// string or text running over lines (`spans`). A view shows whitespace changes then.
+// a value's whitespace (`literal`). A view shows whitespace changes then.
 export const whitespaceKept = (language, before, after, blocks) => (hidesMixedWhitespace(before, after, blocks) ? 'mixed'
-  : hidesLiteralWhitespace(language, before, after, blocks) ? (whitespaceMode(language) === 'leading' ? 'spans' : 'literal') : null)
+  : hidesLiteralWhitespace(language, before, after, blocks) ? 'literal' : null)
 
 // What hiding whitespace would hide between two texts of `language`: whether
 // it hides a change (`hides`), and whether one mixes kinds of blank (`mixed`)
-// or is a value's (`literal`, whitespaceKept's `literal` or `spans`), neither
-// of which a view hides.
+// or is a value's (`literal`), neither of which a view hides.
 export function whitespaceHidden(before, after, language = 'js') {
   const blocks = changeBlocks(before, after, whitespaceMode(language))
   const mixed = hidesMixedWhitespace(before, after, blocks)

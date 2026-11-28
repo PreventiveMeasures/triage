@@ -113,7 +113,6 @@ const drawnCounts = (model, drawn) => ({ additions: model.additions, deletions: 
 const WHITESPACE_KEPT = {
   mixed: 'Whitespace changes are shown: hiding them would hide blanks of more than one kind changing.',
   literal: 'Whitespace changes are shown: some are inside strings, where they change the value.',
-  spans: 'Whitespace changes are shown: the file has multi-line strings or preformatted text, where indentation is part of the value.',
 }
 // The format a stasis bundle records for a file (its own spelling of the
 // file's language); undefined for another bundle, or a file it records none for.
@@ -1070,7 +1069,7 @@ export class BundleCompareCode extends LitElement {
     }
     // Whitespace changes hidden as the file's language has them (whitespaceMode:
     // diff -b, or indentation alone), only where it has one on both sides, and
-    // not where whitespaceKept keeps them (`mixed`, `literal`, `spans`, kept on
+    // not where whitespaceKept keeps them (`mixed`, `literal`, kept on
     // the model, `false` for none).
     const language = this._language(path, entry, contents)
     const unlisted = language === null
@@ -1110,13 +1109,11 @@ export class BundleCompareCode extends LitElement {
   }
 
   // The language a file's whitespace changes are hidden by (whitespaceLanguage):
-  // the new side's, or the side's that hides only indentation where the two
-  // hide it apart; null where either side's whitespace may mean something,
-  // its changes shown whatever the setting.
+  // the new side's, or `indent` where either side's is; null where either
+  // side's whitespace may mean something, its changes shown whatever the setting.
   _language(path, { basePath = path }, { before, after }) {
     const now = whitespaceLanguage(path, after, stasisFormat(this.other, path)), was = whitespaceLanguage(basePath, before, stasisFormat(this.base, basePath))
-    if (now === null || was === null) return null
-    return whitespaceMode(was) === 'leading' && whitespaceMode(now) !== 'leading' ? was : now
+    return now === null || was === null ? null : was === 'indent' ? was : now
   }
 
   // What hiding whitespace would hide between the texts a file shows, kept as
