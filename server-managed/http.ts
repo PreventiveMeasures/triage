@@ -5298,7 +5298,7 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
       if (change?.action === 'publish' || change?.action === 'save') {
         const patchOf = [patchRead, basePatchRead]
         const maps = files.map((list, at) => new Map<string, unknown>(npmFileRows(patchOf[at] ? patchedFiles(list, patchOf[at].files) : list)
-          .map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
+          .map(([path, size, text, digest, link]) => [path, text ?? { format: 'digest', size, digest, ...link === undefined ? {} : { link } }])))
         const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
         const diff = computeBundleDiff(before, after, () => '.')
         const changed: { path: string; basePath?: string }[] = [...diff.files.onlyBase, ...diff.files.onlyOther, ...diff.files.changed]

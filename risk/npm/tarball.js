@@ -1,10 +1,10 @@
 // A package's files from its tarball, as it holds them, whatever installs it
 // (npm renames a .gitignore .npmignore, pnpm and yarn keep it): gunzipped and
 // read as a tar archive by @preventive/archive, which refuses one malformed, a
-// name or a symlink that would climb out of it, and a name repeated as another
-// entry; each file at the path installers put it (npmTarLayout); a text
-// where it is UTF-8 with no NUL, else null. Held to the npm viewer's bounds
-// (server-managed/npm-packages.ts readNpmTar).
+// name that would climb out of it or an absolute symlink, and a name repeated
+// as another entry; each file at the path installers put it (npmTarLayout),
+// its symlinks too; a text where it is UTF-8 with no NUL, else null. Held to
+// the npm viewer's bounds (server-managed/npm-packages.ts readNpmTar).
 import { CompressionError, decompress } from '@preventive/archive/compression.js'
 import { ArchiveError, unpack } from '@preventive/archive/tar.js'
 
@@ -16,6 +16,11 @@ export const MAX_TAR_ENTRIES = 2 * MAX_PACKAGE_FILES
 // What its tar stream may unpack to, its headers and padding beside its
 // files, as npm-loads.ts bounds it (MAX_TAR_BYTES).
 export const MAX_TAR_BYTES = 96 * 1024 * 1024
+
+// How many levels above the archive a package's symlink may point. Any: one
+// is read for where it points, never followed, and Yarn installs it as it is
+// stored, out of the package or not, so it is told rather than refused.
+export const NPM_SYMLINKS_ABOVE = Number.MAX_SAFE_INTEGER
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -32,32 +37,37 @@ export function npmTarPath(storedName) {
 }
 
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, at) => byte === b[at])
+const sameFile = (a, b) => a.link === b.link && sameBytes(a.bytes, b.bytes)
+const encoder = new TextEncoder()
 
-// Every file a tar archive holds, by package path (npmTarPath): its bytes,
-// whether or not an installer installs it. A hard link is a file with its
-// target's bytes, as tar has it (npm and pnpm 12 skip it, pnpm 10 and 11
-// write it empty); a file at the package's own place (`package/.`) sits at
-// its name in the archive. Where the archive's own files conflict, it is
-// refused as `tarball-conflict`, rather than read as one installer does: two
-// files at one path, unless their bytes are the same (npm and pnpm install the
-// last, so a file under another top directory, or at the top, replaces one
-// under `package/` there); and a file where another lies within it, as in a
-// directory (npm keeps the file, pnpm the directory). Directories, symlinks
-// (a hard link to one among them) and devices hold no bytes of their own.
-// Past `maxFiles` files or `maxBytes` bytes, `package-too-large`.
-// `refuse(code)` throws.
+// Every file a tar archive holds, by package path (npmTarPath), whether or not
+// an installer installs it: `{ bytes }`, or `{ bytes, link }` for a symlink,
+// `link` its target as stored and `bytes` that target's UTF-8, as `readlink`
+// reads it (npm, pnpm and bun skip a symlink; Yarn installs it). A hard link
+// is the file it names again, its bytes or its symlink, as tar has it (npm and
+// pnpm 12 skip it, pnpm 10 and 11 write it empty); a file at the package's own
+// place (`package/.`) sits at its name in the archive. Where the archive's own
+// files conflict, it is refused as `tarball-conflict`, rather than read as one
+// installer does: two files at one path, unless they are the same (npm and
+// pnpm install the last, so a file under another top directory, or at the
+// top, replaces one under `package/` there); and a file where another lies
+// within it, as in a directory (npm keeps the file, pnpm the directory), or
+// past a symlink. Directories and devices hold no bytes of their own. Past
+// `maxFiles` files or `maxBytes` bytes, `package-too-large`. `refuse(code)`
+// throws.
 export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
   const files = new Map()
-  // The paths laid out as a tree, each name a file's bytes or a directory's
-  // Map, so each path is walked once to find a file and a directory at one place.
+  // The paths laid out as a tree, each name a file or a directory's Map, so
+  // each path is walked once to find a file and a directory at one place.
   const root = new Map()
-  // Each file's bytes by its name in the archive, which a hard link names.
+  // Each file by its name in the archive, which a hard link names.
   const named = new Map()
   let total = 0
   for (const { name, storedName, type, data, linkname } of entries) {
-    const bytes = type === 'hardlink' ? named.get(linkname) : type === 'file' || type === 'contiguous-file' ? data : undefined
-    if (bytes === undefined) continue
-    named.set(name, bytes)
+    const file = type === 'hardlink' ? named.get(linkname) : type === 'file' || type === 'contiguous-file' ? { bytes: data }
+      : type === 'symlink' ? { bytes: encoder.encode(linkname), link: linkname } : undefined
+    if (file === undefined) continue
+    named.set(name, file)
     const path = npmTarPath(storedName) || name
     const segments = path.split('/')
     let at = root
@@ -69,24 +79,24 @@ export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
     }
     const seen = at.get(segments.at(-1))
     if (seen !== undefined) {
-      if (seen instanceof Map || !sameBytes(seen, bytes)) refuse('tarball-conflict')
+      if (seen instanceof Map || !sameFile(seen, file)) refuse('tarball-conflict')
       continue
     }
-    at.set(segments.at(-1), bytes)
-    files.set(path, bytes)
-    total += bytes.length
+    at.set(segments.at(-1), file)
+    files.set(path, file)
+    total += file.bytes.length
     if (files.size > maxFiles || total > maxBytes) refuse('package-too-large')
   }
   return files
 }
 
-// The files of a tar archive, by path: their bytes, as installers lay them
-// out (npmTarLayout). Past MAX_TAR_ENTRIES it is given up on as
+// The files of a tar archive, by path, as installers lay them out
+// (npmTarLayout). Past MAX_TAR_ENTRIES it is given up on as
 // `package-too-large`, before any more of it is read.
 function npmTarFiles(tar) {
   let entries
   try {
-    entries = unpack(tar, { maxEntries: MAX_TAR_ENTRIES })
+    entries = unpack(tar, { maxEntries: MAX_TAR_ENTRIES, symlinksAbove: NPM_SYMLINKS_ABOVE })
   } catch (error) {
     if (error instanceof ArchiveError && error.limited) throw new Error('package-too-large', { cause: error })
     throw error
@@ -136,11 +146,13 @@ const sha256 = async bytes => `sha256-${btoa(String.fromCodePoint(...new Uint8Ar
 // map listing them (`kind: 'sourcemap'`): `json.sources` their paths, sorted,
 // `json.sourcesContent` their texts, `fileSizes` by path, and `npmBinaries`,
 // those that aren't text, `{ size, digest, runnable }` by path (npmRunnable),
-// which compare.js and
-// diff.js tell them by.
+// a symlink among them with its `link` and its target's size and digest,
+// which compare.js and diff.js tell them by.
 export async function npmTarballVersion(gzipped) {
   const files = [...npmTarFiles(await gunzip(gzipped))].toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-  const texts = files.map(([, bytes]) => npmFileText(bytes))
-  const binaries = await Promise.all(files.filter((_, at) => texts[at] === null).map(async ([path, bytes]) => [path, { size: bytes.length, digest: await sha256(bytes), runnable: npmRunnable(bytes) }]))
-  return { kind: 'sourcemap', json: { version: 3, sources: files.map(([path]) => path), sourcesContent: texts }, fileSizes: new Map(files.map(([path, bytes]) => [path, bytes.length])), npmBinaries: new Map(binaries) }
+  const texts = files.map(([, { bytes, link }]) => link === undefined ? npmFileText(bytes) : null)
+  const binaries = await Promise.all(files.filter((_, at) => texts[at] === null).map(async ([path, { bytes, link }]) => [path,
+    { size: bytes.length, digest: await sha256(bytes), ...link === undefined ? { runnable: npmRunnable(bytes) } : { runnable: false, link } }]))
+  return { kind: 'sourcemap', json: { version: 3, sources: files.map(([path]) => path), sourcesContent: texts },
+    fileSizes: new Map(files.map(([path, { bytes }]) => [path, bytes.length])), npmBinaries: new Map(binaries) }
 }

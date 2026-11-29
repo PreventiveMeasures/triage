@@ -79,7 +79,7 @@ A directory is read whole, and its own limits are separate from a package's.
 Past any of them the answer is `413 directory-too-large`.
 Code, Search and Compare then say why and list the subdirectories to open instead, while Treemap and Commits still work.
 
-Symlinks may point anywhere inside the repository.
+Symlinks may point anywhere inside the repository, and are listed with their targets.
 An absolute symlink, or one that climbs above the repository root, makes the directory `422 directory-unreadable`.
 So does any other tarball that holds no tree git writes, such as one with a file name that isn't UTF-8.
 A tarball that holds a tree other than the directory's is `502 github-malformed`.

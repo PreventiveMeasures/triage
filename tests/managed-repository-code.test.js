@@ -256,7 +256,7 @@ test('an admin reads the whole repository; a manager, or any team member, only t
   github(t)
   const root = await admin({ repoId: '1', ref: 'heads/main' })
   assert.equal(root.status, 200)
-  assert.deepEqual(root.body.files.map(([path]) => path), Object.keys(files))
+  assert.deepEqual(root.body.files.map(([path]) => path), [...Object.keys(files), ...Object.keys(links)].toSorted(), 'its symlinks too')
 
   const manager = await fixture(t)
   assert.deepEqual((await manager({ repoId: '1', ref: commit, path: 'src/allowed/lib' })).body.files.map(([path]) => path), ['util.js'])
@@ -277,12 +277,12 @@ test('an admin reads the whole repository; a manager, or any team member, only t
 test('a directory\'s symlinks may reach the repository\'s root, as a monorepo package\'s LICENSE does, and no further', async t => {
   const request = await fixture(t, { role: 'admin' })
   github(t)
-  for (const path of ['src/linked', 'src', '']) {
+  const digest = `sha256-${createHash('sha256').update('../../README.md').digest('base64')}`
+  for (const [path, at] of [['src/linked', 'LICENSE'], ['src', 'linked/LICENSE'], ['', 'src/linked/LICENSE']]) {
     const { status, body } = await request({ repoId: '1', ref: commit, path })
     assert.equal(status, 200, path)
-    assert.ok(!body.files.some(([file]) => file.endsWith('LICENSE')), `${path}: a link is no file to read`)
+    assert.deepEqual(body.files.find(([file]) => file === at), [at, '../../README.md'.length, null, digest, '../../README.md'], `${path}: a link listed with its target, no text`)
   }
-  assert.deepEqual((await request({ repoId: '1', ref: commit, path: 'src/linked' })).body.files.map(([path]) => path), ['index.js'])
   assert.deepEqual(await request({ repoId: '1', ref: commit, path: 'escape' }),
     { status: 422, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: { error: 'directory-unreadable' } },
     'a link past the root, as @preventive/archive refuses its tarball')
@@ -395,7 +395,7 @@ test('a directory of the default branch\'s head is kept in byte storage: opened 
   await request.settle()
   const kept = await request.kept()
   assert.equal(kept.length, 1)
-  assert.match(kept[0], /^cache\/repository-code\/1\/a{40}\/v1-[a-f\d]{64}\.json\.br$/u, 'by the repository, then the commit')
+  assert.match(kept[0], /^cache\/repository-code\/1\/a{40}\/v2-[a-f\d]{64}\.json\.br$/u, 'by the repository, then the commit')
   const read = asked.length
   const elsewhere = request.elsewhere()
   for (const ref of ['', 'heads/main', commit]) {

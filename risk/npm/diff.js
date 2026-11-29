@@ -13,13 +13,14 @@ import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 const RENAME_LIMIT = 250
 
 // Whether two sides hold the same file: text as text, one that isn't by its
-// digest (bundle-compare-diff.js sameContent).
-const same = (a, b) => a === b || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest)
+// digest, a symlink by its target (bundle-compare-diff.js sameContent).
+const same = (a, b) => a === b || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest && a.link === b.link)
 
-// A file's content as compareTrees reads it to find renames: its text, its
-// digest for one that isn't, or else its place in its list, so that only its
-// path pairs it (bundle-compare-diff.js treeData).
+// A file's content as compareTrees reads it to find renames: its text, a
+// symlink's target, its digest for one that isn't, or else its place in its
+// list, so that only its path pairs it (bundle-compare-diff.js treeData).
 const treeData = (content, at) => typeof content === 'string' ? `\0text\0${content.toWellFormed()}`
+  : typeof content?.link === 'string' ? `\0link\0${content.link}`
   : content?.format === 'digest' ? `\0digest\0${content.digest}` : `\0none\0${at}`
 
 // A build's content-hashed file (`assets/index-CyWAfh-p.js`, Vite's and

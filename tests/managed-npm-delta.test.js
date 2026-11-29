@@ -149,6 +149,22 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
+test('a symlink is no text to count, and told of as a binary file is: pointed elsewhere, or a file in its place', async () => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, file]) =>
+    typeof file === 'string' ? { path, bytes: Buffer.from(file) } : { path, bytes: Buffer.from(file.link), link: file.link })) })
+  const base = side('sha512-link-base', { 'a.js': 'a\n', 'index.js': { link: 'a.js' } })
+  const told = async (integrity, files) => {
+    const { additions, deletions, binary } = await npmDelta(base, side(integrity, files))
+    return { additions, deletions, binary }
+  }
+  assert.deepEqual(await told('sha512-link-same', { 'a.js': 'a\n', 'index.js': { link: 'a.js' } }), { additions: 0, deletions: 0, binary: false })
+  assert.deepEqual(await told('sha512-link-moved', { 'a.js': 'a\n', 'main.js': { link: 'a.js' } }), { additions: 0, deletions: 0, binary: false }, 'moved as it was')
+  assert.deepEqual(await told('sha512-link-retarget', { 'a.js': 'a\n', 'index.js': { link: '../other/a.js' } }), { additions: 0, deletions: 0, binary: true })
+  assert.deepEqual(await told('sha512-link-file', { 'a.js': 'a\n', 'index.js': 'a.js' }), { additions: 1, deletions: 0, binary: true },
+    'a file of the bytes its target spelled in its place, its line counted, the symlink gone')
+})
+
 test('a delta\'s files are read only once its turn comes, two at a time, and one asked again meanwhile shares the first\'s', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const read = []

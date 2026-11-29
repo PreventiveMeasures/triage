@@ -43,6 +43,15 @@ describe('computeBundleDiff', () => {
     assert.deepEqual(diff.files.onlyBase.map(row => [row.path, row.bytes]), [['a/gone.bin', 4]])
   })
 
+  it('compares a symlink by its target, never the same as a file of its bytes', () => {
+    const link = target => ({ format: 'digest', digest: 'sha256-same', size: 4, link: target })
+    const base = m({ 'a/same': link('b.js'), 'a/moved': link('b.js'), 'a/swapped': link('b.js') })
+    const other = m({ 'a/same': link('b.js'), 'a/moved': link('c.js'), 'a/swapped': { format: 'digest', digest: 'sha256-same', size: 4 } })
+    const diff = computeBundleDiff(base, other, firstSeg)
+    assert.equal(diff.totals.unchangedFiles, 1)
+    assert.deepEqual(diff.files.changed.map(row => row.path), ['a/moved', 'a/swapped'])
+  })
+
   it('compares what stasis bundles record of a file beside its bytes: its format, execute bit and being an entry point', () => {
     // Each side's record of its files, as bundleFileMeta reads a stasis bundle's.
     const stasis = (formats, executable = [], entries = []) => bundleFileMeta({ kind: 'stasis', bundle: { formats: m(formats), executable: new Set(executable), entries: new Set(entries) } })

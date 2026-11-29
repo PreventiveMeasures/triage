@@ -23,13 +23,13 @@ import { opened } from './pretty-print.ts'
 export const emptySide = (): BundleDetails => ({ integrity: '(empty)', kind: 'sourcemap', size: 0, json: { version: 3, sources: [], sourcesContent: [] } })
 
 // A version's files as the viewer reads them for a comparison (ui/view/npm-package.js
-// npmPackageDetails): its texts, and those that are not text by their size and digest.
-export function npmComparedSide(integrity: string, files: NpmPackageFile[]): BundleDetails & { npmBinaries: Map<string, { size: number; digest: string }> } {
+// npmPackageDetails): its texts, and those that are not text by their size and digest, a symlink with its target.
+export function npmComparedSide(integrity: string, files: NpmPackageFile[]): BundleDetails & { npmBinaries: Map<string, { size: number; digest: string; link?: string }> } {
   const rows = npmFileRows(files)
   return {
     integrity, kind: 'sourcemap', size: 0,
     json: { version: 3, sources: rows.map(([path]) => path), sourcesContent: rows.map(([, , text]) => text) },
-    npmBinaries: new Map(rows.flatMap(([path, size, text, digest]) => (text === null ? [[path, { size, digest: digest! }] as const] : []))),
+    npmBinaries: new Map(rows.flatMap(([path, size, text, digest, link]) => (text === null ? [[path, { size, digest: digest!, ...link === undefined ? {} : { link } }] as const] : []))),
   }
 }
 

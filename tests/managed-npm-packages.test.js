@@ -123,10 +123,10 @@ test('tarballs unpack to package paths, as installers lay them out', () => {
     { name: 'other-root/index.js', data: 'module.exports = 1\n' },
     { name: 'other-root/bin.dat', data: Buffer.from([0, 1, 2]) },
   ]))
-  assert.deepEqual(files.map(file => [file.path, Buffer.from(file.bytes).toString()]), [
-    ['a/b.js', 'b'], ['bin.dat', '\0\u0001\u0002'], ['from-gnu.js', 'gnu'], ['from-pax.js', 'pax'], ['index.js', 'module.exports = 1\n'], ['top.js', 'at the top'],
-    ['very/long/deep/name.js', 'prefixed'], ['文档/说明.md', 'utf8'],
-  ], 'pax lengths count bytes, not characters')
+  assert.deepEqual(files.map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]]), [
+    ['a/b.js', 'b'], ['bin.dat', '\0\u0001\u0002'], ['from-gnu.js', 'gnu'], ['from-pax.js', 'pax'], ['index.js', 'module.exports = 1\n'], ['link', 'index.js', 'index.js'],
+    ['top.js', 'at the top'], ['very/long/deep/name.js', 'prefixed'], ['文档/说明.md', 'utf8'],
+  ], 'pax lengths count bytes, not characters; a symlink its target, its bytes that target\'s')
   assert.equal(npmFileText(files[1].bytes), null, 'binary has no text')
   assert.equal(npmFileText(Buffer.from([0xff, 0xfe])), null)
   assert.equal(npmFileText(Buffer.from('\uFEFFtext')), '\uFEFFtext', 'a BOM is kept, as the bytes have it')
@@ -136,17 +136,18 @@ test('tarballs unpack to package paths, as installers lay them out', () => {
     [[{ name: 'package/../escape.js', data: 'nope' }], 'a name climbing out'],
     [[{ name: 'package/index.js', data: 'one' }, { name: 'package/index.js', data: 'two' }], 'a name repeated as another entry'],
     [[{ name: 'package/a', data: 'file' }, { name: 'package/a/b.js', data: 'inside' }], 'an entry inside a file'],
-    [[{ name: 'package/link', type: '2', linkname: '../../outside' }], 'a symlink climbing out'],
     [[{ name: 'package/link', type: '2', linkname: '/etc/passwd' }], 'an absolute symlink'],
   ]) assert.throws(() => readNpmTar(tar(entries)), refused, why)
   assert.throws(() => readNpmTar(tar([{ name: 'package/a', data: Buffer.alloc(MAX_NPM_PACKAGE_BYTES + 1) }])), /package-too-large/u)
   // Directories count as entries, though none is a file: given up on at the one past the bound.
   const dirs = Array.from({ length: MAX_NPM_TAR_ENTRIES + 1 }, (_, i) => ({ name: `package/d${i}/`, type: '5' }))
   assert.throws(() => readNpmTar(tar(dirs)), (err) => err instanceof NpmPackageError && err.status === 413 && err.message === 'package-too-large')
-  // A symlink climbs above the archive only where the caller lets it.
-  const above = tar([{ name: 'package/LICENSE', type: '2', linkname: '../../LICENSE' }])
-  assert.throws(() => readNpmTar(above), refused)
-  assert.deepEqual(readNpmTar(above, { symlinksAbove: 1 }), [])
+  // A package's symlink is read wherever it points, as Yarn installs it there; a directory's climbs above it only where
+  // the caller lets it.
+  const above = tar([{ name: 'package/LICENSE', type: '2', linkname: '../../../.npmrc' }])
+  assert.deepEqual(readNpmTar(above).map(file => [file.path, file.link]), [['LICENSE', '../../../.npmrc']])
+  assert.throws(() => readNpmTar(above, { symlinksAbove: 1 }), refused)
+  assert.deepEqual(readNpmTar(above, { symlinksAbove: 2 }).map(file => file.link), ['../../../.npmrc'])
 })
 
 // npm and pnpm each drop the first component of a name as stored, whatever it is, and pnpm installs a file under no
@@ -166,14 +167,15 @@ test('tarballs read as npm and pnpm lay them out, whatever their top directory',
 })
 
 // Every file is read, whether or not an installer installs it: npm and pnpm 12 skip a hard link and pnpm 10 and 11
-// write it empty, but tar gives it its target's bytes.
+// write it empty, but tar gives it its target's bytes; npm, pnpm and bun skip a symlink, which Yarn installs.
 test('a hard link is read as a file with its target\'s bytes, and a file stored as `package/.` at `package`', () => {
-  const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString()])
+  const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]])
   assert.deepEqual(read([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' },
     { name: 'package/again.js', type: '1', linkname: 'package/index.js' }, { name: 'other/real.js', type: '1', linkname: './package/real.js' }]),
   [['again.js', 'real'], ['index.js', 'real'], ['real.js', 'real']], 'a link to a link, and one under another top directory at a path the same file holds')
   assert.deepEqual(read([{ name: 'package/index.js', data: '1' }, { name: 'package/link', type: '2', linkname: 'index.js' },
-    { name: 'package/hard', type: '1', linkname: 'package/link' }]), [['index.js', '1']], 'a hard link to a symlink is that symlink again')
+    { name: 'package/hard', type: '1', linkname: 'package/link' }]), [['hard', 'index.js', 'index.js'], ['index.js', '1'], ['link', 'index.js', 'index.js']],
+  'a hard link to a symlink is that symlink again')
   assert.deepEqual(read([{ name: 'package/.', data: 'file' }]), [['package', 'file']], 'at its name in the archive, as no installer installs it')
   assert.throws(() => readNpmTar(tar([{ name: 'package/real.js', data: 'real' }, { name: 'other/real.js', data: 'fake' },
     { name: 'package/x', type: '1', linkname: 'package/real.js' }])), (err) => err instanceof NpmPackageError && err.message === 'tarball-conflict')
@@ -190,9 +192,13 @@ test('a tarball installers would install other than one set of files from is ref
     [[{ name: 'package/real.js', data: 'real' }, { name: 'other/index.js', type: '1', linkname: 'package/real.js' }, { name: 'package/index.js', data: '1' }],
       'a hard link with other bytes than the file at its path'],
     [[{ name: 'package/.', data: 'file' }, { name: 'other/package', data: 'other' }], 'a file stored as `package/.` at a path another file holds'],
+    [[{ name: 'package/index.js', data: '' }, { name: 'other/index.js', type: '2', linkname: '../package/index.js' }], 'a symlink at a path a file holds'],
+    [[{ name: 'package/a.js', type: '2', linkname: 'b.js' }, { name: 'other/a.js', type: '2', linkname: 'c.js' }], 'two symlinks at one path pointing apart'],
+    [[{ name: 'package/lib', type: '2', linkname: 'src' }, { name: 'other/lib/a.js', data: 'a' }], 'a file past a symlink'],
   ]) assert.throws(() => readNpmTar(tar(entries)), conflict, why)
   assert.deepEqual(readNpmTar(tar([{ name: 'package/', type: '5' }, { name: 'link', type: '2', linkname: 'package/index.js' }, { name: 'package/index.js', data: '' },
-    { name: 'other/index.js', type: '2', linkname: '../package/index.js' }])).map(file => file.path), ['index.js'], 'a directory or a symlink skipped, as every installer skips it')
+    { name: 'package/fifo', type: '6' }, { name: 'other/link', type: '2', linkname: 'package/index.js' }])).map(file => [file.path, file.link]),
+  [['index.js', undefined], ['link', 'package/index.js']], 'a directory and a device skipped, as they hold no bytes; a symlink twice at one path, to one target, read once')
 })
 
 test('the viewer reads an exact public version\'s document from the database once npm answered it; a dist-tag from npm each time', async t => {

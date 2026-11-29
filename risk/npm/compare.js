@@ -7,7 +7,7 @@
 // known), and `files` how they differ (diff.js npmFilesDiff): `onlyOther`, the
 // files the open version adds, and `changed`, those it changes, each `{ path,
 // renamedFrom?, modified? }`, by its path in the open version.
-import { bundleFileSizes, bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { bundleFileLink, bundleFileSizes, bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { npmLoadedScripts, npmVersionFileRisk, npmVersionHosts } from './files.js'
 import { npmHostFinding } from './held.js'
 import { HOST_TAGS, npmHostSeverity, npmHostsTagged } from '../files/hosts.js'
@@ -50,7 +50,8 @@ function npmWokenFiles(base, other, files) {
 // an obfuscator's fingerprint where the one compared with had none
 // (`obfuscated`); and a code file it adds or changes that isn't text, where
 // the one compared with's was text, or no code, or none (npmBinaryCode,
-// `binary-code`). Then in orange what any of its files runs beyond itself that
+// `binary-code`), a symlink no code that isn't text but one (held.js
+// `held-symlinks`). Then in orange what any of its files runs beyond itself that
 // `runs-code` doesn't name, kept from the version compared with
 // (`kept-runs-code`, `kept-credentials`). A renamed file by its old path; one renamed alone,
 // unchanged, holds what it held. A file become unreadable calls for less
@@ -69,6 +70,7 @@ function npmFileFindings(base, other, files, major) {
   const woken = npmWokenFiles(base, other, files)
   const touched = [...new Set([...files.onlyOther, ...changed, ...woken])]
   const sizes = bundleFileSizes(other)
+  const binaryCode = (version, path, readability) => bundleFileLink(version, path) === undefined && npmBinaryCode(path, readability, npmLoadedScripts(version).has(path))
   // The files that hold what they didn't before, each with that.
   const gained = key => touched.map(row => ({ path: row.path, added: npmFoundAdded(after(row)[key], before(row)?.[key] ?? null) })).filter(row => row.added)
   const exfiltration = gained('exfiltration'), runsCode = gained('runsCode')
@@ -91,8 +93,8 @@ function npmFileFindings(base, other, files, major) {
         ...rebuiltWithMap(base, other, row.path, row.renamedFrom ?? row.path) ? { rebuilt: true } : {} }))) },
     { id: 'obfuscated', severity: 'critical', files: touched.filter(row => after(row).readability.obfuscation && !before(row)?.readability.obfuscation)
       .map(row => ({ path: row.path, obfuscation: after(row).readability.obfuscation })) },
-    { id: 'binary-code', severity: 'critical', files: touched.filter(row => npmBinaryCode(row.path, after(row).readability, npmLoadedScripts(other).has(row.path))
-      && !npmBinaryCode(row.renamedFrom ?? row.path, before(row)?.readability, npmLoadedScripts(base).has(row.renamedFrom ?? row.path)))
+    { id: 'binary-code', severity: 'critical', files: touched.filter(row => binaryCode(other, row.path, after(row).readability)
+      && !binaryCode(base, row.renamedFrom ?? row.path, before(row)?.readability))
       .map(row => ({ path: row.path, bytes: sizes.get(row.path) })) },
     { id: 'kept-runs-code', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeWithout) },
     { id: 'kept-credentials', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeTagged) },

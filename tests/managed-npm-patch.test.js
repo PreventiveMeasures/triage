@@ -96,6 +96,13 @@ test('a patch is read as git writes a diff, and applied as pnpm applies it: each
     assert.throws(() => patchedFiles(files(before), patch), failure('patch-does-not-apply'), why)
   }
   assert.equal(texts(patchedFiles(files({ ...PACKAGE, 'added.js': 'there\n' }), patch))['added.js'], 'added\nlast', 'one it adds written over one there')
+  // A symlink, which pnpm never installs, is none to change, delete or move; one the patch leaves is kept as it is, and
+  // one it adds a file at gives way to that file.
+  const linked = path => [...files(PACKAGE).filter(file => file.path !== path), { path, bytes: Buffer.from('elsewhere.js'), link: 'elsewhere.js' }]
+  for (const path of ['index.js', 'gone.js', 'old name.js']) assert.throws(() => patchedFiles(linked(path), patch), failure('patch-does-not-apply'), `${path} a symlink`)
+  assert.deepEqual(patchedFiles([...files(PACKAGE), { path: 'link', bytes: Buffer.from('index.js'), link: 'index.js' }], patch).find(file => file.path === 'link'),
+    { path: 'link', bytes: Buffer.from('index.js'), link: 'index.js' }, 'one it leaves kept')
+  assert.equal(patchedFiles(linked('added.js'), patch).find(file => file.path === 'added.js').link, undefined, 'one it adds a file in place of, a file')
   // Its lines the same but for the space they end in, those it keeps kept as
   // the file has them.
   const spaced = parsePatch('diff --git a/w.js b/w.js\n--- a/w.js\n+++ b/w.js\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n')

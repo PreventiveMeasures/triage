@@ -18,6 +18,7 @@ import { npmAddedDependency } from '../risk/npm/new-dependency.js'
 import { npmOldVersion } from '../risk/npm/old-version.js'
 import { npmAccountStanding } from '../risk/npm/release.js'
 import { npmCombinedFindings } from '../risk/npm/combined.js'
+import { npmHeldFindings } from '../risk/npm/held.js'
 import { npmAssessmentOf } from '../risk/npm/assess.js'
 import { npmPublicFacts } from '../risk/npm/registry.js'
 import { npmSettledDownloads } from '../risk/npm/downloads.js'
@@ -1038,6 +1039,32 @@ test('a tarball is read as installers lay it out, and refused where they would i
   assert.deepEqual(linked.json.sources, ['index.js', 'real.js'], "a hard link read as a file with its target's bytes, though npm skips it and pnpm 10 and 11 write it empty")
   npm(t, [{ name: 'shadowed', versions: [shadowed] }])
   await assert.rejects(assessNpm('shadowed', '1.0.0', { now: NOW, downloads: false }), error => error instanceof NpmRiskError && error.code === 'tarball-conflict')
+})
+
+// npm, pnpm and bun skip a tarball's symlinks; Yarn installs each as it is stored, so what runs at its path is the file it
+// points to: another package's (`../other/index.js`), or one past node_modules, anywhere on the machine.
+test('a symlink is read for where it points and told as one the version holds, red where it points out of the package', async t => {
+  const linked = version('linked', '1.0.0', { 'package.json': '{}' }, {}, ago(30))
+  linked.tgz = gzipSync(tar([{ name: 'package/package.json', data: '{"name":"linked","version":"1.0.0","main":"index.js"}' },
+    { name: 'package/real.js', data: 'module.exports = 1\n' }, { name: 'package/index.js', type: '2', linkname: '../other/index.js' },
+    { name: 'package/lib', type: '2', linkname: '.' }, { name: 'package/home', type: '2', linkname: '../../../../.npmrc' }]))
+  linked.doc.dist.integrity = `sha512-${createHash('sha512').update(linked.tgz).digest('base64')}`
+  const read = await npmTarballVersion(linked.tgz)
+  assert.deepEqual([read.json.sources, read.json.sourcesContent.map(text => text === null)],
+    [['home', 'index.js', 'lib', 'package.json', 'real.js'], [true, true, true, false, false]], 'listed, as no text')
+  assert.deepEqual(read.npmBinaries.get('index.js'), { size: 17, digest: `sha256-${createHash('sha256').update('../other/index.js').digest('base64')}`, runnable: false,
+    link: '../other/index.js' }, 'its target, sized and digested as `readlink` reads it')
+  npm(t, [{ name: 'linked', versions: [linked] }])
+  const { findings } = await assessNpm('linked', '1.0.0', { now: NOW, downloads: false })
+  assert.deepEqual(findings.find(({ id }) => id === 'held-symlinks'), { id: 'held-symlinks', severity: 'critical', files: [
+    { path: 'home', link: '../../../../.npmrc', outside: true }, { path: 'index.js', link: '../other/index.js', outside: true }, { path: 'lib', link: '.' }] })
+  assert.ok(!findings.some(({ id }) => id === 'binary-code'), 'a symlink named as code is no code that isn\'t text')
+  const inside = await npmTarballVersion(gzipSync(tar([{ name: 'package/package.json', data: '{}' }, { name: 'package/a.js', type: '2', linkname: 'lib/b.js' }])))
+  assert.deepEqual(npmHeldFindings({ ...inside, npm: { manifest: {} } }).find(({ id }) => id === 'held-symlinks'),
+    { id: 'held-symlinks', severity: 'high', files: [{ path: 'a.js', link: 'lib/b.js' }] }, 'orange where every one points within the package')
+  const retargeted = await npmTarballVersion(gzipSync(tar([{ name: 'package/package.json', data: '{}' }, { name: 'package/a.js', type: '2', linkname: 'lib/c.js' }])))
+  assert.deepEqual(npmFilesDiff(inside, retargeted).changed, [{ path: 'a.js', modified: true }], 'pointed elsewhere, it changed')
+  assert.deepEqual(npmFilesDiff(inside, inside).changed, [], 'to the same target, it did not')
 })
 
 test('a tarball @preventive/archive refuses is npm\'s answer unread, saying why', async t => {

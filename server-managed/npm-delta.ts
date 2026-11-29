@@ -57,12 +57,12 @@ function counted(base: [string, string][], other: [string, string][], deadline: 
 }
 
 // A side's text files, by path, how long their texts are, and its other,
-// binary, files.
+// binary, files, its symlinks among them.
 function texts(files: NpmPackageFile[] | null) {
   let length = 0
   const binaries: NpmPackageFile[] = []
   const read = (files ?? []).flatMap(file => {
-    const text = npmFileText(file.bytes)
+    const text = file.link === undefined ? npmFileText(file.bytes) : null
     if (text === null) { binaries.push(file); return [] }
     length += text.length
     return [[file.path, text] as [string, string]]
@@ -70,29 +70,30 @@ function texts(files: NpmPackageFile[] | null) {
   return { read, length, binaries }
 }
 
-const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(b)
-const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('base64')
+const same = (a: NpmPackageFile, b: NpmPackageFile) => a.link === b.link && Buffer.from(a.bytes.buffer, a.bytes.byteOffset, a.bytes.byteLength).equals(b.bytes)
+// A symlink's apart from a file's of the same bytes.
+const digest = ({ bytes, link }: NpmPackageFile) => `${link === undefined ? '' : 'link:'}${createHash('sha256').update(bytes).digest('base64')}`
 
 // Whether `news`, a side's binary files, differ from `olds`, the other's:
 // one added, removed or changed, one moved where it is the same as one that
 // was elsewhere not, matched by their digests, each file looked at once.
 function binaryChanged(olds: NpmPackageFile[], news: NpmPackageFile[]): boolean {
   if (olds.length !== news.length) return true
-  const left = new Map(olds.map(({ path, bytes }) => [path, bytes]))
-  const moved: Uint8Array[] = []
-  for (const { path, bytes } of news) {
-    const was = left.get(path)
-    if (was && same(was, bytes)) left.delete(path)
-    else moved.push(bytes)
+  const left = new Map(olds.map(file => [file.path, file]))
+  const moved: NpmPackageFile[] = []
+  for (const file of news) {
+    const was = left.get(file.path)
+    if (was && same(was, file)) left.delete(file.path)
+    else moved.push(file)
   }
   // Those not where they were, by their digests, as many of each as there are.
   const unmoved = new Map<string, number>()
-  for (const bytes of left.values()) {
-    const key = digest(bytes)
+  for (const file of left.values()) {
+    const key = digest(file)
     unmoved.set(key, (unmoved.get(key) ?? 0) + 1)
   }
-  return moved.some(bytes => {
-    const key = digest(bytes)
+  return moved.some(file => {
+    const key = digest(file)
     const count = unmoved.get(key) ?? 0
     if (count === 0) return true
     unmoved.set(key, count - 1)

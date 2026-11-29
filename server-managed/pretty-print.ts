@@ -149,9 +149,9 @@ async function npmPrintable(doc: NpmVersionDocument): Promise<Array<PrettyReques
   const load = loadNpmFiles(doc)
   const files: Array<PrettyRequest & { text: string }> = []
   try {
-    for (const { path, bytes } of await load.result) {
+    for (const { path, bytes, link } of await load.result) {
       const extension = prettyExtension(path)
-      if (extension === null || bytes.byteLength > MAX_PRETTY_BYTES) continue
+      if (extension === null || link !== undefined || bytes.byteLength > MAX_PRETTY_BYTES) continue
       const text = npmFileText(bytes)
       if (text !== null && needsPrettyPrint(path, text)) files.push({ path, hash: await npmFileHash(bytes), extension, text })
     }
@@ -281,10 +281,10 @@ async function bundleSide(details: Parameters<typeof bundlePackageDirs>[0], scop
 const noFiles = (): ComparedSide => ({ side: 'base', files: [], hashes: new Map(), packageDirs: null, kept: () => Promise.resolve(null),
   made: () => Promise.reject(new PrettyError(404, 'no-file')) })
 
-// A version's files by path, from one load of them.
+// A version's files by path, from one load of them, its symlinks, no text, left out.
 async function npmFiles(doc: NpmVersionDocument): Promise<Array<[string, Uint8Array]>> {
   const load = loadNpmFiles(doc)
-  try { return (await load.result).map(({ path, bytes }) => [path, bytes]) }
+  try { return (await load.result).flatMap(({ path, bytes, link }) => link === undefined ? [[path, bytes] as [string, Uint8Array]] : []) }
   finally { load.release() }
 }
 
@@ -382,10 +382,10 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
         const load = loadNpmFiles(doc)
         let text: string | null
         try {
-          const bytes = (await load.result).find(entry => entry.path === request.path)?.bytes
-          if (!bytes) throw new PrettyError(404, 'no-file')
-          if (await npmFileHash(bytes) !== request.hash) throw new PrettyError(409, 'hash-mismatch')
-          text = npmFileText(bytes)
+          const file = (await load.result).find(entry => entry.path === request.path)
+          if (!file) throw new PrettyError(404, 'no-file')
+          if (await npmFileHash(file.bytes) !== request.hash) throw new PrettyError(409, 'hash-mismatch')
+          text = file.link === undefined ? npmFileText(file.bytes) : null
         } finally { load.release() }
         if (text === null) throw new PrettyError(422, 'unformattable')
         return text

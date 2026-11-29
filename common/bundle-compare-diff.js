@@ -82,10 +82,11 @@ function byteLen(content) {
 // resource arrives as a fresh `{ format: 'base64', data }` on each side,
 // so it compares by its spelling — identity would call every image
 // changed. A file that is text on one side and base64 on the other has
-// changed. An npm package's binary file compares by its digest.
+// changed. An npm package's binary file compares by its digest, a symlink by
+// its target, never the same as a file.
 function sameContent(a, b) {
   return a === b || (a?.format === 'base64' && b?.format === 'base64' && a.data === b.data)
-    || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest)
+    || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest && a.link === b.link)
 }
 
 // What a stasis bundle records of a file beside its bytes: the format it
@@ -132,11 +133,12 @@ function byBytesThenKey(key) {
 
 // A file's content as compareTrees reads it to find renames, each kind tagged
 // apart: text as it is (a lone surrogate, which no UTF-8 holds, as U+FFFD); a
-// resource by its spelling or its digest; and one with none, by its place in
-// its list alone, so that only its path pairs it.
+// resource by its spelling or its digest, a symlink by its target; and one
+// with none, by its place in its list alone, so that only its path pairs it.
 function treeData(content, at) {
   if (typeof content === 'string') return `\0text\0${content.toWellFormed()}`
   if (content?.format === 'base64') return `\0base64\0${content.data}`
+  if (typeof content?.link === 'string') return `\0link\0${content.link}`
   return content?.format === 'digest' ? `\0digest\0${content.digest}` : `\0none\0${at}`
 }
 

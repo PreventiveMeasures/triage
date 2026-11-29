@@ -262,23 +262,24 @@ function applied(text: string, hunks: PatchHunk[]): string {
 // A version's `files` with `patch` applied, in the order of their paths, as
 // its tarball's are read; a file it changes the text of must be text. One it
 // creates holds its first hunk's first lines, in place of any there, as
-// patch-package writes it.
+// patch-package writes it. A symlink it would change, move or delete, which
+// pnpm never installs, it does not apply to.
 export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): NpmPackageFile[] {
-  const byPath = new Map(files.map(file => [file.path, file.bytes]))
+  const byPath = new Map(files.map(file => [file.path, file]))
   const encoder = new TextEncoder()
   for (const file of patch) {
     if (file.created) {
       const first = file.hunks[0]?.parts[0]
-      byPath.set(file.path, encoder.encode(first ? `${first.lines.join('\n')}${first.unended ? '' : '\n'}` : ''))
+      byPath.set(file.path, { path: file.path, bytes: encoder.encode(first ? `${first.lines.join('\n')}${first.unended ? '' : '\n'}` : '') })
       continue
     }
     const source = file.from ?? file.path
-    const bytes = byPath.get(source)
-    if (!bytes) throw doesNotApply()
+    const was = byPath.get(source)
+    if (!was || was.link !== undefined) throw doesNotApply()
     if (file.deleted) { byPath.delete(source); continue }
-    let next = bytes
+    let next = was.bytes
     if (file.hunks.length > 0) {
-      const text = npmFileText(bytes)
+      const text = npmFileText(was.bytes)
       if (text === null) throw doesNotApply()
       next = encoder.encode(applied(text, file.hunks))
     }
@@ -286,9 +287,9 @@ export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): Npm
       if (byPath.has(file.path)) throw doesNotApply()
       byPath.delete(source)
     }
-    byPath.set(file.path, next)
+    byPath.set(file.path, { path: file.path, bytes: next })
   }
-  return [...byPath].map(([path, bytes]) => ({ path, bytes })).toSorted((a, b) => pathOrder(a.path, b.path))
+  return [...byPath.values()].toSorted((a, b) => pathOrder(a.path, b.path))
 }
 
 // About the bytes a patch read takes: the characters of its paths and of the

@@ -138,3 +138,17 @@ test('a file read as its digest alone stays out of the terminal, which would ref
   assert.deepEqual([...terminal.sources.keys()], ['index.js', 'lib/a.js'])
   assert.equal((await createTerminal(terminal.sources, { mount: '/sources', home: '/', writable: '/tmp/' }).run('ls /sources')).stdout, 'index.js\nlib\n')
 })
+
+test('a symlink is mounted in the terminal as one, to its target as stored, wherever that is', async () => {
+  const details = fileRowDetails({ integrity: 'sha512-terminal-links', size: 10 }, [
+    ['package/index.js', 7, null, 'sha256-a', 'real.js'],
+    ['package/other.js', 17, null, 'sha256-b', '../other/index.js'],
+    ['package/real.js', 2, 'x\n'],
+  ])
+  const terminal = await attachTerminal(slot(), details)
+  assert.deepEqual(terminal.sources.get('index.js'), { type: 'symlink', target: 'real.js' })
+  const shell = createTerminal(terminal.sources, { mount: '/sources', home: '/', writable: '/tmp/' })
+  assert.equal((await shell.run('cat /sources/index.js')).stdout, 'x\n', 'read through')
+  assert.equal((await shell.run('find /sources -type l')).stdout, '/sources/index.js\n/sources/other.js\n')
+  assert.match((await shell.run('ls -l /sources/other.js')).stdout, /other\.js -> \.\.\/other\/index\.js\n$/u)
+})

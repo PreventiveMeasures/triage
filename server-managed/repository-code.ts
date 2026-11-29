@@ -81,7 +81,7 @@ export function loadRepositoryCodeBody(input: RepositoryCodeInput, tarball: (sym
 
 // The form of the bodies kept, bumped as what a body holds changes
 // (npmFileRows): one kept in another is none to read.
-const KEPT_CODE_VERSION = 1
+const KEPT_CODE_VERSION = 2
 // The largest body kept. Source text runs, as brotli's JSON, to a third of
 // its bytes or less, and a directory's binary files are named, not held, so
 // this keeps one of some 200 MiB of text: nearly every directory that opens
