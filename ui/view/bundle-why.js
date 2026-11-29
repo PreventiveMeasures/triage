@@ -5,6 +5,7 @@ import { bundleScopes } from '../../common/bundle-reasons.js'
 import { stronglyConnected } from './graph/matrix-model.js'
 import { countsTowardsCycles } from './graph/cycle-imports.js'
 import { WHY_DIALOG_GUTTER, layoutWhyGroup, layoutWhyRow, routeWhyEdges } from './why-layout.js'
+import { routesTo } from './lockfile-why.js'
 
 function packageNode(id, info = {}) {
   const ecosystem = info.ecosystem ?? (/(?:^|\/)node_modules\//u.test(id) ? 'npm' : '')
@@ -83,25 +84,14 @@ export function bundleWhy(details, { packageKey, packageGroup, version, scope = 
     const node = nodes.get(root === '__own__' ? '.' : root)
     if (node) node.root = true
   }
-  const targets = []
-  for (const node of nodes.values()) {
+  return routesTo(nodes, imports, importedBy, node => {
     const key = packageKeyOf(node)
     const matches = packageGroup === undefined
       ? node.ecosystem === 'github' ? key.toLowerCase() === packageKey.toLowerCase() : key === packageKey
       : bundlePkgOf('', { packageDir: node.id }) === packageGroup
     const normalizedVersion = node.ecosystem === 'github' && node.version === '.' ? '0.0.0' : node.version
-    if (!node.own && matches && (version === undefined || normalizedVersion === version)) { node.target = true; targets.push(node.id) }
-  }
-  // Reverse reachability retains every remaining route without enumerating an
-  // exponential number of paths through diamonds or traversing cycles forever.
-  const keep = new Set(targets), queue = [...targets]
-  for (let i = 0; i < queue.length; i++) {
-    for (const parent of importedBy.get(queue[i]) ?? []) {
-      if (!keep.has(parent)) { keep.add(parent); queue.push(parent) }
-    }
-  }
-  const keptLinks = links => new Map([...keep].map(id => [id, new Set([...(links.get(id) ?? [])].filter(to => keep.has(to)))]))
-  return { nodes: new Map([...nodes].filter(([id]) => keep.has(id))), imports: keptLinks(imports), importedBy: keptLinks(importedBy), targets }
+    return matches && (version === undefined || normalizedVersion === version)
+  })
 }
 
 // Collapse strongly connected packages before assigning rows. Cards stay at a

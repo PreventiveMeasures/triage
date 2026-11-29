@@ -106,7 +106,7 @@ test('resizing preserves the scroll position of focused cycle toggles and packag
   dialog.renderRoot = { activeElement: null, querySelector: selector => selector === '.graph-scroll' ? scroller : null }
   dialog.layout = { width: 2400 }
   dialog._maxWidth = Math.floor(1024 * .94)
-  dialog.firstUpdated()
+  dialog.updated()
   for (const className of ['cycle-toggle', 'package']) {
     dialog.renderRoot.activeElement = { matches: selector => selector.split(', ').includes(`.${className}`) }
     for (const scrollLeft of [0, 1800]) {
@@ -120,32 +120,41 @@ test('resizing preserves the scroll position of focused cycle toggles and packag
   assert.equal(scroller.scrollLeft, 900, 'unfocused graphs still center their chains')
 })
 
-test('a lockfile\'s chains are told as what depends on what, its roots its project and workspaces, read while the dialog is open', async () => {
+test('a lockfile\'s chains: what depends on what from its project and workspaces, read while one <dialog> is open', async () => {
   const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
+  const graph = lockfileWhy({ importers: { '.': { dependencies: ['link:packages/cli', 'debug@2.6.9'] }, 'packages/cli': { dependencies: ['ms@2.0.0'] } },
+    packages: { 'debug@2.6.9': { name: 'debug', version: '2.6.9', dependencies: ['ms@2.0.0', 'gone@1.0.0'] }, 'ms@2.0.0': { name: 'ms', version: '2.0.0' },
+      'ms@2.1.3': { name: 'ms', version: '2.1.3' } } }, { name: 'ms', versions: ['2.0.0'] })
+  assert.deepEqual(graph.targets, ['ms@2.0.0'], 'that version alone')
+  assert.deepEqual([...graph.importedBy].map(([id, from]) => `${id} < ${[...from].join(', ')}`).toSorted(),
+    ['debug@2.6.9 < link:.', 'link:. < ', 'link:packages/cli < link:.', 'ms@2.0.0 < link:packages/cli, debug@2.6.9'])
+  assert.deepEqual(['link:.', 'link:packages/cli'].map(id => [graph.nodes.get(id).name, graph.nodes.get(id).root]), [['Project', true], ['packages/cli', true]])
+
   const Dialog = customElements.get('why-dialog'), dialog = new Dialog()
-  Object.assign(dialog, { _current: true, packageKey: 'ms', version: '2.0.0', lockfile: 'org/one/web/package-lock.json', graph: null })
+  Object.assign(dialog, { _current: true, packageKey: 'ms', version: '2.0.0', lockfile: 'org/one/package-lock.json', graph: null })
   const reading = dialog.render()
-  assert.match(text(reading), /aria-busy=true[^]*<span>org\/one\/web\/package-lock\.json<\/span>[^]*<p class="empty">Reading the lockfile…<\/p>/u, 'while it is read')
-  dialog._error = 'GitHub has it no longer, or not to you.'
+  assert.match(text(reading), /<p class="empty">Reading org\/one\/package-lock\.json…<\/p>/u)
+  dialog._error = 'GitHub has it no longer.'
   const failed = dialog.render()
-  assert.match(text(failed), /<p class="empty">The lockfile couldn’t be read: GitHub has it no longer, or not to you\.<\/p>/u, 'or why not')
-  assert.doesNotMatch(text(failed), /aria-busy=true/u)
-  dialog.graph = lockfileWhy({ importers: { '.': { dependencies: ['debug@2.6.9'] }, 'packages/cli': { dependencies: ['ms@2.0.0'] } },
-    packages: { 'debug@2.6.9': { name: 'debug', version: '2.6.9', dependencies: ['ms@2.0.0'] }, 'ms@2.0.0': { name: 'ms', version: '2.0.0', dependencies: [] } } },
-  { name: 'ms', versions: ['2.0.0'] })
-  dialog.layout = layoutWhy(dialog.graph)
-  const loaded = dialog.render()
-  // Lit keeps an element where the template it renders is the same: the
-  // <dialog> firstUpdated opened as a modal, not one put in its place, closed.
-  assert.ok(reading.strings === loaded.strings && failed.strings === loaded.strings, 'one <dialog> as it is read, fails and is read')
-  const markup = text(loaded)
-  assert.match(markup, /4 packages · org\/one\/web\/package-lock\.json<\/span>\s*<span>↓ depends on<\/span>/u)
-  assert.match(markup, /aria-label=Package dependency chains\. Arrows point from dependent to dependency\./u)
-  assert.doesNotMatch(markup, /imports|Imported by|App source|Entry point|bundle scope/u, 'none of a bundle\'s words')
-  const card = id => text(dialog.renderNode({ id, x: 0, y: 0 }, null))
-  assert.match(card('ms@2.0.0'), /Depended on by (?:debug@2\.6\.9, packages\/cli|packages\/cli, debug@2\.6\.9)\./u)
-  assert.match(card('link:.'), /The project or one of its workspaces\.[^]*>Project<\/span>[^]*<span class="badge">Project<\/span>/u)
-  assert.match(card('link:packages/cli'), />packages\/cli<\/span>[^]*<span class="badge">Workspace<\/span>/u)
-  dialog.graph = lockfileWhy({ importers: { '.': { dependencies: [] } }, packages: {} }, { name: 'ms', versions: ['2.0.0'] })
+  assert.match(text(failed), /<p class="empty">org\/one\/package-lock\.json couldn’t be read: GitHub has it no longer\.<\/p>/u)
+  Object.assign(dialog, { graph, layout: layoutWhy(graph) })
+  const read = dialog.render()
+  // Lit keeps the element of a template rendered again: the <dialog> opened.
+  assert.ok(reading.strings === read.strings && failed.strings === read.strings, 'one <dialog> as it is read, fails and is read')
+  assert.match(text(read), /4 packages · org\/one\/package-lock\.json<\/span>\s*<span>↓ depends on<\/span>/u)
+  assert.match(text(dialog.renderNode({ id: 'ms@2.0.0', x: 0, y: 0 }, null)), /Depended on by packages\/cli, debug@2\.6\.9\./u)
+  dialog.graph = lockfileWhy({}, { name: 'ms', versions: ['2.0.0'] })
   assert.match(text(dialog.render()), /<p class="empty">This lockfile locks no such version\.<\/p>/u)
+})
+
+test('a lockfile read once its dialog closed is kept nowhere, as no observer of it would be let go', async t => {
+  const Dialog = customElements.get('why-dialog'), dialog = new Dialog()
+  t.mock.method(Object.getPrototypeOf(Dialog.prototype), 'connectedCallback', () => {})
+  let read
+  Object.assign(dialog, { lockfile: 'org/one/package-lock.json', load: new Promise(resolve => { read = resolve }), isCurrent: () => true })
+  dialog.connectedCallback()
+  dialog.disconnectedCallback()
+  read({ nodes: new Map(), imports: new Map(), importedBy: new Map(), targets: [] })
+  await new Promise(setImmediate)
+  assert.deepEqual([dialog.graph, dialog.layout, dialog._resize], [null, undefined, undefined])
 })

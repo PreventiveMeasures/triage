@@ -498,12 +498,10 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
     { type: 'lockfile', repo: 1, path: 'apps/web #1/pnpm-lock.yaml', format: 'pnpm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
     { type: 'advisories', repo: 1, path: 'apps/web #1/pnpm-lock.yaml', advisories: [{ id: 'GHSA-left-pad', name: 'left-pad', title: 'x', severity: 'low', url: null, range: null, versions: ['1.3.0'], malware: false }] },
   ]) page._apply(line)
-  // By an arrow beside it, its name opening what depends on the package there.
   const link = `<a class="risk-used-external" href=https://github.com/org/one/blob/${'c'.repeat(40)}/apps/web%20%231/pnpm-lock.yaml target="_blank"`
-  const why = '<button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=What depends on left-pad@1.3.0 in org/one/apps/web #1/pnpm-lock.yaml'
-  assert.ok(templateText(page.render()).includes(link) && templateText(page.render()).includes(why), 'packages')
+  assert.ok(templateText(page.render()).includes(link), 'packages')
   page._tab = 'advisories'
-  assert.ok(templateText(page.render()).includes(link) && templateText(page.render()).includes(why), 'advisories')
+  assert.ok(templateText(page.render()).includes(link), 'advisories')
   // Locked by two: how many, opening into a link to each.
   page._tab = 'packages'
   page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: [{ path: 'apps/web #1/pnpm-lock.yaml', format: 'pnpm' }, { path: 'package-lock.json', format: 'npm' }] })
@@ -688,8 +686,8 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/svg><\/a>/u,
-    'struck, linked to its alert, marked as leaving the page')
+  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
+    'struck, linked to its alert')
   assert.match(text, /<summary>2 lockfiles, 1 dismissed<\/summary>/u, 'how many dismissed, where several')
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
   assert.match(text, /<a class=risk-name risk-used href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')

@@ -94,29 +94,6 @@ const failure = ({ error, detail }) => html`<span class="risk-error" data-toolti
 const START_ERRORS = { 401: 'Sign in again to scan repositories.', 403: 'Only admins can scan repositories.',
   404: 'That team or repository is no longer connected. Choose again.' }
 
-// The lockfiles whose chains a scan's page shows, as the server reads them
-// (GET /api/admin/repositories/risk/lockfile), each by the format its reader
-// (lockfile-read.js) names, and why one couldn't be.
-const WHY_LOCKFILE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
-const lockfileFormat = path => path.endsWith('yarn.lock') ? 'yarn' : path.endsWith('pnpm-lock.yaml') ? 'pnpm' : 'npm'
-// The scan's page shown, for a dialog it opens to close once it isn't: an
-// observable, as the dialog's isCurrent is (dialogs/app-dialog.js), which
-// no state of the local client's may be in a Manage page's bundle.
-const shownPage = store({ page: null })
-const LOCKFILE_ERRORS = { 401: 'Sign in again.', 403: 'Only admins can read it.', 'no-repository': 'Its repository is no longer connected.',
-  'github-not-found': 'GitHub has it no longer, or not to you.', 'github-rate-limited': 'GitHub’s rate limit is reached. Try again shortly.' }
-
-// What depends on `name` at `versions` in a lockfile of a repository
-// scanned, `{ repoId, commit, path }`: read at the commit scanned, as the
-// lockfile viewer reads one (lockfile-read.js), its readers loaded the first
-// time one is, into the chains the bundles' dialog shows (lockfile-why.js).
-async function lockfileChains({ repoId, commit, path }, query) {
-  const { text, manifest } = await request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path })}`, LOCKFILE_ERRORS,
-    response => response.json())
-  const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
-  return lockfileWhy(await readLockfile(lockfileFormat(path), text, manifest == null ? {} : { manifest }), query)
-}
-
 const SCOPES = [['all', 'All repositories'], ['team', 'Team'], ['repo', 'Repository']]
 // Teams are buttons up to this many, else a list.
 const TEAM_BUTTONS = 5
@@ -257,30 +234,52 @@ export function alertSaid({ number, dismissed }) {
 // A lockfile (`used`: a repository's name and path), linked to its
 // Dependabot alert (`alerts`, struck through where dismissed), else to
 // GitHub (`links`, _lockfileLinks).
-function lockfileLink(used, links, alerts, why) {
+// The page shown, for the dialog it opens to close once it isn't: an
+// observable, as isCurrent is (app-dialog.js), as no local client state may
+// be in a Manage page's bundle.
+const showing = store({ page: null })
+
+// What depends on `name` at `versions` (any where none) in a lockfile a scan
+// read (its link, _lockfileLinks), read again at its commit as the lockfile
+// viewer reads one, in the bundles' dependency chains dialog.
+function openChains(used, { repoId, commit, path, format }, name, versions) {
+  const page = showing.page
+  const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path })}`, { 'github-not-found': 'GitHub has it no longer.' },
+    response => response.json()).then(async ({ text, manifest }) => {
+    const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
+    return lockfileWhy(await readLockfile(format, text, { manifest }), { name, versions })
+  })
+  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.page === page })
+}
+
+// A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
+// lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
+// `[name, versions]`, there, beside it.
+function lockfileLink(used, links, alerts, chains) {
   const alert = alerts?.get(used)
   if (alert && isHttpUrl(alert.url)) {
     return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}<span
       class="risk-clip risk-used-in" data-tooltip=${`${used}\n${alertSaid(alert)}`}>${used}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
-  const chains = why?.(used), href = links.get(used)
+  const link = links.get(used)
+  const href = link?.href
   const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${used}>${used}</span>`
-  // What depends on it there, in a dialog, and the lockfile on GitHub beside.
-  if (chains) {
-    return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${chains.label}
-      @click=${chains.open}>${icon(GITHUB_ICON_SVG)}${path}</button>${href ? html`<a class="risk-used-external" href=${href} target="_blank"
-      rel="noopener noreferrer" aria-label=${`${used} on GitHub`} data-tooltip="On GitHub">${EXTERNAL_LINK_ICON}</a>` : nothing}</span>`
+  if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
+    const [name, versions] = chains(used)
+    return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions)}>${icon(GITHUB_ICON_SVG)}${path}</button><a class="risk-used-external" href=${href} target="_blank"
+      rel="noopener noreferrer" aria-label=${`${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
   }
   return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}${EXTERNAL_LINK_ICON}</a>` : path
 }
 
 // Its one lockfile, or how many (`noun`), opening into each.
-function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', why = null) {
+function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', chains = null) {
   const used = [...lockfiles]
-  if (used.length === 1) return lockfileLink(used[0], links, alerts, why)
+  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains)
   const dismissed = used.filter(each => alerts?.get(each)?.dismissed).length
   return html`<details class="risk-used-all"><summary>${formatCount.format(used.length)} ${noun}${dismissed > 0 ? `, ${formatCount.format(dismissed)} dismissed` : ''}</summary>
-    <ul>${used.map(each => html`<li>${lockfileLink(each, links, alerts, why)}</li>`)}</ul></details>`
+    <ul>${used.map(each => html`<li>${lockfileLink(each, links, alerts, chains)}</li>`)}</ul></details>`
 }
 
 const isGhsa = id => typeof id === 'string' && /^GHSA(?:-[\da-z]{4}){3}$/iu.test(id)
@@ -425,13 +424,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   connectedCallback() {
     super.connectedCallback()
-    shownPage.page = this
+    showing.page = this
   }
 
   disconnectedCallback() {
     this.stop()
     this._stopAsking()
-    if (shownPage.page === this) shownPage.page = null
+    if (showing.page === this) showing.page = null
     super.disconnectedCallback()
   }
 
@@ -904,34 +903,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const links = new Map()
     for (const repo of this._repos.values()) {
       for (const path of repo.commit ? repo.lockfiles?.keys() ?? [] : []) {
-        links.set(`${repo.fullName}/${path}`, githubHref(repo.fullName, repo.commit, path))
+        links.set(`${repo.fullName}/${path}`, { href: githubHref(repo.fullName, repo.commit, path), repoId: repo.id, commit: repo.commit, path, format: repo.lockfiles.get(path).format })
       }
     }
     return links
-  }
-
-  // Each lockfile whose chains are shown (WHY_LOCKFILE), by `usedIn`, as
-  // its repository's id, the commit scanned and its path.
-  _lockfileRefs() {
-    const refs = new Map()
-    for (const repo of this._repos.values()) {
-      for (const path of repo.commit ? repo.lockfiles?.keys() ?? [] : []) {
-        if (WHY_LOCKFILE.test(path)) refs.set(`${repo.fullName}/${path}`, { repoId: repo.id, commit: repo.commit, path })
-      }
-    }
-    return refs
-  }
-
-  // For a lockfile of `refs`, what depends on `name` at `versions` there (any
-  // where none), opening the bundles' dependency chains dialog; none of
-  // another. It closes once the page isn't shown.
-  _whyOf(refs, name, versions) {
-    return used => {
-      const at = refs.get(used)
-      return at ? { label: `What depends on ${name}${versions.length === 1 ? `@${versions[0]}` : ''} in ${used}`, open: () => void openWhyDialog({ lockfile: used,
-        packageKey: name, ...versions.length === 1 ? { version: versions[0] } : {}, load: lockfileChains(at, { name, versions }),
-        isCurrent: () => shownPage.page === this }) } : null
-    }
   }
 
   render() {
@@ -1195,7 +1170,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const kind = this._packageKindShown(), kinds = withStasis(KINDS, this._hasStasis()), reached = this._stasisReach()
     const counts = Object.fromEntries(Object.keys(kinds).map(each => [each, all.filter(row => ofKind(row, each, reached)).length]))
     const links = this._lockfileLinks()
-    const refs = this._lockfileRefs()
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
@@ -1204,18 +1178,18 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         ${this._search(rows.length, counts[kind], 'packages')}`)}
       ${kind === 'stasis' ? this._stasisNote() : nothing}
       ${this._table(rows, this._filter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
-        packageKey, row => this._packageRow(row, links, sourced, refs), 'Search or filter to see others.')}
+        packageKey, row => this._packageRow(row, links, sourced), 'Search or filter to see others.')}
     </section>`
   }
 
-  _packageRow(row, links, sourced, refs) {
+  _packageRow(row, links, sourced) {
     const path = assessable(row.source) ? managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: row.version }) : null
     return html`<tr class=${row.risk?.stale ? 'is-stale' : ''}>
       <td>${packageCell(row, row.version, path, DEV_SAID)}</td>
       <td>${this._score(row)}</td>
       <td>${this._findings(row)}</td>
       ${sourced ? html`<td><span data-tooltip=${row.from ?? nothing}>${SOURCE_LABELS[row.source] ?? row.source}${row.source === 'mirror' && row.from ? ` (${new URL(row.from).host})` : ''}</span></td>` : nothing}
-      <td>${usedInCell(row.usedIn, links, undefined, 'lockfiles', this._whyOf(refs, row.name, row.version ? [row.version] : []))}</td>
+      <td>${usedInCell(row.usedIn, links, undefined, 'lockfiles', () => [row.name, row.version ? [row.version] : []])}</td>
     </tr>`
   }
 
@@ -1249,7 +1223,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advisoryTable() {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks()
-    const refs = this._lockfileRefs()
     const rows = this._advisoryRows(kinds)
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []]
       .filter(lockfile => lockfile.advisoriesError).map(lockfile => `${repo.fullName}/${lockfile.path}`))
@@ -1265,7 +1238,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._dependabotStatus()}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, refs))}
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links))}
     </section>`
   }
 
@@ -1317,7 +1290,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (via) return `via ${via}`
       const { fullName = String(repo), commit } = this._repos.get(repo) ?? {}
       const text = `${fullName}/${path}:${line}`
-      if (commit) links.set(text, `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}`)
+      if (commit) links.set(text, { href: `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}` })
       return text
     })
     return usedInCell(used, links, undefined, 'places')
@@ -1326,7 +1299,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
   // line, and the workflows' lines using it.
-  _advisoryRow(row, links, refs) {
+  _advisoryRow(row, links) {
     const action = row.kind === 'action', versions = [...row.versions]
     const severity = row.malware ? 'critical' : row.severity
     return html`<tr>
@@ -1338,8 +1311,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
       <td class="mono">${advisoryId({ ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source })}</td>
       <td><span class="risk-clip" data-tooltip-truncated data-tooltip=${row.title ?? nothing}>${row.title ?? ''}</span></td>
-      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => this._whyOf(refs, row.name,
-        [...row.versionsIn?.get(used) ?? row.versions])(used))}</td>
+      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]])}</td>
     </tr>`
   }
 

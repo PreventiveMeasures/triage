@@ -155,24 +155,13 @@ a:hover { text-decoration: underline; }
 /* A package: its icon, its name, and its version, muted, on one line, the dev
    tag after them; and a lockfile it is used in, a link to it on GitHub cut
    short after GitHub's mark, of the link's color on hover. */
-.risk-package, .risk-used { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
+.risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }
 .risk-used .risk-clip { min-width: 0; }
-/* A lockfile a row is used in: its name a button, read as a link is, opening
-   what depends on the row's package there; the lockfile on GitHub beside it,
-   by an arrow, as each link leaving the page is marked. */
-.risk-used-why {
-  display: inline-flex;
-  align-items: center;
-  gap: .4rem;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
-}
+/* A lockfile's name opens, as a link reads, what depends on the row's package
+   there; its link on GitHub beside it is an arrow, as each leaving is. */
+.risk-used-why { min-width: 0; padding: 0; border: 0; font: inherit; background: none; }
 .risk-used-external { display: inline-flex; flex: none; color: var(--muted); }
 .risk-used .external-link-icon { flex: none; opacity: .6; }
 .risk-used-external:hover .external-link-icon, a.risk-used:hover .external-link-icon { color: var(--accent); opacity: 1; }
