@@ -23,9 +23,10 @@ const endsLine = text => text === '' || text.endsWith('\n')
 // blanks as one space, and those that end it as none.
 const spacing = line => line.replace(/[ \t\n\v\f\r]+$/u, '').replaceAll(/[ \t\n\v\f\r]+/gu, ' ')
 
-// A text as `leading` reads it: each line's indentation set aside.
+// A text as `leading` reads it: each line's indentation set aside, but a last
+// line of blanks alone, with no newline after it, kept a line, as one blank.
 const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
-const unindent = text => text.replaceAll(INDENT, '')
+const unindent = text => text.replaceAll(INDENT, (blanks, at) => (at + blanks.length === text.length ? ' ' : ''))
 
 // Each `a[a0..a1)` replaced by `b[b0..b1)`. `ignoreWhitespace` is diff -b
 // (true): lines differing only in how much whitespace they have pair up as

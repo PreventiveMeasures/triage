@@ -135,19 +135,19 @@ export const hidesWhitespace = (before, after, blocks) => !blocksHold(before, af
 
 // The languages a view hides whitespace changes in: `js` (JavaScript,
 // TypeScript, JSON), `css` and `scss` (Sass, Less), as diff -b, their strings
-// read (literalLines);
-// `indent`, the others listed, by their lines' indentation alone. Python's,
-// YAML's or a Makefile's indentation, and anything not listed, show all of it.
+// read (literalLines); `indent`, the others listed, JSX and TSX among them, by
+// their lines' indentation alone. Python's, YAML's or a Makefile's
+// indentation, and anything not listed, show all of it.
 // Told by the format a stasis bundle records, else by extension, or by a
 // whole #! line known to run Node, Deno, Bun or a shell.
 const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescript', 'js'], ['commonjs-typescript', 'js'], ['json', 'js'],
   ...['xml', 'php', 'shell', 'gradle', 'cmake', 'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj']
     .map(format => [format, 'indent'])])
 const EXTENSIONS = [
-  [/\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc)$/u, 'js'],
+  [/\.(?:[cm]?js|[cm]?ts|json5?|jsonc)$/u, 'js'],
   [/\.css$/u, 'css'],
   [/\.(?:scss|less)$/u, 'scss'],
-  [/\.(?:html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
+  [/\.(?:jsx|tsx|html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
 ]
 const SCRIPTS = new Map([
   ...['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun']
@@ -156,9 +156,11 @@ const SCRIPTS = new Map([
     '#!/usr/bin/env zsh', '#!/bin/dash'].map(line => [line, 'indent']),
 ])
 export function whitespaceLanguage(path, text = '', format = undefined) {
-  if (typeof format === 'string') return FORMATS.get(format) ?? null
   const lower = path.toLowerCase()
-  return EXTENSIONS.find(([pattern]) => pattern.test(lower))?.[1] ?? (typeof text === 'string' ? SCRIPTS.get(text.split('\n', 1)[0]) : undefined) ?? null
+  const language = typeof format === 'string' ? FORMATS.get(format) ?? null
+    : EXTENSIONS.find(([pattern]) => pattern.test(lower))?.[1] ?? (typeof text === 'string' ? SCRIPTS.get(text.split('\n', 1)[0]) : undefined) ?? null
+  // JSX's text holds quotes no JavaScript reader tells from a string's (`<p>It's {f('a')}</p>`).
+  return language === 'js' && /\.[jt]sx$/u.test(lower) ? 'indent' : language
 }
 
 // How a language's whitespace changes are hidden, as changeBlocks takes it:

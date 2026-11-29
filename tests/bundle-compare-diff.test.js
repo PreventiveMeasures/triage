@@ -800,13 +800,14 @@ describe('Code view model', () => {
   })
 
   test('whitespace is hidden by language, told by extension, #! line or a stasis format: as diff -b, or indentation alone', () => {
-    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.jsx', 'src/a.ts', 'types/a.d.ts', 'src/a.tsx', 'package.json', 'tsconfig.jsonc']) {
+    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.ts', 'types/a.d.ts', 'package.json', 'tsconfig.jsonc']) {
       assert.equal(whitespaceLanguage(path), 'js', path)
     }
     assert.equal(whitespaceLanguage('styles/a.css'), 'css')
     for (const path of ['styles/a.SCSS', 'styles/a.less']) assert.equal(whitespaceLanguage(path), 'scss', path)
     // Languages whose strings aren't read: indentation alone hidden.
-    for (const path of ['index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go',
+    // JSX's text holds quotes no JavaScript reader tells from a string's.
+    for (const path of ['src/a.jsx', 'src/A.TSX', 'index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go',
       'src/lib.rs', 'App.cs', 'App.swift']) {
       assert.equal(whitespaceLanguage(path), 'indent', path)
     }
@@ -829,7 +830,7 @@ describe('Code view model', () => {
     assert.equal(whitespaceLanguage('bin/tool', null), null, 'nor a side that is not text')
     // A stasis bundle's own format for the file, where it records one, over its name.
     for (const [path, format, as] of [['src/a.js', 'module', 'js'], ['package.json', 'json', 'js'], ['CMakeLists.txt', 'cmake', 'indent'], ['gradlew', 'shell', 'indent'],
-      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'indent'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
+      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'indent'], ['src/App.tsx', 'module-typescript', 'indent'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
       ['Podfile', 'podfile', null], ['ios/Podfile.lock', 'podfile-lock', null], ['fix.patch', 'patch', null], ['src/a.js', 'a-format-no-one-knows', null], ['x', 'constructor', null]]) {
       assert.equal(whitespaceLanguage(path, '', format), as, `${path} as ${format}`)
     }
@@ -846,6 +847,16 @@ describe('Code view model', () => {
     assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'indent'), { hides: false, kept: null }, 'blanks between other characters are not indentation')
     assert.equal(blocksHold('  a()\n', '    a()\n', [], 'leading'), true, 'held to indentation alone')
     assert.equal(blocksHold('a b\n', 'a  b\n', [], 'leading'), false, 'not blanks between other characters')
+    // A last line of blanks alone, with no newline after it, stays a line.
+    for (const [before, after] of [['a\n ', 'b\n'], ['a\n  ', 'a\n    '], ['a\n ', 'a\n'], ['   ', '']]) {
+      assert.equal(blocksHold(before, after, changeBlocks(before, after, 'leading'), 'leading'), true, JSON.stringify([before, after]))
+    }
+    assert.deepEqual(changeBlocks('a\n  ', 'a\n    ', 'leading'), [], 'its blanks re-indented')
+    assert.equal(changeBlocks('a\n ', 'a\n', 'leading').length, 1, 'or dropped')
+    const ended = lineDiff('a\n ', 'b\n', { ignoreWhitespace: 'leading' })
+    assert.ok(diffRows(ended).every(row => row.b === undefined || row.b < ended.b.length), 'no row past the new side')
+    // JSX: indentation alone, so a reformatted expression beside a quote in its text shows, and nothing is kept.
+    assert.deepEqual(whitespaceHidden("<div>It's ready {a + b}</div>\n", "<div>It's ready {a  +  b}</div>\n", 'indent'), { hides: false, kept: null })
     assert.equal(whitespaceKept('indent', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', 'leading')), 'mixed', 'tabs and spaces mixed still show')
   })
 
