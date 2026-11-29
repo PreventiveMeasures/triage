@@ -73,6 +73,9 @@ export function withFormatted<T extends DependencyReview>(reviewed: ReviewedDepe
 // or the base the host names it (`bases`; pull-dependency-reviews.ts reviewsOf,
 // comparedWith, basesOf), or, `any`, with any version of its package.
 interface Own { review: PublishedReview; pkgs: LockedPackage[] }
+// The latest of `reviews`, some, the first of those as late, as
+// pull-dependency-reviews.ts stancesOf takes it.
+const latestOf = (reviews: PublishedReview[]) => reviews.reduce((one, other) => other.time > one.time ? other : one)
 function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: string, any: boolean, bases: Map<string, ReviewedBase>): Map<string, Own> {
   // Theirs by the version they are of, each version probed once.
   const theirs = reviewsByVersion(reviews.filter(review => review.id !== undefined && review.reviewer === user))
@@ -91,14 +94,17 @@ function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: str
 // request `number` of `repository` adds (`told`), those its review's state
 // tells of, published to a team counting for it; none where it has none.
 // A review is left out where every version it is of, as locked, wants no
-// comment of it there: the host's `lookup` passes it already, or `user`'s
-// own comments there (of `commented`, the reviews its comments make) review
-// it with the same verdict, as copying it would but repeat them: by their
-// latest of it, which tells where they stand there (pull-dependency-
-// reviews.ts stancesOf), an older one of that verdict not counting. A
-// version `lookup` fails to answer of keeps its review. Where the host reads
-// reviews of comments (`parseComments`), what a review was compared with is
-// its to weigh, so one compared with any version is given.
+// comment of it there, as copying it would but repeat what `user` posted
+// there: the host's `lookup` passes it already, or `user`'s own comments
+// there (of `commented`, the reviews its comments make) make one of it with
+// the same verdict, any of them, a later one of another verdict too; or
+// stand on it, by their latest of it (pull-dependency-reviews.ts stancesOf),
+// where `user`'s latest review of it does, their older ones of it then
+// wanting no comment either, as where the host reads one verdict of a
+// version of a comment. A version `lookup` fails to answer of keeps its
+// review. Where the host reads reviews of comments (`parseComments`), what a
+// review was compared with is its to weigh, so one compared with any version
+// is given.
 export async function formattedPull(reviewed: ReviewedDependencies | null, db: Pick<DependencyReviewStore, 'listOwnDependencyReviewsById'>, user: string,
   told: PullDependencies, state: RepoReviewState | null, pullRequest: { repository: string; number: number }, commented: PublishedReview[] = [],
   bases: Map<string, ReviewedBase> = new Map()): Promise<string | null> {
@@ -107,8 +113,14 @@ export async function formattedPull(reviewed: ReviewedDependencies | null, db: P
   if (mine.size === 0) return null
   const { passed } = await askReviewed(reviewed.lookup, new Map([...mine.values()].flatMap(({ pkgs }) => pkgs.map(askedOf))))
   const there = reviewsByVersion(commented.filter(review => review.reviewer === user))
-  const stands = (pkg: LockedPackage) => reviewsOf(pkg, there).reduce<PublishedReview | null>((one, other) => one && one.time >= other.time ? one : other, null)?.status
-  const ids = [...mine].filter(([, { review, pkgs }]) => pkgs.some(pkg => !passed.has(askedOf(pkg)[0]) && stands(pkg) !== review.status)).map(([id]) => id)
+  // `user`'s own of each version, as locked.
+  const ownOf = new Map<LockedPackage, PublishedReview[]>()
+  for (const { review, pkgs } of mine.values()) for (const pkg of pkgs) (ownOf.get(pkg) ?? ownOf.set(pkg, []).get(pkg)!).push(review)
+  const posted = (review: PublishedReview, pkg: LockedPackage) => {
+    const made = reviewsOf(pkg, there)
+    return made.some(one => one.status === review.status) || (made.length > 0 && latestOf(made).status === latestOf(ownOf.get(pkg)!).status)
+  }
+  const ids = [...mine].filter(([, { review, pkgs }]) => pkgs.some(pkg => !passed.has(askedOf(pkg)[0]) && !posted(review, pkg))).map(([id]) => id)
   if (ids.length === 0) return null
   const reviews: DependencyReview[] = []
   for (let at = 0; at < ids.length; at += REVIEWS_AT_ONCE) reviews.push(...await db.listOwnDependencyReviewsById(user, ids.slice(at, at + REVIEWS_AT_ONCE)))
