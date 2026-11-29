@@ -28,15 +28,19 @@ Connected repositories open in the same view; see [code-viewer.md](./code-viewer
 
 Managers and admins upload bundles on Manage → Bundles, or with `POST /api/admin/bundles` (same-origin, CSRF token, manager or admin role).
 The body is the raw file, named by `X-Bundle-Filename`.
+A Stasis bundle is either a `stasis.code.br` (Brotli-compressed JSON) or a `.stasis.tgz` (a gzipped tar of a `stasis.lock.json` and the files it attests).
+Each can be named that alone or after a name and a dot, such as `app.stasis.tgz`, and a `.stasis.tgz` is recognised by that name, as Stasis recognises it.
+A `.stasis.tgz` opens only where each file matches the digest its `stasis.lock.json` attests, the same check Stasis makes.
 `X-Repo-Id` and a URL-encoded `X-Repo-Directory` set its location, and the uploader needs access to that location.
 Without them, a Stasis bundle is attached to the connected repository its stamp names (case-insensitive), at the stamp's directory, if that is within the uploader's grants.
+A `.stasis.tgz`'s stamp is the one its `stasis.lock.json` records.
 Otherwise it stays unattached, and its manager can assign it later.
 Identical bytes reuse the existing bundle and keep its stored location.
 
 | Limit | Value | Error |
 | --- | --- | --- |
 | Upload size | 200 MiB by default; `MAX_BUNDLE_BYTES` sets it, up to 1 GiB | `413 too-large` |
-| Decoded size | 512 MiB | metadata `422` |
+| Decoded size (a `.stasis.tgz`'s tar) | 512 MiB | metadata `422` |
 
 A bundle that cannot be parsed, or decodes past the limit, can still be downloaded as uploaded.
 For Vercel's request-size limits and chunked uploads, see [VERCEL.md](../server-managed/VERCEL.md).
@@ -223,8 +227,8 @@ Tags are those the bundle creation page and the code viewer last read.
 | Endpoint | Returns |
 | --- | --- |
 | `GET /api/bundles/:id/metadata` | File inventory, sizes and hashes, lines of code, packages, imports and entry points, without source bodies |
-| `GET /api/bundles/:id/contents` | The sourcemap or Stasis JSON |
-| `GET /api/bundles/:id/download` | The uploaded filename and bytes; Stasis bundles stay `.br` |
+| `GET /api/bundles/:id/contents` | The sourcemap or Stasis JSON; a `.stasis.tgz`'s, made from it once and kept with its metadata |
+| `GET /api/bundles/:id/download` | The uploaded filename and bytes; Stasis bundles stay `.br` or `.tgz` |
 
 Metadata and contents are always `Content-Encoding: br`, with no negotiation, support HEAD, and send `Cache-Control: private, no-store`.
 

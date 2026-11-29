@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { brotliCompressSync } from 'node:zlib'
+import { brotliCompressSync, gunzipSync, gzipSync } from 'node:zlib'
 import { Bundle } from '@exodus/stasis-core/bundle'
-import { bundleRepo } from '../server-managed/bundle.ts'
+import { bundleFilePrefix, bundleRepo } from '../server-managed/bundle.ts'
+import { pack, unpack } from '@preventive/archive/tar.js'
+import { sampleBundle, stasisTgz } from './_stasis-tgz.js'
 
 const compressed = text => brotliCompressSync(Buffer.from(text))
 const repo = { github: 'org/repo', directory: 'packages/app' }
@@ -34,4 +36,15 @@ test('bounds header decoding and tolerates invalid or absent metadata', async ()
     assert.equal(await bundleRepo(compressed(text)), null)
   }
   assert.equal(await bundleRepo(Buffer.from('not brotli')), null)
+})
+
+test('a .stasis.tgz’s origin is the repo its stasis.lock.json records, the first entry of its tar', async () => {
+  const tgz = stasisTgz(sampleBundle({ ...repo, commit: 'a'.repeat(40) }))
+  assert.deepEqual({ ...await bundleRepo(tgz, 'app.stasis.tgz') }, { ...repo, commit: 'a'.repeat(40) })
+  assert.equal(await bundleRepo(tgz, 'app.stasis.code.br'), null, 'a .stasis.tgz by its name alone, as Stasis tells one')
+  const [lockfile, ...files] = unpack(gunzipSync(tgz)).map(({ name, mode, data }) => ({ name, mode, data }))
+  assert.equal(await bundleRepo(gzipSync(pack([...files, lockfile])), 'app.stasis.tgz'), null, 'none where the lockfile is not first')
+  for (const bytes of [Buffer.from('not gzip'), gzipSync(Buffer.from('not a tar'))]) assert.equal(await bundleRepo(bytes, 'app.stasis.tgz'), null)
+  assert.equal(await bundleFilePrefix(tgz, 'app.stasis.tgz'), '', 'its files’ shared directory, as a stasis.code.br’s')
+  assert.equal(await bundleFilePrefix(Buffer.from('not gzip'), 'app.stasis.tgz'), '')
 })

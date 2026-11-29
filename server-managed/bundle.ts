@@ -8,9 +8,12 @@
 import { createHash } from 'node:crypto'
 import type { Buffer } from 'node:buffer'
 import { StringDecoder } from 'node:string_decoder'
-import { brotliDecompress, createBrotliDecompress } from 'node:zlib'
+import { brotliDecompress, createBrotliDecompress, createGunzip } from 'node:zlib'
 import { promisify } from 'node:util'
+import { unpackStream } from '@preventive/archive/tar.js'
 import { parseBundleContents } from '../common/bundle-metadata.js'
+import { isStasisBundleName, isStasisTgzName } from '../common/stasis-files.js'
+import { parseStasisTgz } from '../common/stasis-tgz.js'
 import { bundleFilesAsMap } from '../common/bundle-sources.js'
 import { commonFileDirectory } from '../common/managed/repository-alias.ts'
 import { decodeUtf8 } from '../common/utf8.js'
@@ -25,13 +28,15 @@ export function bundleIntegrity(bytes: Buffer): string {
 }
 
 // Classify an uploaded bundle by filename — mirrors ui/view/ingest.js
-// `bundleKind`: sourcemap (.map) or stasis (stasis.code.br / .stasis.code.br).
-// null for anything else (stored anyway; the kind is informational).
+// `bundleKind`: sourcemap (.map) or stasis (stasis.code.br / .stasis.code.br,
+// stasis.tgz / .stasis.tgz). null for anything else (stored anyway; the kind
+// is informational). A stasis bundle's format is told by its name, as Stasis
+// tells it (isStasisTgzName).
 export function bundleKind(filename: string): 'sourcemap' | 'stasis' | null {
   // Browsers insert a duplicate-download counter before the final extension.
   const lower = filename.toLowerCase().replace(/ \(\d+\)(?=\.[^.]*$)/u, '')
   if (lower.endsWith('.map')) return 'sourcemap'
-  if (lower === 'stasis.code.br' || lower.endsWith('.stasis.code.br')) return 'stasis'
+  if (isStasisBundleName(lower)) return 'stasis'
   return null
 }
 
@@ -64,10 +69,7 @@ function headerRepo(text: string): BundleRepo | null | undefined {
       depth++
       if (depth === 1) expectKey = true
     } else if (depth === 1 && (c === ',' || c === '}')) {
-      if (key === 'repo') {
-        const repo: unknown = JSON.parse(text.slice(valueStart, i))
-        return repo != null && typeof repo === 'object' && !Array.isArray(repo) ? repo as BundleRepo : null
-      }
+      if (key === 'repo') return plainRepo(JSON.parse(text.slice(valueStart, i)))
       if (c === '}') return null
       expectKey = true
     } else if (c === '}' || c === ']') depth--
@@ -77,9 +79,38 @@ function headerRepo(text: string): BundleRepo | null | undefined {
   return undefined
 }
 
+const plainRepo = (repo: unknown) => repo != null && typeof repo === 'object' && !Array.isArray(repo) ? repo as BundleRepo : null
+
+// A .stasis.tgz's repo, as its stasis.lock.json records it: the first entry
+// of its tar, as Stasis writes one (Bundle#toTar), read alone, its gunzipped
+// bytes bounded as the lockfile's own are. None where it is not first.
+const MAX_TGZ_LOCKFILE_BYTES = 64 * 1024 * 1024
+async function tgzRepo(bytes: Buffer): Promise<BundleRepo | null> {
+  const stream = createGunzip({ chunkSize: 64 * 1024 })
+  stream.end(bytes)
+  async function* bounded() {
+    let size = 0
+    for await (const chunk of stream) {
+      size += (chunk as Buffer).length
+      if (size > MAX_TGZ_LOCKFILE_BYTES) throw new Error('Lockfile too large')
+      yield chunk as Buffer
+    }
+  }
+  try {
+    for await (const entry of unpackStream(bounded())) {
+      if (entry.name !== 'stasis.lock.json' || entry.type !== 'file') return null
+      return plainRepo((JSON.parse(decodeUtf8(entry.data)) as { repo?: unknown } | null)?.repo)
+    }
+    return null
+  } catch { return null }
+  finally { stream.destroy() }
+}
+
 // Decode only a bounded prefix, stopping as soon as repo is read or the
-// header ends. Unknown/malformed archives remain uploadable as opaque bytes.
-export async function bundleRepo(bytes: Buffer): Promise<BundleRepo | null> {
+// header ends: a stasis.code.br's, but where `filename` names a .stasis.tgz,
+// its stasis.lock.json (tgzRepo). Unknown or malformed archives remain uploadable as opaque bytes.
+export async function bundleRepo(bytes: Buffer, filename = ''): Promise<BundleRepo | null> {
+  if (isStasisTgzName(filename)) return tgzRepo(bytes)
   const stream = createBrotliDecompress({ chunkSize: 4096 })
   const decoder = new StringDecoder('utf8')
   let size = 0, text = ''
@@ -100,10 +131,11 @@ export async function bundleRepo(bytes: Buffer): Promise<BundleRepo | null> {
 const decompress = promisify(brotliDecompress)
 // Same decoded size bound as the bundle metadata cache; only reached when an
 // alias can use a shared file suffix. Invalid/opaque bundles keep header defaults.
-export async function bundleFilePrefix(bytes: Buffer): Promise<string> {
+export async function bundleFilePrefix(bytes: Buffer, filename = ''): Promise<string> {
   try {
-    const decoded = await decompress(bytes, { maxOutputLength: 512 * 1024 * 1024 })
-    const details = parseBundleContents(decodeUtf8(decoded), { integrity: '', kind: 'stasis', size: bytes.length })
+    const identity = { integrity: '', kind: 'stasis', size: bytes.length }
+    const details = isStasisTgzName(filename) ? { ...identity, bundle: await parseStasisTgz(bytes) }
+      : parseBundleContents(decodeUtf8(await decompress(bytes, { maxOutputLength: 512 * 1024 * 1024 })), identity)
     return commonFileDirectory(bundleFilesAsMap(details).keys())
   } catch { return '' }
 }

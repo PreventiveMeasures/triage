@@ -22,7 +22,7 @@ const MAX_BUNDLE_INTEGRITY_LEN = 200
 // Per-blob raw-byte ceiling for `bundleBlobs.data`. Bytes are base64
 // on the wire (~4/3 expansion), so the encoded cap sits a bit above
 // the raw target. 100 MiB raw covers every plausible .map /
-// .stasis.code.br from the analyzer and bounds the import's memory —
+// .stasis.code.br / .stasis.tgz from the analyzer and bounds the import's memory —
 // a crafted 4 GB blob would otherwise allocate its decoded buffer at
 // decode time.
 const MAX_BUNDLE_BLOB_BYTES = 100 * 1024 * 1024

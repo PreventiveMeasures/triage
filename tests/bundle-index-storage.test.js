@@ -5,6 +5,7 @@ import { gunzipBytes } from '../common/gzip.js'
 import { hasEnvelopeMagic, importContentKey, openEnvelope, sealEnvelope } from '../client/passkey-crypto.ts'
 import * as vault from '../client/passkey-vault.js'
 import * as storage from '../client/storage.js'
+import { sampleBundle, stasisTgz } from './_stasis-tgz.js'
 
 const files = new Map()
 const missing = () => new DOMException('Missing', 'NotFoundError')
@@ -83,4 +84,16 @@ it('refuses reads and plaintext writes while encryption is enabled but locked', 
   assert.equal(await storage.readBundleIndex(integrity), null)
   await assert.rejects(storage.saveBundleIndex(integrity, sample), /locked/u)
   assert.deepEqual(files.get(indexKey(integrity)), before)
+})
+
+it('keeps a .stasis.tgz’s own bytes, gzipped once more so its read gives them back rather than its tar', async () => {
+  const tgz = new Uint8Array(stasisTgz(sampleBundle()))
+  const brotli = new Uint8Array([0x0b, 0x02, 0x80, 0x7b, 0x7d, 0x03])
+  for (const [name, bytes, wrapped] of [['app.stasis.tgz', tgz, true], ['app.stasis.code.br', brotli, false]]) {
+    const { integrity } = await storage.saveBundle(name, bytes)
+    assert.equal(integrity, `sha512-${Buffer.from(await crypto.subtle.digest('SHA-512', bytes)).toString('base64')}`, 'of the bytes dropped')
+    const stored = files.get(integrity.replaceAll('/', '_'))
+    assert.deepEqual(wrapped ? await gunzipBytes(stored) : stored, bytes, name)
+    assert.deepEqual(await storage.readBundle(integrity), bytes, name)
+  }
 })

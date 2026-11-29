@@ -4090,14 +4090,14 @@ async function handleUploadBundle(req: IncomingMessage, res: ServerResponse, dep
   try { rawDirectory = decodeURIComponent(firstHeader(req.headers['x-repo-directory']) ?? '') }
   catch { sendJson(res, 400, { error: 'bad-directory' }); return }
   if (!existing && repo.repoId == null && kind === 'stasis') {
-    const embedded = await bundleRepo(bytes)
+    const embedded = await bundleRepo(bytes, filename)
     const github = reportRepoGithub({ repo: embedded })
     const embeddedDirectory = normalizeTeamPath(embedded?.directory)
     // Invalid optional metadata must not reject an otherwise unattached bundle.
     // Only repository-wide aliases/direct connections can resolve without a
     // valid directory; do not decode file paths or match directory aliases.
     const location = github == null ? null : embeddedDirectory.ok
-      ? await resolveRepositoryImportLocation(deps.db, github, embeddedDirectory.path ?? '', () => bundleFilePrefix(bytes))
+      ? await resolveRepositoryImportLocation(deps.db, github, embeddedDirectory.path ?? '', () => bundleFilePrefix(bytes, filename))
       : await deps.db.getRepositoryImportLocation(github, '')
     if (location?.repoId != null) {
       repo.repoId = location.repoId

@@ -1,4 +1,5 @@
 import { splitMarkdownImport } from '../../common/markdown-import.js'
+import { isStasisBundleName } from '../../common/stasis-files.js'
 import { dependencyDirectory } from '../../client/dependency-paths.js'
 import { BUNDLE_TABS } from '../../common/bundle-tabs.js'
 import { managedBundleRoute, managedTabLocation, managedTeamBundleEntries } from './managed-bundle-navigation.js'
@@ -175,12 +176,13 @@ function isMissingFileError(err) {
 }
 
 // A dropped bundle's kind by its filename, or null: a sourcemap (`.map`)
-// or a stasis snapshot (`stasis.code.br` — not any `.br`). Bundles are
-// archived as-is, unvalidated.
+// or a stasis bundle (`stasis.code.br` or `stasis.tgz`, alone or after a
+// name and a dot: not any `.br` or `.tgz`). Bundles are archived as-is,
+// unvalidated.
 export function bundleKind(name) {
   const lower = stripDownloadDup(name.toLowerCase())
   if (lower.endsWith('.map')) return 'sourcemap'
-  if (lower === 'stasis.code.br' || lower.endsWith('.stasis.code.br')) return 'stasis'
+  if (isStasisBundleName(lower)) return 'stasis'
   return null
 }
 
