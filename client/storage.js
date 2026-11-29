@@ -995,10 +995,10 @@ async function hasBundleStorageEntry(matches) {
 // are JSON text and compress well. Integrity stays computed on the
 // original (uncompressed) bytes, matching SRI semantics. readBundle
 // auto-decompresses via the gzip magic bytes, so callers always see
-// the uncompressed content. A stasis.code.br is brotli-compressed at
-// the source, so it is stored as-is; a .stasis.tgz, gzip already, is
-// gzipped once more, so that readBundle's gunzip gives its own bytes
-// back, not its tar.
+// the uncompressed content. Stasis bundles are already compressed at
+// the source (a stasis.code.br brotli, a .stasis.tgz gzip) so we store
+// them as-is; readBundle tells a .stasis.tgz's gzip from a .map's by
+// the integrity its own bytes hash to.
 export async function saveBundle(name, content) {
   const dir = await getOpfsBundlesDir()
   if (!dir) throw new Error(`Cannot save bundle ${name}: OPFS unavailable`)
@@ -1007,7 +1007,7 @@ export async function saveBundle(name, content) {
     : encodeUtf8(content)
   const integrity = await computeSha512Integrity(bytes)
   const opfsKey = integrityToOpfsKey(integrity)
-  let storeBytes = name.toLowerCase().endsWith('.map') || isGzip(bytes)
+  let storeBytes = name.toLowerCase().endsWith('.map')
     ? await gzipBytes(bytes)
     : bytes
   // Hold shared VAULT_LOCK so a concurrent enable / disable / wipe
@@ -1111,10 +1111,12 @@ export async function readBundle(integrity) {
   }
   // Auto-decompress when the on-disk bytes start with the gzip magic
   // (1f 8b) — saveBundle gzips .map sourcemaps to save OPFS space,
-  // and a .stasis.tgz to keep its own gzip, but the caller wants the
-  // original content. A stasis.code.br uses brotli (different magic)
-  // so it falls through unchanged.
-  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+  // but the caller wants the original content. A .stasis.tgz is gzip
+  // too, stored as dropped: the original bytes hash to `integrity`,
+  // a .map's gzip never does, so gzip that does is returned as it is.
+  // A stasis.code.br uses brotli (different magic) so it falls
+  // through unchanged.
+  if (isGzip(bytes) && await computeSha512Integrity(bytes) !== integrity) {
     return await gunzipBytes(bytes)
   }
   return bytes

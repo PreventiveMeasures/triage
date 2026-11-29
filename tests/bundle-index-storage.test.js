@@ -86,14 +86,17 @@ it('refuses reads and plaintext writes while encryption is enabled but locked', 
   assert.deepEqual(files.get(indexKey(integrity)), before)
 })
 
-it('keeps a .stasis.tgz’s own bytes, gzipped once more so its read gives them back rather than its tar', async () => {
+it('keeps Stasis bundles as dropped, and reads a .stasis.tgz back as itself where a .map’s gzip is undone', async () => {
   const tgz = new Uint8Array(stasisTgz(sampleBundle()))
   const brotli = new Uint8Array([0x0b, 0x02, 0x80, 0x7b, 0x7d, 0x03])
-  for (const [name, bytes, wrapped] of [['app.stasis.tgz', tgz, true], ['app.stasis.code.br', brotli, false]]) {
+  for (const [name, bytes] of [['app.stasis.tgz', tgz], ['app.stasis.code.br', brotli]]) {
     const { integrity } = await storage.saveBundle(name, bytes)
     assert.equal(integrity, `sha512-${Buffer.from(await crypto.subtle.digest('SHA-512', bytes)).toString('base64')}`, 'of the bytes dropped')
-    const stored = files.get(integrity.replaceAll('/', '_'))
-    assert.deepEqual(wrapped ? await gunzipBytes(stored) : stored, bytes, name)
+    assert.deepEqual(files.get(integrity.replaceAll('/', '_')), bytes, `${name} stored as it is`)
     assert.deepEqual(await storage.readBundle(integrity), bytes, name)
   }
+  const map = '{"version":3,"sources":[]}'
+  const { integrity } = await storage.saveBundle('app.map', map)
+  assert.deepEqual(await gunzipBytes(files.get(integrity.replaceAll('/', '_'))), new TextEncoder().encode(map), 'a .map gzipped')
+  assert.equal(new TextDecoder().decode(await storage.readBundle(integrity)), map, 'and read back undone')
 })
