@@ -176,7 +176,8 @@ Packages are assessed in this order:
 2. Those whose result is over an hour old, in the same order.
 
 A version a Stasis build installs goes first wherever it is locked, even when a later repository's build is the one that installs it.
-A Stasis build still to be made isn't waited for: the packages it is to install keep their place as Prod or Dev.
+A Stasis build still to be made isn't waited for: the packages it is to install keep their place as Prod or Dev until it is made.
+The scan looks again every 30 seconds at what Stasis has made, without asking GitHub or for a build, and the packages a build made since installs go first among those still waiting, in a later part of the scan too.
 
 ### What it reports
 

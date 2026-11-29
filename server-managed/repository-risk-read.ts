@@ -66,6 +66,9 @@ export const versionKey = ({ name, version }: { name: string; version: string })
 // of those still to be made, which aren't waited for.
 export const stasisVersions = (read: StasisConfigsRead | null): string[] => [...new Set(read && 'configs' in read
   ? read.configs.flatMap(config => 'dependencies' in config ? config.dependencies.map(versionKey) : []) : [])]
+// The paths of a repository's stasis.config.json files whose builds are still
+// to be made.
+export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read && 'configs' in read ? read.configs.flatMap(config => 'pending' in config ? [config.path] : []) : []
 
 // A config's row of its read: a failed build told by its code (`detail`).
 export function stasisConfigRow(path: string, read: StasisRead): StasisConfigRow {

@@ -847,6 +847,77 @@ test('a scan in parts tells the versions a repository\'s Stasis builds install w
   assert.deepEqual(order.slice(0, 2).toSorted(), ['mocha@10.0.0', 'wrap@1.0.0'])
 })
 
+// A source's `stasisBuilt`, a build still to be made till `made()`, then made
+// installing `dependencies`, `asked` each build it was asked of; `onMade` once
+// it is first told made.
+function buildsOf(dependencies, onMade = () => {}) {
+  let made = false, told = false
+  const asked = []
+  return { asked, made: () => { made = true }, built(build) {
+    asked.push(build)
+    if (!made) return Promise.resolve({ status: 'pending' })
+    if (!told) { told = true; setTimeout(onMade, 0) }
+    return Promise.resolve({ status: 'ready', dependencies })
+  } }
+}
+
+test('a Stasis build made while the scan goes on, never waited for, moves up what it installs that still waits: hurried, and one put off as only devDependencies need it assessed now', async () => {
+  const order = []
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  const builds = buildsOf([{ name: 'delta', version: '1.0.0' }, { name: 'echo', version: '1.0.0' }], () => { open() })
+  // Every assessment held till the build is made, made once the first two are taken.
+  const assess = ({ name }) => { order.push(name); if (order.length === 2) builds.made(); return gate.then(() => noneFound) }
+  const source = Object.assign(sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }],
+    files: { 'package-lock.json': lockfileOf(['alpha@1.0.0', 'bravo@1.0.0', 'charlie@1.0.0', 'delta@1.0.0', 'echo@1.0.0'], ['echo@1.0.0']) },
+    tree: ['package-lock.json', 'stasis.config.json'] } }, assess), { stasisBuilt: builds.built })
+  const lines = await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { stasisEveryMs: 5 }))
+  assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', pending: true }], 'told still to be made, as read')
+  assert.deepEqual(order.slice(0, 2), ['alpha', 'bravo'])
+  assert.deepEqual(order.slice(2, 4).toSorted(), ['delta', 'echo'], 'Stasis\'s once made, before charlie, which waited before them')
+  assert.deepEqual(order.slice(4), ['charlie'])
+  assert.deepEqual(builds.asked.at(-1), { repoId: 1, commit: 'a'.repeat(40), config: 'stasis.config.json' })
+  assert.equal(risksOf(lines).length, 5, 'each once')
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+test('a Stasis build made while those with none kept are assessed puts the stale versions it installs first among the stale', async t => {
+  const risks = lineStore()
+  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo({ status: 'pending' }), () => Promise.resolve(noneFound)), { risks })))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith('is-number@')))
+  const order = []
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  const builds = buildsOf([{ name: 'ms', version: '2.1.2' }], () => { open() })
+  // is-number, the one with none kept, held till the build is made.
+  const assess = ({ name, version }) => {
+    order.push(`${name}@${version}`)
+    if (name !== 'is-number') return Promise.resolve(noneFound)
+    builds.made()
+    return gate.then(() => noneFound)
+  }
+  const source = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), assess), { risks, stasisBuilt: builds.built })
+  await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { stasisEveryMs: 5 }))
+  assert.deepEqual(order.slice(0, 2), ['is-number@7.0.0', 'ms@2.1.2'], 'stale, and only devDependencies need it, but Stasis\'s once made')
+  assert.deepEqual(order.slice(2).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'])
+})
+
+test('a scan in parts keeps a repository\'s Stasis builds still to be made with it, a part after watching them though it reads none of it', async () => {
+  const stores = { lockfiles: lineStore() }
+  const written = []
+  const progress = { read: () => Promise.resolve(null), write: value => { written.push(structuredClone(value)); return Promise.resolve() } }
+  const hold = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
+  await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(stasisRepo({ status: 'pending' }), hold), stores, { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
+  assert.deepEqual(written[0].repos[0].building, { commit: 'a'.repeat(40), configs: ['stasis.config.json'] })
+  const builds = buildsOf([{ name: 'wrap', version: '1.0.0' }])
+  builds.made()
+  const again = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), () => delay(20).then(() => noneFound)), stores, { stasisBuilt: builds.built },
+    { progress: { read: () => Promise.resolve({ at: Date.now(), value: written[0] }), write: () => Promise.resolve() } })
+  await Array.fromAsync(repositoryRiskLines(again, new AbortController().signal, riskCaches(), { partMs: 5000, stasisEveryMs: 5 }))
+  assert.deepEqual([again.opened, builds.asked], [[], [{ repoId: 1, commit: 'a'.repeat(40), config: 'stasis.config.json' }]], 'GitHub asked nothing; the build asked once, made')
+})
+
 test('a queue gives those added first before the rest, each in the order added', async () => {
   const items = queue(new AbortController().signal)
   for (const [item, first] of [[1, false], [2, true], [3, false], [4, true]]) items.add(item, first)

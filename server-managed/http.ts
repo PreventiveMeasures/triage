@@ -3698,7 +3698,8 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // GitHub (dependabot-access.ts); and its GitHub Actions, the references they
 // make resolved with the admin's own GitHub token (github-actions.ts); and
 // what Stasis reaches of each of its stasis.config.json files, as its
-// dependency review has them built (riskStasis). Read by an admin, or by a
+// dependency review has them built (riskStasis), a build still to be made
+// looked at again as the scan goes on. Read by an admin, or by a
 // manager of the team it names (readRiskSession), each alike, with their
 // own access. The reader leaving, losing what let them read it or the
 // server shutting down stops it.
@@ -3753,6 +3754,10 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config),
       }
     },
+    // What Stasis has made of a build still to be made as the scan read its
+    // repository, as its dependency review's reader has it: the page asks
+    // for the build again (handleRepositoryRiskStasis), the scan only looks.
+    stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
     // References resolved with the admin's token, and each one's advisories
     // asked as a bundle's `github` package's are (bundle-advisories.ts), one
     // `internal` of its repository alone, each bounded on its own.
