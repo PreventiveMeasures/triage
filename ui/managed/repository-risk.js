@@ -695,12 +695,23 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       failed: configs.filter(config => config.error).length + [...this._repos.values()].filter(repo => repo.stasis?.error).length }
   }
 
-  // What Stasis's kind leaves out as yet: builds still to be made, or failed.
+  // What Stasis's kind leaves out as yet, as Dependabot's line tells what
+  // it couldn't have (_dependabotStatus): the builds still to be made, by
+  // Stasis's mark, with a bar of those made of all, as a team's
+  // Dependencies tells them (team-dependencies.js stasisProgress), and those
+  // failed, which and why in its tooltip.
   _stasisNote() {
-    const { pending, failed } = this._stasisCounts()
+    const { total, pending, failed } = this._stasisCounts()
     if (pending === 0 && failed === 0) return nothing
-    return html`<p class="risk-note" role="status">${pending > 0 ? `Stasis is still building ${plural(pending, 'stasis.config.json', 'stasis.config.json files')}; their versions show once built. ` : ''}${
-      failed > 0 ? html`<span class="risk-error">${plural(failed, 'build')} failed</span>, listed with the lockfiles.` : ''}</p>`
+    const made = total - pending
+    const why = [...this._repos.values()].flatMap(repo => repo.stasis?.error ? [`${repo.fullName}: ${errorText(repo.stasis.error)}`]
+      : [...repo.stasis?.configs.values() ?? []].filter(config => config.error).map(config => `${repo.fullName}/${config.path}: ${errorText(config.error)}${config.detail ? ` (${config.detail})` : ''}`))
+    return html`<p class="risk-stasis" role="status"><span class="risk-icon" aria-hidden="true"><img src="./stasis.svg" alt=""></span>
+      ${pending > 0 ? html`<span>Stasis is still building ${plural(pending, 'project')}.</span>
+        <span class="risk-builds" role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${made}><span
+          style=${styleMap({ width: `${total ? made / total * 100 : 0}%` })}></span></span><span class="risk-builds-n">${formatCount.format(made)}/${formatCount.format(total)}</span>` : nothing}
+      ${failed > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${why.join('\n')}>${plural(failed, 'build')} failed</span>` : nothing}
+    </p>`
   }
 
   // Those still to be built asked for again in STASIS_POLL_MS, where none is

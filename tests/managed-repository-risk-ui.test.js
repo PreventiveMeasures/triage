@@ -938,7 +938,10 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Stasis 2', 'Prod 2', 'Dev 1'])
   page._packageKind = 'stasis'
   assert.deepEqual(page._rows().map(row => row.name).toSorted(), ['debug', 'left-pad'], 'those a build installs, dev or not')
-  assert.match(templateText(page.render()), /<p class="risk-note" role="status">Stasis is still building 1 stasis\.config\.json; their versions show once built\. <\/p>/u)
+  const note = () => /<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1] ?? null
+  assert.match(note(), /<img src="\.\/stasis\.svg" alt="">[^]*?<span>Stasis is still building 1 project\.<\/span>[^]*?role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=2 aria-valuenow=1>[^]*?width: 50%[^]*?<span class="risk-builds-n">1\/2<\/span>/u,
+    'by Stasis\'s mark, as Dependabot\'s line, a bar of those made')
+  assert.doesNotMatch(note(), /failed/u)
   page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('chalk', ['5.6.1']),
     advisoryOf('debug', ['4.4.0'])] })
   page._tab = 'advisories'
@@ -976,6 +979,10 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
   assert.match(shown, /aria-label=Show repositories>[^]*?>Couldn’t be read<span class="n">1/u)
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
+  Object.assign(page, { _tab: 'packages', _packageKind: 'stasis' })
+  assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
+    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=org\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)>1 build failed<\/span>/u,
+    'a failed one made, which and why in its tooltip')
   page._files = 'lockfiles'
   assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')
   const stasis = page._metrics().find(metric => metric.label === 'Stasis')

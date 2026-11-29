@@ -221,8 +221,9 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-step .risk-icon { margin-top: .15em; }
 /* What Dependabot told, small, beneath the advisories' controls: its mark,
    how many alerts of how many repositories, and, of the high color, of how
-   many they couldn't be had. */
-.risk-dependabot {
+   many they couldn't be had; and Stasis's builds, alike, beneath Stasis's
+   kind's. */
+.risk-dependabot, .risk-stasis {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -232,8 +233,21 @@ td { padding-block: .35rem; vertical-align: top; }
   font-size: .75rem;
 }
 .risk-dependabot-failed { color: var(--high); }
-/* What Stasis's kind leaves out as yet, as small beneath the controls. */
-.risk-note { margin: .25rem 0 .5rem; color: var(--muted); font-size: .75rem; }
+/* What Stasis's kind leaves out as yet, as Dependabot's line, by Stasis's
+   mark: a bar of the builds made, as a team's Dependencies draws it
+   (report.css .team-deps-progress), and how many of all. */
+.risk-icon img { display: block; width: 14px; height: 14px; }
+.risk-builds {
+  flex: none;
+  width: 6rem;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+.risk-builds > span { display: block; height: 100%; background: var(--accent); transition: width .3s ease; }
+.risk-builds-n { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .risk-builds > span { transition: none; } }
 .risk-error { color: var(--critical); }
 .risk-chip, .risk-score {
   display: inline-block;
