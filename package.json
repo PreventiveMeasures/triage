@@ -439,12 +439,12 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@exodus/stasis": "1.0.0-rc.8",
-    "@exodus/stasis-core": "1.0.0-rc.8",
+    "@exodus/stasis": "1.0.0-rc.9",
+    "@exodus/stasis-core": "1.0.0-rc.9",
     "@preventive/archive": "^1.4.1",
     "@preventive/compare": "^1.2.14",
     "@preventive/diff": "^1.1.1",
-    "@preventive/lockfile": "^1.3.0",
+    "@preventive/lockfile": "^1.3.1",
     "@preventive/publishers": "^1.1.0",
     "@preventive/report": "^1.0.1",
     "@preventive/sourcemap": "1.0.0-alpha.1",
