@@ -15,7 +15,8 @@ const graphViewportWidth = () => Math.floor(Math.min(document.documentElement.cl
 
 class WhyDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(styles)]
-  static properties = { _active: { state: true }, _current: { state: true }, _hovered: { state: true }, _focused: { state: true }, layout: { state: true } }
+  static properties = { _active: { state: true }, _current: { state: true }, _hovered: { state: true }, _focused: { state: true }, _error: { state: true },
+    layout: { state: true } }
   constructor() { super(); this._active = null; this._hovered = null; this._focused = null }
   _expandedCycles = new Set()
 
@@ -44,18 +45,21 @@ class WhyDialog extends AppDialog {
     this.layoutForViewport()
   }
 
+  // A bundle's chains, or a lockfile's (`lockfile`, lockfile-why.js
+  // lockfileWhy) as `load` reads them while the dialog is open.
   connectedCallback() {
     super.connectedCallback()
-    this.graph = bundleWhy(this.details, this)
-    this.layoutForViewport()
+    this.graph = this.load ? null : bundleWhy(this.details, this)
+    if (this.graph) this.layoutForViewport()
+    else this.load.then(graph => { if (this.isConnected) Object.assign(this, { graph }).layoutForViewport(); return graph }, error => { this._error = error.message })
     this._dispose = autorun(() => {
       this._current = this.isCurrent()
       if (!this._current) queueMicrotask(this._onClose)
     })
   }
-  firstUpdated() {
-    super.firstUpdated()
-    const scroller = this.renderRoot.querySelector('.graph-scroll')
+  // Once its chains show, at first or once read, and only while it is open.
+  updated() {
+    const scroller = this._resize ? null : this.renderRoot.querySelector('.graph-scroll')
     if (!scroller) return
     // Keep the app and selected packages in view when the viewport is narrow;
     // side branches remain reachable by scrolling, with readable labels.
@@ -75,7 +79,7 @@ class WhyDialog extends AppDialog {
     const node = this.graph.nodes.get(id)
     const parents = [...this.graph.importedBy.get(id)].map(parent => this.graph.nodes.get(parent))
     const version = `${node.version || 'Source'}${node.ecosystem && node.ecosystem !== 'npm' ? ` · ${node.ecosystem}` : ''}`
-    const description = parents.length > 0 ? `Imported by ${parents.map(parent => `${parent.name}${parent.version ? `@${parent.version}` : ''}`).join(', ')}.`
+    const description = parents.length > 0 ? `${this.lockfile ? 'Depended on by' : 'Imported by'} ${parents.map(parent => `${parent.name}${parent.version ? `@${parent.version}` : ''}`).join(', ')}.`
       : node.root ? 'Bundle entry point or app source.' : node.traceBoundary || node.excludedImporters?.size ? 'Dependency tracing stops here.' : 'No importer is recorded in this scope.'
     return html`<div class=${`package${node.target ? ' selected' : ''}${neighbors && !neighbors.has(id) ? ' package-subdued' : ''}`} tabindex="0" role="group"
       @pointerenter=${() => { this._hovered = id }} @pointerleave=${() => { this._hovered = null }}
@@ -147,17 +151,18 @@ class WhyDialog extends AppDialog {
 
   render() {
     if (!this._current) return nothing
-    const { nodes, targets } = this.graph
-    const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup)
-    return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, this.layout.width + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
+    const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup), what = this.version === undefined ? 'package' : 'version'
+    // One <dialog> whatever it holds, the one firstUpdated opened.
+    return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, (this.layout?.width ?? 0) + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
       <header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
         <button type="button" aria-label="Close dependency chains" @click=${this._onClose}>×</button>
       </header>
-      <div class="graph-caption">
-        <span>${nodes.size} ${nodes.size === 1 ? 'package' : 'packages'}${targets.length > 1 ? ` · ${targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}</span>
-        <span>↓ imports</span>
+      ${this.graph ? html`<div class="graph-caption">
+        <span>${this.graph.nodes.size} ${this.graph.nodes.size === 1 ? 'package' : 'packages'}${this.graph.targets.length > 1 ? ` · ${this.graph.targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}${this.lockfile ? ` · ${this.lockfile}` : ''}</span>
+        <span>${this.lockfile ? '↓ depends on' : '↓ imports'}</span>
       </div>
-      ${targets.length > 0 ? this.renderGraph() : html`<p class="empty">Dependency metadata for this ${this.version === undefined ? 'package' : 'version'} is not available in this bundle scope.</p>`}
+      ${this.graph.targets.length > 0 ? this.renderGraph() : html`<p class="empty">${this.lockfile ? `This lockfile locks no such ${what}.` : `Dependency metadata for this ${what} is not available in this bundle scope.`}</p>`}`
+      : html`<p class="empty">${this._error ? `${this.lockfile} couldn’t be read: ${this._error}` : `Reading ${this.lockfile}…`}</p>`}
     </dialog>`
   }
 }

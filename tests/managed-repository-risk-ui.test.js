@@ -498,7 +498,7 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
     { type: 'lockfile', repo: 1, path: 'apps/web #1/pnpm-lock.yaml', format: 'pnpm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
     { type: 'advisories', repo: 1, path: 'apps/web #1/pnpm-lock.yaml', advisories: [{ id: 'GHSA-left-pad', name: 'left-pad', title: 'x', severity: 'low', url: null, range: null, versions: ['1.3.0'], malware: false }] },
   ]) page._apply(line)
-  const link = `<a class="risk-name risk-used" href=https://github.com/org/one/blob/${'c'.repeat(40)}/apps/web%20%231/pnpm-lock.yaml target="_blank" rel="noopener noreferrer"><span class="risk-icon" aria-hidden="true">`
+  const link = `<a class="risk-used-external" href=https://github.com/org/one/blob/${'c'.repeat(40)}/apps/web%20%231/pnpm-lock.yaml target="_blank"`
   assert.ok(templateText(page.render()).includes(link), 'packages')
   page._tab = 'advisories'
   assert.ok(templateText(page.render()).includes(link), 'advisories')
@@ -686,7 +686,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><\/a>/u,
+  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
     'struck, linked to its alert')
   assert.match(text, /<summary>2 lockfiles, 1 dismissed<\/summary>/u, 'how many dismissed, where several')
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)

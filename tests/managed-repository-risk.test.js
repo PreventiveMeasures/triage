@@ -974,6 +974,33 @@ test('what Stasis reaches of a repository\'s stasis.config.json files at a commi
   assert.equal((await manager({ query: asked })).status, 403)
 })
 
+test('a lockfile a scan reads is read at a commit, by admins, of a connected repository, with the package.json beside a yarn.lock', async t => {
+  const ask = await server(t, 'admin')
+  const commit = 'a'.repeat(40)
+  const asked = `/lockfile?repoId=1&commit=${commit}&path=web/yarn.lock`
+  for (const path of ['package.json', 'bun.lock', '../yarn.lock', './yarn.lock', '/yarn.lock', 'a//yarn.lock']) {
+    assert.equal((await ask({ query: `/lockfile?repoId=1&commit=${commit}&path=${path}` })).status, 400, path)
+  }
+  assert.equal((await ask({ query: `/lockfile?repoId=1&commit=${'A'.repeat(40)}&path=yarn.lock` })).status, 400, 'a commit not in full')
+  assert.deepEqual([(await ask({ query: asked })).status, (await ask({ query: asked, signedIn: false })).status, (await (await server(t, 'manage'))({ query: asked })).status],
+    [404, 401, 403], 'none connected; signed out; not an admin')
+  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  const files = { 'web/yarn.lock': '# yarn lockfile v1\n', 'web/package.json': '{}\n' }, read = []
+  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
+    const { pathname, searchParams } = new URL(url), path = decodeURIComponent(pathname.replace(/^\/repos\/org\/repo\/contents\//u, ''))
+    if (pathname === '/repositories/1' || pathname === '/repos/org/repo') return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' })
+    read.push(`${path}@${searchParams.get('ref')}`)
+    if (!(path in files)) return Response.json({}, { status: 404 })
+    const bytes = Buffer.from(files[path]), sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+    return Response.json({ type: 'file', path, size: bytes.length, sha, encoding: 'base64', content: bytes.toString('base64') })
+  }))
+  assert.deepEqual(JSON.parse((await ask({ query: asked })).text), { text: files['web/yarn.lock'], manifest: files['web/package.json'] })
+  assert.deepEqual(read.toSorted(), [`web/package.json@${commit}`, `web/yarn.lock@${commit}`])
+  delete files['web/package.json']
+  assert.deepEqual(JSON.parse((await ask({ query: asked })).text), { text: files['web/yarn.lock'], manifest: null }, 'none beside it')
+  assert.deepEqual(JSON.parse((await ask({ query: `/lockfile?repoId=1&commit=${commit}&path=package-lock.json` })).text), { error: 'github-not-found' })
+})
+
 test('repository risk reads a team’s repositories or one, where there is such a team or connected repository', async t => {
   const ask = await server(t, 'admin')
   await ask.db.createTeam('team', 'Team', Date.now())

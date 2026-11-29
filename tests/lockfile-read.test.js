@@ -122,6 +122,17 @@ describe('readLockfile', () => {
     }
   })
 
+  it('leaves pnpm\'s env document out of the project\'s graph, but where asked, its packages the project\'s own, by keys of their own', async () => {
+    const env = `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n    packageManagerDependencies:\n      debug:\n        specifier: 4.3.4\n`
+      + `        version: 4.3.4\n\npackages:\n\n  debug@4.3.4:\n    resolution: {integrity: ${integrity.debug}}\n\nsnapshots:\n\n  debug@4.3.4: {}\n\n---\n${pnpmLockfile}`
+    const project = await readLockfile('pnpm', pnpmLockfile)
+    assert.deepEqual(await readLockfile('pnpm', env), project)
+    const read = await readLockfile('pnpm', env, { env: true })
+    assert.deepEqual(read.importers['.'].dependencies, [...project.importers['.'].dependencies, 'env:debug@4.3.4'])
+    assert.deepEqual([read.packages['env:debug@4.3.4'], read.packages['debug@4.3.4']], [{ name: 'debug', version: '4.3.4', dependencies: [] }, project.packages['debug@4.3.4']],
+      'apart from the project\'s copy of one key')
+  })
+
   it('keeps npm\'s copies at their locations, and tells a project\'s version where its lockfile has it', async () => {
     const { importers, packages } = await readLockfile('npm', npmLockfile)
     assert.deepEqual(importers['.'], { version: '1.0.0', dependencies: ['node_modules/debug', 'node_modules/ms'] })

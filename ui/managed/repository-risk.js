@@ -17,6 +17,7 @@ import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
 import { isHttpUrl } from '@preventive/report'
+import { store } from '@rray/frontend/state-management'
 import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { ManagedPage } from './page.js'
@@ -26,6 +27,8 @@ import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId } from './repository-risk-advisory.js'
+import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
+import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
 import commonStyles from './styles/common.css'
 import linksStyles from './styles/links.css'
@@ -232,24 +235,53 @@ export function alertSaid({ number, dismissed }) {
 // A lockfile (`used`: a repository's name and path), linked to its
 // Dependabot alert (`alerts`, struck through where dismissed), else to
 // GitHub (`links`, _lockfileLinks).
-function lockfileLink(used, links, alerts) {
+// The page shown, for the dialog it opens to close once it isn't: an
+// observable, as isCurrent is (app-dialog.js), as no local client state may
+// be in a Manage page's bundle.
+const showing = store({ page: null })
+
+// What depends on `name` at `versions` (any where none) in a lockfile a scan
+// read (its link, _lockfileLinks), read again at its commit as the lockfile
+// viewer reads one, pnpm's env packages too, as the scan reads them, in the
+// bundles' dependency chains dialog.
+function openChains(used, { repoId, commit, path, format }, name, versions) {
+  const page = showing.page
+  const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path })}`, { 'github-not-found': 'GitHub has it no longer.' },
+    response => response.json()).then(async ({ text, manifest }) => {
+    const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
+    return lockfileWhy(await readLockfile(format, text, { manifest, env: true }), { name, versions })
+  })
+  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.page === page })
+}
+
+// A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
+// lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
+// `[name, versions]`, there, beside it.
+function lockfileLink(used, links, alerts, chains) {
   const alert = alerts?.get(used)
   if (alert && isHttpUrl(alert.url)) {
     return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}<span
-      class="risk-clip risk-used-in" data-tooltip=${`${used}\n${alertSaid(alert)}`}>${used}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}</a>`
+      class="risk-clip risk-used-in" data-tooltip=${`${used}\n${alertSaid(alert)}`}>${used}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
-  const href = links.get(used)
+  const link = links.get(used)
+  const href = link?.href
   const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${used}>${used}</span>`
-  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}</a>` : path
+  if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
+    const [name, versions] = chains(used)
+    return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions)}>${icon(GITHUB_ICON_SVG)}${path}</button><a class="risk-used-external" href=${href} target="_blank"
+      rel="noopener noreferrer" aria-label=${`${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+  }
+  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}${EXTERNAL_LINK_ICON}</a>` : path
 }
 
 // Its one lockfile, or how many (`noun`), opening into each.
-function usedInCell(lockfiles, links, alerts, noun = 'lockfiles') {
+function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', chains = null) {
   const used = [...lockfiles]
-  if (used.length === 1) return lockfileLink(used[0], links, alerts)
+  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains)
   const dismissed = used.filter(each => alerts?.get(each)?.dismissed).length
   return html`<details class="risk-used-all"><summary>${formatCount.format(used.length)} ${noun}${dismissed > 0 ? `, ${formatCount.format(dismissed)} dismissed` : ''}</summary>
-    <ul>${used.map(each => html`<li>${lockfileLink(each, links, alerts)}</li>`)}</ul></details>`
+    <ul>${used.map(each => html`<li>${lockfileLink(each, links, alerts, chains)}</li>`)}</ul></details>`
 }
 
 const isGhsa = id => typeof id === 'string' && /^GHSA(?:-[\da-z]{4}){3}$/iu.test(id)
@@ -392,9 +424,15 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._stopAsking()
   }
 
+  connectedCallback() {
+    super.connectedCallback()
+    showing.page = this
+  }
+
   disconnectedCallback() {
     this.stop()
     this._stopAsking()
+    if (showing.page === this) showing.page = null
     super.disconnectedCallback()
   }
 
@@ -867,7 +905,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const links = new Map()
     for (const repo of this._repos.values()) {
       for (const path of repo.commit ? repo.lockfiles?.keys() ?? [] : []) {
-        links.set(`${repo.fullName}/${path}`, githubHref(repo.fullName, repo.commit, path))
+        links.set(`${repo.fullName}/${path}`, { href: githubHref(repo.fullName, repo.commit, path), repoId: repo.id, commit: repo.commit, path, format: repo.lockfiles.get(path).format })
       }
     }
     return links
@@ -1153,7 +1191,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <td>${this._score(row)}</td>
       <td>${this._findings(row)}</td>
       ${sourced ? html`<td><span data-tooltip=${row.from ?? nothing}>${SOURCE_LABELS[row.source] ?? row.source}${row.source === 'mirror' && row.from ? ` (${new URL(row.from).host})` : ''}</span></td>` : nothing}
-      <td>${usedInCell(row.usedIn, links)}</td>
+      <td>${usedInCell(row.usedIn, links, undefined, 'lockfiles', () => [row.name, row.version ? [row.version] : []])}</td>
     </tr>`
   }
 
@@ -1254,7 +1292,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (via) return `via ${via}`
       const { fullName = String(repo), commit } = this._repos.get(repo) ?? {}
       const text = `${fullName}/${path}:${line}`
-      if (commit) links.set(text, `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}`)
+      if (commit) links.set(text, { href: `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}` })
       return text
     })
     return usedInCell(used, links, undefined, 'places')
@@ -1275,7 +1313,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
       <td class="mono">${advisoryId({ ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source })}</td>
       <td><span class="risk-clip" data-tooltip-truncated data-tooltip=${row.title ?? nothing}>${row.title ?? ''}</span></td>
-      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts)}</td>
+      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]])}</td>
     </tr>`
   }
 
