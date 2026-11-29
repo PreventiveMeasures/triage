@@ -33,37 +33,59 @@ const hasExpression = text => /\$\{\{/u.test(text)
 const OWN_REPOSITORY = /^\$\{\{\s*github\.repository\s*\}\}$/u
 const inputText = value => value === undefined || value === null ? '' : String(value).trim()
 
+// A checkout's ref as a reference names it: a commit in either case; HEAD,
+// the default branch, for none; `refs/heads/…` and `refs/tags/…`, a branch
+// or a tag alone; else one checkout looks for as a branch before a tag
+// (`checkout`), not a tag first as a `uses:` is.
+function checkoutRef(written) {
+  if (written === '') return { ref: 'HEAD' }
+  if (/^[\da-f]{40}$/iu.test(written)) return { ref: written.toLowerCase() }
+  const qualified = /^refs\/(heads|tags)\/(.+)$/iu.exec(written)
+  if (qualified) return { ref: `refs/${qualified[1].toLowerCase()}/${qualified[2]}` }
+  return /^refs\//iu.test(written) ? { ref: written } : { ref: written, branchFirst: true }
+}
+
 // What a step checks out (actions/checkout) and where (`at`, the path's
-// parts): the repository's own (`own`); another's `repository` at its `ref`
-// (HEAD, its default branch, for none), with the comment its ref's line
-// ends with; or, where an expression names which, `unknown`. Null for no
-// checkout, or one to a path an expression names.
+// parts): the repository's own (`own`); another's `repository` at its ref
+// (checkoutRef), with the comment its ref's line ends with; or, where an
+// expression names which, `unknown`. Null for no checkout, or one to a
+// path an expression names.
 function checkoutOf(file, step, uses) {
   if (uses?.kind !== 'action' || uses.repo.toLowerCase() !== 'actions/checkout') return null
   const inputs = isMap(step.with) ? step.with : {}
   const path = inputText(inputs.path)
   const at = hasExpression(path) ? null : partsOf(path)
   if (!at) return null
-  const repository = inputText(inputs.repository)
+  const repository = inputText(inputs.repository), written = inputText(inputs.ref)
   if (repository === '' || OWN_REPOSITORY.test(repository)) return { at, own: true }
-  const ref = inputText(inputs.ref).replace(/^refs\/(?:heads|tags)\//u, '') || 'HEAD'
-  if (hasExpression(repository) || hasExpression(ref)) return { at, unknown: true }
-  return { at, repository, ref, comment: inputs.ref === undefined ? null : commentOn(file, lineOf(file, inputs, 'ref', null)) }
+  if (hasExpression(repository) || hasExpression(written)) return { at, unknown: true }
+  return { at, repository, ...checkoutRef(written), comment: inputs.ref === undefined ? null : commentOn(file, lineOf(file, inputs, 'ref', null)) }
+}
+
+// A step's condition: null where it always runs (none, or true), false
+// where it never does, else its expression's text.
+function conditionOf(step) {
+  if (step.if === undefined || step.if === null || step.if === true) return null
+  const text = step.if === false ? 'false' : String(step.if).trim().replace(/^\$\{\{([^]*)\}\}$/u, '$1').trim()
+  if (text === '' || text === 'true') return null
+  return text === 'false' ? false : text
 }
 
 // A step's `./` action, where a checkout before it in its job is at its
-// path, the latest's: another repository's, as a `uses:` naming it at its
+// path, the latest's that runs whenever the step does (none's condition,
+// or the step's own): another repository's, as a `uses:` naming it at its
 // ref; the repository's own, from the path it is checked out to; as
 // written where an expression names which.
-function checkedOut(uses, checkouts) {
+function checkedOut(uses, checkouts, when) {
   if (uses?.kind !== 'local' || uses.self) return uses
   const dir = partsOf(uses.path)
-  const checkout = dir && checkouts.findLast(({ at }) => at.every((part, index) => dir[index] === part))
+  const checkout = dir && checkouts.findLast(({ at, ...each }) => (each.when === null || each.when === when) && at.every((part, index) => dir[index] === part))
   if (!checkout || checkout.unknown || (checkout.own && checkout.at.length === 0)) return uses
   const rest = dir.slice(checkout.at.length).join('/')
   if (checkout.own) return { ...uses, path: rest }
   const read = readUses(`${checkout.repository}${rest ? `/${rest}` : ''}@${checkout.ref}`, { comment: checkout.comment })
-  return read.kind === 'action' ? { ...read, line: uses.line } : uses
+  if (read.kind !== 'action') return uses
+  return { ...read, ...checkout.branchFirst && read.pin !== 'sha' && { checkout: true }, line: uses.line }
 }
 
 function triggersOf(on) {
@@ -94,17 +116,17 @@ function inputsOf(file, owner, line) {
   return { with: inputs, withLines: inputs ? Object.fromEntries(Object.keys(inputs).map(key => [key, lineOf(file, inputs, key, line)])) : {} }
 }
 
-// A job's steps, each `./` action as the checkouts before it have it.
+// A job's steps, each `./` action as the checkouts before it that run have it.
 function stepsOf(file, steps, directory, env = {}) {
   if (!Array.isArray(steps)) return []
   const checkouts = []
   return steps.flatMap((step, index) => {
     if (!isMap(step)) return []
     const line = lineOf(file, steps, index, null)
-    const uses = usesOf(file, step, line)
-    const checkout = checkoutOf(file, step, uses)
-    if (checkout) checkouts.push(checkout)
-    return [{ line, uses: checkedOut(uses, checkouts), run: runOf(file, step, directory, env), ...inputsOf(file, step, line) }]
+    const uses = usesOf(file, step, line), when = conditionOf(step)
+    const checkout = when === false ? null : checkoutOf(file, step, uses)
+    if (checkout) checkouts.push({ ...checkout, when })
+    return [{ line, uses: checkedOut(uses, checkouts, when), run: runOf(file, step, directory, env), ...inputsOf(file, step, line) }]
   })
 }
 

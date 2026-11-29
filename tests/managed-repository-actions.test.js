@@ -118,7 +118,7 @@ test('a `./` action another repository checked out before it is is that reposito
   const lines = await scan(source)
   assert.deepEqual(ofType(lines, 'workflow').map(({ path, findings }) => [path, findingIds(findings)]), [['.github/workflows/ci.yml', ['unpinned/moderate@12']]])
   assert.deepEqual(source.read.filter(path => path.startsWith('my-action')), [])
-  const action = ofType(lines, 'action').find(({ key }) => key === 'org/my-action@master')
+  const action = ofType(lines, 'action').find(({ key }) => key === 'org/my-action@master # checkout')
   assert.deepEqual([action.commit, action.at, action.findings.map(({ id }) => id)], [SHA('e'), 'branch', ['branch-ref']])
 })
 

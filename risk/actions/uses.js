@@ -57,15 +57,18 @@ export function readUses(text, { job = false, comment = null } = {}) {
   return { kind: job ? 'workflow' : 'action', uses, repo: `${owner}/${name}`, path: path.join('/'), ref, pin: pinOf(ref), comment: commentVersion(comment) }
 }
 
-// The key a reference is resolved once by, a commit's with its comment's version.
-export const usesKey = ({ repo, path, ref, pin, comment }) => `${repo.toLowerCase()}${path ? `/${path}` : ''}@${ref}${pin === 'sha' && comment ? ` # ${comment}` : ''}`
+// The key a reference is resolved once by, a commit's with its comment's
+// version, and one a checkout resolves a branch first by (`checkout`) so.
+export const usesKey = ({ repo, path, ref, pin, comment, checkout }) => `${repo.toLowerCase()}${path ? `/${path}` : ''}@${ref}${
+  pin === 'sha' ? comment ? ` # ${comment}` : '' : checkout ? ' # checkout' : ''}`
 
 // A reference from its key, a reusable workflow's by its path's.
 export function usesOfKey(key) {
   const m = typeof key === 'string' ? /^([^@\s]+@\S+)(?: # (\S+))?$/u.exec(key) : null
   const job = Boolean(m && /^[^/]+\/[^/]+\/\.github\/workflows\/[^/@]+\.ya?ml@/u.test(m[1]))
   const read = m ? readUses(m[1], { job, comment: m[2] ? `# ${m[2]}` : null }) : null
-  return read && (read.kind === 'action' || read.kind === 'workflow') && usesKey(read) === key ? read : null
+  const each = read?.kind === 'action' && read.pin !== 'sha' && m[2] === 'checkout' ? { ...read, checkout: true } : read
+  return each && (each.kind === 'action' || each.kind === 'workflow') && usesKey(each) === key ? each : null
 }
 
 // GitHub's own, the workflow's owner's, or another's.
