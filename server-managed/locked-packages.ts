@@ -64,7 +64,7 @@ interface ReadPackage { name: string; version: string | undefined; resolution: R
 // patched one of pnpm's with its patch's file where the lockfile names it,
 // but one pnpm 9 names by an md5, which reviews don't read (isPatchHash).
 // Versions go unchecked against ranges, as only what is locked is asked for.
-function packagesOf(format: LockfileFormat, text: string): ReadPackage[] {
+function packagesOf(format: LockfileFormat, text: string, manifests?: YarnManifests | null): ReadPackage[] {
   if (format === 'npm') return Object.values(parseNpmLockfile(text, { checkVersions: false }).packages)
   if (format === 'pnpm') {
     const { lockfile, env } = parsePnpmLockfile(text)
@@ -76,8 +76,17 @@ function packagesOf(format: LockfileFormat, text: string): ReadPackage[] {
   // Yarn 2 and later write another format, which only the text tells apart.
   if (/^__metadata:/mu.test(text)) throw new LockfileError('a yarn.lock of Yarn 2 or later, which is not read')
   // Yarn 1 names an alias, `my-q@npm:q@^1.5.1`, by its own name, and
-  // resolves none of a directory (`file:` or `link:`).
-  return Object.values(parseYarn1Lockfile(text, { checkVersions: false }).packages)
+  // resolves none of a directory (`file:` or `link:`). What only
+  // devDependencies need its manifests alone say: read with them, else, of
+  // ones its reader refuses (a workspace of no version, say), without, none
+  // told so.
+  const read = (withManifests: boolean) => parseYarn1Lockfile(text, { checkVersions: false, ...withManifests && manifests && { manifests } }).packages
+  let packages
+  try { packages = read(true) } catch (error) {
+    if (!manifests || !(error instanceof LockfileError)) throw error
+    packages = read(false)
+  }
+  return Object.values(packages)
     .map(pkg => ({ ...pkg, name: /@npm:((?:@[^/@]+\/)?[^/@]+)/u.exec(pkg.patterns[0] ?? '')?.[1] ?? pkg.name, resolution: pkg.resolution ?? { type: 'directory' as const } }))
 }
 
@@ -128,9 +137,9 @@ function locked(pkg: ReadPackage, format: LockfileFormat, review: boolean): Lock
 // reviews hold it to (LockedPackage `integrity`, `shasum`, `patchHash`),
 // each patch of it apart. Throws the reader's LockfileError or YamlError for
 // one it refuses.
-export function lockedPackages(format: LockfileFormat, text: string, { review = false } = {}): LockedPackage[] {
+export function lockedPackages(format: LockfileFormat, text: string, { review = false, manifests = null as YarnManifests | null } = {}): LockedPackage[] {
   const found = new Map<string, LockedPackage>()
-  for (const pkg of packagesOf(format, text)) {
+  for (const pkg of packagesOf(format, text, manifests)) {
     const one = locked(pkg, format, review)
     if (!one) continue
     if (pkg.dev === true) one.dev = true
@@ -140,6 +149,54 @@ export function lockedPackages(format: LockfileFormat, text: string, { review = 
     else if (had.dev && !one.dev) delete had.dev
   }
   return [...found.values()]
+}
+
+// A yarn.lock's package.json files (`manifests`, yarn1.js), by directory
+// from it, `.` its own: Yarn 1's lockfile says nothing of what only
+// devDependencies need, which they alone do.
+export type YarnManifests = Record<string, object>
+// How many workspaces' are read at most; past it, none are, nor told dev.
+const MAX_YARN_WORKSPACES = 200
+
+// Whether a directory, from the root's, is one a glob of its `workspaces`
+// finds, as yarn 1's minimatch reads one (@preventive/lockfile's glob.js): a
+// segment at a time, `**` any of them, `*` and `?` within one, none of
+// these taking a segment that starts with `.`.
+function workspaceGlob(glob: string) {
+  const globs = glob.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '').split('/')
+  const segment = (pattern: string) => new RegExp(`^${pattern.replaceAll(/[.+^${}()|[\]\\]/gu, '\\$&').replaceAll('*', '[^/]*').replaceAll('?', '[^/]')}$`, 'u')
+  const tests = globs.map(each => each === '**' ? null : { test: segment(each), wild: /[*?]/u.test(each) && !each.startsWith('.') })
+  const matches = (at: number, parts: string[], from: number): boolean => {
+    if (at === tests.length) return from === parts.length
+    const test = tests[at]!
+    if (test === null) return matches(at + 1, parts, from) || (from < parts.length && !parts[from]!.startsWith('.') && matches(at, parts, from + 1))
+    return from < parts.length && !(test.wild && parts[from]!.startsWith('.')) && test.test.test(parts[from]!) && matches(at + 1, parts, from + 1)
+  }
+  return (dir: string) => matches(0, dir.split('/'), 0)
+}
+
+// The package.json files a yarn.lock at `path` is read with (YarnManifests):
+// the one beside it, and where it names `workspaces`, each of `files` (the
+// repository's) its globs find, outside node_modules, MAX_YARN_WORKSPACES at
+// most, read by `file`. Null where there is none beside it, one isn't JSON,
+// or one couldn't be read.
+export async function yarnManifests(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnManifests | null> {
+  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0)), from = (at: string) => dir ? `${dir}/${at}` : at
+  const json = (text: string) => { try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null } catch { return null } }
+  try {
+    const root = json(await file(from('package.json')))
+    if (!root) return null
+    const listed = Array.isArray(root['workspaces']) ? root['workspaces'] : (root['workspaces'] as { packages?: unknown } | undefined)?.packages
+    const globs = Array.isArray(listed) ? listed.filter(each => typeof each === 'string').map(workspaceGlob) : []
+    if (globs.length === 0 || !files) return { '.': root }
+    const workspaces = (await files()).flatMap(each => {
+      const at = each.endsWith('/package.json') && (dir === '' || each.startsWith(`${dir}/`)) ? each.slice(dir ? dir.length + 1 : 0, -'/package.json'.length) : null
+      return at && !at.split('/').includes('node_modules') && globs.some(matches => matches(at)) ? [at] : []
+    })
+    if (workspaces.length > MAX_YARN_WORKSPACES) return null
+    const read = await Promise.all(workspaces.map(async at => [at, json(await file(from(`${at}/package.json`)))] as const))
+    return read.every(([, manifest]) => manifest) ? Object.fromEntries([['.', root], ...read]) as YarnManifests : null
+  } catch { return null }
 }
 
 // `path`, from directory `dir` ('' the repository's root), from the root;

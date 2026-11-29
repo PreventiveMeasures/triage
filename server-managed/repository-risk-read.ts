@@ -12,10 +12,11 @@
 // instance's memory, and the source's `listings`, `actionFiles` and
 // `lockfiles` for SCAN_READ_KEPT_MS, so that only opening a repository and
 // checking access to it again ask GitHub where all else is kept.
+import { createHash } from 'node:crypto'
 import type { LockfileFormat, RepoLockfile } from '@preventive/upstream/github.js'
 import type { AlertsRead } from './dependabot-access.ts'
 import type { DependabotAlert } from './dependabot-alerts.ts'
-import { type LockedPackage, isTestFixture, lockedPackages } from './locked-packages.ts'
+import { type LockedPackage, isTestFixture, lockedPackages, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { inTurns } from './queue.ts'
@@ -127,19 +128,23 @@ async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key:
 }
 
 // A lockfile's line, its packages or why they couldn't be had: as kept by its
-// blob, else read from GitHub and kept.
+// blob, else read from GitHub and kept; with the `sha` it is kept by, a
+// yarn.lock's with its package.json files' (yarnManifests), which alone say
+// what only devDependencies need, and change while it may not.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
-  { path, format, sha }: ListedLockfile): Promise<LockfileLine> {
+  { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const
-  if (!READ_FORMATS.has(format)) return { ...at, error: 'unsupported-format' }
+  if (!READ_FORMATS.has(format)) return { sha, line: { ...at, error: 'unsupported-format' } }
   try {
-    return { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${sha}`, async (): Promise<LockfileRead> => {
+    const manifests = format === 'yarn' ? await yarnManifests(path, file => opened.file(file), opened.files) : null
+    const kept = manifests ? `${sha}+${createHash('sha256').update(JSON.stringify(manifests)).digest('hex').slice(0, 16)}` : sha
+    return { sha: kept, line: { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
       const text = await opened.file(path)
-      try { return { packages: lockedPackages(format, text) } } catch (error) {
+      try { return { packages: lockedPackages(format, text, { manifests }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
       }
-    }) }
-  } catch (error) { return { ...at, ...failureOf(error) } }
+    }) } }
+  } catch (error) { return { sha, line: { ...at, ...failureOf(error) } } }
 }
 
 // A repository opened and its lockfiles of npm's ecosystem listed, as kept
@@ -226,9 +231,9 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
   const inTurn = inTurns(LOCKFILES_AT_ONCE)
   const lines = await Promise.all(listed.lockfiles.map(lockfile => inTurn(() => (reading.signal.aborted ? Promise.resolve(null) : readLockfile(reading, repo.repoId, opened, lockfile)))))
   const lockfiles: RepositoryRead['lockfiles'] = []
-  for (const [at, line] of lines.entries()) {
-    if (!line) return null
-    if (!('error' in line && line.error === 'lockfile-unreadable' && isTestFixture(line.path))) lockfiles.push({ sha: listed.lockfiles[at]!.sha, line })
+  for (const read of lines) {
+    if (!read) return null
+    if (!('error' in read.line && read.line.error === 'lockfile-unreadable' && isTestFixture(read.line.path))) lockfiles.push(read)
   }
   const dependabot = await alerting
   const actions = await acting
