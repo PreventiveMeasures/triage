@@ -145,8 +145,11 @@ test('packages only devDependencies need, in every lockfile that locks them, are
   assert.deepEqual(page._advisoryRows().map(row => [row.id, row.dev]), [['GHSA-crossenv', true], ['GHSA-eslint', true]], 'development\'s, malware among them')
   const advisories = templateText(page.render())
   assert.match(advisories, />eslint<\/a><span class="risk-dev" data-tooltip=Only devDependencies need these versions[^>]*>dev</u, 'the version apart, as its column has it')
-  assert.match(advisories, /aria-label=Which advisories>[^]*?aria-pressed=false[^]*?>Prod<span class="n">2<\/span><\/button>[^]*?aria-pressed=true[^]*?>Dev<span class="n">2<\/span><\/button><\/div><div class="risk-search"><input type="search"/u,
-    'beside the search, each saying how many')
+  assert.match(advisories, /aria-label=Which advisories>[^]*?aria-pressed=false[^]*?>All<span class="n">3<\/span><\/button>[^]*?aria-pressed=false[^]*?>Prod<span class="n">2<\/span><\/button>[^]*?aria-pressed=true[^]*?>Dev<span class="n">2<\/span><\/button><\/div><div class="risk-search"><input type="search"/u,
+    'beside the search, all first as of packages, each saying how many')
+  page._kind = 'all'
+  assert.deepEqual(page._advisoryRows().map(row => [row.id, row.dev]), [['GHSA-crossenv', true], ['GHSA-eslint', true], ['GHSA-left-pad', false]], 'all, dev where production\'s has none')
+  assert.match(templateText(page.render()), /<td class="mono risk-versions">9\.0\.0<\/td>/u, 'its versions in a column that wraps')
 })
 
 test('an advisory is shown with the versions of each kind it affects, and the lockfiles that told it of them: those production takes, whatever its lockfile doesn\'t say, or those only devDependencies need', () => {
@@ -168,6 +171,8 @@ test('an advisory is shown with the versions of each kind it affects, and the lo
   assert.deepEqual(shown(), [['GHSA-debug', ['2.6.9', '4.3.4'], false, ['org/one/pnpm-lock.yaml', 'org/one/yarn.lock']]])
   page._kind = 'development'
   assert.deepEqual(shown(), [['GHSA-debug', ['4.4.0'], true, ['org/one/web/pnpm-lock.yaml']]], 'not the lockfiles of the other versions')
+  page._kind = 'all'
+  assert.deepEqual(shown(), [['GHSA-debug', ['2.6.9', '4.3.4', '4.4.0'], false, ['org/one/pnpm-lock.yaml', 'org/one/web/pnpm-lock.yaml', 'org/one/yarn.lock']]], 'all, every version and lockfile')
 })
 
 test('the progress counts packages only devDependencies need apart from the rest, where there are any, one a later lockfile needs otherwise among the rest', () => {
@@ -545,7 +550,7 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
   assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4>org\/b\/package-lock\.json/u, 'B to its alert')
   assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7>/u, 'C to its alert')
-  assert.match(text, /<td class="mono">4\.17\.20<\/td>[^]*?<td class="mono"><4\.17\.21<\/td>/u, 'npm\'s range alone, not GitHub\'s beside it')
+  assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?<td class="mono"><4\.17\.21<\/td>/u, 'npm\'s range alone, not GitHub\'s beside it')
   page._tab = 'packages'
   assert.ok(templateText(page.render()).includes(`href=https://github.com/org/b/blob/${'a'.repeat(40)}/package-lock.json`), 'packages still link lockfiles')
 })
