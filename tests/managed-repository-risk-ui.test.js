@@ -1099,18 +1099,23 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page.team = 't1'
   told(page, 'team', 'selection')
   assert.deepEqual([page._scope, page._target, page._state], ['team', 't1', 'idle'], 'its route\'s selection, none, ignored')
+  const installed = []
+  page.installTooltips = root => installed.push(root)
+  page.updated(new Map([['installTooltips', null]]))
+  assert.deepEqual(installed, [page.renderRoot], 'its tooltips wired by its host, as this bundle can\'t')
   const shown = templateText(page.render())
+  assert.match(shown, /<button type="button" class=btn\s/u, 'its action plain, as its other controls are')
   assert.match(shown, /^<div class=wrap team-risk>\s*<div class="page-intro"><p class="intro">Risks in the team’s repositories’ npm dependencies and GitHub Actions\.<\/p>/u, 'no navigation, nor a heading of its own')
   assert.doesNotMatch(shown, /risk-scope-bar|What to scan|Which team/u)
   // Not till it shows; then once, as it does.
-  page.updated()
+  page.updated(new Map())
   await Promise.resolve()
   assert.equal(asked.length, 0)
   let connected = true
   Object.defineProperty(page, 'isConnected', { get: () => connected })
   t.after(() => { connected = false; page._stopAsking() })
-  page.updated()
-  page.updated()
+  page.updated(new Map())
+  page.updated(new Map())
   await Promise.resolve()
   assert.equal(page._state, 'running')
   while (page._state === 'running') await new Promise(resolve => { setTimeout(resolve, 1) })
@@ -1119,7 +1124,7 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page._stopAsking()
   assert.equal(page._state, 'done')
   assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('team'), url.searchParams.has('repo')]), [['/api/admin/repositories/risk', 't1', false]], 'its team\'s, its teams never read')
-  page.updated()
+  page.updated(new Map())
   await Promise.resolve()
   assert.equal(asked.length, 1, 'not again once done')
   // Builds still to be made asked for as of its team, as the server holds a manager's to it.
@@ -1186,4 +1191,22 @@ test('an advisory\'s source told by its icon in its tooltip, as an advisory\'s r
   const shown = /class="advisory-tip-source">([^]*?)<\/span><\/div><\/div>/u.exec(templateText(findingsCell([{ id: 'advisory', advisory: 'GHSA-aaaa-bbbb-cccc',
     severity: 'high', versions: ['1.0.0'], source: 'osv' }])))[1]
   assert.match(shown, /^<span class="advisory-tip-source-icon" aria-hidden="true">[^]*?<svg[^]*?<\/svg>[^<]*<\/span>OSV$/u, 'its icon before what it is')
+})
+
+test('the progress is one line from idle on, Manage\'s and a team\'s alike: the metrics where the scan\'s state was told, the arrow ending it once a repository is read', () => {
+  for (const team of [null, 't1']) {
+    const page = new (customElements.get('managed-admin-repo-risk'))()
+    page.team = team
+    told(page, 'team')
+    const line = () => /<div class="risk-progress-line">[^]*?<div class="risk-progress" role="status">/u.test(templateText(page.render()))
+    assert.ok(line(), `${team}: idle`)
+    assert.match(templateText(page.render()), /<p class="risk-progress-idle">Not scanned yet\./u)
+    page._state = 'running'
+    assert.ok(line(), `${team}: scanning, before a repository is read`)
+    assert.equal(filesToggle(page), null, 'no arrow yet, its line as tall all the same (repository-risk.css)')
+    page._apply(filesRead[0])
+    assert.ok(line() && filesToggle(page), `${team}: the arrow ending the same line`)
+  }
+  const manage = new (customElements.get('managed-admin-repo-risk'))()
+  assert.match(templateText(manage.render()), /<button type="button" class=btn primary\s/u, 'Manage\'s action primary still')
 })

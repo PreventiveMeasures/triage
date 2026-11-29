@@ -10,7 +10,7 @@ import { openLocalContentImportDialog, openLocalTriageImportDialog, openObjstore
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { resolveTriageConflicts } from './dialogs/triage-conflict-dialog.js'
 import { differingReports, isBundleInRemote, isInRemote, remoteCount, triageSync } from './client-sync.js'
-import { installShadowTooltipListener } from './tooltip.js'
+import { installPageTooltips as installTooltips } from './tooltip.js'
 import { dropZone, replaceReport, report, reportSlot } from './dom.js'
 import { SEVERITIES, canDropRevalidation, configureDependencyRepos, configureDepsDir, configureRevalidation, depsDirName, displayedSeverity, fileLink, findingDisplayName, findingTitle, formatRunMeta, hasSeverityCorrection, isHttpUrl, isModule, isRevalidation, lineLink, lineRangeLabel, reachableRevalidateFilters, revalidateKind, revalidationShown, stampUpstreamFindings } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, clearMergedGroups, drawnTabs, findingRepoTarget, getMergedGroups, getRevalidationGroups, groupKey, groupState, primaryTab, triageEntry, triageScope, underlyingFindingsShown } from './group.js'
@@ -1075,12 +1075,6 @@ const ADMIN_VIEWS = {
   'manage-links': ['links', 'links'],
   'manage-scans': ['scans', 'scans'],
 }
-
-// A page's shadow roots, which the document-level tooltip listener can't
-// see into; a truncated label tips only while it is cut off.
-const installTooltips = (root) => installShadowTooltipListener(root, {
-  gate: target => !Object.hasOwn(target.dataset, 'tooltipTruncated') || target.scrollWidth > target.clientWidth,
-})
 
 // The views a tree draws, left for the findings where there is none to draw.
 function leaveTrees() {

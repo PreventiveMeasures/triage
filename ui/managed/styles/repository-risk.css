@@ -17,6 +17,10 @@
    takes the team's page, as its other tabs do, its controls as wide as the
    results beneath them. */
 .wrap.team-risk { --page-width: 100cqw; }
+/* Nor is there room above its action, which Manage's intro lets overhang its
+   row (common.css .page-intro > .btn): the team's header is just above, and
+   the page's scroller would clip it. The row takes its height instead. */
+.wrap.team-risk .page-intro > .btn { margin-block: 0; }
 /* The scan's progress: a metric each, wrapping where they don't fit, then
    the arrow showing its details at the line's end. */
 .risk-progress {
@@ -28,7 +32,10 @@
   color: var(--muted);
   font-size: .8rem;
 }
-.risk-progress-line { display: flex; align-items: center; gap: .5rem 1.25rem; margin: 0 0 1rem; }
+/* The line is as tall as the arrow ending it (.risk-files-toggle) from the
+   start, idle too, so that its metrics hold still as the arrow appears with
+   the first repository read, and goes as a scan starts again. */
+.risk-progress-line { display: flex; align-items: center; gap: .5rem 1.25rem; min-height: 2.25rem; margin: 0 0 1rem; }
 .risk-progress-line > .risk-progress { flex: 1; margin: 0; }
 /* The arrow ending the progress: muted till hovered or open, turning up
    while open; how many couldn't be read in a bubble in its corner, the

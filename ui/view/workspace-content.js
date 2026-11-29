@@ -7,6 +7,7 @@ import { managedTeamFindings } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { REPO_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
+import { installPageTooltips } from './tooltip.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -132,11 +133,14 @@ export function renderWorkspaceContent(context, kind) {
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
   }
   // Its repositories' risk, as Manage's Risk scans a team's (one element a
-  // team and reader: repository-risk.js), the scan started as it opens.
+  // team and reader: repository-risk.js), the scan started as it opens; its
+  // tooltips wired as render.js wires a Manage page's, which the page's own
+  // bundle can't (repository-risk.js installTooltips).
   if (kind === 'risk' && context.scope === 'team') {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.risk == null ? html`<p class="workspace-content-empty">Only the team’s managers and admins scan its risk.</p>`
-        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}></managed-admin-repo-risk>`)}</section>`
+        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}
+          .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)}</section>`
   }
   const items = context[kind] ?? []
   return html`<section class="workspace-content-view">

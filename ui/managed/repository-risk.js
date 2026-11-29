@@ -351,7 +351,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true } }
@@ -369,8 +369,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // are the teams and repositories, as Teams has them. `selection` is the
     // scope the page's route names (_follow); _unlisted the scope of one it
     // names that _choices don't list. `team`, a team's id, makes it that
-    // team's Risk tab: its scope alone, scanned once it shows.
-    Object.assign(this, { selection: null, team: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    // team's Risk tab: its scope alone, scanned once it shows. Its host
+    // wires its tooltips there (`installTooltips`, as revision-select.js
+    // takes them), which this bundle can't: render.js wires Manage's.
+    Object.assign(this, { selection: null, team: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -404,7 +406,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // A team's Risk tab scans as it shows, and again once shown for another
   // team, not where its scan was stopped.
-  updated() {
+  updated(changed) {
+    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
     if (this.team && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
   }
 
@@ -1010,7 +1013,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <div class="page-intro"><p class="intro">${team ? 'Risks in the team’s repositories’ npm dependencies and GitHub Actions.'
         : 'Risks in each repository’s npm dependencies and GitHub Actions.'}</p>
         ${this._stateBadge()}${this._state === 'running' ? html`<button type="button" class="btn" @click=${() => this.stop()}>Stop</button>`
-          : html`<button type="button" class="btn primary" ?disabled=${this._scope !== 'all' && !this._target} @click=${() => { void this.start() }}>${this._state === 'idle' ? 'Start scan' : 'Scan again'}</button>`}
+          : html`<button type="button" class=${team ? 'btn' : 'btn primary'} ?disabled=${this._scope !== 'all' && !this._target}
+            @click=${() => { void this.start() }}>${this._state === 'idle' ? 'Start scan' : 'Scan again'}</button>`}
       </div>
       ${team ? nothing : this._scopeBar()}
       ${this._progress()}
@@ -1123,7 +1127,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Each metric with its bar and tooltip, its text said to screen readers
   // too, as the bar is hidden from them and the tooltip shows on hover.
   _progress() {
-    if (this._state === 'idle') return html`<div class="risk-progress" role="status"><p class="risk-progress-idle">Not scanned yet. A scan reads each repository from GitHub and assesses each npm package it locks, which can take a while; a scan again within the hour is quicker.</p></div>`
+    // In the line the metrics will take, as tall, so that nothing beneath moves as a scan starts.
+    if (this._state === 'idle') return html`<div class="risk-progress-line"><div class="risk-progress" role="status"><p class="risk-progress-idle">Not scanned yet. A scan reads each repository from GitHub and assesses each npm package it locks, which can take a while; a scan again within the hour is quicker.</p></div></div>`
     const count = value => formatCount.format(value)
     const said = ({ split = [], note = [] }) => [split.length > 0 ? `${split.map(([kind, value, total]) => `${count(value)}${total === undefined ? '' : `/${count(total)}`} ${kind}`).join(', ')}.` : '', ...note].filter(Boolean).join(' ')
     const tip = ({ split = [], note = [] }) => html`${split.length > 0 ? html`<div class="tooltip-counts">${split.map(([kind, value, total]) => html`<span class="tooltip-count">${count(value)}${

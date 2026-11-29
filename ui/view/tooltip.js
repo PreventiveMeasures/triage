@@ -328,6 +328,13 @@ export function installShadowTooltipListener(root, options) {
   root.addEventListener('scroll', () => hideTooltip(root), { capture: true, passive: true })
 }
 
+// A page's shadow root, a Manage page's or one a team's tab shows, which the
+// document-level listener can't see into; a truncated label tips only while
+// it is cut off.
+export const installPageTooltips = root => installShadowTooltipListener(root, {
+  gate: target => !Object.hasOwn(target.dataset, 'tooltipTruncated') || target.scrollWidth > target.clientWidth,
+})
+
 // Document-level handler — wires once at boot, covers every
 // light-DOM `[data-tooltip]` element. Shadow-DOM consumers attach
 // their own listeners (`closest` can't cross shadow boundaries).
