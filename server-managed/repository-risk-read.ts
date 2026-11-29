@@ -60,6 +60,16 @@ export type StasisConfigRow = { path: string; lockfiles?: string[] } & ({ depend
 // what Stasis reaches of it, or why they couldn't be listed.
 export type StasisConfigsRead = { configs: StasisConfigRow[] } | RiskFailure
 
+// A version, as Stasis tells those it installs, whatever its integrity.
+export const versionKey = ({ name, version }: { name: string; version: string }) => `${name}@${version}`
+// The versions a repository's Stasis builds made install (versionKey); none
+// of those still to be made, which aren't waited for.
+export const stasisVersions = (read: StasisConfigsRead | null): string[] => [...new Set(read && 'configs' in read
+  ? read.configs.flatMap(config => 'dependencies' in config ? config.dependencies.map(versionKey) : []) : [])]
+// The paths of a repository's stasis.config.json files whose builds are still
+// to be made.
+export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read && 'configs' in read ? read.configs.flatMap(config => 'pending' in config ? [config.path] : []) : []
+
 // A config's row of its read: a failed build told by its code (`detail`).
 export function stasisConfigRow(path: string, read: StasisRead): StasisConfigRow {
   if (read.status === 'ready') return { path, dependencies: read.dependencies }

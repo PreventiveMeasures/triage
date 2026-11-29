@@ -170,6 +170,15 @@ Closing the page, going back or forward to another scope's page, leaving the res
 On Vercel, a request stops after 270 seconds and the page continues it at once, for up to 100 parts.
 npm's downloads API answers about 40 lookups a minute, so a large scan goes at npm's pace.
 
+Packages are assessed in this order:
+
+1. Those with no result kept: first those a [Stasis](#stasis) build installs, then those more than devDependencies need, then those only devDependencies need.
+2. Those whose result is over an hour old, in the same order.
+
+A version a Stasis build installs goes first wherever it is locked, even when a later repository's build is the one that installs it.
+A Stasis build still to be made isn't waited for: the packages it is to install keep their place as Prod or Dev until it is made.
+The scan looks again every 30 seconds at what Stasis has made, without asking GitHub or for a build, and the packages a build made since installs go first among those still waiting, in a later part of the scan too.
+
 ### What it reports
 
 - Each package's risk score out of 100 and its findings, assessed as the [npm viewer](./npm-viewer.md) assesses a version.
