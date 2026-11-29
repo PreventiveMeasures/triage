@@ -42,15 +42,15 @@ test('the switch is offered only for a report with Confirmed findings that is no
     'contradicting verdicts open with no App layer')
   assert.equal(managedReportConfirmedDefaultOffered('links.json', { source: 'links', findings: [], links: [['A', 'B']] }), false)
   assert.equal(managedReportConfirmedDefaultOffered('stamped.json', { findings: uncovered().findings.map(group => Array.isArray(group)
-    ? group.map(f => ({ ...f, _confirmedDefault: true })) : { ...group, _confirmedDefault: true }) }), true, 'its content cannot switch itself')
+    ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) }), true, 'its content cannot switch itself')
 })
 
-test('a switched finding counts as covered only where every copy of it is switched', () => {
-  const rows = (...flags) => flags.map(flag => [{ id: 'F', _confirmedDefault: flag }])
+test('a finding counts as covered where any copy of it is of a report that opens as an App view on its own', () => {
+  const rows = (...flags) => flags.map(flag => [{ id: 'F', _opensAsApp: flag }])
   const keys = groups => [...confirmedCoverage(groups, g => g, () => '')].filter(key => key === tabKey(groups[0][0]))
   assert.deepEqual(keys(rows(true)), ['F'])
   assert.deepEqual(keys(rows(true, true)), ['F'])
-  assert.deepEqual(keys(rows(true, false)), [], 'a copy in a report nobody switched is still that report\'s to lose')
+  assert.deepEqual(keys(rows(false, true)), ['F'], 'another report carrying it adds nothing to it')
   assert.deepEqual(keys(rows(false)), [])
 })
 
@@ -62,14 +62,35 @@ test('a team whose only uncovered findings are in switched reports is an App tea
   assert.deepEqual(managedTeamAppMetadata([report('r', uncovered('1'), true), report('s', uncovered('2'), true)]), { appMode: true, appFindings: 2 })
   assert.deepEqual(managedTeamAppMetadata([report('r', uncovered('1'), true), report('s', uncovered('2'))]), { appMode: false },
     'another report\'s violations keep the team out')
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('s', { findings: [source('U')] })]), { appMode: false },
-    'the same finding in a report nobody switched keeps the team out')
+  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('s', { findings: [source('U')] })]), { appMode: true, appFindings: 1 },
+    'the same finding in a report nobody switched adds nothing to it')
+  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('s', { findings: [source('U'), source('V')] })]), { appMode: false },
+    'one it adds does')
   assert.deepEqual(managedTeamAppMetadata([report('m', belowFloor('medium'))]), { appMode: false })
   assert.deepEqual(managedTeamAppMetadata([report('m', belowFloor('medium'), true)]), { appMode: true, appFindings: 26 },
     'nor does one it opens on Confirmed without, once switched')
   assert.deepEqual(managedTeamAppMetadata([report('r', { findings: uncovered().findings.map(group => Array.isArray(group)
-    ? group.map(f => ({ ...f, _confirmedDefault: true })) : { ...group, _confirmedDefault: true }) })]), { appMode: false },
+    ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) })]), { appMode: false },
   'a stamp a report wrote itself counts for nothing')
+})
+
+// An App row the pass wrote with no score takes the range off a set: its
+// floor is 0 (common/finding-filters.js rangeApplies), so every row counts.
+const unscored = { findings: [[{ ...app('PA'), confidence: undefined }, source('PS', { revalidate: 'confirmed' })]] }
+
+test('a team of reports that each open as App views is an App team, whatever floor or range they give one another', () => {
+  for (const data of [belowFloor('low'), unscored]) assert.deepEqual(managedTeamAppMetadata([report('x', structuredClone(data))]).appMode, true)
+  assert.deepEqual(managedTeamAppMetadata([report('x', belowFloor('low')), report('p', unscored)]), { appMode: true, appFindings: 27 },
+    'the LOW finding below its own floor stays hidden, though the range is off beside the other')
+  // A holds what B does, without its pass: alone not App, adding nothing to B.
+  const B = belowFloor('low')
+  const A = { findings: B.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) }
+  assert.deepEqual(managedTeamAppMetadata([report('a', structuredClone(A))]).appMode, false)
+  for (const others of [[], [report('p', unscored)]]) {
+    assert.deepEqual(managedTeamAppMetadata([report('a', structuredClone(A)), report('b', structuredClone(B)), ...others]).appMode, true)
+  }
+  assert.deepEqual(managedTeamAppMetadata([report('a', { findings: [...structuredClone(A).findings, source('NEW')] }), report('b', B)]).appMode, false,
+    'one finding A adds holds the team off')
 })
 
 test('a view opens a switched report on Confirmed, its outcome locked as the App view, and the same rows unswitched on Confidence', () => {
@@ -78,11 +99,42 @@ test('a view opens a switched report on Confirmed, its outcome locked as the App
   state.revalidationDetailed = false
   state.severityMode = 'corrected'
   configureRevalidation(true)
-  const groups = flag => uncovered().findings.map(group => (Array.isArray(group) ? group : [group]).map(f => ({ ...f, _confirmedDefault: flag })))
+  const groups = flag => uncovered().findings.map(group => (Array.isArray(group) ? group : [group]).map(f => ({ ...f, _opensAsApp: flag })))
   for (const [flag, opens, locked] of [[false, '', false], [true, 'confirmed', true]]) {
     const rows = groups(flag)
     assert.equal(defaultRevalidateFilter(rows, defaultConfidenceFloor(rows)), opens)
     assert.equal(shouldLockConfirmed(rows), locked)
+  }
+})
+
+// A team board as its view merges it (ui/view/group.js), each report's findings
+// stamped as ingest.js stamps them, `_opensAsApp` as the server told it.
+test('a team board of reports that each open as App views opens locked on Confirmed', async () => {
+  const { getShownGroups, clearMergedGroups } = await import('../ui/view/group.js')
+  const { isAppFinding } = await import('@preventive/report')
+  const loaded = (id, data, opensAsApp) => {
+    const entries = data.findings.map(entry => Array.isArray(entry) ? entry : [entry])
+    const judged = entries.flat().some(f => f.revalidate && f.revalidate !== 'revalidation')
+    return { fileName: `${id}.json`, _managedReportId: id, groups: entries.map(group => group.map(f => ({ ...f, _reportName: `${id}.json`,
+      _managedReportId: id, _opensAsApp: opensAsApp, _source: null, isApp: f.isApp ?? isAppFinding(f, null), _sourcePass: judged }))) }
+  }
+  const opens = reports => {
+    Object.assign(state, { showRevalidation: true, upstreamOnly: false, revalidationDetailed: false, severityMode: 'corrected', viewMode: 'kanban',
+      shownTriage: null, triage: new Map(), workspaceMerges: [], currentWorkspace: 'managed-team:team', reports })
+    configureRevalidation(true)
+    clearMergedGroups()
+    const groups = getShownGroups()
+    return [defaultRevalidateFilter(groups, defaultConfidenceFloor(groups)), shouldLockConfirmed(groups)]
+  }
+  const B = belowFloor('low')
+  const A = { findings: B.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) }
+  try {
+    assert.deepEqual(opens([loaded('x', B, false), loaded('p', unscored, false)]), ['', false], 'told nothing, the range off beside the other holds it off')
+    assert.deepEqual(opens([loaded('x', B, true), loaded('p', unscored, true)]), ['confirmed', true])
+    assert.deepEqual(opens([loaded('a', A, false), loaded('b', B, true), loaded('p', unscored, true)]), ['confirmed', true], 'A adds nothing to B')
+  } finally {
+    Object.assign(state, { reports: [], currentWorkspace: null, viewMode: 'list' })
+    clearMergedGroups()
   }
 })
 
@@ -131,7 +183,8 @@ test('managers switch a report that offers it; its team reads it switched, and o
     'the switch changes the report\'s catalog key, so views of it reload')
   assert.deepEqual(after.app, { appMode: true, appFindings: 2 })
   const workspace = await h.get('/api/teams/team/reports')
-  assert.deepEqual(workspace.reports.map(r => [r.id, r.confirmedDefault]).toSorted(), [[switched, true], [plain, undefined]].toSorted())
+  assert.deepEqual(workspace.reports.map(r => [r.id, r.confirmedDefault, r.opensAsApp]).toSorted(), [[switched, true, true], [plain, undefined, true]].toSorted(),
+    'each told whether it opens as an App view on its own, switched or not')
   const lite = await h.get('/api/teams/team/reports?lite=1')
   assert.equal(lite.folded, 'app', 'its board is sent the rows the App view shows')
 

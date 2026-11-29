@@ -195,9 +195,10 @@ export async function fetchTeamReports(teamId, { signal, reportId = null, lite =
     const content = reportContent(entry, body.values)
     if (!content || typeof entry.id !== 'string' || typeof entry.filename !== 'string' || seen.has(entry.id)) return null
     seen.add(entry.id)
-    // `confirmedDefault`: a manager switched it to open on Confirmed
+    // `opensAsApp`: it opens as an App view on its own, so its team's view
+    // counts none of its findings as holding it off Confirmed
     // (common/finding-filters.js confirmedCoverage).
-    reports.push({ id: entry.id, filename: entry.filename, ...content, ...entry.confirmedDefault === true ? { confirmedDefault: true } : {} })
+    reports.push({ id: entry.id, filename: entry.filename, ...content, ...entry.opensAsApp === true ? { opensAsApp: true } : {} })
   }
   const links = responseLinks(body)
   if (links === null) return null

@@ -46,16 +46,16 @@ export function managedTeamLens(workspace) {
 // their own), the rows its App view shows (managedTeamAppRows), and, asked
 // only where wanted, whether copies contradict the pass
 // (managedTeamRevalidationConflicted) and what its rows offer the toolbar
-// (managedTeamLens).
+// (managedTeamLens). With it, which of the workspace's reports open as App
+// views on their own (`opensAsApp`, by its index), which its view is told
+// beside each report (server-managed/team-reports.ts).
 export function managedTeamView(workspace) {
-  const { reports, duplicates, linked } = viewReports(workspace)
+  const { reports, duplicates, opensAsApp } = viewReports(workspace)
   const { metadata, rows } = workspaceApp(reports, id => [...duplicates.get(id) ?? []], { countFindings: true })
-  // Each report alone, with the links the workspace has, not its link reports'.
-  const alone = id => [...linked.get(id) ?? []]
-  const app = metadata.appMode ? metadata : { ...metadata, appReports: reports.filter(report => workspaceAppMetadata([report], alone).appMode).length }
+  const app = metadata.appMode ? metadata : { ...metadata, appReports: opensAsApp.filter(Boolean).length }
   let merged = null
   const plain = () => merged ??= mergeReportGroups(reports)
-  return { app, rows, conflicted: () => plain().conflicts.size > 0, lens: () => lensOf(reports, plain().groups) }
+  return { app, rows, opensAsApp, conflicted: () => plain().conflicts.size > 0, lens: () => lensOf(reports, plain().groups) }
 }
 
 const RULED_OUT = new Set(['refuted', 'unreachable'])
@@ -84,15 +84,23 @@ export function managedReportConfirmedDefaultOffered(filename, data) {
 }
 
 // The workspace's reports as a view holds them (ui/view/ingest.js), with the
-// duplicates its links name, and those its own `links` name alone (`linked`).
-// A report switched to open on Confirmed (`confirmedDefault`) stamps each of
-// its findings so, and no other finding is, whatever its report wrote
-// (common/finding-filters.js confirmedCoverage).
+// duplicates its links name.
+//
+// A report that opens as an App view on its own stamps each of its findings
+// `_opensAsApp`, and no other finding is, whatever its report wrote: one a
+// manager switched to open on Confirmed (`confirmedDefault`), and one whose
+// rows make it one, asked of it alone with the links the workspace has, not
+// its link reports' (common/workspace-app.js workspaceAppMetadata). Its team
+// counts none of them as holding it off Confirmed
+// (common/finding-filters.js confirmedCoverage): a report that opens on
+// Confirmed alone does so in its team too, whatever floor or range the
+// team's other rows give it. `opensAsApp` tells which, by the workspace's
+// index; a links document is none.
 function viewReports(workspace) {
-  const duplicates = new Map(), linked = new Map(), reports = []
+  const duplicates = new Map(), indices = [], linked = new Map(), reports = []
   collectDuplicates(workspace.links ?? [], duplicates)
   collectDuplicates(workspace.links ?? [], linked)
-  for (const { filename, data, confirmedDefault } of workspace) {
+  for (const [index, { filename, data, confirmedDefault }] of workspace.entries()) {
     if (data.source === 'links' && Array.isArray(data.links)) {
       collectDuplicates(data.links, duplicates)
       continue
@@ -100,13 +108,22 @@ function viewReports(workspace) {
     const entries = (reportEntries(data) ?? []).map(entry => Array.isArray(entry) ? entry : [entry])
     const judged = new Set(entries.flat().filter(hasRevalidateStamp).map(f => f.source ?? data.source ?? null))
     const groups = entries.map(group => group.map(f => {
-      const finding = { ...f, _source: f.source ?? data.source ?? null, _confirmedDefault: confirmedDefault === true }
+      const finding = { ...f, _source: f.source ?? data.source ?? null, _opensAsApp: confirmedDefault === true }
       inheritReportMeta(finding, data)
       if (!('isApp' in finding)) finding.isApp = isAppFinding(finding, finding._source)
       finding._sourcePass = judged.has(finding._source)
       return finding
     }))
     reports.push({ fileName: filename, groups, treeDependencies: data.treeDependencies ?? null })
+    indices.push(index)
   }
-  return { reports, duplicates, linked }
+  const alone = id => [...linked.get(id) ?? []]
+  const opensAsApp = workspace.map(() => false)
+  for (const [at, report] of reports.entries()) {
+    const findings = report.groups.flat()
+    if (!findings.some(f => f._opensAsApp) && !workspaceAppMetadata([report], alone).appMode) continue
+    for (const f of findings) f._opensAsApp = true
+    opensAsApp[indices[at]] = true
+  }
+  return { reports, duplicates, opensAsApp }
 }

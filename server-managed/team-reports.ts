@@ -20,9 +20,12 @@ import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.t
 import { ourRepoSlugs } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
-// `confirmedDefault` where a manager switched the report to open on Confirmed
-// (common/finding-filters.js confirmedCoverage), left out otherwise.
-type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true }
+// `confirmedDefault` where a manager switched the report to open on Confirmed,
+// and `opensAsApp` where it opens as an App view on its own, so switched or by
+// its rows (common/managed/team-app.js), which its team's view counts as
+// holding it off Confirmed none of its findings (common/finding-filters.js
+// confirmedCoverage); each left out otherwise.
+type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true; opensAsApp?: true }
 type ReportVisibility = { ids: Set<string>; sourcePaths: Set<string> }
 type Visibility = Map<string, ReportVisibility>
 const VISIBILITY_CACHE_MAX_ITEMS = 250_000
@@ -214,6 +217,8 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
   // their detail, and in App mode its rows as the App view shows them
   // (common/managed/finding-detail.js).
   const view = managedTeamView(Object.assign(reports.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links }))
+  // As the reader's own grants leave each report, which they would open alone.
+  view.opensAsApp.forEach((opens, index) => { if (opens) reports[index]!.opensAsApp = true })
   const lite = liteWorkspace(reports, links, view)
   const restricted = snapshot.reports.some(report => !report.permissions.dependencies || !report.permissions.security)
   const encoded = {

@@ -13,8 +13,10 @@
 // on their own, and its findings for the badge it collapses to. None is as
 // uniform as an App team, and collapses like one. A team mixing App and non-App
 // reports stays expanded, and so does one whose reports each open as App but
-// whose combined workspace does not (contradicting verdicts, say): it has App
-// findings, and only expanded does it show that they fail to combine.
+// whose combined workspace does not (contradicting verdicts): it has App
+// findings, and only expanded does it show that they fail to combine. A report
+// that opens as App alone holds its team off with none of its findings
+// (common/managed/team-app.js), so nothing else keeps such reports apart.
 import type { TeamAppMetadata } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot, UserTeam } from './db.ts'
