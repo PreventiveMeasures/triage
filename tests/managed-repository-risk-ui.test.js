@@ -1210,3 +1210,27 @@ test('the progress is one line from idle on, Manage\'s and a team\'s alike: the 
   const manage = new (customElements.get('managed-admin-repo-risk'))()
   assert.match(templateText(manage.render()), /<button type="button" class=btn primary\s/u, 'Manage\'s action primary still')
 })
+
+test('a repository GitHub has archived is left out, what an earlier part told of it forgotten, and kept out as later parts list it again; how many said', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'running', _filter: 'all', _tab: 'packages' })
+  const repos = { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/old' }] }
+  for (const line of [repos,
+    { type: 'repo', id: 2, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 2, path: 'package-lock.json', format: 'npm', packages: [{ name: 'ms', version: '2.0.0', source: 'registry' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] },
+  ]) page._apply(line)
+  page._apply({ type: 'repo', id: 2, archived: true })
+  assert.deepEqual([...page._repos.keys()], [1])
+  assert.deepEqual([...page._packages.values()].map(row => row.name), ['debug'], 'what it told before forgotten')
+  const repositories = () => page._metrics().find(metric => metric.label === 'Repositories')
+  assert.deepEqual([repositories().value, repositories().of, repositories().note], [1, 1, ['1 archived repository left out.']])
+  page._apply(repos)
+  assert.deepEqual([...page._repos.keys()], [1], 'not listed again by a later part')
+  assert.doesNotMatch(filesShown(Object.assign(page, { _filesOpen: true })) ?? '', /org\/old/u, 'nor among the files read')
+  page._apply({ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] })
+  assert.equal(repositories().note.length, 0, 'one no longer listed no longer said')
+  page._reset()
+  assert.equal(page._archived.size, 0, 'a scan again asks afresh')
+})

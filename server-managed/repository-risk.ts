@@ -30,7 +30,9 @@
 // has a build tell it (stasis-dependencies.ts), told once its lockfiles are:
 // the versions a build installs, or that it is still to be made, which isn't
 // waited for, its page asking for it again (GET
-// /api/admin/repositories/risk/stasis), or why it failed.
+// /api/admin/repositories/risk/stasis), or why it failed. A repository GitHub
+// has archived is told so as it is opened, and read no further: nothing
+// installs from it anew.
 import type { LockfileFormat } from '@preventive/upstream/github.js'
 import { type ActionsSource, type Severity, npmMalwareAdvisory } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../common/managed/npm-packages.js'
@@ -42,7 +44,7 @@ import { type Queue, inTurns, queue } from './queue.ts'
 import { type DownloadsSource, readyingDownloads } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, BUSY_RETRIES, BUSY_WAIT_MS, RISK_KEPT_MS, type RiskFailure, assessPackage, failureOf, isBusy } from './repository-risk-assess.ts'
 import { type AdvisoryRow, type Audit, type AuditSource, auditLockfiles } from './repository-risk-audit.ts'
-import { type DependabotRead, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
+import { type DependabotRead, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type StasisConfigsRead, readRepository } from './repository-risk-read.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { type ActionAnswers, type ActionLine, type ActionRef, type WorkflowLine, type WorkflowsLine, type WorkflowsRead, actionsLines, answerWeight,
@@ -58,7 +60,8 @@ export interface RepositoryRiskRepo { repoId: number; fullName: string; paths?: 
 
 interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource, AssessingSource {
   repos(): Promise<R[]>
-  open(repo: R): Promise<OpenedRepository>
+  // Opened to read, or `archived` where GitHub has it so, read no further.
+  open(repo: R): Promise<OpenedRepository | { archived: true }>
   // Whether a team lists a package's scope, its own packages.
   teamScoped(name: string): Promise<boolean>
   // Where risk lines are kept beyond this instance, as RiskCaches keeps them
@@ -97,7 +100,7 @@ type DependabotAlertRow = DependabotAlert & { versions: string[]; malware: boole
 // of it, out of 100 (assessNpm `score`, risk/npm/score.js).
 export type RepositoryRiskLine =
   | { type: 'repos'; repos: { id: number; fullName: string }[] }
-  | ({ type: 'repo'; id: number } & ({ commit: string; lockfiles: { path: string; format: LockfileFormat }[] } | RiskFailure))
+  | ({ type: 'repo'; id: number } & ({ commit: string; lockfiles: { path: string; format: LockfileFormat }[] } | RiskFailure | { archived: true }))
   | ({ type: 'lockfile'; repo: number; path: string; format: LockfileFormat } & ({ packages: LockedPackage[] } | RiskFailure))
   | ({ type: 'risk'; name: string; version: string; integrity?: string; stale?: { assessedAt: number } }
     & ({ published: string | null; severity: Severity | null; score: number; findings: { id: string; severity: Severity; takenDown?: true }[] } | RiskFailure))
@@ -291,8 +294,8 @@ const advisoriesLine = ({ repo, path }: LockfileLine, audit: Audit) => ({ type: 
 
 // A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE
 // across the scan (auditLockfiles), to tell in turn once access is checked again.
-type Audited = (RepositoryRead & { audits: Promise<Audit | null>[] }) | RepositoryFailure
-const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: auditLockfiles(scan.source, scan.caches.advisories,
+type Audited = (RepositoryRead & { audits: Promise<Audit | null>[] }) | RepositoryFailure | RepositoryArchived
+const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | RepositoryArchived | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: auditLockfiles(scan.source, scan.caches.advisories,
   scan.signal, read.lockfiles.map(({ sha, line }) => ({ key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits) })
 
 type DependabotLine = Extract<RepositoryRiskLine, { type: 'dependabot' }>

@@ -46,6 +46,9 @@ export type LockfileRead = { packages: LockedPackage[] } | RiskFailure
 // be had.
 export type DependabotRead = { alerts: DependabotAlert[]; recheck?(): Promise<void> } | RiskFailure
 export type RepositoryFailure = Extract<RepositoryRiskLine, { type: 'repo'; error: string }>
+// A repository GitHub has archived, which a scan reads no further: its
+// history alone, nothing that installs anew.
+export type RepositoryArchived = Extract<RepositoryRiskLine, { type: 'repo'; archived: true }>
 // What Stasis reaches of a stasis.config.json, as a dependency review's
 // build of it tells (stasis-dependencies.ts): the versions it installs
 // (`dependencies`), that its build is still to be made (`pending`), or why it
@@ -87,7 +90,8 @@ export interface OpenedRepository {
 // What a repository is read with: the scan's source and caches, and its
 // signal.
 interface RepositoryReading<R extends RepositoryRiskRepo> {
-  source: { open(repo: R): Promise<OpenedRepository>; listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>; actionFiles?: KeptStore<WorkflowsRead> }
+  source: { open(repo: R): Promise<OpenedRepository | { archived: true }>; listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>;
+    actionFiles?: KeptStore<WorkflowsRead> }
   caches: { listings: Lru<ListedLockfile[]>; lockfiles: Lru<LockfileRead>; actionFiles: Lru<WorkflowsRead> }
   signal: AbortSignal
 }
@@ -150,12 +154,15 @@ async function readLockfile({ source, caches }: RepositoryReading<RepositoryRisk
 
 // A repository opened and its lockfiles of npm's ecosystem listed, as kept
 // for its commit or else from GitHub, those of its `paths` alone; its line
-// telling why where either failed; null where the scan stopped.
-async function listLockfiles<R extends RepositoryRiskRepo>(reading: RepositoryReading<R>, repo: R) {
+// telling why where either failed, or that GitHub has it archived, read no
+// further; null where the scan stopped.
+async function listLockfiles<R extends RepositoryRiskRepo>(reading: RepositoryReading<R>, repo: R):
+  Promise<{ opened: OpenedRepository; lockfiles: ListedLockfile[] } | RepositoryFailure | RepositoryArchived | null> {
   let doing = 'opening it'
   try {
     const opened = await reading.source.open(repo)
     if (reading.signal.aborted) return null
+    if ('archived' in opened) return { type: 'repo', id: repo.repoId, archived: true } as const
     doing = 'listing its lockfiles'
     const listed = await keptRead(reading.caches.listings, reading.source.listings, `${repo.repoId}@${opened.commit}`, () => opened.lockfiles())
     const lockfiles = listed.filter(({ path, format }) => NPM_LOCKFILE_FORMATS.has(format) && lockfileOf(path, repo.paths))
@@ -216,10 +223,10 @@ export const namedLockfiles = (path: string) => (text: string): string[] | null 
 // A repository read: its lockfiles listed and read, a few at once, its
 // Dependabot alerts asked, its Actions read and its stasis.config.json files
 // asked meanwhile; its line telling why where listing
-// failed; null where the scan stopped. A test's
+// failed, or that it is archived; null where the scan stopped. A test's
 // fixture or example its reader refuses (isTestFixture) is left out, as a
 // test may keep one so on purpose.
-export async function readRepository<R extends RepositoryRiskRepo>(reading: RepositoryReading<R>, repo: R): Promise<RepositoryRead | RepositoryFailure | null> {
+export async function readRepository<R extends RepositoryRiskRepo>(reading: RepositoryReading<R>, repo: R): Promise<RepositoryRead | RepositoryFailure | RepositoryArchived | null> {
   const listed = await listLockfiles(reading, repo)
   if (!listed || 'type' in listed) return listed
   const { opened } = listed

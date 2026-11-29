@@ -65,7 +65,7 @@ function credentialFailure(err: unknown): err is GithubApiError {
 // that token (`userToken`, hashed), whichever credential reads it: a private
 // repository's was granted on who that token told GitHub they are. The next
 // check asks GitHub, falling back to the installation's or none as it does.
-type RepoMetadata = { id?: unknown; full_name?: unknown; private?: unknown; visibility?: unknown; default_branch?: unknown }
+type RepoMetadata = { id?: unknown; full_name?: unknown; private?: unknown; visibility?: unknown; default_branch?: unknown; archived?: unknown }
 type AccessVerdict = { until: number; data: RepoMetadata; credential: 'user' | 'app' | 'none'; level: string | null; userToken: string | null }
 type VerdictCache = { get(): AccessVerdict | undefined; set(verdict: Omit<AccessVerdict, 'until' | 'userToken'>): void }
 const MAX_ACCESS_VERDICTS = 1000
@@ -251,8 +251,8 @@ async function keptAccess(verdicts: VerdictCache | null, userToken: string | nul
     if (kept.credential === 'none' || credential) return { data: kept.data, token: credential, level: kept.level }
   }
   const asked = await ask()
-  const { id, full_name, private: hidden, visibility, default_branch } = asked.data
-  const data = { id, full_name, private: hidden, visibility, default_branch }
+  const { id, full_name, private: hidden, visibility, default_branch, archived } = asked.data
+  const data = { id, full_name, private: hidden, visibility, default_branch, archived }
   verdicts?.set({ data, credential: asked.token === null ? 'none' : asked.token === userToken ? 'user' : 'app', level: asked.level })
   return { ...asked, data }
 }
@@ -299,6 +299,9 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
     // Its default branch as GitHub named it when access was first checked,
     // `''` where it named none: the one whose head `commit('')` reads.
     defaultBranch,
+    // Whether GitHub had it archived then, read-only, as a risk scan leaves
+    // one out (http.ts handleRepositoryRisk).
+    archived: current.archived === true,
     async refs() {
       // Suggestions are bounded; the input also accepts any branch or tag name.
       const list = async (kind: string) => {
