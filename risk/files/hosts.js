@@ -6,14 +6,14 @@
 // IP lookup), as a file's stamps say (stamps.js).
 //
 // A quick read, not a parse, as runs-code.js reads: a host is a URL's in a
-// script's strings, regular expressions and template literals
-// (JS_STRING_OR_COMMENT), its comments aside, where a link to docs is no host
+// script's strings, regular expressions and template literals (script.js
+// jsMatchAll), its comments aside, where a link to docs is no host
 // the code calls; an exfiltration host is told in any text but prose and a
 // source map, wherever it is written. A host built as the code runs
 // (`'https://' + name`, `${host}`) goes unseen, so a version without these
 // labels is not one that sends nothing.
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
-import { JS_STRING_OR_COMMENT, NPM_MAX_FOUND, lineOf, npmIsScript } from './script.js'
+import { NPM_MAX_FOUND, jsMatchAll, lineOf, npmIsScript } from './script.js'
 
 // How many hosts a file is told naming at most, the first it names.
 const NPM_MAX_HOSTS = 1000
@@ -86,7 +86,7 @@ function githubNamed(url) {
 export function npmHosts(path, text, script = false) {
   if (!npmIsScript(path, text, script) || !(text.includes('://') || text.includes(':\\/\\/'))) return null
   const hosts = new Map(), line = lineOf(text)
-  for (const { 1: token, index } of text.matchAll(JS_STRING_OR_COMMENT)) {
+  for (const { 1: token, index } of jsMatchAll(text)) {
     if (hosts.size >= NPM_MAX_HOSTS) break
     // Read unescaped, its offsets as near: on the same line but in a template
     // across lines; a regular expression without its closing slash and flags,

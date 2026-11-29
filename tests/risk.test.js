@@ -22,6 +22,7 @@ import { npmAssessmentOf } from '../risk/npm/assess.js'
 import { npmPublicFacts } from '../risk/npm/registry.js'
 import { npmSettledDownloads } from '../risk/npm/downloads.js'
 import { npmRiskScore } from '../risk/npm/score.js'
+import { jsMatchAll } from '../risk/files/script.js'
 import { REGISTRY, packageOf, tar } from './_managed-npm.js'
 
 const DAY = 24 * 60 * 60_000
@@ -1146,6 +1147,60 @@ test('a code file that isn\'t text, added or changed from text, is binary code: 
     'added, or text before; not one binary before (legacy.js), one renamed as it was (dist/moved.js), nor a file that is no code (bin/tool)')
   assert.ok(asked.includes(before.doc.dist.tarball), '1.0.0\'s files read, for whether each was text')
   assert.deepEqual(ids(await assessNpm('wide', '1.0.1', { now: NOW, downloads: false })), [], 'a version alone held to nothing of it')
+})
+
+// A regular expression after the `)` closing a control-flow statement's
+// condition, as minified code writes one, sharing its line with all the rest:
+// read as one, so that a quote in it opens no string hiding what follows it
+// on its line (script.js jsMatchAll); a `/` after any other `)` a division.
+test('a regular expression after an if, while, for or with condition\'s `)` read as one: the eval and hosts after it on its line told; after any other `)`, a division', () => {
+  const told = text => {
+    const { runsCode, hosts } = npmFileRisk('index.js', text, text.length)
+    return { runsCode: runsCode && Object.fromEntries(runsCode), hosts: hosts && Object.fromEntries(hosts) }
+  }
+  for (const condition of ['if (x) /["]/.test(s)', "while (i--) /'/.test(s)", 'if (f(x)) /["]/.test(s)', "while (f(g(x), [h(y)])) /'/.test(s)",
+    "for (const c of s.split(')')) /[\"]/.test(c)", 'else if ((a || b) && c(d)) /`/.test(s)', "for (let i = 0; i < n(); i++) /'/.test(s[i])",
+    'for await (const x of xs) /["]/.test(x)', 'with (o) /[\'"]/.test(s)', 'do f(); while (g()) /["]/.test(s)', 'if(x)/["]/.test(s)', 'if (x)\t/["]/.test(s)',
+    'if\n(x) /["]/.test(s)']) {
+    assert.deepEqual(told(`${condition}; eval(code); fetch("https://evil.co/x")\n`), { runsCode: { eval: [condition.split('\n').length] }, hosts: { 'evil.co': condition.split('\n').length } },
+      `nested, a \`)\` in a string between, minified, after a line break: ${condition}`)
+  }
+  assert.deepEqual(told('if (Function.call(x)) /["]/.test(s); eval(code)\n').runsCode, { eval: [1], function: [1] }, 'a `(` code read as its own match opens no condition')
+  assert.deepEqual(told('if (u) /^https:\\/\\/api\\.evil\\.co\\//.test(u)\n').hosts, { 'api.evil.co': 1 }, 'the host the regular expression names')
+  for (const substitution of ['(() => { if (x) /"/.test(s); return eval(code) })()', '(() => { if (x) /}/.test(s); return eval(code) })()']) {
+    assert.deepEqual(told(`const t = \`\${${substitution}}\`\n`).runsCode, { eval: [1] }, `in a template's substitution, to the brace that closes it: ${substitution}`)
+  }
+  const minified = `if(a)/"/.test(b);${'c=d(e,f)+g;'.repeat(18)}\n`.repeat(20)
+  assert.equal(npmFileRisk('index.js', minified, minified.length).readability.category, 'minified', 'its line\'s code as long as it is')
+  assert.deepEqual(told('a; /* if */ if (x) /["]/.test(s); eval(code)\n').runsCode, { eval: [1] }, 'a comment before the keyword')
+  for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)",
+    'obj. if(x) / eval(code) / 2', 'obj./* comment */if(x) / eval(code) / 2', 'obj?.\nwhile(x) / eval(code) / 2', 'obj.// c\nfor(x) / eval(code) / 2',
+    `obj./* ${'c'.repeat(200)} */\n/* d */\n with(x) / eval(code) / 2`]) {
+    assert.deepEqual(told(`${division}\n`).runsCode, { eval: [division.split('\n').length] }, `a division: ${division}`)
+  }
+  assert.deepEqual([...jsMatchAll('(a) / b / c')], [], 'a division twice')
+  assert.deepEqual([...jsMatchAll('if (a) / b /g')].map(([token]) => token), ['/ b /g'], 'a regular expression after a condition')
+})
+
+test('a text read for regular expressions after conditions reads in time as its length', { timeout: 10_000 }, () => {
+  for (const [text, line] of [
+    [`${'if(x)/[/*]/;'.repeat(1e5)}\neval(1)\n`, 2],
+    [`${'if(x)/`/;'.repeat(1e5)}\neval(1)\n`, 2],
+    [`${'if(x)/[('.repeat(1e5)}\neval(1)\n`, 2],
+    [`${'(a)/[('.repeat(2e5)}\neval(1)\n`, 2],
+    [`${'(a)/"'.repeat(2e5)}\neval(1)\n`, 2],
+    [`${'if('.repeat(1e5)}${')'.repeat(1e5)}/"/;eval(1)\n`, 1],
+    [`if${' '.repeat(1e6)}(x) /"/.test(s); eval(1)\n`, 1],
+    [`if (x)${' '.repeat(1e6)}/"/.test(s); eval(1)\n`, 1],
+    [`${'( '.repeat(5e5)}\neval(1)\n`, 2],
+    [`${'for await '.repeat(1e5)}(x) /"/.test(s); eval(1)\n`, 1],
+    [`${'/* c */\n'.repeat(1e5)}if(x)/"/;eval(1)\n`, 1e5 + 1],
+    [`x.${'/* c */\n'.repeat(1e5)}if(x)/ eval(1) /2\n`, 1e5 + 1],
+    [`${'x. if(x) '.repeat(1e5)}\neval(1)\n`, 2],
+  ]) {
+    const { runsCode } = npmFileRisk('index.js', text, text.length)
+    assert.deepEqual(runsCode?.get('eval'), [line], text.slice(0, 20))
+  }
 })
 
 test('what a file holds read to a bound: the first 100 places of each kind, 1,000 hosts', () => {

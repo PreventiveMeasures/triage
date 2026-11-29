@@ -30,7 +30,7 @@
 // required by a name computed, a path or URL put together, the
 // registry's host read from config), so a file without a label is not one
 // without them.
-import { JS_STRING_OR_COMMENT, NPM_MAX_FOUND, lineOf, npmIsScript } from './script.js'
+import { NPM_MAX_FOUND, jsMatchAll, lineOf, npmIsScript } from './script.js'
 
 // What may come between a call's parts: blanks and comments
 // (`Function/* note */(…)`), each comment ending at its first `*/`.
@@ -128,8 +128,9 @@ const TOKEN_NAME = String.raw`(?=NPM|GITHUB)(?<![\p{ID_Continue}$])(?<!\b(?:cons
 // object (`const { eval: run } = globalThis`, `({ a, eval: run } = window)`).
 const KEYED = String.raw`(?<=[{,;]${GAP}eval)\s*:(?!${GAP}(?:true|!0)(?![\p{ID_Continue}$]))`
   + String.raw`(?![^{};]{0,200}\}${GAP}=${GAP}(?:${GLOBAL})(?![\p{ID_Continue}$]))`
-// A script's strings, regular expressions and comments, as script.js
-// tells them, each taking its own text, and its code in none of them: eval,
+// What a script's code does, read beside its strings, regular expressions and
+// comments as script.js's jsMatchAll tells them, each taking its own text,
+// and in none of them: eval,
 // not a property TypeScript types as optional (`eval?: T`, JavaScript's `?:`
 // none of its own) nor a key (KEYED), and Function called, but to find the
 // global object;
@@ -138,8 +139,8 @@ const KEYED = String.raw`(?<=[{,;]${GAP}eval)\s*:(?!${GAP}(?:true|!0)(?![\p{ID_C
 // = …`), not named in a type (`typeof Module.prototype._compile`); a token's
 // name, its value read; the environment read out whole; and a PUT request's
 // call (`axios.put(…)`).
-const READS = new RegExp(String.raw`${JS_STRING_OR_COMMENT.source}|(?<eval>${named('eval')}(?![\p{ID_Continue}$])(?!\s*\?:)(?!${KEYED}))|(?<function>${named('Function')}${FUNCTION_CALLED}${GLOBAL_FOUND})`
-  + String.raw`|(?<compile>\.${GAP}_compile(?:${FUNCTION_CALLED}|${GAP}=(?![=>])))|(?<tokens>${TOKEN_NAME})|(?<env>${ENV_WHOLE})|(?<put>\.${GAP}put${GAP}\()`, 'gmu')
+const READS = String.raw`(?<eval>${named('eval')}(?![\p{ID_Continue}$])(?!\s*\?:)(?!${KEYED}))|(?<function>${named('Function')}${FUNCTION_CALLED}${GLOBAL_FOUND})`
+  + String.raw`|(?<compile>\.${GAP}_compile(?:${FUNCTION_CALLED}|${GAP}=(?![=>])))|(?<tokens>${TOKEN_NAME})|(?<env>${ENV_WHOLE})|(?<put>\.${GAP}put${GAP}\()`
 // What a string holds that a kind is: a credential file's path, npm's, SSH's
 // or AWS's (`~/.npmrc`, `.ssh/id_rsa`, `.aws/credentials`, not `x.npmrc` or
 // `.sshd`); a token's name where it is read, the string the name alone (a
@@ -456,7 +457,7 @@ function read(code, base, at) {
   // ends; whether the strings since a program's name are its arguments, an
   // option or its value each, and whether the last is an option.
   let before = null, command = null, end = 0, option = false, program = false
-  for (const { 0: token, 1: string, groups, index } of code.matchAll(READS)) {
+  for (const { 0: token, 1: string, groups, index } of jsMatchAll(code, READS)) {
     if (string === undefined) {
       for (const kind of CODE_KINDS) if (groups[kind]) at(kind, base + index)
       continue
@@ -552,29 +553,15 @@ function substitutions(template) {
   return found
 }
 
-// A string, regular expression or comment where it starts, told as
-// JS_STRING_OR_COMMENT tells them in a whole text.
-const TOKEN = new RegExp(JS_STRING_OR_COMMENT.source, 'muy')
-
 // Where the `}` closing code from `from` in a text is, or the text's end for
 // none: the first its braces leave unbalanced, those in its strings, regular
-// expressions and comments aside (`${/* } */ x}`, `${/}/.test(x)}`).
+// expressions and comments aside (`${/* } */ x}`, `${/}/.test(x)}`), read as
+// script.js reads them.
 function closing(text, from) {
   let depth = 0
-  for (let at = from; at < text.length; at++) {
-    const char = text[at]
-    // Tried where a token can start: a quote, a slash, or a run of blanks, a
-    // comment's leading blanks taken from where they start.
-    if ('"\'`/ \t'.includes(char)) {
-      TOKEN.lastIndex = at
-      const token = TOKEN.exec(text)
-      if (token) {
-        at += token[0].length - 1
-        continue
-      }
-    }
-    if (char === '{') depth++
-    else if (char === '}' && depth-- === 0) return at
+  for (const { 0: token, index } of jsMatchAll(text, '[{}]', from)) {
+    if (token === '{') depth++
+    else if (token === '}' && depth-- === 0) return index
   }
   return text.length
 }
