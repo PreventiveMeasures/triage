@@ -19,9 +19,7 @@
 // `import … from 'node:child_process'`); a declaration file (.d.ts) read as
 // TypeScript, as node runs it (stripping its types, `declare function
 // eval(…)` among them, a function named, not called). A call written not to
-// read as one (`window['ev' + 'al']`) goes unseen, as does one in a template
-// literal in another's substitution (`${`${eval(x)}`}`), whose backtick ends
-// the outer one as the regular expression telling strings reads it.
+// read as one (`window['ev' + 'al']`) goes unseen.
 //
 // Labels to assist a reviewer, making the plain cases less likely to be
 // missed, not a check to rely on: code can come to eval, Function,
@@ -30,7 +28,7 @@
 // required by a name computed, a path or URL put together, the
 // registry's host read from config), so a file without a label is not one
 // without them.
-import { NPM_MAX_FOUND, jsMatchAll, lineOf, npmIsScript } from './script.js'
+import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 
 // What may come between a call's parts: blanks and comments
 // (`Function/* note */(…)`), each comment ending at its first `*/`.
@@ -56,10 +54,12 @@ const ENV = String.raw`process${GAP}\.${GAP}env(?![\p{ID_Continue}$])(?!${GAP}(?
 // nor one variable asked for (`'HOME' in process.env`), nor its entries or
 // values picked among as they are read (`Object.entries(process.env)
 // .reduce(…)`, as npm's agent finds its proxy's, `.filter(…)`, `.find(…)`).
+// Matched to its `(`, the rest looked ahead on, so a copy's `{` is one
+// jsMatchAll reads.
 const PICKED = String.raw`${GAP}\)${GAP}\??\.${GAP}(?:filter|find|findLast|some|every|reduce)(?![\p{ID_Continue}$])`
 const COPY = String.raw`(?:\{${GAP}\.\.\.${GAP})?`
-const ENV_WHOLE = String.raw`(?=JSON|Object|URLSearchParams)(?<![\p{ID_Continue}$.])(?:JSON${GAP}\.${GAP}stringify|URLSearchParams)${GAP}\(${GAP}${COPY}${ENV}`
-  + String.raw`|(?=Object)(?<![\p{ID_Continue}$.])Object${GAP}\.${GAP}(?:values|entries)${GAP}\(${GAP}${COPY}${ENV}(?!${PICKED})`
+const ENV_WHOLE = String.raw`(?=JSON|Object|URLSearchParams)(?<![\p{ID_Continue}$.])(?:JSON${GAP}\.${GAP}stringify|URLSearchParams)${GAP}\((?=${GAP}${COPY}${ENV})`
+  + String.raw`|(?=Object)(?<![\p{ID_Continue}$.])Object${GAP}\.${GAP}(?:values|entries)${GAP}\((?=${GAP}${COPY}${ENV}(?!${PICKED}))`
 // What a shell command, and a place code runs from again later, may say
 // (SHELL, PERSISTENCE), and what of the credentials is told in any case:
 // trufflehog (TRUFFLEHOG), GCP's metadata host, and a string naming gh
@@ -427,7 +427,7 @@ export function npmRunsCode(path, text, nodeRuns = false) {
     if (!offsets) found.set(kind, [offset])
     else if (offsets.length < NPM_MAX_FOUND) offsets.push(offset)
   }
-  if (script) read(text, 0, at)
+  if (script) read(text, at)
   if (shell && SAYS_ANY.test(text)) {
     // Its comments blanked, its lines where they were.
     const comments = BATCH.test(path) ? BATCH_COMMENT : POWERSHELL.test(path) || POWERSHELL_HASHBANG.test(text) ? POWERSHELL_COMMENT : SHELL_COMMENT
@@ -443,31 +443,36 @@ export function npmRunsCode(path, text, nodeRuns = false) {
   return new Map([...RUNS_CODE.keys()].filter(kind => found.has(kind)).map(kind => [kind, [...new Set(found.get(kind).map(line))].toSorted((a, b) => a - b)]))
 }
 
-// Where code (a file's, or a template literal's substitution's, at `base` in
-// the file) does a kind, as at(kind, offset), in order: its code's, what its
-// strings hold, a string naming a module where it is loaded, and what a
-// template literal's substitutions (`${eval(x)}`) do, code again, read as its
-// own; a PUT request (`put`) and the registry's host (`registry`) as their
+// Where a file's code does a kind, as at(kind, offset), in order: its code's,
+// a template literal's substitutions' (`${eval(x)}`) among it, what its
+// strings and its templates' text hold, a string naming a module where it is
+// loaded; a PUT request (`put`) and the registry's host (`registry`) as their
 // own, for the file to pair. Most code says none of it at all, told before
 // anything is read.
-function read(code, base, at) {
+function read(code, at) {
   if (!SAYS_ANY.test(code)) return
   // The string before, and where, a place's part maybe; the command line
   // since a program's name, and where it is named; where the string before
   // ends; whether the strings since a program's name are its arguments, an
   // option or its value each, and whether the last is an option.
   let before = null, command = null, end = 0, option = false, program = false
-  for (const { 0: token, 1: string, groups, index } of jsMatchAll(code, READS)) {
-    if (string === undefined) {
-      for (const kind of CODE_KINDS) if (groups[kind]) at(kind, base + index)
+  // Those of the code around a template, kept while what its substitutions
+  // hold, which follows it whole (jsMatchAll), is read as code of its own.
+  const around = []
+  for (const match of jsMatchAll(code, READS)) {
+    const { 0: token, 1: text, groups, index } = match
+    while (around.length > 0 && index >= around.at(-1).end) ({ before, command, end, option, program } = around.pop())
+    if (index < end) {
+      around.push({ before, command, end, option, program })
+      before = command = null
+      option = program = false
+      end = index
+    }
+    if (text === undefined) {
+      for (const kind of CODE_KINDS) if (groups[kind]) at(kind, index)
       continue
     }
-    if (string[0] === '/') continue
-    const inner = string[0] === '`' && SAYS_ANY.test(string) ? substitutions(string) : []
-    for (const [from, to] of inner) read(string.slice(from, to), base + index + from, at)
-    // What a string holds, a template's text alone, its substitutions' code
-    // read as code, its comments and regular expressions aside.
-    const text = inner.length === 0 ? string : textOf(string, inner)
+    if (text[0] === '/') continue
     // A token's name as the string's whole (`within` 0, its quote) is a key,
     // not one where its absence is told, it is dropped or only set.
     const keyed = () => {
@@ -477,20 +482,20 @@ function read(code, base, at) {
     // Each kind searched for before its places are listed, as matchAll copies
     // its regular expression each time.
     const held = HOLDS_ANY.test(text) ? HOLDS.flatMap(([kind, holds]) => text.search(holds) === -1 ? [] : [...text.matchAll(holds)].map(({ index: within }) => [kind, within])) : []
-    for (const [kind, within] of held) if (kind !== 'tokens' || within > 0 || keyed()) at(kind, base + index + within)
-    if (text.includes('registry.') && REGISTRY_URL.test(unescaped(text).replaceAll(URL_STRIPPED, ''))) at('registry', base + index)
-    for (const [kind, name] of MODULES) if (name.test(string) && loaded(code, index)) at(kind, base + index)
-    if (PROFILE.test(string) && HOME_BEFORE.test(code.slice(Math.max(0, index - 100), index))) at('persistence', base + index)
+    for (const [kind, within] of held) if (kind !== 'tokens' || within > 0 || keyed()) at(kind, jsOffset(match, within))
+    if (text.includes('registry.') && REGISTRY_URL.test(unescaped(text).replaceAll(URL_STRIPPED, ''))) at('registry', index)
+    for (const [kind, name] of MODULES) if (name.test(text) && loaded(code, index)) at(kind, index)
+    if (PROFILE.test(text) && HOME_BEFORE.test(code.slice(Math.max(0, index - 100), index))) at('persistence', index)
     for (const [part, dir, file] of PARTS) {
-      if (dir.test(string)) at(`${part}-dir`, base + index)
-      if (file.test(string)) at(`${part}-file`, base + index)
+      if (dir.test(text)) at(`${part}-dir`, index)
+      if (file.test(text)) at(`${part}-file`, index)
     }
     if (program && ARGUMENTS_BETWEEN.test(code.slice(end, index))) {
-      if (PUBLISH.test(string)) at('publish', base + index)
-      program = OPTION.test(string) || option
-      option = OPTION.test(string)
+      if (PUBLISH.test(text)) at('publish', index)
+      program = OPTION.test(text) || option
+      option = OPTION.test(text)
     } else program = false
-    if (PROGRAM.test(string)) [program, option] = [true, false]
+    if (PROGRAM.test(text)) [program, option] = [true, false]
     if (command && command.arguments < 20 && VALUES_BETWEEN.test(code.slice(end, index))) {
       const argument = text.slice(1, -1)
       command.line += ` ${SEPARATES.test(argument) ? `"${argument.replaceAll('"', "'")}"` : argument}`
@@ -502,14 +507,14 @@ function read(code, base, at) {
         command = null
       }
     } else command = null
-    if (COMMAND.test(string)) command = { arguments: 0, at: base + index, line: string.slice(1, -1) }
+    if (COMMAND.test(text)) command = { arguments: 0, at: index, line: text.slice(1, -1) }
     if (before && before.text.length + text.length < 200 && ARGUMENTS_BETWEEN.test(code.slice(end, index))) {
       const [first, second] = [before.text.slice(1, -1), text.slice(1, -1)]
       if (!PLACE.test(first) && !PLACE.test(second) && PLACE.test(`${first}/${second}`)) at('persistence', before.at)
     }
-    before = { text, at: base + index }
-    if (PUT.test(string) && METHOD.test(code.slice(Math.max(0, index - 300), index))) at('put', base + index)
-    end = index + token.length
+    before = { text, at: index }
+    if (PUT.test(text) && METHOD.test(code.slice(Math.max(0, index - 300), index))) at('put', index)
+    end = Math.max(end, index + token.length)
   }
 }
 
@@ -520,50 +525,6 @@ const CODE_KINDS = ['eval', 'function', 'compile', 'tokens', 'env', 'put']
 function loaded(code, index) {
   const before = code.slice(Math.max(0, index - 300), index)
   return LOADS.test(before) && !TYPE_ONLY.test(before)
-}
-
-// A template literal with its substitutions' code blanked, its text in place.
-function textOf(template, inner) {
-  const parts = []
-  let from = 0
-  for (const [start, end] of inner) {
-    parts.push(template.slice(from, start), ' '.repeat(end - start))
-    from = end
-  }
-  parts.push(template.slice(from))
-  return parts.join('')
-}
-
-// Where each of a template literal's substitutions' code starts and ends, in
-// it: from its `${` to the `}` that closes it.
-function substitutions(template) {
-  const found = []
-  for (let i = template.indexOf('${'); i !== -1; i = template.indexOf('${', i)) {
-    // Escaped by an odd run of backslashes before it (`\${`, not `\\${`).
-    let run = 0
-    while (template[i - 1 - run] === '\\') run++
-    if (run % 2 === 1) {
-      i += 2
-      continue
-    }
-    const end = closing(template, i + 2)
-    found.push([i + 2, end])
-    i = end
-  }
-  return found
-}
-
-// Where the `}` closing code from `from` in a text is, or the text's end for
-// none: the first its braces leave unbalanced, those in its strings, regular
-// expressions and comments aside (`${/* } */ x}`, `${/}/.test(x)}`), read as
-// script.js reads them.
-function closing(text, from) {
-  let depth = 0
-  for (const { 0: token, index } of jsMatchAll(text, '[{}]', from)) {
-    if (token === '{') depth++
-    else if (token === '}' && depth-- === 0) return index
-  }
-  return text.length
 }
 
 // What `found` holds (npmRunsCode's kinds, hosts.js's services) that

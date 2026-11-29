@@ -166,6 +166,8 @@ test('publishing: npm publish, the registry\'s whoami, libnpmpublish, a PUT wher
     'comments between its program and arguments, not another argument')
   assert.deepEqual(found('a.js', 'execSync(\'npm --silent publish\')\nexecSync(`npm --tag=next --access public publish ${dir}`)\nspawn(\'npm\', [\'--tag\', \'next\', \'publish\'])\nspawn(\'npm\', [\'--silent\', \'publish\'])\n'),
     { publish: [1, 2, 3, 4] }, 'npm\'s options before it, and their values')
+  assert.deepEqual(found('a.js', 'spawn(\'npm\', [\'--tag\', `next${foo(\'bar\')}`, \'publish\'])\nexecSync(`x ${spawn(\'npm\', [\'publish\'])}`)\n'), { publish: [1, 2] },
+    'what a template\'s substitution holds read apart, as code of its own')
   assert.equal(found('a.js', 'spawn(\'npm\', [\'install\', \'publish\'])\nexecSync(\'npm install publish\')\n'), null, 'another command\'s argument named publish')
   assert.equal(found('a.js', 'fetch(url, { method: \'PUT\' })\naxios.put(url, body)\nbus.publish(\'topic\')\nconst commands = [\'publish\']\n'), null,
     'a PUT where the file names no registry, and publish not run by npm')

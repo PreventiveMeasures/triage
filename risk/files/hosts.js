@@ -13,7 +13,7 @@
 // (`'https://' + name`, `${host}`) goes unseen, so a version without these
 // labels is not one that sends nothing.
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
-import { NPM_MAX_FOUND, jsMatchAll, lineOf, npmIsScript } from './script.js'
+import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 
 // How many hosts a file is told naming at most, the first it names.
 const NPM_MAX_HOSTS = 1000
@@ -86,7 +86,8 @@ function githubNamed(url) {
 export function npmHosts(path, text, script = false) {
   if (!npmIsScript(path, text, script) || !(text.includes('://') || text.includes(':\\/\\/'))) return null
   const hosts = new Map(), line = lineOf(text)
-  for (const { 1: token, index } of jsMatchAll(text)) {
+  for (const found of jsMatchAll(text)) {
+    const { 1: token } = found
     if (hosts.size >= NPM_MAX_HOSTS) break
     // Read unescaped, its offsets as near: on the same line but in a template
     // across lines; a regular expression without its closing slash and flags,
@@ -97,7 +98,7 @@ export function npmHosts(path, text, script = false) {
     for (const { 1: name, index: at } of string.matchAll(URL_HOST)) {
       const host = name.toLowerCase()
       const named = host === 'github.com' ? githubNamed(/^[^\s'"\u0060]*/u.exec(string.slice(at))[0]) : host
-      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, line(index + at))
+      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, line(jsOffset(found, at)))
       if (hosts.size >= NPM_MAX_HOSTS) break
     }
   }
