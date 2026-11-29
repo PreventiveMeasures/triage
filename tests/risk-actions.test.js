@@ -31,9 +31,10 @@ describe('a uses: as GitHub reads it', () => {
     assert.equal(readUses('a/b@release/v1').ref, 'release/v1')
   })
 
-  it('the version a comment beside a pin names, as Dependabot, Renovate, pinact and ratchet write one', () => {
+  it('the version a comment beside a pin names, as Dependabot, Renovate, pinact and ratchet write one, else a branch or tag it names alone', () => {
     for (const [comment, version] of [['# v4.1.1', 'v4.1.1'], ['#v4', 'v4'], ['# tag=v4.1.1', 'v4.1.1'], ['# pin@v2', 'v2'], ['# ratchet:actions/checkout@v4', 'v4'],
-      ['# 1.2.3', '1.2.3'], ['# needed for x', null], ['# v4 is fine', 'v4'], ['# v4x', null]]) {
+      ['# 1.2.3', '1.2.3'], ['# needed for x', null], ['# v4 is fine', 'v4'], ['# v4x', 'v4x'], ['# main', 'main'], ['# release/v1', 'release/v1'],
+      ['# ratchet:actions/checkout@main', 'main'], ['# main branch', null], ['# a..b', null], ['# .x', null], ['# -x', null], ['# x/', null], ['# zizmor: ignore[x]', null]]) {
       assert.equal(readUses(`a/b@${SHA('d')}`, { comment }).comment, version, comment)
     }
   })
@@ -465,6 +466,17 @@ describe('a reference resolved on GitHub', () => {
     assert.deepEqual((await resolve(`org/act@${SHA('f')}`, null, { 'org/act': { ...ACT, branches: [...ACT.branches, ...branches] } })).found.slice(0, 1), ['imposter-commit/critical'], 'every branch listed')
     assert.deepEqual((await resolve(`org/act@${SHA('f')}`, null, { 'org/act': { ...ACT, complete: false } })).found.slice(0, 1), ['unverified-commit/high'], 'where more branches are')
     assert.deepEqual((await resolve(`org/act@${SHA('0')}`)).found, ['commit-missing/high'], 'its code not read')
+    assert.deepEqual((await resolve(`org/act@${SHA('b')}`, '# main')).found, ['unpinned/high@4', 'remote-script/high@6'], 'a branch named alone with it in its history')
+    const offMain = await resolve(`org/act@${SHA('9')}`, '# main')
+    assert.deepEqual(offMain.found, ['untagged-commit/moderate', 'comment-mismatch/high', 'action-missing/moderate'], 'one only another branch has')
+    assert.deepEqual(offMain.findings[1], { id: 'comment-mismatch', severity: 'high', comment: 'main', tags: [], branch: 'main' })
+    assert.deepEqual((await resolve(`org/act@${SHA('9')}`, '# dev')).found, ['untagged-commit/moderate', 'action-missing/moderate'])
+    assert.deepEqual((await resolve(`org/act@${SHA('9')}`, '# pinned')).found, ['untagged-commit/moderate', 'action-missing/moderate'], 'a word no tag nor branch is named, a note')
+    assert.deepEqual((await resolve(`org/act@${SHA('b')}`, '# latest')).found.slice(0, 1), ['comment-mismatch/high'], 'a tag named alone, on another commit')
+    // v3 a branch, no tag: its line's commits in its history.
+    const lines = { 'org/act': { ...ACT, branches: [...ACT.branches, { branch: 'v3', oid: SHA('e') }], history: { ...ACT.history, [SHA('e')]: [SHA('e'), SHA('f')] } } }
+    assert.deepEqual((await resolve(`org/act@${SHA('f')}`, '# v3', lines)).found, ['untagged-commit/moderate', 'action-missing/moderate'], 'a version that is a branch, with it in its history')
+    assert.deepEqual((await resolve(`org/act@${SHA('9')}`, '# v3', lines)).found, ['untagged-commit/moderate', 'comment-mismatch/high', 'action-missing/moderate'], 'and one without it')
     const untagged = await resolve(`org/act@${SHA('c')}`, null, { 'org/act': { ...ACT, tags: [] } })
     assert.deepEqual(untagged.found, ['untagged-commit/moderate'])
   })

@@ -5,7 +5,7 @@ import { YamlError } from '@preventive/lockfile/yaml.js'
 import { readWorkflow } from './workflow.js'
 import { workflowFindings, workflowUses } from './findings.js'
 import { imageFinding, scriptFindings } from './scripts/grade.js'
-import { isWorkflowPath, ownerKind, readImage, readUses, usesKey } from './uses.js'
+import { isVersion, isWorkflowPath, ownerKind, readImage, readUses, usesKey } from './uses.js'
 
 // An action's tags as versions: a release's (`v4.2.1`), and a major (`v4`) or
 // minor one (`v4.2`) moved to its line's latest. `[major, minor, patch]`,
@@ -167,11 +167,22 @@ function commentHolds(comment, named) {
   return named.some(tag => tag === comment || tag.replace(/^v/u, '') === comment.replace(/^v/u, '') || (version && version[2] === null && ofLine(version, tagVersion(tag))))
 }
 
-// A commit, looked for in the history where no tag names it, held to its comment.
+// Whether the branch a comment names has the commit in its history; null
+// where it has no such branch, or GitHub no such commit.
+async function onBranch(source, name, branch, commit) {
+  const head = await source.branch(name, branch)
+  return head === null ? null : head === commit || await source.contains(name, head, commit)
+}
+
+// A commit, looked for in the history where no tag names it, held to its
+// comment: by a tag on it of the version or ref the comment names, else by
+// a branch so named with it in its history (`# main`, or a `# v4` that is
+// a branch). A ref named alone that no tag nor branch is named is a note,
+// held to nothing.
 async function pinnedOf(uses, info, source, tags) {
-  const commit = uses.ref
-  let named = tagsOn(tags, commit)
-  if (!tags && uses.comment && await source.tag(info.fullName, uses.comment) === commit) named = [uses.comment]
+  const commit = uses.ref, { comment } = uses
+  const commented = !tags && comment ? await source.tag(info.fullName, comment) : null
+  const named = commented === commit ? [comment] : tagsOn(tags, commit)
   const findings = []
   if (named.length === 0) {
     const where = await reachable(source, info, commit, tags)
@@ -180,7 +191,13 @@ async function pinnedOf(uses, info, source, tags) {
     else if (where === 'unknown') findings.push({ id: 'unverified-commit', severity: 'high' })
     else if (tags) findings.push({ id: 'untagged-commit', severity: 'moderate', on: where })
   }
-  if (uses.comment && !commentHolds(uses.comment, named)) findings.push({ id: 'comment-mismatch', severity: 'high', comment: uses.comment, tags: named })
+  if (comment && !commentHolds(comment, named)) {
+    const branch = await onBranch(source, info.fullName, comment, commit)
+    const tagged = commented !== null || Boolean(tags?.some(({ tag }) => tag === comment))
+    if (branch === false || (branch === null && (isVersion(comment) || tagged))) {
+      findings.push({ id: 'comment-mismatch', severity: 'high', comment, tags: named, ...branch === false && { branch: comment } })
+    }
+  }
   return { commit, at: 'sha', named, findings }
 }
 

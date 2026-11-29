@@ -344,8 +344,11 @@ A finding in a resolved reference's own code also has the `file` it is in.
     Where the repository has more, the finding is `unverified-commit`, orange.
   - `commit-missing`: orange.
   - `untagged-commit`: no release, yellow.
-  - `comment-mismatch`: the version a comment beside it names (`# v4.1.1`) is not one of its tags nor in their line, orange.
-  - A commit's key holds its comment (`owner/repo@sha # v4.1.1`).
+  - `comment-mismatch`: the version a comment beside it names (`# v4.1.1`) is not one of its tags nor in their line, nor a branch with the commit in its history, orange.
+    A comment naming a branch or a tag alone (`# main`, `# ratchet:owner/repo@main`) is held to it the same way: a tag of that name on the commit, or a branch of that name with the commit in its history.
+    So `@sha # main` holds where main has the commit, and `@sha # v4` where v4 is a branch that has it, not a tag.
+    A word that names no branch and no tag of the repository is a note, held to nothing.
+  - A commit's key holds its comment (`owner/repo@sha # v4.1.1`, `owner/repo@sha # main`).
 - What a step runs past a pin (`scripts/`), in a workflow and in each action alike:
   - `fetched-package`: a package fetched as it resolves now, orange.
     It is yellow where a version or a variable names the package, and a notice for pip, setuptools and wheel.
