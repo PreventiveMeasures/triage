@@ -23,19 +23,19 @@ const endsLine = text => text === '' || text.endsWith('\n')
 // blanks as one space, and those that end it as none.
 const spacing = line => line.replace(/[ \t\n\v\f\r]+$/u, '').replaceAll(/[ \t\n\v\f\r]+/gu, ' ')
 
-// A line as `leading` reads it: its indentation set aside.
+// A text as `leading` reads it: each line's indentation set aside.
 const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
-const unindented = line => line.replaceAll(INDENT, '')
+const unindent = text => text.replaceAll(INDENT, '')
 
 // Each `a[a0..a1)` replaced by `b[b0..b1)`. `ignoreWhitespace` is diff -b
-// (true or `change`): lines differing only in how much whitespace they have
-// pair up as unchanged, whitespace added or removed between other characters
-// still a change; or `leading`: lines differing only in their indentation.
-// Those a unified diff with no context shows (horizon 0), found without
-// printing one and reading it back.
+// (true): lines differing only in how much whitespace they have pair up as
+// unchanged, whitespace added or removed between other characters still a
+// change; or `leading`: lines differing only in their indentation. Those a
+// unified diff with no context shows (horizon 0), found without printing one
+// and reading it back.
 export function changeBlocks(before, after, ignoreWhitespace = false) {
   const leading = ignoreWhitespace === 'leading'
-  return changeSet(leading ? unindented(before) : before, leading ? unindented(after) : after, { horizon: 0, whitespace: ignoreWhitespace && !leading ? 'change' : 'none' })
+  return changeSet(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
     .map(({ a0, a1, b0, b1 }) => ({ a0, a1, b0, b1 }))
 }
 
@@ -49,8 +49,9 @@ export function changeBlocks(before, after, ignoreWhitespace = false) {
 export function blocksHold(before, after, blocks, ignoreWhitespace = false) {
   if (!Array.isArray(blocks)) return false
   const a = textLines(before), b = textLines(after)
-  const spaced = ignoreWhitespace && ignoreWhitespace !== 'leading'
-  const alike = spaced ? (x, y) => spacing(x) === spacing(y) : ignoreWhitespace ? (x, y) => unindented(x) === unindented(y) : (x, y) => x === y
+  const spaced = ignoreWhitespace === true
+  const read = spaced ? spacing : ignoreWhitespace === 'leading' ? unindent : null
+  const alike = read ? (x, y) => read(x) === read(y) : (x, y) => x === y
   let i = 0, j = 0
   for (const block of [...blocks, { a0: a.length, a1: a.length, b0: b.length, b1: b.length, last: true }]) {
     const { a0, a1, b0, b1 } = block ?? {}

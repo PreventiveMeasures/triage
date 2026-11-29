@@ -48,8 +48,9 @@ const JS = {
   needed: (code, index, run) => ('+-/'.includes(code[index - 1]) && code[index + run.length] === code[index - 1])
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
-// No `//` comments, so `url(https://…)` is code.
-const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+// A stylesheet's strings (the first group) and comments: no `//` comments, so
+// `url(https://…)` is code.
+export const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Beside braces, `;`, `,`, `>`, parentheses, after `:` (`a { color: red }`)

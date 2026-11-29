@@ -682,7 +682,7 @@ export class BundleCompareCode extends LitElement {
       // the file's language hide them, as the language does, but where
       // whitespaceKept keeps them.
       const language = prefs.ignoreWhitespace ? this._language(path, this._entries.get(path), { before, after }) : null
-      let blocks = changeBlocks(before, after, language !== null && whitespaceMode(language))
+      let blocks = changeBlocks(before, after, whitespaceMode(language))
       if (language !== null && whitespaceKept(language, before, after, blocks)) blocks = changeBlocks(before, after)
       this._blocks.set(kept, blocks)
       return blocks
@@ -1041,7 +1041,7 @@ export class BundleCompareCode extends LitElement {
     const large = textual && !this._forced.has(path) && this._large(path, before, after)
     const { basePath = path } = entry
     const diffed = ignoreWhitespace => {
-      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, !!ignoreWhitespace, this._repaint, pretty.hashes,
+      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, ignoreWhitespace === true, this._repaint, pretty.hashes,
         !counting && this._renamesAlone, this.scope)
       const asked = renames && !large ? ask() : null
       // The server's blocks are drawn only where they take its old side to the
@@ -1068,13 +1068,12 @@ export class BundleCompareCode extends LitElement {
       return { key, changes, warned, renamed, hiding, shown, model, ignoreWhitespace }
     }
     // Whitespace changes hidden as the file's language has them (whitespaceMode:
-    // diff -b, or indentation alone), only where it has one on both sides, and
-    // not where whitespaceKept keeps them (`mixed`, `literal`, kept on
-    // the model, `false` for none).
+    // diff -b, or indentation alone), and not where whitespaceKept keeps them
+    // (`mixed`, `literal`, kept on the model, `false` for none).
     const language = this._language(path, entry, contents)
-    const unlisted = language === null
-    let found = diffed(prefs.ignoreWhitespace && !unlisted && whitespaceMode(language))
-    const kept = prefs.ignoreWhitespace && !unlisted && !!found.model ? (found.model.kept ??= whitespaceKept(language, found.shown, after, found.model.blocks) ?? false) || null : null
+    const hide = prefs.ignoreWhitespace && whitespaceMode(language)
+    let found = diffed(hide)
+    const kept = hide && found.model ? (found.model.kept ??= whitespaceKept(language, found.shown, after, found.model.blocks) || false) : false
     if (kept) found = diffed(false)
     const { key, changes, warned, renamed, hiding, shown, model } = found
     // A source map's listings are drawn only where their diff reads back to
@@ -1097,10 +1096,10 @@ export class BundleCompareCode extends LitElement {
     }
     // Whether hiding whitespace hides a change here (`hideable`), or would but
     // may not as whitespaceKept would keep them; else not offered.
-    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after, language) : null
-    const whitespace = model === null || unlisted ? null
-      : kept ?? (prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
-        : off.hides && !off.mixed && !off.literal ? 'hideable' : null)
+    const off = model && language !== null && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after, language) : null
+    const whitespace = model === null || language === null ? null
+      : kept || (prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
+        : off.hides && !off.kept ? 'hideable' : null)
     // A hit sought here waits while its printed copies, or the renamed names
     // to hide, are coming or failed (_scrollSought).
     if (this._sought?.path === path) this._soughtSettling = pretty?.status === 'loading' || (prefs.ignoreRenames && (changes?.status === 'loading' || changes?.status === 'error'))
@@ -1108,12 +1107,12 @@ export class BundleCompareCode extends LitElement {
       whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
   }
 
-  // The language a file's whitespace changes are hidden by (whitespaceLanguage):
-  // the new side's, or `indent` where either side's is; null where either
-  // side's whitespace may mean something, its changes shown whatever the setting.
+  // The language a file's whitespace changes are hidden by (whitespaceLanguage),
+  // where both sides have the same one; else null, its whitespace changes
+  // shown whatever the setting.
   _language(path, { basePath = path }, { before, after }) {
-    const now = whitespaceLanguage(path, after, stasisFormat(this.other, path)), was = whitespaceLanguage(basePath, before, stasisFormat(this.base, basePath))
-    return now === null || was === null ? null : was === 'indent' ? was : now
+    const now = whitespaceLanguage(path, after, stasisFormat(this.other, path))
+    return now !== null && now === whitespaceLanguage(basePath, before, stasisFormat(this.base, basePath)) ? now : null
   }
 
   // What hiding whitespace would hide between the texts a file shows, kept as
