@@ -204,7 +204,8 @@ test('a package’s risk is its most severe finding', () => {
 
 // A scan's source of repositories and assessments, as the server's is, from
 // what a test holds: `repos` by id, each `{ fullName, lockfiles, files }`,
-// or `{ fullName, error }` where it can't be opened, `{ fullName,
+// or `{ fullName, error }` where it can't be opened, `{ fullName, archived:
+// true }` where GitHub has it archived, `{ fullName,
 // lockfilesError }` where its lockfiles can't be listed and `revoked: true`
 // where access to it is gone once they are read, `paths` where a team's
 // directories in it are, and `dependabot` where its Dependabot alerts are
@@ -226,6 +227,7 @@ function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone
       opened.push(repoId)
       const repo = repos[repoId]
       if (repo.error) throw repo.error instanceof Error ? repo.error : new GithubApiError(404, repo.error)
+      if (repo.archived) return { archived: true }
       return { commit: 'a'.repeat(40),
         file(path) { read.push(path); return Promise.resolve(repo.files[path]) },
         lockfiles() {
@@ -1134,4 +1136,34 @@ test('a repository GitHub renamed is scanned by its new name, and renamed here, 
   assert.deepEqual((await ask.db.listRepositoryAliases()).map(({ id: _id, ...alias }) => ({ ...alias })), [{ oldRepo: 'org/repo', oldPath: '', repoId: 1, newPath: '' }])
   const again = (await ask({ query: '?repo=1' })).text.split('\n').filter(Boolean).map(line => JSON.parse(line))
   assert.deepEqual(again[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/renamed' }] })
+})
+
+test('a repository GitHub has archived is told so as it is opened, and read no further; the rest are read', async () => {
+  const source = sourceOf({ ...onePnpmRepo, 2: { fullName: 'org/old', archived: true, lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }],
+    files: { 'pnpm-lock.yaml': pnpmLockfile }, dependabot: [] } }, () => Promise.resolve(noneFound))
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual(lines[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/old' }] })
+  assert.deepEqual(lines.filter(line => line.type === 'repo').map(({ id, archived = false }) => [id, archived]), [[1, false], [2, true]])
+  assert.deepEqual(lines.filter(line => line.repo === 2), [], 'nothing of it: no lockfiles, alerts or Actions')
+  assert.deepEqual(source.listed, [1], 'its lockfiles never listed')
+  assert.equal(lines.at(-1).type, 'done')
+})
+
+test('a scan leaves out a connected repository GitHub has archived since, asking GitHub nothing of it past its metadata', async t => {
+  const ask = await server(t, 'admin')
+  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  const asked = []
+  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
+    const { pathname } = new URL(url)
+    asked.push(pathname)
+    if (pathname === '/repos/org/repo' || pathname === '/repositories/1') {
+      return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main', archived: true })
+    }
+    return Response.json({}, { status: 404 })
+  }))
+  const answer = await ask({ query: '?repo=1' })
+  assert.equal(answer.status, 200)
+  assert.deepEqual(answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    [{ type: 'repos', repos: [{ id: 1, fullName: 'org/repo' }] }, { type: 'repo', id: 1, archived: true }, { type: 'done' }])
+  assert.deepEqual([...new Set(asked.filter(path => path.startsWith('/repos/') || path.startsWith('/repositories/')))], ['/repos/org/repo'], 'its metadata alone')
 })

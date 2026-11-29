@@ -3684,8 +3684,9 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 }
 
 // GET /api/admin/repositories/risk: every connected repository's npm
-// packages, or a team's or one repository's (riskRepositories), as its
-// lockfiles lock them at its default branch's head, each assessed by risk
+// packages, or a team's or one repository's (riskRepositories), but those
+// GitHub has archived, told so as each is opened and read no further, as
+// its lockfiles lock them at its default branch's head, each assessed by risk
 // (repository-risk.ts), a line as each is found. A
 // repository is read with the admin's own GitHub access, as browsing it is
 // (repository-browser.ts), and that access checked again once it is read,
@@ -3732,6 +3733,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     repos: () => Promise.resolve(repos),
     async open(repo) {
       const reader = await browser.reader(repo)
+      // One GitHub has archived is read no further, as nothing installs from it anew.
+      if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
       const token = reader.readToken()
       const client = createClient({ token })

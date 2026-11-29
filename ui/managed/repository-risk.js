@@ -8,7 +8,8 @@
 // Tabs: packages by risk (dev-only ones tagged, either kind shown alone);
 // npm's advisories, blended with each repository's Dependabot alerts (by GHSA
 // and package; a dismissed alert struck through and never listed alone); and
-// GitHub Actions (repository-risk-actions.js). A mirror's copy differing from
+// GitHub Actions (repository-risk-actions.js). Repositories GitHub has
+// archived are left out, how many said. A mirror's copy differing from
 // npm's is flagged critical. Lockfiles link to GitHub at the commit read.
 // Where repositories have stasis.config.json files, the versions their
 // Stasis builds install, as their dependency reviews have them built, are a
@@ -459,6 +460,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // { error, detail } or null, lockfiles: by path { path, format, packages,
     // error, detail } }.
     this._repos = new Map()
+    // Those GitHub has archived, which a scan reads no further: their names by
+    // id, kept out of _repos as later parts list them again.
+    this._archived = new Map()
     // By packageKey: { name, version, source, from, integrity, usedIn,
     // neededIn (those of usedIn needing it beyond devDependencies), dev (none
     // does), risk, wasStale (told stale this scan), malware (advisory ids) }.
@@ -547,9 +551,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   // How much is told: repositories, lockfiles, advisories and alerts read or
-  // failed, and risks told fresh.
+  // failed, those archived, and risks told fresh.
   _told() {
-    let told = 0
+    let told = this._archived.size
     for (const repo of this._repos.values()) {
       if (repo.lockfiles || repo.error) told++
       if (repo.dependabot) told++
@@ -566,15 +570,29 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (line.type === 'repos') {
       // Those no longer listed (disconnected, no longer the team's) or
       // renamed are forgotten.
+      // Those told archived stay left out, while still listed so.
       const listed = new Map(line.repos.map(({ id, fullName }) => [id, fullName]))
+      for (const [id, fullName] of this._archived) if (listed.get(id) !== fullName) this._archived.delete(id)
       const gone = [...this._repos.values()].filter(repo => listed.get(repo.id) !== repo.fullName)
       for (const repo of gone) { this._repos.delete(repo.id); this._actions.forget(repo.id) }
       this._forget(gone.flatMap(usedInOf), gone.some(repo => repo.dependabot?.alerts))
-      for (const { id, fullName } of line.repos) if (!this._repos.has(id)) this._repos.set(id, { id, fullName, commit: null, lockfiles: null, error: null, detail: null, dependabot: null, stasis: null })
+      for (const { id, fullName } of line.repos) {
+        if (!this._repos.has(id) && !this._archived.has(id)) this._repos.set(id, { id, fullName, commit: null, lockfiles: null, error: null, detail: null, dependabot: null, stasis: null })
+      }
       this._reach = null
     } else if (line.type === 'repo') {
       const repo = this._repos.get(line.id)
       if (!repo) return
+      // One GitHub has archived is left out, as though no longer listed,
+      // whatever an earlier part told of it before it was archived.
+      if (line.archived) {
+        this._archived.set(repo.id, repo.fullName)
+        this._repos.delete(repo.id)
+        this._actions.forget(repo.id)
+        this._forget(usedInOf(repo), Boolean(repo.dependabot?.alerts))
+        this._reach = null
+        return
+      }
       // One failing after an earlier part read it (its access withdrawn)
       // forgets what its lockfiles and alerts told.
       if (line.error) {
@@ -748,7 +766,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const lockfiles = repos.flatMap(repo => [...repo.lockfiles?.values() ?? []])
     const assessed = [...this._packages.values()].filter(row => assessable(row.source))
     return {
-      repos: repos.length, reposRead: repos.filter(repo => repo.lockfiles || repo.error).length,
+      repos: repos.length, reposRead: repos.filter(repo => repo.lockfiles || repo.error).length, archived: this._archived.size,
       lockfiles: lockfiles.length, lockfilesRead: lockfiles.filter(lockfile => lockfile.packages !== null || lockfile.error).length,
       needed: tally(assessed.filter(row => !row.dev)), dev: tally(assessed.filter(row => row.dev)),
       advisories: this._adviseCounts(),
@@ -1084,7 +1102,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const { workflows, workflowsRead } = this._actions.counts()
     return [
       { label: 'Repositories', value: counts.reposRead, of: counts.repos, bar: [['read', counts.reposRead]],
-        split: [['lockfiles', counts.lockfilesRead, counts.lockfiles], ['workflows', workflowsRead, workflows]].filter(([, , total]) => total > 0) },
+        split: [['lockfiles', counts.lockfilesRead, counts.lockfiles], ['workflows', workflowsRead, workflows]].filter(([, , total]) => total > 0),
+        note: counts.archived > 0 ? [`${plural(counts.archived, 'archived repository', 'archived repositories')} left out.`] : [] },
       { label: 'Packages', value: needed.told + dev.told, of: needed.total + dev.total,
         ...apart([['prod', needed.told, needed.total], ['dev', dev.told, dev.total]]) },
       { label: 'Flagged', value: flagged, ...apart([['prod', needed.flagged], ['dev', dev.flagged]]), tone: flagged > 0 ? 'high' : null },

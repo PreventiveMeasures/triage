@@ -159,6 +159,7 @@ Every read of a repository must pass both gates, each time:
 
 Admins open the scan from Manage's **Risk** tab, which opens on choosing a team, one click from a team's scan or every repository's.
 It reads the npm, pnpm and Yarn 1 lockfiles of every active repository at its default branch's head, and can be limited to one team or one repository.
+It leaves out repositories GitHub has archived, reading nothing past their metadata, and says how many in the Repositories count's tooltip.
 Each scope has its own page: `/manage/risk/all`, `/manage/risk/team/:team` and `/manage/risk/repository/:repoId`, and `/manage/risk/team` and `/manage/risk/repository` to choose one.
 A team's own **Risk** tab, `/team/:team/risk`, is the same scan of that team, shown to its managers and admins.
 It has no scope to choose, takes the team page's width, and starts the scan as it opens.

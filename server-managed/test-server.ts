@@ -70,6 +70,8 @@ const repositories = [
   {
     id: 106, fullName: 'tools/public-library', private: false, visibility: 'public',
     installed: false, selected: true, htmlUrl: 'https://github.com/tools/public-library',
+    // Archived on GitHub since it was connected: a risk scan leaves it out.
+    archived: true,
   },
 ]
 
@@ -1295,7 +1297,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     ] },
     { type: 'dependabot', repo: second!.id, error: 'dependabot-forbidden' },
     risk('event-stream', '3.3.6', [['held-runs-code', 'high'], ['held-obfuscated', 'high']]),
-    ...rest.map(repo => ({ type: 'repo', id: repo.id, error: 'no-repository' })),
+    ...rest.map(repo => (repo.archived ? { type: 'repo', id: repo.id, archived: true } : { type: 'repo', id: repo.id, error: 'no-repository' })),
     { type: 'risk', ...chalk, error: 'integrity-mismatch' },
     ...fixtureActions(),
     { type: 'done' },
