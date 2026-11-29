@@ -290,6 +290,13 @@ const resolved = await resolveAction(usesOfKey('actions/checkout@v4'), keptSourc
 ```
 
 `scanWorkflow('action', text)` reads an action's metadata (`action.yml`) the same way.
+
+A step's `./` action is the repository's own, unless an earlier step of its job checked out another repository to its path (actions/checkout's `repository`, `ref` and `path`).
+Then it is that repository's, a reference like any other: `uses: ./my-action` after a checkout of `org/my-action` at `master` to `my-action` is `org/my-action@master`, `unpinned`, and resolved on GitHub.
+A checkout with no `ref` is of the default branch (`@HEAD`), and a `refs/heads/` or `refs/tags/` ref is the branch or tag it names.
+The repository's own, checked out to a path, has its `./` actions read from where they are in it.
+Where an expression names the repository or the ref, a `./` action there is read as written, and a checkout to a path an expression names is passed over.
+
 `source` is GitHub as the asker can read it (`index.d.ts` `ActionsSource`; the managed server's is `server-managed/github-actions.ts`).
 `keptSource` keeps what `source` answers for as long as it is held, which is one scan.
 On the managed server, what GitHub answers of a public repository is also kept for every scan, whoever's repositories name it (`server-managed/repository-actions.ts` `sharedSource`), because many repositories use the same few actions.

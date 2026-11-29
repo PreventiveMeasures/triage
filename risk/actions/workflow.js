@@ -13,11 +13,57 @@ function lineOf(file, container, key, fallback) {
   return line === undefined ? fallback : line + 1
 }
 
+// The comment a line ends with, from 1.
+const commentOn = (file, line) => /(?:^|[ \t])(#.*)$/u.exec(file.lines[line - 1] ?? '')?.[1] ?? null
+
 // A step's or a job's `uses`, on its line, with the comment that line ends with.
 function usesOf(file, owner, fallback, job = false) {
   if (typeof owner.uses !== 'string') return null
   const line = lineOf(file, owner, 'uses', fallback)
-  return { ...readUses(owner.uses, { job, comment: /(?:^|[ \t])(#.*)$/u.exec(file.lines[line - 1] ?? '')?.[1] ?? null }), line }
+  return { ...readUses(owner.uses, { job, comment: commentOn(file, line) }), line }
+}
+
+// A path's parts from the workspace, null for one out of it.
+function partsOf(path) {
+  const parts = path.split('/').filter(part => part !== '' && part !== '.')
+  return parts.includes('..') ? null : parts
+}
+
+const hasExpression = text => /\$\{\{/u.test(text)
+const OWN_REPOSITORY = /^\$\{\{\s*github\.repository\s*\}\}$/u
+const inputText = value => value === undefined || value === null ? '' : String(value).trim()
+
+// What a step checks out (actions/checkout) and where (`at`, the path's
+// parts): the repository's own (`own`); another's `repository` at its `ref`
+// (HEAD, its default branch, for none), with the comment its ref's line
+// ends with; or, where an expression names which, `unknown`. Null for no
+// checkout, or one to a path an expression names.
+function checkoutOf(file, step, uses) {
+  if (uses?.kind !== 'action' || uses.repo.toLowerCase() !== 'actions/checkout') return null
+  const inputs = isMap(step.with) ? step.with : {}
+  const path = inputText(inputs.path)
+  const at = hasExpression(path) ? null : partsOf(path)
+  if (!at) return null
+  const repository = inputText(inputs.repository)
+  if (repository === '' || OWN_REPOSITORY.test(repository)) return { at, own: true }
+  const ref = inputText(inputs.ref).replace(/^refs\/(?:heads|tags)\//u, '') || 'HEAD'
+  if (hasExpression(repository) || hasExpression(ref)) return { at, unknown: true }
+  return { at, repository, ref, comment: inputs.ref === undefined ? null : commentOn(file, lineOf(file, inputs, 'ref', null)) }
+}
+
+// A step's `./` action, where a checkout before it in its job is at its
+// path, the latest's: another repository's, as a `uses:` naming it at its
+// ref; the repository's own, from the path it is checked out to; as
+// written where an expression names which.
+function checkedOut(uses, checkouts) {
+  if (uses?.kind !== 'local' || uses.self) return uses
+  const dir = partsOf(uses.path)
+  const checkout = dir && checkouts.findLast(({ at }) => at.every((part, index) => dir[index] === part))
+  if (!checkout || checkout.unknown || (checkout.own && checkout.at.length === 0)) return uses
+  const rest = dir.slice(checkout.at.length).join('/')
+  if (checkout.own) return { ...uses, path: rest }
+  const read = readUses(`${checkout.repository}${rest ? `/${rest}` : ''}@${checkout.ref}`, { comment: checkout.comment })
+  return read.kind === 'action' ? { ...read, line: uses.line } : uses
 }
 
 function triggersOf(on) {
@@ -48,12 +94,17 @@ function inputsOf(file, owner, line) {
   return { with: inputs, withLines: inputs ? Object.fromEntries(Object.keys(inputs).map(key => [key, lineOf(file, inputs, key, line)])) : {} }
 }
 
+// A job's steps, each `./` action as the checkouts before it have it.
 function stepsOf(file, steps, directory, env = {}) {
   if (!Array.isArray(steps)) return []
+  const checkouts = []
   return steps.flatMap((step, index) => {
     if (!isMap(step)) return []
     const line = lineOf(file, steps, index, null)
-    return [{ line, uses: usesOf(file, step, line), run: runOf(file, step, directory, env), ...inputsOf(file, step, line) }]
+    const uses = usesOf(file, step, line)
+    const checkout = checkoutOf(file, step, uses)
+    if (checkout) checkouts.push(checkout)
+    return [{ line, uses: checkedOut(uses, checkouts), run: runOf(file, step, directory, env), ...inputsOf(file, step, line) }]
   })
 }
 

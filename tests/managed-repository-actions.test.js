@@ -106,6 +106,22 @@ test('a scan tells a repository\'s workflows and actions of its own, npx held to
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
+test('a `./` action another repository checked out before it is is that repository\'s, unpinned and resolved, none of the repository\'s own read for it', async () => {
+  const ci = `on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@${SHA('c')} # v4.2.0\n        with:\n          repository: org/my-action\n          ref: master\n`
+    + '          token: ${{ steps.app-token.outputs.token }}\n          path: \'my-action\'\n      - run: echo hi\n      - uses: \'./my-action\'\n'
+  const actions = actionsSourceOf({
+    'actions/checkout': { info: { fullName: 'actions/checkout', defaultBranch: 'main', private: false }, tags: [{ tag: 'v4.2.0', oid: SHA('c') }] },
+    'org/my-action': { info: { fullName: 'org/my-action', defaultBranch: 'master', private: true }, branches: [{ branch: 'master', oid: SHA('e') }],
+      files: { [`action.yml@${SHA('e')}`]: 'runs:\n  using: node24\n  main: index.js\n' } },
+  })
+  const source = sourceOf({ files: { ...FILES, '.github/workflows/ci.yml': ci }, actions })
+  const lines = await scan(source)
+  assert.deepEqual(ofType(lines, 'workflow').map(({ path, findings }) => [path, findingIds(findings)]), [['.github/workflows/ci.yml', ['unpinned/moderate@12']]])
+  assert.deepEqual(source.read.filter(path => path.startsWith('my-action')), [])
+  const action = ofType(lines, 'action').find(({ key }) => key === 'org/my-action@master')
+  assert.deepEqual([action.commit, action.at, action.findings.map(({ id }) => id)], [SHA('e'), 'branch', ['branch-ref']])
+})
+
 test('an action of the repository\'s own counts as an install before a step only where it installs', async () => {
   const ci = 'on: push\njobs:\n  a:\n    steps:\n      - uses: ./.github/actions/setup\n      - run: npx eslint .\n        working-directory: api\n'
   const steps = (...lines) => `runs:\n  using: composite\n  steps:\n${lines.map(line => `    - ${line}\n${line.startsWith('run') ? '      shell: bash\n' : ''}`).join('')}`

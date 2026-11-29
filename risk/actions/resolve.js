@@ -136,10 +136,16 @@ function tagFindings(ref, commit, tags) {
   return findings
 }
 
-// A ref not a commit, resolved as GitHub resolves it, a tag before a branch.
+// The ref a reference names: HEAD, as a checkout with no ref names one, its
+// default branch.
+const refName = (uses, info) => uses.ref === 'HEAD' ? info.defaultBranch : uses.ref
+
+// A ref not a commit, resolved as GitHub resolves it, a tag before a branch;
+// HEAD as its default branch alone.
 async function refOf(uses, info, source, tags) {
-  const name = info.fullName
-  const [tagged, branched] = await Promise.all([tags ? tags.find(({ tag }) => tag === uses.ref)?.oid ?? null : source.tag(name, uses.ref), source.branch(name, uses.ref)])
+  const name = info.fullName, ref = refName(uses, info)
+  const tag = uses.ref === 'HEAD' ? null : tags ? tags.find(each => each.tag === ref)?.oid ?? null : source.tag(name, ref)
+  const [tagged, branched] = await Promise.all([tag, source.branch(name, ref)])
   if (!tagged && !branched) return { commit: null, at: null, findings: [{ id: 'ref-missing', severity: 'moderate' }] }
   if (!tagged) return { commit: branched, at: 'branch', findings: [{ id: 'branch-ref', severity: 'high' }] }
   const findings = branched ? [{ id: 'ambiguous-ref', severity: 'high', branch: branched }] : []
@@ -239,7 +245,7 @@ export async function resolveAction(uses, source, { owner = null } = {}) {
   const runs = ref.commit && !ref.findings.some(({ id }) => id === 'commit-missing')
   // What it runs, and its advisories at the versions that is.
   const [code, advised] = runs ? await Promise.all([codeOf(uses, info, ref.commit, source),
-    advisoryFindings(source, info, advisedVersions(ref.at, uses.ref, ref.commit, ref.named ?? tagsOn(tags, ref.commit)))]) : [null, []]
+    advisoryFindings(source, info, advisedVersions(ref.at, refName(uses, info), ref.commit, ref.named ?? tagsOn(tags, ref.commit)))]) : [null, []]
   return { ...at, repository: { fullName: info.fullName, private: Boolean(info.private) }, commit: ref.commit, at: ref.at, tags: tagsOn(tags, ref.commit),
     findings: [...findings, ...ref.findings, ...advised, ...code?.findings ?? []], uses: code?.uses ?? [] }
 }
