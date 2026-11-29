@@ -194,12 +194,12 @@ export const NPM_SYMLINKS_ABOVE: number
 // lay them out (npm/tarball.js): each entry's name as stored past its first
 // component, whatever that is, and a file under no directory at its name, as
 // pnpm installs it; a hard link is the file it names again, a symlink its
-// target as stored (`link`). `refuse` is called, and throws, with
+// target as stored (`link`), and a file with an execute bit `executable`. `refuse` is called, and throws, with
 // `tarball-conflict` where the files conflict (two at one path that differ, a
 // file within another), and with `package-too-large` past `maxFiles` files or
 // `maxBytes` bytes.
-export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname'>>, bounds: { maxFiles: number; maxBytes: number },
-  refuse: (code: 'tarball-conflict' | 'package-too-large') => never): Map<string, { bytes: Uint8Array; link?: string }>
+export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname' | 'mode'>>, bounds: { maxFiles: number; maxBytes: number },
+  refuse: (code: 'tarball-conflict' | 'package-too-large') => never): Map<string, { bytes: Uint8Array; link?: string; executable?: true }>
 
 // GitHub Actions (actions/), a workflow GitHub can't run thrown as
 // @preventive/lockfile's YamlError. A finding of a workflow's, its `line` from 1; of a reference's own code,

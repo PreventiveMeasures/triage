@@ -236,7 +236,7 @@ import { canDeleteComment, parseCommentBody } from '../common/managed/comments.t
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
 import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
-import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, VERSION_KEPT_MS, canReadPrivateNpm, npmFileRows, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
+import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, VERSION_KEPT_MS, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
@@ -269,7 +269,7 @@ import { STAMP_READ, repositoryStamp } from './repository-stamp.ts'
 import { ISSUES_LIST_READ_VERSION, type IssueList, type Listed, PULLS_READ_VERSION, type PullList, pullsReadTo, readIssues, readPulls } from './repository-pulls.ts'
 import { AGENT_MARKS_READ } from './app-agents.ts'
 import { releaseCommits } from './release-commits.ts'
-import { computeBundleDiff } from '../common/bundle-compare-diff.js'
+import { bundleFileMeta, computeBundleDiff } from '../common/bundle-compare-diff.js'
 import type { ReviewChange, ReviewContext, ReviewInput, ReviewedTarballs } from './dependency-reviews.ts'
 import { allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
@@ -5327,10 +5327,12 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
       }
       if (change?.action === 'publish' || change?.action === 'save') {
         const patchOf = [patchRead, basePatchRead]
-        const maps = files.map((list, at) => new Map<string, unknown>(npmFileRows(patchOf[at] ? patchedFiles(list, patchOf[at].files) : list)
-          .map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
+        const lists = files.map((list, at) => patchOf[at] ? patchedFiles(list, patchOf[at].files) : list)
+        const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
+        // A file made executable or not is one changed, as Compare shows it.
+        const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
         const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
-        const diff = computeBundleDiff(before, after, () => '.')
+        const diff = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
         const changed: { path: string; basePath?: string }[] = [...diff.files.onlyBase, ...diff.files.onlyOther, ...diff.files.changed]
         const reviewable = (file: typeof changed[number]) => isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path))
         const reviewedPath = change.action === 'save' ? change.entry.file : null

@@ -216,7 +216,7 @@ test('a directory reads at its revision\'s commit, its files as the npm viewer r
   assert.deepEqual(body, {
     repoId: 1, repo: 'org/repo', commit, path: 'src/allowed', tree: treeAt('src/allowed'),
     files: [['index.js', 19, 'export const a = 1\n'], ['lib/util.js', 19, 'export const b = 2\n'],
-      ['logo.png', 4, null, `sha256-${createHash('sha256').update('\0PNG').digest('base64')}`]],
+      ['logo.png', 4, null, `sha256-${createHash('sha256').update('\0PNG').digest('base64')}`]], executable: [],
   })
   assert.ok(asked.includes(`/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`), 'its size is asked before its tarball')
   assert.ok(asked.indexOf(`/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`) < asked.indexOf(`/repos/org/repo/tarball/${treeAt('src/allowed')}`))
@@ -395,7 +395,7 @@ test('a directory of the default branch\'s head is kept in byte storage: opened 
   await request.settle()
   const kept = await request.kept()
   assert.equal(kept.length, 1)
-  assert.match(kept[0], /^cache\/repository-code\/1\/a{40}\/v2-[a-f\d]{64}\.json\.br$/u, 'by the repository, then the commit')
+  assert.match(kept[0], /^cache\/repository-code\/1\/a{40}\/v3-[a-f\d]{64}\.json\.br$/u, 'by the repository, then the commit')
   const read = asked.length
   const elsewhere = request.elsewhere()
   for (const ref of ['', 'heads/main', commit]) {

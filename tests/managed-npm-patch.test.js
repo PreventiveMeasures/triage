@@ -144,6 +144,23 @@ test('a patch of bytes, of a file outside the package, or that its lines miscoun
   assert.deepEqual(parsePatch(''), [], 'none')
 })
 
+// A mode git writes, 644 or 755, is a file's executable bit, which every pnpm sets as the patch says (pnpm 10.34.9,
+// 11.28.13 and 12.21.0 alike): made executable or not, whatever its `old mode` says, created executable, and kept as
+// it was where the patch changes its lines or renames it.
+test('a patch makes a file executable, or no longer, as every pnpm does', () => {
+  const read = (patch, before) => patchedFiles(files(before), parsePatch(patch)).map(({ path, executable }) => [path, executable ?? false])
+  const plain = { 'a.js': 'a\n' }, run = [{ path: 'run.sh', bytes: Buffer.from('run\n'), executable: true }]
+  assert.deepEqual(read('diff --git a/a.js b/a.js\nold mode 100644\nnew mode 100755\n', plain), [['a.js', true]])
+  assert.deepEqual(read('diff --git a/a.js b/a.js\nold mode 100755\nnew mode 100644\n', plain), [['a.js', false]], 'its old mode none of pnpm checks')
+  assert.deepEqual(patchedFiles(run, parsePatch('diff --git a/run.sh b/run.sh\nold mode 100755\nnew mode 100644\n'))[0].executable, undefined)
+  assert.deepEqual(read('diff --git a/a.js b/b.js\nold mode 100644\nnew mode 100755\nsimilarity index 100%\nrename from a.js\nrename to b.js\n', plain), [['b.js', true]])
+  assert.deepEqual(read('diff --git a/d.sh b/d.sh\nnew file mode 100755\n--- /dev/null\n+++ b/d.sh\n@@ -0,0 +1 @@\n+d\n', plain), [['a.js', false], ['d.sh', true]])
+  const changed = patchedFiles(run, parsePatch('diff --git a/run.sh b/run.sh\n--- a/run.sh\n+++ b/run.sh\n@@ -1 +1 @@\n-run\n+RUN\n'))
+  assert.deepEqual(changed.map(({ path, bytes, executable }) => [path, Buffer.from(bytes).toString(), executable]), [['run.sh', 'RUN\n', true]], 'kept where its lines change')
+  assert.deepEqual(patchedFiles(run, parsePatch('diff --git a/run.sh b/go.sh\nsimilarity index 100%\nrename from run.sh\nrename to go.sh\n'))[0], { path: 'go.sh', bytes: run[0].bytes, executable: true },
+    'and where it is renamed')
+})
+
 // pnpm 10 (patch-package), 11 (its own rewrite) and 12 (Rust) each read a patch their own way: each case
 // here installed other than it showed under one of them (pnpm 10.34.9, 11.28.13, 12.21.0), so it isn't read.
 test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () => {
@@ -166,8 +183,9 @@ test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () =
     [`diff --git a/x.js b/x.js\nindex 1111111..2222222 100644\nindex 1111111..2222222 100644\n${sides('x.js')}`, 'a header twice'],
     [`diff --git a/x.js b/x.js\nSome header\n${sides('x.js')}`, 'a header git writes none of'],
   ]) assert.throws(() => parsePatch(patch), failure('patch-unreadable'), why)
-  for (const [patch, why] of [['diff --git a/x.js b/x.js\nold mode 100644\nnew mode 100755\n', 'a file made executable, which every pnpm does unshown'],
-    ['diff --git a/x.js b/x.js\nnew file mode 100755\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n', 'one created executable']]) {
+  assert.throws(() => parsePatch('diff --git a/x.js b/x.js\nnew mode 100755\n'), failure('patch-unreadable'), 'a `new mode` line alone, which pnpm 12 alone applies')
+  for (const [patch, why] of [['diff --git a/x.js b/x.js\nold mode 100644\nnew mode 120000\n', 'a file made a symlink'],
+    ['diff --git a/x.js b/x.js\nnew file mode 120000\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n', 'a symlink created']]) {
     assert.throws(() => parsePatch(patch), failure('patch-unsupported'), why)
   }
   // A line added with no LF after it, to a file whose last line has none: patch-package (pnpm 10) and pnpm 12 drop

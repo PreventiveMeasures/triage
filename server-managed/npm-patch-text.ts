@@ -8,9 +8,10 @@
 // one is read only where none installs other than it shows: a line outside
 // what git writes, paths that disagree, a rename that also creates or
 // deletes, or a hunk whose missing final newline the file doesn't bear out,
-// isn't read. Nor is a patch of a file's bytes (git's binary patch) or mode,
-// or of a file outside the package; and one that doesn't apply fails as a
-// whole.
+// isn't read. A file it makes executable, or no longer, is so, as every pnpm
+// makes it. Nor is a patch of a file's bytes (git's binary patch) or of any
+// mode but 644 and 755, or of a file outside the package, read; and one that
+// doesn't apply fails as a whole.
 import { Buffer } from 'node:buffer'
 import { isPatchPath } from '../common/managed/npm-packages.js'
 import { NpmPackageError, type NpmPackageFile, npmFileText, pathOrder } from './npm-packages.ts'
@@ -24,10 +25,17 @@ const FUZZ = 20
 // first's index, as it reads `-0`, the first line), how many it finds
 // (`length`), and its lines, each without its LF, in runs of a kind
 // (`parts`): those it keeps, removes or adds, the last of a side told where
-// the file has no LF after it (`unended`).
+// the file has no LF after it (`unended`); and whether it makes the file
+// executable, or no longer (`executable`), where it says.
 export interface HunkPart { kind: 'context' | 'deletion' | 'insertion'; lines: string[]; unended?: true }
 export interface PatchHunk { at: number; length: number; parts: HunkPart[] }
-export interface PatchedFile { path: string; from?: string; deleted?: true; created?: true; hunks: PatchHunk[] }
+export interface PatchedFile { path: string; from?: string; deleted?: true; created?: true; executable?: boolean; hunks: PatchHunk[] }
+
+// A mode git writes of a file, `100644` or `100755` (executable); none other, as a symlink's, is read.
+function executableMode(mode: string): boolean {
+  if (mode !== '100644' && mode !== '100755') throw new NpmPackageError(422, 'patch-unsupported')
+  return mode === '100755'
+}
 
 const unreadable = () => new NpmPackageError(422, 'patch-unreadable')
 
@@ -111,8 +119,8 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
 // file's hunks) and pnpm 12 doesn't, so a line git doesn't write is refused,
 // but blank lines at the end. So are a `diff --git` line naming other paths
 // than its sides (pnpm 10 and 11 take one, pnpm 12 the other), a rename that
-// also creates or deletes, and a mode change. Throws for one it can't read,
-// or of bytes.
+// also creates or deletes, and a `new mode` line without its `old mode`
+// (pnpm 12 alone reads one). Throws for one it can't read, or of bytes.
 export function parsePatch(patch: string): PatchedFile[] {
   const lines = patch.split('\n')
   // The lines read: those but the empty one past the patch's last ending.
@@ -124,7 +132,7 @@ export function parsePatch(patch: string): PatchedFile[] {
     const head = headerAt(at++)
     if (head === '' && lines.slice(at, end).every((_, i) => headerAt(at + i) === '')) break
     if (!head.startsWith('diff --git ')) throw unreadable()
-    let created = false, deleted = false, from: string | null = null, to: string | null = null
+    let created = false, deleted = false, executable: boolean | undefined, from: string | null = null, to: string | null = null
     let sides: [string | null, string | null] | null = null
     const seen = new Set<string>()
     for (; at < end && !/^(?:diff --git |@@ |--- )/u.test(lines[at]!); at++) {
@@ -133,11 +141,12 @@ export function parsePatch(patch: string): PatchedFile[] {
       const kind = /^(?:index|similarity index|dissimilarity index|deleted file mode|new file mode|rename from|rename to|old mode|new mode|copy from|copy to) /u.exec(header)?.[0]
       if (kind === undefined || seen.has(kind)) throw unreadable()
       seen.add(kind)
-      if (kind === 'copy from ' || kind === 'copy to ' || kind === 'old mode ' || kind === 'new mode ' || (kind === 'new file mode ' && header !== 'new file mode 100644')) {
-        throw new NpmPackageError(422, 'patch-unsupported')
-      }
-      if (kind === 'deleted file mode ') deleted = true
-      else if (kind === 'new file mode ') created = true
+      if (kind === 'copy from ' || kind === 'copy to ') throw new NpmPackageError(422, 'patch-unsupported')
+      const mode = header.slice(kind.length)
+      if (kind === 'deleted file mode ') { executableMode(mode); deleted = true }
+      else if (kind === 'new file mode ') { created = true; executable = executableMode(mode) }
+      else if (kind === 'old mode ') executableMode(mode)
+      else if (kind === 'new mode ') executable = executableMode(mode)
       else if (kind === 'rename from ') from = unquoted(header.slice(kind.length))
       else if (kind === 'rename to ') to = unquoted(header.slice(kind.length))
     }
@@ -146,7 +155,8 @@ export function parsePatch(patch: string): PatchedFile[] {
       sides = [sidePath(headerAt(at).slice(4), 'a/'), sidePath(headerAt(at + 1).slice(4), 'b/')]
       at += 2
     }
-    if ((from === null) !== (to === null) || (deleted && created) || (from !== null && (deleted || created))) throw unreadable()
+    if ((from === null) !== (to === null) || (deleted && created) || (from !== null && (deleted || created)) || seen.has('old mode ') !== seen.has('new mode ')
+      || ((deleted || created) && seen.has('new mode '))) throw unreadable()
     const rest = head.slice('diff --git '.length)
     const path = sides ? (created ? sides[1] : sides[0]) : gitPath(rest)
     const after = to ?? path, before = from ?? path
@@ -161,7 +171,7 @@ export function parsePatch(patch: string): PatchedFile[] {
     // A file created is its one hunk's lines, as git writes it, which pnpm 10 alone writes of a hunk otherwise.
     if (created && (hunks.length > 1 || hunks.some(hunk => hunk.parts.some(part => part.kind !== 'insertion')))) throw unreadable()
     files.push({ path: deleted ? before : after, ...from === null ? {} : { from: before }, ...deleted ? { deleted: true as const } : {},
-      ...created ? { created: true as const } : {}, hunks: deleted ? [] : hunks })
+      ...created ? { created: true as const } : {}, ...executable === undefined || deleted ? {} : { executable }, hunks: deleted ? [] : hunks })
   }
   return files
 }
@@ -241,14 +251,16 @@ function applied(text: string, hunks: PatchHunk[]): string {
 // A version's `files` with `patch` applied, in the order of their paths, as
 // its tarball's are read; a file it changes the text of must be text. One it
 // creates holds its first hunk's first lines, in place of any there, as
-// patch-package writes it. A symlink, which pnpm never installs, is none to patch.
+// patch-package writes it. A file keeps its mode but where the patch says
+// otherwise. A symlink, which pnpm never installs, is none to patch.
 export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): NpmPackageFile[] {
   const byPath = new Map(files.map(file => [file.path, file]))
   const encoder = new TextEncoder()
   for (const file of patch) {
     if (file.created) {
       const first = file.hunks[0]?.parts[0]
-      byPath.set(file.path, { path: file.path, bytes: encoder.encode(first ? `${first.lines.join('\n')}${first.unended ? '' : '\n'}` : '') })
+      byPath.set(file.path, { path: file.path, bytes: encoder.encode(first ? `${first.lines.join('\n')}${first.unended ? '' : '\n'}` : ''),
+        ...file.executable ? { executable: true as const } : {} })
       continue
     }
     const source = file.from ?? file.path
@@ -265,7 +277,7 @@ export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): Npm
       if (byPath.has(file.path)) throw doesNotApply()
       byPath.delete(source)
     }
-    byPath.set(file.path, { path: file.path, bytes: next })
+    byPath.set(file.path, { path: file.path, bytes: next, ...(file.executable ?? was.executable) ? { executable: true as const } : {} })
   }
   return [...byPath.values()].toSorted((a, b) => pathOrder(a.path, b.path))
 }

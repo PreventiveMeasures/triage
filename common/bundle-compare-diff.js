@@ -90,10 +90,12 @@ function sameContent(a, b) {
 
 // What a stasis bundle records of a file beside its bytes: the format it
 // loads it in (a resource is carried as data, the rest run as code), whether
-// it carries an execute bit, and whether the bundle starts from it. A
-// function of the file's path; null for another kind of bundle, which
-// records none of it.
+// it carries an execute bit, and whether the bundle starts from it; of an
+// npm version's or a directory's file, whether it carries an execute bit
+// (bundle-sources.js fileRowDetails). A function of the file's path; null for
+// another kind of bundle, which records none of it.
 export function bundleFileMeta(details) {
+  if (details?.npmExecutable instanceof Set) return path => ({ executable: details.npmExecutable.has(path) })
   if (details?.kind !== 'stasis' || !details.bundle) return null
   const { formats, executable, entries } = details.bundle
   return path => ({ format: formats?.get(path), executable: executable?.has(path) ?? false, entry: entries?.has(path) ?? false })

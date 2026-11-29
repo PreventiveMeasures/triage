@@ -346,6 +346,15 @@ test('code read from bytes that are no text is told as code node runs, not as a 
   assert.match(render('logo.png'), /Binary file changed · 1 B → 1 B\. A text diff is not available\.<\/div>/u, 'what has no code extension a binary file still')
 })
 
+test('an npm version\'s file made executable is told so, its contents the same', () => {
+  const side = (integrity, executable) => ({ ...version(integrity, { 'run.sh': 'run\n' }), npmExecutable: new Set(executable) })
+  const [base, other] = [side('a', []), side('b', ['run.sh'])]
+  const { render } = compareOf(base, other, { files: computeBundleDiff(bundleFilesAsMap(base), bundleFilesAsMap(other), () => '__own__', undefined,
+    [bundleFileMeta(base), bundleFileMeta(other)]).files })
+  assert.match(render('run.sh'), /The contents are the same\. It is now executable\./u)
+  assert.match(render('run.sh'), /bundle-compare-code-meta"?>\+x</u)
+})
+
 test('a symlink is told by where it points, never as a binary file', () => {
   const link = target => ({ size: target.length, digest: `sha256-${target}`, link: target })
   const side = (integrity, binaries, files = {}) => ({ ...version(integrity, { 'package.json': '{}', ...files }), npmBinaries: new Map(Object.entries(binaries)) })

@@ -19,7 +19,7 @@ import { prepareComparison } from '../common/bundle-comparison.js'
 import { scanScopeOptions } from '../ui/scan/scopes.js'
 import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from '../ui/view/bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../common/line-diff.js'
-import { bundlePackageVersions } from '../common/bundle-sources.js'
+import { bundleFilesAsMap, bundlePackageVersions, fileRowDetails } from '../common/bundle-sources.js'
 import { bundleFileMeta, comparePackages, compareSemver, computeBundleDiff, computeVersionUpdates, versionDirection } from '../common/bundle-compare-diff.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
 
@@ -33,6 +33,16 @@ const m = (obj) => new Map(Object.entries(obj))
 const firstSeg = (p) => p.split('/')[0]
 
 describe('computeBundleDiff', () => {
+  it('tells an npm version\'s file made executable, or no longer, as a change, its contents the same or not', () => {
+    const side = (integrity, executable) => fileRowDetails({ integrity, size: 1 }, [['a.sh', 2, 'a\n'], ['b.sh', 2, 'b\n'], ['c.js', 2, 'c\n']], executable)
+    const [base, other] = [side('a', ['a.sh']), side('b', ['b.sh'])]
+    const diff = computeBundleDiff(bundleFilesAsMap(base), bundleFilesAsMap(other), firstSeg, undefined, [bundleFileMeta(base), bundleFileMeta(other)])
+    assert.deepEqual(diff.files.changed.map(({ path, modified, meta }) => [path, modified, meta]), [
+      ['a.sh', false, [{ field: 'executable', from: true, to: false }]], ['b.sh', false, [{ field: 'executable', from: false, to: true }]]])
+    assert.deepEqual(prepareComparison(base, other).files.changed.map(row => [row.path, row.meta?.[0]?.to]), [['a.sh', false], ['b.sh', true]], 'and in a prepared comparison')
+    assert.equal(bundleFileMeta(fileRowDetails({ integrity: 'c', size: 1 }, [])), null, 'none told by one with no modes')
+  })
+
   it('compares npm package binaries by digest, sized by their bytes', () => {
     const file = (digest, size) => ({ format: 'digest', digest, size })
     const base = m({ 'a/same.bin': file('sha256-a', 10), 'a/moved.bin': file('sha256-b', 10), 'a/gone.bin': file('sha256-c', 4) })

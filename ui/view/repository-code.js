@@ -119,7 +119,7 @@ export function repositoryCodeEntries(paths, sizes = new Map()) {
 // Its files, as the server read them, in the shape an npm version's take
 // (bundle-sources.js fileRowDetails).
 export function repositoryCodeDetails(entry, data) {
-  const details = fileRowDetails(entry, data.files)
+  const details = fileRowDetails(entry, data.files, data.executable)
   const texts = details.json.sources.filter((_, i) => typeof details.json.sourcesContent[i] === 'string')
   return { ...details, repository: entry.repository, npmEntries: repositoryCodeEntries(texts, details.fileSizes) }
 }
