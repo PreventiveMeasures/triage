@@ -9,7 +9,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
 import { namedLockfiles } from '../server-managed/repository-risk-read.ts'
-import { isTestFixture, lockedPackages } from '../server-managed/locked-packages.ts'
+import { isTestFixture, lockedPackages, yarnManifests } from '../server-managed/locked-packages.ts'
 import { GithubApiError, githubUnreachable } from '../server-managed/github-errors.ts'
 import { NpmPackageError } from '../server-managed/npm-packages.ts'
 import { NpmRiskError } from '../risk/index.js'
@@ -165,7 +165,7 @@ test('lockfiles of npm, pnpm and Yarn 1 give their packages, each once, with whe
   assert.throws(() => lockedPackages('bun', ''), TypeError)
 })
 
-test('a package only devDependencies need is told so where it is so wherever it is installed, as npm’s and pnpm’s lockfiles say; Yarn 1’s say nothing of it', () => {
+test('a package only devDependencies need is told so where it is so wherever it is installed, as npm’s and pnpm’s lockfiles say; Yarn 1’s alone say nothing of it', () => {
   const devOf = packages => packages.map(({ name, version, dev }) => [`${name}@${version}`, dev ?? false])
   assert.deepEqual(devOf(lockedPackages('npm', devNpmLockfile)), [
     ['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', true], ['ms@2.1.3', false], ['ms@2.1.2', true], ['wrap@1.0.0', false],
@@ -173,7 +173,29 @@ test('a package only devDependencies need is told so where it is so wherever it 
   assert.deepEqual(devOf(lockedPackages('pnpm', devPnpmLockfile)), [['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', false]])
   assert.deepEqual(devOf(lockedPackages('pnpm', devPnpmLockfile.replace(/\n {2}web:\n[^]*?\n\n/u, '\n'))), [['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', true]], 'web\'s gone')
   assert.ok(lockedPackages('yarn', yarnLockfile).every(pkg => !('dev' in pkg)))
+  // Yarn 1's with its package.json: an alias of left-pad only devDependencies ask for.
+  const manifests = { '.': { dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } } }
+  assert.deepEqual(devOf(lockedPackages('yarn', yarnLockfile, { manifests })), [['@scope/thing@1.0.0', false], ['left-pad@1.3.0', true]])
+  assert.deepEqual(devOf(lockedPackages('yarn', yarnLockfile, { manifests: { '.': { dependencies: { other: '^1.0.0' } } } })), [['@scope/thing@1.0.0', false], ['left-pad@1.3.0', false]],
+    'ones its reader refuses read as without them, none dev, none lost')
 })
+
+test('a yarn.lock is read with the package.json beside it, and its workspaces\' its globs find, as yarn finds them', async () => {
+  const files = { 'web/package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'tools/**'] }), 'package.json': '{}',
+    'web/packages/a/package.json': '{"name":"a"}', 'web/packages/.b/package.json': '{}', 'web/packages/a/node_modules/x/package.json': '{}',
+    'web/tools/deep/c/package.json': '{"name":"c"}', 'web/other/package.json': '{}', 'web/packages/bad/package.json': 'not json' }
+  const read = []
+  const file = path => { read.push(path); return path in files ? Promise.resolve(files[path]) : Promise.reject(new GithubApiError(404, 'github-not-found')) }
+  const tree = () => Promise.resolve(Object.keys(files))
+  assert.deepEqual(await yarnManifests('yarn.lock', file), { '.': {} }, 'the root\'s, of no workspaces')
+  const listed = Object.keys(files).filter(path => path !== 'web/packages/bad/package.json')
+  assert.deepEqual(Object.keys(await yarnManifests('web/yarn.lock', file, () => Promise.resolve(listed))), ['.', 'packages/a', 'tools/deep/c'],
+    'its workspaces, by directory from it: none hidden, under node_modules, or no glob finds')
+  assert.equal(await yarnManifests('web/yarn.lock', file, tree), null, 'none where one isn\'t JSON')
+  assert.equal(await yarnManifests('api/yarn.lock', file, tree), null, 'none where none is beside it')
+})
+
+
 
 test('a package’s risk is its most severe finding', () => {
   assert.equal(highestSeverity([]), null)
@@ -251,6 +273,16 @@ const scan = (source, signal = new AbortController().signal, caches = riskCaches
 const noneFound = { published: null, findings: [], score: { score: 0 } }
 const onePnpmRepo = { 1: { fullName: 'org/one', lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }], files: { 'pnpm-lock.yaml': pnpmLockfile } } }
 const risksOf = lines => lines.filter(line => line.type === 'risk').toSorted((a, b) => a.name.localeCompare(b.name) || (a.integrity ?? '').localeCompare(b.integrity ?? ''))
+
+test('a scan reads a yarn.lock with the package.json beside it, as it alone tells what only devDependencies need, and keeps it by both', async () => {
+  const manifest = JSON.stringify({ dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } })
+  const repo = files => ({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], files: { 'web/yarn.lock': yarnLockfile, ...files } } })
+  const devOf = lines => lines.find(line => line.type === 'lockfile').packages.map(({ name, dev }) => `${name}${dev ? ' (dev)' : ''}`)
+  const caches = riskCaches()
+  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({ 'web/package.json': manifest }), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad (dev)'])
+  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({}), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad'],
+    'none told dev with none beside it: not kept by the lockfile alone')
+})
 
 test('a scan tells each repository’s lockfiles and packages, and each registry package’s risk once', async () => {
   const source = sourceOf({
