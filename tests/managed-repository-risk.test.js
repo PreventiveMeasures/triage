@@ -951,10 +951,10 @@ async function server(t, role) {
     req.on('error', reject)
     req.end()
   })
-  return Object.assign(ask, { db })
+  return Object.assign(ask, { db, userId: session.userId })
 }
 
-test('repository risk is answered to admins alone, as lines', async t => {
+test('repository risk is answered to admins, as lines, and to a team\'s managers of that team alone', async t => {
   const ask = await server(t, 'admin')
   const answer = await ask()
   assert.equal(answer.status, 200)
@@ -967,6 +967,55 @@ test('repository risk is answered to admins alone, as lines', async t => {
   assert.equal((await ask({ method: 'POST' })).status, 405)
   const manager = await server(t, 'manage')
   assert.equal((await manager()).status, 403)
+  const now = Date.now()
+  for (const [id, hidden, member] of [['mine', false, true], ['hidden', true, true], ['theirs', false, false]]) {
+    await manager.db.createTeam(id, id, now)
+    if (hidden) await manager.db.setTeamHidden(id, true, now)
+    if (member) await manager.db.setTeamMember(id, manager.userId, { dependencies: false, security: false })
+  }
+  const scanned = await manager({ query: '?team=mine' })
+  assert.equal(scanned.status, 200, 'their own team\'s')
+  assert.deepEqual(scanned.text.split('\n').filter(Boolean).map(line => JSON.parse(line)), [{ type: 'repos', repos: [] }, { type: 'done' }])
+  for (const query of ['?team=hidden', '?team=theirs', '?team=gone', '?repo=1', '?team=mine&repo=1']) {
+    assert.equal((await manager({ query })).status, 403, query)
+  }
+  for (const role of ['triage', 'view']) {
+    const member = await server(t, role)
+    await member.db.createTeam('mine', 'mine', now)
+    await member.db.setTeamMember('mine', member.userId, { dependencies: true, security: true })
+    assert.equal((await member({ query: '?team=mine' })).status, 403, role)
+  }
+})
+
+test('a team\'s manager reads what a scan of it found, of its repositories and directories alone, as an admin naming the team does', async t => {
+  const commit = 'a'.repeat(40), now = Date.now()
+  const files = { 'web/yarn.lock': '# yarn lockfile v1\n', 'yarn.lock': '# yarn lockfile v1\n' }
+  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
+    const { pathname } = new URL(url), path = decodeURIComponent(pathname.replace(/^\/repos\/org\/repo\/contents\//u, ''))
+    if (pathname === '/repositories/1' || pathname === '/repos/org/repo') return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' })
+    if (!(path in files)) return Response.json({}, { status: 404 })
+    const bytes = Buffer.from(files[path]), sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+    return Response.json({ type: 'file', path, size: bytes.length, sha, encoding: 'base64', content: bytes.toString('base64') })
+  }))
+  for (const role of ['manage', 'admin']) {
+    const ask = await server(t, role)
+    for (const repoId of [1, 2]) {
+      await ask.db.selectRepo({ repoId, fullName: repoId === 1 ? 'org/repo' : 'org/other', private: false, installationId: null, defaultBranch: 'main',
+        htmlUrl: `https://github.com/org/${repoId === 1 ? 'repo' : 'other'}`, addedBy: null }, now)
+    }
+    await ask.db.createTeam('mine', 'mine', now)
+    await ask.db.setTeamMember('mine', ask.userId, { dependencies: false, security: false })
+    await ask.db.setTeamRepo('mine', 1, 'web')
+    const lockfile = (path, repoId = 1, team = '&team=mine') => ask({ query: `/lockfile?repoId=${repoId}&commit=${commit}&path=${path}${team}` })
+    assert.deepEqual(JSON.parse((await lockfile('web/yarn.lock')).text), { text: files['web/yarn.lock'], manifest: null }, `${role}: in its directory`)
+    assert.equal((await lockfile('yarn.lock')).status, 200, `${role}: above it, as a workspace's root lockfile locks it too`)
+    assert.equal((await lockfile('other/yarn.lock')).status, 403, `${role}: beside it`)
+    assert.equal((await lockfile('yarn.lock', 2)).status, 404, `${role}: another repository`)
+    assert.equal((await ask({ query: `/stasis?repoId=1&commit=${commit}&path=other/stasis.config.json&team=mine` })).status, 403, `${role}: a config beside it`)
+    assert.equal((await ask({ query: `/stasis?repoId=2&commit=${commit}&path=stasis.config.json&team=mine` })).status, 404, `${role}: a config of another repository`)
+    // Naming no team, an admin's of any connected repository; a manager's none.
+    assert.equal((await lockfile('other/yarn.lock', 1, '')).status, role === 'admin' ? 404 : 403, `${role}: no team named`)
+  }
 })
 
 test('what Stasis reaches of a repository\'s stasis.config.json files at a commit is asked of admins alone, of a connected repository, by up to 50 paths', async t => {

@@ -710,7 +710,7 @@ const REPORT_CLICKS = [
       return null
     })
   }],
-  [near(['reports', 'bundles', 'repositories', 'dependencies'].map(kind => `[data-action="workspace-${kind}"]`).join(', ')), (el) => {
+  [near(['reports', 'bundles', 'repositories', 'dependencies', 'risk'].map(kind => `[data-action="workspace-${kind}"]`).join(', ')), (el) => {
     const kind = el.dataset.action.slice('workspace-'.length)
     if (state.currentView !== `workspace-${kind}`) void switchToWorkspaceContent(state.currentManagedTeam ?? state.currentWorkspace, kind)
   }],

@@ -115,7 +115,7 @@ const GROUP_ORDER = Object.keys(GROUP_LABELS)
 // each counts.
 const VIEW_BUTTONS = [['packages', getPackagesIndex], ['repositories', getRepositoriesIndex]]
 
-const WORKSPACE_CONTENT_VIEWS = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies']
+const WORKSPACE_CONTENT_VIEWS = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk']
 
 // The search box's query: a case-insensitive match on display names, kept
 // across file switches.

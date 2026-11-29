@@ -33,8 +33,9 @@ export const MANAGED_PAGES = Object.freeze({
 })
 
 // A team's lists, each at /team/<slug>/<what it lists>; its dependencies'
-// sub-tabs past the first at /team/<slug>/dependencies/<tab>.
-const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies'])
+// sub-tabs past the first at /team/<slug>/dependencies/<tab>; and its risk,
+// scanned at /team/<slug>/risk.
+const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
 export const DEPENDENCY_TABS = new Set(['pulls', 'versions', 'branch', 'reviews'])
 // A route's `dependencyTab` field, where it names one.
 const dependencyTabField = route => route.view === 'workspace-dependencies' && route.dependencyTab != null ? { dependencyTab: route.dependencyTab } : {}
@@ -288,7 +289,7 @@ export function parseManagedRoute(url) {
   if (npm !== undefined) return npm
   const code = parseRepositoryCodeRoute(url)
   if (code !== undefined) return code
-  const contentList = /^\/team\/([A-Za-z0-9_-]+)\/(reports|bundles|repositories|dependencies)$/u.exec(path)
+  const contentList = /^\/team\/([A-Za-z0-9_-]+)\/(reports|bundles|repositories|dependencies|risk)$/u.exec(path)
   if (contentList) return { view: `workspace-${contentList[2]}`, teamSlug: contentList[1] }
   const dependencies = /^\/team\/([A-Za-z0-9_-]+)\/dependencies\/([a-z]+)$/u.exec(path)
   if (dependencies) return DEPENDENCY_TABS.has(dependencies[2]) ? { view: 'workspace-dependencies', teamSlug: dependencies[1], dependencyTab: dependencies[2] } : null

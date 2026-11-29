@@ -108,6 +108,29 @@ test("a team's header is its title, its findings' bar and its tabs, each countin
   assert.equal(workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: [{ id: 'a', name: 'A', dependencyReview: true }] }, []).dependencyReview, true)
 })
 
+test("a team's Risk tab is its managers' and admins' alone, last, scanning the team as Manage's Risk does, one page a team and reader", () => {
+  const team = { id: 'a', name: 'A', reports: [], bundles: [], repos: [] }
+  const read = session => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: [team], managedSession: session }, [])
+  for (const role of ['admin', 'manage']) {
+    const context = read({ id: 's', role })
+    assert.equal(context.risk, JSON.stringify(['a', 's', role]), role)
+    assert.match(text(teamHeaderTemplate(context, 'findings')), /data-action=workspace-repositories>Repositories<span class="n">0<\/span><\/button><button[^>]*aria-selected=false\s+data-action=workspace-risk>Risk<\/button><\/div>/u,
+      `${role}: last, counting none`)
+    const shown = text(renderWorkspaceContent(context, 'risk'))
+    assert.match(shown, /<bundle-slide-header[^]*aria-selected=true\s+data-action=workspace-risk>Risk</u, `${role}: under the team's header`)
+    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a><\/managed-admin-repo-risk>/u)
+  }
+  for (const session of [{ id: 's', role: 'triage' }, { id: 's', role: 'view' }, { id: 's', role: 'admin', publicShare: true }, null]) {
+    const context = read(session)
+    assert.equal(context.risk, null, JSON.stringify(session))
+    assert.doesNotMatch(text(teamHeaderTemplate(context, 'findings')), /workspace-risk/u)
+    const shown = text(renderWorkspaceContent(context, 'risk'))
+    assert.doesNotMatch(shown, /managed-admin-repo-risk/u)
+    assert.match(shown, /Only the team’s managers and admins scan its risk\./u)
+  }
+  assert.notEqual(read({ id: 's', role: 'admin' }).risk, read({ id: 't', role: 'admin' }).risk, 'another reader\'s scan is their own')
+})
+
 test('report lists match workspace membership and expose missing local files without opening them', () => {
   const state = { currentWorkspace: 'w', currentManagedTeam: null, bundles: [], storedFiles: ['local.json', 'unrelated.json'] }
   const context = workspaceContent(state, [{ id: 'w', name: 'App', reports: ['local.json', 'missing.json', 'local.json', 'links.json'] }], name => name === 'links.json' ? 'links' : null)

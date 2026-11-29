@@ -140,8 +140,8 @@ test('managed routes use exact server slugs and resolve back to internal UUIDs',
         assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams), internal)
       }
     }
-    // A team's lists, by what each lists.
-    for (const kind of ['reports', 'bundles', 'repositories', 'dependencies']) {
+    // A team's lists, by what each lists, and its risk.
+    for (const kind of ['reports', 'bundles', 'repositories', 'dependencies', 'risk']) {
       const internal = { view: `workspace-${kind}`, teamId: team.id }
       const path = managedRoutePath(managedRouteForIds(internal, teams))
       assert.equal(path, `/team/${team.slug}/${kind}`)
@@ -158,7 +158,7 @@ test('managed routes use exact server slugs and resolve back to internal UUIDs',
     }
     assert.deepEqual(parseManagedRoute(new URL(`/team/${team.slug}/dependencies/pulls`, 'https://triage.test')),
       { view: 'workspace-dependencies', teamSlug: team.slug, dependencyTab: 'pulls' })
-    for (const path of [`/team/${team.slug}/dependencies/other`, `/team/${team.slug}/repositories/versions`]) {
+    for (const path of [`/team/${team.slug}/dependencies/other`, `/team/${team.slug}/repositories/versions`, `/team/${team.slug}/risk/all`]) {
       assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null, path)
     }
     assert.equal(managedRoutePath({ view: 'workspace-dependencies', teamSlug: team.slug, dependencyTab: 'other' }), null)

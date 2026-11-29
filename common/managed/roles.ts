@@ -33,3 +33,9 @@ export function roleAtLeast(role: Role, min: Role): boolean {
 export function canReadRepositoryCode(session: { role: Role; publicShare?: boolean } | null | undefined): boolean {
   return session != null && !session.publicShare && roleAtLeast(session.role, 'view')
 }
+
+// Who scans a team's risk, on its Risk tab (ui/managed/repository-risk.js):
+// its managers and admins, signed in. A public link scans none.
+export function canScanTeamRisk(session: { role: Role; publicShare?: boolean } | null | undefined): boolean {
+  return session != null && !session.publicShare && roleAtLeast(session.role, 'manage')
+}

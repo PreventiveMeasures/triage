@@ -67,11 +67,14 @@
 //        name are (github-users.ts), by login
 //   POST /api/admin/repositories/remove → admin permanently removes a repo
 //   GET  /api/admin/repositories/risk[?team=|?repo=] → admin: each connected repo's npm lockfiles, or a team's or one repo's,
-//        their packages and what risk tells of each, Brotli-encoded ndjson as each is found; the reader leaving stops it | 400/401/403/404
-//   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=… → admin: what Stasis reaches of a repo's stasis.config.json
-//        files at a commit, each built as its dependency review builds it, a build still to be made asked for again | 400/401/403/404
-//   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path= → admin: an npm lockfile of a repo at a commit, as a scan
-//        read it, and the package.json beside a yarn.lock, for what depends on a package it locks | 400/401/403/404/429/502
+//        their packages and what risk tells of each, Brotli-encoded ndjson as each is found; the reader leaving stops it; a manager:
+//        a team's they are a member of alone (readRiskSession) | 400/401/403/404
+//   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=…[&team=] → admin, or a manager of `team`: what Stasis reaches
+//        of a repo's stasis.config.json files at a commit, each built as its dependency review builds it, a build still to be made
+//        asked for again; with `team`, of its repos and directories alone | 400/401/403/404
+//   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path=[&team=] → admin, or a manager of `team`: an npm lockfile of
+//        a repo at a commit, as a scan read it, and the package.json beside a yarn.lock, for what depends on a package it locks;
+//        with `team`, of its repos and directories alone | 400/401/403/404/429/502
 //   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
 //   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
 //   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
@@ -203,7 +206,7 @@ import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
-import { stasisConfigRow } from './repository-risk-read.ts'
+import { lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
@@ -3523,9 +3526,10 @@ async function sendEncoded(req: IncomingMessage, res: ServerResponse, blob: Open
 }
 
 
-// How often a scan of repositories' risk checks again that its reader is
-// still an admin, between the lines it sends; and how long its connection may
-// go idle, unread or with no line to send, before the scan is stopped.
+// How often a scan of repositories' risk checks again that its reader may
+// still read it (mayReadRisk), between the lines it sends; and how long its
+// connection may go idle, unread or with no line to send, before the scan
+// is stopped.
 const REPO_RISK_RECHECK_MS = 10_000
 const REPO_RISK_IDLE_MS = 5 * 60_000
 // A scan's part on a serverless deployment, within its function's 300s
@@ -3560,6 +3564,36 @@ async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<
   })
 }
 
+// Who reads repositories' risk, of the scope `query` names: an admin, any;
+// or a manager, a team's alone (`team`), one they are a member of and not
+// hidden, as its Risk tab scans it (ui/view/workspace-content.js). Null,
+// answered, for anyone else.
+async function readRiskSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams, { handed = false } = {}) {
+  const s = await readManageSession(res, deps, cookie, { handed })
+  if (!s) return null
+  if (await mayReadRisk(deps.db, s.user, query)) return s
+  sendJson(res, 403, { error: 'forbidden' })
+  return null
+}
+
+// Whether `user` may read risk of the scope `query` names (readRiskSession).
+async function mayReadRisk(db: ManagedDb, user: StoredUser, query: URLSearchParams): Promise<boolean> {
+  if (user.role === 'admin') return true
+  const teamId = query.get('team')
+  if (user.role !== 'manage' || teamId === null || query.has('repo')) return false
+  const team = (await db.listTeams()).find(item => item.id === teamId)
+  return team !== undefined && !team.hidden && team.members.some(member => member.userId === user.id)
+}
+
+// Repository `repoId` as a scan of `query`'s scope reads it: connected, and
+// where `query` names a team, the team's, with its directories in it; null
+// where it isn't.
+async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: number): Promise<(SelectedRepo & { paths?: string[] }) | null> {
+  const teamId = query.get('team')
+  const repos: (SelectedRepo & { paths?: string[] })[] | null = teamId === null ? await db.listSelectedRepos() : await riskRepositories(db, new URLSearchParams({ team: teamId }))
+  return repos?.find(item => item.repoId === repoId) ?? null
+}
+
 // What Stasis reaches of the stasis.config.json at `config` of `repo` at
 // `commit`, as its dependency review's reader has it (stasisReader): the
 // same builds, in the same worker, kept the same way. One not kept yet is
@@ -3583,18 +3617,20 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
 // them (repository-risk-read.ts StasisConfigRow), for its page to ask again
 // while builds of them are still to be made, every 30 seconds as a dependency
 // review's page asks: each asked for again (riskStasis), lest it lapse
-// (stasis-dependencies.ts). For admins, with their own GitHub access, as the
-// scan reads the repository; a path naming no stasis.config.json in the
-// commit's tree told so (`no-config`).
+// (stasis-dependencies.ts). For admins, or managers of the team it names
+// (`team`, of whose repositories and directories alone: riskRepository),
+// with their own GitHub access, as the scan reads the repository; a path
+// naming no stasis.config.json in the commit's tree told so (`no-config`).
 const MAX_RISK_STASIS = 50
 async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
-  const s = await readAdminSession(res, deps, cookie)
+  const s = await readRiskSession(res, deps, cookie, query)
   if (!s) return
   const commit = query.get('commit') ?? '', paths = query.getAll('path'), repoId = askedRepoId(query)
   if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || paths.length === 0 || paths.length > MAX_RISK_STASIS || new Set(paths).size < paths.length
     || !paths.every(isStasisConfig)) { sendJson(res, 400, { error: 'bad-request' }); return }
-  const repo = (await deps.db.listSelectedRepos()).find(item => item.repoId === repoId)
+  const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
+  if (!paths.every(path => lockfileOf(path, repo.paths))) { sendJson(res, 403, { error: 'forbidden' }); return }
   try {
     const reader = await repositoryReader(deps, s.user.id, repo)
     const token = reader.readToken()
@@ -3612,16 +3648,19 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
 // GET /api/admin/repositories/risk/lockfile?repoId=&commit=&path=: a lockfile
 // a risk scan reads (locked-packages.ts) at `commit`, for its page to show
 // what depends on a package in it: its text, and the package.json beside a
-// yarn.lock, which its reader there takes (null for none). For admins, with
-// their own GitHub access, as the scan reads the repository.
+// yarn.lock, which its reader there takes (null for none). For admins, or
+// managers of the team it names (`team`, of whose repositories and
+// directories alone: riskRepository), with their own GitHub access, as the
+// scan reads the repository.
 const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
 async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
-  const s = await readAdminSession(res, deps, cookie)
+  const s = await readRiskSession(res, deps, cookie, query)
   if (!s) return
   const commit = query.get('commit') ?? '', path = query.get('path') ?? '', repoId = askedRepoId(query)
   if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || !RISK_LOCKFILE.test(path)) { sendJson(res, 400, { error: 'bad-request' }); return }
-  const repo = (await deps.db.listSelectedRepos()).find(item => item.repoId === repoId)
+  const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
+  if (!lockfileOf(path, repo.paths)) { sendJson(res, 403, { error: 'forbidden' }); return }
   try {
     const client = createClient({ token: (await repositoryReader(deps, s.user.id, repo)).readToken() })
     const file = (at: string) => upstreamGithub(() => client.getRepoFile({ repo: repo.fullName, path: at, ref: commit }))
@@ -3658,11 +3697,12 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // GitHub (dependabot-access.ts); and its GitHub Actions, the references they
 // make resolved with the admin's own GitHub token (github-actions.ts); and
 // what Stasis reaches of each of its stasis.config.json files, as its
-// dependency review has them built (riskStasis). The
-// reader leaving, losing their admin role or
-// the server shutting down stops it.
+// dependency review has them built (riskStasis). Read by an admin, or by a
+// manager of the team it names (readRiskSession), each alike, with their
+// own access. The reader leaving, losing what let them read it or the
+// server shutting down stops it.
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
-  const s = await readAdminSession(res, deps, cookie, { handed: true })
+  const s = await readRiskSession(res, deps, cookie, query, { handed: true })
   if (!s) return
   const repos = await riskRepositories(deps.db, query)
   if (!repos) {
@@ -3766,7 +3806,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   await sendLines(res, lines, async () => {
     if (deps.isShuttingDown()) return false
     if (Date.now() - checked < REPO_RISK_RECHECK_MS) return true
-    if ((await readSession(deps.config, deps.db, cookie, Date.now()))?.user.role !== 'admin') return false
+    const current = await readSession(deps.config, deps.db, cookie, Date.now())
+    if (current?.user.id !== s.user.id || !await mayReadRisk(deps.db, current.user, query)) return false
     checked = Date.now()
     return true
   })

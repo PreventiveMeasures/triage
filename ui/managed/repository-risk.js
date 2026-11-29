@@ -1,7 +1,10 @@
 // Manage → Risk, for admins: the npm lockfiles of every connected repository
 // (or a team's, or one), their packages and what risk finds of each (GET
 // /api/admin/repositories/risk, repository-risk.ts). Each scope is a page of
-// its own (common/managed/risk-routes.js).
+// its own (common/managed/risk-routes.js). A team's Risk tab, for its
+// managers and admins, is the same page of that team alone (`team`), with
+// neither Manage's navigation nor a scope to choose, its scan started as it
+// opens (ui/view/workspace-content.js).
 // Tabs: packages by risk (dev-only ones tagged, either kind shown alone);
 // npm's advisories, blended with each repository's Dependabot alerts (by GHSA
 // and package; a dismissed alert struck through and never listed alone); and
@@ -94,6 +97,11 @@ const errorText = code => ERRORS[code] ?? code
 const failure = ({ error, detail }) => html`<span class="risk-error" data-tooltip=${detail ?? nothing}>${errorText(error)}</span>`
 const START_ERRORS = { 401: 'Sign in again to scan repositories.', 403: 'Only admins can scan repositories.',
   404: 'That team or repository is no longer connected. Choose again.' }
+// A team's Risk tab's, which has no scope to choose again.
+const TEAM_START_ERRORS = { ...START_ERRORS, 403: 'Only the team’s managers and admins can scan its risk.', 404: 'This team is no longer listed.' }
+// The scope `page` scans, where a team's Risk tab names its team (`team`),
+// as the reads of what its scan found name it too (openChains, _pollStasis).
+const teamOf = page => page?.team ? { team: page.team } : {}
 
 const SCOPES = [['all', 'All repositories'], ['team', 'Team'], ['repo', 'Repository']]
 // Teams are buttons up to this many, else a list.
@@ -257,7 +265,7 @@ const showing = store({ page: null })
 // bundles' dependency chains dialog.
 function openChains(used, { repoId, commit, path, format }, name, versions) {
   const page = showing.page
-  const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path })}`, { 'github-not-found': 'GitHub has it no longer.' },
+  const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path, ...teamOf(page) })}`, { 'github-not-found': 'GitHub has it no longer.' },
     response => response.json()).then(async ({ text, manifest }) => {
     const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
     return lockfileWhy(await readLockfile(format, text, { manifest, env: true }), { name, versions })
@@ -301,7 +309,7 @@ function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', chains = null)
 const isGhsa = id => typeof id === 'string' && /^GHSA(?:-[\da-z]{4}){3}$/iu.test(id)
 
 // A scan's lines (repository-risk.ts RepositoryRiskLine) as they come.
-const streamRisk = (params, signal, onLine) => request(`/api/admin/repositories/risk${params.size > 0 ? `?${params}` : ''}`, START_ERRORS, async response => {
+const streamRisk = (params, signal, onLine, errors = START_ERRORS) => request(`/api/admin/repositories/risk${params.size > 0 ? `?${params}` : ''}`, errors, async response => {
   for await (const line of responseLines(response)) onLine(line)
 }, signal)
 
@@ -343,7 +351,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true } }
@@ -360,8 +368,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // _scope (SCOPES) names a team's or repository's id in _target; _choices
     // are the teams and repositories, as Teams has them. `selection` is the
     // scope the page's route names (_follow); _unlisted the scope of one it
-    // names that _choices don't list.
-    Object.assign(this, { selection: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    // names that _choices don't list. `team`, a team's id, makes it that
+    // team's Risk tab: its scope alone, scanned once it shows.
+    Object.assign(this, { selection: null, team: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -374,12 +383,35 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._reset()
   }
 
+  // The scopes to choose among, but on a team's Risk tab, which has none to
+  // choose. Not until its first update: a `team` set before the page
+  // upgraded is its own again only then.
   _load() {
+    if (this.hasUpdated) return this._loadChoices()
+  }
+
+  _loadChoices() {
+    if (this.team) return
     return this._loadCollection('teams', 'teams', fetchTeams, data => { this._choices = data })
   }
 
   willUpdate(changed) {
-    if (changed.has('selection') || changed.has('_choices') && this._awaiting) this._follow()
+    if (!this.hasUpdated) void this._loadChoices()
+    if (this.team) {
+      if (changed.has('team')) this._followTeam()
+    } else if (changed.has('selection') || changed.has('_choices') && this._awaiting) this._follow()
+  }
+
+  // A team's Risk tab scans as it shows, and again once shown for another
+  // team, not where its scan was stopped.
+  updated() {
+    if (this.team && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
+  }
+
+  // A team's Risk tab's team: another stops the scan, as leaving it does.
+  _followTeam() {
+    if (this._state === 'running' && this._target !== this.team) this.stop()
+    this._choose('team', this.team)
   }
 
   // The scope the route names, a team to choose where it names none: a team
@@ -472,7 +504,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
           if (line.type === 'done' || line.type === 'continue') ended = line.type
           this._apply(line)
           this._draw()
-        })
+        }, this.team ? TEAM_START_ERRORS : START_ERRORS)
         if (ended === null) throw new Error('The scan ended before it finished. Try again.')
         idle = this._told() > told ? 0 : idle + 1
         if (ended === 'continue' && idle >= MAX_IDLE_PARTS) throw new Error(`Stopped: the last ${formatCount.format(MAX_IDLE_PARTS)} parts found nothing more. Scan again to try once more.`)
@@ -817,7 +849,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       return Array.from({ length: Math.ceil(paths.length / STASIS_ASKED) }, (_, at) => ({ repo, commit: repo.commit, paths: paths.slice(at * STASIS_ASKED, (at + 1) * STASIS_ASKED) }))
     })
     await Promise.all(asked.map(async ({ repo, commit, paths }) => {
-      const query = new URLSearchParams([['repoId', String(repo.id)], ['commit', commit], ...paths.map(path => ['path', path])])
+      const query = new URLSearchParams([['repoId', String(repo.id)], ['commit', commit], ...paths.map(path => ['path', path]), ...Object.entries(teamOf(this))])
       try {
         const { configs } = await request(`/api/admin/repositories/risk/stasis?${query}`, {}, response => response.json(), signal)
         if (signal.aborted || repo.commit !== commit || !repo.stasis || this._repos.get(repo.id) !== repo) return
@@ -970,13 +1002,16 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   render() {
-    return html`<div class="wrap">${this._nav()}
-      <h1 class="sr-only">Repository risk</h1>
-      <div class="page-intro"><p class="intro">Risks in each repository’s npm dependencies and GitHub Actions.</p>
+    // A team's Risk tab sits under its team's header, its tabs beside Risk.
+    const team = Boolean(this.team)
+    return html`<div class=${team ? 'wrap team-risk' : 'wrap'}>${team ? nothing : html`${this._nav()}
+      <h1 class="sr-only">Repository risk</h1>`}
+      <div class="page-intro"><p class="intro">${team ? 'Risks in the team’s repositories’ npm dependencies and GitHub Actions.'
+        : 'Risks in each repository’s npm dependencies and GitHub Actions.'}</p>
         ${this._stateBadge()}${this._state === 'running' ? html`<button type="button" class="btn" @click=${() => this.stop()}>Stop</button>`
           : html`<button type="button" class="btn primary" ?disabled=${this._scope !== 'all' && !this._target} @click=${() => { void this.start() }}>${this._state === 'idle' ? 'Start scan' : 'Scan again'}</button>`}
       </div>
-      ${this._scopeBar()}
+      ${team ? nothing : this._scopeBar()}
       ${this._progress()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}

@@ -95,7 +95,7 @@ export function startManagedTeamFeed({ catalogOnly = false, loading = false, hyd
   if (pausedHidden && globalThis.document?.hidden && !hydrate) return undefined
   const session = state.managedSession, view = currentViewSignal()
   const focused = ['findings', 'files', 'links'].includes(state.currentView)
-  const contentList = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies'].includes(state.currentView)
+  const contentList = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'].includes(state.currentView)
   const wanted = (contentList || loading || focused && (!catalogOnly || active?.teamId === state.currentManagedTeam && !active.signal.aborted))
     ? state.currentManagedTeam : null
   // Kept while live and its team still the reader's (one left goes once the
