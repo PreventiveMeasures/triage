@@ -98,9 +98,12 @@ Managers and admins can switch a report past that check in **Manage → Reports*
 The action is offered only where it changes something: the report, on its own, has findings its revalidation pass confirmed, but is not an App view by the stricter rule.
 That is, Confirmed would hide a finding the opening range shows, or a finding that is not LOW and scores 6–10, which a large report's opening range can leave below its floor while still opening on Confirmed.
 It is not offered for reports with no pass, reports that are already an App view on their own, or reports whose copies of a finding contradict each other.
-A switched report's findings count as covered wherever Confirmed would hide them, both for the outcome a view opens on and for whether its team is an App team.
-A team whose only uncovered findings are in switched reports opens as an App team.
-A finding that a report nobody switched also carries still counts as uncovered, so one report's switch never hides another report's findings.
+In a team, a report that opens as an App view on its own, by its own findings or because it was switched, holds the team back with none of its findings.
+Its findings count as covered wherever Confirmed would hide them, both for the outcome the team opens on and for whether the team is an App team, whatever confidence floor or range the team's other reports give the whole.
+So a team whose reports each open as App views on their own opens as an App team, unless their verdicts contradict each other.
+A finding counts as covered when any report carrying it opens as an App view, so a report holding only findings that such a report also holds adds nothing to keep the team on the range.
+A finding that only reports which open on the range carry still counts, so a switch never hides a finding that no switched or App report holds.
+The server works out per team view which reports open as App views for that reader, and sends `opensAsApp` beside each such report in `GET /api/teams/:id/reports`, `confirmedDefault` beside each switched one.
 Readers still reach the findings that Confirmed hides by clearing the outcome, or, where an App view fixes it, by turning the App layer off or opening its detail.
 The switch can always be turned off, and it reloads open views of the report.
 It applies to team views, previews of unpublished reports and public links, and has no effect in local mode.

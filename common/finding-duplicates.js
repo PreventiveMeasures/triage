@@ -44,12 +44,12 @@ export function mergeDuplicateFields(survivor, dup) {
 // run for every duplicate, including agreeing copies and missing-field fills,
 // so the eventual dialog can name the reports that actually supplied a value.
 //
-// The derived copy is switched to open on Confirmed only where every copy is
-// (finding-filters.js confirmedCoverage): a copy from a report nobody
-// switched is still that report's to lose.
+// The derived copy is of a report that opens as an App view on its own where
+// any copy is (finding-filters.js confirmedCoverage): that report's view has
+// it already, and another report carrying it adds nothing.
 export function mergeReportDuplicateFields(survivor, dup, reportName, conflicts) {
   if (!survivor || !dup || survivor === dup) return
-  if (survivor._confirmedDefault === true && dup._confirmedDefault !== true) survivor._confirmedDefault = false
+  if (dup._opensAsApp === true) survivor._opensAsApp = true
   if (survivor.correctedSeverity || dup.correctedSeverity) {
     survivor._correctedByReport ??= {
       [survivor._reportName ?? '']: { severity: effectiveSeverity(survivor), reason: survivor.correctedSeverityReason },

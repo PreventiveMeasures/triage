@@ -11,6 +11,8 @@ export function managedReportConfirmedDefaultOffered(filename: string, data: unk
 export interface ManagedTeamView {
   app: TeamAppMetadata
   rows: Set<string> | null
+  // By the workspace's index, whether each report opens as an App view on its own.
+  opensAsApp: boolean[]
   conflicted(): boolean
   lens(): { drop: boolean; detail: boolean; upstream: boolean }
 }

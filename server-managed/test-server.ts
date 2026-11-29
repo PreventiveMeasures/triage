@@ -16,7 +16,7 @@ import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/manag
 import { MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, type TriageEntryPatch, parseTriageEntryPatch } from '../common/managed/triage.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
-import { managedReportConfirmedDefaultOffered } from '../common/managed/team-app.js'
+import { managedReportConfirmedDefaultOffered, managedTeamView } from '../common/managed/team-app.js'
 import { findingValueIndex } from '../common/managed/finding-values.js'
 import { findingsRepository, readManagedReport } from '../common/managed/report-content.ts'
 import { type ManagedComment, canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
@@ -1562,9 +1562,13 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
   }))
   if (route === 'trees') { sendJson(res, 200, { trees: Object.fromEntries(read.filter(({ tree }) => tree).map(({ report, tree }) => [report.id, tree])) }); return }
   // The board's, without the findings' detail, as the managed server sends it.
-  const whole = read.map(({ report, data }) => ({ id: report.id, filename: report.filename, data, repo: reportRepo(report),
-    ...reportMetadata.find(entry => entry.id === report.id)?.confirmedDefault ? { confirmedDefault: true } : {} }))
-  const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, []) : { reports: whole, folded: false, lens: null }
+  const whole: { id: string; filename: string; data: unknown; repo: ReturnType<typeof reportRepo>; confirmedDefault?: true; opensAsApp?: true }[] = read.map(({ report, data }) => ({
+    id: report.id, filename: report.filename, data, repo: reportRepo(report),
+    ...reportMetadata.find(entry => entry.id === report.id)?.confirmedDefault ? { confirmedDefault: true as const } : {} }))
+  // Each that opens as an App view on its own, told beside it as the managed server tells it.
+  const view = managedTeamView(Object.assign(whole.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links: [] }))
+  view.opensAsApp.forEach((opens, index) => { if (opens) whole[index]!.opensAsApp = true })
+  const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, [], view) : { reports: whole, folded: false, lens: null }
   // Its findings' packages and repositories sent once each, as the managed server sends them.
   const values = findingValueIndex()
   sendJson(res, 200, { reports: lite.reports.map(report => ({ ...report, data: values.index(report.data) })), ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...values.values.length > 0 ? { values: values.values } : {} })
