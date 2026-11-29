@@ -761,6 +761,7 @@ describe('Code view model', () => {
       ['x = `a ${`b  c`} d`\n', 'x = `a ${`b c`} d`\n', 'a template nested in an interpolation'],
       ['if (ok) /["]/.test(s); x = "a b"\n', 'if (ok) /["]/.test(s); x = "a  b"\n', 'a string after a regular expression starting a statement'],
       ['x = `${`\'`}`; y = "a b"\n', 'x = `${`\'`}`; y = "a  b"\n', 'a string after a template nested in an interpolation, read from its real end'],
+      ['x = `${(() => { if (ok) /a b/.test(s) })()}`\n', 'x = `${(() => { if (ok) /a  b/.test(s) })()}`\n', 'a regular expression after a condition in an interpolation'],
     ]) {
       assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: 'literal' }, why)
     }
@@ -775,6 +776,8 @@ describe('Code view model', () => {
       ['x = `a ${`b ${c + d}`} e`\n', 'x = `a ${`b ${c  +  d}`} e`\n', "code inside a nested template's interpolation"],
       ['if (ok) /[" ]/.test(s); foo( a );\n', 'if (ok) /[" ]/.test(s); foo(  a  );\n', 'code after a regular expression starting a statement'],
       ['if (f(g(x))) /[" ]/.test(s); foo( a );\n', 'if (f(g(x))) /[" ]/.test(s); foo(  a  );\n', 'after a condition nesting its parentheses'],
+      ['x = `${(() => { if (ok) /[" ]/.test(s); return a + b })()}`\n', 'x = `${(() => { if (ok) /[" ]/.test(s); return a  +  b })()}`\n',
+        'code after a regular expression after a condition in an interpolation'],
     ]) assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: null }, why)
     // Templates nested deep are read in one pass, with no recursion to run out of stack.
     const deep = '`${'.repeat(100_000)

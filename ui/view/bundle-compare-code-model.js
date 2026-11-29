@@ -6,7 +6,7 @@
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, textLines } from '../../common/line-diff.js'
-import { CSS_STRING_OR_COMMENT, JS_STRING_OR_COMMENT, jsMatchAll } from '../../risk/files/script.js'
+import { CSS_STRING_OR_COMMENT, jsMatchAll } from '../../risk/files/script.js'
 
 export { textLines }
 
@@ -175,45 +175,47 @@ export const whitespaceMode = language => (language === 'indent' ? 'leading' : l
 const CSS_STRING = new RegExp(CSS_STRING_OR_COMMENT.source, 'gu')
 const SCSS_STRING = new RegExp(`${CSS_STRING.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
 const LITERALS = new Map([['js', text => jsMatchAll(text)], ['css', text => text.matchAll(CSS_STRING)], ['scss', text => text.matchAll(SCSS_STRING)]])
-// Inside a template's `${…}`: a literal or comment, or a brace.
-const INTERPOLATED = new RegExp(`${JS_STRING_OR_COMMENT.source}|[{}]`, 'gmu')
-
 // The ranges of the template opening at `from` that are its value, and where
 // it ends: its own text, and any literal inside its `${…}`, a template nested
 // there too. The code there is left out, so `${a + b}` reformatted counts as
-// code, not as the template's value. A stack, not recursion, holds the
-// templates open: each one's brace depth in its `${…}`, 0 in its text.
+// code, not as the template's value; each `${…}` is read by jsMatchAll, its
+// braces too, so a regular expression after a condition there is one. A
+// stack, not recursion, holds the templates open: each one's brace depth in
+// its `${…}` (0 in its text), the scanner reading it, and where that is to go
+// on from past a template nested in it.
 function templateRanges(text, from) {
-  const open = [0], ranges = []
+  const open = [{ depth: 0, code: null, resume: undefined }], ranges = []
   let at = from + 1, start = from
   while (at < text.length) {
-    if (open.at(-1) === 0) {
+    const top = open.at(-1)
+    if (top.depth === 0) {
       if (text[at] === '\\') at += 2
       else if (text[at] === '`') {
         ranges.push([start, ++at])
         open.pop()
         if (open.length === 0) return { ranges, end: at }
+        open.at(-1).resume = at
       } else if (text[at] === '$' && text[at + 1] === '{') {
         ranges.push([start, at += 2])
-        open[open.length - 1] = 1
+        Object.assign(top, { depth: 1, code: jsMatchAll(text, '[{}]', at) })
       } else at++
       continue
     }
-    INTERPOLATED.lastIndex = at
-    const match = INTERPOLATED.exec(text)
-    if (match === null) break
+    const { value: match } = top.code.next(top.resume)
+    top.resume = undefined
+    if (match === undefined) break
     at = match.index + match[0].length
-    if (match[0] === '{') open[open.length - 1]++
+    if (match[0] === '{') top.depth++
     else if (match[0] === '}') {
-      if (--open[open.length - 1] === 0) start = match.index
+      if (--top.depth === 0) start = match.index
     } else if (match[1]?.[0] === '`') {
-      open.push(0)
+      open.push({ depth: 0, code: null, resume: undefined })
       start = match.index
       at = start + 1
     } else if (match[1] !== undefined) ranges.push([match.index, at])
   }
   // A template left open runs to the text's end: its text as text, its `${…}` as code.
-  if (open.at(-1) === 0) ranges.push([start, text.length])
+  if (open.at(-1).depth === 0) ranges.push([start, text.length])
   return { ranges, end: text.length }
 }
 
