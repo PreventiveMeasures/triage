@@ -4697,17 +4697,37 @@ a.npm-compare-publisher {
    `tooltipContent`): a head, a row for each version, its number and the
    advisories' severities or the score's ring, and a note under them. */
 /* An advisory's tooltip (repository-risk-advisory.js): a pale line of what it
-   is, its ids, kind and severity, a dot apart; its title, as text, no wider
-   than reads easily; then its rows beneath a rule, their labels pale, a
-   label beside a list of lines (its ranges, a line each) by its first. */
+   is named by, its chips at the line's end, what kind it is (Malware) and
+   its severity, each in its level's color, as the Risk page's severities
+   are (repository-risk.css .risk-chip); its title, as text, no wider than
+   reads easily; then its rows beneath a rule, their labels pale, a label
+   beside a list of lines (its ranges, a line each) by its first. */
 .advisory-tip { display: flex; flex-direction: column; gap: .35rem; min-width: 12rem; max-width: 28rem; }
+.advisory-tip-head { display: flex; align-items: baseline; gap: .75rem; }
 .advisory-tip-meta {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   gap: 0 .4rem;
+  min-width: 0;
   color: var(--muted);
   font-size: .68rem;
   font-variant-numeric: tabular-nums;
+}
+.advisory-tip-chips { display: flex; flex: none; gap: .3rem; }
+.advisory-tip-chip {
+  --sev: var(--muted);
+  padding: 0 .4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sev) 16%, transparent);
+  color: var(--sev);
+  font-size: .68rem;
+  font-weight: 600;
+  white-space: nowrap;
+
+  &.is-critical { --sev: var(--critical); }
+  &.is-high { --sev: var(--high); }
+  &.is-moderate { --sev: var(--yellow); }
 }
 .advisory-tip-meta > span + span::before { margin-right: .4rem; content: '·'; }
 .advisory-tip-title { color: var(--text); font-size: .8rem; line-height: 1.35; overflow-wrap: break-word; }
@@ -4723,6 +4743,13 @@ a.npm-compare-publisher {
   overflow-wrap: anywhere;
 }
 .advisory-tip-label { color: var(--muted); }
+/* Its source by its icon (npm's, GitHub's, OSV's, Dependabot's), of the
+   text's size, as an advisory's row shows it (.bundle-advisory-source):
+   centered on the text, which alone gives the row its baseline, its label's
+   lined up with it. */
+.advisory-tip-source { display: inline-flex; align-items: baseline; gap: .35rem; }
+.advisory-tip-source-icon { display: inline-flex; flex: none; align-self: center; }
+.advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
 .advisory-tip-range { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-tip { display: flex; flex-direction: column; gap: .4rem; min-width: 12rem; }
 .compare-tip-head, .compare-tip-note, .compare-tip-label { color: var(--muted); }

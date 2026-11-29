@@ -2,7 +2,9 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, riskOf, scoreOf } from '../ui/managed/repository-risk.js'
-import { shownIds } from '../ui/managed/repository-risk-advisory.js'
+import { advisoryParts, shownIds } from '../ui/managed/repository-risk-advisory.js'
+import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
+import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
@@ -1170,4 +1172,18 @@ test('an advisory of CVEs is named by them on the Advisories tab, its GHSA among
   assert.match(text, /data-tooltip=CVE-2021-23337, CVE-2020-8203 · High\nCommand Injection in lodash\nAffected: <4\.17\.21\nVersions: 4\.17\.20\nAlso: GHSA-35jh-r3h4-6jhm\nSource: npm registry\s/u)
   assert.doesNotMatch(text, />GHSA-35jh-r3h4-6jhm<svg/u, 'its GHSA in its tooltip alone')
   assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001'], 'malware named alike')
+})
+
+test('an advisory\'s source told by its icon in its tooltip, as an advisory\'s row tells it: npm\'s, GitHub\'s, OSV\'s, and Dependabot\'s; none of another', () => {
+  // An icon's markup: a string's as app markup carries it, else a template's.
+  const markupOf = icon => icon?.['_$litDirective$'] ? icon.values[0] : icon && templateText(icon)
+  const sourceOf = source => advisoryParts({ id: 'GHSA-aaaa-bbbb-cccc', source }).source
+  assert.deepEqual(Object.fromEntries(['registry', 'repository', 'osv'].map(source => [source, sourceOf(source).icon === advisorySourceIcon(source)])),
+    { registry: true, repository: true, osv: true }, 'npm\'s, GitHub\'s and OSV\'s as an advisory\'s row has them')
+  assert.equal(markupOf(sourceOf('repository').icon), GITHUB_ICON_SVG)
+  assert.equal(markupOf(sourceOf('dependabot').icon), DEPENDABOT_ICON_SVG, 'Dependabot\'s its own')
+  assert.deepEqual(sourceOf('packagist'), { said: 'Packagist', icon: null }, 'none of another')
+  const shown = /class="advisory-tip-source">([^]*?)<\/span><\/div><\/div>/u.exec(templateText(findingsCell([{ id: 'advisory', advisory: 'GHSA-aaaa-bbbb-cccc',
+    severity: 'high', versions: ['1.0.0'], source: 'osv' }])))[1]
+  assert.match(shown, /^<span class="advisory-tip-source-icon" aria-hidden="true">[^]*?<svg[^]*?<\/svg>[^<]*<\/span>OSV$/u, 'its icon before what it is')
 })

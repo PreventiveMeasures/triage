@@ -14,6 +14,9 @@ const ADVISORY_SOURCES = new Map([
   ['osv', { label: 'Source: OSV', icon: osvIcon }],
 ])
 
+// A source's icon, as an advisory's row shows it; null for one of none.
+export const advisorySourceIcon = source => ADVISORY_SOURCES.get(source)?.icon ?? null
+
 // Capitalise the npm severity tag for display.
 function severityLabel(s) {
   if (s === 'unknown') return 'Unrated'
