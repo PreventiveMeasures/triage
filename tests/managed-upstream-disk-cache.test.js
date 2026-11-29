@@ -10,6 +10,7 @@ import { auditCache } from '../server-managed/upstream-cache.ts'
 const audits = [], builds = [], cacheDirs = []
 mock.module('@exodus/stasis/vfs-bundle', { namedExports: {
   buildGitHubBundle: options => { builds.push(options); return Promise.reject(new Error('built no further')) },
+  bundleFileBytes: () => { throw new Error('built no further') },
   setCacheDir: dir => { cacheDirs.push(dir) },
 } })
 mock.module('@preventive/upstream/advisories.js', { namedExports: {

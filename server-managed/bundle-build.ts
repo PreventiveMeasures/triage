@@ -105,10 +105,11 @@ function packageBase(name: string): string | null {
 
 // Same portable name and 255-character limit as Stasis's githubBundleFile
 // (src/cmd/github-bundle.js), which is not a public package export, except
-// that a usable `packageName` replaces both the repo and the directory.
-export function githubBundleFilename(github: string, directory: string, commit: string, packageName: string | null = null): string {
+// that a usable `packageName` replaces both the repo and the directory; a
+// .stasis.tgz's (`format` tgz) ends in `.stasis.tgz`, as Stasis's does.
+export function githubBundleFilename(github: string, directory: string, commit: string, packageName: string | null = null, format: 'br' | 'tgz' = 'br'): string {
   const portable = (value: string) => value.replaceAll(/[^\w.-]/gu, '_')
-  const tail = `.${portable(commit.slice(0, 7))}.stasis.code.br`
+  const tail = `.${portable(commit.slice(0, 7))}.${format === 'tgz' ? 'stasis.tgz' : 'stasis.code.br'}`
   const named = packageName === null ? null : packageBase(packageName)
   if (named !== null) return `${portable(named)}${tail}`
   const repo = portable(github.replace('/', '-'))

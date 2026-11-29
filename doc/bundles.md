@@ -74,6 +74,8 @@ The revision list suggests up to 100 branches and tags, and accepts any other na
   Generating one needs Stasis's optional `@prisma/client-generator-ts` peer, which this server doesn't install, so an import of a generated client fails the build, saying why.
 - A build is held to the `stasis.lock.json` at the bundle's root, where there is one, as `stasis bundle` holds it.
   One that disagrees with the build, or `lock: "frozen"` in `stasis.config.json` without one, fails it (`422 stasis-lock`).
+- A build is a `stasis.code.br`, unless the `stasis.config.json` it is built from sets `format: "tgz"`, or names a `bundleFile` ending in `.stasis.tgz`: then it is a `.stasis.tgz`, named `….stasis.tgz`, as `stasis github-bundle` writes it.
+  Any other `format` fails the build (`422 config-invalid`).
 
 ### Entries in `stasis.config.json`
 

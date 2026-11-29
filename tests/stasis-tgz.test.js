@@ -44,6 +44,7 @@ test('a .stasis.tgz Stasis refuses is refused: a file other than it attests, one
     ['an execute bit other than attested', repacked(unflagged), /bin\.js's execute bit differs from stasis\.lock\.json/u],
     ['a file it doesn’t attest', repacked([...entries, { name: 'extra.js', mode: 0o644, data: new Uint8Array(1) }]), /extra\.js is not in stasis\.lock\.json/u],
     ['no stasis.lock.json', repacked(entries.filter(entry => entry.name !== 'stasis.lock.json')), /no top-level stasis\.lock\.json/u],
+    ['stasis.lock.json not first', repacked([...entries.slice(1), entries[0]]), /stasis\.lock\.json is not its first entry/u],
     ['bytes past its gzip', Buffer.concat([stasisTgz(sampleBundle()), Buffer.from('x')]), /decompress/u],
     ['no gzip', sampleBundle().serializedBytes(), /decompress/u],
   ]) {
