@@ -1028,7 +1028,7 @@ test('builds still to be made are asked for again, as at the commit read, what t
   page._asking = { timer: null, controller: new AbortController() }
   await page._pollStasis()
   assert.deepEqual(asked.map(url => new URL(url, 'https://triage.test').search), [`?repoId=1&commit=${'a'.repeat(40)}&path=apps%2Fweb%2Fstasis.config.json`], 'those still to be built alone')
-  assert.deepEqual([...page._stasisReach()].map(([usedIn, versions]) => [usedIn, [...versions].toSorted()]),
+  assert.deepEqual([...page._stasisReach().at].map(([usedIn, versions]) => [usedIn, [...versions].toSorted()]),
     [['org/one/package-lock.json', ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0']]], 'each of the lockfile nearest above its config')
   assert.equal(page._asking, null, 'none left to ask for')
   // Its default branch moved on meanwhile: what the server tells of the old commit is left.
@@ -1075,4 +1075,11 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   // One naming its lockfiles: those, though another is beside it.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
   assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'the lockfile it names')
+  // Told of a lockfile locking none of it: Stasis's all the same, the lockfile but a note of where.
+  page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['nope/package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
+  assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/package-lock.json', 'org/two/package-lock.json']]],
+    'never missed: each lockfile locking it')
+  Object.assign(page, { _tab: 'packages', _packageKind: 'stasis' })
+  assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/docs/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
+    'a package alike')
 })

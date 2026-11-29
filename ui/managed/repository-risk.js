@@ -124,17 +124,21 @@ const hasMalware = row => findingsOf(row).some(({ id }) => id === 'malware')
 const regardless = row => differs(row) || hasMalware(row)
 // A version as Stasis tells those it reaches (stasisReach).
 const versionKey = ({ name, version }) => `${name}@${version}`
-// The lockfiles of a package's `usedIn` whose Stasis builds install it
-// (`reach`, stasisReach).
-const builtIn = (row, reach) => [...row.usedIn].filter(usedIn => reach.get(usedIn)?.has(versionKey(row)))
-// Of `kind` (KINDS): Stasis's where a build installs its version; development
-// where only devDependencies need it.
+// The lockfiles of `locking` a Stasis build installs `name@version` from
+// (`reach`, stasisReach), else all of them: which is told, never whether.
+const builtFrom = (locking, version, reach) => {
+  const built = [...locking].filter(usedIn => reach.at.get(usedIn)?.has(version))
+  return built.length > 0 ? built : [...locking]
+}
+// Of `kind` (KINDS): Stasis's where any build installs its version, whichever
+// lockfile it is told of; development where only devDependencies need it.
 const ofKind = (row, kind, reach) => kind === 'all' || regardless(row)
-  || (kind === 'stasis' ? builtIn(row, reach).length > 0 : Boolean(row.dev) === (kind === 'development'))
+  || (kind === 'stasis' ? reach.versions.has(versionKey(row)) : Boolean(row.dev) === (kind === 'development'))
 // The lockfiles a package of `kind` is shown used in: production's those
 // needing it beyond devDependencies, Stasis's those its builds install it
-// from; all where it is shown whatever its kind, or all are.
-const shownUsedIn = (row, kind, reach) => regardless(row) ? row.usedIn : kind === 'production' ? row.neededIn : kind === 'stasis' ? builtIn(row, reach) : row.usedIn
+// from (builtFrom); all where it is shown whatever its kind, or all are.
+const shownUsedIn = (row, kind, reach) => regardless(row) ? row.usedIn : kind === 'production' ? row.neededIn
+  : kind === 'stasis' ? builtFrom(row.usedIn, versionKey(row), reach) : row.usedIn
 const severityLabel = severity => `${severity[0].toUpperCase()}${severity.slice(1)}`
 
 // Each package filter's label and rows: Flagged's, shown first, those
@@ -732,21 +736,25 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Each stasis.config.json told, with its repository.
   _stasisConfigs() { return [...this._repos.values()].flatMap(repo => [...repo.stasis?.configs.values() ?? []].map(config => ({ repo, config }))) }
 
-  // The versions each lockfile's Stasis builds install (versionKey), by the
-  // lockfile (`usedIn`) a stasis.config.json names (`lockfiles`), else the
-  // one beside it, else the nearest above it, as a workspace's is the
-  // root's, as Stasis installs from them; kept till Stasis or a
-  // repository's lockfiles tell otherwise (`_reach`, emptied then).
+  // The versions Stasis builds install (versionKey): all (`versions`), and
+  // by the lockfile (`usedIn`, `at`) a stasis.config.json names
+  // (`lockfiles`), else the one beside it, else the nearest above it, as a
+  // workspace's is the root's, as Stasis installs from them; kept till
+  // Stasis or a repository's lockfiles tell otherwise (`_reach`, emptied
+  // then).
   _stasisReach() {
     if (this._reach) return this._reach
-    const reach = new Map()
+    // `versions`, those any build installs, which alone say a row is
+    // Stasis's; `at`, by lockfile, which only tell where.
+    const reach = { versions: new Set(), at: new Map() }
     for (const { repo, config } of this._stasisConfigs()) {
+      for (const dependency of config.dependencies ?? []) reach.versions.add(versionKey(dependency))
       const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
       const dir = dirOf(config.path)
       const above = [...repo.lockfiles?.keys() ?? []].filter(path => dirOf(path) === '' || dir === dirOf(path) || dir.startsWith(`${dirOf(path)}/`))
       const nearest = Math.max(...above.map(path => dirOf(path).length))
       for (const path of config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)) {
-        const at = reach.get(`${repo.fullName}/${path}`) ?? reach.set(`${repo.fullName}/${path}`, new Set()).get(`${repo.fullName}/${path}`)
+        const at = reach.at.get(`${repo.fullName}/${path}`) ?? reach.at.set(`${repo.fullName}/${path}`, new Set()).get(`${repo.fullName}/${path}`)
         for (const dependency of config.dependencies ?? []) at.add(versionKey(dependency))
       }
     }
@@ -862,14 +870,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       // Each lockfile's versions, of development's where only devDependencies
       // need them there, else of production's; of one no lockfile read
       // locks, as its alert says.
-      const told = { production: new Map(), development: new Map(), stasis: new Map() }
+      const told = { production: new Map(), development: new Map() }
       const tell = (at, usedIn, version) => (at.get(usedIn) ?? at.set(usedIn, new Set()).get(usedIn)).add(version)
       for (const [usedIn, versionsIn] of row.versionsIn) {
         for (const version of versionsIn) {
           const key = `${row.name}@${version}\0${usedIn}`
           tell(told[(locked.has(key) ? !needed.has(key) : row.alerts?.get(usedIn)?.dev) ? 'development' : 'production'], usedIn, version)
-          // Stasis's where a build from that lockfile installs it.
-          if (reach.get(usedIn)?.has(versionKey({ name: row.name, version }))) tell(told.stasis, usedIn, version)
         }
       }
       for (const [usedIn, alert] of row.alerts ?? []) if (!row.versionsIn.get(usedIn)?.size) told[alert.dev ? 'development' : 'production'].set(usedIn, new Set())
@@ -886,7 +892,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         usedIn: new Set([...row.usedIn].filter(usedIn => at.has(usedIn))) })
       if (told.production.size > 0) kinds.production.push(kindOf(told.production, false))
       if (told.development.size > 0) kinds.development.push(kindOf(told.development, true))
-      if (told.stasis.size > 0) kinds.stasis.push(kindOf(told.stasis, false))
+      // Stasis's where any build installs one of its versions, each told of
+      // the lockfiles it is built from (builtFrom).
+      const built = versions.filter(version => reach.versions.has(versionKey({ name: row.name, version })))
+      if (built.length > 0) {
+        const stasis = new Map()
+        for (const version of built) {
+          const locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
+          for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), reach)) tell(stasis, usedIn, version)
+        }
+        kinds.stasis.push({ ...kindOf(stasis, false), versions: new Set(built) })
+      }
     }
     kinds.actions = this._actionAdvisories()
     kinds.all.push(...kinds.actions)
