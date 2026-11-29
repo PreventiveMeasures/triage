@@ -762,6 +762,7 @@ describe('Code view model', () => {
       ['if (ok) /["]/.test(s); x = "a b"\n', 'if (ok) /["]/.test(s); x = "a  b"\n', 'a string after a regular expression starting a statement'],
       ['x = `${`\'`}`; y = "a b"\n', 'x = `${`\'`}`; y = "a  b"\n', 'a string after a template nested in an interpolation, read from its real end'],
       ['x = `${(() => { if (ok) /a b/.test(s) })()}`\n', 'x = `${(() => { if (ok) /a  b/.test(s) })()}`\n', 'a regular expression after a condition in an interpolation'],
+      ['q = i++ / 2; s = "x/ a b"\n', 'q = i++ / 2; s = "x/  a  b"\n', 'a string after a division following a postfix ++'],
     ]) {
       assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: 'literal' }, why)
     }
@@ -778,6 +779,7 @@ describe('Code view model', () => {
       ['if (f(g(x))) /[" ]/.test(s); foo( a );\n', 'if (f(g(x))) /[" ]/.test(s); foo(  a  );\n', 'after a condition nesting its parentheses'],
       ['x = `${(() => { if (ok) /[" ]/.test(s); return a + b })()}`\n', 'x = `${(() => { if (ok) /[" ]/.test(s); return a  +  b })()}`\n',
         'code after a regular expression after a condition in an interpolation'],
+      ['let q = i++ / 2; foo( a );\n', 'let q = i++ / 2; foo(  a  );\n', 'code after a division following a postfix ++'],
     ]) assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: null }, why)
     // Templates nested deep are read in one pass, with no recursion to run out of stack.
     const deep = '`${'.repeat(100_000)

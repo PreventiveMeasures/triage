@@ -31,8 +31,10 @@ const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:[^/\\
 // A regular expression first where a value starts (after `=>`, `...`, an
 // operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a
 // quote in it (`/["']/`) starts no string; after a `)` too where it closes a
-// control-flow statement's condition, as jsMatchAll reads one.
-const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{};>+\-*/%^<~]|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
+// control-flow statement's condition, as jsMatchAll reads one. A `++` or `--`
+// is a postfix one, as JavaScript reads them in pairs, after which `/` divides
+// (`i++ / 2`); an odd run of them ends in an operator (`a + /x/`, `a +++ /x/`).
+const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{};>*/%^<~]|(?<!\+)(?:\+\+)*\+|(?<!-)(?:--)*-|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
 // JavaScript's strings and regular expressions (the first group) and its
 // comments, for a reader that sets them aside (runs-code.js, hosts.js), read
 // through jsMatchAll, which tells a regular expression after a `)` from a

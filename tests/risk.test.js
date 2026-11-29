@@ -1173,12 +1173,13 @@ test('a regular expression after an if, while, for or with condition\'s `)` read
   const minified = `if(a)/"/.test(b);${'c=d(e,f)+g;'.repeat(18)}\n`.repeat(20)
   assert.equal(npmFileRisk('index.js', minified, minified.length).readability.category, 'minified', 'its line\'s code as long as it is')
   assert.deepEqual(told('a; /* if */ if (x) /["]/.test(s); eval(code)\n').runsCode, { eval: [1] }, 'a comment before the keyword')
-  for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)",
+  for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "i++ / '/' + eval(code)", "i-- / '/' + eval(code)", "i++/'/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)",
     'obj. if(x) / eval(code) / 2', 'obj./* comment */if(x) / eval(code) / 2', 'obj?.\nwhile(x) / eval(code) / 2', 'obj.// c\nfor(x) / eval(code) / 2',
     `obj./* ${'c'.repeat(200)} */\n/* d */\n with(x) / eval(code) / 2`]) {
     assert.deepEqual(told(`${division}\n`).runsCode, { eval: [division.split('\n').length] }, `a division: ${division}`)
   }
   assert.deepEqual([...jsMatchAll('(a) / b / c')], [], 'a division twice')
+  assert.deepEqual([...jsMatchAll('a + /b/; a+++/c/; a - -/d/')].map(([token]) => token), ['/b/', '/c/', '/d/'], 'a regular expression after an odd run of `+` or `-`, an operator')
   assert.deepEqual([...jsMatchAll('if (a) / b /g')].map(([token]) => token), ['/ b /g'], 'a regular expression after a condition')
   // A reader that reads on past a match itself goes on from there: a template's own end, past one nested in it.
   const text = 'x = `${`\'`}`; y = "a"'
