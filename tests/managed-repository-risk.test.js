@@ -928,3 +928,34 @@ test('repository risk reads a team’s repositories or one, where there is such 
   assert.equal((await ask({ query: '?repo=1' })).status, 404, 'none connected')
   assert.equal((await ask({ query: '?team=team&repo=1' })).status, 400)
 })
+
+test('a repository GitHub renamed is scanned by its new name, and renamed here, its old name an alias of it', async t => {
+  const ask = await server(t, 'admin')
+  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main',
+    htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  const empty = '4b825dc642cb6eb9a060e54bf8d69288fbee4904', head = 'a'.repeat(40)
+  const metadata = { id: 1, full_name: 'org/renamed', private: false, visibility: 'public', default_branch: 'main' }
+  const asked = []
+  const answer = url => {
+    const { pathname } = new URL(url)
+    if (!pathname.startsWith('/repos/') && !pathname.startsWith('/repositories/')) return Response.json({}, { status: 404 })
+    asked.push(pathname)
+    if (pathname === '/repositories/1' || pathname === '/repos/org/renamed') return Response.json(metadata)
+    if (pathname === '/repos/org/renamed/commits/heads%2Fmain') return Response.json({ sha: head })
+    if (pathname === `/repos/org/renamed/git/commits/${head}`) return Response.json({ sha: head, tree: { sha: empty } })
+    if (pathname === `/repos/org/renamed/git/trees/${empty}`) return Response.json({ sha: empty, tree: [], truncated: false })
+    if (pathname.startsWith('/repos/org/renamed/')) return Response.json({}, { status: 404 })
+    return new Response(null, { status: 301, headers: { location: `https://api.github.com/repositories/1${pathname.slice('/repos/org/repo'.length)}` } })
+  }
+  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => answer(url)))
+  const scanned = await ask({ query: '?repo=1' })
+  assert.equal(scanned.status, 200)
+  const lines = scanned.text.split('\n').filter(Boolean).map(line => JSON.parse(line))
+  assert.deepEqual(lines.find(line => line.type === 'repo'), { type: 'repo', id: 1, commit: head, lockfiles: [] })
+  assert.ok(asked.includes('/repositories/1'))
+  assert.ok(asked.filter(path => path.startsWith('/repos/org/repo')).every(path => path === '/repos/org/repo'), 'its old name asked once, of its metadata')
+  assert.equal((await ask.db.listSelectedRepos())[0].fullName, 'org/renamed')
+  assert.deepEqual((await ask.db.listRepositoryAliases()).map(({ id: _id, ...alias }) => ({ ...alias })), [{ oldRepo: 'org/repo', oldPath: '', repoId: 1, newPath: '' }])
+  const again = (await ask({ query: '?repo=1' })).text.split('\n').filter(Boolean).map(line => JSON.parse(line))
+  assert.deepEqual(again[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/renamed' }] })
+})

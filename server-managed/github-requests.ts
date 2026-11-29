@@ -134,7 +134,9 @@ export const repoApi = (fullName: string) => `${GITHUB_API}/repos/${encodedPath(
 // share an outstanding read through its body; one GitHub answered with an
 // ETag is asked again If-None-Match, its body kept answering a 304
 // (taggedRead). POSTs only opt in for read-only GraphQL
-// queries (repository-history.ts), never for mutations or token mints.
+// queries (repository-history.ts), never for mutations or token mints. A
+// redirect is never followed: it fails as `github-moved` (github-errors.ts),
+// as GitHub answers of a repository renamed or transferred.
 export function githubJson(url: string, token: string | null, fetchImpl: typeof fetch, method: 'GET' | 'POST' = 'GET', body?: unknown,
   readOnly = method === 'GET'): Promise<unknown> {
   if (readOnly) return shareGithubRead(fetchImpl, JSON.stringify([url, token, method, body]), () => githubJson(url, token, fetchImpl, method, body, false))
@@ -149,7 +151,7 @@ export function githubJson(url: string, token: string | null, fetchImpl: typeof 
       res = await fetchImpl(url, {
         method,
         signal: AbortSignal.timeout(body === undefined ? 10_000 : 20_000),
-        redirect: 'error',
+        redirect: 'manual',
         headers: {
           ...githubHeaders(token), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(tagged ? { 'if-none-match': tagged.etag } : {}),

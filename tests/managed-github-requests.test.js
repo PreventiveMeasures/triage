@@ -220,3 +220,23 @@ test('POST requests, including GraphQL mutations, are never implicitly shared', 
   await Promise.all(reads)
   assert.equal(calls, 4)
 })
+
+test('a redirect is never followed: it fails as github-moved, with the repository by id GitHub sends it to, where it names one', async () => {
+  const { HttpError } = await import('@preventive/upstream/github.js')
+  const { upstreamGithub } = await import('../server-managed/github-errors.ts')
+  for (const [location, movedTo] of [['https://api.github.com/repositories/7', 7], ['https://api.github.com/repositories/7/branches?per_page=100', 7],
+    ['https://example.com/repositories/7', null], [null, null]]) {
+    const redirect = { asked: null }
+    const fetch = (_url, options) => {
+      redirect.asked = options.redirect
+      return Promise.resolve(new Response(null, { status: 301, headers: location ? { location } : {} }))
+    }
+    await assert.rejects(githubJson(`${url}/branches?per_page=100`, null, fetch), error => error.message === 'github-moved' && error.status === 502 && error.movedTo === movedTo)
+    assert.equal(redirect.asked, 'manual')
+    const headers = new Headers(location ? { location } : {})
+    await assert.rejects(upstreamGithub(() => Promise.reject(new HttpError(301, 'moved', headers))), error => error.message === 'github-moved' && error.movedTo === movedTo)
+  }
+  const failed = await githubJson(url, null, () => Promise.reject(new TypeError('fetch failed'))).catch(error => error)
+  assert.equal(failed.message, 'github-unreachable', 'GitHub not reached is told apart')
+  assert.equal(failed.movedTo, null)
+})

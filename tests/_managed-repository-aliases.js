@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { setup } from './_managed-mutation-safety.js'
 import { hashToken } from '../server-managed/crypto.ts'
+import { ourRepositoryNames } from '../server-managed/repository-aliases.ts'
 
 export async function checkRepositoryAliases(db) {
   const session = await setup(db), sid = hashToken(session.setCookie.split(';')[0].slice(4))
@@ -39,4 +40,58 @@ export async function checkRepositoryAliases(db) {
   await db.setUserRole(session.userId, 'admin')
   await db.deleteRepositoryAlias(sid, root.id)
   assert.deepEqual(await db.listRepositoryAliases(), [])
+}
+
+// A repository GitHub renamed or transferred is renamed here, its old name an
+// alias of the whole of it, but where GitHub gives that name to another
+// repository, or something here has it: a repository connected, active or
+// not, or an alias of a whole repository.
+export async function checkRepositoryRenames(db) {
+  const session = await setup(db), sid = hashToken(session.setCookie.split(';')[0].slice(4))
+  const connect = (repoId, fullName) => db.selectRepo({ repoId, fullName, private: false, installationId: null, defaultBranch: 'main',
+    htmlUrl: `https://github.com/${fullName}`, addedBy: session.userId }, Date.now())
+  const rename = (repoId, from, fullName, redirected = true) => db.renameRepository({ repoId, fullName, htmlUrl: `https://github.com/${fullName}` }, from, redirected)
+  const named = async repoId => (await db.listAllRepos()).find(repo => repo.repoId === repoId)
+  const aliases = async () => (await db.listRepositoryAliases()).map(({ id: _id, ...alias }) => ({ ...alias }))
+  const whole = (oldRepo, repoId) => ({ oldRepo, oldPath: '', repoId, newPath: '' })
+
+  assert.equal(await rename(1, 'org/repo1', 'Org/Renamed'), true)
+  assert.equal((await named(1)).fullName, 'Org/Renamed')
+  assert.equal((await named(1)).htmlUrl, 'https://github.com/Org/Renamed')
+  assert.deepEqual(await aliases(), [whole('org/repo1', 1)])
+  for (const github of ['org/repo1', 'ORG/RENAMED']) assert.deepEqual(await db.getRepositoryImportLocation(github, 'src'), { repoId: 1, directory: 'src' })
+  assert.equal(await rename(1, 'org/repo1', 'org/other'), false, 'no longer of the name it was renamed from')
+  assert.equal((await named(1)).fullName, 'Org/Renamed')
+  assert.equal(await rename(1, 'Org/Renamed', 'org/renamed'), true)
+  assert.equal((await named(1)).fullName, 'org/renamed')
+  assert.deepEqual(await aliases(), [whole('org/repo1', 1)], 'none of its name in another case')
+
+  // Another repository connected by that name, though inactive: none.
+  await connect(3, 'org/shared')
+  await db.deactivateRepo(3)
+  await connect(4, 'Org/Shared')
+  assert.equal(await rename(4, 'Org/Shared', 'org/four'), true)
+  assert.deepEqual(await aliases(), [whole('org/repo1', 1)])
+
+  // An alias of the whole of that name: kept as it is. One of a directory in
+  // it only: the alias of the whole beside it, which it is more specific than.
+  const legacy = await db.saveRepositoryAlias(sid, null, { oldRepo: 'org/repo2', oldPath: '', repoId: 1, newPath: 'two' })
+  assert.equal(await rename(2, 'org/repo2', 'org/second'), true)
+  assert.deepEqual(await aliases(), [whole('org/repo1', 1), { oldRepo: legacy.oldRepo, oldPath: '', repoId: 1, newPath: 'two' }])
+  await db.saveRepositoryAlias(sid, null, { oldRepo: 'org/second', oldPath: 'sub', repoId: 1, newPath: '' })
+  assert.equal(await rename(2, 'org/second', 'org/third'), true)
+  assert.deepEqual((await aliases()).filter(alias => alias.oldRepo === 'org/second'),
+    [whole('org/second', 2), { oldRepo: 'org/second', oldPath: 'sub', repoId: 1, newPath: '' }])
+  assert.deepEqual(await db.getRepositoryImportLocation('org/second', 'sub/x'), { repoId: 1, directory: 'x' })
+  assert.deepEqual(await db.getRepositoryImportLocation('org/second', 'other'), { repoId: 2, directory: 'other' })
+
+  // GitHub gives the old name to another repository since: none.
+  assert.equal(await rename(2, 'org/third', 'org/fourth', false), true)
+  assert.ok(!(await aliases()).some(alias => alias.oldRepo === 'org/third'))
+
+  // Our names: as connected, and each alias's of an active repository.
+  assert.deepEqual(new Set(await ourRepositoryNames(db)), new Set(['org/renamed', 'org/fourth', 'org/four', 'org/repo1', 'org/repo2', 'org/second']))
+  await db.deactivateRepo(2)
+  assert.deepEqual(new Set(await ourRepositoryNames(db)), new Set(['org/renamed', 'org/four', 'org/repo1', 'org/repo2', 'org/second']),
+    'org/second still by its alias of a directory, to repository 1')
 }

@@ -7,6 +7,9 @@ export class GithubApiError extends Error {
   retryAfter: number | null
   // What failed, where GitHub wasn't reached (githubUnreachable).
   detail: string | null
+  // The repository GitHub's redirect sends one asked of to, by its id, where
+  // it moved (githubMoved).
+  movedTo: number | null = null
   constructor(status: number, message: string, retryAfter: number | null = null, detail: string | null = null) {
     super(message)
     this.name = 'GithubApiError'
@@ -31,7 +34,25 @@ export function githubUnreachable(error: unknown, started: number): GithubApiErr
   return new GithubApiError(502, 'github-unreachable', null, `${failed}, after ${((Date.now() - started) / 1000).toFixed(1)}s`)
 }
 
+// The statuses of a redirect, and where GitHub's API sends a repository
+// renamed or transferred: to that repository by its id, then the rest of
+// what was asked of it.
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+const REPOSITORY_BY_ID = /^https:\/\/api\.github\.com\/repositories\/([1-9]\d{0,14})(?:[/?]|$)/u
+
+// A redirect GitHub answered, never followed, as it answers of a repository
+// renamed or transferred since it was named so: `github-moved`, with the id of
+// the repository it sends it to (`movedTo`), null where it names none.
+function githubMoved(location: string | null | undefined): GithubApiError {
+  const error = new GithubApiError(502, 'github-moved')
+  const id = REPOSITORY_BY_ID.exec(location ?? '')?.[1]
+  error.movedTo = id === undefined ? null : Number(id)
+  return error
+}
+export const isGithubMoved = (error: unknown): error is GithubApiError => error instanceof GithubApiError && error.message === 'github-moved'
+
 export async function throwGithubResponseError(res: Response): Promise<never> {
+  if (REDIRECTS.has(res.status)) throw githubMoved(res.headers?.get('location'))
   if (res.status === 403 || res.status === 429) {
     const body = await res.json().catch(() => null) as { message?: unknown } | null
     if (res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after')
@@ -57,6 +78,7 @@ export async function upstreamGithub<T>(request: () => Promise<T>): Promise<T> {
       // status handling, including rate limits, without exposing that text.
       if (error.status === 401) throw new GithubApiError(401, 'github-unauthorized')
       if (error.status === 404) throw new GithubApiError(404, 'github-not-found')
+      if (REDIRECTS.has(error.status)) throw githubMoved((error as { headers?: Headers }).headers?.get('location'))
       if (error.status === 429 || (error.status === 403 && /rate limit|abuse detection/iu.test(error.message))) {
         throw new GithubApiError(429, 'github-rate-limited', 60)
       }

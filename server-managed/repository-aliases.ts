@@ -22,6 +22,15 @@ export interface RepositoryAliasStore {
   saveRepositoryAlias(sessionId: string, id: string | null, input: unknown): Promise<RepositoryAlias>
   deleteRepositoryAlias(sessionId: string, id: string): Promise<void>
   getRepositoryImportLocation(github: string, directory: string, filePrefix?: string): Promise<{ repoId: number | null; directory: string }>
+  // Connected repository `repo.repoId`, which GitHub renamed or transferred
+  // since it was named `from`, named as GitHub names it now (`fullName`,
+  // `htmlUrl`), and `from` an alias of the whole of it, as reports and
+  // bundles made before name it: where GitHub still sends `from` to it
+  // (`redirected`) and nothing here has that name, no repository connected
+  // (active or not) nor an alias of a whole repository. Resolves whether it
+  // was renamed here: false where it is no longer named `from`, as where
+  // another request renamed it first.
+  renameRepository(repo: { repoId: number; fullName: string; htmlUrl: string }, from: string, redirected: boolean): Promise<boolean>
 }
 
 // Keep expensive inventory reads outside database transactions and skip them
@@ -34,6 +43,16 @@ export async function resolveRepositoryImportLocation(db: ManagedDb, github: str
     if (repositoryAliasNeedsFilePrefix(github, directory, aliases.filter(alias => active.has(alias.repoId)))) filePrefix = await loadFilePrefix()
   }
   return db.getRepositoryImportLocation(github, directory, filePrefix)
+}
+
+// The names our repositories go by: each active one's as connected, and each
+// alias's of one of them, as reports from before a rename name it
+// (renameRepository). For a finding's `repo` to tell ours by
+// (common/finding-repo.js ourRepoSlugs).
+export async function ourRepositoryNames(db: Pick<ManagedDb, 'listSelectedRepos' | 'listRepositoryAliases'>): Promise<string[]> {
+  const [repos, aliases] = await Promise.all([db.listSelectedRepos(), db.listRepositoryAliases()])
+  const active = new Set(repos.map(repo => repo.repoId))
+  return [...repos.map(repo => repo.fullName), ...aliases.filter(alias => active.has(alias.repoId)).map(alias => alias.oldRepo)]
 }
 
 function parseAlias(input: unknown): RepositoryAliasInput {
@@ -71,6 +90,21 @@ export function repositoryAliasMethods(db: ManagedSql): RepositoryAliasStore {
     async deleteRepositoryAlias(sessionId, id) {
       await sessionAdmin(db, sessionId)
       if (!(await db.prepare('DELETE FROM managed_repository_alias WHERE id = ?').run(id)).changes) throw new ManagedMutationError(404, 'no-alias')
+    },
+    async renameRepository(repo, from, redirected) {
+      if (!Number((await db.prepare('UPDATE managed_selected_repo SET full_name = ?, html_url = ?, updated_at = ? WHERE repo_id = ? AND full_name = ?')
+        .run(repo.fullName, repo.htmlUrl, Date.now(), repo.repoId, from)).changes)) return false
+      // Normalized as an administrator's is (parseAlias); none where only the
+      // name's case changed, which aliases never tell apart.
+      const old = reportRepoGithub({ repo: { github: from } })?.toLowerCase()
+      if (!redirected || !old || old === repo.fullName.toLowerCase()) return true
+      const taken = await db.prepare(`SELECT 1 AS taken FROM managed_selected_repo WHERE LOWER(full_name) = ?
+        UNION ALL SELECT 1 AS taken FROM managed_repository_alias WHERE old_repo = ? AND old_path = ''`).get(old, old)
+      if (!taken) {
+        await db.prepare(`INSERT INTO managed_repository_alias (id, old_repo, old_path, repo_id, new_path) VALUES (?, ?, '', ?, '')`)
+          .run(randomUUID(), old, repo.repoId)
+      }
+      return true
     },
     async getRepositoryImportLocation(github, directory, filePrefix = '') {
       const alias = matchRepositoryAlias(github, directory, await listRepositoryAliases(), filePrefix)

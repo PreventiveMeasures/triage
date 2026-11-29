@@ -15,6 +15,7 @@ import type { BlobStore } from './blob-store.ts'
 import type { BundleStore } from './bundle-store.ts'
 import type { ManagedBundle, ManagedDb, ReportRecord } from './db.ts'
 import { inTurns } from './queue.ts'
+import { ourRepositoryNames } from './repository-aliases.ts'
 
 const compress = promisify(gzip)
 const reportFormat = (filename: string) => extname(filename).toLowerCase()
@@ -88,7 +89,7 @@ async function lendSourcemapEdges(details: BundleDetails, bundle: ManagedBundle,
 // The repositories that are ours, so that a finding's `repo` none of them is
 // left out (common/finding-repo.js isStrayRepo).
 async function oursFor(db: ManagedDb, repo: { github: string | null }): Promise<Set<string>> {
-  return ourRepoSlugs([...(await db.listSelectedRepos()).map(selected => selected.fullName), repo.github])
+  return ourRepoSlugs([...await ourRepositoryNames(db), repo.github])
 }
 
 // Immutable report hashes share a derivative across duplicate uploads. Bundle

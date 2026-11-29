@@ -27,7 +27,7 @@ async function fixture(t, { github = {}, role = 'admin', app = config } = {}) {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push(String(url))
-    assert.equal(options.redirect, 'error')
+    assert.equal(options.redirect, 'manual', 'never followed')
     assert.match(options.headers.authorization, /^Bearer /u)
     if (String(url).endsWith('/installation')) {
       await github.beforeLookup?.(db, session)

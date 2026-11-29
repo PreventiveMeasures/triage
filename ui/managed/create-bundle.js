@@ -19,6 +19,7 @@ const BROWSE_ERRORS = {
   'github-status-403': 'GitHub denied this request. Check repository access and the GitHub App’s read permissions.',
   'github-unauthorized': 'GitHub authentication has expired or was revoked. Sign in again and check the repository App installation.',
   'github-unreachable': 'Could not connect to GitHub. Try again shortly.',
+  'github-moved': 'GitHub moved this repository, as when it is renamed. Try again shortly.',
 }
 
 async function browseRepository(route, params, signal) {
