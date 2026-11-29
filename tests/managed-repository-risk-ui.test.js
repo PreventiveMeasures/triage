@@ -2,6 +2,8 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, riskOf, scoreOf } from '../ui/managed/repository-risk.js'
+import { findingsCell } from '../ui/managed/repository-risk-actions.js'
+import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
 
 test('a package’s malware is told from npm’s registry or a mirror alike, but where its integrity differs from npm’s', () => {
@@ -145,8 +147,8 @@ test('packages only devDependencies need, in every lockfile that locks them, are
   assert.deepEqual(page._advisoryRows().map(row => [row.id, row.dev]), [['GHSA-crossenv', true], ['GHSA-eslint', true]], 'development\'s, malware among them')
   const advisories = templateText(page.render())
   assert.match(advisories, />eslint<\/a><span class="risk-dev" data-tooltip=Only devDependencies need these versions[^>]*>dev</u, 'the version apart, as its column has it')
-  assert.match(advisories, /aria-label=Which advisories>[^]*?aria-pressed=false[^]*?>All<span class="n">3<\/span><\/button>[^]*?aria-pressed=false[^]*?>Prod<span class="n">2<\/span><\/button>[^]*?aria-pressed=true[^]*?>Dev<span class="n">2<\/span><\/button><\/div><div class="risk-search"><input type="search"/u,
-    'beside the search, all first as of packages, each saying how many')
+  assert.match(advisories, /aria-label=Which advisories>[^]*?aria-pressed=false[^]*?>All<span class="n">3<\/span><\/button>[^]*?aria-pressed=false[^]*?>Prod<span class="n">2<\/span><\/button>[^]*?aria-pressed=true[^]*?>Dev<span class="n">2<\/span><\/button><button[^]*?>Actions<span class="n">0<\/span><\/button><\/div><div class="risk-search"><input type="search"/u,
+    'beside the search, all first as of packages, then the actions\', each saying how many')
   page._kind = 'all'
   assert.deepEqual(page._advisoryRows().map(row => [row.id, row.dev]), [['GHSA-crossenv', true], ['GHSA-eslint', true], ['GHSA-left-pad', false]], 'all, dev where production\'s has none')
   assert.match(templateText(page.render()), /<td class="mono risk-versions">9\.0\.0<\/td>/u, 'its versions in a column that wraps')
@@ -550,7 +552,8 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
   assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4>org\/b\/package-lock\.json/u, 'B to its alert')
   assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7>/u, 'C to its alert')
-  assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?<td class="mono"><4\.17\.21<\/td>/u, 'npm\'s range alone, not GitHub\'s beside it')
+  assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?data-tooltip=[^]*?\nAffected: <4\.17\.21\nVersions: 4\.17\.20\n/u, 'npm\'s range alone, in its advisory\'s tooltip, not GitHub\'s beside it')
+  assert.doesNotMatch(text, /<th>Affected<\/th>/u, 'no column of its own')
   page._tab = 'packages'
   assert.ok(templateText(page.render()).includes(`href=https://github.com/org/b/blob/${'a'.repeat(40)}/package-lock.json`), 'packages still link lockfiles')
 })
@@ -575,7 +578,7 @@ test('a Dependabot alert npm tells no advisory of is listed as its own, of the k
   ], 'development\'s: by its versions where locked, else its scope')
   page._tab = 'advisories'
   const text = templateText(page.render())
-  assert.match(text, /href=https:\/\/github\.com\/advisories\/GHSA-xvch-5gv4-984h [^>]*>GHSA-xvch-5gv4-984h<\/a>/u, 'its advisory on GitHub')
+  assert.match(text, /<a class=risk-advisory risk-moderate href=https:\/\/github\.com\/advisories\/GHSA-xvch-5gv4-984h [^]*?>GHSA-xvch-5gv4-984h<svg class="external-link-icon"/u, 'its advisory on GitHub')
   assert.match(text, />Prototype Pollution in minimist<\/span>/u)
 })
 
@@ -606,7 +609,7 @@ test('Dependabot alerts that couldn\'t be had are said small beside the advisori
   page._apply({ type: 'dependabot', repo: 1, error: 'dependabot-forbidden' })
   const status = () => /<p class="risk-dependabot" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1].replaceAll(/>\s+</gu, '> <') ?? null
   assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=org\/a: No access to Dependabot alerts>alerts unavailable for org\/a: No access to Dependabot alerts<\/span>/u)
-  assert.match(templateText(page.render()), />GHSA-35jh-r3h4-6jhm<\/a>/u, 'npm\'s advisories shown')
+  assert.match(templateText(page.render()), />GHSA-35jh-r3h4-6jhm<svg class="external-link-icon"/u, 'npm\'s advisories shown')
   for (const line of lockfileOf(2, 'package-lock.json', [locked('lodash', '4.17.20')])) page._apply(line)
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 4, 'package-lock.json', ['4.17.20'])] })
   page._apply({ type: 'dependabot', repo: 3, error: 'github-rate-limited' })
@@ -812,4 +815,63 @@ test('the files shown are all repositories\', or those with what couldn\'t be re
   page._files = 'workflows'
   assert.deepEqual([repos(), toggle()], [['org/two'], 'All 2 Couldn’t be read 1'], 'still asked for')
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read\s/u)
+})
+
+test('an advisory\'s id shown as the Actions tab shows one: linking to it in its severity\'s color, its tooltip what tells it apart', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  const url = 'https://github.com/advisories/GHSA-2345-6789-cfgh'
+  const osvAdvisory = { source: 'osv', id: 'GHSA-2345-6789-cfgh', title: 'ReDoS in debug', severity: 'moderate', url, aliases: ['CVE-2025-1234'], cvss: 5.3, cwe: ['CWE-1333'] }
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.3.4', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ ...osvAdvisory, ecosystem: 'npm', name: 'debug', range: '<4.3.5', versions: ['4.3.4'], malware: false }] },
+  ]) page._apply(line)
+  page._tab = 'advisories'
+  const link = text => /<a class=risk-advisory [^]*?<\/a>/u.exec(text)?.[0]
+  const shown = link(templateText(page.render()))
+  assert.match(shown, /data-tooltip=ReDoS in debug\nSeverity: Moderate, CVSS 5\.3\nAlso: CVE-2025-1234\nAffected: <4\.3\.5\nVersions: 4\.3\.4\nCWE: CWE-1333\nSource: OSV\s/u)
+  assert.equal(shown, link(templateText(findingsCell([{ ...osvAdvisory, id: 'advisory', advisory: osvAdvisory.id, range: '<4.3.5', versions: ['4.3.4'] }]))),
+    'the same as a reference\'s finding of it')
+  // Of many release lines, as minimatch's GHSA-7r86-cg39-jmmj: a line each.
+  const lines = link(templateText(findingsCell([{ ...osvAdvisory, id: 'advisory', advisory: osvAdvisory.id, range: '>= 10.0.0, < 10.2.3 || >= 9.0.0, < 9.0.7' }])))
+  assert.match(lines, /\nAffected: >= 10\.0\.0, < 10\.2\.3 \|\| >= 9\.0\.0, < 9\.0\.7\n/u, 'as text, joined')
+  assert.match(lines, /Affected<\/span><div><div class="compare-tip-version">>= 10\.0\.0, < 10\.2\.3<\/div><div class="compare-tip-version">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
+    'in its tooltip, a line each')
+})
+
+test('the advisories of the actions the workflows use listed with npm\'s: apart, and among all, one row of an advisory and an action, where each is used', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  const sha = 'c'.repeat(40), url = 'https://github.com/advisories/GHSA-mrrh-fwg8-r2c3'
+  const leak = { id: 'advisory', severity: 'high', advisory: 'GHSA-mrrh-fwg8-r2c3', title: 'Leaks secrets', url, source: 'osv', range: '< 46.0.1' }
+  const workflow = `on: push\njobs:\n  a:\n    steps:\n      - uses: tj-actions/changed-files@v45\n      - uses: tj-actions/changed-files@${sha}\n      - uses: other/act@v1\n`
+  const resolved = (key, findings, commit = sha, tags = []) => ({ type: 'action', key, repository: { fullName: key.replace(/@.*$/u, ''), private: false }, commit, at: 'tag', tags, uses: [], findings })
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.3.4', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ id: 'GHSA-debug', name: 'debug', title: 'ReDoS', severity: 'moderate', url: null, versions: ['4.3.4'], malware: false }] },
+    { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
+    { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow) },
+    resolved('tj-actions/changed-files@v45', [{ ...leak, versions: ['v45.0.0'] }], 'a'.repeat(40), ['v45.0.0', 'v45']),
+    resolved(`tj-actions/changed-files@${sha}`, [{ ...leak, versions: [sha] }]),
+    resolved('other/act@v1', [{ id: 'advisory', severity: 'moderate', unrated: true, advisory: 'GHSA-unrated', versions: ['v1.0.0'] }], 'b'.repeat(40), ['v1.0.0', 'v1']),
+  ]) page._apply(line)
+  page._kind = 'actions'
+  assert.deepEqual(page._advisoryRows().map(row => [row.id, row.name, [...row.versions], row.severity ?? null, row.usedIn.map(({ line }) => line)]), [
+    ['GHSA-mrrh-fwg8-r2c3', 'tj-actions/changed-files', ['aaaaaaa (v45.0.0, v45)', 'ccccccc'], 'high', [5, 6]],
+    ['GHSA-unrated', 'other/act', ['bbbbbbb (v1.0.0, v1)'], null, [7]],
+  ], 'one row of an advisory and an action, at each commit its references run with its tags; one unrated of no severity')
+  page._kind = 'all'
+  assert.deepEqual(page._advisoryRows().map(row => row.id), ['GHSA-mrrh-fwg8-r2c3', 'GHSA-debug', 'GHSA-unrated'], 'among npm\'s, the most severe first')
+  page._tab = 'advisories'
+  const text = templateText(page.render())
+  assert.match(text, />Advisories<span class="n">3<\/span>/u, 'counted on its tab')
+  assert.match(text, />All<span class="n">3<\/span>[^]*?>Prod<span class="n">1<\/span>[^]*?>Dev<span class="n">0<\/span>[^]*?>Actions<span class="n">2<\/span>/u)
+  assert.match(text, new RegExp(String.raw`<a class="risk-name mono" href=https://github\.com/tj-actions/changed-files target="_blank"\s+rel="noopener noreferrer">tj-actions/changed-files</a></span></td>\s*` +
+    String.raw`<td class="mono risk-versions"><span class="risk-pin">aaaaaaa \(v45\.0\.0, v45\)</span>, <span class="risk-pin">ccccccc</span></td>`, 'u'),
+    'its repository on GitHub as the Actions tab names it, each commit cut short with its tags, kept on a line')
+  assert.match(text, /org\/one\/\.github\/workflows\/ci\.yml:5[^]*?org\/one\/\.github\/workflows\/ci\.yml:6/u, 'where each is used')
 })

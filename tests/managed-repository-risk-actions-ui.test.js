@@ -47,6 +47,8 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.deepEqual(page._metrics().filter(({ label }) => label === 'Repositories' || label.startsWith('Actions')).map(({ label, value, of, split }) => [label, value, of, split]),
     [['Repositories', 1, 1, [['workflows', 1, 1]]], ['Actions', 3, 3, undefined], ['Actions flagged', 3, undefined, undefined]], 'the workflows read told with the repositories')
   assert.match(text, /<th>Uses<\/th><th>Pinned to<\/th><th>Findings<\/th>/u)
+  assert.match(text, /<td class=risk-step><span class="risk-package">[^]*?curl -fsSL https:\/\/x\/i\.sh \| bash/u, 'a step\'s command in a cell that wraps')
+  assert.doesNotMatch(text, /<td class=risk-step><span class="risk-package">(?:(?!<\/td>)[^])*<a class="risk-name mono"/u, 'a reference\'s not')
   const rows = page._actions.rows('all')
   assert.deepEqual(rows.map(row => row.name ?? row.key), ['third/party@v1', 'curl -fsSL https://x/i.sh | bash', 'npx left-pad', 'deep/dep@main', `actions/checkout@${SHA('c')} # v4.2.0`])
   const party = rows[0]
@@ -137,20 +139,21 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
   const cell = templateText(findingsCell(row.findings))
   const items = cell.split('<li ').slice(1)
   assert.doesNotMatch(cell, /A published advisory/u, 'none prefixed with what an advisory is')
-  assert.match(items[0], new RegExp(String.raw`^class=risk-moderate\s+data-tooltip=Leaks secrets\nSeverity: Moderate, CVSS 5\.3\nAlso: CVE-2025-1234\nAffected: < 1\.1\.0\nRuns: v1\.0\.0\nCWE: CWE-200\nSource: OSV ` +
+  assert.match(items[0], new RegExp(String.raw`^class=risk-moderate><a class=risk-advisory risk-moderate href=${url} target="_blank" rel="noopener noreferrer" ` +
+    String.raw`data-tooltip=Leaks secrets\nSeverity: Moderate, CVSS 5\.3\nAlso: CVE-2025-1234\nAffected: < 1\.1\.0\nVersions: v1\.0\.0\nCWE: CWE-200\nSource: OSV\s+` +
     String.raw`\.tooltipContent=<div class="compare-tip"><div class="compare-tip-head">Leaks secrets</div>\s*<div class="compare-tip-rows"><span class="compare-tip-label">Severity</span><span>Moderate, CVSS 5\.3</span>` +
-    String.raw`<span class="compare-tip-label">Also</span><span>CVE-2025-1234</span><span class="compare-tip-label">Affected</span><span>< 1\.1\.0</span>` +
-    String.raw`<span class="compare-tip-label">Runs</span><span>v1\.0\.0</span><span class="compare-tip-label">CWE</span><span>CWE-200</span><span class="compare-tip-label">Source</span><span>OSV</span></div></div>>` +
-    String.raw`<a class="risk-advisory" href=${url} target="_blank" rel="noopener noreferrer">GHSA-2345-6789-cfgh<svg class="external-link-icon"`, 'u'),
-  'its tooltip what tells it apart, its id linking to it')
-  assert.match(items[1], /^class=risk-critical\s+data-tooltip=Kind: Malware, not a vulnerability\nSeverity: Critical\nRuns: v1\.0\.0 [^]*<div class="compare-tip-head">MAL-2025-1<\/div>[^]*>MAL-2025-1<\/li>/u,
+    String.raw`<span class="compare-tip-label">Also</span><span>CVE-2025-1234</span><span class="compare-tip-label is-top">Affected</span><div><div class="compare-tip-version">< 1\.1\.0</div></div>` +
+    String.raw`<span class="compare-tip-label">Versions</span><span>v1\.0\.0</span><span class="compare-tip-label">CWE</span><span>CWE-200</span><span class="compare-tip-label">Source</span><span>OSV</span></div></div>>` +
+    String.raw`GHSA-2345-6789-cfgh<svg class="external-link-icon"`, 'u'),
+  'its id linking to it, in its severity\'s color, its tooltip what tells it apart')
+  assert.match(items[1], /^class=risk-critical><span class=risk-advisory risk-critical data-tooltip=Kind: Malware, not a vulnerability\nSeverity: Critical\nVersions: v1\.0\.0 [^]*<div class="compare-tip-head">MAL-2025-1<\/div>[^]*>MAL-2025-1<\/span><\/li>/u,
     'one of no title headed by its id, of no link plain')
-  assert.match(items[2], /data-tooltip=Severity: Unrated\nRuns: v1\.0\.0 [^]*>GHSA-3456-789c-fghj<\/li>/u, 'one its source rates none unrated, its link to no web page none')
-  assert.match(items[3], /^class=risk-notice\s+data-tooltip=Its advisories couldn’t be had: asked again by the next scan\. \.tooltipContent=>Advisories unavailable</u)
+  assert.match(items[2], /data-tooltip=Severity: Unrated\nVersions: v1\.0\.0 [^]*>GHSA-3456-789c-fghj<\/span><\/li>/u, 'one its source rates none unrated, its link to no web page none')
+  assert.match(items[3], /^class=risk-notice\s+data-tooltip=Its advisories couldn’t be had: asked again by the next scan\.>Advisories unavailable</u)
 })
 
 test('a comment beside a pin its commit doesn\'t hold says the tags on it, and the branch it names without it', () => {
-  const said = finding => /data-tooltip=([^]*?) \.tooltipContent/u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }])))[1]
+  const said = finding => /data-tooltip=([^]*?)>Comment mismatch</u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }])))[1]
   assert.equal(said({ comment: 'v1.0.0', tags: ['v1.1.0'] }), 'The version or branch the comment beside it names isn’t this commit’s.\n# v1.0.0, tags here: v1.1.0')
   assert.equal(said({ comment: 'main', tags: [], branch: 'main' }), 'The version or branch the comment beside it names isn’t this commit’s.\n# main, not in the history of branch main; no tag is on it')
 })

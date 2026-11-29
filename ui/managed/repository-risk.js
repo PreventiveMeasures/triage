@@ -20,6 +20,7 @@ import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
+import { advisoryId } from './repository-risk-advisory.js'
 import '../view/repository-selector.js'
 import commonStyles from './styles/common.css'
 import linksStyles from './styles/links.css'
@@ -129,6 +130,9 @@ const DIFFERS_SAID = 'Its lockfile’s integrity, a mirror’s, isn’t npm’s 
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
 // Yarn 1's); development where only devDependencies do. Malware's either way.
 const KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
+// Advisories of those, and of the actions and reusable workflows the
+// workflows use; all's of both.
+const ADVISORY_KINDS = { ...KINDS, actions: 'Actions' }
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
@@ -653,7 +657,35 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (needed.length > 0 || neededIn.length > 0) kinds.production.push({ ...of(needed, neededIn), dev: false })
       if (dev.length > 0 || devIn.length > 0) kinds.development.push({ ...of(dev, devIn), dev: true })
     }
+    kinds.actions = this._actionAdvisories()
+    kinds.all.push(...kinds.actions)
     return kinds
+  }
+
+  // The advisories of the actions and reusable workflows the workflows use,
+  // as the Actions tab tells them of each reference: one row of an advisory
+  // and the repository it is of, its versions the commits its references
+  // run, cut short as GitHub shows one, with the tags on each
+  // (`a012345 (v4.3.2, v4)`), and where they are used.
+  _actionAdvisories() {
+    const rows = new Map()
+    for (const ref of this._actions.rows('actions')) {
+      const name = ref.line?.repository?.fullName ?? ref.line?.repo ?? ref.uses?.repo
+      for (const finding of name ? ref.findings : []) {
+        if (finding.id !== 'advisory') continue
+        const key = `${finding.advisory}\0${name.toLowerCase()}`
+        let row = rows.get(key)
+        if (!row) {
+          const { id: _id, advisory, range: _range, versions: _versions, ...told } = finding
+          rows.set(key, row = { ...told, kind: 'action', id: advisory, name, severity: finding.unrated ? undefined : finding.severity, malware: Boolean(finding.malware),
+            ranges: new Set(), versions: new Set(), usedIn: [] })
+        }
+        if (finding.range) row.ranges.add(finding.range)
+        if (ref.line?.commit) row.versions.add(`${ref.line.commit.slice(0, 7)}${ref.line.tags?.length ? ` (${ref.line.tags.join(', ')})` : ''}`)
+        row.usedIn.push(...ref.usedIn.filter(used => !row.usedIn.some(each => JSON.stringify(each) === JSON.stringify(used))))
+      }
+    }
+    return [...rows.values()]
   }
 
   // Malware first, then the most severe.
@@ -707,7 +739,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   _tabs() {
-    const tabs = [['packages', 'Packages'], ['advisories', counted('Advisories', this._advisories.size)], ['actions', counted('Actions', this._actions.rows('actions').length)]]
+    const tabs = [['packages', 'Packages'], ['advisories', counted('Advisories', this._advisories.size + this._actionAdvisories().length)],
+      ['actions', counted('Actions', this._actions.rows('actions').length)]]
     return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
   }
 
@@ -972,13 +1005,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []]
       .filter(lockfile => lockfile.advisoriesError).map(lockfile => `${repo.fullName}/${lockfile.path}`))
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need' }[this._kind]
-    const none = this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
+    const none = this._kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
+      : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     return html`<section class="risk-section" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', KINDS, Object.fromEntries(Object.keys(KINDS).map(kind => [kind, kinds[kind].length])), this._kind, kind => { this._kind = kind })}${this._search(rows.length, kinds[this._kind].length, 'advisories')}`)}
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', ADVISORY_KINDS, Object.fromEntries(Object.keys(ADVISORY_KINDS).map(kind => [kind, kinds[kind].length])), this._kind, kind => { this._kind = kind })}${this._search(rows.length, kinds[this._kind].length, 'advisories')}`)}
       ${this._dependabotStatus()}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
-      ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Affected</th><th>Used in</th>`,
-        row => `${row.id}\0${row.name}`, row => this._advisoryRow(row, links))}
+      ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links))}
     </section>`
   }
 
@@ -1010,7 +1044,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const name = row.kind === 'action' ? html`<span data-tooltip=${row.key}>${row.key.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
     const status = row.line?.error ? failure(row.line) : row.kind === 'action' && !row.line ? this._pending('Resolving…', 'Not resolved') : nothing
     return html`<tr>
-      <td><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
+      <td class=${row.kind === 'step' ? 'risk-step' : nothing}><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
         ? html`<a class="risk-name mono" href=${href} target="_blank" rel="noopener noreferrer">${name}</a>` : html`<span class="mono">${name}</span>`}</span></td>
       <td class="mono">${pinnedTo(row.line) ?? status}</td>
       <td>${row.findings.length > 0 ? findingsCell(row.findings) : row.line && !row.line.error ? html`<span class="risk-none">None found</span>` : nothing}</td>
@@ -1031,18 +1065,22 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return usedInCell(used, links, undefined, 'places')
   }
 
+  // An npm package's advisory, or an action's, as the Actions tab names one:
+  // its repository on GitHub, each commit it runs with its tags kept on one
+  // line, and the workflows' lines using it.
   _advisoryRow(row, links) {
-    const versions = [...row.versions]
+    const action = row.kind === 'action', versions = [...row.versions]
     const severity = row.malware ? 'critical' : row.severity
     return html`<tr>
-      <td>${packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
-      <td class="mono risk-versions">${versions.join(', ')}</td>
+      <td>${action ? html`<span class="risk-package">${icon(GITHUB_ICON_SVG)}<a class="risk-name mono" href=${`https://github.com/${row.name}`} target="_blank"
+        rel="noopener noreferrer">${row.name}</a></span>`
+        : packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
+      <td class="mono risk-versions">${action ? versions.map((pin, at) => html`${at === 0 ? '' : ', '}<span class="risk-pin">${pin}</span>`) : versions.join(', ')}</td>
       <td>${row.malware ? html`<span class="risk-chip risk-critical">Malware</span>`
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
-      <td class="mono">${isHttpUrl(row.url) ? html`<a href=${row.url} target="_blank" rel="noopener noreferrer">${row.id}</a>` : row.id}</td>
+      <td class="mono">${advisoryId({ ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source })}</td>
       <td><span class="risk-clip" data-tooltip-truncated data-tooltip=${row.title ?? nothing}>${row.title ?? ''}</span></td>
-      <td class="mono">${[...row.ranges].join(' || ')}</td>
-      <td>${usedInCell(row.usedIn, links, row.alerts)}</td>
+      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts)}</td>
     </tr>`
   }
 

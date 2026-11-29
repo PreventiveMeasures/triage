@@ -4692,6 +4692,8 @@ a.npm-compare-publisher {
 .compare-tip-head, .compare-tip-note, .compare-tip-label { color: var(--muted); }
 .compare-tip-head { font-size: .66rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .compare-tip-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: .3rem .8rem; }
+/* A label beside a list of lines (an advisory's ranges, a line each) by its first. */
+.compare-tip-label.is-top { align-self: start; }
 .compare-tip-version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-tip-said { display: flex; align-items: center; gap: .45rem; }
 .compare-tip-count { min-width: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
