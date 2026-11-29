@@ -170,7 +170,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AvatarStore, CachedAvatar } from './avatar-store.ts'
 import type { BlobStore, OpenedBlob } from './blob-store.ts'
 import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundleHashes } from './bundle.ts'
-import { resolveRepositoryImportLocation } from './repository-aliases.ts'
+import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
 import type { ManagedConfig } from './config.ts'
 import type { BundleBuildConditions, BundleProvenance, BundleReuse, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo, StoredUser, TriageEventRow } from './db.ts'
 import type { OriginGate } from '../server-common/origin.ts'
@@ -1577,10 +1577,18 @@ async function repositoryBrowserUser(deps: ManagedHttpDeps, userId: string) {
   return { githubUserId, token }
 }
 
-// The repository browser's reader of `repo` (repository-browser.ts), with
-// user `userId`'s own GitHub access.
+// The repository browser of `user` (repository-browser.ts), with their own
+// GitHub access. A repository GitHub renamed or transferred since it was
+// connected is renamed here as it reads it, its old name an alias of it
+// where that names nothing else (renameRepository).
+function repositoryBrowser(deps: ManagedHttpDeps, user: Awaited<ReturnType<typeof repositoryBrowserUser>>) {
+  return createRepositoryBrowser(deps.config, user, undefined, async (repo, from, redirected) => { await deps.db.renameRepository(repo, from, redirected) })
+}
+
+// The repository browser's reader of `repo`, with user `userId`'s own GitHub
+// access.
 async function repositoryReader(deps: ManagedHttpDeps, userId: string, repo: SelectedRepo) {
-  return createRepositoryBrowser(deps.config, await repositoryBrowserUser(deps, userId)).reader(repo)
+  return repositoryBrowser(deps, await repositoryBrowserUser(deps, userId)).reader(repo)
 }
 
 // After a catalog response: read the commit details it lacked with this
@@ -1592,7 +1600,7 @@ async function backfillCatalogCommits(deps: ManagedHttpDeps, userId: string, mis
     // Read once for the repositories the backfill reaches, not once each.
     const repo = (await (repos ??= deps.db.listAllRepos())).find(item => item.repoId === repoId)
     if (!repo) return null
-    browser ??= createRepositoryBrowser(deps.config, await repositoryBrowserUser(deps, userId))
+    browser ??= repositoryBrowser(deps, await repositoryBrowserUser(deps, userId))
     return browser.reader(repo)
   }).catch(err => { console.warn('managed: commit backfill failed:', err) })
 }
@@ -3544,7 +3552,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   res.on('close', () => { controller.abort() })
   res.setTimeout(REPO_RISK_IDLE_MS, () => res.destroy())
   const user = await repositoryBrowserUser(deps, s.user.id)
-  const browser = createRepositoryBrowser(deps.config, user)
+  const browser = repositoryBrowser(deps, user)
   const scopes = new Map<string, Promise<boolean>>()
   const teamScoped = (name: string) => {
     const scope = npmPackageScope(name)
@@ -4409,7 +4417,7 @@ async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps:
     if (data == null) { sendJson(res, 422, { error: 'unreadable-report' }); return }
     const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], await reportIds(data))
     // Without a finding's `repo` none of ours (common/finding-repo.js isStrayRepo).
-    const ours = ourRepoSlugs([...(await deps.db.listSelectedRepos()).map(repo => repo.fullName), access.repo.github])
+    const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github])
     envelope = { data: withoutStrayRepos(data, ours), repo: access.repo, ...(links.length > 0 ? { links } : {}) }
   }
   // Link decryption and finding-ID backfill can outlast access or link changes.
@@ -4450,7 +4458,7 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   const reports = new Map(snapshot.reports.map(report => [report.id, report]))
   // The repositories that are ours, for a finding's `repo` none of them
   // (common/finding-repo.js isStrayRepo), which every report sent leaves out.
-  const selected = (await deps.db.listSelectedRepos()).map(repo => repo.fullName)
+  const selected = await ourRepositoryNames(deps.db)
   if (reports.size !== ids.length) { sendJson(res, 404, { error: 'no-report' }); return }
   const storedBytes = snapshot.reports.reduce((total, report) => total + report.byteSize, 0)
   if (storedBytes > MAX_REPORT_QUERY_BYTES) { sendJson(res, 413, { error: 'batch-too-large' }); return }

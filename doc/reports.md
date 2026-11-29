@@ -57,6 +57,9 @@ A Stasis bundle also matches by the directory all its files share, when that par
 Aliases only set the detected location of new reports and bundles, and explicit locations override them.
 Editing an alias or connecting a repository moves no existing content, and findings, file paths and hashes never change.
 
+A repository renamed or transferred on GitHub is renamed here, by its GitHub ID, once a page reads it from GitHub, as the code viewer or a risk scan does.
+Its old name becomes an alias of its root, unless GitHub has given that name to another repository since, or a connected repository, active or not, or an alias of a whole repository already has it here.
+
 ## Team workspaces
 
 A team's view combines the published reports inside its repository paths.

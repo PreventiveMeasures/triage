@@ -54,6 +54,7 @@ const ERRORS = {
   'github-unauthorized': 'GitHub sign-in expired',
   'github-rate-limited': 'GitHub rate limit reached',
   'github-unreachable': 'GitHub unreachable',
+  'github-moved': 'Moved on GitHub',
   'github-malformed': 'GitHub answered unexpectedly',
   'unsupported-format': 'Format not read',
   'lockfile-unreadable': 'Unreadable',

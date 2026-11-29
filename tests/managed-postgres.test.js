@@ -1,5 +1,5 @@
 import { checkLinkReports } from './_managed-link-reports.js'
-import { checkRepositoryAliases } from './_managed-repository-aliases.js'
+import { checkRepositoryAliases, checkRepositoryRenames } from './_managed-repository-aliases.js'
 import { checkManagedIssueFixes } from './_managed-issue-fixes.js'
 import { checkHiddenTeams } from './_managed-hidden-teams.js'
 import { checkViewSessions } from './_managed-view-sessions.js'
@@ -376,6 +376,11 @@ test('Postgres adds dependency review to existing repositories, off', async t =>
 test('Postgres repository aliases share matching, validation and authorization semantics', async t => {
   const { db } = await database(t)
   await checkRepositoryAliases(db)
+})
+
+test('Postgres renames a repository GitHub renamed, its old name an alias of it where that names nothing else', async t => {
+  const { db } = await database(t)
+  await checkRepositoryRenames(db)
 })
 
 test('Postgres migrates repository aliases and retains rows across restart', async t => {

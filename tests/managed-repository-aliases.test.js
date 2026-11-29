@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { brotliCompressSync } from 'node:zlib'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { bundleIntegrity } from '../server-managed/bundle.ts'
-import { checkRepositoryAliases } from './_managed-repository-aliases.js'
+import { checkRepositoryAliases, checkRepositoryRenames } from './_managed-repository-aliases.js'
 import { config, harness, memoryStore, setup } from './_managed-mutation-safety.js'
 import { createSession } from '../server-managed/session.ts'
 
@@ -22,6 +22,12 @@ test('SQLite aliases validate, select the longest directory boundary and enforce
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   await checkRepositoryAliases(db)
+})
+
+test('SQLite renames a repository GitHub renamed, its old name an alias of it where that names nothing else', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  await checkRepositoryRenames(db)
 })
 
 test('aliases assign new reports and bundles without modifying bytes, paths, findings or identities', async t => {

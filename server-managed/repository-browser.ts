@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { ManagedConfig } from './config.ts'
 import type { SelectedRepo } from './db.ts'
-import { type GithubIdentity, READ_PERMISSIONS, githubRepoPermission, githubUserIdentity, repoAccessToken } from './github-app.ts'
-import { GithubApiError } from './github-errors.ts'
-import { encodedPath, githubJson, onTokenRejected, repoApi } from './github-requests.ts'
+import { type GithubIdentity, READ_PERMISSIONS, githubRepoPermission, githubUserIdentity, publicRepositoryName, repoAccessToken } from './github-app.ts'
+import { GithubApiError, isGithubMoved } from './github-errors.ts'
+import { GITHUB_API, encodedPath, githubJson, onTokenRejected, repoApi } from './github-requests.ts'
 import { SHA } from './github-values.ts'
 import { MAX_PACKAGE_BYTES, readConfigEntryPoints, readPackageEntryPoints } from './package-entry-points.ts'
 import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG } from './stasis-config.ts'
@@ -41,6 +41,16 @@ export function scopedDirectory(path: string, scopes: (string | null)[]): Reposi
 
 interface RepositoryBrowserUser { githubUserId: number | null; token: string | null }
 
+// Told of a repository GitHub renamed or transferred since it was connected,
+// once a reader has named it as GitHub names it now (`repo`, its `fullName`
+// and `htmlUrl`): its name before (`from`), and whether GitHub still sends
+// that name to it (`redirected`), as it does unless another repository has
+// taken the name since. For the name to be kept (http.ts).
+export type RepositoryRenamed = (repo: SelectedRepo, from: string, redirected: boolean) => Promise<void>
+
+// A repository's page on GitHub, by its name.
+export const githubRepositoryUrl = (fullName: string) => `https://github.com/${fullName}`
+
 function credentialFailure(err: unknown): err is GithubApiError {
   return err instanceof GithubApiError && ([401, 404].includes(err.status) || err.message === 'github-status-403')
 }
@@ -74,16 +84,20 @@ function verdictCache(config: ManagedConfig, user: RepositoryBrowserUser, repo: 
   if (!(keepMs > 0)) return null
   const kept = accessVerdicts.get(fetchImpl) ?? new Map<string, AccessVerdict>()
   accessVerdicts.set(fetchImpl, kept)
-  // The token hashed with the rest, never kept as it is.
-  const key = createHash('sha256').update(JSON.stringify([user.githubUserId, user.token, repo.repoId, repo.fullName.toLowerCase(), repo.installationId, config.githubAppId])).digest('hex')
+  // The token hashed with the rest, never kept as it is; the repository by
+  // its name as the reader names it now (currentMetadata).
+  const keyed = () => createHash('sha256').update(JSON.stringify([user.githubUserId, user.token, repo.repoId, repo.fullName.toLowerCase(), repo.installationId,
+    config.githubAppId])).digest('hex')
   return {
     get() {
+      const key = keyed()
       const verdict = kept.get(key)
       if (verdict && verdict.until > Date.now()) return verdict
       kept.delete(key)
       return undefined
     },
     set(verdict) {
+      const key = keyed()
       kept.delete(key)
       kept.set(key, { ...verdict, until: Date.now() + keepMs, userToken: user.token ? hashed(user.token) : null })
       while (kept.size > MAX_ACCESS_VERDICTS) kept.delete(kept.keys().next().value!)
@@ -93,8 +107,11 @@ function verdictCache(config: ManagedConfig, user: RepositoryBrowserUser, repo: 
 
 // Create once per HTTP request. Coalesce concurrent credential lookups, and
 // keep GitHub's answer on each user's access to each repository a while
-// (verdictCache), never sharing credentials or answers across users.
-export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryBrowserUser, fetchImpl: typeof fetch = globalThis.fetch) {
+// (verdictCache), never sharing credentials or answers across users. A
+// repository GitHub renamed or transferred is read by the name GitHub gives
+// it now, `renamed` told (currentMetadata).
+export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryBrowserUser, fetchImpl: typeof fetch = globalThis.fetch,
+  renamed?: RepositoryRenamed) {
   const tokens = new Map<number, Promise<string | null>>()
   let identity: Promise<GithubIdentity> | undefined
   // The user as GitHub tells them, asked once a request.
@@ -109,6 +126,9 @@ export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryB
     return identity
   }
   return {
+    // A reader of `repo`, which, where GitHub renamed or transferred it,
+    // names `repo` as GitHub does now (its `fullName` and `htmlUrl`), for the
+    // reads a request makes of it beside the reader's.
     reader(repo: SelectedRepo) {
       const installationToken = () => {
         if (repo.installationId == null) return Promise.resolve(null)
@@ -124,7 +144,7 @@ export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryB
       // Its Dependabot alerts, with the token of the installation GitHub tells
       // covers it, where the user's own access lets them see them
       // (dependabot-access.ts).
-      return repositoryReader(repo, user.token, installationToken, getIdentity, fetchImpl, verdictCache(config, user, repo, fetchImpl)).then(reader => ({ ...reader,
+      return repositoryReader(repo, user.token, installationToken, getIdentity, fetchImpl, verdictCache(config, user, repo, fetchImpl), renamed).then(reader => ({ ...reader,
         dependabotAlerts: () => appDependabotAlerts(config, repo, { identity: getIdentity, permission: reader.permission }, fetchImpl) }))
     },
   }
@@ -151,27 +171,51 @@ export async function repositoryTreeFiles(fullName: string, token: string | null
 
 type Access = { data: RepoMetadata; token: string | null; level: string | null }
 
+// The metadata of `repo` as GitHub has it now (`metadata`, of a URL): asked by
+// its name, else, where GitHub moved that name (a rename or a transfer:
+// github-moved) or names another repository by it since, by its id,
+// which neither changes. Where GitHub names it otherwise now, `repo` is named
+// so, and `renamed` told. Throws where GitHub tells of no repository of its id.
+async function currentMetadata(repo: SelectedRepo, metadata: (url: string) => Promise<unknown>, renamed: RepositoryRenamed | undefined): Promise<RepoMetadata> {
+  let movedTo: number | null = null, named: RepoMetadata | null = null
+  try { named = await metadata(repoApi(repo.fullName)) as RepoMetadata } catch (err) {
+    if (!isGithubMoved(err)) throw err
+    movedTo = err.movedTo
+  }
+  const data = named?.id === repo.repoId ? named : await metadata(`${GITHUB_API}/repositories/${repo.repoId}`) as RepoMetadata
+  if (data?.id !== repo.repoId || typeof data.full_name !== 'string') throw new GithubApiError(404, 'no-repository')
+  if (data.full_name !== repo.fullName) {
+    // Only a name of GitHub's form is ever read by, or kept.
+    if (publicRepositoryName(data.full_name) !== data.full_name) throw new GithubApiError(502, 'github-malformed')
+    const from = repo.fullName
+    repo.fullName = data.full_name
+    repo.htmlUrl = githubRepositoryUrl(data.full_name)
+    await renamed?.(repo, from, movedTo === repo.repoId || named?.id === repo.repoId)
+  }
+  return data
+}
+
 // GitHub asked whether the user may read `repo`: its metadata, read with
 // `token` (the reader's credential so far), else the installation's, else
-// none; and of one not public, the user's permission, read with the
-// installation's. What it told, the token reading it, and the level asked.
+// none (currentMetadata, `repo` named as GitHub names it now); and of one not
+// public, the user's permission, read with the installation's. What it told,
+// the token reading it, and the level asked.
 async function askAccess(repo: SelectedRepo, start: string | null, userToken: string | null, installationToken: () => Promise<string | null>,
-  getIdentity: () => Promise<GithubIdentity>, fetchImpl: typeof fetch): Promise<Access> {
-  const base = repoApi(repo.fullName)
+  getIdentity: () => Promise<GithubIdentity>, fetchImpl: typeof fetch, renamed: RepositoryRenamed | undefined): Promise<Access> {
   let token = start
-  const metadata = async () => {
-    try { return await githubJson(base, token, fetchImpl) }
+  const metadata = async (url: string) => {
+    try { return await githubJson(url, token, fetchImpl) }
     catch (err) {
       if (!token || !credentialFailure(err)) throw err
       const fallback = await installationToken()
       if (fallback && fallback !== token) {
         token = fallback
-        try { return await githubJson(base, token, fetchImpl) } catch (fallbackError) { if (!credentialFailure(fallbackError)) throw fallbackError }
+        try { return await githubJson(url, token, fetchImpl) } catch (fallbackError) { if (!credentialFailure(fallbackError)) throw fallbackError }
       }
       // Anonymous fallback is only for unavailable credentials, never rate
       // limits, network errors, or GitHub outages.
       token = null
-      return githubJson(base, token, fetchImpl)
+      return githubJson(url, token, fetchImpl)
     }
   }
   // A repository last known private asks who the user is, and mints the
@@ -186,10 +230,7 @@ async function askAccess(repo: SelectedRepo, start: string | null, userToken: st
   }
   // Stored visibility can be stale (or internal with private=false). Require
   // current, explicit public visibility or the caller's effective permission.
-  const data = await metadata() as RepoMetadata
-  if (data?.id !== repo.repoId || typeof data.full_name !== 'string' || data.full_name.toLowerCase() !== repo.fullName.toLowerCase()) {
-    throw new GithubApiError(404, 'no-repository')
-  }
+  const data = await currentMetadata(repo, metadata, renamed)
   if (data.private === false && data.visibility === 'public') return { data, token, level: null }
   if (!token) throw new GithubApiError(404, 'no-repository')
   const appToken = await installationToken()
@@ -200,11 +241,11 @@ async function askAccess(repo: SelectedRepo, start: string | null, userToken: st
 }
 
 // GitHub's answer as kept (verdictCache), with the credential it chose,
-// where that credential is still had; else asked (`ask`), and kept where it
-// grants access.
+// where that credential is still had, and not asked afresh (`fresh`); else
+// asked (`ask`), and kept where it grants access.
 async function keptAccess(verdicts: VerdictCache | null, userToken: string | null, installationToken: () => Promise<string | null>,
-  ask: () => Promise<Access>): Promise<Access> {
-  const kept = verdicts?.get()
+  ask: () => Promise<Access>, fresh = false): Promise<Access> {
+  const kept = fresh ? undefined : verdicts?.get()
   if (kept) {
     const credential = kept.credential === 'user' ? userToken : kept.credential === 'app' ? await installationToken() : null
     if (kept.credential === 'none' || credential) return { data: kept.data, token: credential, level: kept.level }
@@ -217,25 +258,38 @@ async function keptAccess(verdicts: VerdictCache | null, userToken: string | nul
 }
 
 async function repositoryReader(repo: SelectedRepo, userToken: string | null, installationToken: () => Promise<string | null>, getIdentity: () => Promise<GithubIdentity>, fetchImpl: typeof fetch,
-  verdicts: VerdictCache | null) {
-  const base = repoApi(repo.fullName)
+  verdicts: VerdictCache | null, renamed: RepositoryRenamed | undefined) {
   // Public reads can use the signed-in user's quota without repository grants.
   // Nonpublic reads still require the repository App and the effective-user gate,
   // whose permission level is kept (`level`).
   let level: string | null = null, token = userToken ?? await installationToken()
-  const read = (suffix: string) => githubJson(base + suffix, token, fetchImpl)
-  const checkAccess = async (): Promise<RepoMetadata> => {
-    const access = await keptAccess(verdicts, userToken, installationToken, () => askAccess(repo, token, userToken, installationToken, getIdentity, fetchImpl))
+  const checkAccess = async (fresh = false): Promise<RepoMetadata> => {
+    const access = await keptAccess(verdicts, userToken, installationToken, () => askAccess(repo, token, userToken, installationToken, getIdentity, fetchImpl, renamed),
+      fresh)
     token = access.token
     level = access.level
     return access.data
+  }
+  // Each read by the name GitHub gives the repository now. Access kept from
+  // before GitHub moved that name (verdictCache) is asked again where a read
+  // finds it moved, once a reader, which finds the name it has now
+  // (currentMetadata); the read is made again by that name.
+  let asking: Promise<unknown> | undefined
+  const read = async (suffix: string) => {
+    const name = repo.fullName
+    try { return await githubJson(repoApi(name) + suffix, token, fetchImpl) } catch (err) {
+      if (!isGithubMoved(err)) throw err
+      await (asking ??= checkAccess(true))
+      if (repo.fullName === name) throw err
+      return githubJson(repoApi(repo.fullName) + suffix, token, fetchImpl)
+    }
   }
   const current = await checkAccess()
   const defaultBranch = typeof current.default_branch === 'string' ? current.default_branch : ''
   return {
     // Its visibility and the user's permission asked again, the user as
     // GitHub told them earlier in the request, not asked again.
-    recheckAccess: checkAccess,
+    recheckAccess: () => checkAccess(),
     // Server-only credential, selected by the same live visibility/permission
     // gate as directory browsing. Never included in an HTTP response.
     readToken: () => token,

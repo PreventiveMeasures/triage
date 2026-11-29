@@ -48,7 +48,7 @@ test('repository reader pins branches/tags to commits and only returns directory
     await Promise.resolve()
     calls.push(url)
     assert.equal(options.method, 'GET')
-    assert.equal(options.redirect, 'error')
+    assert.equal(options.redirect, 'manual', 'never followed')
     if (url === 'https://api.github.com/repos/org/repo') return Response.json(publicMetadata)
     if (url.includes('/commits/')) return Response.json({ sha: commit })
     if (url.includes('/branches?')) return Response.json([{ name: 'main', commit: { sha: commit } }, { name: 'feature/a' }])
@@ -640,7 +640,8 @@ function githubFixture(t, { publicRepo = false, permission = 'read', identityId 
     const path = new URL(url).pathname
     calls.push(path)
     if (path === '/app/installations/7/access_tokens') return Response.json({ token: 'installation-token', expires_at: new Date(Date.now() + 60 * 60_000).toISOString() })
-    if (path === '/repos/org/repo') return Response.json(state.metadata)
+    // GitHub answers of the repository by its id as by its name.
+    if (path === '/repos/org/repo' || path === '/repositories/1') return Response.json(state.metadata)
     if (path === '/user') {
       assert.equal(options.headers.authorization, 'Bearer login-token')
       return Response.json({ id: state.identityId, login: 'renamed-user' })
@@ -775,7 +776,7 @@ for (const failure of ['token mint', 'authenticated metadata']) {
       if (path === '/app/installations/7/access_tokens') {
         return Promise.resolve(failure === 'token mint' ? Response.json({}, { status: 404 }) : Response.json({ token: 'stale-installation' }))
       }
-      if (path === '/repos/org/repo') return Promise.resolve(authorization ? Response.json({}, { status: 403 }) : Response.json(metadata))
+      if (path === '/repos/org/repo' || path === '/repositories/1') return Promise.resolve(authorization ? Response.json({}, { status: 403 }) : Response.json(metadata))
       assert.equal(authorization, undefined, 'fallback source reads must be anonymous too')
       assert.ok(['/repos/org/repo/branches', '/repos/org/repo/tags', '/repos/org/repo/contents/src/allowed'].includes(path), path)
       sourceReads++
@@ -1167,4 +1168,79 @@ test('a private repository\'s access, read with the installation\'s token, is ke
   // Asked again: who they are, with their token, GitHub refuses.
   await assert.rejects(createRepositoryBrowser(keptConfig, alice, fetch).reader(privateRepo), GithubApiError)
   assert.ok(asked().length > 3, 'GitHub asked again')
+})
+
+// GitHub as it answers of repository 1 renamed `name` from org/repo: by its
+// old name, a redirect to it by its id, the rest of what was asked kept, or,
+// where another repository has taken that name since (`taken`), that one;
+// by its id and by its name, it.
+function renamedGithub(state, { taken = false } = {}) {
+  const answer = (url, options) => {
+    assert.equal(options.redirect, 'manual')
+    const { pathname } = new URL(url)
+    state.paths.push(pathname)
+    const base = `/repos/${state.name}`
+    if (pathname === '/repositories/1' || pathname === base) return Response.json({ ...publicMetadata, full_name: state.name })
+    if (pathname.startsWith(`${base}/`)) {
+      const rest = pathname.slice(base.length)
+      if (rest === '/branches') return Response.json([{ name: 'main', commit: { sha: commit } }])
+      if (rest === '/tags') return Response.json([])
+      if (rest.startsWith('/commits/')) return Response.json({ sha: commit })
+      assert.equal(rest, '/contents/src/allowed')
+      return Response.json([{ name: 'entry.ts', path: 'src/allowed/entry.ts', type: 'file' }])
+    }
+    if (taken && pathname === '/repos/org/repo') return Response.json({ ...publicMetadata, id: 2 })
+    assert.match(pathname, /^\/repos\/org\/repo(?:\/|$)/u)
+    return new Response(null, { status: 301, headers: { location: `https://api.github.com/repositories/1${pathname.slice('/repos/org/repo'.length)}` } })
+  }
+  return (url, options) => Promise.resolve().then(() => answer(url, options))
+}
+
+for (const taken of [false, true]) {
+  test(`a repository GitHub renamed is browsed by its new name and renamed here, its old name an alias of it${taken ? ' but where GitHub gives it another' : ''}`, async t => {
+    const { db, request } = await fixture(t, { role: 'admin' })
+    const state = { name: 'org/renamed', paths: [] }
+    t.mock.method(globalThis, 'fetch', renamedGithub(state, { taken }))
+    const refs = await request({ repoId: '1' }, { route: 'refs' })
+    assert.equal(refs.status, 200)
+    assert.deepEqual(refs.body.branches, ['main'])
+    assert.deepEqual(state.paths.slice(0, 2), ['/repos/org/repo', '/repositories/1'], 'asked by its id once its name is moved')
+    const [renamed] = await db.listSelectedRepos()
+    assert.equal(renamed.fullName, 'org/renamed')
+    assert.equal(renamed.htmlUrl, 'https://github.com/org/renamed')
+    assert.deepEqual((await db.listRepositoryAliases()).map(({ id: _id, ...alias }) => ({ ...alias })),
+      taken ? [] : [{ oldRepo: 'org/repo', oldPath: '', repoId: 1, newPath: '' }])
+    assert.deepEqual((await request({}, { route: 'browsable' })).body.repos, [{ repoId: 1, fullName: 'org/renamed' }])
+
+    state.paths.length = 0
+    assert.equal((await request({ repoId: '1', ref: commit, path: 'src/allowed' })).status, 200)
+    assert.ok(state.paths.length > 0 && state.paths.every(path => path.startsWith('/repos/org/renamed')), 'by its new name alone since')
+    assert.deepEqual(await db.getRepositoryImportLocation('org/repo', 'src'), { repoId: taken ? null : 1, directory: 'src' })
+  })
+}
+
+test('access kept from before GitHub renamed a repository is asked again once a read finds it moved, the read made by its new name', async () => {
+  const keeping = { ...config, repositoryAccessCacheMs: 60_000 }
+  const state = { name: 'org/repo', paths: [] }
+  const github = renamedGithub(state)
+  const renames = []
+  const renamed = (current, from, redirected) => { renames.push([current.fullName, from, redirected]); return Promise.resolve() }
+  await (await createRepositoryBrowser(keeping, anonymous, github, renamed).reader({ ...repo })).refs()
+  state.name = 'org/renamed'
+  state.paths.length = 0
+  const stale = { ...repo }
+  const reader = await createRepositoryBrowser(keeping, anonymous, github, renamed).reader(stale)
+  assert.deepEqual(state.paths, [], 'access as kept')
+  assert.deepEqual((await reader.refs()).branches, ['main'])
+  assert.equal(stale.fullName, 'org/renamed')
+  assert.equal(stale.htmlUrl, 'https://github.com/org/renamed')
+  assert.deepEqual(renames, [['org/renamed', 'org/repo', true]], 'once, however many reads found it moved')
+  assert.deepEqual(state.paths.filter(path => !path.startsWith('/repos/org/renamed/')).toSorted(), ['/repos/org/repo', '/repos/org/repo/branches', '/repos/org/repo/tags', '/repositories/1'])
+  assert.equal(await reader.commit('heads/main'), commit)
+  assert.equal(state.paths.at(-1), '/repos/org/renamed/commits/heads%2Fmain')
+
+  state.paths.length = 0
+  const unchanged = await createRepositoryBrowser(keeping, anonymous, github).reader({ ...repo, fullName: 'org/renamed' })
+  assert.deepEqual(state.paths, [], 'access kept by its new name')
+  assert.equal(unchanged.defaultBranch, 'main')
 })
