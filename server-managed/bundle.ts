@@ -82,8 +82,8 @@ function headerRepo(text: string): BundleRepo | null | undefined {
 const plainRepo = (repo: unknown) => repo != null && typeof repo === 'object' && !Array.isArray(repo) ? repo as BundleRepo : null
 
 // A .stasis.tgz's repo, as its stasis.lock.json records it: the first entry
-// of its tar, as Stasis writes one (Bundle#toTar), read alone, its gunzipped
-// bytes bounded as the lockfile's own are. None where it is not first.
+// of its tar, as Stasis requires one (Bundle.fromTar refuses a tar it isn't
+// first in), read alone, its gunzipped bytes bounded as the lockfile's own are.
 const MAX_TGZ_LOCKFILE_BYTES = 64 * 1024 * 1024
 async function tgzRepo(bytes: Buffer): Promise<BundleRepo | null> {
   const stream = createGunzip({ chunkSize: 64 * 1024 })
@@ -98,7 +98,7 @@ async function tgzRepo(bytes: Buffer): Promise<BundleRepo | null> {
   }
   try {
     for await (const entry of unpackStream(bounded())) {
-      if (entry.name !== 'stasis.lock.json' || entry.type !== 'file') return null
+      if (entry.name !== 'stasis.lock.json') return null
       return plainRepo((JSON.parse(decodeUtf8(entry.data)) as { repo?: unknown } | null)?.repo)
     }
     return null

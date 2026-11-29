@@ -43,7 +43,9 @@ test('a .stasis.tgz’s origin is the repo its stasis.lock.json records, the fir
   assert.deepEqual({ ...await bundleRepo(tgz, 'app.stasis.tgz') }, { ...repo, commit: 'a'.repeat(40) })
   assert.equal(await bundleRepo(tgz, 'app.stasis.code.br'), null, 'a .stasis.tgz by its name alone, as Stasis tells one')
   const [lockfile, ...files] = unpack(gunzipSync(tgz)).map(({ name, mode, data }) => ({ name, mode, data }))
-  assert.equal(await bundleRepo(gzipSync(pack([...files, lockfile])), 'app.stasis.tgz'), null, 'none where the lockfile is not first')
+  assert.equal(await bundleRepo(gzipSync(pack([...files, lockfile])), 'app.stasis.tgz'), null, 'none where the lockfile is not first, a tar Stasis refuses')
+  assert.deepEqual({ ...await bundleRepo(gzipSync(pack([{ ...lockfile, type: 'contiguous-file' }, ...files])), 'app.stasis.tgz') }, { ...repo, commit: 'a'.repeat(40) },
+    'a contiguous file’s too, which Stasis reads as a file')
   for (const bytes of [Buffer.from('not gzip'), gzipSync(Buffer.from('not a tar'))]) assert.equal(await bundleRepo(bytes, 'app.stasis.tgz'), null)
   assert.equal(await bundleFilePrefix(tgz, 'app.stasis.tgz'), '', 'its files’ shared directory, as a stasis.code.br’s')
   assert.equal(await bundleFilePrefix(Buffer.from('not gzip'), 'app.stasis.tgz'), '')
