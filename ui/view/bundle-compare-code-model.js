@@ -6,7 +6,7 @@
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, textLines } from '../../common/line-diff.js'
-import { CSS_STRING_OR_COMMENT, JS_STRING_OR_COMMENT } from '../../risk/files/script.js'
+import { CSS_STRING_OR_COMMENT, JS_STRING_OR_COMMENT, jsMatchAll } from '../../risk/files/script.js'
 
 export { textLines }
 
@@ -165,13 +165,14 @@ export function whitespaceLanguage(path, text = '', format = undefined) {
 // diff -b (true), indentation alone (`leading`), or not at all (false, for null).
 export const whitespaceMode = language => (language === 'indent' ? 'leading' : language !== null)
 
-// Each language's literals as risk reads them (risk/files/script.js), own
-// copies, as literalLines moves their lastIndex: JavaScript's; a stylesheet's
-// strings, with no `//` comments, so `url(https://…)` is code; and Sass's and
-// Less's, `//` a comment there but in an unquoted `url(…)`.
-const JS_LITERAL = new RegExp(JS_STRING_OR_COMMENT.source, 'gmu')
+// Each language's literals as risk reads them (risk/files/script.js):
+// JavaScript's through jsMatchAll, which tells a regular expression
+// after a condition's `)` from a division; a stylesheet's strings, with no `//`
+// comments, so `url(https://…)` is code; and Sass's and Less's, `//` a comment
+// there but in an unquoted `url(…)`.
 const CSS_STRING = new RegExp(CSS_STRING_OR_COMMENT.source, 'gu')
-const LITERALS = new Map([['js', JS_LITERAL], ['css', CSS_STRING], ['scss', new RegExp(`${CSS_STRING.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')]])
+const SCSS_STRING = new RegExp(`${CSS_STRING.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
+const LITERALS = new Map([['js', text => jsMatchAll(text)], ['css', text => text.matchAll(CSS_STRING)], ['scss', text => text.matchAll(SCSS_STRING)]])
 // Inside a template's `${…}`: a literal or comment, or a brace.
 const INTERPOLATED = new RegExp(`${JS_STRING_OR_COMMENT.source}|[{}]`, 'gmu')
 
@@ -214,19 +215,22 @@ function templateRanges(text, from) {
   return { ranges, end: text.length }
 }
 
-// A text's literals by line, as `pattern` (LITERALS) reads them: the parts of
+// A text's literals by line, as `read` (LITERALS) finds them: the parts of
 // its strings, templates and regular expressions on each line, NUL apart, a
-// template without its `${…}` code (templateRanges).
-function literalLines(pattern, text) {
+// template without its `${…}` code (templateRanges), read on from its real
+// end where a template nested in it ends the match early (jsMatchAll's next(to)).
+function literalLines(read, text) {
   const starts = [0]
   for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1)
   const pieces = starts.map(() => [])
-  let line = 0
-  pattern.lastIndex = 0
-  for (let match; (match = pattern.exec(text)) !== null;) {
+  const matches = read(text)
+  let line = 0, to
+  for (let next = matches.next(); !next.done; next = matches.next(to)) {
+    const match = next.value
+    to = undefined
     if (match[1] === undefined) continue
     let ranges = [[match.index, match.index + match[1].length]]
-    if (match[1][0] === '`') ({ ranges, end: pattern.lastIndex } = templateRanges(text, match.index))
+    if (match[1][0] === '`') ({ ranges, end: to } = templateRanges(text, match.index))
     for (const [start, stop] of ranges) {
       while (line + 1 < starts.length && starts[line + 1] <= start) line++
       for (let at = line; at < starts.length && starts[at] < stop; at++) {
@@ -243,16 +247,16 @@ function literalLines(pattern, text) {
 // regular expressions (`"a b"` and `"a  b"`, a template's line indented anew).
 // Only languages in LITERALS are read; each text only once a kept line differs.
 function hidesLiteralWhitespace(language, before, after, blocks) {
-  const pattern = LITERALS.get(language)
-  if (pattern === undefined) return false
+  const read = LITERALS.get(language)
+  if (read === undefined) return false
   const a = textLines(before), b = textLines(after)
   let ai = 0, bi = 0, news = null, olds = null
   for (let run = 0; run <= blocks.length; run++) {
     const end = run < blocks.length ? blocks[run].a0 : a.length
     for (; ai < end; ai++, bi++) {
       if (a[ai] === b[bi]) continue
-      olds ??= literalLines(pattern, before)
-      news ??= literalLines(pattern, after)
+      olds ??= literalLines(read, before)
+      news ??= literalLines(read, after)
       if (olds[ai] !== news[bi]) return true
     }
     if (run < blocks.length) ({ a1: ai, b1: bi } = blocks[run])

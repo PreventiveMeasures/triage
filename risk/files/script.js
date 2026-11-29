@@ -106,7 +106,9 @@ function readerOf(alternatives) {
 // the parentheses in the code before it (AFTER_PARENTHESIS), a reader's own
 // matches' among them, a string's, a regular expression's or a comment's not.
 // Linear on any text as JS_STRING_OR_COMMENT is: what is matched is never
-// matched again, nor the code between read twice.
+// matched again, nor the code between read twice. A reader that reads on past
+// a match itself goes on from there by passing where to next() (a template's
+// own end, past one nested in it), what is between read as no code.
 export function* jsMatchAll(text, alternatives = '', from = 0) {
   const { scan, slash, regex } = readerOf(alternatives)
   // Whether each parenthesis open opens a condition and whether the last one
@@ -158,8 +160,9 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
       comment = { dot, next: CODE.exec(text)?.index ?? text.length }
       read = end
     }
-    yield found
+    const to = yield found
     at = Math.max(end, found.index + 1)
+    if (to > at) at = read = to
   }
 }
 // A stylesheet's by its name, else JavaScript's for a script by its name, or
