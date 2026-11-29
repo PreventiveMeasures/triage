@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'n
 import { join, posix } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import { isEvidenceFile } from '@exodus/stasis/audit-corrections'
-import { buildGitHubBundle, setCacheDir } from '@exodus/stasis/vfs-bundle'
+import { buildGitHubBundle, bundleFileBytes, setCacheDir } from '@exodus/stasis/vfs-bundle'
 import { brotliOptions } from '@exodus/stasis-core/brotli'
 import { LOCK_FILE, dependencyEcosystem, integrityHex } from '@exodus/stasis-core/util'
 import { HttpError, createClient } from '@preventive/upstream/github.js'
@@ -168,8 +168,11 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   const named = packageManager !== undefined && !namesLockfiles(await configText(project) ?? '{}')
   note('project', { project, configured: configured !== null, ...(named && { packageManager }) })
   // The branch the commit was picked by, where it was, Stasis asks first of
-  // whether the commit is the repo's own (bundle-build.ts).
-  const { bundle } = await buildGitHubBundle({
+  // whether the commit is the repo's own (bundle-build.ts). It tells the
+  // format `stasis github-bundle` writes the bundle in, by the
+  // stasis.config.json it builds from: a stasis.code.br but where that names
+  // tgz, a .stasis.tgz.
+  const { bundle, format } = await buildGitHubBundle({
     github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: project || undefined,
     entries: input.entries.map(entry => posix.relative(project || '.', entry)),
     ...options, ...(named && { packageManager }), client: buildClient, ...await cacheOf(cacheDir, instanceDir),
@@ -181,7 +184,8 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   if (!allowed(directory)) throw new Error('build-scope')
   progress('serialize')
   // Its JSON as bytes, a module at a time, never one string on the heap; a
-  // module too large for V8 to hold as one is too large too.
+  // module too large for V8 to hold as one is too large too. A .stasis.tgz's
+  // too: its contents are served as this JSON (bundle-cache.ts).
   let serialized
   try { serialized = bundle.serializedBytes() } catch (error) {
     // A failure's code, as buildErrorCode reads it, not a value of the wrong type.
@@ -191,10 +195,11 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   }
   if (serialized.length > MAX_SERIALIZED_BYTES) throw new Error('too-large')
   progress('compress')
-  const bytes = brotliCompressSync(serialized, brotliOptions())
+  // As Stasis writes the bundle's file in its format (bundleFileBytes).
+  const bytes = format === 'tgz' ? await bundleFileBytes(bundle, format) : brotliCompressSync(serialized, brotliOptions())
   if (bytes.length > maxBytes) throw new Error('too-large')
   const name = await packageName(input, github, project, bundle, buildClient)
-  return { bytes, directory, filename: githubBundleFilename(github, project, input.commit, name) }
+  return { bytes, directory, filename: githubBundleFilename(github, project, input.commit, name, format) }
 }
 
 // The npm package versions a Stasis lockfile holds code of (an evidence
@@ -296,7 +301,10 @@ export async function buildStasisLockfile({ input, github, token, cacheDir = nul
 // or its excludeModules excludes (an entry in such a package among them), the
 // config's or an entry's, is the policy's, as is one broken at load by
 // imports excludeModules excludes alone; one it can't read, build with
-// its options, or lay out the lockfiles it names of, is the config's. A build
+// its options, or lay out the lockfiles it names of, is the config's, as is
+// one whose scope, lock, bundle, format or fs Stasis's config refuses (its
+// `Invalid <option>: <value>`, naming no file: a server build sets none of
+// them but by its stasis.config.json). A build
 // the repository's stasis.lock.json disagrees with, or that its lock mode
 // holds to one that isn't there, is the stasis.lock.json's. A commit Stasis
 // finds in the history of none of the repo's branches or tags (a fork's,
@@ -309,7 +317,7 @@ export function buildErrorCode(error, message) {
   if (message.endsWith(': bundle either the entries it names or others, not both')) return 'config-mixed'
   if (/\bstasis\.config\.json(?:: entries .*?)?: (?:(?:allowed|disallowed)(?:Paths|Modules) (?:refuses|does not allow|allows none of)|excludeModules excludes) /u.test(message)) return 'config-policy'
   if (brokenByExclusion(message)) return 'config-policy'
-  if (/\bstasis\.config\.json(?: is not valid JSON|: |'s lockfiles )/u.test(message)) return 'config-invalid'
+  if (/\bstasis\.config\.json(?: is not valid JSON|: |'s lockfiles )|^Invalid (?:scope|lock|bundle|format|fs): /u.test(message)) return 'config-invalid'
   if (/\bstasis\.lock\.json(?::| isn't there,| \(lock = )/u.test(message)) return 'stasis-lock'
   if (/ is in the history of no branch or tag of | is at no tag or branch head of .+ nor in its default branch's history/u.test(message)) return 'commit-not-own'
   return /no packageManager given|lockfile installs|no (?:pnpm-lock\.yaml|yarn\.lock|package-lock\.json|soldeer\.lock) found in /u.test(message) ? 'build-lockfile' : 'build-failed'

@@ -11,6 +11,7 @@ import { buildErrorCode, buildStasisBundle, buildStasisLockfile, instanceCache, 
 import { buildRepositoryBundle, buildRepositoryLockfile, githubBundleFilename, parseBundleBuild, withBundleBuildLease } from '../server-managed/bundle-build.ts'
 import { HttpError } from '@preventive/upstream/github.js'
 import { packageOf, registry } from './_managed-npm.js'
+import { parseStasisTgz } from '../common/stasis-tgz.js'
 
 const commit = 'a'.repeat(40)
 const conditions = { preset: 'node', conditions: ['node'], platforms: [] }
@@ -72,6 +73,11 @@ test('filenames follow Stasis github-bundle defaults and portable truncation', (
   assert.equal(githubBundleFilename('owner/repo', 'packages/app', commit, '@owner/owner-app'), 'owner-app.aaaaaaa.stasis.code.br')
   assert.equal(githubBundleFilename('owner/repo', 'packages/app', commit, '@scope/app'), 'scope-app.aaaaaaa.stasis.code.br')
   assert.equal(githubBundleFilename('owner/repo', 'packages/app', commit, '.app'), 'owner-repo.packages-app.aaaaaaa.stasis.code.br')
+  assert.equal(githubBundleFilename('owner/repo', 'packages/my app', commit, null, 'tgz'), 'owner-repo.packages-my_app.aaaaaaa.stasis.tgz')
+  assert.equal(githubBundleFilename('owner/repo', 'packages/app', commit, '@scope/app', 'tgz'), 'scope-app.aaaaaaa.stasis.tgz')
+  const tgz = githubBundleFilename('owner/repo', long, commit, null, 'tgz')
+  assert.equal(tgz.length, 255)
+  assert.match(tgz, /_[a-f\d]{8}\.aaaaaaa\.stasis\.tgz$/u)
 })
 
 // Minimal regular-file tar fixture; GitHub client verification is upstream's
@@ -299,6 +305,8 @@ test('missing, ambiguous and named-but-missing lockfiles are reported as the loc
     [`buildGitHubBundle: ${commit} is at no tag or branch head of org/repo nor in its default branch's history, and 20 of its 120 other branches were left uncompared (100 compared at most): give --sha= a commit of its default branch or at a tag`, 'commit-not-own'],
     ['buildVfsBundle: stasis.config.json: lock can only be \'frozen\' (got "none")', 'config-invalid'],
     ['stasis.config.json\'s lockfiles names nope/package-lock.json, which is no file in /', 'config-invalid'],
+    ['Invalid format: zip', 'config-invalid'],
+    ['Invalid tsconfig: app/tsconfig.json', 'build-failed'],
     ['buildVfsBundle: stasis.config.json: disallowedPaths refuses value.ts ("value.ts")', 'config-policy'],
     ['buildVfsBundle: stasis.config.json: entries "a.ts", "b.ts": allowedModules allows none of 2 packages: x@1.0.0, y@1.0.0', 'config-policy'],
     ['buildVfsBundle: stasis.config.json: entries "index.ts": allowedPaths does not allow secret.ts', 'config-policy'],
@@ -417,6 +425,25 @@ test('real Stasis lays out the lockfiles stasis.config.json names, a JS workspac
   assert.deepEqual(await entriesOf(configured(unnamed, ['contracts/src/Token.sol'])), ['src/Token.sol'], 'named by a config listing no entries')
   const missing = { ...files, 'stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['app/package-lock.json'] }) }
   assert.equal(await codeOf(configured(missing, ['index.ts'])), 'config-invalid', 'one naming no file is the config’s')
+})
+
+test('real Stasis writes a .stasis.tgz where the stasis.config.json a build is built from says format tgz, a stasis.code.br else', async () => {
+  const project = (config = {}) => ({ ...files, 'stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, ...config }) })
+  const tgz = await configured(project({ format: 'tgz' }), ['index.ts'])
+  assert.equal(tgz.filename, 'org-repo.aaaaaaa.stasis.tgz')
+  const bundle = await parseStasisTgz(tgz.bytes)
+  assert.deepEqual([...bundle.entries], ['index.ts'])
+  assert.deepEqual([...bundle.sources.keys()].toSorted(), ['index.ts', 'value.ts'])
+  assert.deepEqual({ ...bundle.repo }, { github: 'org/repo', commit, directory: '' })
+  assert.equal((await configured(project({ bundleFile: 'app.stasis.tgz' }), ['index.ts'])).filename, 'org-repo.aaaaaaa.stasis.tgz', 'or its bundleFile names one')
+  for (const config of [{ format: 'br' }, {}]) {
+    const br = await configured(project(config), ['index.ts'])
+    assert.equal(br.filename, 'org-repo.aaaaaaa.stasis.code.br', JSON.stringify(config))
+    assert.deepEqual([...Bundle.parse(brotliDecompressSync(br.bytes).toString()).entries], ['index.ts'])
+  }
+  assert.equal(await codeOf(configured(project({ format: 'zip' }), ['index.ts'])), 'config-invalid', 'a format Stasis refuses is the config’s')
+  await assert.rejects(buildStasisBundle({ input: parseBundleBuild({ repoId: 1, commit, entries: ['index.ts'] }), github: 'org/repo', token: null, maxBytes: 100, scopes: [null] },
+    projectClient(project({ format: 'tgz' }))), /too-large/u, 'held to the size a bundle is')
 })
 
 test('real Stasis holds a bundle to stasis.config.json’s policy, the file’s or an entry’s', async () => {

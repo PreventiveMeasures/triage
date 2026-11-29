@@ -4,7 +4,7 @@ import { mock, test } from 'node:test'
 import { parseBundleBuild } from '../server-managed/bundle-build.ts'
 
 let build
-mock.module('@exodus/stasis/vfs-bundle', { namedExports: { buildGitHubBundle: options => build(options), setCacheDir: () => {} } })
+mock.module('@exodus/stasis/vfs-bundle', { namedExports: { buildGitHubBundle: options => build(options), bundleFileBytes: () => { throw new Error('a stasis.code.br is brotli’d here') }, setCacheDir: () => {} } })
 const { MAX_SERIALIZED_BYTES, buildStasisBundle, buildStasisLockfile } = await import('../server-managed/bundle-build-worker.js')
 
 const commit = 'a'.repeat(40)
