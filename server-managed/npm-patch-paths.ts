@@ -46,3 +46,12 @@ export function gitPath(named: string): string | null {
   const path = named.slice(2, 2 + length)
   return Number.isInteger(length) && named.startsWith('a/') && named.slice(2 + length) === ` b/${path}` ? path : null
 }
+
+// Whether a `diff --git` line's paths (`rest`, past `diff --git `) are
+// `before` and `after`, as git writes them, either quoted or not.
+export function namesBoth(rest: string, before: string, after: string): boolean {
+  const first = rest.startsWith('"') ? /^"(?:[^"\\]|\\.)*"/u.exec(rest)?.[0] : `a/${before}`
+  if (first === undefined || !rest.startsWith(`${first} `)) return false
+  const second = rest.slice(first.length + 1)
+  return unquoted(first) === `a/${before}` && unquoted(second) === `b/${after}`
+}
