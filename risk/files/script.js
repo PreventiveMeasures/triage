@@ -51,8 +51,9 @@ const JS = {
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
 // A stylesheet's strings (the first group) and comments: no `//` comments, so
-// `url(https://…)` is code.
-export const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+// `url(https://…)` is code. A string's escape may be a line continuation (`\`
+// before a line break, CRLF's whole).
+export const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Beside braces, `;`, `,`, `>`, parentheses, after `:` (`a { color: red }`)

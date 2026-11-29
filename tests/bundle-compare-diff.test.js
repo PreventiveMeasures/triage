@@ -799,6 +799,12 @@ describe('Code view model', () => {
       ['a { background: url("https://x.y/a b") }\n', 'a { background: url("https://x.y/a  b") }\n', true, "a quoted url(…)'s string"],
     ]) assert.equal(whitespaceHidden(before, after, 'scss').kept, literal ? 'literal' : null, why)
     assert.equal(whitespaceHidden('// Use "a b"\n', '// Use "a  b"\n', 'css').kept, 'literal', 'plain CSS has no `//` comments, so its quotes stay a string')
+    // A stylesheet's string continued over a line's end, a backslash before it.
+    const continued = 'a { content: "a\\\n b"; color: "red"; }\n'
+    for (const language of ['css', 'scss']) {
+      assert.equal(whitespaceHidden(continued, continued.replace('; color', ';  color'), language).kept, null, `${language}: code after it`)
+      assert.equal(whitespaceHidden(continued, continued.replace('\n b', '\n    b'), language).kept, 'literal', `${language}: its next line indented anew`)
+    }
     // The reason a view keeps whitespace changes shown: blanks mixing kinds first, then a literal's.
     assert.equal(whitespaceKept('js', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', true)), 'mixed')
     assert.equal(whitespaceKept('js', "f(' ')\n", "f('  ')\n", changeBlocks("f(' ')\n", "f('  ')\n", true)), 'literal')
