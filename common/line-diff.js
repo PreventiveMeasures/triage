@@ -23,14 +23,11 @@ const endsLine = text => text === '' || text.endsWith('\n')
 // blanks as one space, and those that end it as none.
 const spacing = line => line.replace(/[ \t\n\v\f\r]+$/u, '').replaceAll(/[ \t\n\v\f\r]+/gu, ' ')
 
-// A text as `leading` reads it: each line's indentation set aside, but a last
-// line of blanks alone, with no newline after it, kept a line, as one blank;
-// and a line as it reads one, blanks alone none.
+// A text as `leading` reads it: a newline after its last line, as diff -b
+// ignores one added or dropped there, then each line's indentation set aside;
+// and a line as it reads one.
 const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
-function unindent(text) {
-  const out = text.replaceAll(INDENT, '')
-  return text !== '' && !text.endsWith('\n') && (out === '' || out.endsWith('\n')) ? `${out} ` : out
-}
+const unindent = text => (text === '' || text.endsWith('\n') ? text : `${text}\n`).replaceAll(INDENT, '')
 const unindentLine = line => line.replace(/^[ \t\v\f]+/u, '')
 
 // Each `a[a0..a1)` replaced by `b[b0..b1)`. `ignoreWhitespace` is diff -b
@@ -55,8 +52,7 @@ export function changeBlocks(before, after, ignoreWhitespace = false) {
 export function blocksHold(before, after, blocks, ignoreWhitespace = false) {
   if (!Array.isArray(blocks)) return false
   const a = textLines(before), b = textLines(after)
-  const spaced = ignoreWhitespace === true
-  const read = spaced ? spacing : ignoreWhitespace === 'leading' ? unindentLine : null
+  const read = ignoreWhitespace === 'leading' ? unindentLine : ignoreWhitespace ? spacing : null
   const alike = read ? (x, y) => read(x) === read(y) : (x, y) => x === y
   let i = 0, j = 0
   for (const block of [...blocks, { a0: a.length, a1: a.length, b0: b.length, b1: b.length, last: true }]) {
@@ -64,7 +60,7 @@ export function blocksHold(before, after, blocks, ignoreWhitespace = false) {
     if (![a0, a1, b0, b1].every(Number.isInteger) || a0 < i || b0 < j || a1 < a0 || b1 < b0 || a1 > a.length || b1 > b.length) return false
     // A block changes a line, and as many lines are alike before it on each side.
     if ((!block.last && a1 === a0 && b1 === b0) || a0 - i !== b0 - j) return false
-    if (block.last && a0 > i && !spaced && endsLine(before) !== endsLine(after)) return false
+    if (block.last && a0 > i && !ignoreWhitespace && endsLine(before) !== endsLine(after)) return false
     for (; i < a0; i++, j++) if (!alike(a[i], b[j])) return false
     i = a1
     j = b1

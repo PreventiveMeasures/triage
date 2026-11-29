@@ -6,7 +6,6 @@
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, textLines } from '../../common/line-diff.js'
-import { CSS_STRING_OR_COMMENT, jsMatchAll } from '../../risk/files/script.js'
 
 export { textLines }
 
@@ -133,151 +132,33 @@ export function fileLineCounts(before, after) {
 // `blocks`, found with it, pair as unchanged lines that differ.
 export const hidesWhitespace = (before, after, blocks) => !blocksHold(before, after, blocks)
 
-// The languages a view hides whitespace changes in: `js` (JavaScript,
-// TypeScript, JSON), `css` and `scss` (Sass, Less), as diff -b, their strings
-// read (literalLines); `indent`, the others listed, JSX and TSX among them, by
-// their lines' indentation alone. Python's, YAML's or a Makefile's
-// indentation, and anything not listed, show all of it.
-// Told by the format a stasis bundle records, else by extension, or by a
-// whole #! line known to run Node, Deno, Bun or a shell.
-const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescript', 'js'], ['commonjs-typescript', 'js'], ['json', 'js'],
-  ...['xml', 'php', 'shell', 'gradle', 'cmake', 'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj']
-    .map(format => [format, 'indent'])])
-const EXTENSIONS = [
-  [/\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc)$/u, 'js'],
-  [/\.css$/u, 'css'],
-  [/\.(?:scss|less)$/u, 'scss'],
-  [/\.(?:html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
-]
-const SCRIPTS = new Map([
-  ...['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun']
-    .map(line => [line, 'js']),
-  ...['#!/bin/sh', '#! /bin/sh', '#!/bin/sh -e', '#!/usr/bin/env sh', '#!/bin/bash', '#! /bin/bash', '#!/bin/bash -e', '#!/usr/bin/env bash', '#!/bin/zsh',
-    '#!/usr/bin/env zsh', '#!/bin/dash'].map(line => [line, 'indent']),
+// The files a view hides whitespace changes in, their lines' indentation
+// alone (changeBlocks' `leading`): JS/TS, JSON, CSS, HTML/XML, PHP, shell and
+// the brace languages, where indentation means nothing outside a string or
+// text that runs over lines, which is not read (a template's, a heredoc's,
+// `<pre>`). Anything else (Python's or YAML's indentation, a Makefile's tabs)
+// shows all of it. Told by the format a stasis bundle records, else by
+// extension, or by a whole #! line known to run Node, Deno, Bun or a shell.
+const INSENSITIVE_FORMATS = new Set(['module', 'commonjs', 'module-typescript', 'commonjs-typescript', 'json', 'xml', 'php', 'shell', 'gradle', 'cmake',
+  'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj'])
+const INSENSITIVE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc|css|scss|less|html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u
+const INSENSITIVE_SCRIPTS = new Set([
+  '#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun',
+  '#!/bin/sh', '#! /bin/sh', '#!/bin/sh -e', '#!/usr/bin/env sh', '#!/bin/bash', '#! /bin/bash', '#!/bin/bash -e', '#!/usr/bin/env bash',
+  '#!/bin/zsh', '#!/usr/bin/env zsh', '#!/bin/dash',
 ])
-export function whitespaceLanguage(path, text = '', format = undefined) {
-  const lower = path.toLowerCase()
-  const language = typeof format === 'string' ? FORMATS.get(format) ?? null
-    : EXTENSIONS.find(([pattern]) => pattern.test(lower))?.[1] ?? (typeof text === 'string' ? SCRIPTS.get(text.split('\n', 1)[0]) : undefined) ?? null
-  // JSX's text holds quotes no JavaScript reader tells from a string's (`<p>It's {f('a')}</p>`).
-  return language === 'js' && /\.[jt]sx$/u.test(lower) ? 'indent' : language
+export function whitespaceInsensitive(path, text = '', format = undefined) {
+  if (typeof format === 'string') return INSENSITIVE_FORMATS.has(format)
+  return INSENSITIVE.test(path.toLowerCase()) || (typeof text === 'string' && INSENSITIVE_SCRIPTS.has(text.split('\n', 1)[0]))
 }
 
-// How a language's whitespace changes are hidden, as changeBlocks takes it:
-// diff -b (true), indentation alone (`leading`), or not at all (false, for null).
-export const whitespaceMode = language => (language === 'indent' ? 'leading' : language !== null)
-
-// Each language's literals as risk reads them (risk/files/script.js):
-// JavaScript's through jsMatchAll, which tells a regular expression
-// after a condition's `)` from a division; a stylesheet's strings, with no `//`
-// comments, so `url(https://…)` is code; and Sass's and Less's, `//` a comment
-// there but in an unquoted `url(…)`.
-const SCSS_STRING = new RegExp(`${CSS_STRING_OR_COMMENT.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
-const LITERALS = new Map([['js', jsMatchAll], ['css', text => text.matchAll(CSS_STRING_OR_COMMENT)], ['scss', text => text.matchAll(SCSS_STRING)]])
-// The ranges of the template opening at `from` that are its value, and where
-// it ends: its own text, and any literal inside its `${…}`, a template nested
-// there too. The code there is left out, so `${a + b}` reformatted counts as
-// code, not as the template's value; each `${…}` is read by jsMatchAll, its
-// braces too, so a regular expression after a condition there is one. A
-// stack, not recursion, holds the templates open: each one's brace depth in
-// its `${…}` (0 in its text) and the scanner reading it, which goes on past a
-// template nested in it from where that ends (jsMatchAll's next(to)).
-function templateRanges(text, from) {
-  const open = [{ depth: 0, code: null }], ranges = []
-  let at = from + 1, start = from
-  while (at < text.length) {
-    const top = open.at(-1)
-    if (top.depth === 0) {
-      if (text[at] === '\\') at += 2
-      else if (text[at] === '`') {
-        ranges.push([start, ++at])
-        open.pop()
-        if (open.length === 0) return { ranges, end: at }
-      } else if (text[at] === '$' && text[at + 1] === '{') {
-        ranges.push([start, at += 2])
-        Object.assign(top, { depth: 1, code: jsMatchAll(text, '[{}]', at) })
-      } else at++
-      continue
-    }
-    const { value: match } = top.code.next(at)
-    if (match === undefined) break
-    at = match.index + match[0].length
-    if (match[0] === '{') top.depth++
-    else if (match[0] === '}') {
-      if (--top.depth === 0) start = match.index
-    } else if (match[1]?.[0] === '`') {
-      open.push({ depth: 0, code: null })
-      start = match.index
-      at = start + 1
-    } else if (match[1] !== undefined) ranges.push([match.index, at])
-  }
-  // A template left open runs to the text's end: its text as text, its `${…}` as code.
-  if (open.at(-1).depth === 0) ranges.push([start, text.length])
-  return { ranges, end: text.length }
-}
-
-// A text's literals by line, as `read` (LITERALS) finds them: the parts of
-// its strings, templates and regular expressions on each line, NUL apart, a
-// template without its `${…}` code (templateRanges), read on from its real
-// end where a template nested in it ends the match early (jsMatchAll's next(to)).
-function literalLines(read, text) {
-  const starts = [0]
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1)
-  const pieces = starts.map(() => [])
-  const matches = read(text)
-  let line = 0, to
-  for (let next = matches.next(); !next.done; next = matches.next(to)) {
-    const match = next.value
-    if (match[1] === undefined) continue
-    let ranges = [[match.index, match.index + match[1].length]]
-    if (match[1][0] === '`') ({ ranges, end: to } = templateRanges(text, match.index))
-    for (const [start, stop] of ranges) {
-      while (line + 1 < starts.length && starts[line + 1] <= start) line++
-      for (let at = line; at < starts.length && starts[at] < stop; at++) {
-        const end = at + 1 < starts.length ? starts[at + 1] - 1 : text.length
-        pieces[at].push(text.slice(Math.max(start, starts[at]), Math.min(stop, end)))
-      }
-    }
-  }
-  return pieces.map(list => list.join('\0'))
-}
-
-// Whether hiding whitespace, as `blocks` were found with it, hides a change of
-// a value: a line kept as unchanged that differs in its strings, templates or
-// regular expressions (`"a b"` and `"a  b"`, a template's line indented anew).
-// Only languages in LITERALS are read; each text only once a kept line differs.
-function hidesLiteralWhitespace(language, before, after, blocks) {
-  const read = LITERALS.get(language)
-  if (read === undefined) return false
-  const a = textLines(before), b = textLines(after)
-  let ai = 0, bi = 0, news = null, olds = null
-  for (let run = 0; run <= blocks.length; run++) {
-    const end = run < blocks.length ? blocks[run].a0 : a.length
-    for (; ai < end; ai++, bi++) {
-      if (a[ai] === b[bi]) continue
-      olds ??= literalLines(read, before)
-      news ??= literalLines(read, after)
-      if (olds[ai] !== news[bi]) return true
-    }
-    if (run < blocks.length) ({ a1: ai, b1: bi } = blocks[run])
-  }
-  return false
-}
-
-// Why hiding whitespace, as `blocks` were found with it, may not hide what it
-// would in a file of `language`, or null where it may: blanks of more than one
-// kind changing (`mixed`, which also takes blocks that are none for it), else
-// a value's whitespace (`literal`). A view shows whitespace changes then.
-export const whitespaceKept = (language, before, after, blocks) => (hidesMixedWhitespace(before, after, blocks) ? 'mixed'
-  : hidesLiteralWhitespace(language, before, after, blocks) ? 'literal' : null)
-
-// What hiding whitespace would hide between two texts of `language`: whether
-// it hides a change (`hides`), and, where it does, why a view keeps it shown
-// (`kept`, whitespaceKept).
-export function whitespaceHidden(before, after, language) {
-  const blocks = changeBlocks(before, after, whitespaceMode(language))
+// What hiding whitespace, indentation alone, would hide between two texts:
+// whether it hides a change (`hides`), and whether one mixes kinds of blank
+// (`mixed`), which no view hides.
+export function whitespaceHidden(before, after) {
+  const blocks = changeBlocks(before, after, 'leading')
   const hides = hidesWhitespace(before, after, blocks)
-  return { hides, kept: hides ? whitespaceKept(language, before, after, blocks) : null }
+  return { hides, mixed: hides && hidesMixedWhitespace(before, after, blocks) }
 }
 
 // The rows of a diff: unchanged (`ctx`) lines, `fold` rows for unchanged

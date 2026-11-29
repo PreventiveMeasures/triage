@@ -15,7 +15,7 @@ import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
-import { layoutDir, renameParts, rootLabel } from '@preventive/compare/view.js'
+import { hidesMixedWhitespace, layoutDir, renameParts, rootLabel } from '@preventive/compare/view.js'
 import { comparisonEntries, fileContents, resolutionChange } from './bundle-compare-files.js'
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
@@ -25,7 +25,7 @@ import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } fr
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
-import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceKept, whitespaceLanguage, whitespaceMode } from './bundle-compare-code-model.js'
+import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
@@ -99,8 +99,8 @@ const SIGNS = { '+': { name: 'add', label: 'Added' }, '−': { name: 'del', labe
 
 // The settings whether a diff of printed copies has rows depends on (_noteRowless).
 const rowlessSettings = () => `${prefs.ignoreWhitespace}\0${prefs.ignoreRenames}`
-// Hiding whitespace is diff -b, or indentation alone, by the file's language
-// (whitespaceLanguage): re-indents, and with diff -b trailing blanks, read as unchanged.
+// Hiding whitespace sets lines' indentation aside, and only in code whose
+// indentation means nothing (whitespaceInsensitive): re-indents read as unchanged.
 const HIDE_RENAMES = 'Hide renamed names', HIDE_TYPES = 'Hide type-only changes', HIDE_WHITESPACE = 'Hide whitespace changes'
 // The settings a file's diff is drawn under, which the tree keys its counts
 // by (JSON's pretty layout a JSON file's alone); and what those set aside.
@@ -109,11 +109,7 @@ const setAside = ({ pretty, spacesHidden, hiding, typesHidden, typesFolded }) =>
   (typesHidden || typesFolded) && HIDE_TYPES].filter(Boolean)
 // A model's lines added and removed, and what the settings set aside of them.
 const drawnCounts = (model, drawn) => ({ additions: model.additions, deletions: model.deletions, renamed: model.renamed, aside: setAside(drawn) })
-// Why whitespace changes show while they are to be hidden (whitespaceKept).
-const WHITESPACE_KEPT = {
-  mixed: 'Whitespace changes are shown: hiding them would hide blanks of more than one kind changing.',
-  literal: 'Whitespace changes are shown: some are inside strings, where they change the value.',
-}
+const MIXED_KEPT = 'Whitespace changes are shown: hiding them would hide blanks of more than one kind changing.'
 // The format a stasis bundle records for a file (its own spelling of the
 // file's language); undefined for another bundle, or a file it records none for.
 const stasisFormat = (details, path) => (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined)
@@ -678,12 +674,11 @@ export class BundleCompareCode extends LitElement {
         complete = false
         return null
       }
-      // As _fileState diffs it: whitespace changes hidden where the setting and
-      // the file's language hide them, as the language does, but where
-      // whitespaceKept keeps them.
-      const language = prefs.ignoreWhitespace ? this._language(path, this._entries.get(path), { before, after }) : null
-      let blocks = changeBlocks(before, after, whitespaceMode(language))
-      if (language !== null && whitespaceKept(language, before, after, blocks)) blocks = changeBlocks(before, after)
+      // As _fileState diffs it: indentation set aside where the setting and
+      // the file's language hide it, but for blanks of more than one kind.
+      const hide = prefs.ignoreWhitespace && !this._unlisted(path, this._entries.get(path), { before, after })
+      let blocks = changeBlocks(before, after, hide && 'leading')
+      if (hide && hidesMixedWhitespace(before, after, blocks)) blocks = changeBlocks(before, after)
       this._blocks.set(kept, blocks)
       return blocks
     }
@@ -1041,13 +1036,13 @@ export class BundleCompareCode extends LitElement {
     const large = textual && !this._forced.has(path) && this._large(path, before, after)
     const { basePath = path } = entry
     const diffed = ignoreWhitespace => {
-      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, ignoreWhitespace === true, this._repaint, pretty.hashes,
+      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, false, this._repaint, pretty.hashes,
         !counting && this._renamesAlone, this.scope)
       const asked = renames && !large ? ask() : null
       // The server's blocks are drawn only where they take its old side to the
       // new side as drawn (blocksHold), as the server held them (rename-diff.ts):
       // else hiding renamed names fails, rather than draw a diff that may hide a change.
-      const changes = asked?.status === 'ready' && prefs.ignoreRenames && !(asked.holds ??= blocksHold(asked.before, after, asked.blocks, ignoreWhitespace)) ? UNHELD : asked
+      const changes = asked?.status === 'ready' && prefs.ignoreRenames && !(asked.holds ??= blocksHold(asked.before, after, asked.blocks)) ? UNHELD : asked
       const ready = changes?.status === 'ready'
       const hiding = ready && prefs.ignoreRenames
       const marked = ready && !hiding
@@ -1061,20 +1056,19 @@ export class BundleCompareCode extends LitElement {
       const key = `${modelKey(path, pretty?.status === 'ready', { ...prefs, ignoreWhitespace, ignoreRenames: hiding, markRenames: marked })}${folded ? '\0types' : ''}`
       // The old side as the server diffed it, given the new side's names, where they are hidden.
       const shown = hiding ? changes.before : before
-      const options = hiding ? { changes: { blocks: changes.blocks } } : marked ? { marks: changes.marks } : {}
+      // Hiding whitespace too, the renamed old side is diffed here, its indentation set aside.
+      const options = hiding ? (ignoreWhitespace ? {} : { changes: { blocks: changes.blocks } }) : marked ? { marks: changes.marks } : {}
       const model = textual && !large && (!changes || ready || !prefs.ignoreRenames)
         ? (counting ? this._counts(key, shown, after, options, ignoreWhitespace) : this._model(key, shown, after, options, ignoreWhitespace)) : null
       if (folded && model) model.typeFolds = folds
       return { key, changes, warned, renamed, hiding, shown, model, ignoreWhitespace }
     }
-    // Whitespace changes hidden as the file's language has them (whitespaceMode:
-    // diff -b, or indentation alone), and not where whitespaceKept keeps them
-    // (`mixed`, `literal`, kept on the model, `false` for none).
-    const language = this._language(path, entry, contents)
-    const hide = prefs.ignoreWhitespace && whitespaceMode(language)
-    let found = diffed(hide)
-    const kept = hide && found.model ? (found.model.kept ??= whitespaceKept(language, found.shown, after, found.model.blocks) || false) : false
-    if (kept) found = diffed(false)
+    // Indentation set aside, only where it means nothing on both sides, and not
+    // where blanks of more than one kind change (hidesMixedWhitespace, kept on the model).
+    const unlisted = this._unlisted(path, entry, contents)
+    let found = diffed(prefs.ignoreWhitespace && !unlisted && 'leading')
+    const mixed = !!found.ignoreWhitespace && !!found.model && (found.model.mixed ??= hidesMixedWhitespace(found.shown, after, found.model.blocks))
+    if (mixed) found = diffed(false)
     const { key, changes, warned, renamed, hiding, shown, model } = found
     // A source map's listings are drawn only where their diff reads back to
     // the new map (comparedListingRefusal, kept on the model): else as published.
@@ -1095,11 +1089,12 @@ export class BundleCompareCode extends LitElement {
       this._aligned.set(model.blocks, model)
     }
     // Whether hiding whitespace hides a change here (`hideable`), or would but
-    // may not as whitespaceKept would keep them; else not offered.
-    const off = model && language !== null && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after, language) : null
-    const whitespace = model === null || language === null ? null
-      : kept || (prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
-        : off.hides && !off.kept ? 'hideable' : null)
+    // may not as blanks of more than one kind change (`mixed`); else not offered.
+    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after) : null
+    const whitespace = model === null || unlisted ? null
+      : mixed ? 'mixed'
+      : prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
+      : off.hides && !off.mixed ? 'hideable' : null
     // A hit sought here waits while its printed copies, or the renamed names
     // to hide, are coming or failed (_scrollSought).
     if (this._sought?.path === path) this._soughtSettling = pretty?.status === 'loading' || (prefs.ignoreRenames && (changes?.status === 'loading' || changes?.status === 'error'))
@@ -1107,18 +1102,15 @@ export class BundleCompareCode extends LitElement {
       whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
   }
 
-  // The language a file's whitespace changes are hidden by (whitespaceLanguage),
-  // where both sides have the same one; else null, its whitespace changes
-  // shown whatever the setting.
-  _language(path, { basePath = path }, { before, after }) {
-    const now = whitespaceLanguage(path, after, stasisFormat(this.other, path))
-    return now !== null && now === whitespaceLanguage(basePath, before, stasisFormat(this.base, basePath)) ? now : null
+  // Whether a file's indentation may mean something on either side, its whitespace changes shown whatever the setting.
+  _unlisted(path, { basePath = path }, { before, after }) {
+    return !whitespaceInsensitive(path, after, stasisFormat(this.other, path))
+      || !whitespaceInsensitive(basePath, before, stasisFormat(this.base, basePath))
   }
 
-  // What hiding whitespace would hide between the texts a file shows, kept as
-  // models are, by the file's language.
-  _whitespaceHidden(key, before, after, language) {
-    return remembered(this._spaced, key, [before, after], () => whitespaceHidden(before, after, language), this._modelCap)
+  // What hiding whitespace would hide between the texts a file shows, kept as models are.
+  _whitespaceHidden(key, before, after) {
+    return remembered(this._spaced, key, [before, after], () => whitespaceHidden(before, after), this._modelCap)
   }
 
   // Whether both sides are minified and the server can diff them: renamed
@@ -1606,7 +1598,7 @@ export class BundleCompareCode extends LitElement {
     const lines = folds?.lines ?? { a: model.a.length, b: model.b.length }
     const digits = String(Math.max(lines.a, lines.b, 1)).length
     return html`${prefs.ignoreRenames && changes?.reason ? html`<p class="bundle-compare-code-note">Renamed names are shown: ${RENAME_REASONS[changes.reason] ?? changes.reason}.</p>` : nothing}
-      ${WHITESPACE_KEPT[whitespace] ? html`<p class="bundle-compare-code-note">${WHITESPACE_KEPT[whitespace]}</p>` : nothing}
+      ${whitespace === 'mixed' ? html`<p class="bundle-compare-code-note">${MIXED_KEPT}</p>` : nothing}
       ${warned.length > 0 ? html`<p class="bundle-compare-code-note">${warned.join(' ')} <button type="button" @click=${() => this._setRenames(false)}>Show them marked</button></p>` : nothing}
       <div class=${classMap({ 'bundle-compare-diff-table': true, split, unified: !split })} data-path=${path}
         style=${styleMap({ '--diff-num-width': `${digits + 1}ch` })} role="table" aria-label="Diff">

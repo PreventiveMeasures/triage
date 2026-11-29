@@ -17,7 +17,7 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { bundleCompareFiles, bundleCompareScopes, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { scanScopeOptions } from '../ui/scan/scopes.js'
-import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceKept, whitespaceLanguage, whitespaceMode } from '../ui/view/bundle-compare-code-model.js'
+import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from '../ui/view/bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../common/line-diff.js'
 import { bundlePackageVersions } from '../common/bundle-sources.js'
 import { bundleFileMeta, comparePackages, compareSemver, computeBundleDiff, computeVersionUpdates, versionDirection } from '../common/bundle-compare-diff.js'
@@ -738,125 +738,56 @@ describe('Code view model', () => {
     }
   })
 
-  test('what diff -b would hide: whether it hides a change, and one mixing kinds of blank', () => {
-    assert.deepEqual(whitespaceHidden('  a()\n', '    a()\n', 'js'), { hides: true, kept: null })
-    assert.deepEqual(whitespaceHidden('  a()\n', '\ta()\n', 'js'), { hides: true, kept: 'mixed' }, 'spaces turned to a tab')
-    assert.deepEqual(whitespaceHidden('\t  a()\n', '\t    a()\n', 'js'), { hides: true, kept: 'mixed' }, 'a run of tabs and spaces made longer')
-    assert.deepEqual(whitespaceHidden('a b\n', 'ab\n', 'js'), { hides: false, kept: null }, 'a blank taken from between two characters shows')
+  test('what hiding whitespace would hide: indentation alone, and whether blanks of more than one kind change', () => {
+    assert.deepEqual(whitespaceHidden('  a()\n', '    a()\n'), { hides: true, mixed: false })
+    assert.deepEqual(whitespaceHidden('a()\n', '  a()\n'), { hides: true, mixed: false }, 'indented from none')
+    assert.deepEqual(whitespaceHidden('  a()\n', '\ta()\n'), { hides: true, mixed: true }, 'spaces turned to a tab')
+    assert.deepEqual(whitespaceHidden('\t  a()\n', '\t    a()\n'), { hides: true, mixed: true }, 'a run of tabs and spaces made longer')
+    for (const [before, after, why] of [['a b\n', 'ab\n', 'a blank taken from between two characters'], ['a  b\n', 'a b\n', 'blanks between other characters'],
+      ['a \n', 'a\n', 'blanks ending a line']]) {
+      assert.deepEqual(whitespaceHidden(before, after), { hides: false, mixed: false }, `${why}: no indentation, so shown`)
+    }
+    assert.deepEqual(whitespaceHidden('a()', 'a()\n'), { hides: true, mixed: false }, 'a newline added at the end, as diff -b ignores it')
+    // No string is read: a template's line indented anew reads as indentation too, as a heredoc's does.
+    assert.deepEqual(whitespaceHidden('x = `\n  a\n`\n', 'x = `\n    a\n`\n'), { hides: true, mixed: false })
   })
 
-  // A string's, a template's or a regular expression's blanks are its value: diff -b hiding them would hide
-  // `split(' ')` made `split('  ')`, a command's argument run on, or a template's line indented anew.
-  test('what diff -b would hide within a literal, which a view does not hide', () => {
-    for (const [before, after, why] of [
-      ["s.split(' ')\n", "s.split('  ')\n", 'a string'],
-      ['exec("rm -rf /tmp/x")\n', 'exec("rm  -rf /tmp/x")\n', 'a command run on'],
-      ['x = /a b/\n', 'x = /a  b/\n', 'a regular expression'],
-      ['x = `\n  a\n`\n', 'x = `\n    a\n`\n', "a template's line indented anew"],
-      ['x = `a \n`\n', 'x = `a\n`\n', "a template's line ending its blanks"],
-      ["x = `${f(' ')}`\n", "x = `${f('  ')}`\n", 'a string inside an interpolation'],
-      ['x = `${/ /.test(s)}`\n', 'x = `${/  /.test(s)}`\n', 'a regular expression inside an interpolation'],
-      ['x = `${a} b`\n', 'x = `${a}  b`\n', "a template's text after an interpolation"],
-      ['x = `\\${a + b}`\n', 'x = `\\${a  +  b}`\n', 'an escaped `${`, which is text'],
-      ['x = `a ${`b  c`} d`\n', 'x = `a ${`b c`} d`\n', 'a template nested in an interpolation'],
-      ['if (ok) /["]/.test(s); x = "a b"\n', 'if (ok) /["]/.test(s); x = "a  b"\n', 'a string after a regular expression starting a statement'],
-      ['x = `${`\'`}`; y = "a b"\n', 'x = `${`\'`}`; y = "a  b"\n', 'a string after a template nested in an interpolation, read from its real end'],
-      ['x = `${(() => { if (ok) /a b/.test(s) })()}`\n', 'x = `${(() => { if (ok) /a  b/.test(s) })()}`\n', 'a regular expression after a condition in an interpolation'],
-      ['q = i++ / 2; s = "x/ a b"\n', 'q = i++ / 2; s = "x/  a  b"\n', 'a string after a division following a postfix ++'],
-    ]) {
-      assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: 'literal' }, why)
+  test('whitespace is hidden only in files whose indentation means nothing, told by extension or #! line', () => {
+    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.jsx', 'src/a.ts', 'types/a.d.ts', 'src/a.tsx', 'package.json', 'tsconfig.jsonc', 'styles/a.css', 'styles/a.SCSS',
+      'styles/a.less', 'index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go', 'src/lib.rs',
+      'App.cs', 'App.swift']) {
+      assert.equal(whitespaceInsensitive(path), true, path)
     }
-    for (const [before, after, why] of [
-      ["  s.split(' ')\n", "    s.split(' ')\n", 'code re-indented, its string as it was'],
-      ["s.split(' ')   \n", "s.split(' ')\n", 'blanks ending a line of code'],
-      ['a  =  "x"\n', 'a = "x"\n', 'blanks between tokens'],
-      ['x = 1 // a  b\n', 'x = 1 // a b\n', 'a comment'],
-      ['x = `${a + b}`\n', 'x = `${a  +  b}`\n', "code inside a template's interpolation"],
-      ['x = `${{ a: 1 }.a}`\n', 'x = `${{ a:  1 }.a}`\n', 'braces inside an interpolation'],
-      ['x = `a ${\n  f(b)\n} c`\n', 'x = `a ${\n      f(b)\n} c`\n', 'an interpolation over lines, re-indented'],
-      ['x = `a ${`b ${c + d}`} e`\n', 'x = `a ${`b ${c  +  d}`} e`\n', "code inside a nested template's interpolation"],
-      ['if (ok) /[" ]/.test(s); foo( a );\n', 'if (ok) /[" ]/.test(s); foo(  a  );\n', 'code after a regular expression starting a statement'],
-      ['if (f(g(x))) /[" ]/.test(s); foo( a );\n', 'if (f(g(x))) /[" ]/.test(s); foo(  a  );\n', 'after a condition nesting its parentheses'],
-      ['x = `${(() => { if (ok) /[" ]/.test(s); return a + b })()}`\n', 'x = `${(() => { if (ok) /[" ]/.test(s); return a  +  b })()}`\n',
-        'code after a regular expression after a condition in an interpolation'],
-      ['let q = i++ / 2; foo( a );\n', 'let q = i++ / 2; foo(  a  );\n', 'code after a division following a postfix ++'],
-      ['x = `${ `${`\'`}` }`; foo( a )\n', 'x = `${ `${`\'`}` }`; foo(  a  )\n', "code after a template nested in an interpolation, read from that one's end"],
-    ]) assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: null }, why)
-    // Templates nested deep are read in one pass, with no recursion to run out of stack.
-    const deep = '`${'.repeat(100_000)
-    assert.equal(whitespaceHidden(`${deep}\`a  b\n`, `${deep}\`a b\n`, 'js').kept, 'literal', 'a template 100,000 deep')
-    assert.equal(whitespaceHidden(`${deep}a  b\n`, `${deep}a b\n`, 'js').kept, null, "its innermost `${…}`, which is code")
-    // A stylesheet's strings by its own reading, a `//` in it no comment.
-    assert.equal(whitespaceHidden('a { content: "x y" }\n', 'a { content: "x  y" }\n', 'css').kept, 'literal')
-    assert.equal(whitespaceHidden('a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', 'css').kept, null)
-    // Sass's and Less's `//` comments, but for an unquoted url(…)'s `//`.
-    for (const [before, after, literal, why] of [
-      ['// Use "a b" as the example\n', '// Use "a  b" as the example\n', false, 'quoted text in a comment'],
-      ["// don't\n.a { content: \"x y\" }\n", "// don't\n.a { content: \"x  y\" }\n", true, 'a string after a comment'],
-      ['a { content: "x y" }\n', 'a { content: "x  y" }\n', true, 'a string'],
-      ['a { background: url(https://x.y/z)  }\n', 'a { background: url(https://x.y/z) }\n', false, "an unquoted url(…)'s `//`, no comment"],
-      ['a { background: url(https://x.y/z) } // "a b"\n', 'a { background: url(https://x.y/z) } // "a  b"\n', false, 'a comment after a url(…)'],
-      ['a { background: url("https://x.y/a b") }\n', 'a { background: url("https://x.y/a  b") }\n', true, "a quoted url(…)'s string"],
-    ]) assert.equal(whitespaceHidden(before, after, 'scss').kept, literal ? 'literal' : null, why)
-    assert.equal(whitespaceHidden('// Use "a b"\n', '// Use "a  b"\n', 'css').kept, 'literal', 'plain CSS has no `//` comments, so its quotes stay a string')
-    // A stylesheet's string continued over a line's end, a backslash before it.
-    const continued = 'a { content: "a\\\n b"; color: "red"; }\n'
-    for (const language of ['css', 'scss']) {
-      assert.equal(whitespaceHidden(continued, continued.replace('; color', ';  color'), language).kept, null, `${language}: code after it`)
-      assert.equal(whitespaceHidden(continued, continued.replace('\n b', '\n    b'), language).kept, 'literal', `${language}: its next line indented anew`)
-    }
-    // The reason a view keeps whitespace changes shown: blanks mixing kinds first, then a literal's.
-    assert.equal(whitespaceKept('js', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', true)), 'mixed')
-    assert.equal(whitespaceKept('js', "f(' ')\n", "f('  ')\n", changeBlocks("f(' ')\n", "f('  ')\n", true)), 'literal')
-    assert.equal(whitespaceKept('js', '  a()\n', '    a()\n', changeBlocks('  a()\n', '    a()\n', true)), null)
-  })
-
-  test('whitespace is hidden by language, told by extension, #! line or a stasis format: as diff -b, or indentation alone', () => {
-    for (const path of ['src/a.js', 'src/a.mjs', 'src/a.cjs', 'src/a.ts', 'types/a.d.ts', 'package.json', 'tsconfig.jsonc']) {
-      assert.equal(whitespaceLanguage(path), 'js', path)
-    }
-    assert.equal(whitespaceLanguage('styles/a.css'), 'css')
-    for (const path of ['styles/a.SCSS', 'styles/a.less']) assert.equal(whitespaceLanguage(path), 'scss', path)
-    // Languages whose strings aren't read: indentation alone hidden.
-    // JSX's text holds quotes no JavaScript reader tells from a string's.
-    for (const path of ['src/a.jsx', 'src/A.TSX', 'index.html', 'icon.svg', 'pom.xml', 'index.php', 'install.sh', 'src/a.c', 'src/a.h', 'src/a.cpp', 'src/A.java', 'build.gradle.kts', 'main.go',
-      'src/lib.rs', 'App.cs', 'App.swift']) {
-      assert.equal(whitespaceLanguage(path), 'indent', path)
-    }
-    assert.deepEqual(['js', 'css', 'scss', 'indent', null].map(whitespaceMode), [true, true, true, 'leading', false])
     for (const path of ['tools/gen.py', '.github/workflows/ci.yml', 'Makefile', 'README.md', 'src/a.coffee', 'views/a.pug', 'styles/a.sass', 'data/a.tsv', 'src/Main.lagda',
       'src/App.vue', 'LICENSE', 'notes.txt', 'binding.gyp', 'pyproject.toml', 'src/a.jsonl', 'src/a.json.py']) {
-      assert.equal(whitespaceLanguage(path), null, `${path}: whatever its type might be, its whitespace shows`)
+      assert.equal(whitespaceInsensitive(path), false, `${path}: whatever its type might be, its whitespace shows`)
     }
     // An extensionless script, by its #! line, one known whole.
-    for (const [line, as] of [['#!/usr/bin/env node', 'js'], ['#! /usr/bin/env node', 'js'], ['#!/usr/local/bin/node', 'js'], ['#!/usr/bin/env deno', 'js'], ['#!/bin/sh', 'indent'],
-      ['#!/bin/bash -e', 'indent']]) {
-      assert.equal(whitespaceLanguage('bin/tool', `${line}\nrun()\n`), as, line)
-      assert.equal(whitespaceLanguage('bin/tool', line), as, `${line}, alone`)
+    for (const line of ['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/local/bin/node', '#!/bin/sh', '#!/bin/bash -e', '#!/usr/bin/env deno']) {
+      assert.equal(whitespaceInsensitive('bin/tool', `${line}\nrun()\n`), true, line)
+      assert.equal(whitespaceInsensitive('bin/tool', line), true, `${line}, alone`)
     }
     for (const line of ['#!/usr/bin/env python3', '#!/usr/bin/env -S -u node python3', '#!/usr/bin/env -S node --no-warnings', '#!/usr/bin/env node2',
       '#!/usr/bin/env node # python', '#!/usr/bin/env node\r', '#!/usr/bin/env shellcheck', '#!/usr/bin/coffee', '// #!/usr/bin/env node', ' #!/bin/sh']) {
-      assert.equal(whitespaceLanguage('bin/tool', `${line}\nrun()\n`), null, JSON.stringify(line))
+      assert.equal(whitespaceInsensitive('bin/tool', `${line}\nrun()\n`), false, JSON.stringify(line))
     }
-    assert.equal(whitespaceLanguage('bin/tool', 'run()\n'), null, 'nor one with no #! line')
-    assert.equal(whitespaceLanguage('bin/tool', null), null, 'nor a side that is not text')
+    assert.equal(whitespaceInsensitive('bin/tool', 'run()\n'), false, 'nor one with no #! line')
+    assert.equal(whitespaceInsensitive('bin/tool', null), false, 'nor a side that is not text')
     // A stasis bundle's own format for the file, where it records one, over its name.
-    for (const [path, format, as] of [['src/a.js', 'module', 'js'], ['package.json', 'json', 'js'], ['CMakeLists.txt', 'cmake', 'indent'], ['gradlew', 'shell', 'indent'],
-      ['App.xcodeproj/project.pbxproj', 'pbxproj', 'indent'], ['src/App.tsx', 'module-typescript', 'indent'], ['src/a.js', 'resource', null], ['src/a.js', 'resource:base64', null], ['tools/gen.py', 'python', null],
-      ['Podfile', 'podfile', null], ['ios/Podfile.lock', 'podfile-lock', null], ['fix.patch', 'patch', null], ['src/a.js', 'a-format-no-one-knows', null], ['x', 'constructor', null]]) {
-      assert.equal(whitespaceLanguage(path, '', format), as, `${path} as ${format}`)
+    for (const [path, format, insensitive] of [['src/a.js', 'module', true], ['package.json', 'json', true], ['CMakeLists.txt', 'cmake', true], ['gradlew', 'shell', true],
+      ['App.xcodeproj/project.pbxproj', 'pbxproj', true], ['src/a.js', 'resource', false], ['src/a.js', 'resource:base64', false], ['tools/gen.py', 'python', false],
+      ['Podfile', 'podfile', false], ['ios/Podfile.lock', 'podfile-lock', false], ['fix.patch', 'patch', false], ['src/a.js', 'a-format-no-one-knows', false]]) {
+      assert.equal(whitespaceInsensitive(path, '', format), insensitive, `${path} as ${format}`)
     }
   })
 
-  // Where strings aren't read, only a line's indentation is hidden.
-  test('in a language whose strings are not read, only indentation is hidden', () => {
+  test('indentation alone is set aside, and the last newline, a last line of blanks kept a line', () => {
     assert.deepEqual(changeBlocks('  a()\n', '    a()\n', 'leading'), [], 're-indented')
     assert.deepEqual(changeBlocks('a()\n', '\ta()\n', 'leading'), [], 'indented from none')
-    for (const [before, after, why] of [['a b\n', 'a  b\n', 'blanks between other characters'], ['a \n', 'a\n', 'blanks ending a line'], ['a\n', 'a', 'the last newline']]) {
+    for (const [before, after, why] of [['a b\n', 'a  b\n', 'blanks between other characters'], ['a \n', 'a\n', 'blanks ending a line']]) {
       assert.equal(changeBlocks(before, after, 'leading').length, 1, why)
     }
-    assert.deepEqual(whitespaceHidden('class A {\n  a();\n}\n', 'class A {\n    a();\n}\n', 'indent'), { hides: true, kept: null })
-    assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'indent'), { hides: false, kept: null }, 'blanks between other characters are not indentation')
+    assert.deepEqual(changeBlocks('a\n', 'a', 'leading'), [], 'nor the last newline, as diff -b ignores it')
     assert.equal(blocksHold('  a()\n', '    a()\n', [], 'leading'), true, 'held to indentation alone')
     assert.equal(blocksHold('a b\n', 'a  b\n', [], 'leading'), false, 'not blanks between other characters')
     // A last line of blanks alone, with no newline after it, stays a line (and line-diff.test.js's texts at random).
@@ -865,9 +796,6 @@ describe('Code view model', () => {
     assert.equal(changeBlocks('a\n ', 'a\n', 'leading').length, 1, 'or dropped')
     const ended = lineDiff('a\n ', 'b\n', { ignoreWhitespace: 'leading' })
     assert.ok(diffRows(ended).every(row => row.b === undefined || row.b < ended.b.length), 'no row past the new side')
-    // JSX: indentation alone, so a reformatted expression beside a quote in its text shows, and nothing is kept.
-    assert.deepEqual(whitespaceHidden("<div>It's ready {a + b}</div>\n", "<div>It's ready {a  +  b}</div>\n", 'indent'), { hides: false, kept: null })
-    assert.equal(whitespaceKept('indent', '  a()\n', '\ta()\n', changeBlocks('  a()\n', '\ta()\n', 'leading')), 'mixed', 'tabs and spaces mixed still show')
   })
 
   test('changed lines pair with the added line they were edited into, in unified and split rows alike', () => {
