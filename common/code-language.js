@@ -13,7 +13,9 @@ const EXT_TO_LANG = {
   sol: 'solidity',
   php: 'php', phtml: 'php',
   rs: 'rust',
-  rb: 'ruby',
+  // A podspec is Ruby: CocoaPods evaluates it as a Gem::Specification-style
+  // DSL, so a React Native package's `.podspec` reads as the Ruby it is.
+  rb: 'ruby', podspec: 'ruby',
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
   // .h is claimed by C, C++ and Objective-C alike. The C++ grammar
