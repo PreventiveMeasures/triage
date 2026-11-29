@@ -31,8 +31,10 @@ const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:[^/\\
 // A regular expression first where a value starts (after `=>`, `...`, an
 // operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a
 // quote in it (`/["']/`) starts no string; after a `)` too where it closes a
-// control-flow statement's condition, as jsMatchAll reads one.
-const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{};>+\-*/%^<~]|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
+// control-flow statement's condition, as jsMatchAll reads one. A `++` or `--`
+// is a postfix one, as JavaScript reads them in pairs, after which `/` divides
+// (`i++ / 2`); an odd run of them ends in an operator (`a + /x/`, `a +++ /x/`).
+const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{};>*/%^<~]|(?<!\+)(?:\+\+)*\+|(?<!-)(?:--)*-|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
 // JavaScript's strings and regular expressions (the first group) and its
 // comments, for a reader that sets them aside (runs-code.js, hosts.js), read
 // through jsMatchAll, which tells a regular expression after a `)` from a
@@ -48,8 +50,10 @@ const JS = {
   needed: (code, index, run) => ('+-/'.includes(code[index - 1]) && code[index + run.length] === code[index - 1])
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
-// No `//` comments, so `url(https://…)` is code.
-const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+// A stylesheet's strings (the first group) and comments: no `//` comments, so
+// `url(https://…)` is code. A string's escape may be a line continuation (`\`
+// before a line break, CRLF's whole).
+export const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Beside braces, `;`, `,`, `>`, parentheses, after `:` (`a { color: red }`)
@@ -105,14 +109,16 @@ function readerOf(alternatives) {
 // the parentheses in the code before it (AFTER_PARENTHESIS), a reader's own
 // matches' among them, a string's, a regular expression's or a comment's not.
 // Linear on any text as JS_STRING_OR_COMMENT is: what is matched is never
-// matched again, nor the code between read twice.
+// matched again, nor the code between read twice. A reader that reads on past
+// a match itself goes on from there by passing where to next(), what is
+// between read as no code: a template's own end, as JS_STRING_OR_COMMENT's
+// template ends at its first backtick, a template nested in it unread.
 export function* jsMatchAll(text, alternatives = '', from = 0) {
   const { scan, slash, regex } = readerOf(alternatives)
   // Whether each parenthesis open opens a condition and whether the last one
-  // closed did; where the next `)` and `(` are, each at or past where the
-  // code was read to when it was found; and how far the code is read.
+  // closed did; and how far the code is read.
   const open = []
-  let closed = false, closes = text.indexOf(')', from), opens = text.indexOf('(', from), read = from
+  let closed = false, read = from
   // The last comment read: whether a property's dot is before it, blanks and
   // comments between, and where what follows it starts, blanks aside.
   let comment = { dot: false, next: -1 }
@@ -120,20 +126,22 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
     scan.lastIndex = at
     const match = scan.exec(text)
     if (match === null) return
-    // The parentheses in the code before it, a reader's own match's among it.
-    for (;;) {
-      if (opens !== -1 && opens < read) opens = text.indexOf('(', read)
-      if (closes !== -1 && closes < read) closes = text.indexOf(')', read)
-      const next = closes === -1 || (opens !== -1 && opens < closes) ? opens : closes
-      if (next === -1 || next >= match.index) break
-      if (next === opens) {
+    // The parentheses in the code before it, a reader's own match's among it,
+    // sought in that code alone, so a reader started anywhere reads no further.
+    const code = text.slice(read, match.index)
+    for (let closes = code.indexOf(')'), opens = code.indexOf('('); opens !== -1 || closes !== -1;) {
+      if (closes === -1 || (opens !== -1 && opens < closes)) {
+        const next = read + opens
         CONDITION.lastIndex = next
         const keyword = CONDITION.exec(text)
         // Not where its keyword starts right after a comment following a
         // property's dot.
         open.push(keyword !== null && !(comment.dot && comment.next === next - keyword[2].length - keyword[1].length))
-      } else closed = open.pop() === true
-      read = next + 1
+        opens = code.indexOf('(', opens + 1)
+      } else {
+        closed = open.pop() === true
+        closes = code.indexOf(')', closes + 1)
+      }
     }
     read = match.index
     let found = match
@@ -157,8 +165,9 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
       comment = { dot, next: CODE.exec(text)?.index ?? text.length }
       read = end
     }
-    yield found
+    const to = yield found
     at = Math.max(end, found.index + 1)
+    if (to > at) at = read = to
   }
 }
 // A stylesheet's by its name, else JavaScript's for a script by its name, or
