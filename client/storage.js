@@ -1,6 +1,7 @@
 import { decodeUtf8, encodeUtf8 } from '../common/utf8.js'
 import { gunzipBytes, gzipBytes } from '../common/gzip.js'
 import { computeSha512Integrity } from '../common/integrity.js'
+import { isGzip } from '../common/stasis-files.js'
 import {
   VAULT_LOCK,
   getEnvelopeAadForBundle,
@@ -819,7 +820,7 @@ export async function deleteFile(name) {
   })
 }
 
-// Bundles — sourcemap (.map) and stasis (.stasis.code.br)
+// Bundles — sourcemap (.map) and stasis (.stasis.code.br, .stasis.tgz)
 // source-of-truth blobs for the analyzer pipeline. Stored in a
 // separate OPFS dir, keyed by `sha512-${base64}` integrity rather
 // than the dropped filename: two drops with the same name but
@@ -994,8 +995,10 @@ async function hasBundleStorageEntry(matches) {
 // are JSON text and compress well. Integrity stays computed on the
 // original (uncompressed) bytes, matching SRI semantics. readBundle
 // auto-decompresses via the gzip magic bytes, so callers always see
-// the uncompressed content. Stasis bundles are already brotli-
-// compressed at the source so we store them as-is.
+// the uncompressed content. Stasis bundles are already compressed at
+// the source (a stasis.code.br brotli, a .stasis.tgz gzip) so we store
+// them as-is; readBundle tells a .stasis.tgz's gzip from a .map's by
+// the integrity its own bytes hash to.
 export async function saveBundle(name, content) {
   const dir = await getOpfsBundlesDir()
   if (!dir) throw new Error(`Cannot save bundle ${name}: OPFS unavailable`)
@@ -1108,9 +1111,12 @@ export async function readBundle(integrity) {
   }
   // Auto-decompress when the on-disk bytes start with the gzip magic
   // (1f 8b) — saveBundle gzips .map sourcemaps to save OPFS space,
-  // but the caller wants the original content. Stasis bundles use
-  // brotli (different magic) so they fall through unchanged.
-  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+  // but the caller wants the original content. A .stasis.tgz is gzip
+  // too, stored as dropped: the original bytes hash to `integrity`,
+  // a .map's gzip never does, so gzip that does is returned as it is.
+  // A stasis.code.br uses brotli (different magic) so it falls
+  // through unchanged.
+  if (isGzip(bytes) && await computeSha512Integrity(bytes) !== integrity) {
     return await gunzipBytes(bytes)
   }
   return bytes

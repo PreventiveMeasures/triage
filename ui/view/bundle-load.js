@@ -7,6 +7,7 @@ import { ensureBundleFindingsIndexed, hasBundleFileHashes, isManagedUiMode, read
 import { fetchBundleContents, fetchBundleMetadata } from './client-managed.js'
 import { decodeUtf8 } from '../../common/utf8.js'
 import { brotliDecompress } from './brotli-decompress.js'
+import { isStasisTgzName } from '../../common/stasis-files.js'
 import { graph2 } from './graph/state.js'
 import { render } from './render.js'
 import { beginViewNavigation, currentViewSignal } from './view-navigation.js'
@@ -162,8 +163,10 @@ export function selectBundleTab(tab, { preserveSource = false } = {}) {
 
 // A local bundle's OPFS bytes parsed into details: a sourcemap's `map` and
 // header `json` (bundle-sourcemap.js), a Stasis bundle's `bundle`, an
-// @exodus/stasis-core `Bundle` (v0 and v1 alike, its parts Maps). A failed
-// read or parse comes back as `error`, which the view says.
+// @exodus/stasis-core `Bundle` (v0 and v1 alike, its parts Maps), of a
+// stasis.code.br or, by its name, a .stasis.tgz (stasis-tgz.js, loaded for
+// one alone). A failed read or parse comes back as `error`, which the view
+// says.
 async function readBundleDetails(integrity, entry) {
   try {
     const bytes = await readBundle(integrity)
@@ -173,6 +176,12 @@ async function readBundleDetails(integrity, entry) {
     const kind = kindOf(entry)
     try {
       if (kind === 'sourcemap') return parseBundleContents(decodeUtf8(bytes), { integrity, kind, size: bytes.byteLength })
+      if (isStasisTgzName(entry.name)) {
+        const { parseStasisTgz } = await import('../../common/stasis-tgz.js')
+        const bundle = await parseStasisTgz(bytes)
+        if (isManagedUiMode()) throw new DOMException('Local bundle closed', 'AbortError')
+        return { integrity, kind, size: bytes.byteLength, bundle }
+      }
       // A brotli-compressed JSON snapshot; Bundle.parse validates its wrapper.
       const decoded = decodeUtf8(await brotliDecompress(bytes, () => !isManagedUiMode()))
       const bundle = Bundle.parse(decoded)

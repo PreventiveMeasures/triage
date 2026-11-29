@@ -41,6 +41,7 @@ const FULL = stasis([
 test('sbomBaseName strips the stasis suffix and falls back to last extension', () => {
   assert.equal(sbomBaseName('app.stasis.code.br'), 'app')
   assert.equal(sbomBaseName('vendor.stasis.resources.br'), 'vendor')
+  assert.equal(sbomBaseName('app.stasis.tgz'), 'app')
   assert.equal(sbomBaseName('foo.bar.js'), 'foo.bar')
   assert.equal(sbomBaseName('plain'), 'plain')
 })

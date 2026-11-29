@@ -1,5 +1,6 @@
 // Metadata is cached as Brotli. Contents use the stored Brotli bytes directly:
-// unchanged Stasis uploads or sourcemaps compressed once at upload.
+// unchanged Stasis uploads or sourcemaps compressed once at upload. A
+// .stasis.tgz's are its bundle's JSON, made from it once and cached as Brotli.
 import { Buffer } from 'node:buffer'
 import { brotliDecompress } from 'node:zlib'
 import { promisify } from 'node:util'
@@ -9,6 +10,8 @@ import { bundleReasons, bundleScopes, scopeLabel } from '../common/bundle-reason
 import { sourcemapEdges } from '../common/bundle-sourcemap.js'
 import { type BundleAdvisoryInventory, bundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
 import { decodeUtf8 } from '../common/utf8.js'
+import { isStasisTgzName } from '../common/stasis-files.js'
+import { readStasisTgz } from '../common/stasis-tgz.js'
 import { type OpenedBlob, readBytes } from './blob-store.ts'
 import type { BundleStore } from './bundle-store.ts'
 import { encodeBrotli } from './brotli.ts'
@@ -28,13 +31,17 @@ export async function readBundleDetails(record: BundleCacheRecord, store: Bundle
 }
 
 // As readBundleDetails, with the bytes the bundle decoded to: about what
-// holding its details takes.
+// holding its details takes. A Stasis bundle's name tells a .stasis.tgz's.
 export async function readSizedBundleDetails(record: BundleCacheRecord, store: BundleStore) {
   const bytes = await store.get(record.id, record.kind)
   if (!bytes) return null
+  if (record.kind === 'stasis' && isStasisTgzName(record.filename)) {
+    const { bundle, size } = await readStasisTgz(bytes, { limit: MAX_DECODED_BYTES })
+    return { details: { integrity: record.integrity, kind: record.kind, size: record.byteSize, bundle } as BundleDetails, decodedBytes: size, tgz: true }
+  }
   const decoded = record.kind === 'stasis' || record.kind === 'sourcemap' ? await decompress(bytes, { maxOutputLength: MAX_DECODED_BYTES }) : bytes
   if (decoded.length > MAX_DECODED_BYTES) throw new Error('Decoded bundle too large')
-  return { details: parseBundleContents(decodeUtf8(decoded), { integrity: record.integrity, kind: record.kind, size: record.byteSize }), decodedBytes: decoded.length }
+  return { details: parseBundleContents(decodeUtf8(decoded), { integrity: record.integrity, kind: record.kind, size: record.byteSize }), decodedBytes: decoded.length, tgz: false }
 }
 
 export interface BundleCacheStorage {
@@ -46,6 +53,8 @@ export interface BundleCacheStorage {
 }
 
 const filename = `v${BUNDLE_METADATA_VERSION}-metadata.json.br`
+// A .stasis.tgz's bundle as a stasis.code.br holds it: its JSON, as Brotli.
+const contentsFilename = 'v1-contents.json.br'
 const packagesFilename = 'v8-advisory-inventory.json'
 
 // An entry point's inventory is rows of the bundle's own, a package's versions
@@ -123,13 +132,24 @@ function readSourcemapEdges(details: BundleDetails) {
 
 // As readBundleDetails, thrown where the bundle's bytes are gone.
 async function storedDetails(record: BundleCacheRecord, store: BundleStore) {
-  const details = await readBundleDetails(record, store)
-  if (!details) throw new Error('Bundle bytes unavailable')
-  return details
+  const read = await readSizedBundleDetails(record, store)
+  if (!read) throw new Error('Bundle bytes unavailable')
+  return read
+}
+
+// A .stasis.tgz's contents (contentsFilename), of its bundle as read.
+const encodeContents = (details: BundleDetails) => encodeBrotli((details.bundle as { serializedBytes(): Uint8Array }).serializedBytes())
+
+// What a build wrote is removed where another instance deleted the row
+// meanwhile, so its cleanup cannot be undone by us.
+async function reconcile(record: BundleCacheRecord, storage: BundleCacheStorage, db: ManagedDb) {
+  if (await db.getBundle(record.id)) return
+  await storage.delete(record.id)
+  throw new Error('Bundle deleted')
 }
 
 async function build(record: BundleCacheRecord, storage: BundleCacheStorage, db: ManagedDb, store: BundleStore) {
-  const details = await storedDetails(record, store)
+  const { details, tgz } = await storedDetails(record, store)
   readSourcemapEdges(details)
   const metadata = { ...await createBundleMetadata(details), id: record.id, filename: record.filename }
   const body = await encodeBrotli(Buffer.from(JSON.stringify(metadata)))
@@ -140,14 +160,12 @@ async function build(record: BundleCacheRecord, storage: BundleCacheStorage, db:
   const written = await Promise.allSettled([
     storage.put(record.id, filename, body),
     ...record.kind === 'stasis' ? [storage.put(record.id, packagesFilename, encodePackageInventory(details))] : [],
+    ...tgz ? [encodeContents(details).then(contents => storage.put(record.id, contentsFilename, contents))] : [],
     storage.put(record.id, SUMMARY_FILENAME, Buffer.from(JSON.stringify(summary))),
   ])
   // A different instance may have deleted the row while these writes ran.
   // Reconcile after publishing so its cleanup cannot be undone by us.
-  if (!(await db.getBundle(record.id))) {
-    await storage.delete(record.id)
-    throw new Error('Bundle deleted')
-  }
+  await reconcile(record, storage, db)
   const failed = written.find(result => result.status === 'rejected')
   if (failed) throw failed.reason
   return summary
@@ -157,7 +175,7 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
   const pending = new Map<string, Promise<void>>()
   // The database deduplicates by integrity, so each hash has one persistent
   // bundle/cache directory, shared across teams and repeated uploads.
-  const summaries = createBundleSummaryCache(storage, async record => bundleSummary(await storedDetails(record, store)), id => db.getBundle(id))
+  const summaries = createBundleSummaryCache(storage, async record => bundleSummary((await storedDetails(record, store)).details), id => db.getBundle(id))
   let queue = Promise.resolve()
   async function ensure(record: BundleCacheRecord): Promise<void> {
     const existing = pending.get(record.id)
@@ -170,6 +188,26 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     })()
     pending.set(record.id, job)
     try { await job } finally { if (pending.get(record.id) === job) pending.delete(record.id) }
+  }
+  // A .stasis.tgz's contents as cached, else made from it, as a build of
+  // the rest makes them beside its metadata, each made once at a time.
+  async function openContents(record: BundleCacheRecord) {
+    try { return await storage.open(record.id, contentsFilename) }
+    catch (error) { if (!(error instanceof CacheMissError)) throw error }
+    const key = `${record.id}\0contents`
+    let job = pending.get(key)
+    if (!job) {
+      job = (async () => {
+        const body = await encodeContents((await storedDetails(record, store)).details)
+        if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
+        await storage.put(record.id, contentsFilename, body)
+        await reconcile(record, storage, db)
+      })()
+      pending.set(key, job)
+      job.finally(() => { if (pending.get(key) === job) pending.delete(key) }).catch(() => {})
+    }
+    await job
+    return storage.open(record.id, contentsFilename)
   }
   async function openCached(record: BundleCacheRecord, file: string) {
     try { return await storage.open(record.id, file) }
@@ -185,6 +223,8 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     async open(record: ManagedBundle, part: BundleCachePart) {
       if (part === 'contents') {
         if (record.kind !== 'stasis' && record.kind !== 'sourcemap') throw new Error('Unsupported bundle')
+        // A .stasis.tgz's: its bundle's JSON in its place.
+        if (record.kind === 'stasis' && isStasisTgzName(record.filename)) return openContents(record)
         const stored = await store.open(record.id, record.kind)
         if (!stored) throw new Error('Bundle bytes unavailable')
         return stored
@@ -212,7 +252,7 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     async delete(id: string) {
       // Call after deleting the row. Waiting prevents an in-flight builder
       // from recreating its files after deletion has completed.
-      await pending.get(id)?.catch(() => {})
+      await Promise.all([id, `${id}\0contents`].map(key => pending.get(key)?.catch(() => {})))
       await summaries.forget(id)
       await storage.delete(id)
     },

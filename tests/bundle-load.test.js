@@ -4,16 +4,17 @@ import { createBundleMetadata } from '../common/bundle-metadata.js'
 import { bundleSourcesAsMap } from '../common/bundle-sources.js'
 import { bundleFileHistory, stepBundleFile, visitBundleFile } from '../ui/view/bundle-code-history.js'
 import { beginViewNavigation } from '../ui/view/view-navigation.js'
+import { sampleBundle, stasisTgz } from './_stasis-tgz.js'
 
 const json = { version: 3, sources: ['src/main.js'], sourcesContent: ['export default 1'], names: [], mappings: '' }
 const contents = (details) => [...bundleSourcesAsMap(details).values()]
 const entry = { integrity: 'sha512-test', name: 'test.map' }
 const recorded = new Map(), state = { bundles: [entry] }, stored = new Map()
-let decodes = 0, indexReads = 0, managed = false, readGate = null, reads = 0, renders = 0, saved = Promise.withResolvers(), writes = 0
+let decodes = 0, indexReads = 0, localBytes = null, managed = false, readGate = null, reads = 0, renders = 0, saved = Promise.withResolvers(), writes = 0
 mock.module('../client/index.js', { namedExports: {
   isManagedUiMode: () => managed,
   state, ensureBundleFindingsIndexed: async () => {}, hasBundleFileHashes: (key) => recorded.has(key),
-  readBundle: async () => { reads++; if (readGate) await readGate; return new TextEncoder().encode(JSON.stringify(json)) },
+  readBundle: async () => { reads++; if (readGate) await readGate; return localBytes ?? new TextEncoder().encode(JSON.stringify(json)) },
   readBundleIndex: (key) => { indexReads++; return Promise.resolve(stored.get(key)) },
   saveBundleIndex: (key, value) => { writes++; stored.set(key, value); saved.resolve(); return Promise.resolve() },
   recordBundleFileHashes: (key, hashes) => recorded.set(key, hashes),
@@ -44,7 +45,7 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
 const { buildBundleDetails, ensureBundleSources, handOffBundles, openBundle, releaseHandoff, prefetchBundleHashes, prefetchBundleHashesAfterPaint, selectBundle, selectBundleTab } = await import('../ui/view/bundle-load.js')
 const index = await createBundleMetadata({ integrity: entry.integrity, kind: 'sourcemap', size: 123, json })
 beforeEach(() => {
-  decodes = 0; managed = false
+  decodes = 0; managed = false; localBytes = null
   stored.clear(); recorded.clear(); indexReads = 0; reads = 0; writes = 0; renders = 0; readGate = null
   saved = Promise.withResolvers()
   metadataRequests = 0; contentRequests = 0; contentSignals = []; contentFailure = false
@@ -328,6 +329,23 @@ it('managed bundle metadata and deferred contents stay in memory without reading
   await ensureBundleSources()
   assert.equal(contentRequests, 1)
   assert.equal(decodes, 0)
+})
+
+it('a local .stasis.tgz opens as its bundle, by its gzip, with no Brotli decode', async () => {
+  const bundle = sampleBundle()
+  localBytes = new Uint8Array(stasisTgz(bundle))
+  const tgz = { integrity: 'sha512-tgz', name: 'app.stasis.tgz' }
+  state.bundles = [tgz]
+  const details = await buildBundleDetails(tgz.integrity, tgz)
+  assert.equal(details.error, undefined)
+  assert.equal(details.kind, 'stasis')
+  assert.equal(details.size, localBytes.byteLength)
+  assert.equal(details.bundle.serialize(), bundle.serialize())
+  assert.equal(decodes, 0)
+  localBytes = new Uint8Array([0x1f, 0x8b, 0, 0])
+  const broken = await buildBundleDetails('sha512-broken', { integrity: 'sha512-broken', name: 'broken.stasis.tgz' })
+  assert.equal(broken.kind, 'stasis')
+  assert.match(broken.error, /decompress/u, 'one that can’t be read says why')
 })
 
 it('managed mode cannot decode a leftover local bundle entry or reuse its parsed details', async () => {

@@ -24,10 +24,10 @@ function npmPurl(name, version) {
   return `pkg:npm/${path}@${encodeURIComponent(version)}`
 }
 
-// A bundle's name without its stasis suffix (`ses.stasis.code.br` →
-// `ses`), else without its last extension, else unchanged.
+// A bundle's name without its stasis suffix (`ses.stasis.code.br` or
+// `ses.stasis.tgz` → `ses`), else without its last extension, else unchanged.
 export function sbomBaseName(name) {
-  const stasis = /^(.*?)\.stasis\.(?:code|resources)\.br$/u.exec(name)
+  const stasis = /^(.*?)\.stasis\.(?:(?:code|resources)\.br|tgz)$/u.exec(name)
   if (stasis) return stasis[1]
   return name.replace(/\.[^.]+$/u, '') || name
 }

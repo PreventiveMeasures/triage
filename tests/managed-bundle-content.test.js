@@ -18,6 +18,7 @@ import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { parseBundleMetadata } from '../common/bundle-metadata.js'
 import { OSV, osvNone } from './_managed-npm.js'
+import { stasisTgz } from './_stasis-tgz.js'
 
 const config = {
   port: 0, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -347,6 +348,46 @@ test('new Stasis uploads default to connected header repositories and retain ori
   assert.equal(duplicate.status, 200)
   assert.equal(duplicate.json().repoId, 2)
   assert.equal(duplicate.json().repoDirectory, 'moved')
+})
+
+test('a .stasis.tgz uploads as a Stasis bundle, placed by the repo its stasis.lock.json records, and opens as its JSON', async t => {
+  const h = await setup(t)
+  const bundle = Bundle.parse(stasis)
+  bundle.repo = { github: 'org/repo1', commit: 'b'.repeat(40), directory: 'embedded' }
+  const bytes = stasisTgz(bundle)
+  const uploaded = await h.send('/api/admin/bundles', 'admin', 'POST', bytes, { 'x-bundle-filename': 'app.stasis (1).tgz' })
+  assert.equal(uploaded.status, 201)
+  const { id, repoId, repoDirectory } = uploaded.json()
+  assert.deepEqual({ kind: (await h.db.getBundle(id)).kind, repoId, repoDirectory }, { kind: 'stasis', repoId: 1, repoDirectory: 'embedded' })
+  await Promise.all([...h.pending])
+  const reads = t.mock.method(h.store, 'get')
+  const contents = await h.send(`/api/bundles/${id}/contents`, 'viewer')
+  assert.equal(contents.status, 200)
+  assert.equal(contents.headers['content-encoding'], 'br')
+  assert.equal(Bundle.parse(brotliDecompressSync(contents.bytes).toString()).serialize(), bundle.serialize(), 'its bundle’s JSON, as a stasis.code.br holds it')
+  assert.ok((await readdir(join(h.cacheDir, id))).includes('v1-contents.json.br'), 'made once, beside its metadata')
+  assert.equal(reads.mock.callCount(), 0, 'read from the cache, not decoded again')
+  const metadata = (await h.send(`/api/bundles/${id}/metadata`, 'viewer')).json()
+  assert.deepEqual(metadata.files.map(([path]) => path).toSorted(), ['icon.png', 'node_modules/dep/index.js', 'src/main.js'])
+  const download = await h.send(`/api/admin/bundles/${id}`)
+  assert.equal(download.headers['content-encoding'], undefined)
+  assert.deepEqual(download.bytes, bytes, 'downloaded as uploaded')
+  await rm(join(h.cacheDir, id, 'v1-contents.json.br'))
+  const remade = await h.send(`/api/bundles/${id}/contents`, 'viewer')
+  assert.equal(Bundle.parse(brotliDecompressSync(remade.bytes).toString()).serialize(), bundle.serialize(), 'made again where the cache lost it')
+  assert.equal(reads.mock.callCount(), 1)
+  assert.equal((await h.send(`/api/admin/bundles/${id}`, 'admin', 'DELETE')).status, 200)
+  await assert.rejects(readdir(join(h.cacheDir, id)), { code: 'ENOENT' }, 'its cache goes with it')
+})
+
+test('a .stasis.tgz that can’t be read still uploads, as opaque bytes do, and fails to open', async t => {
+  const h = await setup(t)
+  const bytes = Buffer.from([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0])
+  const uploaded = await h.send('/api/admin/bundles', 'admin', 'POST', bytes, { 'x-bundle-filename': 'broken.stasis.tgz' })
+  assert.equal(uploaded.status, 201)
+  assert.deepEqual({ kind: (await h.db.getBundle(uploaded.json().id)).kind, repoId: uploaded.json().repoId }, { kind: 'stasis', repoId: null })
+  await Promise.all([...h.pending])
+  assert.equal((await h.send(`/api/bundles/${uploaded.json().id}/contents`, 'admin')).status, 422)
 })
 
 test('bundle upload origin defaults allow unmatched repos and honor explicit locations', async t => {

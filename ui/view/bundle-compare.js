@@ -617,7 +617,7 @@ class BundleCompare extends LitElement {
       return empty(this.source.pending ? `Loading ${noun}s…` : this.source.error ?? html`No other ${noun}s to compare ${name} with.`, Boolean(this.source.error))
     }
     if (others.length === 0 && !this.source) {
-      return empty(html`No other bundles to compare with. Drop a second <code>.map</code> or <code>.stasis.code.br</code> bundle to diff against this one.`)
+      return empty(html`No other bundles to compare with. Drop a second <code>.map</code>, <code>.stasis.code.br</code> or <code>.stasis.tgz</code> bundle to diff against this one.`)
     }
     if (!hasTarget) return empty(html`Pick a ${noun} above to compare ${name} against.`)
     if (this._status === 'loading' || !this._otherDetails) return empty('Comparing…')
