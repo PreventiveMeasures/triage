@@ -41,9 +41,10 @@ function loadTerminal() {
 // The bundle's files under the paths the Code tab's tree shows, the shared
 // build-root prefix stripped (terminal.js MOUNT); values untouched, but a
 // binary known by its digest alone, which the terminal can't hold, left
-// out as the tree leaves it out.
+// out as the tree leaves it out; a symlink mounted as one.
 function buildSourcesFromDetails(details) {
-  const raw = new Map([...bundleFilesAsMap(details)].filter(([, file]) => file?.format !== 'digest'))
+  const raw = new Map([...bundleFilesAsMap(details)].flatMap(([path, file]) => file?.format === 'digest'
+    ? typeof file.link === 'string' ? [[path, { type: 'symlink', target: file.link }]] : [] : [[path, file]]))
   if (raw.size === 0) return raw
   const keys = [...raw.keys()]
   const { stripped } = stripCommonPathPrefix(keys)

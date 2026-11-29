@@ -2,7 +2,7 @@
 // it: what npm says of it and when it was published (npmVersionFindings),
 // and what it holds that calls for a look whatever came before it
 // (npmHeldFindings), as Compare's findings (compare.js) say what changed.
-import { bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { bundleFileLink, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
 import { npmDownloadTier, npmTierLevel, npmTierLow } from './downloads.js'
 import { npmInstallScripts } from './install-scripts.js'
 import { npmTooNew } from './release.js'
@@ -44,17 +44,21 @@ export function npmVersionFindings({ deprecated, published, minimumReleaseAge, n
 // `held-credentials`), name a service under one of the hosts' tags, at the
 // tag's severity (hosts.js HOST_TAGS: `held-exfiltration` red, `held-remote`
 // orange, `held-ip-lookup` yellow), or bear an obfuscator's fingerprint
-// (`held-obfuscated`).
+// (`held-obfuscated`). Then its symlinks, which Yarn installs (npm and pnpm
+// skip them), red where one points out of the package (`held-symlinks`).
 export function npmHeldFindings(version) {
   const scripts = npmInstallScripts(version.npm.manifest, version.json?.sources)
   const reads = [...bundleFilesAsMap(version).keys()].map(path => ({ path, read: npmVersionFileRisk(version, path) }))
   const holding = of => reads.map(({ path, read }) => ({ path, found: of(read) })).filter(row => row.found)
+  const links = reads.map(({ path }) => ({ path, link: bundleFileLink(version, path) })).filter(row => row.link !== undefined)
+    .map(row => symlinkTarget(row.path, row.link) === null ? { ...row, outside: true } : row)
   return [
     ...scripts.length > 0 ? [{ id: 'held-install-scripts', severity: 'high', scripts }] : [],
     { id: 'held-runs-code', severity: 'high', files: holding(read => npmRunsCodeWithout(read.runsCode, CREDENTIAL_TAGS)) },
     { id: 'held-credentials', severity: 'high', files: holding(read => npmRunsCodeTagged(read.runsCode, CREDENTIAL_TAGS)) },
     ...[...HOST_TAGS].map(([tag, severity]) => ({ id: `held-${npmHostFinding(tag)}`, severity, files: holding(read => npmHostsTagged(read.exfiltration, tag)) })),
     { id: 'held-obfuscated', severity: 'high', files: holding(read => read.readability.obfuscation) },
+    { id: 'held-symlinks', severity: links.some(row => row.outside) ? 'critical' : 'high', files: links },
   ].filter(finding => !finding.files || finding.files.length > 0)
 }
 

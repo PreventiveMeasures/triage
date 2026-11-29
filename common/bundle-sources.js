@@ -117,7 +117,8 @@ export function bundleSourceOrder(sources) {
 // details of `entry` in the shape of a sourcemap carrying its sources: one
 // source per file, text inline, and every file's size from its bytes, so a
 // file that is not text still lists with its size. Those carry a digest of
-// their bytes instead (`npmBinaries`), which Compare compares them by. An npm
+// their bytes instead (`npmBinaries`), which Compare compares them by, and a
+// symlink its target last (`link`). An npm
 // version's files come so (view/npm-package.js), and a repository
 // directory's (view/repository-code.js).
 export function fileRowDetails(entry, rows) {
@@ -127,8 +128,24 @@ export function fileRowDetails(entry, rows) {
     json: { version: 3, sources: files.map(([path]) => path), sourcesContent: files.map(([, , text]) => typeof text === 'string' ? text : null) },
     fileSizes: new Map(files.map(([path, size]) => [path, size])),
     npmBinaries: new Map(files.filter(([, , text, digest]) => typeof text !== 'string' && typeof digest === 'string')
-      .map(([path, size, , digest]) => [path, { size, digest }])),
+      .map(([path, size, , digest, link]) => [path, { size, digest, ...typeof link === 'string' ? { link } : {} }])),
   }
+}
+
+// The target of the symlink at `path` (fileRowDetails), else undefined.
+export const bundleFileLink = (details, path) => details?.npmBinaries?.get(path)?.link
+
+// The package path a symlink at `path` to `link` lands on ('' the package's
+// own directory), or null where it points out of the package.
+export function symlinkTarget(path, link) {
+  if (link.startsWith('/')) return null
+  const at = path.split('/').slice(0, -1)
+  for (const step of link.split('/')) {
+    if (step === '' || step === '.') continue
+    if (step !== '..') at.push(step)
+    else if (at.pop() === undefined) return null
+  }
+  return at.join('/')
 }
 
 export function bundleFilesAsMap(details) {

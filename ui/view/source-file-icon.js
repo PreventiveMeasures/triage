@@ -39,9 +39,9 @@ const phpMark = svg`<g fill="#8892bf" transform="translate(0 .5) scale(.5)"><pat
 const LICENSE_NAME = /^(?:(?:un)?licen[cs]e|copying)(?:-[^/.]*)?(?:\.(?:mit|bsd|isc|apache|[al]?gpl|mpl|epl|eupl|cddl|cc0|zlib|psf|boost|bsl|artistic|unicode|ofl|wtfpl|lesser|lib)(?:v?\d[^/.]*|-[^/.]*)?)?(?:\.\d[^/.]*)*(?:\.(?:md|markdown|txt|text|rst|adoc|asciidoc|org))?$/iu
 
 // Formats of files that are not text: a Stasis resource whose bytes are not
-// UTF-8, a Stasis directory capture, and `binary`, which callers pass for an
-// npm package's file the server found not to be text.
-const NOT_TEXT_FORMATS = new Set(['resource:base64', 'directory', 'binary'])
+// UTF-8, a Stasis directory capture, and `binary` (or `symlink`), which callers
+// pass for an npm package's file the server found not to be text.
+const NOT_TEXT_FORMATS = new Set(['resource:base64', 'directory', 'binary', 'symlink'])
 export const isNotTextFormat = format => NOT_TEXT_FORMATS.has(format)
 
 // A license is told by its name, but only a text one: a recorded format naming
@@ -53,10 +53,11 @@ function isLicense(path, format, lang) {
 
 // The format a file's icon reads from its bundle's details: the one Stasis
 // records, or `binary` for an npm package's file the server found not to be
-// text (npm-package.js `npmBinaries`). Every caller holding details asks
-// here, so none can forget a file that is not text.
+// text (npm-package.js `npmBinaries`), or `symlink`. Every caller holding
+// details asks here, so none can forget a file that is not text.
 export function fileIconFormat(details, path) {
-  return (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined) ?? (details?.npmBinaries?.has(path) ? 'binary' : undefined)
+  const binary = details?.npmBinaries?.get(path)
+  return (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)
 }
 
 // A path's file name, and its extension, lowercased, read from the name alone
@@ -76,6 +77,7 @@ const NATIVE = new Set(['node', 'so', 'dylib', 'dll'])
 
 // Source-file icons shared by the repository picker and bundle Code view.
 export function sourceFileType(path, format) {
+  if (format === 'symlink') return 'symlink'
   const lang = langForPath(path, format)
   // A source map before a license: license.js.map is the map of license.js.
   if (lang === null && /\.map$/iu.test(path)) return 'map'
@@ -136,6 +138,8 @@ const MARKS = {
   // HTML's, XML's and SVG's: a tag's brackets, in HTML's orange.
   markup: svg`<path d="M4.8 4.5 1.5 8l3.3 3.5m6.4-7L14.5 8l-3.3 3.5M9.3 3 6.7 13" fill="none" stroke="#e34c26" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   wasm: badge('#654ff0', 'WA'),
+  // A symlink's: an arrow turning off to where it points.
+  symlink: svg`<path d="M3.5 13.5V9.8a3.3 3.3 0 0 1 3.3-3.3h5.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="m10 4 2.6 2.5L10 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
   // Native code's: a chip.
   native: svg`<rect x="4" y="4" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="6.4" y="6.4" width="3.2" height="3.2" fill="currentColor"/><path d="M6 1.5V4m4-2.5V4M6 12v2.5m4-2.5v2.5M1.5 6H4m-2.5 4H4M12 6h2.5M12 10h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>`,
   // Java's: its cup, steaming.

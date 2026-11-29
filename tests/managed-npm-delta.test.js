@@ -149,6 +149,13 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
+test('a symlink is no text to count, and told of as a binary file is', async () => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, link) => ({ integrity, files: () => Promise.resolve([{ path: 'index.js', bytes: Buffer.from(link), link }]) })
+  const told = await npmDelta(side('sha512-link-base', 'a.js'), side('sha512-link-retarget', '../other/a.js'))
+  assert.deepEqual([told.additions, told.deletions, told.binary], [0, 0, true])
+})
+
 test('a delta\'s files are read only once its turn comes, two at a time, and one asked again meanwhile shares the first\'s', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const read = []

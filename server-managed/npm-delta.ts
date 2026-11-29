@@ -62,7 +62,7 @@ function texts(files: NpmPackageFile[] | null) {
   let length = 0
   const binaries: NpmPackageFile[] = []
   const read = (files ?? []).flatMap(file => {
-    const text = npmFileText(file.bytes)
+    const text = file.link === undefined ? npmFileText(file.bytes) : null
     if (text === null) { binaries.push(file); return [] }
     length += text.length
     return [[file.path, text] as [string, string]]

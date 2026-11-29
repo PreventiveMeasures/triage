@@ -14,7 +14,8 @@ import { describe, it } from 'node:test'
 
 const { Bundle } = await import('@exodus/stasis-core/bundle')
 const { createTerminal } = await import('@preventive/terminal')
-const { bundleFileKinds, bundleFileSizes, bundleFilesAsMap, bundlePackageDirs, bundlePackageVersions, bundleSourceSizes, bundleSourcesAsMap } = await import('../common/bundle-sources.js')
+const { bundleFileKinds, bundleFileLink, bundleFileSizes, bundleFilesAsMap, bundlePackageDirs, bundlePackageVersions, bundleSourceSizes, bundleSourcesAsMap, fileRowDetails,
+  symlinkTarget } = await import('../common/bundle-sources.js')
 
 // A real Bundle, because the point of these cases is what the package
 // actually stores: `Bundle.sources` is the raw content of every entry,
@@ -483,5 +484,20 @@ describe('npm package binaries', () => {
     assert.deepEqual([...bundleSourcesAsMap(details)], [['a.js', 'x']])
     assert.deepEqual([...bundleFilesAsMap(details)], [['a.js', 'x'], ['logo.png', { format: 'digest', size: 9, digest: 'sha256-abc' }]])
     assert.deepEqual([...bundleFileKinds(details)], [['a.js', 'source'], ['logo.png', 'resource']])
+  })
+})
+
+describe('symlinks among a package\'s files', () => {
+  it('reads a symlink\'s row as a file with no text, its target beside its size and digest', () => {
+    const details = fileRowDetails({ integrity: 'sha512-x', size: 1 }, [['index.js', 7, null, 'sha256-a', 'real.js'], ['logo.png', 1, null, 'sha256-b'], ['real.js', 2, 'x\n']])
+    assert.deepEqual(details.json.sourcesContent, [null, null, 'x\n'])
+    assert.deepEqual(bundleFilesAsMap(details).get('index.js'), { format: 'digest', size: 7, digest: 'sha256-a', link: 'real.js' })
+    assert.deepEqual(['index.js', 'logo.png', 'real.js'].map(path => bundleFileLink(details, path)), ['real.js', undefined, undefined])
+  })
+
+  it('tells where a symlink lands from its own directory, null out of the package', () => {
+    assert.equal(symlinkTarget('lib/a.js', './../src//b.js'), 'src/b.js')
+    assert.equal(symlinkTarget('lib', '.'), '', 'the package\'s own directory')
+    assert.equal(symlinkTarget('index.js', '../other/index.js'), null, 'another package')
   })
 })

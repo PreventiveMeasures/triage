@@ -46,6 +46,7 @@ const FINDING_LABELS = {
   'held-remote': 'Remote host',
   'held-ip-lookup': 'IP lookup',
   'held-obfuscated': 'Obfuscated',
+  'held-symlinks': 'Symlinks',
   'held-non-registry-deps': 'Non-registry dependencies',
   'held-unused-deps': 'Unused deps',
   'large-code': 'Large new code',

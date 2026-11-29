@@ -4,7 +4,7 @@
 // file extensions, and its binary files in a column of their own.
 import { html, nothing } from 'lit'
 import { formatBytes } from '../scan/metrics.js'
-import { bundleFileSizes } from '../../common/bundle-sources.js'
+import { bundleFileLink, bundleFileSizes, symlinkTarget } from '../../common/bundle-sources.js'
 import { bundleLineCounts } from '../../common/bundle-metadata.js'
 import { EXTERNAL_LINK_ICON, advisoryRow } from './advisory-parts.js'
 import { compareSemver } from '../../common/bundle-compare-versions.js'
@@ -359,9 +359,10 @@ export function npmFilesRead(details) {
       content.lines += lines.get(path) ?? 0
       content.unpacked += sizes.get(path) ?? 0
     }
+    const links = new Map([...binaries].map(path => [path, bundleFileLink(details, path)]).filter(([, link]) => link !== undefined).toSorted(([a], [b]) => a.localeCompare(b)))
     known = {
       of, paths: new Set(sources), byPath, counts, marks, unreadable, sizes, extensions: new Map(sources.map(path => [path, npmFileExtension(path)])),
-      binaries: new Set([...binaries].toSorted((a, b) => a.localeCompare(b))),
+      binaries: new Set([...binaries].filter(path => !links.has(path)).toSorted((a, b) => a.localeCompare(b))), links,
       types: npmFileTypes(sources, sizes, lines), content,
     }
     readabilities.set(details, known)
@@ -497,7 +498,7 @@ export const npmCompareFiles = {
 // Each finding by its chip's label, as the risk score's tooltip lists what raised it.
 const FINDING_LABELS = new Map([['malware', 'Malware'], ['deprecated', 'Deprecated'], ['publisher', 'Publisher'], ['provenance-lost', 'Provenance lost'],
   ['held-install-scripts', 'Install scripts'], ['held-non-registry-deps', 'Non-registry deps'], ['held-unused-deps', 'Unused deps'], ['held-runs-code', 'Runs code'],
-  ['held-credentials', 'Credentials'], ['held-exfiltration', 'Exfiltration'], ['held-remote', 'Remote'], ['held-ip-lookup', 'IP lookup'], ['held-obfuscated', 'Obfuscated'], ['large-code', 'Large new code'],
+  ['held-credentials', 'Credentials'], ['held-exfiltration', 'Exfiltration'], ['held-remote', 'Remote'], ['held-ip-lookup', 'IP lookup'], ['held-obfuscated', 'Obfuscated'], ['held-symlinks', 'Symlinks'], ['large-code', 'Large new code'],
   ['now-unreadable', 'Now unreadable'], ['binary-code', 'Binary code'], ['new-hosts', 'New hosts'], ['popularity', 'Few downloads']])
 const SCORE_TINTS = { critical: 'is-critical', high: 'is-warn', moderate: 'is-moderate', low: 'is-low' }
 // How long a version has been out, roughly: `7 years`, `3 months`, `20 days`.
@@ -667,8 +668,8 @@ const TIP_FILES = 8
 // What the open version's files hold that calls for a look (risk/npm/held.js,
 // combined.js), each in its severity's color, red where it changed: code run
 // beyond itself, credentials reached for, services named, large new code,
-// files become unreadable, obfuscation, and code files that aren't text. Each
-// lists its files in its tooltip, what is new to one said so.
+// files become unreadable, obfuscation, code files that aren't text, and
+// symlinks. Each lists its files in its tooltip, what is new to one said so.
 function fileBadges(sides, found) {
   const rows = id => found.get(id)?.files ?? []
   const tinted = (id, kind) => `${SEVERITY_CHIPS[found.get(id)?.severity]} npm-held-file ${kind}`
@@ -682,6 +683,7 @@ function fileBadges(sides, found) {
     listBadge(tinted('held-obfuscated', 'npm-files-obfuscated'), 'Obfuscated', rows('held-obfuscated'),
       row => `${npmObfuscationFound(row.found)}${row.added ? `, new since ${sides[0].version}` : ''}`),
     listBadge('npm-compare-file npm-compare-binary', 'Binary code', rows('binary-code'), row => `${formatBytes(row.bytes)}, not UTF-8 or holding a NUL`),
+    listBadge(tinted('held-symlinks', 'npm-files-symlinks'), 'Symlinks', rows('held-symlinks'), row => `→ ${row.link}${row.outside ? ', out of the package' : ''}`),
   ]
 }
 
@@ -997,6 +999,17 @@ export function npmContents(entry, languages, details) {
     .filter(([, , body]) => body !== nothing)
   if (rows.length === 0) return nothing
   return html`<dl class="npm-contents" aria-label="Contents">${rows.map(([key, label, body]) => html`<div class=${`npm-contents-${key}`}><dt>${label}</dt><dd>${body}</dd></div>`)}</dl>`
+}
+
+// The symlinks (`links`, sorted, by path to their targets), in a column of their own.
+export function npmSymlinkColumn(links) {
+  if (links.size === 0) return nothing
+  return overviewColumn({ title: 'Symlinks', count: links.size, list: true, body: html`<ul class="bundles-sources-list">${[...links].map(([path, link]) => html`<li>
+      <div class="bundles-source-row is-resource">
+        ${sourceFileIcon(path, 'symlink')}<span class="bundles-source-path" data-tooltip-truncated data-tooltip=${`${path} → ${link}`}>${path} → ${link}</span>
+        ${symlinkTarget(path, link) === null ? html`<span class="bundles-source-size">out of the package</span>` : nothing}
+      </div>
+    </li>`)}</ul>` })
 }
 
 // The binary files (`paths`, sorted: not UTF-8, or holding a NUL), in a column of their own.

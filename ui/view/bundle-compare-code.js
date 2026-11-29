@@ -19,7 +19,7 @@ import { hidesMixedWhitespace, layoutDir, renameParts, rootLabel } from '@preven
 import { comparisonEntries, fileContents, resolutionChange } from './bundle-compare-files.js'
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
-import { bundleFileByteLength, bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { bundleFileByteLength, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
 import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, compareDirectoryOrder, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } from './source-file-icon.js'
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
@@ -237,6 +237,11 @@ const message = (kind, text, ...more) => keyed(kind, html`<div class="bundle-com
 const size = value => formatBytes(value ?? 0)
 // A file's size, or its two sides', by its kind of change.
 const sizes = (kind, before, after) => kind === 'added' ? size(after) : kind === 'removed' ? size(before) : `${size(before)} → ${size(after)}`
+// A side's symlink target (fileRowDetails): a text's `link` is String's own method.
+const linkOf = content => typeof content?.link === 'string' ? content.link : undefined
+// A side of a file, where either is a symlink: where it points, or a file.
+const pointsTo = (path, content, link = linkOf(content)) => link === undefined ? 'a file'
+  : html`a symlink to <code>${link}</code>${symlinkTarget(path, link) === null ? ', out of the package' : ''}`
 // The text a file's repointed imports are found in: its new side's, else its old.
 export const importerText = ({ after, before }) => [after, before].find(text => typeof text === 'string' && text !== '') ?? null
 
@@ -1158,12 +1163,16 @@ export class BundleCompareCode extends LitElement {
 
   // What a file shows in place of a diff: why there is none, or how to have
   // one; null where there is a diff to show.
-  _fileMessage(path, { kind, modified, meta }, { before, after, textual, large, model, pretty, hiding, warned = [], changes, whitespace, typesHidden = false, typesFolded = false }) {
+  _fileMessage(path, { kind, modified, meta, basePath = path }, { before, after, textual, large, model, pretty, hiding, warned = [], changes, whitespace, typesHidden = false, typesFolded = false }) {
     const recorded = metaSentences(meta)
     const withRecorded = text => `${text}${recorded ? ` ${recorded}` : ''}`
     const same = withRecorded(kind === 'renamed' ? (recorded ? 'Renamed, its contents the same.' : 'Renamed without changes.') : 'The contents are the same.')
     // Its bytes the same (bundle-compare-diff.js): no diff to compute, however large.
     if (textual && modified === false) return message('same', same)
+    if (!textual && [before, after].some(side => linkOf(side) !== undefined)) {
+      const [was, now] = [kind === 'added' ? 'nothing' : pointsTo(basePath, before), kind === 'removed' ? 'nothing' : pointsTo(path, after)]
+      return html`<div class="bundle-compare-code-message">Was ${was}; now ${now}.${recorded ? ` ${recorded}` : ''}</div>`
+    }
     if (!textual) {
       // JavaScript or TypeScript read from bytes that are no text (an npm
       // version's, a directory's: not UTF-8, or holding a NUL) is code node

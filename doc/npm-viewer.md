@@ -170,10 +170,11 @@ A package is refused before download when the registry's declared unpacked size 
 | Compare's line counts | 64 MiB of text across both versions | 413 `package-too-large` |
 | Package loads, registry reads or risk assessments at once | Server capacity | 429 `npm-busy` |
 | Compare's line counts waiting | Server capacity | 429 `delta-busy`, or 504 `delta-timeout` after a minute |
-| A malformed tarball, one with a path or symlink leaving it, or one naming a path twice | | 422 `bad-tarball` |
+| A malformed tarball, one with a path leaving it or an absolute symlink, or one naming a path twice | | 422 `bad-tarball` |
 | A tarball installers would install other than one set of files from: two different files at one path (under two top directories, or one at the top), or a file within another | | 422 `tarball-conflict` |
 
 A tarball's files are laid out as npm and pnpm install them: each name past its first component, whatever that is (`package/`, a release's own `ejs-v3.1.10/`, or `.` for one packed from within), and a file under no directory at the package's top, as pnpm installs it (npm leaves it out).
 Every file is shown, whether or not an installer installs it: a hard link with its target's content (npm leaves it out, pnpm 10 and 11 install it empty), and a file stored as `package/.` at `package`.
+A symlink is shown with its target, wherever it points, and flagged by risk (`held-symlinks`): npm and pnpm skip it, but Yarn installs it, so it can run another package's file, or any on the machine.
 The same file twice at one path is read once.
-Directories and symlinks in a tarball are never extracted, as no installer extracts them.
+Directories in a tarball hold nothing of their own and aren't listed.

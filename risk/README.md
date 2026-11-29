@@ -151,6 +151,7 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   - `deprecated`
   - `held-install-scripts`
   - `held-runs-code`, `held-credentials` (the kinds reaching for credentials, apart from the code a file runs: `files/runs-code.js` `CREDENTIAL_TAGS`), `held-exfiltration` (red), `held-remote` (orange), `held-ip-lookup` (yellow), `held-obfuscated`
+  - `held-symlinks`: each symlink and its target, red where one points out of the package, else orange, as Yarn installs them (npm and pnpm skip them).
   - `held-non-registry-deps` and `held-unused-deps` for its dependencies, flagged against none
   - `too-new`
   - `popularity`: red where the package is unpopular, else orange.

@@ -40,7 +40,7 @@ import { browsableRepositories, openRepositoryCodeTab, repositoryCodeListing, re
   repositoryRefs } from './repository-code.js'
 import './repository-treemap.js'
 import { prefetchActivityView, withRepositoryActivity } from './activity-load.js'
-import { npmAdvisoriesColumn, npmAlerts, npmBinaryColumn, npmContents, npmFileFlags, npmFileTags, npmFilesFilter, npmFilesRead, npmGithubFigures, npmOverviewBadges, npmPackageLinks, npmProvenanceFact, npmProvenanceNamesBuilder, npmReadabilityWarning, npmSocketFileAlerts, npmSocketFileTags, npmStatsRow } from './npm-overview.js'
+import { npmAdvisoriesColumn, npmAlerts, npmBinaryColumn, npmContents, npmFileFlags, npmFileTags, npmFilesFilter, npmFilesRead, npmGithubFigures, npmOverviewBadges, npmPackageLinks, npmProvenanceFact, npmProvenanceNamesBuilder, npmReadabilityWarning, npmSocketFileAlerts, npmSocketFileTags, npmStatsRow, npmSymlinkColumn } from './npm-overview.js'
 import { byFlags } from './file-flags.js'
 import { npmComparisonSource } from './npm-compare-source.js'
 import { repositoryCompareSource } from './repository-compare.js'
@@ -2185,16 +2185,16 @@ function renderNpmPackageOverview(entry, details) {
   const { sources } = details.json
   const sizeMap = bundleFileSizes(details)
   const sizes = sources.map(path => sizeMap.get(path) ?? null)
-  const { paths, binaries, content } = npmFilesRead(details)
+  const { paths, binaries, links, content } = npmFilesRead(details)
   // Socket's alerts on the files they name, beside each one's tag.
   const alerts = npmSocketFileAlerts(entry.npm)
   return renderBundleSourcesPanel(prefix => meta(prefix, paths), npmOverviewExtras(entry, paths, details), sources, sizes, null, nothing, {
-    bundleSize: details.size, resources: binaries,
-    leadColumn: html`${npmDependenciesColumn(entry)}${npmAdvisoriesColumn(entry)}`, trailColumns: npmBinaryColumn(binaries, sizeMap),
+    bundleSize: details.size, resources: new Set([...binaries, ...links.keys()]),
+    leadColumn: html`${npmDependenciesColumn(entry)}${npmAdvisoriesColumn(entry)}`, trailColumns: html`${npmBinaryColumn(binaries, sizeMap)}${npmSymlinkColumn(links)}`,
     summaryExtra: html`${npmAlerts(entry, paths)}${npmReadabilityWarning(entry, details)}${npmContents(entry, renderBundleLanguagesBar(details, { legend: true }), details)}${npmStatsRow(entry, downloadButton, npmOverviewBadges(entry))}`,
     // Sized by what the package holds beyond the files every package has.
     overviewClass: 'npm-overview', lines: bundleDetailsCodeStats(details).lines, sized: (measure, value, text) => npmSized(measure, content[measure], text),
     fileTag: path => html`${npmSocketFileTags(alerts.get(path))}${npmFileTags(details, path, true)}`, fileFlags: path => npmFileFlags(details, path, alerts.get(path)),
-    fileIcon: path => sourceFileIcon(path, binaries.has(path) ? 'binary' : undefined), fileFilter: npmFilesFilter(entry),
+    fileIcon: path => sourceFileIcon(path, fileIconFormat(details, path)), fileFilter: npmFilesFilter(entry),
   })
 }

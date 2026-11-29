@@ -346,6 +346,15 @@ test('code read from bytes that are no text is told as code node runs, not as a 
   assert.match(render('logo.png'), /Binary file changed · 1 B → 1 B\. A text diff is not available\.<\/div>/u, 'what has no code extension a binary file still')
 })
 
+test('a symlink is told by where it points, never as a binary file', () => {
+  const link = target => ({ size: target.length, digest: `sha256-${target}`, link: target })
+  const side = (integrity, binaries, files = {}) => ({ ...version(integrity, { 'package.json': '{}', ...files }), npmBinaries: new Map(Object.entries(binaries)) })
+  const { render } = compareOf(side('a', { 'index.js': link('real.js') }, { 'file.js': 'x\n' }), side('b', { 'index.js': link('../other/index.js'), 'file.js': link('real.js') }))
+  assert.match(render('index.js'), /Was a symlink to <code>real\.js<\/code>; now a symlink to <code>\.\.\/other\/index\.js<\/code>, out of the package\./u)
+  assert.match(render('file.js'), /Was a file; now a symlink to <code>real\.js<\/code>\./u)
+  assert.doesNotMatch(render('index.js'), /Binary|isn't text/u)
+})
+
 // A minified line is past a word view's reach: as published, a token changed in it is marked where it is,
 // between what its two sides share at either end, not left for a reader to find in the whole line.
 test('a minified line changed, drawn as published, has what changed in it marked', () => {

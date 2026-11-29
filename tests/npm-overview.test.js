@@ -29,7 +29,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {},
   fetchBundleRenameDiff() {}, fetchBundleRenameDiffs() {}, fetchNpmRenameDiff() {}, fetchNpmRenameDiffs() {},
 } })
-const { npmAdvisoriesColumn, npmAdvisoryStatus, npmBinaryColumn, npmCompareBadges, npmFilesRead, npmOverviewBadges, npmCompareFiles, npmDependencyTags, npmFileTags, npmFilesFilter, npmReadabilityWarning, npmReviewLimit, npmFileExtension, npmProvenanceFact, npmProvenanceNamesBuilder, npmFileExtensions, npmFileTypes, npmSocketFileTags, npmStatsRow } = await import('../ui/view/npm-overview.js')
+const { npmAdvisoriesColumn, npmAdvisoryStatus, npmBinaryColumn, npmSymlinkColumn, npmCompareBadges, npmFilesRead, npmOverviewBadges, npmCompareFiles, npmDependencyTags, npmFileTags, npmFilesFilter, npmReadabilityWarning, npmReviewLimit, npmFileExtension, npmProvenanceFact, npmProvenanceNamesBuilder, npmFileExtensions, npmFileTypes, npmSocketFileTags, npmStatsRow } = await import('../ui/view/npm-overview.js')
 const { npmTakenDown } = await import('../common/dependency-reviews.js')
 const { npmFileFlagTags, npmFileReadabilityOf, npmObfuscationFound, npmReadabilityFlags } = await import('../ui/view/file-readability.js')
 const { NPM_LARGE_CODE, NPM_LONG_LINE, npmBecameUnreadable, npmFileReadability, npmLargeCode, npmObfuscation, npmReadabilityLabels } = await import('../risk/files/readability.js')
@@ -38,7 +38,7 @@ const { computeBundleDiff } = await import('../common/bundle-compare-diff.js')
 const { npmRisk } = await import('../ui/view/npm-risk.js')
 // A version the server tells risk of, as the viewer holds one (_npm-risk.js).
 const held = version => holdVersion(version, npmRisk)
-const { bundleFilesAsMap } = await import('../common/bundle-sources.js')
+const { bundleFilesAsMap, fileRowDetails } = await import('../common/bundle-sources.js')
 // Template text, its values spelled out, `nothing` as none.
 // Code an obfuscator wrote, with `count` names of its own, from `from` on.
 const obfuscated = (count, from = 0x1a2b) => Array.from({ length: count }, (_, i) => `var _0x${(from + i).toString(16)}=_0x${from.toString(16)}[${i}];`).join('')
@@ -1183,4 +1183,14 @@ test('a file the server found binary wears no license icon, whatever its name', 
   assert.deepEqual(types(npmCompareFiles.icon('package/LICENSE', [[{}, 'package/LICENSE'], [null, 'package/LICENSE']])), ['license'], 'text on both')
   assert.deepEqual(types(npmCompareFiles.icon('src/package/LICENSE', [[binary, 'package/LICENSE'], [{}, 'src/package/LICENSE']])), ['generic'], 'the base side read under its own path')
   assert.deepEqual(types(npmBinaryColumn(new Set(['package/LICENSE', 'package/logo.png']), new Map())), ['generic', 'generic'])
+})
+
+test('a symlink is listed apart from binary files, with where it points and its own icon', () => {
+  const types = template => [...rendered(template).matchAll(/data-file-type="?([\w-]+)/gu)].map(m => m[1])
+  const details = fileRowDetails({ integrity: 'sha512-links', size: 1 }, [['LICENSE', 13, null, 'sha256-a', '../LICENSE.md'], ['logo.png', 1, null, 'sha256-c']])
+  const { binaries, links } = npmFilesRead(details)
+  assert.deepEqual([[...binaries], [...links]], [['logo.png'], [['LICENSE', '../LICENSE.md']]])
+  assert.match(rendered(npmSymlinkColumn(links)), /LICENSE → \.\.\/LICENSE\.md<\/span>\s*<span class="?bundles-source-size"?>out of the package</u)
+  assert.deepEqual(types(npmCompareFiles.icon('LICENSE', [[{}, 'LICENSE'], [details, 'LICENSE']])), ['symlink'], 'not a license')
+  assert.doesNotMatch(rendered(npmFileTags(details, 'LICENSE')), />Binary</u)
 })
