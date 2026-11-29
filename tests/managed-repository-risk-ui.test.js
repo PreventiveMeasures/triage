@@ -178,7 +178,9 @@ test('an advisory is shown with the versions of each kind it affects, and the lo
   const shown = () => page._advisoryRows().map(row => [row.id, [...row.versions], row.dev, [...row.usedIn]])
   assert.deepEqual(shown(), [['GHSA-debug', ['2.6.9', '4.3.4'], false, ['org/one/pnpm-lock.yaml', 'org/one/yarn.lock']]])
   page._kind = 'development'
-  assert.deepEqual(shown(), [['GHSA-debug', ['4.4.0'], true, ['org/one/web/pnpm-lock.yaml']]], 'not the lockfiles of the other versions')
+  // 2.6.9 production's in yarn.lock, devDependencies' alone in pnpm-lock.yaml: of each kind with its own.
+  assert.deepEqual(shown(), [['GHSA-debug', ['2.6.9', '4.4.0'], true, ['org/one/pnpm-lock.yaml', 'org/one/web/pnpm-lock.yaml']]],
+    'the lockfiles only devDependencies need a version in, not one production takes it in')
   page._kind = 'all'
   assert.deepEqual(shown(), [['GHSA-debug', ['2.6.9', '4.3.4', '4.4.0'], false, ['org/one/pnpm-lock.yaml', 'org/one/web/pnpm-lock.yaml', 'org/one/yarn.lock']]], 'all, every version and lockfile')
 })
@@ -502,13 +504,18 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
   assert.ok(templateText(page.render()).includes(link), 'packages')
   page._tab = 'advisories'
   assert.ok(templateText(page.render()).includes(link), 'advisories')
-  // Locked by two: how many, opening into a link to each.
+  // Locked by two: a line each; by three, how many, opening into a link to each.
   page._tab = 'packages'
-  page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: [{ path: 'apps/web #1/pnpm-lock.yaml', format: 'pnpm' }, { path: 'package-lock.json', format: 'npm' }] })
+  const lockfiles = ['apps/web #1/pnpm-lock.yaml', 'package-lock.json', 'docs/package-lock.json']
+  page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: lockfiles.slice(0, 2).map(path => ({ path, format: path.endsWith('.yaml') ? 'pnpm' : 'npm' })) })
   page._apply({ type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] })
   const text = templateText(page.render())
-  assert.match(text, /<details class="risk-used-all"><summary>2 lockfiles<\/summary>/u, 'how many, GitHub\'s mark on each link alone')
+  assert.match(text, /<td><ul class="risk-used-lines"><li><span class="risk-used">[^]*?<\/li><li><span class="risk-used">[^]*?<\/li><\/ul><\/td>/u, 'two, a line each, open')
+  assert.doesNotMatch(text, /<summary>/u)
   assert.ok(text.includes(link) && text.includes(`href=https://github.com/org/one/blob/${'c'.repeat(40)}/package-lock.json`), 'each linked')
+  page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: lockfiles.map(path => ({ path, format: path.endsWith('.yaml') ? 'pnpm' : 'npm' })) })
+  page._apply({ type: 'lockfile', repo: 1, path: 'docs/package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] })
+  assert.match(templateText(page.render()), /<details class="risk-used-all"><summary>3 lockfiles<\/summary>\s*<ul class="risk-used-lines">/u, 'three, collapsed')
 })
 
 test('the packages\' filter is a toggle of those it has any of, but All and the one chosen, each saying how many; none where All alone is left', () => {
@@ -688,7 +695,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
   const text = templateText(page.render())
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
     'struck, linked to its alert')
-  assert.match(text, /<summary>2 lockfiles, 1 dismissed<\/summary>/u, 'how many dismissed, where several')
+  assert.doesNotMatch(text, /<summary>2 lockfiles/u, 'two, a line each')
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
   assert.match(text, /<a class=risk-name risk-used href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')
   assert.match(text, /<p class="risk-dependabot" role="status">[^]*?data-tooltip=org\/a: 0 open and 2 dismissed alerts\norg\/b: 1 open alert>1 open and 2 dismissed alerts of 2 repositories<\/span>/u)
@@ -1021,7 +1028,8 @@ test('builds still to be made are asked for again, as at the commit read, what t
   page._asking = { timer: null, controller: new AbortController() }
   await page._pollStasis()
   assert.deepEqual(asked.map(url => new URL(url, 'https://triage.test').search), [`?repoId=1&commit=${'a'.repeat(40)}&path=apps%2Fweb%2Fstasis.config.json`], 'those still to be built alone')
-  assert.deepEqual([...page._stasisReach()].toSorted(), ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0'])
+  assert.deepEqual([...page._stasisReach()].map(([usedIn, versions]) => [usedIn, [...versions].toSorted()]),
+    [['org/one/package-lock.json', ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0']]], 'each of the lockfile nearest above its config')
   assert.equal(page._asking, null, 'none left to ask for')
   // Its default branch moved on meanwhile: what the server tells of the old commit is left.
   page._apply({ ...stasisLines[3], configs: [{ path: 'apps/web/stasis.config.json', pending: true }] })
@@ -1037,4 +1045,34 @@ test('builds still to be made are asked for again, as at the commit read, what t
   page._asking = { timer: null, controller: new AbortController() }
   await page._pollStasis()
   assert.equal(page._repos.get(1).stasis.configs.get('apps/web/stasis.config.json').pending, true)
+})
+
+test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside (or else above) the config that builds it, and needing it beyond devDependencies', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _filter: 'all', _tab: 'packages' })
+  const ms = (dev = false) => [{ name: 'ms', version: '2.0.0', source: 'registry', ...dev && { dev } }]
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
+    // org/one builds apps/web, which has a lockfile of its own, and tools, which has none; org/two builds nothing.
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: ['package-lock.json', 'apps/web/package-lock.json', 'docs/package-lock.json'].map(path => ({ path, format: 'npm' })) },
+    ...['package-lock.json', 'apps/web/package-lock.json'].map(path => ({ type: 'lockfile', repo: 1, path, format: 'npm', packages: ms() })),
+    { type: 'lockfile', repo: 1, path: 'docs/package-lock.json', format: 'npm', packages: ms(true) },
+    { type: 'repo', id: 2, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 2, path: 'package-lock.json', format: 'npm', packages: ms() },
+    ...[1, 2].map(repo => ({ type: 'advisories', repo, path: 'package-lock.json', advisories: [advisoryOf('ms', ['2.0.0'])] })),
+    { type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0' }] }] },
+  ]) page._apply(line)
+  const usedIn = () => [...new Set(templateText(page.render()).match(/aria-label=What depends on ms in [^\s]+/gu))].map(label => label.slice('aria-label=What depends on ms in '.length))
+  page._packageKind = 'stasis'
+  assert.deepEqual(usedIn(), ['org/one/apps/web/package-lock.json'], 'the lockfile beside its config, not another repository\'s')
+  page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'tools/stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
+  assert.deepEqual(usedIn(), ['org/one/package-lock.json'], 'else the one nearest above it')
+  page._packageKind = 'production'
+  assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
+    'not docs/, where only devDependencies need it')
+  Object.assign(page, { _tab: 'advisories', _kind: 'stasis' })
+  assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'an advisory\'s alike')
+  // One naming its lockfiles: those, though another is beside it.
+  page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
+  assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'the lockfile it names')
 })

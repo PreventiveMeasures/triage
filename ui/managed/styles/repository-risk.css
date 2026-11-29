@@ -182,13 +182,14 @@ a:hover { text-decoration: underline; }
 .risk-used-all summary { list-style: none; }
 .risk-used-all summary::-webkit-details-marker { display: none; }
 .risk-used-all summary:hover, .risk-used-all[open] summary { color: var(--accent); }
-.risk-used-all ul {
+.risk-used-lines {
   display: grid;
   gap: .15rem;
-  margin: .25rem 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
+.risk-used-all .risk-used-lines { margin-top: .25rem; }
 /* Lockfiles, a line a repository: its name, then its lockfiles, wrapping. */
 .risk-repos { margin: 0; padding: 0; list-style: none; font-size: .8rem; }
 .risk-repos > li {
@@ -221,6 +222,11 @@ a:hover { text-decoration: underline; }
 th:last-child, td:last-child { text-align: left; }
 td { padding-block: .35rem; vertical-align: top; }
 .risk-used-column { width: 100%; }
+/* The advisories' columns, many, closer together; the first and last still
+   at the table's edges. */
+.risk-advisories :is(th, td) { padding-inline: .375rem; }
+.risk-advisories :is(th, td):first-child { padding-left: 0; }
+.risk-advisories :is(th, td):last-child { padding-right: 0; }
 .risk-versions { min-width: 22ch; white-space: normal; }
 .risk-pin { white-space: nowrap; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }

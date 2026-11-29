@@ -49,7 +49,9 @@ export type RepositoryFailure = Extract<RepositoryRiskLine, { type: 'repo'; erro
 // build of it tells (stasis-dependencies.ts): the versions it installs
 // (`dependencies`), that its build is still to be made (`pending`), or why it
 // failed.
-export type StasisConfigRow = { path: string } & ({ dependencies: StasisDependency[] } | { pending: true } | RiskFailure)
+// `lockfiles`, those its `lockfiles` names, from the repository's root,
+// where it names some: those its builds install from (namedLockfiles).
+export type StasisConfigRow = { path: string; lockfiles?: string[] } & ({ dependencies: StasisDependency[] } | { pending: true } | RiskFailure)
 // A repository's stasis.config.json files, those of its `paths` alone, each
 // what Stasis reaches of it, or why they couldn't be listed.
 export type StasisConfigsRead = { configs: StasisConfigRow[] } | RiskFailure
@@ -182,8 +184,27 @@ async function readStasis(opened: OpenedRepository, paths: readonly string[] | u
   }
   if (configs.length === 0) return null
   return { configs: await Promise.all(configs.map(async path => {
-    try { return stasisConfigRow(path, await stasis(path)) } catch (error) { return { path, ...failureOf(error) } }
+    const lockfiles = await opened.file(path).then(namedLockfiles(path), () => null)
+    try { return { ...stasisConfigRow(path, await stasis(path)), ...lockfiles && { lockfiles } } } catch (error) { return { path, ...failureOf(error) } }
   })) }
+}
+
+// The lockfiles a stasis.config.json at `path` names (`lockfiles`), from its
+// directory, as Stasis installs from those alone, each from the repository's
+// root; null where it names none, or isn't JSON, or one is out of the
+// repository.
+export const namedLockfiles = (path: string) => (text: string): string[] | null => {
+  let named: unknown
+  try { named = (JSON.parse(text) as { lockfiles?: unknown } | null)?.lockfiles } catch { return null }
+  if (!Array.isArray(named) || named.length === 0 || !named.every(each => typeof each === 'string' && each !== '')) return null
+  const resolved = (named as string[]).map(each => {
+    const parts = path.split('/').slice(0, -1)
+    for (const part of each.split('/')) {
+      if (part === '..') { if (parts.pop() === undefined) return null } else if (part !== '' && part !== '.') parts.push(part)
+    }
+    return parts.join('/')
+  })
+  return resolved.every(Boolean) ? resolved as string[] : null
 }
 
 // A repository read: its lockfiles listed and read, a few at once, its
