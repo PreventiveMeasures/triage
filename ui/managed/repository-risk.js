@@ -241,13 +241,14 @@ const showing = store({ page: null })
 
 // What depends on `name` at `versions` (any where none) in a lockfile a scan
 // read (its link, _lockfileLinks), read again at its commit as the lockfile
-// viewer reads one, in the bundles' dependency chains dialog.
+// viewer reads one, pnpm's env packages too, as the scan reads them, in the
+// bundles' dependency chains dialog.
 function openChains(used, { repoId, commit, path, format }, name, versions) {
   const page = showing.page
   const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path })}`, { 'github-not-found': 'GitHub has it no longer.' },
     response => response.json()).then(async ({ text, manifest }) => {
     const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
-    return lockfileWhy(await readLockfile(format, text, { manifest }), { name, versions })
+    return lockfileWhy(await readLockfile(format, text, { manifest, env: true }), { name, versions })
   })
   void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.page === page })
 }

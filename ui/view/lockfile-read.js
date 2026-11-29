@@ -127,11 +127,13 @@ const READERS = {
   },
 
   // The env document, pnpm 11's config dependencies and package manager, is
-  // no part of the project's graph.
-  async pnpm(text) {
+  // no part of the project's graph; but where `env` is asked (a risk scan's
+  // page, as the scan reads its packages too), its packages are, the
+  // project's own, by keys of their own (`env:`).
+  async pnpm(text, _manifest, { env: withEnv = false } = {}) {
     const { parsePnpmLockfile } = await import('@preventive/lockfile/pnpm.js')
-    const { lockfile } = parsePnpmLockfile(text)
-    return {
+    const { lockfile, env } = parsePnpmLockfile(text)
+    const read = {
       importers: mapValues(lockfile?.importers ?? {}, importer => ({
         dependencies: targets(importer.dependencies, importer.devDependencies, importer.optionalDependencies),
       })),
@@ -139,6 +141,14 @@ const READERS = {
         name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies, pkg.optionalDependencies),
       })),
     }
+    if (!withEnv || !env) return read
+    const envKey = key => `env:${key}`, project = env.importers?.['.'] ?? {}
+    read.importers['.'] = { ...read.importers['.'], dependencies: [...read.importers['.']?.dependencies ?? [],
+      ...targets(project.configDependencies ?? {}, project.packageManagerDependencies ?? {}).map(envKey)] }
+    for (const [key, pkg] of Object.entries(env.packages ?? {})) {
+      read.packages[envKey(key)] = { name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies ?? {}, pkg.optionalDependencies ?? {}).map(envKey) }
+    }
+    return read
   },
 
   // A yarn.lock's importers come from the project's package.json (`manifest`,
@@ -308,8 +318,9 @@ const READERS = {
 
 // A lockfile of `format` (lockfileFormat's), with the manifest beside it that
 // the format's project is named by, its text, where it has one
-// (lockfileManifest). A format not read rejects, as a lockfile not read does.
-export async function readLockfile(format, text, { manifest } = {}) {
+// (lockfileManifest); and, with `env`, pnpm's env document's packages. A
+// format not read rejects, as a lockfile not read does.
+export async function readLockfile(format, text, { manifest, env = false } = {}) {
   if (!Object.hasOwn(READERS, format)) throw new TypeError(`readLockfile: ${format} lockfiles are not read`)
-  return await READERS[format](text, manifest)
+  return await READERS[format](text, manifest, { env })
 }
