@@ -1039,6 +1039,15 @@ test('a tarball is read as installers lay it out, and refused where they would i
   assert.deepEqual(linked.json.sources, ['index.js', 'real.js'], "a hard link read as a file with its target's bytes, though npm skips it and pnpm 10 and 11 write it empty")
   npm(t, [{ name: 'shadowed', versions: [shadowed] }])
   await assert.rejects(assessNpm('shadowed', '1.0.0', { now: NOW, downloads: false }), error => error instanceof NpmRiskError && error.code === 'tarball-conflict')
+  for (const [entries, why] of [
+    [[{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '2' }], 'two files at paths differing in case, one on macOS and Windows'],
+    [[{ name: 'package/caf\u00E9.js', data: '1' }, { name: 'package/cafe\u0301.js', data: '2' }], 'NFC against NFD'],
+    [[{ name: 'package/stra\u00DFe.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ß` against `SS`'],
+    [[{ name: 'package/\u212Aey.js', data: '1' }, { name: 'package/key.js', data: '2' }], 'the Kelvin sign against `k`'],
+    [[{ name: 'package/Lib/a.js', data: 'a' }, { name: 'package/lib', data: 'file' }], 'a directory against a file across case'],
+  ]) await assert.rejects(npmTarballVersion(gzipSync(tar(entries))), /tarball-conflict/u, why)
+  const cased = await npmTarballVersion(gzipSync(tar([{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '1' }])))
+  assert.deepEqual(cased.json.sources, ['Index.js', 'index.js'], 'the same file under two cases read at both')
 })
 
 // npm, pnpm and bun skip a tarball's symlinks; Yarn installs each as it is stored, so what runs at its path is the file it
