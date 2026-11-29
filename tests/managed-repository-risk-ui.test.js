@@ -386,19 +386,21 @@ test('a repository a later part fails to read, as its access is withdrawn, has w
   assert.deepEqual([page._repos.get(1).error, page._repos.get(1).lockfiles, page._packages.size], ['no-repository', null, 0])
 })
 
-test('a team is chosen among buttons, as the scope is, where there are five or fewer, else from a list', () => {
+test('a team is chosen among buttons, as the scope is, where there are five or fewer, else from a list, hidden ones not offered', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
-  const teams = count => Array.from({ length: count }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: at === 1 }))
+  // With a hidden one besides, never offered nor counted.
+  const teams = count => [...Array.from({ length: count }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: false })), { id: 'h', name: 'Hidden', hidden: true }]
   const picker = () => templateText(page.render()).match(/<div class="risk-scope" role="group" aria-label="Which team">.*?<\/div>|<select aria-label="Which team".*?<\/select>/su)?.[0]
   page._choose('team', 't2')
   assert.match(picker(), /^<select/u, 'a list while the teams load')
   page._choices = { teams: teams(5), repos: [] }
   const buttons = [...picker().matchAll(/aria-pressed=(\w+)[^]*?team\.id\)>([^<]+)<\/button>/gu)].map(([, pressed, name]) => [name, pressed === 'true'])
-  assert.deepEqual(buttons, [['Team 0', false], ['Team 1 (hidden)', false], ['Team 2', true], ['Team 3', false], ['Team 4', false]])
+  assert.deepEqual(buttons, [['Team 0', false], ['Team 1', false], ['Team 2', true], ['Team 3', false], ['Team 4', false]])
   page._choices = { teams: teams(6), repos: [] }
   assert.match(picker(), /^<select/u, 'six: a list')
   assert.match(picker(), /<option value=t5/u)
-  page._choices = { teams: [], repos: [] }
+  assert.doesNotMatch(picker(), /Hidden|value=h\b/u)
+  page._choices = { teams: teams(0), repos: [] }
   assert.match(picker(), /^<select[^]*Choose a team/u, 'none: the list, empty')
   // A scan of it done, the team chosen again keeps what it found; another doesn't.
   page._state = 'done'
@@ -737,6 +739,9 @@ test('the page scans the scope its route names, a team to choose where it names 
   assert.deepEqual(shown(), ['team', '', null], 'one to choose')
   follow({ riskScope: 'team', riskTarget: 'gone' })
   assert.deepEqual(shown(), ['team', '', 'team'])
+  page._choices = { ...riskChoices(), teams: [...riskChoices().teams, { id: 't3', slug: 'c3', name: 'Hidden', hidden: true }] }
+  follow({ riskScope: 'team', riskTarget: 'c3' })
+  assert.deepEqual(shown(), ['team', '', 'team'], 'a hidden one\'s link, as none\'s')
   assert.match(templateText(page.render()), /<p class="msg" role="status">This link’s team isn’t listed\. Choose a team\.<\/p>/u)
   follow({ riskScope: 'repo', riskTarget: 8 })
   assert.deepEqual(shown(), ['repo', '', 'repo'])

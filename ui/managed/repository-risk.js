@@ -340,7 +340,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // than the one scanning stops the scan, as leaving the page does.
   _follow() {
     const { riskScope: scope = 'team', riskTarget: target = null } = this.selection ?? {}
-    const listed = target == null ? null : scope === 'team' ? this._choices?.teams?.filter(team => team.slug === target).map(team => team.id)
+    const listed = target == null ? null : scope === 'team' ? this._choices && this._shownTeams().filter(team => team.slug === target).map(team => team.id)
       : this._choices?.repos?.filter(repo => repo.repoId === target).map(repo => String(repo.repoId))
     const id = listed?.length === 1 ? listed[0] : ''
     this._awaiting = target != null && !this._choices
@@ -348,6 +348,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (this._state === 'running' && (scope !== this._scope || id !== this._target)) this.stop()
     this._choose(scope, id)
   }
+
+  // The teams a scope is chosen among: hidden ones not, nor their links.
+  _shownTeams() { return (this._choices?.teams ?? []).filter(team => !team.hidden) }
 
   // A scope chosen on the page, shown at once and its page navigated to.
   _pick(scope, target = '') {
@@ -913,12 +916,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       : 'This link’s repository isn’t connected. Choose a repository.'}</p>` : nothing}`
   }
 
-  // The teams, those with the most repositories first (each counted once,
-  // however many of its directories a team holds), else as Teams lists them.
+  // The teams but hidden ones (_shownTeams), those with the most
+  // repositories first (each counted once, however many of its directories a
+  // team holds), else as Teams lists them.
   _teamPicker(running, loading) {
     const repositories = team => new Set((team.repos ?? []).map(repo => repo.repoId)).size
-    const teams = (this._choices?.teams ?? []).toSorted((a, b) => repositories(b) - repositories(a))
-    const name = team => team.hidden ? `${team.name} (hidden)` : team.name
+    const teams = this._shownTeams().toSorted((a, b) => repositories(b) - repositories(a))
+    const name = team => team.name
     if (teams.length > 0 && teams.length <= TEAM_BUTTONS) {
       return html`<div class="risk-scope" role="group" aria-label="Which team">${teams.map(team => html`<button type="button"
         aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${name(team)}</button>`)}</div>`
