@@ -111,11 +111,11 @@ test('a patch is read as git writes a diff, and applied as pnpm applies it: each
   // names, as patch-package puts them.
   const inserted = parsePatch('diff --git a/w.js b/w.js\n--- a/w.js\n+++ b/w.js\n@@ -2,0 +3 @@\n+new\n')
   assert.equal(texts(patchedFiles(files({ 'w.js': 'a\nb\nc\n' }), inserted))['w.js'], 'a\nnew\nb\nc\n')
-  // Its last line with no ending, as it was and as it is; one it removes
-  // found as one with its ending too, whose ending patch-package then adds.
+  // Its last line with no ending, as it was and as it is: only where the file
+  // bears it out, as patch-package adds or drops a line for it, pnpm 11 an LF.
   const unended = parsePatch('diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n')
   assert.equal(texts(patchedFiles(files({ 'a.js': 'a\nb' }), unended))['a.js'], 'a\nc\n')
-  assert.equal(texts(patchedFiles(files({ 'a.js': 'a\nb\n' }), unended))['a.js'], 'a\nc\n\n')
+  assert.throws(() => patchedFiles(files({ 'a.js': 'a\nb\n' }), unended), failure('patch-does-not-apply'), 'the file ends in an LF it says it has none of')
   // Quoted, as git writes a path past ASCII.
   const quoted = parsePatch('diff --git "a/\\303\\251.js" "b/\\303\\251.js"\ndeleted file mode 100644\nindex 1111111..0000000\n')
   assert.deepEqual(quoted.map(file => [file.path, file.deleted]), [['é.js', true]])
@@ -141,7 +141,41 @@ test('a patch of bytes, of a file outside the package, or that its lines miscoun
     'diff --git a/x.js b/y.js\n--- a/x.js\n+++ b/y.js\n@@ -1 +1 @@\n-a\n+b\n']) {
     assert.throws(() => parsePatch(patch), failure('patch-unreadable'), patch)
   }
-  assert.deepEqual(parsePatch('Some preamble.\n'), [], 'none, what comes before the first file left out')
+  assert.deepEqual(parsePatch(''), [], 'none')
+})
+
+// pnpm 10 (patch-package), 11 (its own rewrite) and 12 (Rust) each read a patch their own way: each case
+// here installed other than it showed under one of them (pnpm 10.34.9, 11.28.13, 12.21.0), so it isn't read.
+test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () => {
+  const sides = (path, hunks = '@@ -1 +1 @@\n-a\n+b\n') => `--- a/${path}\n+++ b/${path}\n${hunks}`
+  const file = (path, headers = '') => `diff --git a/${path} b/${path}\n${headers}${sides(path)}`
+  for (const [patch, why] of [
+    [`diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n\n@@ -1 +1 @@\n-a\n+b\n`, 'a blank line before a hunk, which pnpm 10 and 11 read past and pnpm 12 stops at'],
+    [`diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\nindex 1111111..2222222 100644\n@@ -1 +1 @@\n-a\n+b\n`, 'an `index` line after the sides'],
+    [sides('x.js'), 'no `diff --git` line, as pnpm 10 and 11 read it and pnpm 12 fails to'],
+    [`Fixes x.\n${file('x.js')}`, 'a line before the first file'],
+    [`${file('a.js')}Fixes a.\n${sides('x.js')}`, 'a file of no `diff --git` line after another, which pnpm 12 leaves out'],
+    [`${file('a.js')}${sides('x.js')}`, 'the same with no line between'],
+    [`${file('a.js')}+past its count\n`, 'a line past a hunk\'s count, which pnpm 10 and 11 fail on and pnpm 12 leaves out'],
+    [`diff --git a/a.js b/x.js\ndeleted file mode 100644\nrename from a.js\nrename to x.js\n${sides('a.js').replace('+++ b/a.js', '+++ b/x.js')}`,
+      'a rename that deletes, which every pnpm takes as a rename'],
+    [`diff --git a/a.js b/x.js\nnew file mode 100644\nrename from a.js\nrename to x.js\n${sides('a.js').replace('+++ b/a.js', '+++ b/x.js')}`, 'a rename that creates'],
+    ['diff --git a/x.js b/x.js\ndeleted file mode 100644\n--- a/a.js\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n', 'a deletion of another file than its `diff --git` line names'],
+    ['diff --git a/x.js b/x.js\nnew file mode 100644\n--- /dev/null\n+++ b/a.js\n@@ -0,0 +1 @@\n+a\n', 'a creation of another file'],
+    ['diff --git a/x.js b/x.js\nnew file mode 100644\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n@@ -0,0 +1 @@\n+b\n', 'a creation in two hunks, the first of which alone pnpm 10 writes'],
+    [`diff --git a/x.js b/x.js\nindex 1111111..2222222 100644\nindex 1111111..2222222 100644\n${sides('x.js')}`, 'a header twice'],
+    [`diff --git a/x.js b/x.js\nSome header\n${sides('x.js')}`, 'a header git writes none of'],
+  ]) assert.throws(() => parsePatch(patch), failure('patch-unreadable'), why)
+  for (const [patch, why] of [['diff --git a/x.js b/x.js\nold mode 100644\nnew mode 100755\n', 'a file made executable, which every pnpm does unshown'],
+    ['diff --git a/x.js b/x.js\nnew file mode 100755\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n', 'one created executable']]) {
+    assert.throws(() => parsePatch(patch), failure('patch-unsupported'), why)
+  }
+  // A line added with no LF after it, to a file whose last line has none: patch-package (pnpm 10) and pnpm 12 drop
+  // the line, pnpm 11 adds it.
+  const added = parsePatch('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n')
+  assert.throws(() => patchedFiles(files({ 'x.js': 'a' }), added), failure('patch-does-not-apply'))
+  assert.equal(texts(patchedFiles(files({ 'x.js': 'a\n' }), added))['x.js'], 'a\nb', 'where its last line has one, as every pnpm writes it')
+  assert.deepEqual(texts(patchedFiles(files({ 'x.js': 'a\n' }), parsePatch(`${file('x.js')}\n\n`))), { 'x.js': 'b\n' }, 'blank lines at its end, past which none reads more')
 })
 
 test('a patch read is kept by about the bytes it takes, as V8 takes them: its characters, and the room each line and hunk takes past them', () => {
@@ -157,9 +191,9 @@ test('a patch read is kept by about the bytes it takes, as V8 takes them: its ch
 })
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
-// PATCH as another patch of the same changes, of a hash of its own: what
-// comes before a patch's first file is no part of what it changes.
-const variant = name => `# ${name}\n${PATCH}`
+// PATCH as another patch of the same changes, of a hash of its own: its
+// first `index` line names other blobs, which no pnpm reads.
+const variant = name => PATCH.replace('index 1111111..', `index ${createHash('sha1').update(name).digest('hex').slice(0, 7)}..`)
 // RFC 4648's base32 of md5('a'), lowercase, unpadded, as pnpm 9 named a patch.
 const MD5 = 'btaxlooa6g3kqmodthrgs5zgme'
 
