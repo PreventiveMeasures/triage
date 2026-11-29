@@ -6,15 +6,18 @@
 // to the hash the lockfile names it by, as pnpm 10 and later hash it
 // (hashOfPatch; one pnpm 9 names by an md5 isn't read), by which it is kept
 // for good, read of GitHub once; and applied to the version's files as pnpm applies
-// it as it installs it (patch-package's applyPatch, which pnpm 10 and 11
-// bundle): each file it deletes, creates, renames or changes, a change's
-// hunks each found in the file as it was, where its header says, else as
-// many as FUZZ lines either side, its lines the same but for the space they
-// end in, and those it keeps kept as the file has them. A patch of a file's
-// bytes (git's binary patch), or of a file outside the package, isn't read,
-// and one that doesn't apply fails as a whole. A file it makes executable,
-// or no longer, is so, as every pnpm makes it; a mode but 644 and 755 isn't
-// read, nor a `new mode` line with no `old mode`, which pnpm 12 alone applies.
+// it as it installs it (patch-package's applyPatch, which pnpm 10 bundles):
+// each file it deletes, creates, renames or changes, a change's hunks each
+// found in the file as it was, where its header says, else as many as FUZZ
+// lines either side, its lines the same but for the space they end in, and
+// those it keeps kept as the file has them. pnpm 10, 11 and 12 each read a
+// patch their own way, so one is read only where none installs other than
+// it shows (parsePatch): a line outside what git writes, paths that
+// disagree, a rename that also creates or deletes, or a hunk whose missing
+// final newline the file doesn't bear out, isn't read. A file it makes
+// executable, or no longer, is so, as every pnpm makes it. Nor is a patch of
+// a file's bytes (git's binary patch) or of a mode but 644 and 755, or of a
+// file outside the package, read; and one that doesn't apply fails as a whole.
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { YamlError, parseYaml } from '@preventive/lockfile/yaml.js'
@@ -28,7 +31,7 @@ import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, npmFileText, pathOrder } from './npm-packages.ts'
-import { gitPath, sidePath, unquoted } from './npm-patch-paths.ts'
+import { gitPath, namesBoth, sidePath, unquoted } from './npm-patch-paths.ts'
 import { type GithubAsked, type PullDependencies, lockfileFormat, repositoryFile } from './pull-dependencies.ts'
 import { eachOf } from './queue.ts'
 
@@ -117,11 +120,16 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
 }
 
 // A patch's files as git's diff writes them, as pnpm writes a patch: a file's
-// `diff --git` line, its headers, the paths its sides have, and its hunks;
-// what comes before the first file, or between one file and the next, left
-// out. One whose own lines end in CRLFs, as an editor or git's autocrlf
-// leaves one, is read as patch-package reads it: its headers but their CRs,
-// its hunks' lines with them. Throws for one it can't read, or of bytes.
+// `diff --git` line, its headers, the paths its sides have, and its hunks.
+// One whose own lines end in CRLFs, as an editor or git's autocrlf leaves
+// one, is read as patch-package reads it: its headers but their CRs, its
+// hunks' lines with them. pnpm 10 and 11 also read hunks where git puts none
+// (with no `diff --git` line, past a blank or `index` line, after another
+// file's hunks) and pnpm 12 doesn't, so a line git doesn't write is refused,
+// but blank lines at the end. So are a `diff --git` line naming other paths
+// than its sides (pnpm 10 and 11 take one, pnpm 12 the other), a rename that
+// also creates or deletes, and a `new mode` line without its `old mode`
+// (pnpm 12 alone reads one). Throws for one it can't read, or of bytes.
 export function parsePatch(patch: string): PatchedFile[] {
   const lines = patch.split('\n')
   // The lines read: those but the empty one past the patch's last ending.
@@ -131,42 +139,47 @@ export function parsePatch(patch: string): PatchedFile[] {
   const files: PatchedFile[] = []
   for (let at = 0; at < lines.length;) {
     const head = headerAt(at++)
-    if (!head.startsWith('diff --git ')) continue
-    let created = false, deleted = false, from: string | null = null, to: string | null = null
+    if (head === '' && lines.slice(at, end).every((_, i) => headerAt(at + i) === '')) break
+    if (!head.startsWith('diff --git ')) throw unreadable()
+    let created = false, deleted = false, executable: boolean | undefined, from: string | null = null, to: string | null = null
     let sides: [string | null, string | null] | null = null
-    // The modes it names by their headers: `100644`, or `100755` (executable).
-    const modes = new Map<string, string>()
-    for (; at < lines.length && !/^(?:diff --git |@@ |--- )/u.test(lines[at]!); at++) {
+    const seen = new Set<string>()
+    for (; at < end && !/^(?:diff --git |@@ |--- )/u.test(lines[at]!); at++) {
       const header = headerAt(at)
-      const [, kind, mode] = /^(old mode|new mode|deleted file mode|new file mode) (.*)$/u.exec(header) ?? []
-      if (header === 'GIT binary patch' || header.startsWith('Binary files ') || header.startsWith('copy from ') || header.startsWith('copy to ')
-        || (mode !== undefined && mode !== '100644' && mode !== '100755')) throw new NpmPackageError(422, 'patch-unsupported')
-      if (kind) modes.set(kind, mode!)
-      if (kind === 'deleted file mode') deleted = true
-      else if (kind === 'new file mode') created = true
-      else if (header.startsWith('rename from ')) from = unquoted(header.slice('rename from '.length))
-      else if (header.startsWith('rename to ')) to = unquoted(header.slice('rename to '.length))
+      if (header === 'GIT binary patch' || header.startsWith('Binary files ')) throw new NpmPackageError(422, 'patch-unsupported')
+      const kind = /^(?:index|similarity index|dissimilarity index|deleted file mode|new file mode|rename from|rename to|old mode|new mode|copy from|copy to) /u.exec(header)?.[0]
+      if (kind === undefined || seen.has(kind)) throw unreadable()
+      seen.add(kind)
+      // A mode it names: `100644`, or `100755` (executable).
+      const mode = kind.endsWith('mode ') ? header.slice(kind.length) : undefined
+      if (kind.startsWith('copy ') || (mode !== undefined && mode !== '100644' && mode !== '100755')) throw new NpmPackageError(422, 'patch-unsupported')
+      if (kind === 'deleted file mode ') deleted = true
+      else if (kind === 'new file mode ') { created = true; executable = mode === '100755' }
+      else if (kind === 'new mode ') executable = mode === '100755'
+      else if (kind === 'rename from ') from = unquoted(header.slice(kind.length))
+      else if (kind === 'rename to ') to = unquoted(header.slice(kind.length))
     }
     if (lines[at]?.startsWith('--- ')) {
       if (!lines[at + 1]?.startsWith('+++ ')) throw unreadable()
       sides = [sidePath(headerAt(at).slice(4), 'a/'), sidePath(headerAt(at + 1).slice(4), 'b/')]
       at += 2
     }
-    const named = gitPath(head.slice('diff --git '.length))
-    const after = to ?? (sides ? sides[1] : named), before = from ?? (sides ? sides[0] : named)
-    if ((from === null) !== (to === null) || (deleted && created) || modes.has('old mode') !== modes.has('new mode')) throw unreadable()
-    const mode = modes.get('new mode') ?? modes.get('new file mode')
-    const path = deleted ? before : after
-    if (path == null || (!created && before == null) || (!deleted && after == null) || ![before, after].every(side => side == null || isPatchPath(side))
-      || (from === null && !deleted && !created && before !== after)) throw unreadable()
+    if ((from === null) !== (to === null) || (deleted && created) || (from !== null && (deleted || created)) || seen.has('old mode ') !== seen.has('new mode ')) throw unreadable()
+    const rest = head.slice('diff --git '.length)
+    const path = sides ? (created ? sides[1] : sides[0]) : gitPath(rest)
+    const after = to ?? path, before = from ?? path
+    if (before == null || after == null || ![before, after].every(isPatchPath) || !namesBoth(rest, before, after)
+      || (sides && (sides[0] !== (created ? null : before) || sides[1] !== (deleted ? null : after)))) throw unreadable()
     const hunks: PatchHunk[] = []
     while (lines[at]?.startsWith('@@ ')) {
       const { hunk, next } = readHunk(lines, at, end)
       hunks.push(hunk)
       at = next
     }
-    files.push({ path, ...from !== null && to !== null ? { from: before! } : {}, ...deleted ? { deleted: true as const } : {},
-      ...created ? { created: true as const } : {}, ...mode === undefined || deleted ? {} : { executable: mode === '100755' }, hunks: deleted ? [] : hunks })
+    // A file created is its one hunk's lines, as git writes it, which pnpm 10 alone writes of a hunk otherwise.
+    if (created && (hunks.length > 1 || hunks.some(hunk => hunk.parts.some(part => part.kind !== 'insertion')))) throw unreadable()
+    files.push({ path: deleted ? before : after, ...from === null ? {} : { from: before }, ...deleted ? { deleted: true as const } : {},
+      ...created ? { created: true as const } : {}, ...executable === undefined || deleted ? {} : { executable }, hunks: deleted ? [] : hunks })
   }
   return files
 }
@@ -199,6 +212,18 @@ function changesAt(hunk: PatchHunk, lines: string[], at: number): LineChange[] |
   return changes
 }
 
+// Whether `hunk`, found at `at` of `lines`, may say a side ends with no LF
+// (`unended`): pnpm versions apply that mark alike only where the hunk ends
+// where the file does, and the file agrees: no LF at its end for the old
+// side's mark; one, or the old side's mark, for the new side's.
+function endsAgree(hunk: PatchHunk, lines: string[], at: number): boolean {
+  const unended = lines.at(-1) !== ''
+  const ending = at + hunk.length === lines.length - (unended ? 0 : 1)
+  const pushes = hunk.parts.some(part => part.kind === 'deletion' && part.unended)
+  const pops = hunk.parts.some(part => part.kind === 'insertion' && part.unended)
+  return (!pushes || (ending && unended)) && (!pops || (ending && (pushes || !unended)))
+}
+
 // `text` with `hunks` applied as patch-package applies them (applyPatch):
 // each one's lines found in the text as it was, where its header says, else
 // as near as FUZZ lines either side, the nearer first, and the earlier of
@@ -209,6 +234,8 @@ function applied(text: string, hunks: PatchHunk[]): string {
   const changes = hunks.flatMap(hunk => {
     for (let offset = 0; Math.abs(offset) <= FUZZ; offset = offset < 0 ? -offset : -offset - 1) {
       const found = changesAt(hunk, lines, hunk.at + offset)
+      // Where pnpm finds it, whatever its marks say, lest another place be shown changed than it changes.
+      if (found && !endsAgree(hunk, lines, hunk.at + offset)) throw doesNotApply()
       if (found) return found
     }
     throw doesNotApply()

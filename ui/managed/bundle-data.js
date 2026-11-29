@@ -81,9 +81,9 @@ export function fetchBundleAdvisories(id, teamId, scope = '', repoAdvisories = f
 export const PATCH_ERRORS = {
   'patch-not-found': 'The patch isn’t at the commit it was looked for at.',
   'patch-mismatch': 'The file at the commit the patch was read at isn’t the patch its lockfile names.',
-  'patch-unreadable': 'The patch couldn’t be read as git writes one.',
-  'patch-unsupported': 'The patch changes a file’s bytes, which isn’t reviewed here.',
-  'patch-does-not-apply': 'The patch doesn’t apply to this version.',
+  'patch-unreadable': 'The patch isn’t written as git writes one, so pnpm versions may apply it differently.',
+  'patch-unsupported': 'The patch changes a file’s bytes, or gives it a mode other than 644 or 755, which isn’t reviewed here.',
+  'patch-does-not-apply': 'The patch doesn’t apply to this version, though pnpm may still install part of it.',
   'patch-too-large': 'The patch is too large to read here.',
   'no-repository': 'The repository the patch is in isn’t available to you.',
   'no-directory': 'Only some of the repository the patch is in is available to you.',
