@@ -32,6 +32,8 @@ test('a package’s Malware is told once, of npm’s advisories and of its packa
 test('a package is told by its risk score, in its level’s color, and its findings; lockfiles a line a repository, all in the page’s scroll pane', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/pnpm-lock.yaml', format: 'pnpm' }] },
@@ -72,6 +74,8 @@ test('a package’s risk score is risk’s, malware’s 100 as npm’s advisorie
 test('a risk kept and gone stale is told, dimmed and said so, until assessed again; one that couldn\'t be keeps it, saying why', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'running'
+  page._tab = 'packages'
+  page._filter = 'all'
   const assessedAt = Date.now() - 3 * 24 * 60 * 60_000
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
@@ -114,6 +118,8 @@ test('a risk line told as kept is stale where it says so, an error of one stale 
 test('packages only devDependencies need, in every lockfile that locks them, are tagged dev and listed by their risk among the rest; their advisories toggled apart, malware\'s shown either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   const advisory = (id, name, severity, versions, malware = false) => ({ id, name, title: id, severity, url: null, range: null, versions, malware })
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
@@ -406,6 +412,8 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
 test('packages are shown all in one list, or those production takes, or those only devDependencies need, as toggled beside the filter, malware either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
@@ -428,6 +436,8 @@ test('packages are shown all in one list, or those production takes, or those on
 test('a mirror\'s copy differing from npm\'s is flagged critical and listed first but for malware, not as one that couldn\'t be assessed', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   const mirror = { source: 'mirror', from: 'https://npm.example.com/x.tgz', integrity: 'sha512-mirror' }
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
@@ -451,7 +461,7 @@ test('a mirror\'s copy differing from npm\'s is flagged critical and listed firs
   assert.ok(page._rows().some(row => row.name === 'zod'), 'shown either way, as malware is')
   page._packageKind = 'all'
   page._filter = 'flagged'
-  assert.deepEqual(page._rows().map(row => row.name), ['crossenv', 'left-pad', 'zod', 'acorn', 'debug'], 'flagged')
+  assert.deepEqual(page._rows().map(row => row.name), ['crossenv', 'left-pad', 'zod', 'acorn', 'debug', 'ms'], 'flagged, and those that couldn\'t be assessed')
   page._filter = 'failed'
   assert.deepEqual(page._rows().map(row => row.name), ['ms'], 'not among those that couldn\'t be assessed')
   page._filter = 'all'
@@ -467,6 +477,8 @@ test('a mirror\'s copy differing from npm\'s is flagged critical and listed firs
 test('a lockfile a package or advisory is used in links to it on GitHub, at the commit read, as a package\'s name does', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
     { type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: [{ path: 'apps/web #1/pnpm-lock.yaml', format: 'pnpm' }] },
@@ -489,6 +501,8 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
 test('the packages\' filter is a toggle of those it has any of, but All and the one chosen, each saying how many; none where All alone is left', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'running'
+  page._tab = 'packages'
+  page._filter = 'all'
   const filters = () => [...templateText(page.render()).matchAll(/aria-label=Show packages>([^]*?)<\/div>/gu)].map(([, toggle]) =>
     [...toggle.matchAll(/aria-pressed=(\w+)[^]*?choose\(kind\)>([^<]+)<span class="n">(\d+)<\/span>/gu)].map(([, pressed, label, count]) => `${pressed === 'true' ? '*' : ''}${label} ${count}`))[0] ?? null
   for (const line of [
@@ -500,17 +514,20 @@ test('the packages\' filter is a toggle of those it has any of, but All and the 
   assert.equal(filters(), null, 'none: All alone is left')
   page._apply({ type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: 'high', score: 60, findings: [{ id: 'too-new', severity: 'high' }] })
   page._apply({ type: 'risk', name: 'left-pad', version: '1.3.0', error: 'npm-busy' })
-  assert.deepEqual(filters(), ['*All 2', 'Flagged 1', 'Failed 1'], 'not from npm, of none, left out')
+  assert.deepEqual(filters(), ['*All 2', 'Flagged 2', 'Failed 1'], 'not from npm, of none, left out; flagged with those that couldn\'t be assessed')
   page._filter = 'failed'
   page._apply({ type: 'risk', name: 'left-pad', version: '1.3.0', published: null, severity: null, score: 0, findings: [] })
   assert.deepEqual(filters(), ['All 2', 'Flagged 1', '*Failed 0'], 'the one chosen kept, of none')
-  assert.match(templateText(page.render()), /role="tablist" aria-label=Results>[^]*?>Packages<\/button>/u)
+  assert.match(templateText(page.render()), /role="tablist" aria-label=Results>[^]*?>Advisories<\/button>[^]*?>Packages<span class="n">2<\/span><\/button>[^]*?>Actions<\/button>/u,
+    'advisories first, packages counted')
   assert.doesNotMatch(templateText(page.render()), /aria-pressed=\w+ data-tooltip/u, 'its toggles told by their labels alone, no tooltips')
 })
 
 test('the packages\' Source column is left out where every one is from npm\'s registry', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/package-lock.json', format: 'npm' }] },
@@ -535,6 +552,8 @@ const lockfileOf = (repo, path, packages, format = 'npm') => [{ type: 'repo', id
 test('a Dependabot alert of an advisory npm tells links where it is used to the alert, adding where npm didn\'t tell it, the rest to their lockfiles', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
+  page._tab = 'packages'
+  page._filter = 'all'
   // npm tells the advisory in A and B, Dependabot in B and C, whose bun lockfile isn't read.
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }, { id: 2, fullName: 'org/b' }, { id: 3, fullName: 'org/c' }] },
@@ -874,4 +893,20 @@ test('the advisories of the actions the workflows use listed with npm\'s: apart,
     String.raw`<td class="mono risk-versions"><span class="risk-pin">aaaaaaa \(v45\.0\.0, v45\)</span>, <span class="risk-pin">ccccccc</span></td>`, 'u'),
     'its repository on GitHub as the Actions tab names it, each commit cut short with its tags, kept on a line')
   assert.match(text, /org\/one\/\.github\/workflows\/ci\.yml:5[^]*?org\/one\/\.github\/workflows\/ci\.yml:6/u, 'where each is used')
+})
+
+test('the results open on the advisories, packages and the Actions tab\'s rows flagged alone, none flagged said so', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  assert.deepEqual([page._tab, page._filter, page._actionFilter], ['advisories', 'flagged', 'flagged'])
+  page._state = 'done'
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
+    { type: 'risk', name: 'left-pad', version: '1.3.0', published: null, severity: null, score: 0, findings: [] },
+  ]) page._apply(line)
+  page._tab = 'packages'
+  assert.match(templateText(page.render()), /<p class="msg">None flagged\.<\/p>/u)
+  page._filter = 'all'
+  assert.match(templateText(page.render()), />left-pad</u)
 })

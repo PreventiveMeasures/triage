@@ -114,11 +114,13 @@ const regardless = row => differs(row) || hasMalware(row)
 const ofKind = (row, kind) => kind === 'all' || regardless(row) || Boolean(row.dev) === (kind === 'development')
 const severityLabel = severity => `${severity[0].toUpperCase()}${severity.slice(1)}`
 
-// Each package filter's label and rows.
+// Each package filter's label and rows: Flagged's, shown first, those
+// with findings and those that couldn't be assessed (Failed's) alike.
+const failedRisk = row => Boolean(row.risk?.error) && !differs(row)
 const FILTERS = {
   all: ['All', () => true],
-  flagged: ['Flagged', row => Boolean(severityOf(row))],
-  failed: ['Failed', row => Boolean(row.risk?.error) && !differs(row)],
+  flagged: ['Flagged', row => Boolean(severityOf(row)) || failedRisk(row)],
+  failed: ['Failed', failedRisk],
   elsewhere: ['Not from npm', row => !assessable(row.source)],
 }
 
@@ -133,6 +135,11 @@ const KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
 // Advisories of those, and of the actions and reusable workflows the
 // workflows use; all's of both.
 const ADVISORY_KINDS = { ...KINDS, actions: 'Actions' }
+// The Actions tab's rows: all, or Flagged's, shown first, those with
+// findings and references that couldn't be resolved.
+const ACTION_FILTERS = { all: ['All', () => true], flagged: ['Flagged', row => row.findings.length > 0 || Boolean(row.line?.error)] }
+// What an empty table says where only those flagged are shown.
+const noneFlagged = state => state === 'running' ? 'None flagged yet.' : 'None flagged.'
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
@@ -263,7 +270,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
   static properties = { selection: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
-    _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _files: { state: true },
+    _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
@@ -271,16 +278,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   constructor() {
     super()
     // _state: idle, running, stopped or done. _kind: the advisories' KINDS,
-    // _packageKind the packages', _actionKind the Actions tab's. _tab:
-    // packages, advisories or actions; _files: lockfiles or workflows, hidden
+    // _packageKind the packages', _actionKind the Actions tab's, and
+    // _actionFilter its ACTION_FILTERS. _tab:
+    // advisories, packages or actions; _files: lockfiles or workflows, hidden
     // till _filesOpen, of all repositories or of those with what couldn't be
     // read as _filesShown is `all` or `failed`.
     // _scope (SCOPES) names a team's or repository's id in _target; _choices
     // are the teams and repositories, as Teams has them. `selection` is the
     // scope the page's route names (_follow); _unlisted the scope of one it
     // names that _choices don't list.
-    Object.assign(this, { selection: null, _state: 'idle', _filter: 'all', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _query: '',
-      _tab: 'packages', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
+    Object.assign(this, { selection: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -738,8 +746,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     </div>`
   }
 
+  // Advisories first, then packages and the Actions' references, each counted.
   _tabs() {
-    const tabs = [['packages', 'Packages'], ['advisories', counted('Advisories', this._advisories.size + this._actionAdvisories().length)],
+    const tabs = [['advisories', counted('Advisories', this._advisories.size + this._actionAdvisories().length)], ['packages', counted('Packages', this._packages.size)],
       ['actions', counted('Actions', this._actions.rows('actions').length)]]
     return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
   }
@@ -955,7 +964,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._resultsHead(html`${this._kindToggle('Which packages', KINDS, counts, this._packageKind, kind => { this._packageKind = kind })}
         ${this._filterToggle(all.filter(row => ofKind(row, this._packageKind)))}
         ${this._search(rows.length, counts[this._packageKind], 'packages')}`)}
-      ${this._table(rows, null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
+      ${this._table(rows, this._filter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
         packageKey, row => this._packageRow(row, links, sourced), 'Search or filter to see others.')}
     </section>`
   }
@@ -1018,10 +1027,15 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   _actionsTable() {
     const counts = Object.fromEntries(Object.keys(ACTION_KINDS).map(kind => [kind, this._actions.rows(kind).length]))
-    const rows = this._actions.rows(this._actionKind, this._query)
-    const empty = this._state === 'running' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.' : 'Nothing found.'
+    const kindRows = this._actions.rows(this._actionKind)
+    const filters = Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [, shown]]) => [filter, kindRows.filter(shown).length]))
+    const rows = this._actions.rows(this._actionKind, this._query).filter(ACTION_FILTERS[this._actionFilter][1])
+    const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
+      : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
       ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => { this._actionKind = kind })}
+        ${this._kindToggle('Show rows', Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [label]]) => [filter, label])), filters, this._actionFilter,
+          filter => { this._actionFilter = filter })}
         ${this._search(rows.length, counts[this._actionKind], 'rows', 'name')}`)}
       ${this._table(rows, empty, html`<th>Uses</th><th>Pinned to</th><th>Findings</th><th class="risk-used-column">Used in</th>`, row => row.key, row => this._actionRow(row))}
     </section>`

@@ -41,6 +41,10 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   page._state = 'done'
   for (const line of LINES) page._apply(line)
   page._tab = 'actions'
+  assert.doesNotMatch(templateText(page.render()), /@c{7} # v4\.2\.0<\/span>/u, 'flagged alone at first: none of a reference found nothing of')
+  assert.match(templateText(page.render()), /aria-label=Show rows>[^]*?aria-pressed=false[^]*?>All<span class="n">5<\/span>[^]*?aria-pressed=true[^]*?>Flagged<span class="n">4<\/span>/u,
+    'flagged those with findings or that couldn\'t be resolved, each counted')
+  page._actionFilter = 'all'
   const text = templateText(page.render())
   assert.match(text, /Actions<span class="n">3<\/span>/u, 'its count on its tab')
   assert.match(text, /aria-pressed=false @click=\(\) => choose\(kind\)>Steps<span class="n">2<\/span>/u, 'its toggle told by its label alone, no tooltip')
