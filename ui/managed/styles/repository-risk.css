@@ -66,10 +66,15 @@
 .risk-files-toggle[aria-expanded=true] .risk-files-chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .risk-files-chevron { transition: none; } }
 .risk-progress-idle { margin: 0; }
+/* The scan's state, a label, not text to select; its padding and border in
+   the space around the intro's text, as the action beside it has them
+   (common.css .page-intro > .btn), so that the row keeps the text's height
+   as a scan starts and the pill appears. */
 .risk-state {
   display: inline-flex;
   align-items: center;
   gap: .4rem;
+  margin-block: calc(-.15rem - 1px);
   margin-left: auto;
   padding: .15rem .6rem;
   border: 1px solid var(--border);
@@ -77,6 +82,8 @@
   color: var(--text);
   font-weight: 500;
   white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .risk-state::before {
   width: .5rem;
