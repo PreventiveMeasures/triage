@@ -1181,12 +1181,6 @@ test('a regular expression after an if, while, for or with condition\'s `)` read
   assert.deepEqual([...jsMatchAll('(a) / b / c')], [], 'a division twice')
   assert.deepEqual([...jsMatchAll('a + /b/; a+++/c/; a - -/d/')].map(([token]) => token), ['/b/', '/c/', '/d/'], 'a regular expression after an odd run of `+` or `-`, an operator')
   assert.deepEqual([...jsMatchAll('if (a) / b /g')].map(([token]) => token), ['/ b /g'], 'a regular expression after a condition')
-  // A reader that reads on past a match itself goes on from there: a template's own end, past one nested in it.
-  const text = 'x = `${`\'`}`; y = "a"'
-  const matches = jsMatchAll(text)
-  assert.equal(matches.next().value[0], '`${`', "JS_STRING_OR_COMMENT's template ends at the nested one's backtick")
-  assert.equal(matches.next(text.indexOf(';')).value[0], '"a"', 'read on from where the reader says')
-  assert.equal([...jsMatchAll(text)].map(([token]) => token).at(-1), '\'`}`; y = "a"', 'else the nested quote opens a string')
 })
 
 test('a text read for regular expressions after conditions reads in time as its length', { timeout: 10_000 }, () => {

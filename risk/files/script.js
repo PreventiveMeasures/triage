@@ -53,7 +53,7 @@ const JS = {
 // A stylesheet's strings (the first group) and comments: no `//` comments, so
 // `url(https://…)` is code. A string's escape may be a line continuation (`\`
 // before a line break, CRLF's whole).
-export const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Beside braces, `;`, `,`, `>`, parentheses, after `:` (`a { color: red }`)
@@ -109,10 +109,7 @@ function readerOf(alternatives) {
 // the parentheses in the code before it (AFTER_PARENTHESIS), a reader's own
 // matches' among them, a string's, a regular expression's or a comment's not.
 // Linear on any text as JS_STRING_OR_COMMENT is: what is matched is never
-// matched again, nor the code between read twice. A reader that reads on past
-// a match itself goes on from there by passing where to next(), what is
-// between read as no code: a template's own end, as JS_STRING_OR_COMMENT's
-// template ends at its first backtick, a template nested in it unread.
+// matched again, nor the code between read twice.
 export function* jsMatchAll(text, alternatives = '', from = 0) {
   const { scan, slash, regex } = readerOf(alternatives)
   // Whether each parenthesis open opens a condition and whether the last one
@@ -165,9 +162,8 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
       comment = { dot, next: CODE.exec(text)?.index ?? text.length }
       read = end
     }
-    const to = yield found
+    yield found
     at = Math.max(end, found.index + 1)
-    if (to > at) at = read = to
   }
 }
 // A stylesheet's by its name, else JavaScript's for a script by its name, or

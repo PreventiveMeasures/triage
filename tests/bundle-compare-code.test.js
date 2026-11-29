@@ -1757,24 +1757,12 @@ test('a file naming exfiltration hosts is tagged so in its head and the tree, a 
   assert.equal(tags(row).length, 3, 'in the tree too')
 })
 
-test('a file whose whitespace changes lie within a literal is diffed as it is while whitespace changes are hidden, saying why', t => {
-  const split = [{ 'src/split.js': "  const words = s.split(' ')\n" }, { 'src/split.js': "    const words = s.split('  ')\n" }]
-  const element = view('src/split.js', split)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
-  const markup = renderText(element.render())
-  assert.match(markup, /class=bundle-compare-diff-table/u, 'its whitespace changes show')
-  assert.doesNotMatch(markup, /Only whitespace changed/u)
-  assert.match(markup, /Whitespace changes are shown: some are inside strings, where they change the value\./u)
-  assert.doesNotMatch(renderText(view('src/split.js', split).render()), /accessible-label=Hide whitespace changes/u, 'not offered while they show, as it may hide none here')
-})
-
-test('a Node script with no extension, told by its #! line, reads its templates as JavaScript\'s', t => {
-  const tool = [{ 'bin/tool': '#!/usr/bin/env node\nconsole.log(`${a + b}`)\n' }, { 'bin/tool': '#!/usr/bin/env node\nconsole.log(`${a  +  b}`)\n' }]
+test('a Node script with no extension, told by its #! line, hides its indentation', t => {
+  const tool = [{ 'bin/tool': '#!/usr/bin/env node\nif (a) {\n  run()\n}\n' }, { 'bin/tool': '#!/usr/bin/env node\nif (a) {\n    run()\n}\n' }]
   const element = view('bin/tool', tool)
   element._setWhitespace(true)
   t.after(() => element._setWhitespace(false))
-  assert.match(renderText(element.render()), /Only whitespace changed in this file\./u, 'the code in its `${…}` reformatted, its value the same')
+  assert.match(renderText(element.render()), /Only whitespace changed in this file\./u)
 })
 
 test('a Java file re-indented hides its indentation, though not blanks between other characters', t => {
@@ -2650,8 +2638,8 @@ test('a file\'s line model is found again where its texts, or the blocks or mark
   assert.equal(element._model('k', 'a\nb\n', 'a\nd\n', { marks }), marked, 'kept for the same marks')
   assert.notEqual(element._model('k', 'a\nb\n', 'a\nd\n', { marks: [...marks] }), marked, 'found again for another diff\'s')
   // What diff -b would hide, likewise: found for the texts asked about.
-  assert.equal(element._whitespaceHidden('k', 'a b\n', 'a b\n', 'js').hides, false)
-  assert.equal(element._whitespaceHidden('k', 'a b\n', 'a  b\n', 'js').hides, true, 'found again for other texts')
+  assert.equal(element._whitespaceHidden('k', '  a\n', '  a\n').hides, false)
+  assert.equal(element._whitespaceHidden('k', '  a\n', '    a\n').hides, true, 'found again for other texts')
 })
 
 test('a side is colored as the text it shows: one printed again under the same name is colored anew, never drawn as the one before', async t => {
