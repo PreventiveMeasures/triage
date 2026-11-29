@@ -79,7 +79,7 @@ test('a repository with no npm lockfiles says so on their tab, one with no workf
   for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, { type: 'repo', id: 1, commit: SHA('a'), lockfiles: [] },
     { type: 'repo', id: 2, commit: SHA('b'), lockfiles: [] }, ...LINES.slice(2, 4), { type: 'workflows', repo: 2, paths: [] }]) page._apply(line)
   assert.deepEqual([1, 2].map(id => templateText(page._repoStatus(page._repos.get(id)))), ['<span class="risk-none">No npm lockfiles</span>', '<span class="risk-none">No npm lockfiles</span>'])
-  assert.deepEqual([page._repoStatus(page._repos.get(1), true), templateText(page._repoStatus(page._repos.get(2), true))], [null, '<span class="risk-none">No workflows</span>'])
+  assert.deepEqual([page._repoStatus(page._repos.get(1), 'workflows'), templateText(page._repoStatus(page._repos.get(2), 'workflows'))], [null, '<span class="risk-none">No workflows</span>'])
 })
 
 test('a repository read again, or no longer listed, forgets what its Actions told', () => {

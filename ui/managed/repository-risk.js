@@ -285,6 +285,9 @@ function rank(row) {
 
 const tabList = (name, tabs, current, choose) => html`<div class="risk-tabs" role="tablist" aria-label=${name}>${tabs.map(([tab, label]) => html`<button type="button" role="tab"
   aria-selected=${current === tab} @click=${() => choose(tab)}>${label}</button>`)}</div>`
+// The files read's tabs, in their order: Stasis's where a scan told of
+// stasis.config.json files, and Workflows' where of workflows.
+const FILE_TABS = { stasis: 'Stasis', lockfiles: 'Lockfiles', workflows: 'Workflows' }
 // A tab's label, how many in a balloon after it where any.
 const counted = (label, n) => html`${label}${n > 0 ? html`<span class="n">${formatCount.format(n)}</span>` : nothing}`
 // `n` of `one`, else of `many`.
@@ -304,7 +307,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // _state: idle, running, stopped or done. _kind: the advisories' KINDS,
     // _packageKind the packages', _actionKind the Actions tab's, and
     // _actionFilter its ACTION_FILTERS. _tab:
-    // advisories, packages or actions; _files: lockfiles or workflows, hidden
+    // advisories, packages or actions; _files: FILE_TABS' tab shown, hidden
     // till _filesOpen, of all repositories or of those with what couldn't be
     // read as _filesShown is `all` or `failed`.
     // _scope (SCOPES) names a team's or repository's id in _target; _choices
@@ -992,10 +995,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // What a repository's row says instead of its lockfiles (or `workflows`);
   // null where it has some.
-  _repoStatus(repo, workflows = false) {
+  _repoStatus(repo, tab = 'lockfiles') {
     if (repo.error) return failure(repo)
     if (repo.lockfiles === null) return this._pending('Waiting…', 'Not read')
-    if (!workflows) return repo.lockfiles.size === 0 ? html`<span class="risk-none">No npm lockfiles</span>` : null
+    if (tab === 'stasis') return null
+    if (tab === 'lockfiles') return repo.lockfiles.size === 0 ? html`<span class="risk-none">No npm lockfiles</span>` : null
     const listed = this._actions.listed.get(repo.id)
     if (!listed) return this._pending('Waiting…', 'Not read')
     return listed.error || this._actions.filesOf(repo.id).length > 0 ? null : html`<span class="risk-none">No workflows</span>`
@@ -1007,34 +1011,37 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   // The files a scan reads, shown from the arrow ending its progress
-  // (_filesToggle):
-  // Lockfiles or Workflows, each counted; those of all repositories or of
-  // those with what couldn't be read, offered where there are some; and a
-  // line per repository: its lockfiles (format, packages) or, on their tab,
-  // its workflows and own actions (findings), or why there are none, each
-  // linked on GitHub at the commit read. Drawn only while shown, as there may
-  // be hundreds.
+  // (_filesToggle): Stasis, Lockfiles or Workflows (FILE_TABS), each counted;
+  // those of all repositories or of those with what couldn't be read,
+  // offered where there are some; and a line per repository: its lockfiles
+  // (format, packages), or, on their tabs, its stasis.config.json files
+  // (versions their builds install) or its workflows and own actions
+  // (findings), or why there are none, each linked on GitHub at the commit
+  // read. Drawn only while shown, as there may be hundreds.
   _lockfiles() {
     if (!this._filesOpen) return nothing
-    const hasWorkflows = this._actions.listed.size > 0
-    const workflows = hasWorkflows && this._files === 'workflows'
-    const { lockfiles, workflows: workflowCount } = this._filesTold()
-    const repos = [...this._repos.values()]
-    const failed = repos.filter(repo => this._failed(repo, workflows))
+    const { lockfiles, workflows } = this._filesTold()
+    const tabs = [...this._hasStasis() ? [['stasis', counted('Stasis', this._stasisCounts().total)]] : [], ['lockfiles', counted('Lockfiles', lockfiles)],
+      ...this._actions.listed.size > 0 ? [['workflows', counted('Workflows', workflows)]] : []]
+    const tab = tabs.some(([each]) => each === this._files) ? this._files : 'lockfiles'
+    // Stasis's, those with stasis.config.json files alone.
+    const repos = [...this._repos.values()].filter(repo => tab !== 'stasis' || repo.stasis)
+    const failed = repos.filter(repo => this._failed(repo, tab))
     const shown = this._filesShown === 'failed' && failed.length > 0 ? failed : repos
-    return html`<section id="risk-files" class="risk-files" aria-label=${hasWorkflows ? 'Lockfiles and workflows' : 'Lockfiles'}>
+    const named = tabs.map(([each], at) => at === 0 ? FILE_TABS[each] : FILE_TABS[each].toLowerCase())
+    return html`<section id="risk-files" class="risk-files" aria-label=${named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0]}>
       <div class="risk-files-head">
-        ${hasWorkflows ? tabList('Files', [['lockfiles', counted('Lockfiles', lockfiles)], ['workflows', counted('Workflows', workflowCount)]], this._files, files => { this._files = files })
-          : html`<h2>${counted('Lockfiles', lockfiles)}</h2>`}
+        ${tabs.length > 1 ? tabList('Files', tabs, tab, files => { this._files = files }) : html`<h2>${counted('Lockfiles', lockfiles)}</h2>`}
         ${failed.length > 0 ? this._kindToggle('Show repositories', { all: 'All', failed: 'Couldn’t be read' }, { all: repos.length, failed: failed.length },
           shown === failed ? 'failed' : 'all', kind => { this._filesShown = kind }) : nothing}
       </div>
       <ul class="risk-repos">${repeat(shown, repo => repo.id, repo => html`<li>
         ${repo.commit ? html`<a class="risk-repo-name risk-name" href=${githubHref(repo.fullName, repo.commit, '', 'tree')} target="_blank" rel="noopener noreferrer"
           data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</a>` : html`<span class="risk-repo-name" data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</span>`}
-        ${this._repoStatus(repo, workflows) ?? html`<ul class="risk-lockfiles">${workflows ? this._workflowItems(repo) : html`${[...repo.lockfiles.values()].map(lockfile => html`<li>
+        ${this._repoStatus(repo, tab) ?? html`<ul class="risk-lockfiles">${tab === 'workflows' ? this._workflowItems(repo) : tab === 'stasis' ? this._stasisItems(repo)
+          : [...repo.lockfiles.values()].map(lockfile => html`<li>
           ${this._fileLink(repo, lockfile.path)}<span class="risk-lockfile-meta">${lockfile.format} · ${this._lockfileStatus(lockfile)}</span>
-        </li>`)}${this._stasisItems(repo)}`}</ul>`}
+        </li>`)}</ul>`}
       </li>`)}</ul>
     </section>`
   }
@@ -1063,25 +1070,23 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       @click=${() => { this._filesOpen = !this._filesOpen }}>${CHEVRON}${said ? html`<span class="n" aria-hidden="true">${formatCount.format(reposFailed + filesFailed)}</span>` : nothing}</button>`
   }
 
-  // A repository's stasis.config.json files beside its lockfiles: how many
-  // versions each's build installs, that it is still to be made, or why it
-  // failed; or why they couldn't be listed.
+  // A repository's stasis.config.json files, on their tab: how many versions
+  // each's build installs, that it is still to be made, or why it failed; or
+  // why they couldn't be listed.
   _stasisItems(repo) {
     const { stasis } = repo
     if (!stasis) return nothing
     if (stasis.error) return html`<li><span class="mono">stasis.config.json</span><span class="risk-lockfile-meta">${failure(stasis)}</span></li>`
-    return [...stasis.configs.values()].map(config => html`<li>${this._fileLink(repo, config.path)}<span class="risk-lockfile-meta">stasis · ${config.error ? failure(config)
+    return [...stasis.configs.values()].map(config => html`<li>${this._fileLink(repo, config.path)}<span class="risk-lockfile-meta">${config.error ? failure(config)
       : config.pending ? html`<span class="risk-pending">Building…</span>` : `${formatCount.format(config.dependencies.length)} packages`}</span></li>`)
   }
 
-  // Whether a repository, or a file of it on its tab (`workflows` or its
-  // lockfiles' and stasis.config.json files'), couldn't be read.
-  _failed(repo, workflows) {
+  // Whether a repository, or a file of it on `tab` (FILE_TABS), couldn't be
+  // read, a Stasis build failed among them.
+  _failed(repo, tab) {
     if (repo.error) return true
-    if (!workflows) {
-      return [...repo.lockfiles?.values() ?? []].some(lockfile => lockfile.error) || Boolean(repo.stasis?.error)
-        || [...repo.stasis?.configs.values() ?? []].some(config => config.error)
-    }
+    if (tab === 'lockfiles') return [...repo.lockfiles?.values() ?? []].some(lockfile => lockfile.error)
+    if (tab === 'stasis') return Boolean(repo.stasis?.error) || [...repo.stasis?.configs.values() ?? []].some(config => config.error)
     return Boolean(this._actions.listed.get(repo.id)?.error) || this._actions.filesOf(repo.id).some(file => file.error)
   }
 

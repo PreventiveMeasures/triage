@@ -954,21 +954,34 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
 })
 
-test('a scan\'s stasis.config.json files are listed with its lockfiles, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
+test('a scan\'s stasis.config.json files are on a tab of their own before its lockfiles\', where there are some, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
   page._filesOpen = true
-  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  for (const line of [...stasisLines.slice(0, 3), { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
+    { type: 'repo', id: 2, commit: 'b'.repeat(40), lockfiles: [] }, { type: 'workflows', repo: 1, paths: [] }]) page._apply(line)
+  const tabs = () => [.../aria-label=Files>([^]*?)<\/div>/u.exec(filesShown(page))?.[1].matchAll(/role="tab"\s+aria-selected=(\w+)[^]*?\)>(\w+)/gu) ?? []]
+    .map(([, selected, label]) => `${selected === 'true' ? '*' : ''}${label}`)
+  assert.deepEqual(tabs(), ['*Lockfiles', 'Workflows'], 'none of Stasis before it is told of')
   page._apply({ ...stasisLines[3], configs: [...stasisLines[3].configs, { path: 'tools/stasis.config.json', error: 'stasis-failed', detail: 'commit-not-own' }] })
+  assert.deepEqual(tabs(), ['Stasis', '*Lockfiles', 'Workflows'])
+  assert.match(filesShown(page), /aria-label="Stasis, lockfiles and workflows"|aria-label=Stasis, lockfiles and workflows>/u)
+  assert.doesNotMatch(filesShown(page), /stasis\.config\.json/u, 'not among the lockfiles')
+  page._files = 'stasis'
   const shown = filesShown(page)
-  assert.match(shown, new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/stasis\\.config\\.json[^>]*>stasis\\.config\\.json</a><span class="risk-lockfile-meta">stasis · 2 packages`, 'u'))
-  assert.match(shown, />apps\/web\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">stasis · <span class="risk-pending">Building…<\/span>/u)
-  assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">stasis · <span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
-  assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
+  assert.match(shown, />Stasis<span class="n">3<\/span>/u, 'counted')
+  assert.deepEqual([...shown.matchAll(/class="risk-repo-name[^>]*>([^<]+)</gu)].map(([, name]) => name), ['org/one'], 'the repositories with some alone')
+  assert.match(shown, new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/stasis\\.config\\.json[^>]*>stasis\\.config\\.json</a><span class="risk-lockfile-meta">2 packages`, 'u'))
+  assert.match(shown, />apps\/web\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-pending">Building…<\/span>/u)
+  assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
   assert.match(shown, /aria-label=Show repositories>[^]*?>Couldn’t be read<span class="n">1/u)
+  assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
+  page._files = 'lockfiles'
+  assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')
   const stasis = page._metrics().find(metric => metric.label === 'Stasis')
   assert.deepEqual([stasis.value, stasis.of, stasis.note], [1, 3, ['1 build still to be made, asked for again every 30 seconds while this page shows them.', '1 build failed.']])
   // Its configs couldn't be listed: told so in their place.
+  page._files = 'stasis'
   page._apply({ type: 'stasis', repo: 1, error: 'github-rate-limited' })
   assert.match(filesShown(page), /<span class="mono">stasis\.config\.json<\/span><span class="risk-lockfile-meta"><span class="risk-error"[^>]*>GitHub rate limit reached/u)
   assert.equal(page._metrics().find(metric => metric.label === 'Stasis').of, 0)

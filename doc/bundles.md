@@ -184,7 +184,8 @@ A package from another host is assessed as npm's package only when its lockfile 
 
 Where a repository has `stasis.config.json` files at the commit read, in the team's directories or above them, the scan has each built as its [dependency review](./dependency-review.md) builds one.
 It uses the same build worker and the same cache, so a configuration built for one is ready for the other.
-Each configuration is listed with the lockfiles, with how many packages its build installs, `Building…`, or why the build failed.
+The progress shows a **Stasis** metric, the builds made out of all of them, and its details a **Stasis** tab before Lockfiles and Workflows.
+That tab lists each configuration with how many packages its build installs, `Building…`, or why the build failed.
 A failed build counts as a file that couldn't be read.
 A build takes minutes and the scan doesn't wait for it: the page asks for builds still to be made every 30 seconds while it is open, as a dependency review's page does, and a build no page asks for again is given up after 2 minutes.
 A build is made with the admin's own GitHub token, after any a dependency review asked for.
