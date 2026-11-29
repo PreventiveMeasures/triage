@@ -29,7 +29,7 @@ import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
-import { advisoryId } from './repository-risk-advisory.js'
+import { advisoryId, shownId } from './repository-risk-advisory.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
@@ -731,11 +731,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     }
   }
 
-  // Malware marked on the packages of the versions it names.
+  // Malware marked on the packages of the versions it names, by what the
+  // advisory is named by (shownId: its CVEs, where a GHSA has some).
   _markMalware(row) {
     if (!row.malware) return
     for (const pkg of this._packages.values()) {
-      if (assessable(pkg.source) && pkg.name === row.name && row.versions.has(pkg.version)) (pkg.malware ??= new Set()).add(row.id)
+      if (assessable(pkg.source) && pkg.name === row.name && row.versions.has(pkg.version)) (pkg.malware ??= new Set()).add(shownId(row))
     }
   }
 
