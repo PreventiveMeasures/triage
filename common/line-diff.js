@@ -24,9 +24,14 @@ const endsLine = text => text === '' || text.endsWith('\n')
 const spacing = line => line.replace(/[ \t\n\v\f\r]+$/u, '').replaceAll(/[ \t\n\v\f\r]+/gu, ' ')
 
 // A text as `leading` reads it: each line's indentation set aside, but a last
-// line of blanks alone, with no newline after it, kept a line, as one blank.
+// line of blanks alone, with no newline after it, kept a line, as one blank;
+// and a line as it reads one, blanks alone none.
 const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
-const unindent = text => text.replaceAll(INDENT, (blanks, at) => (at + blanks.length === text.length ? ' ' : ''))
+function unindent(text) {
+  const out = text.replaceAll(INDENT, '')
+  return text !== '' && !text.endsWith('\n') && (out === '' || out.endsWith('\n')) ? `${out} ` : out
+}
+const unindentLine = line => line.replace(/^[ \t\v\f]+/u, '')
 
 // Each `a[a0..a1)` replaced by `b[b0..b1)`. `ignoreWhitespace` is diff -b
 // (true): lines differing only in how much whitespace they have pair up as
@@ -51,7 +56,7 @@ export function blocksHold(before, after, blocks, ignoreWhitespace = false) {
   if (!Array.isArray(blocks)) return false
   const a = textLines(before), b = textLines(after)
   const spaced = ignoreWhitespace === true
-  const read = spaced ? spacing : ignoreWhitespace === 'leading' ? unindent : null
+  const read = spaced ? spacing : ignoreWhitespace === 'leading' ? unindentLine : null
   const alike = read ? (x, y) => read(x) === read(y) : (x, y) => x === y
   let i = 0, j = 0
   for (const block of [...blocks, { a0: a.length, a1: a.length, b0: b.length, b1: b.length, last: true }]) {

@@ -46,16 +46,16 @@ test('change blocks are checked to take one text\'s lines to another\'s, hiding 
   assert.equal(blocksHold('a\nx', 'a\nx\n', [], true), true, 'as diff -b ignores it')
 })
 
-test('what changeBlocks finds holds, for texts made at random, whitespace ignored or not', () => {
+test('what changeBlocks finds holds, for texts made at random, whitespace or indentation ignored or not', () => {
   const next = random(7)
   // Some with no newline after their last line.
   const text = () => {
-    const lines = Array.from({ length: Math.floor(next() * 12) }, () => ['a', 'b', ' a', 'a ', 'c d', 'cd', ''][Math.floor(next() * 7)]).map(line => `${line}\n`).join('')
+    const lines = Array.from({ length: Math.floor(next() * 12) }, () => ['a', 'b', ' a', 'a ', 'c d', 'cd', '', ' ', '\t\t'][Math.floor(next() * 9)]).map(line => `${line}\n`).join('')
     return next() < 0.3 ? lines.slice(0, -1) : lines
   }
   for (let i = 0; i < 400; i++) {
     const [before, after] = [text(), text()]
-    for (const ignoreWhitespace of [false, true]) {
+    for (const ignoreWhitespace of [false, true, 'leading']) {
       assert.ok(blocksHold(before, after, changeBlocks(before, after, ignoreWhitespace), ignoreWhitespace), JSON.stringify({ before, after, ignoreWhitespace }))
     }
   }

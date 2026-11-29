@@ -1186,7 +1186,7 @@ test('a regular expression after an if, while, for or with condition\'s `)` read
   const matches = jsMatchAll(text)
   assert.equal(matches.next().value[0], '`${`', "JS_STRING_OR_COMMENT's template ends at the nested one's backtick")
   assert.equal(matches.next(text.indexOf(';')).value[0], '"a"', 'read on from where the reader says')
-  assert.deepEqual([...jsMatchAll(text)].map(([token]) => token).at(-1), '\'`}`; y = "a"', 'else the nested quote opens a string')
+  assert.equal([...jsMatchAll(text)].map(([token]) => token).at(-1), '\'`}`; y = "a"', 'else the nested quote opens a string')
 })
 
 test('a text read for regular expressions after conditions reads in time as its length', { timeout: 10_000 }, () => {

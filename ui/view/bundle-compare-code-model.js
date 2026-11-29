@@ -144,10 +144,10 @@ const FORMATS = new Map([['module', 'js'], ['commonjs', 'js'], ['module-typescri
   ...['xml', 'php', 'shell', 'gradle', 'cmake', 'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj']
     .map(format => [format, 'indent'])])
 const EXTENSIONS = [
-  [/\.(?:[cm]?js|[cm]?ts|json5?|jsonc)$/u, 'js'],
+  [/\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc)$/u, 'js'],
   [/\.css$/u, 'css'],
   [/\.(?:scss|less)$/u, 'scss'],
-  [/\.(?:jsx|tsx|html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
+  [/\.(?:html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u, 'indent'],
 ]
 const SCRIPTS = new Map([
   ...['#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun']
@@ -172,19 +172,18 @@ export const whitespaceMode = language => (language === 'indent' ? 'leading' : l
 // after a condition's `)` from a division; a stylesheet's strings, with no `//`
 // comments, so `url(https://…)` is code; and Sass's and Less's, `//` a comment
 // there but in an unquoted `url(…)`.
-const CSS_STRING = new RegExp(CSS_STRING_OR_COMMENT.source, 'gu')
-const SCSS_STRING = new RegExp(`${CSS_STRING.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
-const LITERALS = new Map([['js', text => jsMatchAll(text)], ['css', text => text.matchAll(CSS_STRING)], ['scss', text => text.matchAll(SCSS_STRING)]])
+const SCSS_STRING = new RegExp(`${CSS_STRING_OR_COMMENT.source}|url\\([^)"'\\n]*\\)|\\/\\/.*`, 'giu')
+const LITERALS = new Map([['js', jsMatchAll], ['css', text => text.matchAll(CSS_STRING_OR_COMMENT)], ['scss', text => text.matchAll(SCSS_STRING)]])
 // The ranges of the template opening at `from` that are its value, and where
 // it ends: its own text, and any literal inside its `${…}`, a template nested
 // there too. The code there is left out, so `${a + b}` reformatted counts as
 // code, not as the template's value; each `${…}` is read by jsMatchAll, its
 // braces too, so a regular expression after a condition there is one. A
 // stack, not recursion, holds the templates open: each one's brace depth in
-// its `${…}` (0 in its text), the scanner reading it, and where that is to go
-// on from past a template nested in it.
+// its `${…}` (0 in its text) and the scanner reading it, which goes on past a
+// template nested in it from where that ends (jsMatchAll's next(to)).
 function templateRanges(text, from) {
-  const open = [{ depth: 0, code: null, resume: undefined }], ranges = []
+  const open = [{ depth: 0, code: null }], ranges = []
   let at = from + 1, start = from
   while (at < text.length) {
     const top = open.at(-1)
@@ -194,22 +193,20 @@ function templateRanges(text, from) {
         ranges.push([start, ++at])
         open.pop()
         if (open.length === 0) return { ranges, end: at }
-        open.at(-1).resume = at
       } else if (text[at] === '$' && text[at + 1] === '{') {
         ranges.push([start, at += 2])
         Object.assign(top, { depth: 1, code: jsMatchAll(text, '[{}]', at) })
       } else at++
       continue
     }
-    const { value: match } = top.code.next(top.resume)
-    top.resume = undefined
+    const { value: match } = top.code.next(at)
     if (match === undefined) break
     at = match.index + match[0].length
     if (match[0] === '{') top.depth++
     else if (match[0] === '}') {
       if (--top.depth === 0) start = match.index
     } else if (match[1]?.[0] === '`') {
-      open.push({ depth: 0, code: null, resume: undefined })
+      open.push({ depth: 0, code: null })
       start = match.index
       at = start + 1
     } else if (match[1] !== undefined) ranges.push([match.index, at])
@@ -231,7 +228,6 @@ function literalLines(read, text) {
   let line = 0, to
   for (let next = matches.next(); !next.done; next = matches.next(to)) {
     const match = next.value
-    to = undefined
     if (match[1] === undefined) continue
     let ranges = [[match.index, match.index + match[1].length]]
     if (match[1][0] === '`') ({ ranges, end: to } = templateRanges(text, match.index))

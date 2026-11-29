@@ -780,6 +780,7 @@ describe('Code view model', () => {
       ['x = `${(() => { if (ok) /[" ]/.test(s); return a + b })()}`\n', 'x = `${(() => { if (ok) /[" ]/.test(s); return a  +  b })()}`\n',
         'code after a regular expression after a condition in an interpolation'],
       ['let q = i++ / 2; foo( a );\n', 'let q = i++ / 2; foo(  a  );\n', 'code after a division following a postfix ++'],
+      ['x = `${ `${`\'`}` }`; foo( a )\n', 'x = `${ `${`\'`}` }`; foo(  a  )\n', "code after a template nested in an interpolation, read from that one's end"],
     ]) assert.deepEqual(whitespaceHidden(before, after, 'js'), { hides: true, kept: null }, why)
     // Templates nested deep are read in one pass, with no recursion to run out of stack.
     const deep = '`${'.repeat(100_000)
@@ -852,10 +853,8 @@ describe('Code view model', () => {
     assert.deepEqual(whitespaceHidden('a  b\n', 'a b\n', 'indent'), { hides: false, kept: null }, 'blanks between other characters are not indentation')
     assert.equal(blocksHold('  a()\n', '    a()\n', [], 'leading'), true, 'held to indentation alone')
     assert.equal(blocksHold('a b\n', 'a  b\n', [], 'leading'), false, 'not blanks between other characters')
-    // A last line of blanks alone, with no newline after it, stays a line.
-    for (const [before, after] of [['a\n ', 'b\n'], ['a\n  ', 'a\n    '], ['a\n ', 'a\n'], ['   ', '']]) {
-      assert.equal(blocksHold(before, after, changeBlocks(before, after, 'leading'), 'leading'), true, JSON.stringify([before, after]))
-    }
+    // A last line of blanks alone, with no newline after it, stays a line (and line-diff.test.js's texts at random).
+    assert.equal(blocksHold('a\n ', 'b\n', changeBlocks('a\n ', 'b\n', 'leading'), 'leading'), true)
     assert.deepEqual(changeBlocks('a\n  ', 'a\n    ', 'leading'), [], 'its blanks re-indented')
     assert.equal(changeBlocks('a\n ', 'a\n', 'leading').length, 1, 'or dropped')
     const ended = lineDiff('a\n ', 'b\n', { ignoreWhitespace: 'leading' })

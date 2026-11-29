@@ -109,8 +109,9 @@ function readerOf(alternatives) {
 // matches' among them, a string's, a regular expression's or a comment's not.
 // Linear on any text as JS_STRING_OR_COMMENT is: what is matched is never
 // matched again, nor the code between read twice. A reader that reads on past
-// a match itself goes on from there by passing where to next() (a template's
-// own end, past one nested in it), what is between read as no code.
+// a match itself goes on from there by passing where to next(), what is
+// between read as no code: a template's own end, as JS_STRING_OR_COMMENT's
+// template ends at its first backtick, a template nested in it unread.
 export function* jsMatchAll(text, alternatives = '', from = 0) {
   const { scan, slash, regex } = readerOf(alternatives)
   // Whether each parenthesis open opens a condition and whether the last one
