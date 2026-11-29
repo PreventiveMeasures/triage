@@ -77,7 +77,7 @@ export function npmPackageEntry(data) {
 // Its parsed details (bundle-sources.js fileRowDetails), Code opening on
 // what `main` names.
 export function npmPackageDetails(entry, data) {
-  const details = fileRowDetails(entry, data.files)
+  const details = fileRowDetails(entry, data.files, data.executable)
   return {
     ...details, npm: entry.npm,
     npmEntries: npmPackageEntries(entry.npm.manifest, details.json.sources),
@@ -134,7 +134,7 @@ export async function loadNpmVersion(name, spec, options) {
 // read it), none of the version's own risk, which is of the version as npm has it.
 export async function loadPatchedNpmVersion(entry, patch, options) {
   const data = await fetchNpmPackage(entry.npm.name, entry.npm.version, { ...options, patch })
-  return { ...fileRowDetails({ integrity: `${entry.integrity} patch:${patch.hash}`, size: entry.size }, data.files),
+  return { ...fileRowDetails({ integrity: `${entry.integrity} patch:${patch.hash}`, size: entry.size }, data.files, data.executable),
     npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch: { ...patch, ...data.patch } } }
 }
 

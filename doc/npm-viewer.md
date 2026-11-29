@@ -81,6 +81,7 @@ Chips at the end of the picker row flag what calls for a look:
 Compare's Overview lists the dependencies only one version has and the ranges that changed.
 A new dependency is tagged with its package's download tier, and with its age or `published later` where its package did not exist when the older version was published.
 Compare's Files section lists every changed file; files that are not text compare by digest.
+A file made executable, or no longer, is a changed file too, marked +x or −x: a file with any execute bit is executable, as pnpm installs it 755 and npm keeps its bits.
 In Code, a JavaScript or TypeScript file that is not text (not UTF-8, or holding a NUL) is told as code node runs all the same, not as a binary file, though no text diff of it is shown.
 
 In Code, the pretty-print toggle is offered wherever formatting changes the diff, and on any JSON file, with its three states, as in Review.

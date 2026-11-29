@@ -381,7 +381,11 @@ export function npmPublishTime(doc: Pick<NpmVersionDocument, 'name' | 'version' 
 }
 
 // A symlink's `link` is its target as stored, its bytes that target's: no text, whatever they spell.
-export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string }
+// One with an execute bit is `executable`.
+export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string; executable?: true }
+
+// The paths of `files` that are executable, as the viewer gets them beside their rows.
+export const npmExecutablePaths = (files: NpmPackageFile[]) => files.flatMap(file => file.executable ? [file.path] : [])
 
 // Paths in the order a package's files are read in (readNpmTar), and
 // Compare's: by their UTF-16 code units, as a plain sort orders them.

@@ -35,13 +35,13 @@ export function npmTarPath(storedName) {
 }
 
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, at) => byte === b[at])
-const sameFile = (a, b) => a.link === b.link && sameBytes(a.bytes, b.bytes)
+const sameFile = (a, b) => a.link === b.link && a.executable === b.executable && sameBytes(a.bytes, b.bytes)
 const encoder = new TextEncoder()
 
 // Every file a tar archive holds, by package path (npmTarPath): `{ bytes }`,
-// whether or not an installer installs it; a symlink `{ bytes, link }`, its
-// target as stored and that target's UTF-8 (Yarn installs it; npm, pnpm and
-// bun skip it). A hard link is the file it names again, as tar has it (npm and pnpm 12 skip it, pnpm 10 and 11
+// whether or not an installer installs it, `executable` where its mode has an
+// execute bit; a symlink `{ bytes, link }`, its target as stored and that
+// target's UTF-8 (Yarn installs it; npm, pnpm and bun skip it). A hard link is the file it names again, as tar has it (npm and pnpm 12 skip it, pnpm 10 and 11
 // write it empty); a file at the package's own place (`package/.`) sits at
 // its name in the archive. Where the archive's own files conflict, it is
 // refused as `tarball-conflict`, rather than read as one installer does: two
@@ -60,8 +60,8 @@ export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
   // Each file by its name in the archive, which a hard link names.
   const named = new Map()
   let total = 0
-  for (const { name, storedName, type, data, linkname } of entries) {
-    const file = type === 'hardlink' ? named.get(linkname) : type === 'file' || type === 'contiguous-file' ? { bytes: data }
+  for (const { name, storedName, type, data, linkname, mode } of entries) {
+    const file = type === 'hardlink' ? named.get(linkname) : type === 'file' || type === 'contiguous-file' ? { bytes: data, ...mode & 0o111 ? { executable: true } : {} }
       : type === 'symlink' ? { bytes: encoder.encode(linkname), link: linkname } : undefined
     if (file === undefined) continue
     named.set(name, file)

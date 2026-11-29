@@ -8,11 +8,11 @@ export const REGISTRY = 'https://registry.npmjs.org'
 // A ustar archive of `entries`, each `{ name, data, type, prefix }`, as npm pack writes one.
 export function tar(entries) {
   const blocks = []
-  for (const { name, data = '', type = '0', prefix = '', linkname = '' } of entries) {
+  for (const { name, data = '', type = '0', prefix = '', linkname = '', mode = '644' } of entries) {
     const body = Buffer.from(data)
     const header = Buffer.alloc(512)
     header.write(name, 0, 100)
-    header.write('0000644\0', 100)
+    header.write(`${mode.padStart(7, '0')}\0`, 100)
     header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124)
     header.write('00000000000\0', 136)
     header.write(type, 156)

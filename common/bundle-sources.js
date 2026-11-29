@@ -118,13 +118,15 @@ export function bundleSourceOrder(sources) {
 // source per file, text inline, and every file's size from its bytes, so a
 // file that is not text still lists with its size. Those carry a digest of
 // their bytes instead (`npmBinaries`), which Compare compares them by, and a
-// symlink its target last (`link`). An npm
+// symlink its target last (`link`); `executable`, those with an execute bit
+// (`npmExecutable`). An npm
 // version's files come so (view/npm-package.js), and a repository
 // directory's (view/repository-code.js).
-export function fileRowDetails(entry, rows) {
+export function fileRowDetails(entry, rows, executable) {
   const files = Array.isArray(rows) ? rows : []
   return {
     integrity: entry.integrity, kind: 'sourcemap', size: entry.size,
+    ...Array.isArray(executable) ? { npmExecutable: new Set(executable.filter(path => typeof path === 'string')) } : {},
     json: { version: 3, sources: files.map(([path]) => path), sourcesContent: files.map(([, , text]) => typeof text === 'string' ? text : null) },
     fileSizes: new Map(files.map(([path, size]) => [path, size])),
     npmBinaries: new Map(files.filter(([, , text, digest]) => typeof text !== 'string' && typeof digest === 'string')

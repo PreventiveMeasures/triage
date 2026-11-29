@@ -10,7 +10,7 @@ import { CompressionError, decompress } from '@preventive/archive/compression.js
 import { encodeBrotli } from './brotli.ts'
 import { keptBriefly } from './kept-briefly.ts'
 import { MAX_NPM_PACKAGE_BYTES, MAX_NPM_PACKAGE_FILES, NPM_REGISTRY, NpmPackageError, type NpmPackageFile, type NpmVersionDocument, type TarReading,
-  askUpstream, npmFileRows, npmPublishTime, npmToken, readNpmTar } from './npm-packages.ts'
+  askUpstream, npmExecutablePaths, npmFileRows, npmPublishTime, npmToken, readNpmTar } from './npm-packages.ts'
 import { keepFile, readKeptFile, upstreamCachePath } from './upstream-cache.ts'
 
 // The tar stream a package's files may come in, headers and padding included.
@@ -253,7 +253,7 @@ export function loadNpmPackageBody(doc: NpmVersionDocument, known: () => object 
     const { files, tarballSize } = await unpackedOf(doc)
     return encodeBrotli(Buffer.from(JSON.stringify({
       name: doc.name, version: doc.version, private: doc.private, integrity: doc.dist.integrity, tarballSize,
-      published: await published(), manifest: doc.manifest, files: npmFileRows(files), known: known(),
+      published: await published(), manifest: doc.manifest, files: npmFileRows(files), executable: npmExecutablePaths(files), known: known(),
     })))
   })
 }

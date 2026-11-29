@@ -10,7 +10,7 @@ import { getTarball, setCacheDir } from '@preventive/upstream/npm.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
-import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPackageError, canReadPrivateNpm, npmFileText, npmPublishTime, npmTarballFilename, readNpmPackument, readNpmTar, readNpmVersion,
+import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPackageError, canReadPrivateNpm, npmExecutablePaths, npmFileText, npmPublishTime, npmTarballFilename, readNpmPackument, readNpmTar, readNpmVersion,
   readNpmVersions, readTogether, setNpmDocumentCache } from '../server-managed/npm-packages.ts'
 import { npmManifest, npmVersionFields } from '../server-managed/npm-manifest.ts'
 import { npmPublishTimeStore, npmVersionStore, ownKeptPrunes, riskLineStore } from '../server-managed/npm-kept.ts'
@@ -168,6 +168,16 @@ test('tarballs read as npm and pnpm lay them out, whatever their top directory',
 
 // Every file is read, whether or not an installer installs it: npm and pnpm 12 skip a hard link and pnpm 10 and 11
 // write it empty, but tar gives it its target's bytes; npm, pnpm and bun skip a symlink, which Yarn installs.
+// pnpm installs a file with any execute bit 755 and npm keeps its bits: an executable file either way.
+test('a file is executable where its mode has an execute bit, a hard link as its target, and one twice at a path held to one mode', () => {
+  const files = readNpmTar(tar([{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'package/own.sh', data: 'own', mode: '744' },
+    { name: 'package/odd.sh', data: 'odd', mode: '701' }, { name: 'package/a.js', data: 'a' }, { name: 'package/again.sh', type: '1', linkname: 'package/run.sh' }]))
+  assert.deepEqual(files.map(({ path, executable }) => [path, executable ?? false]), [['a.js', false], ['again.sh', true], ['odd.sh', true], ['own.sh', true], ['run.sh', true]])
+  assert.deepEqual(npmExecutablePaths(files), ['again.sh', 'odd.sh', 'own.sh', 'run.sh'])
+  assert.throws(() => readNpmTar(tar([{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'other/run.sh', data: 'run' }])),
+    (err) => err instanceof NpmPackageError && err.message === 'tarball-conflict', 'the same bytes, but installed of another mode')
+})
+
 test('a hard link is read as a file with its target\'s bytes, and a file stored as `package/.` at `package`', () => {
   const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]])
   assert.deepEqual(read([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' },
@@ -814,7 +824,7 @@ test('reads of a version share its load and its encoded body; four load at once,
   assert.ok(bodies.every(body => body === bodies[0]), 'one encoded body for every reader')
   assert.equal(downloadsOf(pkgs[0]), 1)
   assert.deepEqual(JSON.parse(brotliDecompressSync(bodies[0])), { name: 'shared-a', version: '1.0.0', private: false, integrity: pkgs[0].doc.dist.integrity,
-    tarballSize: pkgs[0].tgz.length, published: null, manifest: { description: 'shared-a for tests' }, files: [['index.js', 21, "module.exports = 'a'\n"]], known: {} })
+    tarballSize: pkgs[0].tgz.length, published: null, manifest: { description: 'shared-a for tests' }, files: [['index.js', 21, "module.exports = 'a'\n"]], executable: [], known: {} })
   await Promise.all(others.map(other => other.result))
   // Done, but their readers are still writing them out.
   await assert.rejects(loadNpmTarball(version(pkgs[4])).result, /npm-busy/u, 'a body still being written keeps its place')
