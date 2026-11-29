@@ -209,9 +209,16 @@ th:last-child, td:last-child { text-align: left; }
 td { padding-block: .35rem; vertical-align: top; }
 .risk-used-column { width: 100%; }
 .risk-versions { min-width: 22ch; white-space: normal; }
+.risk-pin { white-space: nowrap; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .risk-used-in { max-width: 14rem; }
 .risk-pending, .risk-none { color: var(--muted); }
+/* A step's command wraps, within a word where it must (a URL), so that one
+   long command doesn't widen the table past its room; no narrower than a
+   short one, its icon by its first line. */
+.risk-step { min-width: 20rem; white-space: normal; overflow-wrap: anywhere; }
+.risk-step .risk-package { align-items: flex-start; }
+.risk-step .risk-icon { margin-top: .15em; }
 /* What Dependabot told, small, beneath the advisories' controls: its mark,
    how many alerts of how many repositories, and, of the high color, of how
    many they couldn't be had. */
@@ -260,9 +267,11 @@ td { padding-block: .35rem; vertical-align: top; }
   list-style: none;
 }
 .risk-findings li { color: var(--sev); white-space: nowrap; }
-/* An advisory's id, linking to it, in its severity's color. */
+/* An advisory's id, linking to it, in its severity's color, as the
+   Advisories tab and a reference's findings show it alike; one its source
+   rates none in the text's. */
 .risk-advisory {
-  color: inherit;
+  color: var(--sev, currentcolor);
   text-decoration: none;
 
   &:hover { text-decoration: underline; }

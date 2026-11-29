@@ -4,7 +4,7 @@
 import { html, nothing } from 'lit'
 import { SEVERITIES } from '../../risk/files/stamps.js'
 import { encodePath } from '../view/bundle-origin-links.js'
-import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
+import { advisoryId } from './repository-risk-advisory.js'
 
 // Each finding's label and what it says.
 const ACTION_FINDINGS = {
@@ -57,7 +57,6 @@ function findingLabel(finding) {
 
 function findingDetail(finding) {
   const parts = []
-  if (finding.id === 'advisory') parts.push(...advisoryRows(finding).map(([label, value]) => `${label}: ${value}`))
   if (finding.id === 'fetched-package') parts.push(stepName(finding), ...finding.localFirst ? [finding.locked ? (finding.installed ? '' : 'locked, but run before any install') : 'no lockfile here locks it'] : [])
   if (finding.services) parts.push(finding.services.join(', '))
   if (finding.expression) parts.push(`\${{ ${finding.expression} }}`)
@@ -74,23 +73,6 @@ function findingDetail(finding) {
   if (finding.detail) parts.push(finding.detail)
   return [ACTION_FINDINGS[finding.id]?.[1], ...parts.filter(Boolean)].filter(Boolean).join('\n')
 }
-
-const ADVISORY_SOURCES = { osv: 'OSV', repository: 'The repository’s own GitHub advisories', registry: 'npm registry', packagist: 'Packagist', rubysec: 'RubySec' }
-const SEVERITY_SAID = { critical: 'Critical', high: 'High', moderate: 'Moderate', low: 'Low' }
-const advisoryHref = finding => typeof finding.url === 'string' && /^https:\/\//iu.test(finding.url) ? finding.url : null
-// An advisory's tooltip rows `[label, value]` (its title is its link's).
-function advisoryRows(finding) {
-  const severity = finding.malware ? 'Critical' : finding.unrated ? 'Unrated' : SEVERITY_SAID[finding.severity]
-  return [finding.malware ? ['Kind', 'Malware, not a vulnerability'] : finding.informational ? ['Kind', finding.informational] : null,
-    severity ? ['Severity', `${severity}${Number.isFinite(finding.cvss) ? `, CVSS ${finding.cvss.toFixed(1)}` : ''}`] : null,
-    finding.aliases?.length ? ['Also', finding.aliases.join(', ')] : null,
-    finding.range ? ['Affected', finding.range] : null,
-    finding.versions?.length ? ['Runs', finding.versions.join(', ')] : null,
-    finding.cwe?.length ? ['CWE', finding.cwe.join(', ')] : null,
-    finding.source ? ['Source', ADVISORY_SOURCES[finding.source] ?? finding.source] : null].filter(Boolean)
-}
-const advisoryTip = finding => html`<div class="compare-tip"><div class="compare-tip-head">${finding.title ?? finding.advisory}</div>
-  <div class="compare-tip-rows">${advisoryRows(finding).map(([label, value]) => html`<span class="compare-tip-label">${label}</span><span>${value}</span>`)}</div></div>`
 
 // What a step's finding is about, naming its row.
 function stepName(finding) {
@@ -207,16 +189,13 @@ export function pinnedTo(line) {
 }
 
 // Each finding by its severity, its tooltip saying what it found (where in
-// a reference's own code); an advisory's by its id, linking to it, its title
-// first in its plain tooltip.
+// a reference's own code); an advisory's by its id, as the Advisories tab
+// shows one (advisoryId).
 export function findingsCell(findings) {
-  return html`<ul class="risk-findings">${findings.map(finding => {
-    const advisory = finding.id === 'advisory', href = advisory ? advisoryHref(finding) : null
-    const said = [advisory ? finding.title : null, findingDetail(finding)].filter(Boolean).join('\n')
-    const label = href ? html`<a class="risk-advisory" href=${href} target="_blank" rel="noopener noreferrer">${findingLabel(finding)}${EXTERNAL_LINK_ICON}</a>` : findingLabel(finding)
-    return html`<li class=${`risk-${finding.severity}`} data-tooltip=${said || nothing} .tooltipContent=${advisory ? advisoryTip(finding) : null}>${label}${finding.file
-      ? html`<span class="risk-in-code">in code</span>` : nothing}</li>`
-  })}</ul>`
+  return html`<ul class="risk-findings">${findings.map(finding => finding.id === 'advisory'
+    ? html`<li class=${`risk-${finding.severity}`}>${advisoryId({ ...finding, id: finding.advisory })}</li>`
+    : html`<li class=${`risk-${finding.severity}`} data-tooltip=${findingDetail(finding) || nothing}>${findingLabel(finding)}${finding.file
+      ? html`<span class="risk-in-code">in code</span>` : nothing}</li>`)}</ul>`
 }
 
 export function referenceHref({ uses, line }) {
