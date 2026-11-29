@@ -36,6 +36,7 @@ const CODE = [
   '@interface A : NSObject @end NSString *s = @"<b>";',
   'public class A { String s = "<b>"; /** <p>doc</p> */ }',
   'class A; def b = "<c>" end; %w[<d> e]',
+  'const f\u043E\u043Ed = fetch("https://g\u043E\u043Egle.com/<a>") // r\u0435quire',
 ]
 
 test('every icon the app writes is markup it may draw', async () => {

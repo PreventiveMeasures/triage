@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { controlMarkup, controlParts, hasControls, hasShownControls } from '../ui/view/control-chars.js'
-import { invisibleCharacters } from '../risk/files/characters.js'
+import { invisibleCharacters, mixedScripts } from '../risk/files/characters.js'
 import { sourceText } from '../ui/view/source-text.js'
 
 // Parts as text, a box as [label|tooltip].
@@ -89,6 +89,37 @@ test('the invisible characters text is hidden in are counted where they show, bu
   const run = `x${'\uFE0F'.repeat(1000)}`
   assert.equal(controlParts(run).length, 1001, 'a long run, each a box')
   assert.deepEqual(invisibleCharacters(run), new Map([[0xFE0F, 1000]]))
+})
+
+test('letters out of place in a word of another script are found, but not words of one script or of those UTS #39 allows together', () => {
+  const found = (text, from) => {
+    const letters = []
+    mixedScripts(text, (at, code, script, home) => letters.push([at, code.toString(16), script, home]), from)
+    return letters
+  }
+  assert.deepEqual(found('const f\u043E\u043Ed = r\u0435quire'), [[7, '43e', 'Cyrl', 'Latn'], [8, '43e', 'Cyrl', 'Latn'], [14, '435', 'Cyrl', 'Latn']], 'Cyrillic in Latin')
+  assert.deepEqual(found('p\u03BFrt'), [[1, '3bf', 'Grek', 'Latn']], 'Greek in Latin')
+  assert.deepEqual(found('fetch(\'https://g\u043E\u043Egle.com/x\')', 16), [[16, '43e', 'Cyrl', 'Latn'], [17, '43e', 'Cyrl', 'Latn']], 'a host in a string, from the first past ASCII')
+  assert.deepEqual(found('\u043F\u0440\u0438b\u0435\u0442'), [[3, '62', 'Latn', 'Cyrl']], 'the script of most of a word\'s letters its own')
+  assert.deepEqual(found(`${'a'.repeat(10000)}\u043E`), [[10000, '43e', 'Cyrl', 'Latn']], 'a word longer than a stretch')
+  for (const text of ['привет мир', 'Reactコンポーネントを使う', '使用npm安装 npm으로 ㄅㄆ中文',
+    'my_var$1 = x2 + _$', 'cafe\u0301 nai\u0308ve', 'x\u3164 = \u{1D41A}', '\u0430\u0440\u0435', '']) {
+    assert.deepEqual(found(text), [], text)
+  }
+})
+
+test('a letter out of place shows as it is, marked, its tooltip naming it and its word\'s script', () => {
+  assert.equal(parts(controlParts('const f\u043E\u043Ed, \u041Ek\u001B')),
+    'const f[\u043E|CYRILLIC SMALL LETTER O, U+043E, in a Latin word][\u043E|CYRILLIC SMALL LETTER O, U+043E, in a Latin word]d, '
+    + '[\u041E|CYRILLIC CAPITAL LETTER O, U+041E, in a Latin word]k[ESC|U+001B ESCAPE]')
+  assert.equal(parts(controlParts('p\u03C1o \u043F\u0440\u0438b\u0435\u0442 \u13AApple')),
+    'p[\u03C1|GREEK SMALL LETTER RHO, U+03C1, in a Latin word]o \u043F\u0440\u0438[b|LATIN SMALL LETTER B, U+0062, in a Cyrillic word]\u0435\u0442 '
+    + '[\u13AA|Cherokee character, U+13AA, in a Latin word]pple')
+  assert.equal(controlMarkup('<span class="token keyword">let</span> f<mark class="diff-word">\u043E</mark>od'),
+    '<span class="token keyword">let</span> f<mark class="diff-word"><span class="code-look-alike" data-tooltip="CYRILLIC SMALL LETTER O, U+043E, in a Latin word">\u043E</span></mark>od',
+    'a word read across tags')
+  assert.equal(hasShownControls('f\u043E\u043Ed'), false, 'nothing a copy carries that the viewer doesn\'t show')
+  assert.deepEqual(controlParts('привет мир'), ['привет мир'], 'words of one script none')
 })
 
 test('a lone CR shows; one ending the text ends a line only where a newline follows it', () => {

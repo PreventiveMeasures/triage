@@ -1,9 +1,10 @@
 // How a file's text reads, for a reviewer: its category (binary, a source
 // map, code with unexpectedly long lines or an inline map, minified, else
-// ASCII or UTF-8), its control and invisible characters, its longest lines,
-// an obfuscator's fingerprint, a large code file, and a file become
-// unreadable between two versions.
-import { CONTROLS, npmTextEncoding } from './characters.js'
+// ASCII or UTF-8), its control and invisible characters, its letters out of
+// place in a word of another script, its longest lines, an obfuscator's
+// fingerprint, a large code file, and a file become unreadable between two
+// versions.
+import { CONTROLS, INVISIBLE, npmTextEncoding } from './characters.js'
 import { MINIFIED_AVERAGE, minifiable, minifiedAverage } from './script.js'
 
 // Lines longer than anyone writes by hand.
@@ -83,8 +84,9 @@ export const npmBecameUnreadable = (path, was, now, script = false) => Boolean(w
 // not), minified (code mostly on long lines, or named .min., or minified
 // into shorter lines: see MINIFIED_AVERAGE), else utf8 or ascii; and
 // whatever it is, the control, bidirectional or invisible characters a text
-// holds (`controls`), found in one pass, which count as a label of their own
-// beside it each, control and invisible (npmReadabilityLabels). Prose is
+// holds and its letters out of place (`controls`), found in one pass, which
+// count as a label of their own beside it each, control, invisible and
+// mixed-script (npmReadabilityLabels). Prose is
 // readable whatever its lines' lengths, and an inline source map's line
 // counts for none, nor for how much of the code is on long lines. With
 // npmTextEncoding's `kind` and `controls`, its `longest` line's length and
@@ -135,8 +137,8 @@ export function npmFileReadability(path, text, script = false) {
 export const npmTaggedCategory = readability => readability.category === 'long' ? readability.kind : readability.category
 
 // What a file is labelled, in its tags and in the Overview's warning and
-// chips, each finding it: its control characters, its invisible ones
-// (characterLabels) and its long lines, where it holds them, beside its category (how its text is encoded, for one whose long
+// chips, each finding it: its control characters, its invisible ones, its
+// letters out of place (characterLabels) and its long lines, where it holds them, beside its category (how its text is encoded, for one whose long
 // lines are unexpected), but for ASCII or UTF-8, which a file that can't be
 // read as it is counts under as none of them. A minified file's long lines
 // are labelled too, as its inline map's are; prose's and a source map's
@@ -161,6 +163,7 @@ export const READABILITY = new Map([
   ['binary', { name: 'Binary', tag: 'Binary', mark: 'warn' }],
   ['controls', { name: 'Control chars', tag: 'Controls', mark: 'warn' }],
   ['invisible', { name: 'Invisible chars', tag: 'Invisible', mark: 'warn' }],
+  ['mixed-script', { name: 'Mixed scripts', tag: 'Look-alikes', mark: 'warn' }],
   ['long', { name: 'Long lines', tag: 'Long lines', mark: 'warn' }],
   ['minified', { name: 'Minified', tag: 'Minified', short: 'Min', mark: 'notice' }],
   ['map', { name: 'Source maps', tag: 'Map', mark: 'notice' }],
@@ -170,11 +173,13 @@ export const READABILITY = new Map([
 ])
 
 // The characters a text holds of a label's kind, `controls` (C0, DEL, C1
-// and bidirectional controls) or `invisible`, `[point, times]`, the most
-// found first: those npmTextEncoding found in one pass, told apart by code
-// point. The labels a text's characters take, of those two.
+// and bidirectional controls), `invisible` or `mixed-script` (letters out of
+// place), `[point, times]`, the most found first: those npmTextEncoding found
+// in one pass, told apart by code point. The labels a text's characters
+// take, of those three.
 const CONTROL = new RegExp(CONTROLS.source, 'u')
+const labelOf = char => CONTROL.test(char) ? 'controls' : INVISIBLE.test(char) ? 'invisible' : 'mixed-script'
 export const charactersOf = (controls, label) => [...controls ?? []]
-  .filter(([point]) => CONTROL.test(String.fromCodePoint(point)) === (label === 'controls')).toSorted((a, b) => b[1] - a[1] || a[0] - b[0])
-const characterLabels = controls => controls ? ['controls', 'invisible'].filter(label => charactersOf(controls, label).length > 0) : []
+  .filter(([point]) => labelOf(String.fromCodePoint(point)) === label).toSorted((a, b) => b[1] - a[1] || a[0] - b[0])
+const characterLabels = controls => controls ? ['controls', 'invisible', 'mixed-script'].filter(label => charactersOf(controls, label).length > 0) : []
 
