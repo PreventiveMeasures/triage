@@ -175,7 +175,6 @@ A package is refused before download when the registry's declared unpacked size 
 
 A tarball's files are laid out as npm and pnpm install them: each name past its first component, whatever that is (`package/`, a release's own `ejs-v3.1.10/`, or `.` for one packed from within), and a file under no directory at the package's top, as pnpm installs it (npm leaves it out).
 Every file is shown, whether or not an installer installs it: a hard link with its target's content (npm leaves it out, pnpm 10 and 11 install it empty), and a file stored as `package/.` at `package`.
-A symlink is shown with its target as stored, wherever it points: in the Files list and a Symlinks column, in Compare, and in the terminal, as a symlink.
-npm, pnpm and bun skip it, but Yarn installs it, so it can make a path run another package's file, or any file on the machine; risk flags it (`held-symlinks`).
+A symlink is shown with its target, wherever it points, and flagged by risk (`held-symlinks`): npm and pnpm skip it, but Yarn installs it, so it can run another package's file, or any on the machine.
 The same file twice at one path is read once.
 Directories in a tarball hold nothing of their own and aren't listed.

@@ -262,8 +262,7 @@ function applied(text: string, hunks: PatchHunk[]): string {
 // A version's `files` with `patch` applied, in the order of their paths, as
 // its tarball's are read; a file it changes the text of must be text. One it
 // creates holds its first hunk's first lines, in place of any there, as
-// patch-package writes it. A symlink it would change, move or delete, which
-// pnpm never installs, it does not apply to.
+// patch-package writes it. A symlink, which pnpm never installs, is none to patch.
 export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): NpmPackageFile[] {
   const byPath = new Map(files.map(file => [file.path, file]))
   const encoder = new TextEncoder()

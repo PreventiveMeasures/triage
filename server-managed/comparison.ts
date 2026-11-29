@@ -23,7 +23,7 @@ import { opened } from './pretty-print.ts'
 export const emptySide = (): BundleDetails => ({ integrity: '(empty)', kind: 'sourcemap', size: 0, json: { version: 3, sources: [], sourcesContent: [] } })
 
 // A version's files as the viewer reads them for a comparison (ui/view/npm-package.js
-// npmPackageDetails): its texts, and those that are not text by their size and digest, a symlink with its target.
+// npmPackageDetails): its texts, and those that are not text by their size and digest, a symlink's target too.
 export function npmComparedSide(integrity: string, files: NpmPackageFile[]): BundleDetails & { npmBinaries: Map<string, { size: number; digest: string; link?: string }> } {
   const rows = npmFileRows(files)
   return {

@@ -237,21 +237,11 @@ const message = (kind, text, ...more) => keyed(kind, html`<div class="bundle-com
 const size = value => formatBytes(value ?? 0)
 // A file's size, or its two sides', by its kind of change.
 const sizes = (kind, before, after) => kind === 'added' ? size(after) : kind === 'removed' ? size(before) : `${size(before)} → ${size(after)}`
-// A side of a file in Compare that is a symlink (fileRowDetails): to where, and
-// whether out of the package, as Yarn installs it.
+// A side's symlink target (fileRowDetails): a text's `link` is String's own method.
 const linkOf = content => typeof content?.link === 'string' ? content.link : undefined
-const pointsTo = (path, link) => html`<code>${link}</code>${symlinkTarget(path, link) === null ? ', out of the package' : ''}`
-// A file that is a symlink on either side, as that: added, removed, pointed
-// elsewhere, or a file in its place.
-function symlinkMessage(path, basePath, kind, before, after) {
-  const [was, now] = [linkOf(before), linkOf(after)]
-  if (kind === 'added') return html`Symlink added, to ${pointsTo(path, now)}.`
-  if (kind === 'removed') return html`Symlink removed, which pointed to ${pointsTo(basePath, was)}.`
-  if (was === undefined) return html`A file replaced by a symlink to ${pointsTo(path, now)}.`
-  if (now === undefined) return html`A symlink to ${pointsTo(basePath, was)} replaced by a file.`
-  if (was === now) return html`Symlink ${kind === 'renamed' ? 'renamed, ' : ''}to ${pointsTo(path, now)}, its target the same.`
-  return html`Symlink ${kind === 'renamed' ? 'renamed and ' : ''}pointed elsewhere: from ${pointsTo(basePath, was)} to ${pointsTo(path, now)}.`
-}
+// A side of a file, where either is a symlink: where it points, or a file.
+const pointsTo = (path, content, link = linkOf(content)) => link === undefined ? 'a file'
+  : html`a symlink to <code>${link}</code>${symlinkTarget(path, link) === null ? ', out of the package' : ''}`
 // The text a file's repointed imports are found in: its new side's, else its old.
 export const importerText = ({ after, before }) => [after, before].find(text => typeof text === 'string' && text !== '') ?? null
 
@@ -1180,7 +1170,8 @@ export class BundleCompareCode extends LitElement {
     // Its bytes the same (bundle-compare-diff.js): no diff to compute, however large.
     if (textual && modified === false) return message('same', same)
     if (!textual && [before, after].some(side => linkOf(side) !== undefined)) {
-      return html`<div class="bundle-compare-code-message">${symlinkMessage(path, basePath, kind, before, after)}${recorded ? ` ${recorded}` : ''}</div>`
+      const [was, now] = [kind === 'added' ? 'nothing' : pointsTo(basePath, before), kind === 'removed' ? 'nothing' : pointsTo(path, after)]
+      return html`<div class="bundle-compare-code-message">Was ${was}; now ${now}.${recorded ? ` ${recorded}` : ''}</div>`
     }
     if (!textual) {
       // JavaScript or TypeScript read from bytes that are no text (an npm
@@ -1302,23 +1293,14 @@ export class BundleCompareCode extends LitElement {
   }
 
   // How a file reads (file-readability.js), or what `of` reads of it, as it
-  // `was` and is `now`: null for a side without it, or a symlink, which reads
-  // as nothing; undefined where unknown.
+  // `was` and is `now`: null for a side without it, undefined where unknown.
   _reads(path, entry, of = npmFileReadabilityOf) {
     const { kind, basePath = path } = entry
     const { before, after } = fileContents(this.base, this.other, path, entry)
-    const read = (details, at, content) => linkOf(content) === undefined ? of(details, at, content) : null
     return {
-      was: kind === 'added' ? null : before === undefined ? undefined : read(this.base, basePath, before),
-      now: kind === 'removed' || after === undefined ? null : read(this.other, path, after),
+      was: kind === 'added' ? null : before === undefined ? undefined : of(this.base, basePath, before),
+      now: kind === 'removed' || after === undefined ? null : of(this.other, path, after),
     }
-  }
-
-  // A Symlink tag where the file is one as it is now, or as it was if removed.
-  _linkTag(path, entry) {
-    const { before, after } = fileContents(this.base, this.other, path, entry)
-    const link = linkOf(entry.kind === 'removed' ? before : after)
-    return link === undefined ? nothing : html`<span class="npm-encoding-tag is-warn" data-tooltip=${`A symlink to ${link}`}>Symlink</span>`
   }
 
   // How a file reads, as the npm Overview tags it (ASCII, Minified, ...): as
@@ -1329,7 +1311,7 @@ export class BundleCompareCode extends LitElement {
     const reads = read => html`${npmEncodingTag(read)}${npmTextKindTag(read)}`
     const tag = !was || !now || (npmTaggedCategory(was) === npmTaggedCategory(now) && was.kind === now.kind) ? reads(now ?? was)
       : html`<span class="bundle-compare-code-readability">${reads(was)}<span aria-hidden="true">→</span>${reads(now)}</span>`
-    return html`${npmReadabilityFlags(now ?? was)}${tag}${this._linkTag(path, entry)}`
+    return html`${npmReadabilityFlags(now ?? was)}${tag}`
   }
 
   // What a file is beyond how it reads, as the npm Files list tags it; `large` false leaves Large out.
@@ -1343,7 +1325,7 @@ export class BundleCompareCode extends LitElement {
   _treeTag(path, entry) {
     const { was, now } = this._reads(path, entry)
     const shown = now ?? was
-    if (!shown) return this._linkTag(path, entry)
+    if (!shown) return nothing
     const tagged = shown.category !== 'map' && READABILITY.get(npmTaggedCategory(shown)).mark
     return html`${npmReadabilityFlags(shown, ['warn'])}${tagged ? npmEncodingTag(shown, true) : nothing}`
   }

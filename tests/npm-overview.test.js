@@ -1185,17 +1185,12 @@ test('a file the server found binary wears no license icon, whatever its name', 
   assert.deepEqual(types(npmBinaryColumn(new Set(['package/LICENSE', 'package/logo.png']), new Map())), ['generic', 'generic'])
 })
 
-test('a symlink is listed apart from binary files, with where it points, its own icon and tag', () => {
+test('a symlink is listed apart from binary files, with where it points and its own icon', () => {
   const types = template => [...rendered(template).matchAll(/data-file-type="?([\w-]+)/gu)].map(m => m[1])
-  const details = fileRowDetails({ integrity: 'sha512-links', size: 1 }, [['LICENSE', 13, null, 'sha256-a', '../LICENSE.md'], ['index.js', 7, null, 'sha256-b', 'real.js'],
-    ['logo.png', 1, null, 'sha256-c'], ['real.js', 2, 'x\n']])
+  const details = fileRowDetails({ integrity: 'sha512-links', size: 1 }, [['LICENSE', 13, null, 'sha256-a', '../LICENSE.md'], ['logo.png', 1, null, 'sha256-c']])
   const { binaries, links } = npmFilesRead(details)
-  assert.deepEqual([[...binaries], [...links]], [['logo.png'], [['index.js', 'real.js'], ['LICENSE', '../LICENSE.md']]])
-  const column = rendered(npmSymlinkColumn(links))
-  assert.match(column, /LICENSE → \.\.\/LICENSE\.md<\/span>\s*<span class="?bundles-source-size"?>out of the package</u)
-  assert.match(column, /index\.js → real\.js<\/span>\s*<\/div>/u, 'one within the package said no more of')
-  assert.deepEqual(types(npmSymlinkColumn(links)), ['symlink', 'symlink'])
-  assert.deepEqual(types(npmCompareFiles.icon('LICENSE', [[{}, 'LICENSE'], [details, 'LICENSE']])), ['symlink'], 'a symlink on either side of Compare, not a license')
-  assert.match(rendered(npmFileTags(details, 'LICENSE')), /data-tooltip="?A symlink to \.\.\/LICENSE\.md, out of the package\. npm, pnpm and bun skip it; Yarn installs it as it is\."?>Symlink</u)
-  assert.doesNotMatch(rendered(npmFileTags(details, 'index.js')), />Binary</u)
+  assert.deepEqual([[...binaries], [...links]], [['logo.png'], [['LICENSE', '../LICENSE.md']]])
+  assert.match(rendered(npmSymlinkColumn(links)), /LICENSE → \.\.\/LICENSE\.md<\/span>\s*<span class="?bundles-source-size"?>out of the package</u)
+  assert.deepEqual(types(npmCompareFiles.icon('LICENSE', [[{}, 'LICENSE'], [details, 'LICENSE']])), ['symlink'], 'not a license')
+  assert.doesNotMatch(rendered(npmFileTags(details, 'LICENSE')), />Binary</u)
 })

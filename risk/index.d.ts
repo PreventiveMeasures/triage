@@ -187,18 +187,17 @@ export function npmMalwareAdvisory(advisory: { id?: string | undefined; aliases?
 
 export function npmFileRisk(path: string, text: string | null, bytes?: number, script?: boolean): unknown
 
-// How many levels above a package's tarball its symlinks may point: any, as
-// each is read for where it points, never followed.
+// How many levels up a package's symlinks may point: any (npm/tarball.js).
 export const NPM_SYMLINKS_ABOVE: number
 
 // Every file a tar archive's entries hold, by package path, as npm and pnpm
 // lay them out (npm/tarball.js): each entry's name as stored past its first
 // component, whatever that is, and a file under no directory at its name, as
-// pnpm installs it; a hard link is the file it names again. A symlink is
-// `{ bytes, link }`, `link` its target as stored, `bytes` that target's UTF-8.
-// `refuse` is called, and throws, with `tarball-conflict` where the files
-// conflict (two at one path that differ, a file within another), and with
-// `package-too-large` past `maxFiles` files or `maxBytes` bytes.
+// pnpm installs it; a hard link is the file it names again, a symlink its
+// target as stored (`link`). `refuse` is called, and throws, with
+// `tarball-conflict` where the files conflict (two at one path that differ, a
+// file within another), and with `package-too-large` past `maxFiles` files or
+// `maxBytes` bytes.
 export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname'>>, bounds: { maxFiles: number; maxBytes: number },
   refuse: (code: 'tarball-conflict' | 'package-too-large') => never): Map<string, { bytes: Uint8Array; link?: string }>
 

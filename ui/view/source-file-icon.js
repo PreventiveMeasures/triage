@@ -39,8 +39,8 @@ const phpMark = svg`<g fill="#8892bf" transform="translate(0 .5) scale(.5)"><pat
 const LICENSE_NAME = /^(?:(?:un)?licen[cs]e|copying)(?:-[^/.]*)?(?:\.(?:mit|bsd|isc|apache|[al]?gpl|mpl|epl|eupl|cddl|cc0|zlib|psf|boost|bsl|artistic|unicode|ofl|wtfpl|lesser|lib)(?:v?\d[^/.]*|-[^/.]*)?)?(?:\.\d[^/.]*)*(?:\.(?:md|markdown|txt|text|rst|adoc|asciidoc|org))?$/iu
 
 // Formats of files that are not text: a Stasis resource whose bytes are not
-// UTF-8, a Stasis directory capture, and `binary` and `symlink`, which callers
-// pass for an npm package's file the server found not to be text, or a symlink.
+// UTF-8, a Stasis directory capture, and `binary` (or `symlink`), which callers
+// pass for an npm package's file the server found not to be text.
 const NOT_TEXT_FORMATS = new Set(['resource:base64', 'directory', 'binary', 'symlink'])
 export const isNotTextFormat = format => NOT_TEXT_FORMATS.has(format)
 
@@ -53,9 +53,8 @@ function isLicense(path, format, lang) {
 
 // The format a file's icon reads from its bundle's details: the one Stasis
 // records, or `binary` for an npm package's file the server found not to be
-// text (npm-package.js `npmBinaries`), `symlink` for a symlink among them.
-// Every caller holding details asks here, so none can forget a file that is
-// not text.
+// text (npm-package.js `npmBinaries`), or `symlink`. Every caller holding
+// details asks here, so none can forget a file that is not text.
 export function fileIconFormat(details, path) {
   const binary = details?.npmBinaries?.get(path)
   return (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)

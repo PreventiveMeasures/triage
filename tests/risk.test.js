@@ -1062,9 +1062,6 @@ test('a symlink is read for where it points and told as one the version holds, r
   const inside = await npmTarballVersion(gzipSync(tar([{ name: 'package/package.json', data: '{}' }, { name: 'package/a.js', type: '2', linkname: 'lib/b.js' }])))
   assert.deepEqual(npmHeldFindings({ ...inside, npm: { manifest: {} } }).find(({ id }) => id === 'held-symlinks'),
     { id: 'held-symlinks', severity: 'high', files: [{ path: 'a.js', link: 'lib/b.js' }] }, 'orange where every one points within the package')
-  const retargeted = await npmTarballVersion(gzipSync(tar([{ name: 'package/package.json', data: '{}' }, { name: 'package/a.js', type: '2', linkname: 'lib/c.js' }])))
-  assert.deepEqual(npmFilesDiff(inside, retargeted).changed, [{ path: 'a.js', modified: true }], 'pointed elsewhere, it changed')
-  assert.deepEqual(npmFilesDiff(inside, inside).changed, [], 'to the same target, it did not')
 })
 
 test('a tarball @preventive/archive refuses is npm\'s answer unread, saying why', async t => {

@@ -44,11 +44,8 @@ export function npmVersionFindings({ deprecated, published, minimumReleaseAge, n
 // `held-credentials`), name a service under one of the hosts' tags, at the
 // tag's severity (hosts.js HOST_TAGS: `held-exfiltration` red, `held-remote`
 // orange, `held-ip-lookup` yellow), or bear an obfuscator's fingerprint
-// (`held-obfuscated`). Then its symlinks (`held-symlinks`, `{ path, link,
-// outside? }` each), which npm, pnpm and bun skip but Yarn installs as they
-// are: what runs at that path is the file it points to, red where one points
-// out of the package (symlinkTarget), to another package's files or past
-// node_modules, anywhere on the machine Yarn installs it.
+// (`held-obfuscated`). Then its symlinks, which Yarn installs (npm and pnpm
+// skip them), red where one points out of the package (`held-symlinks`).
 export function npmHeldFindings(version) {
   const scripts = npmInstallScripts(version.npm.manifest, version.json?.sources)
   const reads = [...bundleFilesAsMap(version).keys()].map(path => ({ path, read: npmVersionFileRisk(version, path) }))

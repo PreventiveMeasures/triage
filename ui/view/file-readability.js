@@ -5,7 +5,7 @@
 // the Code tab offers pretty-printed (pretty-source.js).
 import { html, nothing } from 'lit'
 import { formatBytes } from '../scan/metrics.js'
-import { bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { bundleFileLink, bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fileRiskOf } from './file-risk.js'
 import { NPM_LONG_LINE, OBFUSCATED_COUNTED, OBFUSCATED_NAMES, READABILITY, charactersOf, npmFileReadability, npmLabelMark, npmReadabilityLabels, npmTaggedCategory } from '../../risk/files/readability.js'
 
@@ -21,6 +21,8 @@ export const npmObfuscationFound = ({ names, loop }) => [names >= OBFUSCATED_NAM
 // here for another text (npmFileReadabilityRead), as Compare gives one side's
 // for both where an importer was captured on one.
 export function npmFileReadabilityOf(details, path, text) {
+  // A symlink reads as nothing (bundle-sources.js fileRowDetails).
+  if (bundleFileLink(details, path) !== undefined) return null
   if (text === bundleFilesAsMap(details).get(path) && typeof text === 'string') return fileRiskOf(details, path).readability
   return npmFileReadabilityRead(details, path, text)
 }

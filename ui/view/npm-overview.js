@@ -418,19 +418,12 @@ export function npmReadabilityWarning(entry, details) {
 // the services it names, its flags, then how it reads; with `opens` (the
 // Files list) the first two opening its code there; with `base` (Compare's,
 // the file as the version compared with has it, null for one it adds) a tag
-// naming a service new to it a level higher. A symlink is tagged as one, for
-// where it points, rather than as a binary.
+// naming a service new to it a level higher.
 export function npmFileTags(details, path, opens = false, base = undefined) {
   const { byPath, sizes } = npmFilesRead(details)
   const at = opens ? path : undefined
-  const link = bundleFileLink(details, path)
-  return html`${npmRunsCodeTags(npmFileRunsCode(details, path), undefined, at)}${npmExfiltrationTag(npmFileExfiltration(details, path), hostsWas(base), at)}${npmFileFlagTags(details, path, sizes.get(path))}${
-    link === undefined ? npmListedReadabilityTag(byPath.get(path)) : npmSymlinkTag(path, link)}`
+  return html`${npmRunsCodeTags(npmFileRunsCode(details, path), undefined, at)}${npmExfiltrationTag(npmFileExfiltration(details, path), hostsWas(base), at)}${npmFileFlagTags(details, path, sizes.get(path))}${npmListedReadabilityTag(byPath.get(path))}`
 }
-
-// A symlink's tag: where it points, and that Yarn alone installs it, as it is.
-const npmSymlinkTag = (path, link) => html`<span class="npm-encoding-tag is-warn" data-tooltip=${`A symlink to ${link}${symlinkTarget(path, link) === null
-  ? ', out of the package' : ''}. npm, pnpm and bun skip it; Yarn installs it as it is.`}>Symlink</span>`
 
 // The services a file named as the version compared with has it: null for
 // one it adds, undefined where nothing is compared or its risk hasn't arrived.
@@ -675,8 +668,8 @@ const TIP_FILES = 8
 // What the open version's files hold that calls for a look (risk/npm/held.js,
 // combined.js), each in its severity's color, red where it changed: code run
 // beyond itself, credentials reached for, services named, large new code,
-// files become unreadable, obfuscation, code files that aren't text, and symlinks. Each
-// lists its files in its tooltip, what is new to one said so.
+// files become unreadable, obfuscation, code files that aren't text, and
+// symlinks. Each lists its files in its tooltip, what is new to one said so.
 function fileBadges(sides, found) {
   const rows = id => found.get(id)?.files ?? []
   const tinted = (id, kind) => `${SEVERITY_CHIPS[found.get(id)?.severity]} npm-held-file ${kind}`
@@ -1008,9 +1001,7 @@ export function npmContents(entry, languages, details) {
   return html`<dl class="npm-contents" aria-label="Contents">${rows.map(([key, label, body]) => html`<div class=${`npm-contents-${key}`}><dt>${label}</dt><dd>${body}</dd></div>`)}</dl>`
 }
 
-// The symlinks (`links`, sorted, each path's target as stored), in a column
-// of their own: where each points, and whether out of the package, as to
-// another package's files or past node_modules, which Yarn installs as it is.
+// The symlinks (`links`, sorted, by path to their targets), in a column of their own.
 export function npmSymlinkColumn(links) {
   if (links.size === 0) return nothing
   return overviewColumn({ title: 'Symlinks', count: links.size, list: true, body: html`<ul class="bundles-sources-list">${[...links].map(([path, link]) => html`<li>

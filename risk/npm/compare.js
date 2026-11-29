@@ -50,8 +50,7 @@ function npmWokenFiles(base, other, files) {
 // an obfuscator's fingerprint where the one compared with had none
 // (`obfuscated`); and a code file it adds or changes that isn't text, where
 // the one compared with's was text, or no code, or none (npmBinaryCode,
-// `binary-code`), a symlink no code that isn't text but one (held.js
-// `held-symlinks`). Then in orange what any of its files runs beyond itself that
+// `binary-code`), never a symlink (held.js). Then in orange what any of its files runs beyond itself that
 // `runs-code` doesn't name, kept from the version compared with
 // (`kept-runs-code`, `kept-credentials`). A renamed file by its old path; one renamed alone,
 // unchanged, holds what it held. A file become unreadable calls for less

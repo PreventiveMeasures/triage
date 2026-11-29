@@ -346,19 +346,13 @@ test('code read from bytes that are no text is told as code node runs, not as a 
   assert.match(render('logo.png'), /Binary file changed · 1 B → 1 B\. A text diff is not available\.<\/div>/u, 'what has no code extension a binary file still')
 })
 
-// A symlink, which Yarn installs as it is stored, is told by where it points, never as a binary file or as code that
-// isn't text, out of the package said so.
-test('a symlink is told by where it points: added, removed, pointed elsewhere, or a file in its place', () => {
+test('a symlink is told by where it points, never as a binary file', () => {
   const link = target => ({ size: target.length, digest: `sha256-${target}`, link: target })
   const side = (integrity, binaries, files = {}) => ({ ...version(integrity, { 'package.json': '{}', ...files }), npmBinaries: new Map(Object.entries(binaries)) })
-  const { render } = compareOf(side('a', { 'index.js': link('real.js'), 'gone.js': link('x.js'), 'swap.js': link('real.js') }, { 'file.js': 'x\n' }),
-    side('b', { 'index.js': link('../other/index.js'), 'new.js': link('real.js'), 'file.js': link('real.js') }, { 'swap.js': 'y\n' }))
-  assert.match(render('index.js'), /Symlink pointed elsewhere: from <code>real\.js<\/code> to <code>\.\.\/other\/index\.js<\/code>, out of the package\./u)
-  assert.match(render('new.js'), /Symlink added, to <code>real\.js<\/code>\./u)
-  assert.match(render('gone.js'), /Symlink removed, which pointed to <code>x\.js<\/code>\./u)
-  assert.match(render('file.js'), /A file replaced by a symlink to <code>real\.js<\/code>\./u)
-  assert.match(render('swap.js'), /A symlink to <code>real\.js<\/code> replaced by a file\./u)
-  for (const path of ['index.js', 'new.js']) assert.doesNotMatch(render(path), /Binary|isn't text/u, path)
+  const { render } = compareOf(side('a', { 'index.js': link('real.js') }, { 'file.js': 'x\n' }), side('b', { 'index.js': link('../other/index.js'), 'file.js': link('real.js') }))
+  assert.match(render('index.js'), /Was a symlink to <code>real\.js<\/code>; now a symlink to <code>\.\.\/other\/index\.js<\/code>, out of the package\./u)
+  assert.match(render('file.js'), /Was a file; now a symlink to <code>real\.js<\/code>\./u)
+  assert.doesNotMatch(render('index.js'), /Binary|isn't text/u)
 })
 
 // A minified line is past a word view's reach: as published, a token changed in it is marked where it is,

@@ -113,14 +113,14 @@ export function bundleSourceOrder(sources) {
 // file in any encoding, and mounting one puts a second `lib` beside
 // the directory it names.
 // Files as the managed server reads a tarball's (server-managed/npm-packages.ts
-// npmFileRows), `[path, bytes, text]`, `[path, bytes, null, digest]` or, for a
-// symlink, `[path, bytes, null, digest, target]`, as details of `entry` in the
-// shape of a sourcemap carrying its sources: one source per file, text
-// inline, and every file's size from its bytes, so a file that is not text
-// still lists with its size. Those carry a digest of their bytes instead
-// (`npmBinaries`), which Compare compares them by, a symlink its target as
-// stored (`link`) too. An npm version's files come so (view/npm-package.js),
-// and a repository directory's (view/repository-code.js).
+// npmFileRows), `[path, bytes, text]` or `[path, bytes, null, digest]`, as
+// details of `entry` in the shape of a sourcemap carrying its sources: one
+// source per file, text inline, and every file's size from its bytes, so a
+// file that is not text still lists with its size. Those carry a digest of
+// their bytes instead (`npmBinaries`), which Compare compares them by, and a
+// symlink its target last (`link`). An npm
+// version's files come so (view/npm-package.js), and a repository
+// directory's (view/repository-code.js).
 export function fileRowDetails(entry, rows) {
   const files = Array.isArray(rows) ? rows : []
   return {
@@ -132,14 +132,11 @@ export function fileRowDetails(entry, rows) {
   }
 }
 
-// An npm package's or a directory's symlink at `path` (fileRowDetails): its
-// target as stored, or undefined for any other file.
+// The target of the symlink at `path` (fileRowDetails), else undefined.
 export const bundleFileLink = (details, path) => details?.npmBinaries?.get(path)?.link
 
-// Where a symlink at `path` pointing to `link` lands among its package's
-// paths, read from the link's directory: a path, '' for the package's own
-// directory, or null where it points out of the package, as one to another
-// package (`../other/index.js`) or past node_modules does.
+// The package path a symlink at `path` to `link` lands on ('' the package's
+// own directory), or null where it points out of the package.
 export function symlinkTarget(path, link) {
   if (link.startsWith('/')) return null
   const at = path.split('/').slice(0, -1)

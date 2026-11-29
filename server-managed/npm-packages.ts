@@ -380,9 +380,7 @@ export function npmPublishTime(doc: Pick<NpmVersionDocument, 'name' | 'version' 
   }
 }
 
-// A package's file: its path and bytes, and for a symlink its target as
-// stored, `link`, its bytes that target's UTF-8, as `readlink` reads it. A
-// symlink is no text, whatever its bytes: every reader of one asks `link`.
+// A symlink's `link` is its target as stored, its bytes that target's: no text, whatever they spell.
 export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string }
 
 // Paths in the order a package's files are read in (readNpmTar), and
@@ -390,24 +388,23 @@ export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string
 export const pathOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 // How a tar stream is read (readNpmTar): how far its symlinks may climb above
-// it, any unless given, and the entries, files and bytes it may hold, a
-// package's unless given.
+// it, and the entries, files and bytes it may hold, a package's unless given.
 export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFiles?: number; maxBytes?: number }
 
-// The files and symlinks of a tar stream, by package path, as npm and pnpm
-// install them (risk's npmTarLayout): each name as stored past its first
-// component, whatever the archive used (`package/`, a release's own
-// directory, `.`), and a file under no directory at its name, as pnpm
-// installs it. The stream is read by @preventive/archive, which refuses one
-// malformed, a name that would climb out of it, a symlink that would climb
-// past `symlinksAbove` levels above it, or an absolute one, and a name
-// repeated as another entry, and gives up past `maxEntries` before reading
-// on. Every file is read, whether or not an installer installs it: a hard link
-// as the file it names, a symlink for where it points, which Yarn installs
-// and npm and pnpm skip. Where the files conflict (two that differ at one
-// path, as under two top directories, a file within another), it is refused
-// as `tarball-conflict`, never read as one installer does. Directories and
-// devices hold no file content and are skipped.
+// The regular files of a tar stream, by package path, as npm and pnpm install
+// them (risk's npmTarLayout): each name as stored past its first component,
+// whatever the archive used (`package/`, a release's own directory, `.`), and
+// a file under no directory at its name, as pnpm installs it. The stream is
+// read by @preventive/archive, which refuses one malformed, a name that would
+// climb out of it, an absolute symlink or one past `symlinksAbove` levels
+// above it, any unless given, and a name repeated as another entry, and
+// gives up past `maxEntries` before reading on. Every file is read, whether
+// or not an installer installs it, a hard link as its target's bytes, a
+// symlink for where it points. Where
+// the files conflict (two that differ at one path, as under two top
+// directories, a file within another), it is refused as `tarball-conflict`,
+// never read as one installer does. Directories and devices hold no file
+// content and are skipped.
 export function readNpmTar(tar: Uint8Array, { symlinksAbove = NPM_SYMLINKS_ABOVE, maxEntries = MAX_NPM_TAR_ENTRIES, maxFiles = MAX_NPM_PACKAGE_FILES,
   maxBytes = MAX_NPM_PACKAGE_BYTES }: TarReading = {}): NpmPackageFile[] {
   let entries: Entry[]
@@ -443,23 +440,20 @@ function jsonLength(text: string): number {
 // A row's brackets, size, null and digest, past its strings.
 const ROW_LENGTH = 80
 
-// A file as the viewer gets it (npmFileRows).
-export type NpmFileRow = [string, number, string] | [string, number, null, string] | [string, number, null, string, string]
-
 // The files as the viewer gets them: `[path, bytes, text]`, text null for a
 // file that is not UTF-8, which instead carries its bytes' sha256, so a
-// comparison of two versions tells a changed one from an unchanged one, and a
-// symlink so too, with its target last. They may take `maxLength` characters
-// of JSON, a package's unless given.
-export function npmFileRows(files: NpmPackageFile[], maxLength = MAX_NPM_JSON_LENGTH): NpmFileRow[] {
+// comparison of two versions tells a changed one from an unchanged one; a
+// symlink so too, its target last. They may take `maxLength` characters of
+// JSON, a package's unless given.
+export function npmFileRows(files: NpmPackageFile[], maxLength = MAX_NPM_JSON_LENGTH): ([string, number, string] | [string, number, null, string, string?])[] {
   let length = 0
   return files.map(({ path, bytes, link }) => {
     const text = link === undefined ? npmFileText(bytes) : null
-    length += ROW_LENGTH + jsonLength(path) + (text === null ? 0 : jsonLength(text)) + (link === undefined ? 0 : jsonLength(link))
+    length += ROW_LENGTH + jsonLength(path) + jsonLength(text ?? link ?? '')
     if (length > maxLength) throw new NpmPackageError(413, 'package-too-large')
+    const digest = () => `sha256-${createHash('sha256').update(bytes).digest('base64')}`
     if (text !== null) return [path, bytes.byteLength, text]
-    const digest = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
-    return link === undefined ? [path, bytes.byteLength, null, digest] : [path, bytes.byteLength, null, digest, link]
+    return link === undefined ? [path, bytes.byteLength, null, digest()] : [path, bytes.byteLength, null, digest(), link]
   })
 }
 
