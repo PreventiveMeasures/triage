@@ -109,7 +109,7 @@ export const malwareSaid = row => [...malwareOf(row) ?? [],
 const hasMalware = row => findingsOf(row).some(({ id }) => id === 'malware')
 // Shown whatever needs it, as either runs wherever it is installed.
 const regardless = row => differs(row) || hasMalware(row)
-// Of `kind` (PACKAGE_KINDS): development where only devDependencies need it.
+// Of `kind` (KINDS): development where only devDependencies need it.
 const ofKind = (row, kind) => kind === 'all' || regardless(row) || Boolean(row.dev) === (kind === 'development')
 const severityLabel = severity => `${severity[0].toUpperCase()}${severity.slice(1)}`
 
@@ -125,11 +125,10 @@ const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long t
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
 const DIFFERS_SAID = 'Its lockfile’s integrity, a mirror’s, isn’t npm’s of this name and version: not npm’s package, as a private one of a public one’s name is, or one tampered with.'
-// Advisories by the versions they affect: production where some lockfile
-// needs them beyond devDependencies (or doesn't say, as Yarn 1's); malware's
-// either way.
-const KINDS = { production: 'Prod', development: 'Dev' }
-const PACKAGE_KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
+// Packages, and advisories by the versions they affect: all; production
+// where some lockfile needs them beyond devDependencies (or doesn't say, as
+// Yarn 1's); development where only devDependencies do. Malware's either way.
+const KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
@@ -625,15 +624,16 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Each of KINDS' advisories, with that kind's versions and the lockfiles
   // telling of them; a version is development's where every package of it
   // is `dev`. One only an alert tells of, of no version a lockfile read
-  // locks (a package.json, bun's), is of the alert's scope. Malware's is of
-  // both, with all its versions.
+  // locks (a package.json, bun's), is of the alert's scope. All's, and
+  // malware's of every kind, has all its versions, `dev` where production's
+  // has none.
   _advisoryKinds() {
     const devOnly = new Map()
     for (const row of this._packages.values()) {
       const key = `${row.name}@${row.version}`
       if (assessable(row.source)) devOnly.set(key, (devOnly.get(key) ?? true) && row.dev)
     }
-    const kinds = { production: [], development: [] }
+    const kinds = { all: [], production: [], development: [] }
     for (const row of this._advisories.values()) {
       const versions = [...row.versions]
       const dev = versions.filter(version => devOnly.get(`${row.name}@${version}`) === true)
@@ -641,8 +641,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       const unversioned = [...row.alerts ?? []].filter(([usedIn]) => !row.versionsIn.get(usedIn)?.size)
       const devIn = unversioned.filter(([, alert]) => alert.dev).map(([usedIn]) => usedIn)
       const neededIn = unversioned.filter(([, alert]) => !alert.dev).map(([usedIn]) => usedIn)
+      const all = { ...row, dev: needed.length === 0 && neededIn.length === 0 }
+      kinds.all.push(all)
       if (row.malware) {
-        const all = { ...row, dev: needed.length === 0 && neededIn.length === 0 }
         kinds.production.push(all)
         kinds.development.push(all)
         continue
@@ -913,12 +914,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _packageTable() {
     const rows = this._rows()
     const all = [...this._packages.values()]
-    const counts = Object.fromEntries(Object.keys(PACKAGE_KINDS).map(kind => [kind, all.filter(row => ofKind(row, kind)).length]))
+    const counts = Object.fromEntries(Object.keys(KINDS).map(kind => [kind, all.filter(row => ofKind(row, kind)).length]))
     const links = this._lockfileLinks()
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
-      ${this._resultsHead(html`${this._kindToggle('Which packages', PACKAGE_KINDS, counts, this._packageKind, kind => { this._packageKind = kind })}
+      ${this._resultsHead(html`${this._kindToggle('Which packages', KINDS, counts, this._packageKind, kind => { this._packageKind = kind })}
         ${this._filterToggle(all.filter(row => ofKind(row, this._packageKind)))}
         ${this._search(rows.length, counts[this._packageKind], 'packages')}`)}
       ${this._table(rows, null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
@@ -970,10 +971,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const rows = this._advisoryRows(kinds)
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []]
       .filter(lockfile => lockfile.advisoriesError).map(lockfile => `${repo.fullName}/${lockfile.path}`))
-    const versions = this._kind === 'production' ? 'the versions an install for production takes' : 'the versions only devDependencies need'
+    const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need' }[this._kind]
     const none = this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     return html`<section class="risk-section" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', KINDS, { production: kinds.production.length, development: kinds.development.length }, this._kind, kind => { this._kind = kind })}${this._search(rows.length, kinds[this._kind].length, 'advisories')}`)}
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', KINDS, Object.fromEntries(Object.keys(KINDS).map(kind => [kind, kinds[kind].length])), this._kind, kind => { this._kind = kind })}${this._search(rows.length, kinds[this._kind].length, 'advisories')}`)}
       ${this._dependabotStatus()}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Affected</th><th>Used in</th>`,
@@ -1035,7 +1036,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const severity = row.malware ? 'critical' : row.severity
     return html`<tr>
       <td>${packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
-      <td class="mono">${versions.join(', ')}</td>
+      <td class="mono risk-versions">${versions.join(', ')}</td>
       <td>${row.malware ? html`<span class="risk-chip risk-critical">Malware</span>`
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
       <td class="mono">${isHttpUrl(row.url) ? html`<a href=${row.url} target="_blank" rel="noopener noreferrer">${row.id}</a>` : row.id}</td>
