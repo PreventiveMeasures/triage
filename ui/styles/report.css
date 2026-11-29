@@ -4696,12 +4696,38 @@ a.npm-compare-publisher {
 /* Their tooltips, as styled content in the shared one (tooltip.js
    `tooltipContent`): a head, a row for each version, its number and the
    advisories' severities or the score's ring, and a note under them. */
+/* An advisory's tooltip (repository-risk-advisory.js): a pale line of what it
+   is, its ids, kind and severity, a dot apart; its title, as text, no wider
+   than reads easily; then its rows beneath a rule, their labels pale, a
+   label beside a list of lines (its ranges, a line each) by its first. */
+.advisory-tip { display: flex; flex-direction: column; gap: .35rem; min-width: 12rem; max-width: 28rem; }
+.advisory-tip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 .4rem;
+  color: var(--muted);
+  font-size: .68rem;
+  font-variant-numeric: tabular-nums;
+}
+.advisory-tip-meta > span + span::before { margin-right: .4rem; content: '·'; }
+.advisory-tip-title { color: var(--text); font-size: .8rem; line-height: 1.35; overflow-wrap: break-word; }
+.advisory-tip-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: .2rem .75rem;
+  margin-top: .15rem;
+  padding-top: .4rem;
+  border-top: 1px solid var(--border);
+  font-size: .7rem;
+  overflow-wrap: anywhere;
+}
+.advisory-tip-label { color: var(--muted); }
+.advisory-tip-range { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-tip { display: flex; flex-direction: column; gap: .4rem; min-width: 12rem; }
 .compare-tip-head, .compare-tip-note, .compare-tip-label { color: var(--muted); }
 .compare-tip-head { font-size: .66rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .compare-tip-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: .3rem .8rem; }
-/* A label beside a list of lines (an advisory's ranges, a line each) by its first. */
-.compare-tip-label.is-top { align-self: start; }
 .compare-tip-version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-tip-said { display: flex; align-items: center; gap: .45rem; }
 .compare-tip-count { min-width: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }

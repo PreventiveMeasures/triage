@@ -2,6 +2,7 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, riskOf, scoreOf } from '../ui/managed/repository-risk.js'
+import { shownIds } from '../ui/managed/repository-risk-advisory.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
@@ -617,7 +618,7 @@ test('a Dependabot alert npm tells no advisory of is listed as its own, of the k
   ], 'development\'s: by its versions where locked, else its scope')
   page._tab = 'advisories'
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-advisory risk-moderate href=https:\/\/github\.com\/advisories\/GHSA-xvch-5gv4-984h [^]*?>GHSA-xvch-5gv4-984h<svg class="external-link-icon"/u, 'its advisory on GitHub')
+  assert.match(text, /<a class=risk-advisory risk-moderate href=https:\/\/github\.com\/advisories\/GHSA-xvch-5gv4-984h [^]*?>CVE-2021-23337<svg class="external-link-icon"/u, 'its advisory on GitHub, named by its CVE')
   assert.match(text, />Prototype Pollution in minimist<\/span>/u)
 })
 
@@ -873,13 +874,14 @@ test('an advisory\'s id shown as the Actions tab shows one: linking to it in its
   page._tab = 'advisories'
   const link = text => /<a class=risk-advisory [^]*?<\/a>/u.exec(text)?.[0]
   const shown = link(templateText(page.render()))
-  assert.match(shown, /data-tooltip=ReDoS in debug\nSeverity: Moderate, CVSS 5\.3\nAlso: CVE-2025-1234\nAffected: <4\.3\.5\nVersions: 4\.3\.4\nCWE: CWE-1333\nSource: OSV\s/u)
+  assert.match(shown, /data-tooltip=CVE-2025-1234 · Moderate, CVSS 5\.3\nReDoS in debug\nAffected: <4\.3\.5\nVersions: 4\.3\.4\nCWE: CWE-1333\nAlso: GHSA-2345-6789-cfgh\nSource: OSV\s/u)
+  assert.match(shown, />CVE-2025-1234<svg/u, 'named by its CVE')
   assert.equal(shown, link(templateText(findingsCell([{ ...osvAdvisory, id: 'advisory', advisory: osvAdvisory.id, range: '<4.3.5', versions: ['4.3.4'] }]))),
     'the same as a reference\'s finding of it')
   // Of many release lines, as minimatch's GHSA-7r86-cg39-jmmj: a line each.
   const lines = link(templateText(findingsCell([{ ...osvAdvisory, id: 'advisory', advisory: osvAdvisory.id, range: '>= 10.0.0, < 10.2.3 || >= 9.0.0, < 9.0.7' }])))
   assert.match(lines, /\nAffected: >= 10\.0\.0, < 10\.2\.3 \|\| >= 9\.0\.0, < 9\.0\.7\n/u, 'as text, joined')
-  assert.match(lines, /Affected<\/span><div><div class="compare-tip-version">>= 10\.0\.0, < 10\.2\.3<\/div><div class="compare-tip-version">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
+  assert.match(lines, /Affected<\/span><div><div class="advisory-tip-range">>= 10\.0\.0, < 10\.2\.3<\/div><div class="advisory-tip-range">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
     'in its tooltip, a line each')
 })
 
@@ -1141,4 +1143,31 @@ test('a team\'s Risk tab says why its scan is refused as its own, with no scope 
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ error: 'no-repository' }, { status: 404 })))
   await page.start()
   assert.equal(page._error, 'This team is no longer listed.')
+})
+
+test('a GHSA of CVEs is named by them, each once, in its other ids\' order; one of none, or another source\'s id, by its id', () => {
+  assert.deepEqual(shownIds({ id: 'GHSA-35jh-r3h4-6jhm', aliases: ['cve-2021-23337', 'GHSA-abcd-efgh-ijkl', 'CVE-2020-8203', 'CVE-2021-23337'] }), ['CVE-2021-23337', 'CVE-2020-8203'])
+  assert.deepEqual(shownIds({ id: 'GHSA-35jh-r3h4-6jhm', aliases: ['GHSA-abcd-efgh-ijkl'] }), ['GHSA-35jh-r3h4-6jhm'])
+  assert.deepEqual(shownIds({ id: 'GHSA-35jh-r3h4-6jhm' }), ['GHSA-35jh-r3h4-6jhm'], 'of no other ids')
+  assert.deepEqual(shownIds({ id: 'RUSTSEC-2023-0001', aliases: ['CVE-2023-1234'] }), ['RUSTSEC-2023-0001'], 'not a GHSA')
+})
+
+test('an advisory of CVEs is named by them on the Advisories tab, its GHSA among its other ids, and in a package\'s Malware tooltip', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  const advisory = { ecosystem: 'npm', source: 'registry', name: 'lodash', title: 'Command Injection in lodash', severity: 'high', url: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm',
+    range: '<4.17.21', versions: ['4.17.20'], cwe: [], malware: false }
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'lodash', version: '4.17.20', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ ...advisory, id: 'GHSA-35jh-r3h4-6jhm', aliases: ['CVE-2021-23337', 'CVE-2020-8203'] },
+      { ...advisory, id: 'GHSA-mal1-mal2-mal3', title: 'Malware in lodash', aliases: ['CVE-2025-0001'], cwe: ['CWE-506'], malware: true }] },
+  ]) page._apply(line)
+  Object.assign(page, { _tab: 'advisories', _kind: 'all', _filter: 'all' })
+  const text = templateText(page.render())
+  assert.match(text, />CVE-2021-23337, CVE-2020-8203<svg/u)
+  assert.match(text, /data-tooltip=CVE-2021-23337, CVE-2020-8203 · High\nCommand Injection in lodash\nAffected: <4\.17\.21\nVersions: 4\.17\.20\nAlso: GHSA-35jh-r3h4-6jhm\nSource: npm registry\s/u)
+  assert.doesNotMatch(text, />GHSA-35jh-r3h4-6jhm<svg/u, 'its GHSA in its tooltip alone')
+  assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001'], 'malware named alike')
 })

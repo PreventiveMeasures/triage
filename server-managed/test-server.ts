@@ -1237,8 +1237,9 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
   const [first, second, ...rest] = selected
   const commit = 'f'.repeat(40)
   const chalk = { name: 'chalk', version: '5.3.0', integrity: 'sha512-fixture' }
-  const advisory = (name: string, id: string, title: string, severity: string, cwe: string[], range: string, versions: string[]) => ({
-    ecosystem: 'npm', name, source: 'registry', id, ghsa: id, url: `https://github.com/advisories/${id}`, aliases: [], title, severity, cwe, range, versions,
+  // As npm tells one: its CVEs among its other ids, as the page names a GHSA of some by them.
+  const advisory = (name: string, id: string, title: string, severity: string, cwe: string[], range: string, versions: string[], aliases: string[] = []) => ({
+    ecosystem: 'npm', name, source: 'registry', id, ghsa: id, url: `https://github.com/advisories/${id}`, aliases, title, severity, cwe, range, versions,
     malware: cwe.includes('CWE-506'),
   })
   // A Dependabot alert, as a scan tells it (repository-risk.ts DependabotAlertRow).
@@ -1267,10 +1268,10 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     ...fixtureWorkflows(first!.id, first!.fullName.split('/')[0]!, ['left-pad', 'lodash', 'event-stream', 'minimist', 'internal-utils']),
     { type: 'advisories', repo: first!.id, path: 'package-lock.json', advisories: [
       advisory('event-stream', 'GHSA-mh6f-8j2x-4483', 'Critical severity vulnerability that affects event-stream and flatmap-stream', 'critical', ['CWE-506'], '=3.3.6', ['3.3.6']),
-      advisory('lodash', 'GHSA-35jh-r3h4-6jhm', 'Command Injection in lodash', 'high', ['CWE-77', 'CWE-94'], '<4.17.21', []),
+      advisory('lodash', 'GHSA-35jh-r3h4-6jhm', 'Command Injection in lodash', 'high', ['CWE-77', 'CWE-94'], '<4.17.21', [], ['CVE-2021-23337']),
       // npm answers an advisory once a range it covers.
-      advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8']),
-      advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5']),
+      advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8'], ['CVE-2021-44906']),
+      advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5'], ['CVE-2021-44906']),
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.
@@ -1279,7 +1280,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
         'critical', '= 3.3.6', ['3.3.6'], { dismissed: { reason: 'inaccurate', at: '2026-10-02T09:30:00Z', by: 'grace-hopper' } }),
       alert(first!.fullName, 12, 'package-lock.json', 'minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', '>= 1.0.0, < 1.2.6', ['1.2.5'],
         { dismissed: { reason: 'tolerable_risk', at: '2026-10-01T12:00:00Z', by: 'ada', comment: 'Only in a CLI we run ourselves.' } }),
-      alert(first!.fullName, 14, 'docs/bun.lock', 'lodash', 'GHSA-35jh-r3h4-6jhm', 'Command Injection in lodash', 'high', '< 4.17.21', [], { dev: true }),
+      alert(first!.fullName, 14, 'docs/bun.lock', 'lodash', 'GHSA-35jh-r3h4-6jhm', 'Command Injection in lodash', 'high', '< 4.17.21', [], { dev: true, aliases: ['CVE-2021-23337'] }),
     ] },
     risk('minimist', '0.0.8', []),
     { type: 'risk', name: 'minimist', version: '1.2.5', error: 'upstream-unavailable', detail: 'npm couldn\'t be asked for minimist\'s downloads: The operation was aborted due to timeout' },
