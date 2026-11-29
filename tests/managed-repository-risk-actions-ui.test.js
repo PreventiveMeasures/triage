@@ -148,3 +148,9 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
   assert.match(items[2], /data-tooltip=Severity: Unrated\nRuns: v1\.0\.0 [^]*>GHSA-3456-789c-fghj<\/li>/u, 'one its source rates none unrated, its link to no web page none')
   assert.match(items[3], /^class=risk-notice\s+data-tooltip=Its advisories couldn’t be had: asked again by the next scan\. \.tooltipContent=>Advisories unavailable</u)
 })
+
+test('a comment beside a pin its commit doesn\'t hold says the tags on it, and the branch it names without it', () => {
+  const said = finding => /data-tooltip=([^]*?) \.tooltipContent/u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }])))[1]
+  assert.equal(said({ comment: 'v1.0.0', tags: ['v1.1.0'] }), 'The version or branch the comment beside it names isn’t this commit’s.\n# v1.0.0, tags here: v1.1.0')
+  assert.equal(said({ comment: 'main', tags: [], branch: 'main' }), 'The version or branch the comment beside it names isn’t this commit’s.\n# main, not in the history of branch main; no tag is on it')
+})

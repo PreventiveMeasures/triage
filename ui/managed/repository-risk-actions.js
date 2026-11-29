@@ -37,7 +37,7 @@ const ACTION_FINDINGS = {
   'unverified-commit': ['Unverified commit', 'In the history of none of the branches and releases looked at; it has more.'],
   'commit-missing': ['Commit missing', 'GitHub has no such commit.'],
   'untagged-commit': ['Untagged commit', 'A commit no tag names: no release.'],
-  'comment-mismatch': ['Comment mismatch', 'The version the comment beside it names isn’t this commit’s.'],
+  'comment-mismatch': ['Comment mismatch', 'The version or branch the comment beside it names isn’t this commit’s.'],
   'action-missing': ['No action.yml', 'No action.yml where it names, at the commit.'],
   'unreadable': ['Unreadable', 'Its file couldn’t be read as GitHub reads it.'],
   'advisory': ['Advisory'],
@@ -65,7 +65,10 @@ function findingDetail(finding) {
   if (finding.parent) parts.push(`of ${finding.parent}`)
   if (finding.latest) parts.push(`latest ${finding.latest}`)
   if (finding.release) parts.push(`its line’s latest release is ${finding.release}`)
-  if (finding.comment) parts.push(`# ${finding.comment}, ${finding.tags?.length ? `tags here: ${finding.tags.join(', ')}` : 'no tag is on it'}`)
+  if (finding.comment) {
+    const tags = finding.tags?.length ? `tags here: ${finding.tags.join(', ')}` : 'no tag is on it'
+    parts.push(`# ${finding.comment}, ${finding.branch ? `not in the history of branch ${finding.branch}; ${tags}` : tags}`)
+  }
   if (finding.image) parts.push(finding.image)
   if (finding.file) parts.push(`in ${finding.file}${finding.line ? `, line ${finding.line}` : ''}`)
   if (finding.detail) parts.push(finding.detail)
