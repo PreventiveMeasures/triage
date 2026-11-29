@@ -8,6 +8,8 @@
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: .875rem;
   line-height: 1.5;
+  /* The column a page keeps to (.wrap), centered in wider windows. */
+  --page-width: 76rem;
   --panel:color-mix(in srgb, var(--bg) 50%, var(--surface));
   --panel-hover:color-mix(in srgb, var(--text) 3%, var(--panel));
 }
@@ -62,7 +64,7 @@ code,
 }
 .wrap {
   width: 100%;
-  max-width: 76rem;
+  max-width: var(--page-width);
   margin: 0 auto;
   flex: 1;
   min-height: 0;

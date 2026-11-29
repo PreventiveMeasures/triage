@@ -128,8 +128,8 @@ const DIFFERS_SAID = 'Its lockfile’s integrity, a mirror’s, isn’t npm’s 
 // Advisories by the versions they affect: production where some lockfile
 // needs them beyond devDependencies (or doesn't say, as Yarn 1's); malware's
 // either way.
-const KINDS = { production: 'Production', development: 'Development' }
-const PACKAGE_KINDS = { all: 'All', production: 'Production', development: 'Development' }
+const KINDS = { production: 'Prod', development: 'Dev' }
+const PACKAGE_KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
@@ -710,9 +710,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
   }
 
+  // The search and how many it shows, together, so that they wrap together.
   _search(count, total, what, by = 'package') {
-    return html`<input type="search" aria-label=${`Search ${what}`} placeholder=${`Search by ${by}…`} .value=${this._query} @input=${event => { this._query = event.target.value }}>
-      <span class="result-count">${count === total ? '' : `${formatCount.format(count)} of `}${formatCount.format(total)} ${what}</span>`
+    return html`<div class="risk-search"><input type="search" aria-label=${`Search ${what}`} placeholder=${`Search by ${by}…`} .value=${this._query} @input=${event => { this._query = event.target.value }}>
+      <span class="result-count">${count === total ? '' : `${formatCount.format(count)} of `}${formatCount.format(total)} ${what}</span></div>`
   }
 
   _scopeBar() {
@@ -906,7 +907,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // Kept in view as the results scroll.
   _resultsHead(controls) {
-    return html`<div class="risk-results-head">${this._tabs()}<div class="collection-toolbar">${controls}</div></div>`
+    return html`<div class="risk-results-head"><div class="collection-toolbar">${this._tabs()}${controls}</div></div>`
   }
 
   _packageTable() {
