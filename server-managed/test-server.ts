@@ -1259,7 +1259,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       // the second repository's lockfile needs it otherwise.
       { name: 'left-pad', version: '1.3.0', source: 'registry', dev: true }, { name: 'lodash', version: '4.17.21', source: 'registry', dev: true },
       { name: 'event-stream', version: '3.3.6', source: 'registry' }, { name: 'minimist', version: '0.0.8', source: 'registry', dev: true },
-      { name: 'minimist', version: '1.2.5', source: 'registry' }, { name: 'internal-utils', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/example/internal-utils.git' },
+      { name: 'minimist', version: '1.2.5', source: 'registry' }, { name: 'internal-utils', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/example/internal-utils.git' }, { name: 'path-to-regexp', version: '0.1.12', source: 'registry' },
     ] },
     { type: 'lockfile', repo: first!.id, path: 'docs/bun.lock', format: 'bun', error: 'unsupported-format' },
     // Its stasis.config.json files: one built, one still to be (serveRiskStasisFixture).
@@ -1274,6 +1274,8 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       // npm answers an advisory once a range it covers.
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8'], ['CVE-2021-44906']),
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5'], ['CVE-2021-44906']),
+      // As OSV tells it: one with the 2024 advisory GHSA-9wv6-86v2-598j, a CVE of its own each.
+      advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2024-45296', 'CVE-2026-4867', 'GHSA-9wv6-86v2-598j']),
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.
@@ -1285,6 +1287,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       alert(first!.fullName, 14, 'docs/bun.lock', 'lodash', 'GHSA-35jh-r3h4-6jhm', 'Command Injection in lodash', 'high', '< 4.17.21', [], { dev: true, aliases: ['CVE-2021-23337'] }),
     ] },
     risk('minimist', '0.0.8', []),
+    risk('path-to-regexp', '0.1.12', []),
     { type: 'risk', name: 'minimist', version: '1.2.5', error: 'upstream-unavailable', detail: 'npm couldn\'t be asked for minimist\'s downloads: The operation was aborted due to timeout' },
     risk('left-pad', '1.3.0', [['deprecated', 'critical'], ['popularity', 'high']]),
     { type: 'repo', id: second!.id, commit, lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }] },

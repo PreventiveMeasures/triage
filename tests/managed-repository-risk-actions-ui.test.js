@@ -147,9 +147,9 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
     String.raw`data-tooltip=CVE-2025-1234 · Moderate, CVSS 5\.3\nLeaks secrets\nAffected: < 1\.1\.0\nVersions: v1\.0\.0\nCWE: CWE-200\nAlso: GHSA-2345-6789-cfgh\nSource: OSV\s+` +
     String.raw`\.tooltipContent=<div class="advisory-tip"><div class="advisory-tip-head"><div class="advisory-tip-meta"><span>CVE-2025-1234</span></div><span\s+` +
     String.raw`class="advisory-tip-chips"><span class=advisory-tip-chip is-moderate>Moderate, CVSS 5\.3</span></span></div>\s*` +
-    String.raw`<div class="advisory-tip-title">Leaks secrets</div>\s*<div class="advisory-tip-rows"><span class="advisory-tip-label">Affected</span><div><div class="advisory-tip-range">< 1\.1\.0</div></div>` +
+    String.raw`<div class="advisory-tip-title">Leaks secrets</div>\s*<div class="advisory-tip-rows"><span class="advisory-tip-label">Affected</span><div><div class="advisory-tip-line">< 1\.1\.0</div></div>` +
     String.raw`<span class="advisory-tip-label">Versions</span><span>v1\.0\.0</span><span class="advisory-tip-label">CWE</span><span>CWE-200</span>` +
-    String.raw`<span class="advisory-tip-label">Also</span><span>GHSA-2345-6789-cfgh</span><span class="advisory-tip-label">Source</span><span\s+` +
+    String.raw`<span class="advisory-tip-label">Also</span><div><div class="advisory-tip-line">GHSA-2345-6789-cfgh</div></div><span class="advisory-tip-label">Source</span><span\s+` +
     String.raw`class="advisory-tip-source"><span class="advisory-tip-source-icon" aria-hidden="true">[^<]*<svg[^]*?</svg>[^<]*</span>OSV</span></div></div>>` +
     String.raw`CVE-2025-1234<svg class="external-link-icon"`, 'u'),
   'named by its CVE, linking to it, in its severity\'s color, its tooltip a pale line of what it is, its severity at its end in its color, its title as text, then the rest')

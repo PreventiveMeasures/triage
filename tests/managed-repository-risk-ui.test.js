@@ -2,7 +2,7 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, riskOf, scoreOf } from '../ui/managed/repository-risk.js'
-import { advisoryParts, shownIds } from '../ui/managed/repository-risk-advisory.js'
+import { advisoryId, advisoryParts, shownIds } from '../ui/managed/repository-risk-advisory.js'
 import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
 import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
@@ -883,7 +883,7 @@ test('an advisory\'s id shown as the Actions tab shows one: linking to it in its
   // Of many release lines, as minimatch's GHSA-7r86-cg39-jmmj: a line each.
   const lines = link(templateText(findingsCell([{ ...osvAdvisory, id: 'advisory', advisory: osvAdvisory.id, range: '>= 10.0.0, < 10.2.3 || >= 9.0.0, < 9.0.7' }])))
   assert.match(lines, /\nAffected: >= 10\.0\.0, < 10\.2\.3 \|\| >= 9\.0\.0, < 9\.0\.7\n/u, 'as text, joined')
-  assert.match(lines, /Affected<\/span><div><div class="advisory-tip-range">>= 10\.0\.0, < 10\.2\.3<\/div><div class="advisory-tip-range">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
+  assert.match(lines, /Affected<\/span><div><div class="advisory-tip-line">>= 10\.0\.0, < 10\.2\.3<\/div><div class="advisory-tip-line">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
     'in its tooltip, a line each')
 })
 
@@ -1173,10 +1173,26 @@ test('an advisory of CVEs is named by them on the Advisories tab, its GHSA among
   ]) page._apply(line)
   Object.assign(page, { _tab: 'advisories', _kind: 'all', _filter: 'all' })
   const text = templateText(page.render())
-  assert.match(text, />CVE-2021-23337, CVE-2020-8203<svg/u)
-  assert.match(text, /data-tooltip=CVE-2021-23337, CVE-2020-8203 · High\nCommand Injection in lodash\nAffected: <4\.17\.21\nVersions: 4\.17\.20\nAlso: GHSA-35jh-r3h4-6jhm\nSource: npm registry\s/u)
+  const lines = /<span class="risk-advisory-ids">([^]*?<\/a>)<\/span><\/td>/u.exec(text)[1].split(/(?<=<\/a>)/u)
+  assert.deepEqual(lines.map(line => /href=(\S+)/u.exec(line)[1]), ['https://github.com/advisories/GHSA-35jh-r3h4-6jhm', 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm'], 'a line each, its one GHSA\'s page')
+  assert.match(lines[0], /data-tooltip=CVE-2021-23337 · High\nCommand Injection in lodash\nAffected: <4\.17\.21\nVersions: 4\.17\.20\nAlso: GHSA-35jh-r3h4-6jhm, CVE-2020-8203\nSource: npm registry\s[^]*>CVE-2021-23337<svg/u)
+  assert.match(lines[1], /data-tooltip=CVE-2020-8203 · High\n[^]*\nAlso: GHSA-35jh-r3h4-6jhm, CVE-2021-23337\n[^]*>CVE-2020-8203<svg/u, 'each its own tooltip')
+  assert.match(lines[1], /<span class="advisory-tip-label">Also<\/span><div><div class="advisory-tip-line">GHSA-35jh-r3h4-6jhm<\/div><div class="advisory-tip-line">CVE-2021-23337<\/div><\/div>/u,
+    'its other ids a line each')
   assert.doesNotMatch(text, />GHSA-35jh-r3h4-6jhm<svg/u, 'its GHSA in its tooltip alone')
   assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001'], 'malware named alike')
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ ...advisory, id: 'GHSA-mal1-mal2-mal3', title: 'Malware in lodash',
+    aliases: ['CVE-2025-0001', 'CVE-2025-0002'], cwe: ['CWE-506'], malware: true }] })
+  assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001', 'CVE-2025-0002'], 'a line each')
+})
+
+test('an advisory OSV tells as one with another GHSA, each of a CVE of its own, links each CVE to GitHub\'s search for it, which tells them apart', () => {
+  // As OSV tells path-to-regexp's GHSA-37ch-88jc-xwx2, GitHub's of CVE-2026-4867 alone.
+  const shown = templateText(advisoryId({ id: 'GHSA-37ch-88jc-xwx2', url: 'https://github.com/advisories/GHSA-37ch-88jc-xwx2', severity: 'high',
+    aliases: ['CVE-2024-45296', 'CVE-2026-4867', 'GHSA-9wv6-86v2-598j'], title: 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters' }))
+  assert.deepEqual([...shown.matchAll(/href=(\S+)[^]*?>(CVE-[\d-]+)<svg/gu)].map(([, href, cve]) => [cve, href]), [
+    ['CVE-2024-45296', 'https://github.com/advisories?query=CVE-2024-45296'], ['CVE-2026-4867', 'https://github.com/advisories?query=CVE-2026-4867']])
+  assert.match(shown, /data-tooltip=CVE-2026-4867 · High\n[^]*\nAlso: GHSA-37ch-88jc-xwx2, CVE-2024-45296, GHSA-9wv6-86v2-598j\s/u)
 })
 
 test('an advisory\'s source told by its icon in its tooltip, as an advisory\'s row tells it: npm\'s, GitHub\'s, OSV\'s, and Dependabot\'s; none of another', () => {
