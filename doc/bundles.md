@@ -1,7 +1,7 @@
 # Bundles
 
 A bundle is a Stasis source bundle or a sourcemap that a team reviews in the bundle view.
-Managers and admins upload bundles or build them on the server from a connected repository, and admins can scan every repository's lockfiles for risky npm packages.
+Managers and admins upload bundles or build them on the server from a connected repository, and admins can scan every repository's lockfiles for risky npm packages, as a team's managers can scan that team's.
 This page covers who may see and change bundles, what a build and a scan read from GitHub and npm, the limits users can hit, and what never leaves the server.
 Connected repositories open in the same view; see [code-viewer.md](./code-viewer.md).
 
@@ -160,9 +160,12 @@ Every read of a repository must pass both gates, each time:
 Admins open the scan from Manage's **Risk** tab, which opens on choosing a team, one click from a team's scan or every repository's.
 It reads the npm, pnpm and Yarn 1 lockfiles of every active repository at its default branch's head, and can be limited to one team or one repository.
 Each scope has its own page: `/manage/risk/all`, `/manage/risk/team/:team` and `/manage/risk/repository/:repoId`, and `/manage/risk/team` and `/manage/risk/repository` to choose one.
+A team's own **Risk** tab, `/team/:team/risk`, is the same scan of that team, shown to its managers and admins.
+It has no scope to choose, takes the team page's width, and starts the scan as it opens.
+A manager can scan only a team they belong to that isn't hidden, and only from that tab.
 For a team, it reads only the lockfiles in the team's directories and the directories above them, since a workspace's root lockfile installs their packages too.
-It reads with the admin's own GitHub access through the same gates as browsing, and checks them again before it shows each repository.
-Closing the page, going back or forward to another scope's page, or leaving the response idle for 5 minutes, stops the scan.
+It reads with the reader's own GitHub access through the same gates as browsing, and checks them again before it shows each repository.
+Closing the page, going back or forward to another scope's page, leaving the response idle for 5 minutes, or the reader losing the access that let them scan, stops the scan.
 On Vercel, a request stops after 270 seconds and the page continues it at once, for up to 100 parts.
 npm's downloads API answers about 40 lookups a minute, so a large scan goes at npm's pace.
 

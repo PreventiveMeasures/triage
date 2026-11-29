@@ -36,7 +36,7 @@
        scrolls the page instead. */
     &:has(
       .bundles-view, .packages-view, .links-view,
-      .findings-content, team-dependencies, .bundle-code-view.is-single-file
+      .findings-content, team-dependencies, .team-risk, .bundle-code-view.is-single-file
     ) { flex-shrink: 1; }
     &:has(> .managed-page-slot) { flex: 1; min-height: 0; }
   }
@@ -1683,6 +1683,14 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
 .workspace-content-view:has(> team-dependencies) > :not(team-dependencies) { flex: none; }
+/* A team's risk (ui/managed/repository-risk.js), as Manage's Risk scans a
+   team's, under the team's header: its results scrolling beneath it, at the
+   team page's own width and padding, not Manage's. */
+#workspace-content-slot:has(> .workspace-content-view > .team-risk), .workspace-content-view:has(> .team-risk) {
+  display: flex; flex-direction: column; flex: 1; min-height: 0;
+}
+.workspace-content-view:has(> .team-risk) > :not(.team-risk) { flex: none; }
+.workspace-content-view > .team-risk { flex: 1; min-height: 0; padding: 0; }
 .team-deps > .dlg-tabs { flex: none; }
 .team-deps-tab-n {
   padding: 0 .4rem; border-radius: 999px; background: color-mix(in srgb, currentcolor 14%, transparent);

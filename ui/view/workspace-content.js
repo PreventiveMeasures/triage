@@ -1,9 +1,10 @@
 import { html, nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
+import { keyed } from 'lit/directives/keyed.js'
 import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
 import { managedTeamFindings } from './managed-sidebar.js'
-import { canReadRepositoryCode } from '../../common/managed/roles.ts'
+import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { REPO_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 
@@ -19,8 +20,11 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
     }))
     const session = state.managedSession
+    // `risk` where the reader scans its risk, a scan theirs alone: another
+    // session's or role's scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
-      repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true }
+      repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true,
+      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -53,8 +57,11 @@ function teamRepositories(repos, reports, bundles, browsable) {
 }
 
 // What a team shows, the tab of each, and the view it is (Files is its
-// findings' too); its dependencies only where its reader reviews them in it.
-const TEAM_TABS = [['findings', 'Findings'], ['reports', 'Reports'], ['bundles', 'Bundles'], ['repositories', 'Repositories'], ['dependencies', 'Dependencies']]
+// findings' too); its dependencies only where its reader reviews them in it,
+// its risk only where they scan it (canScanTeamRisk).
+const TEAM_TABS = [['findings', 'Findings'], ['reports', 'Reports'], ['bundles', 'Bundles'], ['repositories', 'Repositories'], ['dependencies', 'Dependencies'],
+  ['risk', 'Risk']]
+const teamTabShown = (kind, context) => kind === 'dependencies' ? context.dependencyReview : kind === 'risk' ? context.risk != null : true
 const teamTab = view => view === 'findings' || view === 'files' ? 'findings' : view.slice(10)
 
 // A team's header, its title and `statusBar` (its findings' severities) and
@@ -67,7 +74,7 @@ export function teamHeaderTemplate(context, view, { findings = context.findings,
   return html`<bundle-slide-header class="bundles-slide-header team-slide-header"><header class="bundles-slide-bar team-slide-bar">
     <h1 class="team-slide-name" data-tooltip-truncated data-tooltip=${context.title}>${context.title}</h1>
     ${statusBar}
-    <div class="bundles-slide-tabs" role="tablist" aria-label="Team">${TEAM_TABS.filter(([kind]) => kind !== 'dependencies' || context.dependencyReview)
+    <div class="bundles-slide-tabs" role="tablist" aria-label="Team">${TEAM_TABS.filter(([kind]) => teamTabShown(kind, context))
       .map(([kind, label]) => html`<button type="button"
       class=${classMap({ 'bundles-tab': true, 'team-slide-tab': true, active: shown === kind })} role="tab" aria-selected=${String(shown === kind)}
       data-action=${`workspace-${kind}`}>${label}${counts[kind] == null ? nothing : html`<span class="n">${counts[kind].toLocaleString()}</span>`}</button>`)}</div>
@@ -123,6 +130,13 @@ export function renderWorkspaceContent(context, kind) {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.dependencyReview ? html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
+  }
+  // Its repositories' risk, as Manage's Risk scans a team's (one element a
+  // team and reader: repository-risk.js), the scan started as it opens.
+  if (kind === 'risk' && context.scope === 'team') {
+    return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
+      ${context.risk == null ? html`<p class="workspace-content-empty">Only the team’s managers and admins scan its risk.</p>`
+        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}></managed-admin-repo-risk>`)}</section>`
   }
   const items = context[kind] ?? []
   return html`<section class="workspace-content-view">

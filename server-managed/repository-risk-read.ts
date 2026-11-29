@@ -106,8 +106,9 @@ export interface RepositoryRead {
   recheck(): Promise<void>
 }
 
-// Whether a lockfile at `path` is of `paths` (RepositoryRiskRepo).
-function lockfileOf(path: string, paths: readonly string[] | undefined) {
+// Whether a lockfile at `path` is of `paths` (RepositoryRiskRepo), as a
+// stasis.config.json is.
+export function lockfileOf(path: string, paths: readonly string[] | undefined) {
   const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
   return !paths || paths.some(scope => dir === '' || dir === scope || dir.startsWith(`${scope}/`) || scope.startsWith(`${dir}/`))
 }

@@ -7,6 +7,7 @@ import { npmPackageRoute } from './npm-package.js'
 import { repositoryCodeRoute } from './repository-code.js'
 import { setManagedWorkspace } from '../../client/managed/workspace.js'
 import { DEPENDENCY_TABS, managedRouteForIds } from '../../common/managed/routes.js'
+import { canScanTeamRisk } from '../../common/managed/roles.ts'
 import { LINKS_KIND, adoptRepoUrlFor, analyzeContent, computeLinkHint, deleteBundle, deleteFile, deleteWorkspace, dropBundleFromHashIndex, ensureTriageLoaded, getSecureItem, getWorkspaceAppMetadata, isManagedUiMode, listBundles, listFiles, listWorkspaces, loadRepoUrlFor, parseLinkedFindings, pruneOrphanTriage, readFile, readFileBytes, removeCount, removeSecureItem, saveBundle, saveFile, saveRepoUrlFor, setBundleWorkspace, setCount, setReportWorkspace, setSecureItem, state, workspaceAppCacheToken } from '#client/index.js'
 import { closeWorkspace as closePresence, deleteBundleFromRemote, deleteFromRemote as deletePresence, holdLocalChangeChecks, isInRemoteOrCached, openWorkspace as openPresence, putFile, triageSync } from './client-sync.js'
 import { openImportConflictDialog, openSyncDownloadDialog } from './lazy-dialogs.js'
@@ -543,11 +544,13 @@ export function switchToManagedDeduplication(id) {
 // the one last picked.
 export async function switchToWorkspaceContent(id, kind, { history = true, tab = state.teamDependenciesTab } = {}) {
   const managed = isManagedUiMode()
-  if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies'] : []].includes(kind)) return false
+  if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false
   const view = `workspace-${kind}`
   const parent = managed ? state.managedTeams.find(team => team.id === id) : listWorkspaces().find(workspace => workspace.id === id)
-  // A team's dependencies, only where its reader reviews them in it.
+  // A team's dependencies, only where its reader reviews them in it; its
+  // risk, only where they manage it.
   if (!parent || kind === 'dependencies' && (parent.dependencyReview !== true || !DEPENDENCY_TABS.has(tab))) return false
+  if (kind === 'risk' && !canScanTeamRisk(state.managedSession)) return false
   if (managed && history && managedHistory.active) {
     return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab } : {} }, state.managedTeams))
   }

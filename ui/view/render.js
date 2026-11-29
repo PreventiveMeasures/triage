@@ -1330,7 +1330,7 @@ function renderImpl() {
   const toPaint = painted?.(state)
   if (toPaint) return paint(...toPaint)
   if (painted) state.currentView = 'findings'
-  if (['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies'].includes(state.currentView)) {
+  if (['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'].includes(state.currentView)) {
     const kind = state.currentView.slice(10)
     const context = workspaceContent(state, listWorkspaces(), getKind)
     const slot = ensureReportSlot('workspace-content-slot')
