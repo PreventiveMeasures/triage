@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { keptSource, resolveAction, scanWorkflow, usesOfKey } from '../risk/index.js'
+import { keptSource, ownFilesOf, resolveAction, scanWorkflow, usesOfKey } from '../risk/index.js'
 import { readUses, usesKey } from '../risk/actions/uses.js'
 import { dockerfileFindings, latestOf, newestOfLines, tagVersion } from '../risk/actions/resolve.js'
 import { scriptFinds } from '../risk/actions/scripts/commands.js'
@@ -46,6 +46,8 @@ describe('a uses: as GitHub reads it', () => {
     assert.equal(usesOfKey('org/repo/.github/workflows/x.yml@v1').kind, 'workflow')
     assert.equal(usesOfKey('not a key'), null)
     assert.equal(usesOfKey('org/repo@release#1').ref, 'release#1', 'a ref with a # in it')
+    assert.deepEqual([usesOfKey('org/repo@main # checkout')?.checkout, usesOfKey(`org/repo@${SHA('e')} # checkout`), usesOfKey('org/repo@main # v1')],
+      [true, null, null], 'a ref checkout looks for a branch first, as a key names it; a commit\'s no matter')
   })
 })
 
@@ -324,6 +326,50 @@ describe('a workflow\'s findings by its own text', () => {
     assert.equal(scan.uses[3].comment, 'v1.0.0')
   })
 
+  it('a `./` action where a checkout before it put another repository: that repository\'s at its ref, pinned or not; the repository\'s own from where it is', () => {
+    const checkout = (inputs, path = './my-action') => `on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@${SHA('c')} # v4.3.1\n        with:\n${
+      Object.entries(inputs).map(([key, value]) => `          ${key}: ${value}\n`).join('')}      - run: echo hi\n      - uses: '${path}'\n`
+    const scan = (inputs, path, owner = 'org') => {
+      const { uses, findings } = scanWorkflow('workflow', checkout(inputs, path), { owner })
+      return [uses.slice(1).map(({ kind, key, path: at, line }) => key ? `${kind} ${key}@${line}` : `${kind} ${at}@${line}`), ids(findings)]
+    }
+    const theirs = { repository: 'org/my-action', ref: 'master', token: '${{ steps.app-token.outputs.token }}', path: "'my-action'" }
+    // Its ref looked for as checkout does, a branch before a tag.
+    assert.deepEqual(scan(theirs), [['action org/my-action@master # checkout@12'], ['unpinned/moderate@12']])
+    assert.deepEqual(scan(theirs, './my-action', 'me'), [['action org/my-action@master # checkout@12'], ['unpinned/high@12']], 'another owner\'s')
+    assert.deepEqual(scan(theirs, './my-action/sub/'), [['action org/my-action/sub@master # checkout@12'], ['unpinned/moderate@12']], 'an action in a directory of it')
+    assert.deepEqual(scan({ ...theirs, ref: `${SHA('d')} # v1.2.0` }), [[`action org/my-action@${SHA('d')} # v1.2.0@12`], []], 'at a commit, with its ref\'s comment')
+    assert.deepEqual(scan({ ...theirs, ref: SHA('D') })[0], [`action org/my-action@${SHA('d')}@12`], 'a commit in either case, as checkout reads one')
+    assert.deepEqual([scan({ ...theirs, ref: 'refs/tags/v1' }), scan({ ...theirs, ref: 'REFS/HEADS/v1' })[0]],
+      [[['action org/my-action@refs/tags/v1@12'], ['unpinned/moderate@12']], ['action org/my-action@refs/heads/v1@12']], 'a tag or a branch alone')
+    assert.deepEqual(scan({ repository: 'org/my-action' }, './sub'), [['action org/my-action/sub@HEAD@9'], ['unpinned/moderate@9']], 'at the workspace, of its default branch')
+    assert.deepEqual(scan({ path: 'src' }, './src/.github/actions/setup'), [['local .github/actions/setup@9'], []], 'the repository\'s own, checked out to a path')
+    assert.deepEqual(scan({ repository: '${{ github.repository }}', path: 'my-action' }, './my-action'), [['local @10'], []])
+    for (const inputs of [{ repository: '${{ inputs.repo }}', path: 'my-action' }, { ...theirs, ref: '${{ inputs.ref }}' }, { ...theirs, path: '${{ runner.temp }}/x' }, { ...theirs, path: '../x' }]) {
+      assert.deepEqual(scan(inputs)[0], [`local my-action@${inputs.token ? 12 : 10}`], `as written: ${JSON.stringify(inputs)}`)
+    }
+    assert.deepEqual(scan(theirs, './other')[0], ['local other@12'], 'elsewhere than it is')
+    assert.deepEqual(scan(theirs, '$/my-action')[0], ['local my-action@12'], 'the repository\'s own at the commit running, whatever is checked out')
+    const after = 'on: push\njobs:\n  a:\n    steps:\n      - uses: ./my-action\n      - uses: actions/checkout@v4\n        with:\n          repository: org/my-action\n          path: my-action\n'
+    assert.equal(scanWorkflow('workflow', after).uses[0].kind, 'local', 'a checkout after it')
+    const again = after.replace('      - uses: ./my-action\n', '') + '      - uses: actions/checkout@v4\n        with:\n          path: my-action\n      - uses: ./my-action\n'
+    assert.equal(scanWorkflow('workflow', again).uses.at(-1).kind, 'local', 'the latest checkout at its path')
+    assert.deepEqual(ownFilesOf('workflow', checkout(theirs)).actions, [], 'none of its own read for it')
+  })
+
+  it('a checkout that may not run: none that never does, and one with a condition only for a step of the same', () => {
+    const steps = (...lines) => `on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n${lines.join('')}`
+    const theirs = when => `      - uses: actions/checkout@v4\n${when ? `        if: ${when}\n` : ''}        with:\n          repository: org/my-action\n          ref: v1\n          path: my-action\n`
+    const step = when => `      - uses: ./my-action\n${when ? `        if: ${when}\n` : ''}`
+    const ran = text => scanWorkflow('workflow', text).uses.at(-1).key ?? 'own'
+    assert.deepEqual([theirs('false'), theirs('${{ false }}')].map(each => ran(steps(each, step()))), ['own', 'own'], 'one that never runs')
+    assert.deepEqual([theirs('true'), theirs('${{ true }}')].map(each => ran(steps(each, step()))), ['org/my-action@v1 # checkout', 'org/my-action@v1 # checkout'])
+    const push = "github.event_name == 'push'"
+    assert.equal(ran(steps(theirs(push), step())), 'own', 'the repository\'s own, checked out whether or not it does')
+    assert.equal(ran(steps(theirs(push), step(`\${{ ${push} }}`))), 'org/my-action@v1 # checkout', 'a step that runs only where it does')
+    assert.equal(ran(steps(theirs(null), theirs(push).replace('v1', 'v2'), step())), 'org/my-action@v1 # checkout', 'the checkout before it that always runs')
+  })
+
   it('an action\'s metadata: its runtime, its composite steps', () => {
     const scan = scanWorkflow('action', 'name: x\nruns:\n  using: node16\n  main: index.js\n')
     assert.deepEqual(ids(scan.findings), ['deprecated-runtime/low@3'])
@@ -393,6 +439,16 @@ describe('a reference resolved on GitHub', () => {
     assert.deepEqual((await resolve('org/act@main')).found, ['branch-ref/high', 'unpinned-image/high@1'])
     assert.deepEqual((await resolve('org/act@v1', null, { 'org/act': { ...ACT, branches: [...ACT.branches, { branch: 'v1', oid: SHA('e') }] } })).found.slice(0, 1), ['ambiguous-ref/high'])
     assert.deepEqual((await resolve('org/act@nope')).found, ['ref-missing/moderate'])
+    // v1 both a tag, at B, and a branch, at A: a checkout's branch first, or either alone.
+    const both = { 'org/act': { ...ACT, branches: [...ACT.branches, { branch: 'v1', oid: SHA('a') }] } }
+    const resolved = async key => { const found = await resolveAction(usesOfKey(key), actionsSourceOf(both)); return [found.commit, found.at, ids(found.findings)] }
+    assert.deepEqual(await resolved('org/act@v1 # checkout'), [SHA('a'), 'branch', ['ambiguous-ref/high', 'branch-ref/high', 'unpinned-image/high@1']])
+    assert.deepEqual(await resolved('org/act@refs/heads/v1'), [SHA('a'), 'branch', ['branch-ref/high', 'unpinned-image/high@1']])
+    assert.deepEqual(await resolved('org/act@refs/tags/v1'), [SHA('b'), 'tag', ['outdated/low', 'unpinned/high@4', 'remote-script/high@6']])
+    assert.deepEqual([await resolved('org/act@refs/heads/v1.1.0'), await resolved('org/act@refs/tags/dev')].map(([, , found]) => found), [['ref-missing/moderate'], ['ref-missing/moderate']])
+    assert.deepEqual((await resolved('org/act@nope # checkout'))[2], ['ref-missing/moderate'])
+    const head = await resolve('org/act@HEAD', null, { 'org/act': { ...ACT, tags: [...ACT.tags, { tag: 'main', oid: SHA('e') }] } })
+    assert.deepEqual([head.found, head.at, head.commit], [['branch-ref/high', 'unpinned-image/high@1'], 'branch', SHA('a')], 'HEAD, as a checkout with no ref, its default branch alone')
     assert.deepEqual((await resolve('org/act@latest')).found, ['not-version/moderate', 'unpinned-image/high@1'])
   })
 
