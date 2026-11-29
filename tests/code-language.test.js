@@ -60,7 +60,7 @@ test('license files wear the license icon by name, when they are text', () => {
     ['LICENSES/MIT.txt', 'generic'], ['LICENSES', 'generic'], ['my-license', 'generic'], ['copyright', 'generic'], ['license.svg', 'markup'],
     ['LICENSE.pdf', 'generic'], ['docs/license.PNG', 'generic'], ['COPYING.gz', 'generic'], ['UNLICENSE.docx', 'generic'],
     ['lib/license.js.map', 'map'], ['LICENSE.map', 'map'], ['COPYING.MAP', 'map'],
-    ['license.go', 'generic'], ['COPYING.cs', 'generic'], ['license.swift', 'generic'], ['pkg/license-checker.go', 'generic'], ['license.libsonnet', 'generic'],
+    ['license.go', 'generic'], ['COPYING.cs', 'generic'], ['license.swift', 'swift'], ['pkg/license-checker.go', 'generic'], ['license.libsonnet', 'generic'],
     ['LICENSE.asc', 'generic'], ['LICENSE-MIT.sig', 'generic']]) {
     assert.equal(sourceFileType(path), icon, path)
   }
@@ -106,4 +106,10 @@ test('Bundler\'s Gemfile and its lock, and .ruby-version, wear Ruby\'s gem by na
 test('CODEOWNERS wears its owners\' icon by name, wherever GitHub reads it from', () => {
   for (const path of ['CODEOWNERS', '.github/CODEOWNERS', 'docs/CODEOWNERS']) assert.equal(sourceFileType(path), 'owners', path)
   for (const path of ['CODEOWNERS.md', 'MY_CODEOWNERS', 'CODEOWNERS/notes.txt']) assert.notEqual(sourceFileType(path), 'owners', path)
+})
+
+test('Swift wears its bird by extension, or by the format Stasis records', () => {
+  for (const path of ['ios/App/AppDelegate.swift', 'Package.swift', 'Sources/Main.SWIFT']) assert.equal(sourceFileType(path), 'swift', path)
+  assert.equal(sourceFileType('ios/bin/example', 'swift'), 'swift', 'a recorded format, whatever the name')
+  for (const [path, icon] of [['swift.js', 'js'], ['.swiftlint.yml', 'yaml'], ['swift', 'generic']]) assert.equal(sourceFileType(path), icon, path)
 })
