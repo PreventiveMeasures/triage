@@ -1043,6 +1043,7 @@ test('a tarball is read as installers lay it out, and refused where they would i
     [[{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '2' }], 'two files at paths differing in case, one on macOS and Windows'],
     [[{ name: 'package/caf\u00E9.js', data: '1' }, { name: 'package/cafe\u0301.js', data: '2' }], 'NFC against NFD'],
     [[{ name: 'package/stra\u00DFe.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ß` against `SS`'],
+    [[{ name: 'package/STRA\u1E9EE.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ẞ` against `SS`'],
     [[{ name: 'package/\u212Aey.js', data: '1' }, { name: 'package/key.js', data: '2' }], 'the Kelvin sign against `k`'],
     [[{ name: 'package/Lib/a.js', data: 'a' }, { name: 'package/lib', data: 'file' }], 'a directory against a file across case'],
   ]) await assert.rejects(npmTarballVersion(gzipSync(tar(entries))), /tarball-conflict/u, why)

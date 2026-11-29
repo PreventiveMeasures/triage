@@ -39,10 +39,11 @@ const sameFile = (a, b) => a.link === b.link && a.executable === b.executable &&
 const encoder = new TextEncoder()
 
 // Two paths macOS or Windows may take as one, as they compare names in
-// either case and macOS normalized too, are one under either fold: NFC,
-// lower or upper case, as JavaScript has no full case folding (`ß` upper is
-// `SS`), then NFC again.
-const FOLDS = [path => path.normalize().toLowerCase().normalize(), path => path.normalize().toUpperCase().normalize()]
+// either case and macOS normalized too, are one under some fold: NFC, lower,
+// upper, or lower then upper case, as JavaScript has no full case folding
+// (`ß` upper is `SS`, and `ẞ` lower is `ß`), then NFC again.
+const FOLDS = [path => path.normalize().toLowerCase().normalize(), path => path.normalize().toUpperCase().normalize(),
+  path => path.normalize().toLowerCase().toUpperCase().normalize()]
 
 // Lays `file` at `path` in `tree`, each name a file or a directory's Map, so
 // each path is walked once to find a file and a directory at one place, and

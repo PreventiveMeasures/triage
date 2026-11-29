@@ -208,6 +208,7 @@ test('a tarball installers would install other than one set of files from is ref
     [[{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '2' }], 'two files at paths differing in case, one on macOS and Windows'],
     [[{ name: 'package/caf\u00E9.js', data: '1' }, { name: 'package/cafe\u0301.js', data: '2' }], 'NFC against NFD, one on macOS'],
     [[{ name: 'package/stra\u00DFe.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ß` against `SS`'],
+    [[{ name: 'package/STRA\u1E9EE.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ẞ` against `SS`'],
     [[{ name: 'package/\u212Aey.js', data: '1' }, { name: 'package/key.js', data: '2' }], 'the Kelvin sign against `k`'],
     [[{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'package/RUN.sh', data: 'run' }], 'the same bytes across case, of another mode'],
     [[{ name: 'package/lib', data: 'file' }, { name: 'package/Lib/a.js', data: 'a' }], 'a file against a directory across case'],
