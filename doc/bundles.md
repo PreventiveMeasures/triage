@@ -207,6 +207,7 @@ Malware and a mirror's copy that differs from npm's show in it too, as in every 
 - A private package's name is never sent to OSV or Socket.
 - Download counts are kept only for packages the downloads API counts, so a private package's zero is never stored with public counts.
 - GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
+- GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.

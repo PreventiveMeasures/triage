@@ -4750,7 +4750,7 @@ a.npm-compare-publisher {
 .advisory-tip-source { display: inline-flex; align-items: baseline; gap: .35rem; }
 .advisory-tip-source-icon { display: inline-flex; flex: none; align-self: center; }
 .advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
-.advisory-tip-range { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.advisory-tip-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-tip { display: flex; flex-direction: column; gap: .4rem; min-width: 12rem; }
 .compare-tip-head, .compare-tip-note, .compare-tip-label { color: var(--muted); }
 .compare-tip-head { font-size: .66rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
