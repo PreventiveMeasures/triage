@@ -1,10 +1,15 @@
-/* The results take the page's whole width; the rest, the files read among
-   it, keeps to the column every page has (common.css .wrap), centered as it
-   is: offset by half the page's width past it (cqw, of the host, the
-   container), so that it lines up in the scroll panes too, whatever gutter
-   each keeps for its scrollbar. */
+/* The results' tables take the page's whole width; the rest, their tabs,
+   controls and notes and the files read among it, keeps to the column every
+   page has (common.css .wrap), centered as it is: offset by half the page's
+   width past it (cqw, of the host, the container), so that it lines up in
+   the scroll panes too, whatever gutter each keeps for its scrollbar. The
+   results' head, which rows scroll under, stays as wide as they are, its
+   contents in the column. */
 .wrap { max-width: none; }
-.wrap > :not(.manage-list, .sr-only), .manage-list > .risk-files {
+.wrap > :not(.manage-list, .sr-only),
+.manage-list > .risk-files,
+.risk-section > :not(.link-table, .risk-results-head),
+.risk-results-head > * {
   max-width: var(--page-width);
   margin-left: max(0px, (100cqw - var(--page-width)) / 2);
 }
