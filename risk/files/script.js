@@ -69,11 +69,18 @@ const CSS = {
 // match. Its group the last.
 const AFTER_PARENTHESIS = String.raw`(?=\/)(?<=\)[ \t]*)(\/)(?![/*])`
 // A `(` opening a condition: after `if`, `while`, `for` (`for await` too) or
-// `with`, a word of its own (not `x.if(`, `elif(`), blanks between.
-const CONDITION = /(?<=(?<![\p{ID_Continue}$.#])(?:if|while|with|for(?:\s+await)?)\s*)\(/uy
+// `with` (its first group, the blanks after it its second), a word of its own
+// (not `elif(`), not a property's name, blanks after its dot or none (`x.if(`,
+// `x. if(`), nor one after a comment there (`x./* c */if(`), as jsMatchAll
+// tells by the comment before it.
+const CONDITION = /(?<=(?<![\p{ID_Continue}$#])(?<!\.\s*)(if|while|with|for(?:\s+await)?)(\s*))\(/uy
 // What a match that is neither a string nor a reader's own starts with: a
 // comment's `//` or `/*`, or a hashbang, blanks before it.
 const COMMENT = /^[ \t]*(?:\/[/*]|\uFEFF?#!)/u
+// A property's dot before where it is looked back from, blanks between.
+const DOT_BEFORE = /(?<=\.\s*)/uy
+// The first character that is no blank.
+const CODE = /\S/gu
 // How jsMatchAll reads a text for a reader's alternatives (a pattern's
 // source): by JS_STRING_OR_COMMENT's, theirs, and AFTER_PARENTHESIS last
 // (`scan`, its group `slash`); and at that `/`, by the same with a regular
@@ -106,6 +113,9 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
   // code was read to when it was found; and how far the code is read.
   const open = []
   let closed = false, closes = text.indexOf(')', from), opens = text.indexOf('(', from), read = from
+  // The last comment read: whether a property's dot is before it, blanks and
+  // comments between, and where what follows it starts, blanks aside.
+  let comment = { dot: false, next: -1 }
   for (let at = from; ;) {
     scan.lastIndex = at
     const match = scan.exec(text)
@@ -118,7 +128,10 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
       if (next === -1 || next >= match.index) break
       if (next === opens) {
         CONDITION.lastIndex = next
-        open.push(CONDITION.test(text))
+        const keyword = CONDITION.exec(text)
+        // Not where its keyword starts right after a comment following a
+        // property's dot.
+        open.push(keyword !== null && !(comment.dot && comment.next === next - keyword[2].length - keyword[1].length))
       } else closed = open.pop() === true
       read = next + 1
     }
@@ -135,7 +148,15 @@ export function* jsMatchAll(text, alternatives = '', from = 0) {
     }
     // A string's, a regular expression's or a comment's text no code.
     const end = found.index + found[0].length
-    if (found[1] !== undefined || COMMENT.test(found[0])) read = end
+    if (found[1] !== undefined) read = end
+    else if (COMMENT.test(found[0])) {
+      // As the comment before it says where only blanks are between them.
+      DOT_BEFORE.lastIndex = found.index
+      const dot = comment.next === found.index + found[0].search(/\S/u) ? comment.dot : DOT_BEFORE.test(text)
+      CODE.lastIndex = end
+      comment = { dot, next: CODE.exec(text)?.index ?? text.length }
+      read = end
+    }
     yield found
     at = Math.max(end, found.index + 1)
   }

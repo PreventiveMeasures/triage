@@ -1172,8 +1172,11 @@ test('a regular expression after an if, while, for or with condition\'s `)` read
   }
   const minified = `if(a)/"/.test(b);${'c=d(e,f)+g;'.repeat(18)}\n`.repeat(20)
   assert.equal(npmFileRisk('index.js', minified, minified.length).readability.category, 'minified', 'its line\'s code as long as it is')
-  for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)"]) {
-    assert.deepEqual(told(`${division}\n`).runsCode, { eval: [1] }, `a division: ${division}`)
+  assert.deepEqual(told('a; /* if */ if (x) /["]/.test(s); eval(code)\n').runsCode, { eval: [1] }, 'a comment before the keyword')
+  for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)",
+    'obj. if(x) / eval(code) / 2', 'obj./* comment */if(x) / eval(code) / 2', 'obj?.\nwhile(x) / eval(code) / 2', 'obj.// c\nfor(x) / eval(code) / 2',
+    `obj./* ${'c'.repeat(200)} */\n/* d */\n with(x) / eval(code) / 2`]) {
+    assert.deepEqual(told(`${division}\n`).runsCode, { eval: [division.split('\n').length] }, `a division: ${division}`)
   }
   assert.deepEqual([...jsMatchAll('(a) / b / c')], [], 'a division twice')
   assert.deepEqual([...jsMatchAll('if (a) / b /g')].map(([token]) => token), ['/ b /g'], 'a regular expression after a condition')
@@ -1191,6 +1194,9 @@ test('a text read for regular expressions after conditions reads in time as its 
     [`if (x)${' '.repeat(1e6)}/"/.test(s); eval(1)\n`, 1],
     [`${'( '.repeat(5e5)}\neval(1)\n`, 2],
     [`${'for await '.repeat(1e5)}(x) /"/.test(s); eval(1)\n`, 1],
+    [`${'/* c */\n'.repeat(1e5)}if(x)/"/;eval(1)\n`, 1e5 + 1],
+    [`x.${'/* c */\n'.repeat(1e5)}if(x)/ eval(1) /2\n`, 1e5 + 1],
+    [`${'x. if(x) '.repeat(1e5)}\neval(1)\n`, 2],
   ]) {
     const { runsCode } = npmFileRisk('index.js', text, text.length)
     assert.deepEqual(runsCode?.get('eval'), [line], text.slice(0, 20))
