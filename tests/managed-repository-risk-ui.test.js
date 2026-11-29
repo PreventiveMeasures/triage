@@ -409,6 +409,17 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
   assert.deepEqual([page._state, page._repos.size], ['idle', 0])
 })
 
+test('teams are offered those with the most repositories first, a repository counted once however many of its directories a team holds', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const team = (id, ...repoIds) => ({ id, name: `Team ${id}`, hidden: false, repos: repoIds.map((repoId, at) => ({ repoId, fullName: `org/${repoId}`, path: `dir${at}` })) })
+  page._choose('team')
+  const offered = () => [...templateText(page.render()).matchAll(/team\.id\)>Team (\w+)<\/button>|<option value=(\w+)/gu)].map(([, button, option]) => button ?? option)
+  page._choices = { teams: [team('a', 1), team('b', 1, 1, 1), team('c', 1, 2, 3), team('d'), team('e', 4, 5)], repos: [] }
+  assert.deepEqual(offered(), ['c', 'e', 'a', 'b', 'd'], 'as buttons, ties as listed')
+  page._choices = { teams: [...page._choices.teams, team('f', 6, 7, 8, 9)], repos: [] }
+  assert.deepEqual(offered(), ['f', 'c', 'e', 'a', 'b', 'd'], 'in the list alike')
+})
+
 test('packages are shown all in one list, or those production takes, or those only devDependencies need, as toggled beside the filter, malware either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'

@@ -913,8 +913,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       : 'This link’s repository isn’t connected. Choose a repository.'}</p>` : nothing}`
   }
 
+  // The teams, those with the most repositories first (each counted once,
+  // however many of its directories a team holds), else as Teams lists them.
   _teamPicker(running, loading) {
-    const teams = this._choices?.teams ?? []
+    const repositories = team => new Set((team.repos ?? []).map(repo => repo.repoId)).size
+    const teams = (this._choices?.teams ?? []).toSorted((a, b) => repositories(b) - repositories(a))
     const name = team => team.hidden ? `${team.name} (hidden)` : team.name
     if (teams.length > 0 && teams.length <= TEAM_BUTTONS) {
       return html`<div class="risk-scope" role="group" aria-label="Which team">${teams.map(team => html`<button type="button"
