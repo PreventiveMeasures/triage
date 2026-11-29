@@ -11,11 +11,31 @@ import { pkgColor } from '../graph/utils.js'
 import styles from './dialog-why.css'
 
 const packageColor = node => pkgColor(node.own ? '__own__' : node.name)
+
+// What the dialog says of a bundle's chains (bundleWhy), what imports what,
+// and of a lockfile's (lockfile-why.js), what depends on what, its roots
+// the project and its workspaces.
+const TERMS = {
+  bundle: {
+    parents: 'Imported by', root: 'Bundle entry point or app source.', none: 'No importer is recorded in this scope.',
+    location: () => 'App source', badge: node => node.own ? 'App' : 'Entry point', cycle: 'Circular imports', arrow: '↓ imports',
+    chains: 'Package dependency chains. Arrows point from importer to dependency.',
+    unrecorded: 'Some chains have no recorded app or entry point. These packages are bundled, but their origin is not captured in this scope.',
+    empty: what => `Dependency metadata for this ${what} is not available in this bundle scope.`,
+  },
+  lockfile: {
+    parents: 'Depended on by', root: 'The project or one of its workspaces.', none: 'Nothing in this lockfile depends on it.',
+    location: node => node.location === '.' ? 'Project' : node.location, badge: node => node.location === '.' ? 'Project' : 'Workspace',
+    cycle: 'Circular dependencies', arrow: '↓ depends on', chains: 'Package dependency chains. Arrows point from dependent to dependency.',
+    unrecorded: 'Some chains reach no project or workspace of this lockfile.', empty: what => `This lockfile locks no such ${what}.`,
+  },
+}
 const graphViewportWidth = () => Math.floor(Math.min(document.documentElement.clientWidth * .94, 80 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)))
 
 class WhyDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(styles)]
-  static properties = { _active: { state: true }, _current: { state: true }, _hovered: { state: true }, _focused: { state: true }, layout: { state: true } }
+  static properties = { _active: { state: true }, _current: { state: true }, _hovered: { state: true }, _focused: { state: true }, _error: { state: true },
+    layout: { state: true } }
   constructor() { super(); this._active = null; this._hovered = null; this._focused = null }
   _expandedCycles = new Set()
 
@@ -44,10 +64,21 @@ class WhyDialog extends AppDialog {
     this.layoutForViewport()
   }
 
+  get _terms() { return this.lockfile ? TERMS.lockfile : TERMS.bundle }
+
+  // Its graph: a bundle's, or one given, or one `load` resolves to, read
+  // while the dialog is open (a lockfile's), why not where it can't be.
   connectedCallback() {
     super.connectedCallback()
-    this.graph = bundleWhy(this.details, this)
-    this.layoutForViewport()
+    this.graph ??= this.load ? null : bundleWhy(this.details, this)
+    if (this.graph) this.layoutForViewport()
+    else {
+      this.load.then(graph => {
+        this.graph = graph
+        this.layoutForViewport()
+        return this.updateComplete.then(() => this._observe())
+      }, error => { this._error = error?.message || 'It couldn’t be read.' })
+    }
     this._dispose = autorun(() => {
       this._current = this.isCurrent()
       if (!this._current) queueMicrotask(this._onClose)
@@ -55,8 +86,11 @@ class WhyDialog extends AppDialog {
   }
   firstUpdated() {
     super.firstUpdated()
+    this._observe()
+  }
+  _observe() {
     const scroller = this.renderRoot.querySelector('.graph-scroll')
-    if (!scroller) return
+    if (!scroller || this._resize) return
     // Keep the app and selected packages in view when the viewport is narrow;
     // side branches remain reachable by scrolling, with readable labels.
     this._resize = new ResizeObserver(() => {
@@ -75,8 +109,9 @@ class WhyDialog extends AppDialog {
     const node = this.graph.nodes.get(id)
     const parents = [...this.graph.importedBy.get(id)].map(parent => this.graph.nodes.get(parent))
     const version = `${node.version || 'Source'}${node.ecosystem && node.ecosystem !== 'npm' ? ` · ${node.ecosystem}` : ''}`
-    const description = parents.length > 0 ? `Imported by ${parents.map(parent => `${parent.name}${parent.version ? `@${parent.version}` : ''}`).join(', ')}.`
-      : node.root ? 'Bundle entry point or app source.' : node.traceBoundary || node.excludedImporters?.size ? 'Dependency tracing stops here.' : 'No importer is recorded in this scope.'
+    const terms = this._terms
+    const description = parents.length > 0 ? `${terms.parents} ${parents.map(parent => `${parent.name}${parent.version ? `@${parent.version}` : ''}`).join(', ')}.`
+      : node.root ? terms.root : node.traceBoundary || node.excludedImporters?.size ? 'Dependency tracing stops here.' : terms.none
     return html`<div class=${`package${node.target ? ' selected' : ''}${neighbors && !neighbors.has(id) ? ' package-subdued' : ''}`} tabindex="0" role="group"
       @pointerenter=${() => { this._hovered = id }} @pointerleave=${() => { this._hovered = null }}
       @focus=${() => { this._focused = id }} @blur=${() => { this._focused = null }}
@@ -84,9 +119,9 @@ class WhyDialog extends AppDialog {
       style=${styleMap({ left: `${x}px`, top: `${y}px`, '--package-color': packageColor(node) })}>
       <div class="package-main"><span class="name" data-tooltip=${node.name} data-tooltip-truncated>${node.name}</span>
         <span class="version" data-tooltip=${version} data-tooltip-truncated>${version}</span></div>
-      <div class="package-meta"><span class="location" data-tooltip=${id} data-tooltip-truncated>${node.own ? 'App source' : id}</span>
+      <div class="package-meta"><span class="location" data-tooltip=${id} data-tooltip-truncated>${node.own ? terms.location(node) : id}</span>
         ${node.target ? html`<span class="badge selected-badge">Selected</span>` : nothing}
-        ${node.root ? html`<span class="badge">${node.own ? 'App' : 'Entry point'}</span>` : nothing}
+        ${node.root ? html`<span class="badge">${terms.badge(node)}</span>` : nothing}
       </div>
     </div>`
   }
@@ -104,7 +139,7 @@ class WhyDialog extends AppDialog {
       return node.root || node.traceBoundary
         || [...(node.excludedImporters ?? [])].some(parent => this.layout.componentOf.get(parent) !== box.id)
     }))
-    return html`<div class="graph-scroll" tabindex="0" aria-label="Package dependency chains. Arrows point from importer to dependency.">
+    return html`<div class="graph-scroll" tabindex="0" aria-label=${this._terms.chains}>
       <div class="graph" style=${styleMap({ width: `${width}px`, height: `${height}px`, '--package-width': `${WHY_CARD_WIDTH}px`, '--package-height': `${WHY_CARD_HEIGHT}px` })}>
         <svg class="connections" width=${width} height=${height} aria-hidden="true">
           <defs><marker id="dependency-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="context-stroke"/></marker></defs>
@@ -118,7 +153,7 @@ class WhyDialog extends AppDialog {
         </svg>
         ${boxes.map(box => this.renderGroup(box, highlighted, activePackage, neighbors))}
       </div>
-      ${unrecorded.length > 0 ? html`<p class="note">Some chains have no recorded app or entry point. These packages are bundled, but their origin is not captured in this scope.</p>` : nothing}
+      ${unrecorded.length > 0 ? html`<p class="note">${this._terms.unrecorded}</p>` : nothing}
     </div>`
   }
 
@@ -131,9 +166,9 @@ class WhyDialog extends AppDialog {
       ${box.collapsible ? html`<button type="button" class="cycle-label cycle-toggle" aria-expanded=${!box.collapsed} aria-controls=${`cycle-content-${box.id}`}
         @click=${() => this.toggleCycle(box.id)}>
         <span class="cycle-chevron" aria-hidden="true">${box.collapsed ? '▸' : '▾'}</span>
-        <span class="cycle-summary"><span>Circular imports</span><span class="cycle-count">${box.members.length} packages</span></span>
+        <span class="cycle-summary"><span>${this._terms.cycle}</span><span class="cycle-count">${box.members.length} packages</span></span>
         ${box.collapsed && selected ? html`<span class="badge selected-badge">Selected</span>` : nothing}
-      </button>` : box.members.length > 1 ? html`<div class="cycle-label">Circular imports${box.members.length > 8 ? ` · ${box.members.length} packages` : ''}</div>` : nothing}
+      </button>` : box.members.length > 1 ? html`<div class="cycle-label">${this._terms.cycle}${box.members.length > 8 ? ` · ${box.members.length} packages` : ''}</div>` : nothing}
       <div id=${`cycle-content-${box.id}`} ?hidden=${box.collapsed}>
       ${box.internalEdges.length > 0 ? html`<svg class="connections cycle-connections" width=${box.width} height=${box.height} aria-hidden="true">
         ${box.internalEdges.map(edge => svg`<path d=${edge.path}
@@ -147,17 +182,25 @@ class WhyDialog extends AppDialog {
 
   render() {
     if (!this._current) return nothing
-    const { nodes, targets } = this.graph
-    const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup)
-    return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, this.layout.width + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
-      <header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
+    const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup), terms = this._terms
+    const header = html`<header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
         <button type="button" aria-label="Close dependency chains" @click=${this._onClose}>×</button>
-      </header>
+      </header>`
+    // A lockfile's chains while it is read, or why it couldn't be.
+    if (!this.graph) {
+      return html`<dialog aria-labelledby="why-title" aria-busy=${this._error ? 'false' : 'true'} @close=${this._onClose} @click=${this._onBackdrop}>${header}
+        ${this.lockfile ? html`<div class="graph-caption"><span>${this.lockfile}</span></div>` : nothing}
+        <p class="empty">${this._error ? `The lockfile couldn’t be read: ${this._error}` : 'Reading the lockfile…'}</p>
+      </dialog>`
+    }
+    const { nodes, targets } = this.graph
+    return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, this.layout.width + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
+      ${header}
       <div class="graph-caption">
-        <span>${nodes.size} ${nodes.size === 1 ? 'package' : 'packages'}${targets.length > 1 ? ` · ${targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}</span>
-        <span>↓ imports</span>
+        <span>${nodes.size} ${nodes.size === 1 ? 'package' : 'packages'}${targets.length > 1 ? ` · ${targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}${this.lockfile ? ` · ${this.lockfile}` : ''}</span>
+        <span>${terms.arrow}</span>
       </div>
-      ${targets.length > 0 ? this.renderGraph() : html`<p class="empty">Dependency metadata for this ${this.version === undefined ? 'package' : 'version'} is not available in this bundle scope.</p>`}
+      ${targets.length > 0 ? this.renderGraph() : html`<p class="empty">${terms.empty(this.version === undefined ? 'package' : 'version')}</p>`}
     </dialog>`
   }
 }

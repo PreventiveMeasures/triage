@@ -70,6 +70,8 @@
 //        their packages and what risk tells of each, Brotli-encoded ndjson as each is found; the reader leaving stops it | 400/401/403/404
 //   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=… → admin: what Stasis reaches of a repo's stasis.config.json
 //        files at a commit, each built as its dependency review builds it, a build still to be made asked for again | 400/401/403/404
+//   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path= → admin: an npm lockfile of a repo at a commit, as a scan
+//        read it, and the package.json beside a yarn.lock, for what depends on a package it locks | 400/401/403/404/429/502
 //   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
 //   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
 //   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
@@ -312,6 +314,7 @@ const REPO_IMPACT_PATH = '/api/admin/repositories/impact'
 const REMOVE_REPO_PATH = '/api/admin/repositories/remove'
 const REPO_RISK_PATH = '/api/admin/repositories/risk'
 const REPO_RISK_STASIS_PATH = '/api/admin/repositories/risk/stasis'
+const REPO_RISK_LOCKFILE_PATH = '/api/admin/repositories/risk/lockfile'
 const ADMIN_REPORTS_PATH = '/api/admin/reports'
 const REPORT_SET_REPO_PATH = '/api/admin/reports/set-repo'
 const REPORT_SET_VISIBLE_PATH = '/api/admin/reports/set-visible'
@@ -3605,6 +3608,43 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
   }
 }
 
+// The npm lockfiles a risk scan reads (locked-packages.ts), by name, and the
+// manifest beside one its reader on the page takes (lockfile-read.js), where
+// the lockfile alone doesn't say what the project asks for.
+const RISK_LOCKFILE = /^(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
+const RISK_LOCKFILE_MANIFESTS = new Map([['yarn.lock', 'package.json']])
+
+// GET /api/admin/repositories/risk/lockfile?repoId=&commit=&path=: the
+// lockfile at `path` of repository `repoId` at `commit`, its text, and the
+// manifest beside it where its format's reader takes one (null where there
+// is none), for a risk scan's page to show what depends on a package it
+// locks. For admins, with their own GitHub access, as the scan reads the
+// repository.
+async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const s = await readAdminSession(res, deps, cookie)
+  if (!s) return
+  const commit = query.get('commit') ?? '', path = query.get('path') ?? '', repoId = askedRepoId(query)
+  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0)), name = path.slice(path.lastIndexOf('/') + 1)
+  if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || !RISK_LOCKFILE.test(name) || path.startsWith('/') || path.split('/').some(part => part === '' || part === '.' || part === '..')) {
+    sendJson(res, 400, { error: 'bad-request' }); return
+  }
+  const repo = (await deps.db.listSelectedRepos()).find(item => item.repoId === repoId)
+  if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
+  try {
+    const client = createClient({ token: (await repositoryReader(deps, s.user.id, repo)).readToken() })
+    const file = (at: string) => upstreamGithub(() => client.getRepoFile({ repo: repo.fullName, path: at, ref: commit }))
+    const manifest = RISK_LOCKFILE_MANIFESTS.get(name)
+    const [text, beside] = await Promise.all([file(path), manifest ? file(dir ? `${dir}/${manifest}` : manifest).catch((err: unknown) => {
+      if (err instanceof GithubApiError && err.status === 404) return null
+      throw err
+    }) : null])
+    sendJson(res, 200, { text, manifest: beside })
+  } catch (err) {
+    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
+    throw err
+  }
+}
+
 // Where a scan in parts keeps its progress (repository-risk.ts
 // ScanProgress) under `key`, for a day; none where the page gave no scan id.
 function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
@@ -5742,7 +5782,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 
 // The repositories' reads that are GETs of their query alone, by their paths.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
-  [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
+  [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
   [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles],

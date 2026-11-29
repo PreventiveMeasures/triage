@@ -159,6 +159,23 @@ a:hover { text-decoration: underline; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }
 .risk-used .risk-clip { min-width: 0; }
+/* A lockfile a row is used in: its name a button, read as a link is, opening
+   what depends on the row's package there; the lockfile on GitHub beside it,
+   by an arrow, as each link leaving the page is marked. */
+.risk-used-why {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+.risk-used-external { display: inline-flex; flex: none; color: var(--muted); }
+.risk-used .external-link-icon { flex: none; opacity: .6; }
+.risk-used-external:hover .external-link-icon, a.risk-used:hover .external-link-icon { color: var(--accent); opacity: 1; }
 /* Where its Dependabot alert was dismissed: muted and struck through. */
 .risk-used.is-dismissed, .risk-used.is-dismissed:visited { color: var(--muted); }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
