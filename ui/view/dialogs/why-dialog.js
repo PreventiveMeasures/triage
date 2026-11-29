@@ -183,25 +183,27 @@ class WhyDialog extends AppDialog {
   render() {
     if (!this._current) return nothing
     const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup), terms = this._terms
-    const header = html`<header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
+    // One <dialog> whatever it holds: the one firstUpdated opened stays, its
+    // body the chains, or a lockfile's while they are read, or why they
+    // couldn't be.
+    const width = this.graph ? Math.max(480, this.layout.width + WHY_DIALOG_GUTTER) : 480
+    return html`<dialog aria-labelledby="why-title" aria-busy=${this.graph || this._error ? nothing : 'true'} style=${styleMap({ '--graph-dialog-width': `${width}px` })}
+      @close=${this._onClose} @click=${this._onBackdrop}>
+      <header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
         <button type="button" aria-label="Close dependency chains" @click=${this._onClose}>×</button>
-      </header>`
-    // A lockfile's chains while it is read, or why it couldn't be.
-    if (!this.graph) {
-      return html`<dialog aria-labelledby="why-title" aria-busy=${this._error ? 'false' : 'true'} @close=${this._onClose} @click=${this._onBackdrop}>${header}
-        ${this.lockfile ? html`<div class="graph-caption"><span>${this.lockfile}</span></div>` : nothing}
-        <p class="empty">${this._error ? `The lockfile couldn’t be read: ${this._error}` : 'Reading the lockfile…'}</p>
-      </dialog>`
-    }
+      </header>
+      ${this.graph ? this.renderChains(terms) : html`${this.lockfile ? html`<div class="graph-caption"><span>${this.lockfile}</span></div>` : nothing}
+        <p class="empty">${this._error ? `The lockfile couldn’t be read: ${this._error}` : 'Reading the lockfile…'}</p>`}
+    </dialog>`
+  }
+
+  renderChains(terms) {
     const { nodes, targets } = this.graph
-    return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, this.layout.width + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
-      ${header}
-      <div class="graph-caption">
+    return html`<div class="graph-caption">
         <span>${nodes.size} ${nodes.size === 1 ? 'package' : 'packages'}${targets.length > 1 ? ` · ${targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}${this.lockfile ? ` · ${this.lockfile}` : ''}</span>
         <span>${terms.arrow}</span>
       </div>
-      ${targets.length > 0 ? this.renderGraph() : html`<p class="empty">${terms.empty(this.version === undefined ? 'package' : 'version')}</p>`}
-    </dialog>`
+      ${targets.length > 0 ? this.renderGraph() : html`<p class="empty">${terms.empty(this.version === undefined ? 'package' : 'version')}</p>`}`
   }
 }
 customElements.define('why-dialog', WhyDialog)

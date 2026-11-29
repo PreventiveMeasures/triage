@@ -124,14 +124,21 @@ test('a lockfile\'s chains are told as what depends on what, its roots its proje
   const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
   const Dialog = customElements.get('why-dialog'), dialog = new Dialog()
   Object.assign(dialog, { _current: true, packageKey: 'ms', version: '2.0.0', lockfile: 'org/one/web/package-lock.json', graph: null })
-  assert.match(text(dialog.render()), /<span>org\/one\/web\/package-lock\.json<\/span>[^]*<p class="empty">Reading the lockfile…<\/p>/u, 'while it is read')
+  const reading = dialog.render()
+  assert.match(text(reading), /aria-busy=true[^]*<span>org\/one\/web\/package-lock\.json<\/span>[^]*<p class="empty">Reading the lockfile…<\/p>/u, 'while it is read')
   dialog._error = 'GitHub has it no longer, or not to you.'
-  assert.match(text(dialog.render()), /<p class="empty">The lockfile couldn’t be read: GitHub has it no longer, or not to you\.<\/p>/u, 'or why not')
+  const failed = dialog.render()
+  assert.match(text(failed), /<p class="empty">The lockfile couldn’t be read: GitHub has it no longer, or not to you\.<\/p>/u, 'or why not')
+  assert.doesNotMatch(text(failed), /aria-busy=true/u)
   dialog.graph = lockfileWhy({ importers: { '.': { dependencies: ['debug@2.6.9'] }, 'packages/cli': { dependencies: ['ms@2.0.0'] } },
     packages: { 'debug@2.6.9': { name: 'debug', version: '2.6.9', dependencies: ['ms@2.0.0'] }, 'ms@2.0.0': { name: 'ms', version: '2.0.0', dependencies: [] } } },
   { name: 'ms', versions: ['2.0.0'] })
   dialog.layout = layoutWhy(dialog.graph)
-  const markup = text(dialog.render())
+  const loaded = dialog.render()
+  // Lit keeps an element where the template it renders is the same: the
+  // <dialog> firstUpdated opened as a modal, not one put in its place, closed.
+  assert.ok(reading.strings === loaded.strings && failed.strings === loaded.strings, 'one <dialog> as it is read, fails and is read')
+  const markup = text(loaded)
   assert.match(markup, /4 packages · org\/one\/web\/package-lock\.json<\/span>\s*<span>↓ depends on<\/span>/u)
   assert.match(markup, /aria-label=Package dependency chains\. Arrows point from dependent to dependency\./u)
   assert.doesNotMatch(markup, /imports|Imported by|App source|Entry point|bundle scope/u, 'none of a bundle\'s words')
