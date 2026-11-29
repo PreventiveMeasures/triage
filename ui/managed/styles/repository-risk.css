@@ -126,8 +126,9 @@
 .risk-files-head .risk-tabs { margin-bottom: 0; }
 .risk-files-head h2 { margin: 0; font-size: .875rem; font-weight: 600; }
 .risk-files .risk-repos > li:last-child { border-bottom: 0; }
-/* The results' tabs and controls stay at the top of the scroll pane
-   (common.css .manage-list) as the rows scroll under them. */
+/* The results' tabs and controls, on one line, wrapping where they don't
+   fit, stay at the top of the scroll pane (common.css .manage-list) as the
+   rows scroll under them. */
 .risk-results-head {
   position: sticky;
   top: 0;
@@ -136,6 +137,10 @@
   background: var(--bg);
 }
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
+.risk-results-head .risk-tabs { margin-bottom: 0; }
+/* The search and its count, taking what the line leaves, onto a line of
+   their own where that's under 18rem. */
+.risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
 /* The shadow root has no link colors of its own: an advisory's link is the
    accent's, a package's name the text's, neither the browser's, visited or
    not. */
