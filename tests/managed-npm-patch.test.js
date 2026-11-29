@@ -129,6 +129,27 @@ test('a patch is read as git writes a diff, and applied as pnpm applies it: each
   assert.equal(texts(patchedFiles(files({ 'w.js': 'a\nb\n' }), ofCrlf))['w.js'], 'a\nc\r\n', 'one of LFs too, its line added with its CR')
 })
 
+// A mode git writes, 644 or 755, is a file's executable bit, which every pnpm sets as the patch says (pnpm 10.34.9,
+// 11.28.13 and 12.21.0 alike): made executable or not, whatever its `old mode` says, created executable, and kept as
+// it was where the patch changes its lines or renames it.
+test('a patch makes a file executable, or no longer, as every pnpm does', () => {
+  const read = (patch, before) => patchedFiles(files(before), parsePatch(patch)).map(({ path, executable }) => [path, executable ?? false])
+  const plain = { 'a.js': 'a\n' }, run = [{ path: 'run.sh', bytes: Buffer.from('run\n'), executable: true }]
+  assert.deepEqual(read('diff --git a/a.js b/a.js\nold mode 100644\nnew mode 100755\n', plain), [['a.js', true]])
+  assert.deepEqual(read('diff --git a/a.js b/a.js\nold mode 100755\nnew mode 100644\n', plain), [['a.js', false]], 'its old mode none of pnpm checks')
+  assert.equal(patchedFiles(run, parsePatch('diff --git a/run.sh b/run.sh\nold mode 100755\nnew mode 100644\n'))[0].executable, undefined)
+  assert.deepEqual(read('diff --git a/a.js b/b.js\nold mode 100644\nnew mode 100755\nsimilarity index 100%\nrename from a.js\nrename to b.js\n', plain), [['b.js', true]])
+  assert.deepEqual(read('diff --git a/d.sh b/d.sh\nnew file mode 100755\n--- /dev/null\n+++ b/d.sh\n@@ -0,0 +1 @@\n+d\n', plain), [['a.js', false], ['d.sh', true]])
+  const changed = patchedFiles(run, parsePatch('diff --git a/run.sh b/run.sh\n--- a/run.sh\n+++ b/run.sh\n@@ -1 +1 @@\n-run\n+RUN\n'))
+  assert.deepEqual(changed.map(({ path, bytes, executable }) => [path, Buffer.from(bytes).toString(), executable]), [['run.sh', 'RUN\n', true]], 'kept where its lines change')
+  assert.deepEqual(patchedFiles(run, parsePatch('diff --git a/run.sh b/go.sh\nsimilarity index 100%\nrename from run.sh\nrename to go.sh\n'))[0], { path: 'go.sh', bytes: run[0].bytes, executable: true },
+    'and where it is renamed')
+  assert.throws(() => parsePatch('diff --git a/x.js b/x.js\nnew mode 100755\n'), failure('patch-unreadable'), 'a `new mode` line alone, which pnpm 12 alone applies')
+  for (const patch of ['diff --git a/x.js b/x.js\nold mode 100644\nnew mode 120000\n', 'diff --git a/x.js b/x.js\nnew file mode 120000\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n']) {
+    assert.throws(() => parsePatch(patch), failure('patch-unsupported'), 'a symlink\'s mode')
+  }
+})
+
 test('a patch of bytes, of a file outside the package, or that its lines miscount isn\'t read', () => {
   const head = 'diff --git a/x.bin b/x.bin\nindex 1111111..2222222 100644\n'
   assert.throws(() => parsePatch(`${head}GIT binary patch\nliteral 3\nKcmZ?\n`), failure('patch-unsupported'))

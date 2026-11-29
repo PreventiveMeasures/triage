@@ -13,7 +13,7 @@ import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { SHA } from './github-values.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
-import { MAX_NPM_JSON_LENGTH, NpmPackageError, npmFileRows } from './npm-packages.ts'
+import { MAX_NPM_JSON_LENGTH, NpmPackageError, npmExecutablePaths, npmFileRows } from './npm-packages.ts'
 import { type NpmLoad, loadPlaces, readTarballFiles, sharedLoad } from './npm-loads.ts'
 
 // What a directory may hold, bounded apart from a package's (npm-packages.ts),
@@ -72,16 +72,19 @@ export function loadRepositoryCodeBody(input: RepositoryCodeInput, tarball: (sym
   const places = loadPlaces(listed)
   const maxLength = Math.min(MAX_REPOSITORY_CODE_JSON_LENGTH, places * MAX_NPM_JSON_LENGTH)
   return sharedLoad(`repository ${repoId} ${repo} ${commit} ${path} ${tree}`, async () => {
-    let files
-    try { files = npmFileRows(await readTarballFiles(await tarball(symlinksAbove), { ...REPOSITORY_TAR, symlinksAbove }), maxLength) }
-    catch (err) { throw directoryError(err) }
-    return encodeBrotli(Buffer.from(JSON.stringify({ repoId, repo, commit, path, tree, files })))
+    let executable, files
+    try {
+      const read = await readTarballFiles(await tarball(symlinksAbove), { ...REPOSITORY_TAR, symlinksAbove })
+      files = npmFileRows(read, maxLength)
+      executable = npmExecutablePaths(read)
+    } catch (err) { throw directoryError(err) }
+    return encodeBrotli(Buffer.from(JSON.stringify({ repoId, repo, commit, path, tree, files, executable })))
   }, 'repository-busy', { places })
 }
 
 // The form of the bodies kept, bumped as what a body holds changes
 // (npmFileRows): one kept in another is none to read.
-const KEPT_CODE_VERSION = 2
+const KEPT_CODE_VERSION = 3
 // The largest body kept. Source text runs, as brotli's JSON, to a third of
 // its bytes or less, and a directory's binary files are named, not held, so
 // this keeps one of some 200 MiB of text: nearly every directory that opens

@@ -70,10 +70,10 @@ The patch is read only where:
 
 - the reader may read all of that repository, with their own GitHub access, which is checked again after GitHub answers;
 - the file hashes to the lockfile's hash of it, as pnpm hashes it: a sha256 in hex of its text with its CRLFs read as LFs, any other CR kept;
-- it is as git writes a diff, of no file's bytes (a binary patch) and of no file outside the package.
+- it is as git writes a diff, of no file's bytes (a binary patch), of no mode but 644 and 755, and of no file outside the package.
 
 It is applied as pnpm applies it (the patch-package code pnpm 10 and 11 bundle): each file it deletes, creates, renames or changes, each hunk found in the file as it was, where its header says, else as many as 20 lines either side, its lines matched but for the whitespace they end in, the lines it keeps left as the file has them, and the lines it adds as the patch has them, CRs and all. The review page says why where it doesn't apply.
-What it changes of a file's mode isn't shown.
+A file it makes executable, or no longer, is so, as every pnpm makes it, and Compare marks it +x or −x; a `new mode` line with no `old mode` isn't read, as pnpm 12 alone applies one.
 
 The Dependencies tab and a pull request's popup link a patched version to its review where its patch's file is known, against the version it patches where that was one, and mark it **patched**; its line count is of its files as the patch changes them, the patch read as its review page reads it, so a version patched against itself counts the patch's lines alone.
 A review keeps where its patch was read, so one listed under **My reviews** or a team's **Reviews** opens as patched for a reader who may still read that repository.
