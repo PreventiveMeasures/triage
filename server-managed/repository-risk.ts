@@ -25,7 +25,12 @@
 // lockfile locks that it covers, for the page to blend them into npm's; one
 // whose alerts couldn't be had tells why, and the scan goes on. Its GitHub
 // Actions are told once its lockfiles are, the references they make
-// resolved as the scan goes on (repository-actions.ts).
+// resolved as the scan goes on (repository-actions.ts). And what Stasis
+// reaches of each of its stasis.config.json files, as its dependency review
+// has a build tell it (stasis-dependencies.ts), told once its lockfiles are:
+// the versions a build installs, or that it is still to be made, which isn't
+// waited for, its page asking for it again (GET
+// /api/admin/repositories/risk/stasis), or why it failed.
 import type { LockfileFormat } from '@preventive/upstream/github.js'
 import { type ActionsSource, type Severity, npmMalwareAdvisory } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../common/managed/npm-packages.js'
@@ -38,7 +43,7 @@ import { type DownloadsSource, readyingDownloads } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, BUSY_RETRIES, BUSY_WAIT_MS, RISK_KEPT_MS, type RiskFailure, assessPackage, failureOf, isBusy } from './repository-risk-assess.ts'
 import { type AdvisoryRow, type Audit, type AuditSource, auditLockfiles } from './repository-risk-audit.ts'
 import { type DependabotRead, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
-  readRepository } from './repository-risk-read.ts'
+  type StasisConfigsRead, readRepository } from './repository-risk-read.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { type ActionAnswers, type ActionLine, type ActionRef, type WorkflowLine, type WorkflowsLine, type WorkflowsRead, actionsLines, answerWeight,
   lockedNames, resolvingActions } from './repository-actions.ts'
@@ -98,6 +103,7 @@ export type RepositoryRiskLine =
     & ({ published: string | null; severity: Severity | null; score: number; findings: { id: string; severity: Severity; takenDown?: true }[] } | RiskFailure))
   | ({ type: 'advisories'; repo: number; path: string } & ({ advisories: AdvisoryRow[] } | RiskFailure))
   | ({ type: 'dependabot'; repo: number } & ({ alerts: DependabotAlertRow[] } | RiskFailure))
+  | ({ type: 'stasis'; repo: number } & StasisConfigsRead)
   | WorkflowsLine | WorkflowLine | ActionLine
   | { type: 'done' }
   // The scan stopped for its part's time (repositoryRiskLines `partMs`), what
@@ -330,6 +336,7 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
     scan.lines.add(line)
     if ('packages' in line) assessLater(scan, line.packages)
   }
+  if (read.stasis) scan.lines.add({ type: 'stasis', repo: repo.repoId, ...read.stasis })
   const refs = read.actions ? tellActions(scan, repo, read.actions, lockfiles) : []
   for (const [at, { line }] of lockfiles.entries()) {
     if (scan.signal.aborted) return

@@ -1259,6 +1259,11 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       { name: 'minimist', version: '1.2.5', source: 'registry' }, { name: 'internal-utils', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/example/internal-utils.git' },
     ] },
     { type: 'lockfile', repo: first!.id, path: 'docs/bun.lock', format: 'bun', error: 'unsupported-format' },
+    // Its stasis.config.json files: one built, one still to be (serveRiskStasisFixture).
+    { type: 'stasis', repo: first!.id, configs: [
+      { path: 'stasis.config.json', dependencies: [{ name: 'event-stream', version: '3.3.6' }, { name: 'minimist', version: '1.2.5' }] },
+      { path: 'apps/web/stasis.config.json', pending: true },
+    ] },
     ...fixtureWorkflows(first!.id, first!.fullName.split('/')[0]!, ['left-pad', 'lodash', 'event-stream', 'minimist', 'internal-utils']),
     { type: 'advisories', repo: first!.id, path: 'package-lock.json', advisories: [
       advisory('event-stream', 'GHSA-mh6f-8j2x-4483', 'Critical severity vulnerability that affects event-stream and flatmap-stream', 'critical', ['CWE-506'], '=3.3.6', ['3.3.6']),
@@ -1296,7 +1301,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
   ]
   // Those of the repositories scanned, and of the packages their lockfiles lock.
   const names = new Set(lines.flatMap(line => line.type === 'lockfile' && scanned.has(line.repo!) ? (line.packages ?? []).map(pkg => pkg.name) : []))
-  const told = lines.filter(line => line.type === 'repo' ? scanned.has(line.id!) : ['lockfile', 'advisories', 'dependabot', 'workflows', 'workflow'].includes(line.type) ? scanned.has(line.repo!)
+  const told = lines.filter(line => line.type === 'repo' ? scanned.has(line.id!) : ['lockfile', 'advisories', 'dependabot', 'workflows', 'workflow', 'stasis'].includes(line.type) ? scanned.has(line.repo!)
     : line.type === 'action' ? scanned.has(first!.id) : line.type !== 'risk' || names.has(line.name!))
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
   let at = 0
@@ -1305,6 +1310,16 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     else { clearInterval(timer); res.end() }
   }, 400)
   res.on('close', () => { clearInterval(timer) })
+  return true
+}
+
+// What Stasis reaches of the first repository's stasis.config.json files, as
+// a risk scan's page asks again for those still to be built: the one still
+// pending built by then, as lodash and left-pad.
+function serveRiskStasisFixture(url: URL, method: string, res: ServerResponse): boolean {
+  if (url.pathname !== '/api/admin/repositories/risk/stasis' || method !== 'GET') return false
+  const reached = [{ name: 'lodash', version: '4.17.21' }, { name: 'left-pad', version: '1.3.0' }]
+  sendJson(res, 200, { configs: url.searchParams.getAll('path').map(path => path === 'apps/web/stasis.config.json' ? { path, dependencies: reached } : { path, error: 'no-config' }) })
   return true
 }
 
@@ -1343,7 +1358,7 @@ async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: 
     return
   }
   if (url.pathname === '/api/admin/reports/set-opening' && method === 'POST') { await setFixtureOpening(req, res); return }
-  if (serveReportLocation(url, res) || serveRiskFixture(url, method, res)) return
+  if (serveReportLocation(url, res) || serveRiskFixture(url, method, res) || serveRiskStasisFixture(url, method, res)) return
   if (url.pathname.startsWith('/api/admin/reports/')) {
     if (method !== 'GET') { send405(res); return }
     const id = decodeURIComponent(url.pathname.slice('/api/admin/reports/'.length))

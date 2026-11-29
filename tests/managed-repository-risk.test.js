@@ -194,9 +194,9 @@ test('a package’s risk is its most severe finding', () => {
 // of GitHub and npm is noted, each advisories request's packages in
 // `audited`.
 function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone = {} } = {}) {
-  const audited = [], listed = [], opened = [], read = [], scoped = new Set(), versions = []
+  const audited = [], listed = [], opened = [], read = [], scoped = new Set(), stasisAsked = [], versions = []
   return {
-    opened, listed, read, versions, scoped, audited,
+    opened, listed, read, versions, scoped, audited, stasisAsked,
     repos: () => Promise.resolve(Object.entries(repos).map(([id, repo]) => ({ repoId: Number(id), fullName: repo.fullName, ...repo.paths && { paths: repo.paths } }))),
     async open({ repoId }) {
       await setImmediate()
@@ -213,7 +213,14 @@ function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone
         },
         recheck: () => repo.revoked ? Promise.reject(repo.revoked instanceof Error ? repo.revoked : new GithubApiError(404, 'no-repository')) : Promise.resolve(),
         ...'dependabot' in repo && { dependabot: () => repo.dependabot instanceof Error ? Promise.reject(repo.dependabot)
-          : Promise.resolve({ alerts: repo.dependabot, recheck: () => repo.dependabotRevoked ? Promise.reject(repo.dependabotRevoked) : Promise.resolve() }) } }
+          : Promise.resolve({ alerts: repo.dependabot, recheck: () => repo.dependabotRevoked ? Promise.reject(repo.dependabotRevoked) : Promise.resolve() }) },
+        // Its files (`tree`), and what Stasis reaches of each config (`stasis`, by path), pending where unnamed.
+        ...'tree' in repo && { files: () => repo.tree instanceof Error ? Promise.reject(repo.tree) : Promise.resolve(repo.tree),
+          stasis(config) {
+            stasisAsked.push(`${repoId}:${config}`)
+            const told = repo.stasis?.[config]
+            return told instanceof Error ? Promise.reject(told) : Promise.resolve(told ?? { status: 'pending' })
+          } } }
     },
     teamScoped: name => Promise.resolve(scoped.has(name)),
     version(name, version) {
@@ -843,6 +850,38 @@ test('a team\'s repository tells the Dependabot alerts of its directories, or ab
   assert.deepEqual(alerts.map(alert => alert.manifest), ['pnpm-lock.yaml', 'packages/app/package.json'])
 })
 
+test('a repository\'s stasis.config.json files are told once its lockfiles are, each what Stasis reaches of it: the versions it installs, its build still to be made, or why it failed', async () => {
+  const reached = [{ name: 'left-pad', version: '1.3.0', integrity: 'sha512-x' }, { name: 'is-number', version: '7.0.0', patch: 'a'.repeat(64) }]
+  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'stasis.config.json', 'apps/web/stasis.config.json', 'apps/api/stasis.config.json',
+    'tools/stasis.config.json', 'node_modules/x/stasis.config.json', 'docs/stasis.config.json.md', 'src/index.ts'],
+  stasis: { 'stasis.config.json': { status: 'ready', dependencies: reached }, 'apps/api/stasis.config.json': { status: 'failed', error: 'commit-not-own', transient: false },
+    'tools/stasis.config.json': new GithubApiError(502, 'github-unreachable') } } }, () => Promise.resolve(noneFound))
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual(lines.find(line => line.type === 'stasis'), { type: 'stasis', repo: 1, configs: [
+    { path: 'stasis.config.json', dependencies: reached },
+    { path: 'apps/web/stasis.config.json', pending: true },
+    { path: 'apps/api/stasis.config.json', error: 'stasis-failed', detail: 'commit-not-own' },
+    { path: 'tools/stasis.config.json', error: 'github-unreachable' },
+  ] }, 'none under a node_modules, nor another file of the name')
+  assert.deepEqual(lines.filter(line => line.type !== 'risk').map(line => line.type), ['repos', 'repo', 'lockfile', 'stasis', 'advisories', 'done'])
+  assert.equal(source.stasisAsked.length, 4, 'each asked once')
+})
+
+test('a team\'s repository tells the stasis.config.json files of its directories, or above them, as its lockfiles', async () => {
+  const source = sourceOf({ 1: { ...onePnpmRepo[1], paths: ['apps/web'], tree: ['stasis.config.json', 'apps/web/stasis.config.json', 'apps/web/sub/stasis.config.json',
+    'apps/api/stasis.config.json'] } }, () => Promise.resolve(noneFound))
+  const { configs } = (await Array.fromAsync(scan(source))).find(line => line.type === 'stasis')
+  assert.deepEqual(configs.map(config => config.path), ['stasis.config.json', 'apps/web/stasis.config.json', 'apps/web/sub/stasis.config.json'])
+})
+
+test('a repository whose files couldn\'t be listed tells why in its Stasis line; one with no stasis.config.json, or read with no Stasis, tells none', async () => {
+  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: new GithubApiError(429, 'github-rate-limited') }, 2: { ...onePnpmRepo[1], fullName: 'org/two', tree: ['pnpm-lock.yaml'] },
+    3: { ...onePnpmRepo[1], fullName: 'org/three' } }, () => Promise.resolve(noneFound))
+  const lines = (await Array.fromAsync(scan(source))).filter(line => line.type === 'stasis')
+  assert.deepEqual(lines, [{ type: 'stasis', repo: 1, error: 'github-rate-limited' }])
+  assert.deepEqual(source.stasisAsked, [], 'no build asked for of none')
+})
+
 test('a scan that fails as a whole throws once its lines are read', async () => {
   const source = { repos: () => Promise.reject(new Error('database gone')), open: assert.fail, version: assert.fail, assess: assert.fail }
   await assert.rejects(Array.fromAsync(scan(source)), /database gone/u)
@@ -916,6 +955,23 @@ test('repository risk is answered to admins alone, as lines', async t => {
   assert.equal((await ask({ method: 'POST' })).status, 405)
   const manager = await server(t, 'manage')
   assert.equal((await manager()).status, 403)
+})
+
+test('what Stasis reaches of a repository\'s stasis.config.json files at a commit is asked of admins alone, of a connected repository, by up to 50 paths', async t => {
+  const ask = await server(t, 'admin')
+  const commit = 'a'.repeat(40)
+  const asked = `/stasis?repoId=1&commit=${commit}&path=stasis.config.json`
+  const distinct = count => Array.from({ length: count }, (_, at) => `&path=d${at}/stasis.config.json`).join('')
+  for (const query of ['/stasis', `/stasis?repoId=1&commit=${commit}`, '/stasis?repoId=1&path=stasis.config.json', `/stasis?repoId=x&commit=${commit}&path=stasis.config.json`,
+    `/stasis?repoId=1&commit=${'A'.repeat(40)}&path=stasis.config.json`, `/stasis?repoId=1&commit=${commit}&path=package.json`,
+    `/stasis?repoId=1&commit=${commit}&path=node_modules/x/stasis.config.json`, `${asked}&path=stasis.config.json`, `/stasis?repoId=1&commit=${commit}${distinct(51)}`]) {
+    assert.equal((await ask({ query })).status, 400, query)
+  }
+  assert.equal((await ask({ query: `/stasis?repoId=1&commit=${commit}${distinct(50)}` })).status, 404, 'fifty asked at once, of none connected')
+  assert.equal((await ask({ query: asked, signedIn: false })).status, 401)
+  assert.equal((await ask({ query: asked, method: 'POST' })).status, 405)
+  const manager = await server(t, 'manage')
+  assert.equal((await manager({ query: asked })).status, 403)
 })
 
 test('repository risk reads a team’s repositories or one, where there is such a team or connected repository', async t => {

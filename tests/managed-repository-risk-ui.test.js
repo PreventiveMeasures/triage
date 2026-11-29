@@ -386,19 +386,21 @@ test('a repository a later part fails to read, as its access is withdrawn, has w
   assert.deepEqual([page._repos.get(1).error, page._repos.get(1).lockfiles, page._packages.size], ['no-repository', null, 0])
 })
 
-test('a team is chosen among buttons, as the scope is, where there are five or fewer, else from a list', () => {
+test('a team is chosen among buttons, as the scope is, where there are five or fewer, else from a list, hidden ones not offered', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
-  const teams = count => Array.from({ length: count }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: at === 1 }))
+  // With a hidden one besides, never offered nor counted.
+  const teams = count => [...Array.from({ length: count }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: false })), { id: 'h', name: 'Hidden', hidden: true }]
   const picker = () => templateText(page.render()).match(/<div class="risk-scope" role="group" aria-label="Which team">.*?<\/div>|<select aria-label="Which team".*?<\/select>/su)?.[0]
   page._choose('team', 't2')
   assert.match(picker(), /^<select/u, 'a list while the teams load')
   page._choices = { teams: teams(5), repos: [] }
   const buttons = [...picker().matchAll(/aria-pressed=(\w+)[^]*?team\.id\)>([^<]+)<\/button>/gu)].map(([, pressed, name]) => [name, pressed === 'true'])
-  assert.deepEqual(buttons, [['Team 0', false], ['Team 1 (hidden)', false], ['Team 2', true], ['Team 3', false], ['Team 4', false]])
+  assert.deepEqual(buttons, [['Team 0', false], ['Team 1', false], ['Team 2', true], ['Team 3', false], ['Team 4', false]])
   page._choices = { teams: teams(6), repos: [] }
   assert.match(picker(), /^<select/u, 'six: a list')
   assert.match(picker(), /<option value=t5/u)
-  page._choices = { teams: [], repos: [] }
+  assert.doesNotMatch(picker(), /Hidden|value=h\b/u)
+  page._choices = { teams: teams(0), repos: [] }
   assert.match(picker(), /^<select[^]*Choose a team/u, 'none: the list, empty')
   // A scan of it done, the team chosen again keeps what it found; another doesn't.
   page._state = 'done'
@@ -407,6 +409,17 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
   assert.deepEqual([page._state, page._repos.size], ['done', 1])
   page._choose('team', 't3')
   assert.deepEqual([page._state, page._repos.size], ['idle', 0])
+})
+
+test('teams are offered those with the most repositories first, a repository counted once however many of its directories a team holds', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const team = (id, ...repoIds) => ({ id, name: `Team ${id}`, hidden: false, repos: repoIds.map((repoId, at) => ({ repoId, fullName: `org/${repoId}`, path: `dir${at}` })) })
+  page._choose('team')
+  const offered = () => [...templateText(page.render()).matchAll(/team\.id\)>Team (\w+)<\/button>|<option value=(\w+)/gu)].map(([, button, option]) => button ?? option)
+  page._choices = { teams: [team('a', 1), team('b', 1, 1, 1), team('c', 1, 2, 3), team('d'), team('e', 4, 5)], repos: [] }
+  assert.deepEqual(offered(), ['c', 'e', 'a', 'b', 'd'], 'as buttons, ties as listed')
+  page._choices = { teams: [...page._choices.teams, team('f', 6, 7, 8, 9)], repos: [] }
+  assert.deepEqual(offered(), ['f', 'c', 'e', 'a', 'b', 'd'], 'in the list alike')
 })
 
 test('packages are shown all in one list, or those production takes, or those only devDependencies need, as toggled beside the filter, malware either way', () => {
@@ -726,6 +739,9 @@ test('the page scans the scope its route names, a team to choose where it names 
   assert.deepEqual(shown(), ['team', '', null], 'one to choose')
   follow({ riskScope: 'team', riskTarget: 'gone' })
   assert.deepEqual(shown(), ['team', '', 'team'])
+  page._choices = { ...riskChoices(), teams: [...riskChoices().teams, { id: 't3', slug: 'c3', name: 'Hidden', hidden: true }] }
+  follow({ riskScope: 'team', riskTarget: 'c3' })
+  assert.deepEqual(shown(), ['team', '', 'team'], 'a hidden one\'s link, as none\'s')
   assert.match(templateText(page.render()), /<p class="msg" role="status">This link’s team isn’t listed\. Choose a team\.<\/p>/u)
   follow({ riskScope: 'repo', riskTarget: 8 })
   assert.deepEqual(shown(), ['repo', '', 'repo'])
@@ -909,4 +925,116 @@ test('the results open on the advisories, packages and the Actions tab\'s rows f
   assert.match(templateText(page.render()), /<p class="msg">None flagged\.<\/p>/u)
   page._filter = 'all'
   assert.match(templateText(page.render()), />left-pad</u)
+})
+
+// A repository whose lockfile locks left-pad and chalk for production and
+// debug for development; a stasis.config.json whose build installs left-pad
+// and debug, and another still to be built.
+const stasisLines = [
+  { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+  { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+  { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' },
+    { name: 'debug', version: '4.4.0', source: 'registry', dev: true }, { name: 'chalk', version: '5.6.1', source: 'registry' }] },
+  { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'left-pad', version: '1.3.0' }, { name: 'debug', version: '4.4.0' }] },
+    { path: 'apps/web/stasis.config.json', pending: true }] },
+]
+// A toggle's buttons, `*` before the one pressed, each with its count.
+const toggled = (page, name) => [...(new RegExp(`aria-label=${name}>([^]*?)</div>`, 'u').exec(templateText(page.render()))?.[1] ?? '')
+  .matchAll(/aria-pressed=(\w+) @click=[^]*?\)>([^<]+)<span class="n">(\d+)/gu)].map(([, pressed, label, n]) => `${pressed === 'true' ? '*' : ''}${label} ${n}`)
+const advisoryOf = (name, versions, more = {}) => ({ id: `GHSA-${name}`, name, title: name, severity: 'high', url: null, range: '*', versions, malware: false, ...more })
+
+test('Stasis is a kind of packages and advisories of its own, before Prod, where a scan tells of stasis.config.json files: the versions their builds install', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  // Its packages all, rather than those flagged it opens on.
+  Object.assign(page, { _tab: 'packages', _filter: 'all' })
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Prod 2', 'Dev 1'], 'none before Stasis is told of')
+  page._apply(stasisLines[3])
+  assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Stasis 2', 'Prod 2', 'Dev 1'])
+  page._packageKind = 'stasis'
+  assert.deepEqual(page._rows().map(row => row.name).toSorted(), ['debug', 'left-pad'], 'those a build installs, dev or not')
+  const note = () => /<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1] ?? null
+  assert.match(note(), /<img src="\.\/stasis\.svg" alt="">[^]*?<span>Stasis is still building 1 project\.<\/span>[^]*?role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=2 aria-valuenow=1>[^]*?width: 50%[^]*?<span class="risk-builds-n">1\/2<\/span>/u,
+    'by Stasis\'s mark, as Dependabot\'s line, a bar of those made')
+  assert.doesNotMatch(note(), /failed/u)
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('chalk', ['5.6.1']),
+    advisoryOf('debug', ['4.4.0'])] })
+  page._tab = 'advisories'
+  page._kind = 'stasis'
+  assert.deepEqual(toggled(page, 'Which advisories'), ['All 3', '*Stasis 2', 'Prod 2', 'Dev 1', 'Actions 0'], 'after All, as the packages\'')
+  assert.deepEqual(page._advisoryRows().map(row => [row.name, [...row.versions], row.dev, [...row.usedIn]]).toSorted(),
+    [['debug', ['4.4.0'], false, ['org/one/package-lock.json']], ['left-pad', ['1.3.0'], false, ['org/one/package-lock.json']]])
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('chalk', ['5.6.1'], { malware: true })] })
+  assert.deepEqual(page._advisoryRows().map(row => row.name), ['chalk'], 'malware, of every kind')
+  // A new scan of none: Stasis given up, its kinds shown as Prod's and All's.
+  page._reset()
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
+})
+
+test('a scan\'s stasis.config.json files are on a tab of their own before its lockfiles\', where there are some, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  page._filesOpen = true
+  for (const line of [...stasisLines.slice(0, 3), { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
+    { type: 'repo', id: 2, commit: 'b'.repeat(40), lockfiles: [] }, { type: 'workflows', repo: 1, paths: [] }]) page._apply(line)
+  const tabs = () => [.../aria-label=Files>([^]*?)<\/div>/u.exec(filesShown(page))?.[1].matchAll(/role="tab"\s+aria-selected=(\w+)[^]*?\)>(\w+)/gu) ?? []]
+    .map(([, selected, label]) => `${selected === 'true' ? '*' : ''}${label}`)
+  assert.deepEqual(tabs(), ['*Lockfiles', 'Workflows'], 'none of Stasis before it is told of')
+  page._apply({ ...stasisLines[3], configs: [...stasisLines[3].configs, { path: 'tools/stasis.config.json', error: 'stasis-failed', detail: 'commit-not-own' }] })
+  assert.deepEqual(tabs(), ['Stasis', '*Lockfiles', 'Workflows'])
+  assert.match(filesShown(page), /aria-label="Stasis, lockfiles and workflows"|aria-label=Stasis, lockfiles and workflows>/u)
+  assert.doesNotMatch(filesShown(page), /stasis\.config\.json/u, 'not among the lockfiles')
+  page._files = 'stasis'
+  const shown = filesShown(page)
+  assert.match(shown, />Stasis<span class="n">3<\/span>/u, 'counted')
+  assert.deepEqual([...shown.matchAll(/class="risk-repo-name[^>]*>([^<]+)</gu)].map(([, name]) => name), ['org/one'], 'the repositories with some alone')
+  assert.match(shown, new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/stasis\\.config\\.json[^>]*>stasis\\.config\\.json</a><span class="risk-lockfile-meta">2 packages`, 'u'))
+  assert.match(shown, />apps\/web\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-pending">Building…<\/span>/u)
+  assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
+  assert.match(shown, /aria-label=Show repositories>[^]*?>Couldn’t be read<span class="n">1/u)
+  assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
+  Object.assign(page, { _tab: 'packages', _packageKind: 'stasis' })
+  assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
+    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=org\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)>1 build failed<\/span>/u,
+    'a failed one made, which and why in its tooltip')
+  page._files = 'lockfiles'
+  assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')
+  const stasis = page._metrics().find(metric => metric.label === 'Stasis')
+  assert.deepEqual([stasis.value, stasis.of, stasis.note], [1, 3, ['1 build still to be made, asked for again every 30 seconds while this page shows them.', '1 build failed.']])
+  // Its configs couldn't be listed: told so in their place.
+  page._files = 'stasis'
+  page._apply({ type: 'stasis', repo: 1, error: 'github-rate-limited' })
+  assert.match(filesShown(page), /<span class="mono">stasis\.config\.json<\/span><span class="risk-lockfile-meta"><span class="risk-error"[^>]*>GitHub rate limit reached/u)
+  assert.equal(page._metrics().find(metric => metric.label === 'Stasis').of, 0)
+})
+
+test('builds still to be made are asked for again, as at the commit read, what the server tells applied where that commit is still the one told', async t => {
+  const asked = []
+  let answer = { configs: [{ path: 'apps/web/stasis.config.json', dependencies: [{ name: 'chalk', version: '5.6.1' }] }] }
+  t.mock.method(globalThis, 'fetch', url => { asked.push(String(url)); return Promise.resolve(Response.json(answer)) })
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  for (const line of stasisLines) page._apply(line)
+  assert.equal(page._asking, null, 'none asked for again while the page isn\'t shown')
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.deepEqual(asked.map(url => new URL(url, 'https://triage.test').search), [`?repoId=1&commit=${'a'.repeat(40)}&path=apps%2Fweb%2Fstasis.config.json`], 'those still to be built alone')
+  assert.deepEqual([...page._stasisReach()].toSorted(), ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0'])
+  assert.equal(page._asking, null, 'none left to ask for')
+  // Its default branch moved on meanwhile: what the server tells of the old commit is left.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'apps/web/stasis.config.json', pending: true }] })
+  page._asking = { timer: null, controller: new AbortController() }
+  const polling = page._pollStasis()
+  page._apply({ type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] })
+  await polling
+  assert.equal(page._repos.get(1).stasis, null, 'forgotten with the commit it was read at')
+  // A failure to ask leaves them to the next time.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'apps/web/stasis.config.json', pending: true }] })
+  answer = null
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ error: 'github-unreachable' }, { status: 502 })))
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.equal(page._repos.get(1).stasis.configs.get('apps/web/stasis.config.json').pending, true)
 })

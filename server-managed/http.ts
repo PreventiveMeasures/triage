@@ -68,6 +68,8 @@
 //   POST /api/admin/repositories/remove → admin permanently removes a repo
 //   GET  /api/admin/repositories/risk[?team=|?repo=] → admin: each connected repo's npm lockfiles, or a team's or one repo's,
 //        their packages and what risk tells of each, Brotli-encoded ndjson as each is found; the reader leaving stops it | 400/401/403/404
+//   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=… → admin: what Stasis reaches of a repo's stasis.config.json
+//        files at a commit, each built as its dependency review builds it, a build still to be made asked for again | 400/401/403/404
 //   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
 //   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
 //   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
@@ -199,6 +201,7 @@ import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
+import { stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
@@ -249,7 +252,7 @@ import { eachOf } from './queue.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isStasisConfig, reviewedIn, scopeOf, stasisConfigs } from './lockfile-scope.ts'
-import { type StasisDependencyReader, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
+import { type StasisDependencyReader, type StasisRead, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
 import { type BundledVersion, bundleDependencies, installsBundle } from './bundle-dependency-reviews.ts'
 import { type CommentReviews, type ReviewBaselineStore, baselineFor, heldDependencies, reviewedDependencies, reviewedPackages } from './pull-dependency-reviews.ts'
 import { formattedPull, withFormatted } from './dependency-review-comments.ts'
@@ -308,6 +311,7 @@ const CONNECT_REPO_APP_PATH = '/api/admin/repositories/connect-app'
 const REPO_IMPACT_PATH = '/api/admin/repositories/impact'
 const REMOVE_REPO_PATH = '/api/admin/repositories/remove'
 const REPO_RISK_PATH = '/api/admin/repositories/risk'
+const REPO_RISK_STASIS_PATH = '/api/admin/repositories/risk/stasis'
 const ADMIN_REPORTS_PATH = '/api/admin/reports'
 const REPORT_SET_REPO_PATH = '/api/admin/reports/set-repo'
 const REPORT_SET_VISIBLE_PATH = '/api/admin/reports/set-visible'
@@ -3552,6 +3556,55 @@ async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<
   })
 }
 
+// What Stasis reaches of the stasis.config.json at `config` of `repo` at
+// `commit`, as its dependency review's reader has it (stasisReader): the
+// same builds, in the same worker, kept the same way. One not kept yet is
+// asked for with `token`, the reader's own, at no priority over a review's,
+// told the branch `branch` (none where `''`), whose history holds the
+// commit; none is waited for. One with no token to build it with fails, as
+// a review refuses it (readWholeRepositoryOf).
+async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullName: string }, token: string | null, commit: string, branch: string,
+  config: string): Promise<StasisRead> {
+  const reader = stasisReader(deps)
+  const read = await reader.read(repo.repoId, commit, config)
+  if (read.status !== 'pending') return read
+  if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
+  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, priority: 0 }])
+  return read
+}
+
+// GET /api/admin/repositories/risk/stasis?repoId=&commit=&path=…: what
+// Stasis reaches of the stasis.config.json files at `path`, up to
+// MAX_RISK_STASIS, of repository `repoId` at `commit`, as a risk scan tells
+// them (repository-risk-read.ts StasisConfigRow), for its page to ask again
+// while builds of them are still to be made, every 30 seconds as a dependency
+// review's page asks: each asked for again (riskStasis), lest it lapse
+// (stasis-dependencies.ts). For admins, with their own GitHub access, as the
+// scan reads the repository; a path naming no stasis.config.json in the
+// commit's tree told so (`no-config`).
+const MAX_RISK_STASIS = 50
+async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const s = await readAdminSession(res, deps, cookie)
+  if (!s) return
+  const commit = query.get('commit') ?? '', paths = query.getAll('path'), repoId = askedRepoId(query)
+  if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || paths.length === 0 || paths.length > MAX_RISK_STASIS || new Set(paths).size < paths.length
+    || !paths.every(isStasisConfig)) { sendJson(res, 400, { error: 'bad-request' }); return }
+  const repo = (await deps.db.listSelectedRepos()).find(item => item.repoId === repoId)
+  if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
+  try {
+    const reader = await repositoryReader(deps, s.user.id, repo)
+    const token = reader.readToken()
+    const tree = await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repoId))
+    if (!tree) { sendJson(res, 404, { error: 'no-commit' }); return }
+    const files = new Set(tree.files)
+    sendJson(res, 200, { configs: await Promise.all(paths.map(async path => (files.has(path)
+      ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' }))) })
+  } catch (err) {
+    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
+    throw err
+  }
+}
+
 // Where a scan in parts keeps its progress (repository-risk.ts
 // ScanProgress) under `key`, for a day; none where the page gave no scan id.
 function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
@@ -3572,7 +3625,9 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // repository's Dependabot alerts, open or dismissed, read with the App's
 // installation token where the admin's own access to it lets them see them on
 // GitHub (dependabot-access.ts); and its GitHub Actions, the references they
-// make resolved with the admin's own GitHub token (github-actions.ts). The
+// make resolved with the admin's own GitHub token (github-actions.ts); and
+// what Stasis reaches of each of its stasis.config.json files, as its
+// dependency review has them built (riskStasis). The
 // reader leaving, losing their admin role or
 // the server shutting down stops it.
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
@@ -3607,7 +3662,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     async open(repo) {
       const reader = await browser.reader(repo)
       const commit = await reader.commit('')
-      const client = createClient({ token: reader.readToken() })
+      const token = reader.readToken()
+      const client = createClient({ token })
       return {
         commit,
         lockfiles: async () => (await upstreamGithub(() => client.findRepoLockfiles({ repo: repo.fullName, sha: commit }))).lockfiles,
@@ -3617,6 +3673,10 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         dependabot: () => reader.dependabotAlerts(),
         workflows: () => reader.directory(WORKFLOWS_DIR, commit).then(({ entries }) => entries.filter(entry => entry.type === 'file' && /\.ya?ml$/iu.test(entry.name)).map(entry => entry.path),
           (error: unknown) => { if (error instanceof GithubApiError && error.status === 404) return []; throw error }),
+        // Its files as its tree lists them at the commit, kept by it, as its
+        // dependency review's settings read them (handleRepositoryLockfiles).
+        files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
+        stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config),
       }
     },
     // References resolved with the admin's token, and each one's advisories
@@ -5682,7 +5742,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 
 // The repositories' reads that are GETs of their query alone, by their paths.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
-  [REPO_RISK_PATH, handleRepositoryRisk], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
+  [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
   [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles],
