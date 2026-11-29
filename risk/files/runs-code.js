@@ -456,8 +456,18 @@ function read(code, at) {
   // ends; whether the strings since a program's name are its arguments, an
   // option or its value each, and whether the last is an option.
   let before = null, command = null, end = 0, option = false, program = false
+  // Those of the code around a template, kept while what its substitutions
+  // hold, which follows it whole (jsMatchAll), is read as code of its own.
+  const around = []
   for (const match of jsMatchAll(code, READS)) {
     const { 0: token, 1: text, groups, index } = match
+    while (around.length > 0 && index >= around.at(-1).end) ({ before, command, end, option, program } = around.pop())
+    if (index < end) {
+      around.push({ before, command, end, option, program })
+      before = command = null
+      option = program = false
+      end = index
+    }
     if (text === undefined) {
       for (const kind of CODE_KINDS) if (groups[kind]) at(kind, index)
       continue
