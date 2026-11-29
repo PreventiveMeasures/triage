@@ -232,6 +232,8 @@ td { padding-block: .35rem; vertical-align: top; }
   font-size: .75rem;
 }
 .risk-dependabot-failed { color: var(--high); }
+/* What Stasis's kind leaves out as yet, as small beneath the controls. */
+.risk-note { margin: .25rem 0 .5rem; color: var(--muted); font-size: .75rem; }
 .risk-error { color: var(--critical); }
 .risk-chip, .risk-score {
   display: inline-block;

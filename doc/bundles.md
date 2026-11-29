@@ -180,6 +180,18 @@ npm's downloads API answers about 40 lookups a minute, so a large scan goes at n
 Packages from git, files, or tarballs without an integrity are listed but not assessed.
 A package from another host is assessed as npm's package only when its lockfile integrity is npm's.
 
+### Stasis
+
+Where a repository has `stasis.config.json` files at the commit read, in the team's directories or above them, the scan has each built as its [dependency review](./dependency-review.md) builds one.
+It uses the same build worker and the same cache, so a configuration built for one is ready for the other.
+Each configuration is listed with the lockfiles, with how many packages its build installs, `Building…`, or why the build failed.
+A failed build counts as a file that couldn't be read.
+A build takes minutes and the scan doesn't wait for it: the page asks for builds still to be made every 30 seconds while it is open, as a dependency review's page does, and a build no page asks for again is given up after 2 minutes.
+A build is made with the admin's own GitHub token, after any a dependency review asked for.
+
+The packages and advisories then have a **Stasis** kind before Prod and Dev: the versions a build installs.
+Malware and a mirror's copy that differs from npm's show in it too, as in every kind.
+
 ### What it sends upstream
 
 - npm's registry: each lockfile's npm and mirror packages in one advisories request, version documents, and the downloads API.
@@ -187,7 +199,7 @@ A package from another host is assessed as npm's package only when its lockfile 
   A package, scoped or not, counts as public only when npm answers for it anonymously; that answer is kept for a month.
 - A private package's name is never sent to OSV or Socket.
 - Download counts are kept only for packages the downloads API counts, so a private package's zero is never stored with public counts.
-- GitHub: the repository, its lockfiles and its Dependabot alerts.
+- GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.

@@ -910,3 +910,95 @@ test('the results open on the advisories, packages and the Actions tab\'s rows f
   page._filter = 'all'
   assert.match(templateText(page.render()), />left-pad</u)
 })
+
+// A repository whose lockfile locks left-pad and chalk for production and
+// debug for development; a stasis.config.json whose build installs left-pad
+// and debug, and another still to be built.
+const stasisLines = [
+  { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+  { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+  { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' },
+    { name: 'debug', version: '4.4.0', source: 'registry', dev: true }, { name: 'chalk', version: '5.6.1', source: 'registry' }] },
+  { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'left-pad', version: '1.3.0' }, { name: 'debug', version: '4.4.0' }] },
+    { path: 'apps/web/stasis.config.json', pending: true }] },
+]
+// A toggle's buttons, `*` before the one pressed, each with its count.
+const toggled = (page, name) => [...(new RegExp(`aria-label=${name}>([^]*?)</div>`, 'u').exec(templateText(page.render()))?.[1] ?? '')
+  .matchAll(/aria-pressed=(\w+) @click=[^]*?\)>([^<]+)<span class="n">(\d+)/gu)].map(([, pressed, label, n]) => `${pressed === 'true' ? '*' : ''}${label} ${n}`)
+const advisoryOf = (name, versions, more = {}) => ({ id: `GHSA-${name}`, name, title: name, severity: 'high', url: null, range: '*', versions, malware: false, ...more })
+
+test('Stasis is a kind of packages and advisories of its own, before Prod, where a scan tells of stasis.config.json files: the versions their builds install', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  // Its packages all, rather than those flagged it opens on.
+  Object.assign(page, { _tab: 'packages', _filter: 'all' })
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Prod 2', 'Dev 1'], 'none before Stasis is told of')
+  page._apply(stasisLines[3])
+  assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Stasis 2', 'Prod 2', 'Dev 1'])
+  page._packageKind = 'stasis'
+  assert.deepEqual(page._rows().map(row => row.name).toSorted(), ['debug', 'left-pad'], 'those a build installs, dev or not')
+  assert.match(templateText(page.render()), /<p class="risk-note" role="status">Stasis is still building 1 stasis\.config\.json; their versions show once built\. <\/p>/u)
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('chalk', ['5.6.1']),
+    advisoryOf('debug', ['4.4.0'])] })
+  page._tab = 'advisories'
+  page._kind = 'stasis'
+  assert.deepEqual(toggled(page, 'Which advisories'), ['All 3', '*Stasis 2', 'Prod 2', 'Dev 1', 'Actions 0'], 'after All, as the packages\'')
+  assert.deepEqual(page._advisoryRows().map(row => [row.name, [...row.versions], row.dev, [...row.usedIn]]).toSorted(),
+    [['debug', ['4.4.0'], false, ['org/one/package-lock.json']], ['left-pad', ['1.3.0'], false, ['org/one/package-lock.json']]])
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('chalk', ['5.6.1'], { malware: true })] })
+  assert.deepEqual(page._advisoryRows().map(row => row.name), ['chalk'], 'malware, of every kind')
+  // A new scan of none: Stasis given up, its kinds shown as Prod's and All's.
+  page._reset()
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
+})
+
+test('a scan\'s stasis.config.json files are listed with its lockfiles, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  page._filesOpen = true
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  page._apply({ ...stasisLines[3], configs: [...stasisLines[3].configs, { path: 'tools/stasis.config.json', error: 'stasis-failed', detail: 'commit-not-own' }] })
+  const shown = filesShown(page)
+  assert.match(shown, new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/stasis\\.config\\.json[^>]*>stasis\\.config\\.json</a><span class="risk-lockfile-meta">stasis · 2 packages`, 'u'))
+  assert.match(shown, />apps\/web\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">stasis · <span class="risk-pending">Building…<\/span>/u)
+  assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">stasis · <span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
+  assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
+  assert.match(shown, /aria-label=Show repositories>[^]*?>Couldn’t be read<span class="n">1/u)
+  const stasis = page._metrics().find(metric => metric.label === 'Stasis')
+  assert.deepEqual([stasis.value, stasis.of, stasis.note], [1, 3, ['1 build still to be made, asked for again every 30 seconds while this page shows them.', '1 build failed.']])
+  // Its configs couldn't be listed: told so in their place.
+  page._apply({ type: 'stasis', repo: 1, error: 'github-rate-limited' })
+  assert.match(filesShown(page), /<span class="mono">stasis\.config\.json<\/span><span class="risk-lockfile-meta"><span class="risk-error"[^>]*>GitHub rate limit reached/u)
+  assert.equal(page._metrics().find(metric => metric.label === 'Stasis').of, 0)
+})
+
+test('builds still to be made are asked for again, as at the commit read, what the server tells applied where that commit is still the one told', async t => {
+  const asked = []
+  let answer = { configs: [{ path: 'apps/web/stasis.config.json', dependencies: [{ name: 'chalk', version: '5.6.1' }] }] }
+  t.mock.method(globalThis, 'fetch', url => { asked.push(String(url)); return Promise.resolve(Response.json(answer)) })
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  for (const line of stasisLines) page._apply(line)
+  assert.equal(page._asking, null, 'none asked for again while the page isn\'t shown')
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.deepEqual(asked.map(url => new URL(url, 'https://triage.test').search), [`?repoId=1&commit=${'a'.repeat(40)}&path=apps%2Fweb%2Fstasis.config.json`], 'those still to be built alone')
+  assert.deepEqual([...page._stasisReach()].toSorted(), ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0'])
+  assert.equal(page._asking, null, 'none left to ask for')
+  // Its default branch moved on meanwhile: what the server tells of the old commit is left.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'apps/web/stasis.config.json', pending: true }] })
+  page._asking = { timer: null, controller: new AbortController() }
+  const polling = page._pollStasis()
+  page._apply({ type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] })
+  await polling
+  assert.equal(page._repos.get(1).stasis, null, 'forgotten with the commit it was read at')
+  // A failure to ask leaves them to the next time.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'apps/web/stasis.config.json', pending: true }] })
+  answer = null
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ error: 'github-unreachable' }, { status: 502 })))
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.equal(page._repos.get(1).stasis.configs.get('apps/web/stasis.config.json').pending, true)
+})
