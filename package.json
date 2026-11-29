@@ -449,7 +449,7 @@
     "@preventive/publishers": "^1.1.0",
     "@preventive/report": "^1.0.1",
     "@preventive/sourcemap": "1.0.0-alpha.1",
-    "@preventive/upstream": "^1.9.1",
+    "@preventive/upstream": "^1.10.0",
     "css-tree": "^3.2.1",
     "oxc-minify": "^0.158.0",
     "oxc-parser": "^0.152.0",
