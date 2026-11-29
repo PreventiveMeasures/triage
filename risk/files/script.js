@@ -15,18 +15,31 @@ export const MINIFIED_AVERAGE = 110
 const MINIFIED_SPACES = .01
 // What a regular expression set aside holds.
 const REGEX = '\uE000'
+// JavaScript's strings, templates and regular expressions (the first group)
+// and its comments, a regular expression read where `context` (a lookbehind)
+// says one starts.
+// A hashbang, the file's first line (`#!/usr/bin/env node`), a comment, after
+// a byte order mark too, which node's ES module loader drops first. A
+// string's or template's escape may be a line continuation (`\` before a line
+// break, CRLF's whole).
+// Linear on any text: a regular expression's context looked back on only
+// before a `/`, a comment's leading blanks taken only from where they start,
+// and what is left open read to where it would end, a string or a regular
+// expression its line's end, a template or a comment the text's, rather than
+// tried again from each later quote or slash.
+const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*(?:\]|(?=\\?$)))+(?:\/[a-z]*|(?=\\?$))|"(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*(?:"|$)|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*(?:'|$)|\x60(?:[^\x60\\]|\\(?:\r\n|[\s\S]))*(?:\x60|(?![\s\S])))|(?<![ \t])[ \t]*(?:\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|\/\/.*|(?<![\s\S])\uFEFF?#!.*)[ \t]*`
+// A regular expression first where a value starts (after `=>`, `...`, an
+// operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a
+// quote in it (`/["']/`) starts no string; after a `)` too where it closes a
+// control-flow statement's condition, as jsMatchAll reads one.
+const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{};>+\-*/%^<~]|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
+// JavaScript's strings and regular expressions (the first group) and its
+// comments, for a reader that sets them aside (runs-code.js, hosts.js), read
+// through jsMatchAll, which tells a regular expression after a `)` from a
+// division.
+export const JS_STRING_OR_COMMENT = new RegExp(literalsSource(VALUE_STARTS), 'gmu')
 const JS = {
-  // A hashbang, the file's first line (`#!/usr/bin/env node`), a comment,
-  // after a byte order mark too, which node's ES module loader drops first.
-  // A string's or template's escape may be a line continuation (`\` before a
-  // line break, CRLF's whole).
-  // Linear on any text: a regular expression's context looked back on only
-  // before a `/`, a comment's leading blanks taken only from where they
-  // start, and what is left open read to where it would end, a string or a
-  // regular expression its line's end, a template or a comment the text's,
-  // rather than tried again from each later quote or slash.
-  // A regular expression first where a value starts (after `=>`, `...`, an operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a quote in it (`/["']/`) starts no string.
-  stringOrComment: /((?=\/)(?<=(?:^|\.\.\.|[(,=:[!&|?{};>+\-*/%^<~]|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)\/(?![/*])(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*(?:\]|(?=\\?$)))+(?:\/[a-z]*|(?=\\?$))|"(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*(?:"|$)|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*(?:'|$)|`(?:[^`\\]|\\(?:\r\n|[\s\S]))*(?:`|(?![\s\S])))|(?<![ \t])[ \t]*(?:\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|\/\/.*|(?<![\s\S])\uFEFF?#!.*)[ \t]*/gmu,
+  matchAll: text => jsMatchAll(text),
   // Beside punctuation (`a, b`, `x = 1`), not between two words, as
   // JavaScript tells a word's characters (`return a`, `var π`, `var \u03c0`),
   droppable: /(?<![\p{ID_Continue}$\\\u200C\u200D])[ \t]+|[ \t]+(?![\p{ID_Continue}$\\\u200C\u200D])/gu,
@@ -35,9 +48,10 @@ const JS = {
   needed: (code, index, run) => ('+-/'.includes(code[index - 1]) && code[index + run.length] === code[index - 1])
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
+// No `//` comments, so `url(https://…)` is code.
+const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
 const CSS = {
-  // No `//` comments, so `url(https://…)` is code.
-  stringOrComment: /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu,
+  matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Beside braces, `;`, `,`, `>`, parentheses, after `:` (`a { color: red }`)
   // and beside a selector's `+` or `~` (`.a + .b`), not those a selector or a
   // value needs (`.a .b`, `1px solid #fff`, `a :hover`),
@@ -47,9 +61,85 @@ const CSS = {
   needed: (code, index, run, depth) => /[+~]/u.test(code[index - 1] + code[index + run.length])
     && (depth > 0 || /^\s*--[^:]*:/u.test(code.slice(Math.max(...['{', ';', '}'].map(end => code.lastIndexOf(end, index))) + 1, index))),
 }
-// JavaScript's strings and regular expressions (the first group) and its
-// comments, for a reader that sets them aside (runs-code.js, hosts.js).
-export const JS_STRING_OR_COMMENT = JS.stringOrComment
+
+// A `/` after a `)`, blanks between or none, that starts no comment: a regular
+// expression's where the `)` closes a control-flow statement's condition (`if
+// (x) /["]/.test(s)`, `while (i--) /'/.test(s)`), else a division's (`(a) /
+// b`), told apart by the parentheses before it, which no lookbehind can
+// match. Its group the last.
+const AFTER_PARENTHESIS = String.raw`(?=\/)(?<=\)[ \t]*)(\/)(?![/*])`
+// A `(` opening a condition: after `if`, `while`, `for` (`for await` too) or
+// `with`, a word of its own (not `x.if(`, `elif(`), blanks between.
+const CONDITION = /(?<=(?<![\p{ID_Continue}$.#])(?:if|while|with|for(?:\s+await)?)\s*)\(/uy
+// What a match that is neither a string nor a reader's own starts with: a
+// comment's `//` or `/*`, or a hashbang, blanks before it.
+const COMMENT = /^[ \t]*(?:\/[/*]|\uFEFF?#!)/u
+// How jsMatchAll reads a text for a reader's alternatives (a pattern's
+// source): by JS_STRING_OR_COMMENT's, theirs, and AFTER_PARENTHESIS last
+// (`scan`, its group `slash`); and at that `/`, by the same with a regular
+// expression read wherever one starts (`regex`). Each made once.
+const READERS = new Map()
+function readerOf(alternatives) {
+  let reader = READERS.get(alternatives)
+  if (!reader) {
+    const theirs = alternatives === '' ? '' : `|${alternatives}`
+    const scan = new RegExp(`${JS_STRING_OR_COMMENT.source}${theirs}|${AFTER_PARENTHESIS}`, 'gmu')
+    reader = { scan, slash: new RegExp(`${scan.source}|`, 'u').exec('').length - 1, regex: new RegExp(`${literalsSource('')}${theirs}`, 'muy') }
+    READERS.set(alternatives, reader)
+  }
+  return reader
+}
+// Each of JavaScript's strings, regular expressions and comments in a text, as
+// JS_STRING_OR_COMMENT matches them (the first group a string's, a template's
+// or a regular expression's), and each match of a reader's `alternatives` (a
+// pattern's source, read with JS_STRING_OR_COMMENT's flags) in its code, in
+// order from `from` on, as matchAll finds them; but a regular expression
+// after the `)` closing a control-flow statement's condition read as one, by
+// the parentheses in the code before it (AFTER_PARENTHESIS), a reader's own
+// matches' among them, a string's, a regular expression's or a comment's not.
+// Linear on any text as JS_STRING_OR_COMMENT is: what is matched is never
+// matched again, nor the code between read twice.
+export function* jsMatchAll(text, alternatives = '', from = 0) {
+  const { scan, slash, regex } = readerOf(alternatives)
+  // Whether each parenthesis open opens a condition and whether the last one
+  // closed did; where the next `)` and `(` are, each at or past where the
+  // code was read to when it was found; and how far the code is read.
+  const open = []
+  let closed = false, closes = text.indexOf(')', from), opens = text.indexOf('(', from), read = from
+  for (let at = from; ;) {
+    scan.lastIndex = at
+    const match = scan.exec(text)
+    if (match === null) return
+    // The parentheses in the code before it, a reader's own match's among it.
+    for (;;) {
+      if (opens !== -1 && opens < read) opens = text.indexOf('(', read)
+      if (closes !== -1 && closes < read) closes = text.indexOf(')', read)
+      const next = closes === -1 || (opens !== -1 && opens < closes) ? opens : closes
+      if (next === -1 || next >= match.index) break
+      if (next === opens) {
+        CONDITION.lastIndex = next
+        open.push(CONDITION.test(text))
+      } else closed = open.pop() === true
+      read = next + 1
+    }
+    read = match.index
+    let found = match
+    if (match[slash] !== undefined) {
+      regex.lastIndex = match.index
+      found = closed ? regex.exec(text) : null
+    }
+    // A division, its `/` code.
+    if (found === null) {
+      at = match.index + 1
+      continue
+    }
+    // A string's, a regular expression's or a comment's text no code.
+    const end = found.index + found[0].length
+    if (found[1] !== undefined || COMMENT.test(found[0])) read = end
+    yield found
+    at = Math.max(end, found.index + 1)
+  }
+}
 // A stylesheet's by its name, else JavaScript's for a script by its name, or
 // for any other where node runs it as one (`script`).
 export const minifiable = (path, script = false) => /\.css$/iu.test(path) ? CSS : script || /\.[cm]?js$/iu.test(path) ? JS : null
@@ -59,13 +149,19 @@ export const minifiable = (path, script = false) => /\.css$/iu.test(path) ? CSS 
 const MINIFIED_READ = 4 * 1024 * 1024
 // Its code's lines' average length where they are minified into short ones,
 // else 0, told by its first MINIFIED_READ characters.
-export function minifiedAverage(whole, { stringOrComment, droppable, needed }) {
+export function minifiedAverage(whole, { matchAll, droppable, needed }) {
   const text = whole.length > MINIFIED_READ ? whole.slice(0, whole.lastIndexOf('\n', MINIFIED_READ) + 1 || MINIFIED_READ) : whole
   // Its lines of code alone, as long as what is on them: a comment set aside
   // leaves nothing but its line breaks, a string or template `""` and its, a
   // regular expression `/REGEX/`, so the code either side stays apart.
-  const lines = text.replaceAll(stringOrComment, (match, string) => (string === undefined ? '' : string[0] === '/' ? `/${REGEX}/` : '""') + match.replaceAll(/[^\n]/gu, ''))
-    .replaceAll(/^[ \t]+/gmu, '')
+  const parts = []
+  let from = 0
+  for (const { 0: match, 1: string, index } of matchAll(text)) {
+    parts.push(text.slice(from, index), string === undefined ? '' : string[0] === '/' ? `/${REGEX}/` : '""', match.replaceAll(/[^\n]/gu, ''))
+    from = index + match.length
+  }
+  parts.push(text.slice(from))
+  const lines = parts.join('').replaceAll(/^[ \t]+/gmu, '')
     .split('\n').filter(line => line.trim() !== '')
   const code = lines.join('\n'), length = code.length - (lines.length - 1)
   // Counted by character: a run aligning `=` is as many spaces as it is wide.
