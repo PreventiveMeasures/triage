@@ -165,6 +165,20 @@ test('tarballs read as npm and pnpm lay them out, whatever their top directory',
     [['b.js', 'b'], ['index.js', '1']], 'the same file at one path again, at the top or under another top directory, read once beside that one\'s own')
 })
 
+// Every file is read, whether or not an installer installs it: npm and pnpm 12 skip a hard link and pnpm 10 and 11
+// write it empty, but tar gives it its target's bytes.
+test('a hard link is read as a file with its target\'s bytes, and a file stored as `package/.` at `package`', () => {
+  const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString()])
+  assert.deepEqual(read([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' },
+    { name: 'package/again.js', type: '1', linkname: 'package/index.js' }, { name: 'other/real.js', type: '1', linkname: './package/real.js' }]),
+  [['again.js', 'real'], ['index.js', 'real'], ['real.js', 'real']], 'a link to a link, and one under another top directory at a path the same file holds')
+  assert.deepEqual(read([{ name: 'package/index.js', data: '1' }, { name: 'package/link', type: '2', linkname: 'index.js' },
+    { name: 'package/hard', type: '1', linkname: 'package/link' }]), [['index.js', '1']], 'a hard link to a symlink is that symlink again')
+  assert.deepEqual(read([{ name: 'package/.', data: 'file' }]), [['package', 'file']], 'at its name in the archive, as no installer installs it')
+  assert.throws(() => readNpmTar(tar([{ name: 'package/real.js', data: 'real' }, { name: 'other/real.js', data: 'fake' },
+    { name: 'package/x', type: '1', linkname: 'package/real.js' }])), (err) => err instanceof NpmPackageError && err.message === 'tarball-conflict')
+})
+
 test('a tarball installers would install other than one set of files from is refused, never read as one of them does', () => {
   const conflict = (err) => err instanceof NpmPackageError && err.status === 422 && err.message === 'tarball-conflict'
   for (const [entries, why] of [
@@ -173,8 +187,9 @@ test('a tarball installers would install other than one set of files from is ref
     [[{ name: 'package/index.js', data: '1' }, { name: 'other/index.js', data: 'other' }], 'two top directories with files that differ at one path, the last of which installers install'],
     [[{ name: 'package/lib', data: 'file' }, { name: 'other/lib/a.js', data: 'a' }], 'a file within another, which npm keeps and pnpm makes a directory'],
     [[{ name: 'other/lib/a.js', data: 'a' }, { name: 'package/lib', data: 'file' }], 'a file where another lies within it'],
-    [[{ name: 'package/.', data: 'file' }], "a file at the package's own place"],
-    [[{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' }], 'a hard link, an empty file under pnpm 10 and 11, none under npm'],
+    [[{ name: 'package/real.js', data: 'real' }, { name: 'other/index.js', type: '1', linkname: 'package/real.js' }, { name: 'package/index.js', data: '1' }],
+      'a hard link with other bytes than the file at its path'],
+    [[{ name: 'package/.', data: 'file' }, { name: 'other/package', data: 'other' }], 'a file stored as `package/.` at a path another file holds'],
   ]) assert.throws(() => readNpmTar(tar(entries)), conflict, why)
   assert.deepEqual(readNpmTar(tar([{ name: 'package/', type: '5' }, { name: 'link', type: '2', linkname: 'package/index.js' }, { name: 'package/index.js', data: '' },
     { name: 'other/index.js', type: '2', linkname: '../package/index.js' }])).map(file => file.path), ['index.js'], 'a directory or a symlink skipped, as every installer skips it')

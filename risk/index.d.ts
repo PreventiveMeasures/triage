@@ -187,14 +187,14 @@ export function npmMalwareAdvisory(advisory: { id?: string | undefined; aliases?
 
 export function npmFileRisk(path: string, text: string | null, bytes?: number, script?: boolean): unknown
 
-// The files a tar archive's entries install, by package path, as npm and pnpm
+// Every file a tar archive's entries hold, by package path, as npm and pnpm
 // lay them out (npm/tarball.js): each entry's name as stored past its first
 // component, whatever that is, and a file under no directory at its name, as
-// pnpm installs it. `refuse` is called, and throws, with `tarball-conflict`
-// where installers would install other than these files, or one of several
-// (two at one path that differ, a file within another, a hard link), and with
-// `package-too-large` past `maxFiles` files or `maxBytes` bytes.
-export function npmTarLayout(entries: Iterable<Pick<Entry, 'storedName' | 'type' | 'data'>>, bounds: { maxFiles: number; maxBytes: number },
+// pnpm installs it; a hard link is a file with its target's bytes. `refuse` is
+// called, and throws, with `tarball-conflict` where the files conflict (two at
+// one path that differ, a file within another), and with `package-too-large`
+// past `maxFiles` files or `maxBytes` bytes.
+export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname'>>, bounds: { maxFiles: number; maxBytes: number },
   refuse: (code: 'tarball-conflict' | 'package-too-large') => never): Map<string, Uint8Array>
 
 // GitHub Actions (actions/), a workflow GitHub can't run thrown as

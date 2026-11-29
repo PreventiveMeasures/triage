@@ -33,28 +33,32 @@ export function npmTarPath(storedName) {
 
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, at) => byte === b[at])
 
-// The files a tar archive's entries install, by package path (npmTarPath):
-// their bytes. Where installers would install other than these, or one of
-// several, it is refused as `tarball-conflict`, rather than read as one of
-// them: two files at one path, unless their bytes are the same (npm and pnpm
-// install the last, so a file under another top directory, or at the top,
-// replaces one under `package/` there); a file where another lies within it,
-// as in a directory (npm keeps the file, pnpm the directory); a file at the
-// package's own place; and a hard link (pnpm 10 and 11 write an empty file,
-// npm and pnpm 12 none). Directories, symlinks and devices hold no file and
-// are skipped, as every installer skips them. Past `maxFiles` files or
-// `maxBytes` bytes, `package-too-large`. `refuse(code)` throws.
+// Every file a tar archive holds, by package path (npmTarPath): its bytes,
+// whether or not an installer installs it. A hard link is a file with its
+// target's bytes, as tar has it (npm and pnpm 12 skip it, pnpm 10 and 11
+// write it empty); a file at the package's own place (`package/.`) sits at
+// its name in the archive. Where the archive's own files conflict, it is
+// refused as `tarball-conflict`, rather than read as one installer does: two
+// files at one path, unless their bytes are the same (npm and pnpm install the
+// last, so a file under another top directory, or at the top, replaces one
+// under `package/` there); and a file where another lies within it, as in a
+// directory (npm keeps the file, pnpm the directory). Directories, symlinks
+// (a hard link to one among them) and devices hold no bytes of their own.
+// Past `maxFiles` files or `maxBytes` bytes, `package-too-large`.
+// `refuse(code)` throws.
 export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
   const files = new Map()
   // The paths laid out as a tree, each name a file's bytes or a directory's
   // Map, so each path is walked once to find a file and a directory at one place.
   const root = new Map()
+  // Each file's bytes by its name in the archive, which a hard link names.
+  const named = new Map()
   let total = 0
-  for (const { storedName, type, data } of entries) {
-    if (type === 'hardlink') refuse('tarball-conflict')
-    if (type !== 'file' && type !== 'contiguous-file') continue
-    const path = npmTarPath(storedName)
-    if (path === '') refuse('tarball-conflict')
+  for (const { name, storedName, type, data, linkname } of entries) {
+    const bytes = type === 'hardlink' ? named.get(linkname) : type === 'file' || type === 'contiguous-file' ? data : undefined
+    if (bytes === undefined) continue
+    named.set(name, bytes)
+    const path = npmTarPath(storedName) || name
     const segments = path.split('/')
     let at = root
     for (let i = 0; i < segments.length - 1; i++) {
@@ -65,12 +69,12 @@ export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
     }
     const seen = at.get(segments.at(-1))
     if (seen !== undefined) {
-      if (seen instanceof Map || !sameBytes(seen, data)) refuse('tarball-conflict')
+      if (seen instanceof Map || !sameBytes(seen, bytes)) refuse('tarball-conflict')
       continue
     }
-    at.set(segments.at(-1), data)
-    files.set(path, data)
-    total += data.length
+    at.set(segments.at(-1), bytes)
+    files.set(path, bytes)
+    total += bytes.length
     if (files.size > maxFiles || total > maxBytes) refuse('package-too-large')
   }
   return files

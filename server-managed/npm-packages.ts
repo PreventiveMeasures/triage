@@ -397,11 +397,12 @@ export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFi
 // read by @preventive/archive, which refuses one malformed, a name or a
 // symlink that would climb out of it -- a symlink past `symlinksAbove` levels
 // above it, none unless given -- and a name repeated as another entry, and
-// gives up past `maxEntries` before reading on. Where installers would
-// install other than these files, or one of several (two that differ at one
-// path, as under two top directories, a file within another, a hard link),
-// it is refused as `tarball-conflict`, never read as one installer does.
-// Directories, symlinks and devices hold no file content and are skipped.
+// gives up past `maxEntries` before reading on. Every file is read, whether
+// or not an installer installs it, a hard link as its target's bytes. Where
+// the files conflict (two that differ at one path, as under two top
+// directories, a file within another), it is refused as `tarball-conflict`,
+// never read as one installer does. Directories, symlinks and devices hold no
+// file content and are skipped.
 export function readNpmTar(tar: Uint8Array, { symlinksAbove = 0, maxEntries = MAX_NPM_TAR_ENTRIES, maxFiles = MAX_NPM_PACKAGE_FILES,
   maxBytes = MAX_NPM_PACKAGE_BYTES }: TarReading = {}): NpmPackageFile[] {
   let entries: Entry[]

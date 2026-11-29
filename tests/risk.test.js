@@ -1034,8 +1034,8 @@ test('a tarball is read as installers lay it out, and refused where they would i
     { name: 'index.js', data: "module.exports = 'other'" }]))
   shadowed.doc.dist.integrity = `sha512-${createHash('sha512').update(shadowed.tgz).digest('base64')}`
   await assert.rejects(npmTarballVersion(shadowed.tgz), /tarball-conflict/u, 'a file at the top, which pnpm installs over the one at its path and npm leaves out')
-  const linked = gzipSync(tar([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' }]))
-  await assert.rejects(npmTarballVersion(linked), /tarball-conflict/u, 'a hard link, an empty file under pnpm 10 and 11, none under npm')
+  const linked = await npmTarballVersion(gzipSync(tar([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' }])))
+  assert.deepEqual(linked.json.sources, ['index.js', 'real.js'], "a hard link read as a file with its target's bytes, though npm skips it and pnpm 10 and 11 write it empty")
   npm(t, [{ name: 'shadowed', versions: [shadowed] }])
   await assert.rejects(assessNpm('shadowed', '1.0.0', { now: NOW, downloads: false }), error => error instanceof NpmRiskError && error.code === 'tarball-conflict')
 })
