@@ -118,7 +118,7 @@ test("a team's Risk tab is its managers' and admins' alone, last, scanning the t
       `${role}: last, counting none`)
     const shown = text(renderWorkspaceContent(context, 'risk'))
     assert.match(shown, /<bundle-slide-header[^]*aria-selected=true\s+data-action=workspace-risk>Risk</u, `${role}: under the team's header`)
-    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a><\/managed-admin-repo-risk>/u)
+    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a\s+\.installTooltips=root => installShadowTooltipListener\(root[^]*?><\/managed-admin-repo-risk>/u, `${role}: its tooltips wired`)
   }
   for (const session of [{ id: 's', role: 'triage' }, { id: 's', role: 'view' }, { id: 's', role: 'admin', publicShare: true }, null]) {
     const context = read(session)
