@@ -10,7 +10,7 @@ test('Stasis formats drive syntax and icons even without or despite a filename e
     ['commonjs-typescript', 'typescript', 'ts'], ['module-typescript', 'typescript', 'ts'],
     ['json', 'json', 'json'], ['solidity', 'solidity', 'solidity'],
     ['php', 'php', 'php'], ['rust', 'rust', 'rust'], ['shell', 'bash', 'shell'],
-    ['java', 'java', 'java'], ['objc', 'objectivec', 'objc'], ['objcpp', 'objectivec', 'objc'],
+    ['java', 'java', 'java'], ['swift', 'swift', 'swift'], ['objc', 'objectivec', 'objc'], ['objcpp', 'objectivec', 'objc'],
     ['c', 'c', 'c'], ['c-header', 'c', 'c'], ['cpp', 'cpp', 'cpp'], ['cpp-header', 'cpp', 'cpp'],
     ['ruby', 'ruby', 'ruby'], ['podfile', 'ruby', 'ruby'], ['podspec', 'ruby', 'ruby'],
     ['fastlane', 'ruby', 'ruby'], ['podfile-lock', 'yaml', 'yaml'], ['xml', 'markup', 'markup'],
@@ -112,4 +112,27 @@ test('Swift wears its bird by extension, or by the format Stasis records', () =>
   for (const path of ['ios/App/AppDelegate.swift', 'Package.swift', 'Sources/Main.SWIFT']) assert.equal(sourceFileType(path), 'swift', path)
   assert.equal(sourceFileType('ios/bin/example', 'swift'), 'swift', 'a recorded format, whatever the name')
   for (const [path, icon] of [['swift.js', 'js'], ['.swiftlint.yml', 'yaml'], ['swift', 'generic']]) assert.equal(sourceFileType(path), icon, path)
+})
+
+test('Swift highlights by extension and by the format Stasis records, interpolation coloured as code', () => {
+  for (const [path, format] of [['ios/AppDelegate.swift', undefined], ['Sources/App/MAIN.SWIFT', undefined], ['bin/example', 'swift']]) {
+    assert.equal(langForPath(path, format), 'swift', `${format}: ${path}`)
+  }
+  const html = highlight('import UIKit\n@objc func greet(_ name: String) -> String? {\n  return "Hello, \\(name.uppercased())!" // nil if empty\n}', 'swift')
+  assert.match(html, /class="token keyword">import/u)
+  assert.match(html, /class="token attribute atrule">@objc/u)
+  assert.match(html, /class="token function-definition function">greet/u)
+  assert.match(html, /class="token class-name">String/u)
+  assert.match(html, /class="token comment">\/\/ nil if empty/u)
+  // Inside the string, the interpolated expression is Swift again.
+  assert.match(html, /class="token interpolation">name<span class="token punctuation">\.<\/span><span class="token function">uppercased<\/span>/u)
+})
+
+test('a Swift string a bundle resolves links to its source; an interpolated one stays text', () => {
+  // Any Resources/ path resolves, so only the token rules keep the
+  // interpolated string's pieces from linking.
+  const resolve = value => value.startsWith('Resources/') ? `ios/${value}` : null
+  const html = highlight('let a = Bundle.main.path(forResource: "Resources/config.json")\nlet b = "Resources/\\(name).json"', 'swift', resolve)
+  assert.match(html, /data-bundle-source-link="ios\/Resources\/config.json"><span class="token string">"Resources\/config.json"<\/span><\/button>/u)
+  assert.equal(html.match(/data-bundle-source-link=/gu).length, 1)
 })

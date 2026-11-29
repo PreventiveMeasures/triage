@@ -47,6 +47,7 @@ const TAG_TO_LANG = {
   py: 'python', python: 'python', py3: 'python', python3: 'python',
   php: 'php', phtml: 'php',
   java: 'java',
+  swift: 'swift',
   cpp: 'cpp', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp', 'h++': 'cpp', h: 'cpp',
   c: 'c',
   objc: 'objectivec', objectivec: 'objectivec', 'objective-c': 'objectivec', m: 'objectivec', mm: 'objectivec',

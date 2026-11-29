@@ -16,6 +16,7 @@ const EXT_TO_LANG = {
   rb: 'ruby',
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
+  swift: 'swift',
   // .h is claimed by C, C++ and Objective-C alike. The C++ grammar
   // extends the C one, so it is the superset that colours a header
   // from any of the three; the C grammar would leave a C++ header's
@@ -33,7 +34,7 @@ const FORMAT_TO_LANG = {
   module: 'javascript', commonjs: 'javascript',
   'module-typescript': 'typescript', 'commonjs-typescript': 'typescript',
   json: 'json', solidity: 'solidity', php: 'php', shell: 'bash', rust: 'rust',
-  java: 'java', objc: 'objectivec', objcpp: 'objectivec',
+  java: 'java', swift: 'swift', objc: 'objectivec', objcpp: 'objectivec',
   c: 'c', 'c-header': 'c', cpp: 'cpp', 'cpp-header': 'cpp',
   ruby: 'ruby', podspec: 'ruby', podfile: 'ruby', fastlane: 'ruby',
   'podfile-lock': 'yaml', xml: 'markup',
