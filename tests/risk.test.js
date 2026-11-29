@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import vm from 'node:vm'
 import { gzipSync } from 'node:zlib'
 import { ArchiveError } from '@preventive/archive/tar.js'
 import publishers from '@preventive/publishers/npm.js'
@@ -1237,6 +1238,61 @@ test('a text read for regular expressions after conditions reads in time as its 
     [`${'/* c */\n'.repeat(1e5)}if(x)/"/;eval(1)\n`, 1e5 + 1],
     [`x.${'/* c */\n'.repeat(1e5)}if(x)/ eval(1) /2\n`, 1e5 + 1],
     [`${'x. if(x) '.repeat(1e5)}\neval(1)\n`, 2],
+  ]) {
+    const { runsCode } = npmFileRisk('index.js', text, text.length)
+    assert.deepEqual(runsCode?.get('eval'), [line], text.slice(0, 20))
+  }
+})
+
+// A `/` after a `}` read as node reads it: a division after an object
+// literal's `}` on its line, a regular expression after a block's, and both
+// ways after any other, a function's, a class's or a TypeScript type's; and
+// a template's substitutions read to the `}` closing each, templates in them
+// too, a backtick or brace in a string in one aside (script.js jsMatchAll).
+// Each runs in node, and risk tells what it loads.
+test('a `/` after a `}`, and a template\'s substitutions to their `}`, read as node reads them or both ways: what node runs told', () => {
+  const loads = text => {
+    vm.runInNewContext(text, { require: () => ({ exec() {} }), a: 0, c: 0, i: 0, s: '', x: 0, y: 0 })
+    return npmFileRisk('index.js', text, text.length, true).stamps.some(({ name }) => name === 'child_process')
+  }
+  for (const text of ["const a = {} / 1; require('child_process').exec(x) // /", 'x = function () {} / 1; require("child_process").exec(y) // /',
+    'x = class {} / 1; require("child_process").exec(y) // /', 'x = {}\n/ 1; require("child_process").exec(y) // /', '({} / 1); require("child_process").exec(y) // /',
+    'x = c ? 1 : function () {} / "/" + require("child_process").exec(y)', 'l: function f() {} /"/.test(s); require("child_process").exec(y)',
+    'if (a) {}\n/"/.test(s); require("child_process").exec(y)', 'if (a) {} /"/.test(s); require("child_process").exec(y)', 'x = () => {}\n/"/.test(s); require("child_process").exec(y)',
+    'i++ / "/" + require("child_process").exec(y)', 'i-- / "/" + require("child_process").exec(y)', 'function f() { return /"/ }; require("child_process").exec(y)',
+    'if (a) /"/.test(s); require("child_process").exec(y)']) {
+    assert.equal(loads(text), true, `a / after a } or ), as node reads it: ${text}`)
+  }
+  for (const text of ['export async function f(): Promise<void> {}\n/"/.test(s); require("child_process").exec(y)\n', 'function g(): void {}\n/"/.test(s); require("child_process").exec(y)\n',
+    'class A extends B<C> {}\n/"/.test(s); require("child_process").exec(y)\n', 'type T = {}\n/"/.test(s); require("child_process").exec(y)\n']) {
+    assert.ok(npmFileRisk('index.ts', text, text.length).stamps.some(({ name }) => name === 'child_process'), `TypeScript's, as it runs its types stripped: ${text}`)
+  }
+  for (const text of ['const t = `${ "`" }`; require(\'child_process\').exec(y); const u = `z`', 'const t = `${require("child_process").exec(y)}`',
+    'const t = `${ "}" }`; require("child_process").exec(y); const u = `}`', 'const t = `${ {a: 1}.a }`; require("child_process").exec(y); const u = `}`',
+    'const t = `${ /`/.source }`; require("child_process").exec(y); const u = `z`', 'const t = `${ {} / 1 }`; require("child_process").exec(y) // /',
+    'const t = `a${`b${`c${"`"}`}`}`; require("child_process").exec(y); const u = `z`', 'const t = `a${`b${`c${require("child_process").exec(y)}`}`}`']) {
+    assert.equal(loads(text), true, `a template's substitutions to their }: ${text}`)
+  }
+  assert.deepEqual([...jsMatchAll('`a${`b${c}`}d` + /e/; x = {} / 1 / 2')].map(([, literal]) => literal), ['`a${}d`', '`b${}`', '/e/'],
+    'a template whole, its substitutions\' code left out, before what they hold; a division after an object literal')
+  const nested = 'const p = `${home}/${`x${y}`}\n/.npmrc`\n'
+  assert.deepEqual(npmFileRisk('index.js', nested, nested.length).runsCode, new Map([['credential-files', [2]]]), 'a template\'s text across a nested one, on its line')
+})
+
+test('a text read for braces and templates reads in time as its length, however deep or long its runs', { timeout: 10_000 }, () => {
+  for (const [text, line] of [
+    [`${'`${'.repeat(1e5)}eval(1)${'}`'.repeat(1e5)}\n`, 1],
+    [`${'`${"}"+'.repeat(1e5)}eval(1)${'}`'.repeat(1e5)}\n`, 1],
+    [`${'`${'.repeat(1e5)}eval(1)\n`, 1],
+    [`\`${'${x}'.repeat(1e5)}\`; eval(1)\n`, 1],
+    [`${'`'.repeat(1e6)}eval(1)\n`, 1],
+    [`${'}'.repeat(1e6)}eval(1)\n`, 1],
+    [`${'{'.repeat(1e6)}eval(1)\n`, 1],
+    [`${'}/'.repeat(5e5)}eval(1)\n`, 1],
+    [`${'x={}/'.repeat(2e5)}eval(1)\n`, 1],
+    [`${'x={}\n/['.repeat(1e5)}\neval(1)\n`, 1e5 + 2],
+    [`${'/'.repeat(1e6)}\neval(1)\n`, 2],
+    [`function f(){}/"/;${'"a"+`b`+'.repeat(1e5)}eval(1)\n`, 1],
   ]) {
     const { runsCode } = npmFileRisk('index.js', text, text.length)
     assert.deepEqual(runsCode?.get('eval'), [line], text.slice(0, 20))
