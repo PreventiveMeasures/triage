@@ -29,7 +29,9 @@ export function shownIds(advisory) {
 export const advisoryHref = advisory => typeof advisory.url === 'string' && /^https:\/\//iu.test(advisory.url) ? advisory.url : null
 
 // The GitHub page of the CVE `cve` it is named by: its own, where it is
-// the one GHSA among its ids; else, of a group of them OSV tells as one
+// the one GHSA among its ids, as upstream tells them since it keeps those of
+// the advisories OSV joins it with apart (`related`); else, of a group of
+// them OSV tells as one, as a scan kept from before tells it
 // (GHSA-37ch-88jc-xwx2 with GHSA-9wv6-86v2-598j, each of a CVE of its own),
 // GitHub's search for the CVE, which only GitHub's records tell apart.
 function cveHref(advisory, cve) {
@@ -49,14 +51,17 @@ const rangesOf = advisory => [...new Set([...advisory.ranges ?? [], ...advisory.
 // source rates none unrated, with its CVSS score; its title; its rows
 // `[label, value]`; and its source (`source`, `{ said, icon }`). Its rows:
 // the ranges it
-// affects (a list), the versions here it affects, its CWEs, and its ids
-// but `named` (a list). `advisory`: `{ id, title, url, severity,
-// unrated, malware, informational, cvss, aliases, range, ranges, versions,
-// cwe, source }`, each but `id` optional.
+// affects (a list), the versions here it affects, its CWEs, its ids but
+// `named` (a list), and those of the advisories it is related to (a list):
+// others OSV joins it with, GitHub's records telling them apart, of which
+// these versions may be none. `advisory`: `{ id, title, url, severity,
+// unrated, malware, informational, cvss, aliases, related, range, ranges,
+// versions, cwe, source }`, each but `id` optional.
 export function advisoryParts(advisory, named = shownIds(advisory)[0]) {
   const ranges = rangesOf(advisory)
   const others = [...new Set([advisory.id, ...advisory.aliases ?? []].filter(id => typeof id === 'string').map(id => isCve(id) ? id.toUpperCase() : id))]
     .filter(id => id.toUpperCase() !== named.toUpperCase())
+  const related = [...new Set((advisory.related ?? []).filter(id => typeof id === 'string'))].filter(id => !others.includes(id) && id.toUpperCase() !== named.toUpperCase())
   const level = advisory.malware ? 'critical' : !advisory.unrated && Object.hasOwn(SEVERITY_SAID, advisory.severity) ? advisory.severity : 'unrated'
   const kind = advisory.malware ? 'Malware' : advisory.informational ? `${advisory.informational[0].toUpperCase()}${advisory.informational.slice(1)}` : null
   return {
@@ -67,7 +72,8 @@ export function advisoryParts(advisory, named = shownIds(advisory)[0]) {
     rows: [ranges.length > 0 ? ['Affected', ranges] : null,
       advisory.versions?.length ? ['Versions', advisory.versions.join(', ')] : null,
       advisory.cwe?.length ? ['CWE', advisory.cwe.join(', ')] : null,
-      others.length > 0 ? ['Also', others] : null].filter(Boolean),
+      others.length > 0 ? ['Also', others] : null,
+      related.length > 0 ? ['Related', related] : null].filter(Boolean),
     source: advisory.source ? { said: ADVISORY_SOURCES[advisory.source] ?? advisory.source, icon: sourceIcon(advisory.source) } : null,
   }
 }

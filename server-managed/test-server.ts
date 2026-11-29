@@ -1240,9 +1240,9 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
   const commit = 'f'.repeat(40)
   const chalk = { name: 'chalk', version: '5.3.0', integrity: 'sha512-fixture' }
   // As npm tells one: its CVEs among its other ids, as the page names a GHSA of some by them.
-  const advisory = (name: string, id: string, title: string, severity: string, cwe: string[], range: string, versions: string[], aliases: string[] = []) => ({
-    ecosystem: 'npm', name, source: 'registry', id, ghsa: id, url: `https://github.com/advisories/${id}`, aliases, title, severity, cwe, range, versions,
-    malware: cwe.includes('CWE-506'),
+  const advisory = (name: string, id: string, title: string, severity: string, cwe: string[], range: string, versions: string[], aliases: string[] = [], related: string[] = []) => ({
+    ecosystem: 'npm', name, source: 'registry', id, ghsa: id, url: `https://github.com/advisories/${id}`, aliases, ...related.length > 0 ? { related } : {}, title, severity, cwe,
+    range, versions, malware: cwe.includes('CWE-506'),
   })
   // A Dependabot alert, as a scan tells it (repository-risk.ts DependabotAlertRow).
   const alert = (repo: string, number: number, manifest: string, name: string, ghsa: string, title: string, severity: string, range: string, versions: string[],
@@ -1274,8 +1274,8 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       // npm answers an advisory once a range it covers.
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8'], ['CVE-2021-44906']),
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5'], ['CVE-2021-44906']),
-      // As OSV tells it: one with the 2024 advisory GHSA-9wv6-86v2-598j, a CVE of its own each.
-      advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2024-45296', 'CVE-2026-4867', 'GHSA-9wv6-86v2-598j']),
+      // As upstream tells it: OSV joins it with the 2024 advisory GHSA-9wv6-86v2-598j, GitHub's records telling them apart, a CVE of its own each.
+      advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2026-4867'], ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j']),
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.

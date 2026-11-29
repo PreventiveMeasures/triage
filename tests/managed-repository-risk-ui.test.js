@@ -1250,3 +1250,14 @@ test('a repository GitHub has archived is left out, what an earlier part told of
   page._reset()
   assert.equal(page._archived.size, 0, 'a scan again asks afresh')
 })
+
+test('an advisory upstream tells apart from those OSV joins it with is named by its own CVE, linking to its own page, those it is related to beneath Related', () => {
+  // As upstream tells path-to-regexp's GHSA-37ch-88jc-xwx2 since it reads GitHub's own record of it.
+  const shown = templateText(advisoryId({ id: 'GHSA-37ch-88jc-xwx2', url: 'https://github.com/advisories/GHSA-37ch-88jc-xwx2', severity: 'high', aliases: ['CVE-2026-4867'],
+    related: ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j'], title: 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters' }))
+  assert.match(shown, /^<a class=risk-advisory risk-high href=https:\/\/github\.com\/advisories\/GHSA-37ch-88jc-xwx2 [^]*>CVE-2026-4867<svg/u, 'one line, to its own GHSA\'s page')
+  assert.doesNotMatch(shown, />CVE-2024-45296<svg/u)
+  assert.match(shown, /data-tooltip=CVE-2026-4867 · High\n[^]*\nAlso: GHSA-37ch-88jc-xwx2\nRelated: CVE-2024-45296, GHSA-9wv6-86v2-598j\s/u)
+  assert.match(shown, /<span class="advisory-tip-label">Related<\/span><div><div class="advisory-tip-line">CVE-2024-45296<\/div><div class="advisory-tip-line">GHSA-9wv6-86v2-598j<\/div><\/div>/u,
+    'a line each')
+})
