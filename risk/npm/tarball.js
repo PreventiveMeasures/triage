@@ -38,6 +38,32 @@ const sameBytes = (a, b) => a.length === b.length && a.every((byte, at) => byte 
 const sameFile = (a, b) => a.link === b.link && a.executable === b.executable && sameBytes(a.bytes, b.bytes)
 const encoder = new TextEncoder()
 
+// Two paths macOS or Windows may take as one, as they compare names in
+// either case and macOS normalized too, are one under some fold: NFC, lower,
+// upper, or lower then upper case, as JavaScript has no full case folding
+// (`ß` upper is `SS`, and `ẞ` lower is `ß`), then NFC again.
+const FOLDS = [path => path.normalize().toLowerCase().normalize(), path => path.normalize().toUpperCase().normalize(),
+  path => path.normalize().toLowerCase().toUpperCase().normalize()]
+
+// Lays `file` at `path` in `tree`, each name a file or a directory's Map, so
+// each path is walked once to find a file and a directory at one place, and
+// gives the file already there, if any. `tarball-conflict` where it lies past
+// a file, or a directory or a file that differs (sameFile) is there.
+function laidAt(tree, path, file, refuse) {
+  const segments = path.split('/')
+  let at = tree
+  for (let i = 0; i < segments.length - 1; i++) {
+    let next = at.get(segments[i])
+    if (next === undefined) at.set(segments[i], next = new Map())
+    else if (!(next instanceof Map)) refuse('tarball-conflict')
+    at = next
+  }
+  const seen = at.get(segments.at(-1))
+  if (seen === undefined) at.set(segments.at(-1), file)
+  else if (seen instanceof Map || seen !== file && !sameFile(seen, file)) refuse('tarball-conflict')
+  return seen
+}
+
 // Every file a tar archive holds, by package path (npmTarPath): `{ bytes }`,
 // whether or not an installer installs it, `executable` where its mode has an
 // execute bit; a symlink `{ bytes, link }`, its target as stored and that
@@ -48,15 +74,17 @@ const encoder = new TextEncoder()
 // files at one path, unless their bytes are the same (npm and pnpm install the
 // last, so a file under another top directory, or at the top, replaces one
 // under `package/` there); and a file where another lies within it, as in a
-// directory (npm keeps the file, pnpm the directory). Directories and devices
-// hold no bytes of their own.
+// directory (npm keeps the file, pnpm the directory). Unless `foldPaths` is
+// false, as for a repository's directory, so too where paths are one on macOS
+// or Windows (FOLDS), as `a.js` and `A.js` are; the same file at both is read
+// at both. Directories and devices hold no bytes of their own.
 // Past `maxFiles` files or `maxBytes` bytes, `package-too-large`.
 // `refuse(code)` throws.
-export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
+export function npmTarLayout(entries, { maxFiles, maxBytes, foldPaths = true }, refuse) {
   const files = new Map()
-  // The paths laid out as a tree, each name a file or a directory's
-  // Map, so each path is walked once to find a file and a directory at one place.
+  // The paths laid out as a tree (laidAt), and again as folded (FOLDS).
   const root = new Map()
+  const folded = new Map()
   // Each file by its name in the archive, which a hard link names.
   const named = new Map()
   let total = 0
@@ -66,20 +94,8 @@ export function npmTarLayout(entries, { maxFiles, maxBytes }, refuse) {
     if (file === undefined) continue
     named.set(name, file)
     const path = npmTarPath(storedName) || name
-    const segments = path.split('/')
-    let at = root
-    for (let i = 0; i < segments.length - 1; i++) {
-      let next = at.get(segments[i])
-      if (next === undefined) at.set(segments[i], next = new Map())
-      else if (!(next instanceof Map)) refuse('tarball-conflict')
-      at = next
-    }
-    const seen = at.get(segments.at(-1))
-    if (seen !== undefined) {
-      if (seen instanceof Map || !sameFile(seen, file)) refuse('tarball-conflict')
-      continue
-    }
-    at.set(segments.at(-1), file)
+    if (laidAt(root, path, file, refuse) !== undefined) continue
+    if (foldPaths) for (const fold of FOLDS) laidAt(folded, fold(path), file, refuse)
     files.set(path, file)
     total += file.bytes.length
     if (files.size > maxFiles || total > maxBytes) refuse('package-too-large')

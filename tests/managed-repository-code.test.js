@@ -323,6 +323,12 @@ test('a directory unpacks within its own bounds, past a package\'s, and no furth
   await assert.rejects(read(MAX_REPOSITORY_CODE_FILES + 1, 'c'.repeat(40)), err => err.status === 413 && err.message === 'directory-too-large')
 })
 
+test('a directory reads two files at paths differing only in case, as git holds them, where a package\'s are refused', async () => {
+  const tgz = gzipSync(tar([{ name: 'org-repo-aaaaaaa/README.md', data: 'a' }, { name: 'org-repo-aaaaaaa/readme.md', data: 'b' }]))
+  const load = loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: 'd'.repeat(40), listed: { files: 2, bytes: 2 } }, () => Promise.resolve(tgz))
+  try { assert.deepEqual(JSON.parse(brotliDecompressSync(await load.result).toString()).files, [['README.md', 1, 'a'], ['readme.md', 1, 'b']]) } finally { load.release() }
+})
+
 test('a directory past a package\'s bounds takes as many places among the active loads as packages its files would fill', async () => {
   const gate = Promise.withResolvers(), tgz = gzipSync(tar([{ name: 'org-repo-aaaaaaa/a', data: 'a' }]))
   const load = (tree, count, bytes) => loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: tree.repeat(40), listed: { files: count, bytes } },

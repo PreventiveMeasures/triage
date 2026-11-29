@@ -22,8 +22,9 @@ export const MAX_REPOSITORY_CODE_FILES = 80_000
 export const MAX_REPOSITORY_CODE_BYTES = 256 * 1024 * 1024
 // The tarball they come in, bounded in proportion as a package's is: its tar
 // stream, headers and padding included, and its entries, as many again as
-// files, as GitHub's has one for each directory too.
-const REPOSITORY_TAR = { maxFiles: MAX_REPOSITORY_CODE_FILES, maxBytes: MAX_REPOSITORY_CODE_BYTES, maxEntries: 2 * MAX_REPOSITORY_CODE_FILES, maxTarBytes: 384 * 1024 * 1024 }
+// files, as GitHub's has one for each directory too. Its paths are compared
+// as git holds them, which may differ only in case.
+const REPOSITORY_TAR = { maxFiles: MAX_REPOSITORY_CODE_FILES, maxBytes: MAX_REPOSITORY_CODE_BYTES, maxEntries: 2 * MAX_REPOSITORY_CODE_FILES, maxTarBytes: 384 * 1024 * 1024, foldPaths: false }
 // What the files may take as the viewer's JSON, written as one string: short
 // of the longest V8 holds (2^29 - 24 characters).
 const MAX_REPOSITORY_CODE_JSON_LENGTH = 384 * 1024 * 1024

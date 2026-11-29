@@ -392,8 +392,9 @@ export const npmExecutablePaths = (files: NpmPackageFile[]) => files.flatMap(fil
 export const pathOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 // How a tar stream is read (readNpmTar): how far its symlinks may climb above
-// it, and the entries, files and bytes it may hold, a package's unless given.
-export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFiles?: number; maxBytes?: number }
+// it, and the entries, files and bytes it may hold, a package's unless given;
+// and whether two paths one on macOS or Windows conflict (`foldPaths`), as they do unless given.
+export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFiles?: number; maxBytes?: number; foldPaths?: boolean }
 
 // The regular files of a tar stream, by package path, as npm and pnpm install
 // them (risk's npmTarLayout): each name as stored past its first component,
@@ -406,18 +407,19 @@ export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFi
 // or not an installer installs it, a hard link as its target's bytes, a
 // symlink for where it points. Where
 // the files conflict (two that differ at one path, as under two top
-// directories, a file within another), it is refused as `tarball-conflict`,
+// directories, or at two paths one on macOS or Windows unless `foldPaths` is
+// false, a file within another), it is refused as `tarball-conflict`,
 // never read as one installer does. Directories and devices hold no file
 // content and are skipped.
 export function readNpmTar(tar: Uint8Array, { symlinksAbove = NPM_SYMLINKS_ABOVE, maxEntries = MAX_NPM_TAR_ENTRIES, maxFiles = MAX_NPM_PACKAGE_FILES,
-  maxBytes = MAX_NPM_PACKAGE_BYTES }: TarReading = {}): NpmPackageFile[] {
+  maxBytes = MAX_NPM_PACKAGE_BYTES, foldPaths = true }: TarReading = {}): NpmPackageFile[] {
   let entries: Entry[]
   try { entries = unpack(tar, { maxEntries, symlinksAbove }) }
   catch (err) {
     if (err instanceof ArchiveError) throw err.limited ? new NpmPackageError(413, 'package-too-large') : new NpmPackageError(422, 'bad-tarball')
     throw err
   }
-  const files = npmTarLayout(entries, { maxFiles, maxBytes }, (code) => { throw new NpmPackageError(code === 'package-too-large' ? 413 : 422, code) })
+  const files = npmTarLayout(entries, { maxFiles, maxBytes, foldPaths }, (code) => { throw new NpmPackageError(code === 'package-too-large' ? 413 : 422, code) })
   return [...files].map(([path, file]) => ({ path, ...file })).toSorted((a, b) => pathOrder(a.path, b.path))
 }
 

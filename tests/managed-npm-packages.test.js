@@ -205,7 +205,17 @@ test('a tarball installers would install other than one set of files from is ref
     [[{ name: 'package/index.js', data: '' }, { name: 'other/index.js', type: '2', linkname: '../package/index.js' }], 'a symlink at a path a file holds'],
     [[{ name: 'package/a.js', type: '2', linkname: 'b.js' }, { name: 'other/a.js', type: '2', linkname: 'c.js' }], 'two symlinks at one path pointing apart'],
     [[{ name: 'package/lib', type: '2', linkname: 'src' }, { name: 'other/lib/a.js', data: 'a' }], 'a file past a symlink'],
+    [[{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '2' }], 'two files at paths differing in case, one on macOS and Windows'],
+    [[{ name: 'package/caf\u00E9.js', data: '1' }, { name: 'package/cafe\u0301.js', data: '2' }], 'NFC against NFD, one on macOS'],
+    [[{ name: 'package/stra\u00DFe.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ß` against `SS`'],
+    [[{ name: 'package/STRA\u1E9EE.js', data: '1' }, { name: 'package/STRASSE.js', data: '2' }], '`ẞ` against `SS`'],
+    [[{ name: 'package/\u212Aey.js', data: '1' }, { name: 'package/key.js', data: '2' }], 'the Kelvin sign against `k`'],
+    [[{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'package/RUN.sh', data: 'run' }], 'the same bytes across case, of another mode'],
+    [[{ name: 'package/lib', data: 'file' }, { name: 'package/Lib/a.js', data: 'a' }], 'a file against a directory across case'],
+    [[{ name: 'package/src/Lib/a.js', data: 'a' }, { name: 'package/SRC/lib', data: 'file' }], 'a directory against a file across case, deeper'],
   ]) assert.throws(() => readNpmTar(tar(entries)), conflict, why)
+  assert.deepEqual(readNpmTar(tar([{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '1' }])).map(file => file.path), ['Index.js', 'index.js'],
+    'the same file under two cases, which installs as either, read at both')
   assert.deepEqual(readNpmTar(tar([{ name: 'package/', type: '5' }, { name: 'link', type: '2', linkname: 'package/index.js' }, { name: 'package/index.js', data: '' },
     { name: 'package/fifo', type: '6' }, { name: 'other/link', type: '2', linkname: 'package/index.js' }])).map(file => [file.path, file.link]),
   [['index.js', undefined], ['link', 'package/index.js']], 'a directory and a device skipped, as they hold no bytes; a symlink twice at one path, to one target, read once')

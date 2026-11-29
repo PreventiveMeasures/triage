@@ -195,10 +195,12 @@ export const NPM_SYMLINKS_ABOVE: number
 // component, whatever that is, and a file under no directory at its name, as
 // pnpm installs it; a hard link is the file it names again, a symlink its
 // target as stored (`link`), a file with an execute bit `executable`. `refuse` is called, and throws, with
-// `tarball-conflict` where the files conflict (two at one path that differ, a
+// `tarball-conflict` where the files conflict (two at one path that differ,
+// or at two paths one on macOS or Windows unless `foldPaths` is false, a
 // file within another), and with `package-too-large` past `maxFiles` files or
 // `maxBytes` bytes.
-export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname' | 'mode'>>, bounds: { maxFiles: number; maxBytes: number },
+export function npmTarLayout(entries: Iterable<Pick<Entry, 'name' | 'storedName' | 'type' | 'data' | 'linkname' | 'mode'>>,
+  reading: { maxFiles: number; maxBytes: number; foldPaths?: boolean },
   refuse: (code: 'tarball-conflict' | 'package-too-large') => never): Map<string, { bytes: Uint8Array; link?: string; executable?: true }>
 
 // GitHub Actions (actions/), a workflow GitHub can't run thrown as
