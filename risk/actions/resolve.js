@@ -161,10 +161,12 @@ async function refOf(uses, info, source, tags) {
   return { commit: tagged, at: 'tag', findings }
 }
 
-// Whether a version a comment names is a tag on the commit, or one's line.
+// Whether the version or ref a comment names is a tag on the commit, a
+// version with or without its `v`, or a major or minor tag's line.
 function commentHolds(comment, named) {
-  const version = tagVersion(comment)
-  return named.some(tag => tag === comment || tag.replace(/^v/u, '') === comment.replace(/^v/u, '') || (version && version[2] === null && ofLine(version, tagVersion(tag))))
+  const unprefixed = text => text.replace(/^v/u, ''), version = tagVersion(comment)
+  return named.some(tag => tag === comment || (isVersion(comment) && isVersion(tag) && unprefixed(tag) === unprefixed(comment))
+    || (version && version[2] === null && ofLine(version, tagVersion(tag))))
 }
 
 // Whether the branch a comment names has the commit in its history; null

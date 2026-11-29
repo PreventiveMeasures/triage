@@ -39,11 +39,12 @@ export function readImage(text) {
   return { image: tagged ? named.slice(0, colon) : named, tag: tagged ? named.slice(colon + 1) : null, digest }
 }
 
-// The version a comment names, else the ref; null for neither.
+// The ref a comment names alone, whole (`# v1/maintenance`), else the
+// version it begins with (`# v4 is fine`); null for neither.
 function commentNamed(comment) {
   const text = typeof comment === 'string' ? comment.trim() : ''
   const ref = REF_COMMENT.exec(text)?.[1]
-  return VERSION_COMMENT.exec(text)?.[1] ?? (ref && !BAD_REF.test(ref) ? ref : null)
+  return ref && !BAD_REF.test(ref) ? ref : VERSION_COMMENT.exec(text)?.[1] ?? null
 }
 
 export const isWorkflowPath = path => /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(path)

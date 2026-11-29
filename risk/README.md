@@ -346,6 +346,7 @@ A finding in a resolved reference's own code also has the `file` it is in.
   - `untagged-commit`: no release, yellow.
   - `comment-mismatch`: the version a comment beside it names (`# v4.1.1`) is not one of its tags nor in their line, nor a branch with the commit in its history, orange.
     A comment naming a branch or a tag alone (`# main`, `# ratchet:owner/repo@main`) is held to it the same way: a tag of that name on the commit, or a branch of that name with the commit in its history.
+    Such a name is read whole, `# v1/maintenance` not as `v1`, and matched exactly: only a version's `v` is optional (`# 1.1.0` holds by `v1.1.0`, `# main` not by `vmain`).
     So `@sha # main` holds where main has the commit, and `@sha # v4` where v4 is a branch that has it, not a tag.
     A word that names no branch and no tag of the repository is a note, held to nothing.
   - A commit's key holds its comment (`owner/repo@sha # v4.1.1`, `owner/repo@sha # main`).
