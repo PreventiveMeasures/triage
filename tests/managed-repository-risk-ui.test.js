@@ -1072,4 +1072,7 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
     'not docs/, where only devDependencies need it')
   Object.assign(page, { _tab: 'advisories', _kind: 'stasis' })
   assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'an advisory\'s alike')
+  // One naming its lockfiles: those, though another is beside it.
+  page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
+  assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'the lockfile it names')
 })

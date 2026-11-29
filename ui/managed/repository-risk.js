@@ -174,7 +174,7 @@ const STASIS_ASKED = 50
 // StasisConfigRow): the versions its build installs (`dependencies`, null
 // till told), or that the build is still to be made, or why it failed.
 const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, pending: config.pending === true,
-  error: config.error ?? null, detail: config.detail ?? null })
+  error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null })
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
@@ -733,9 +733,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _stasisConfigs() { return [...this._repos.values()].flatMap(repo => [...repo.stasis?.configs.values() ?? []].map(config => ({ repo, config }))) }
 
   // The versions each lockfile's Stasis builds install (versionKey), by the
-  // lockfile (`usedIn`) beside a stasis.config.json, else nearest above it,
-  // as a workspace's is the root's; kept till Stasis or a repository's
-  // lockfiles tell otherwise (`_reach`, emptied then).
+  // lockfile (`usedIn`) a stasis.config.json names (`lockfiles`), else the
+  // one beside it, else the nearest above it, as a workspace's is the
+  // root's, as Stasis installs from them; kept till Stasis or a
+  // repository's lockfiles tell otherwise (`_reach`, emptied then).
   _stasisReach() {
     if (this._reach) return this._reach
     const reach = new Map()
@@ -744,7 +745,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       const dir = dirOf(config.path)
       const above = [...repo.lockfiles?.keys() ?? []].filter(path => dirOf(path) === '' || dir === dirOf(path) || dir.startsWith(`${dirOf(path)}/`))
       const nearest = Math.max(...above.map(path => dirOf(path).length))
-      for (const path of above.filter(each => dirOf(each).length === nearest)) {
+      for (const path of config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)) {
         const at = reach.get(`${repo.fullName}/${path}`) ?? reach.set(`${repo.fullName}/${path}`, new Set()).get(`${repo.fullName}/${path}`)
         for (const dependency of config.dependencies ?? []) at.add(versionKey(dependency))
       }
@@ -812,7 +813,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       try {
         const { configs } = await request(`/api/admin/repositories/risk/stasis?${query}`, {}, response => response.json(), signal)
         if (signal.aborted || repo.commit !== commit || !repo.stasis || this._repos.get(repo.id) !== repo) return
-        for (const config of configs) if (repo.stasis.configs.has(config.path)) repo.stasis.configs.set(config.path, stasisConfigOf(config))
+        // Its build told anew, the lockfiles it names as the scan read them.
+        for (const config of configs) {
+          if (repo.stasis.configs.has(config.path)) repo.stasis.configs.set(config.path, { ...stasisConfigOf(config), lockfiles: repo.stasis.configs.get(config.path).lockfiles })
+        }
         this._reach = null
       } catch {}
     }))

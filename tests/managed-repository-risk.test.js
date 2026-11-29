@@ -8,6 +8,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
+import { namedLockfiles } from '../server-managed/repository-risk-read.ts'
 import { isTestFixture, lockedPackages } from '../server-managed/locked-packages.ts'
 import { GithubApiError, githubUnreachable } from '../server-managed/github-errors.ts'
 import { NpmPackageError } from '../server-managed/npm-packages.ts'
@@ -865,6 +866,17 @@ test('a repository\'s stasis.config.json files are told once its lockfiles are, 
   ] }, 'none under a node_modules, nor another file of the name')
   assert.deepEqual(lines.filter(line => line.type !== 'risk').map(line => line.type), ['repos', 'repo', 'lockfile', 'stasis', 'advisories', 'done'])
   assert.equal(source.stasisAsked.length, 4, 'each asked once')
+})
+
+test('a stasis.config.json naming its lockfiles tells them from the repository\'s root, as its builds install from those alone', async () => {
+  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'],
+    files: { ...onePnpmRepo[1].files, 'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }), 'stasis.config.json': '{}' } } },
+  () => Promise.resolve(noneFound))
+  const { configs } = (await Array.fromAsync(scan(source))).find(line => line.type === 'stasis')
+  assert.deepEqual(configs.map(({ path, lockfiles }) => [path, lockfiles ?? null]), [['apps/web/stasis.config.json', ['pnpm-lock.yaml']], ['stasis.config.json', null]])
+  const named = text => namedLockfiles('app/stasis.config.json')(text)
+  assert.deepEqual([named('{"lockfiles":["./yarn.lock","../package-lock.json"]}'), named('{"lockfiles":["../../x.lock"]}'), named('{"lockfiles":[]}'), named('{"lockfiles":"yarn.lock"}'), named('not json')],
+    [['app/yarn.lock', 'package-lock.json'], null, null, null, null], 'none out of the repository, nor of what isn\'t a list')
 })
 
 test('a team\'s repository tells the stasis.config.json files of its directories, or above them, as its lockfiles', async () => {
