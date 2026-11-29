@@ -9,6 +9,8 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
 import { namedLockfiles } from '../server-managed/repository-risk-read.ts'
+import { queue } from '../server-managed/queue.ts'
+import { readyingDownloads } from '../server-managed/scan-downloads.ts'
 import { isTestFixture, lockedPackages, yarnManifests } from '../server-managed/locked-packages.ts'
 import { GithubApiError, githubUnreachable } from '../server-managed/github-errors.ts'
 import { NpmPackageError } from '../server-managed/npm-packages.ts'
@@ -746,7 +748,7 @@ test('packages only devDependencies need are told so, and assessed once all the 
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
-test('stale packages more than devDependencies need are assessed again before those only devDependencies need, kept or not', async t => {
+test('stale packages are assessed again once those with none kept are, those only devDependencies need among them too; those more than devDependencies need first', async t => {
   const risks = lineStore()
   const order = []
   const assess = ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }
@@ -755,8 +757,128 @@ test('stale packages more than devDependencies need are assessed again before th
   risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith('is-number@')))
   order.length = 0
   await Array.fromAsync(scan(Object.assign(sourceOf(devRepos, assess), { risks })))
-  assert.deepEqual(order.slice(0, -2).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'], 'stale, and needed')
-  assert.deepEqual(order.slice(-2).toSorted(), ['is-number@7.0.0', 'ms@2.1.2'], 'none kept, or stale, and only devDependencies need them')
+  assert.equal(order[0], 'is-number@7.0.0', 'none kept, though only devDependencies need it')
+  assert.deepEqual(order.slice(1, -1).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'], 'stale, and needed')
+  assert.deepEqual(order.slice(-1), ['ms@2.1.2'], 'stale, and only devDependencies need it')
+})
+
+// devNpmLockfile's repository, with a stasis.config.json whose build installs
+// wrap, which more than devDependencies need, and mocha, which only they do.
+const WRAP_AND_MOCHA = { status: 'ready', dependencies: [{ name: 'wrap', version: '1.0.0' }, { name: 'mocha', version: '10.0.0' }] }
+const stasisRepo = (stasis = WRAP_AND_MOCHA) => ({ 1: {
+  fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': devNpmLockfile },
+  tree: ['package-lock.json', 'stasis.config.json'], stasis: { 'stasis.config.json': stasis } } })
+
+test('packages a Stasis build installs are assessed first, of those with none kept and of those stale alike, whatever needs them; then those more than devDependencies need, then those only devDependencies need', async t => {
+  const risks = lineStore()
+  const order = []
+  const assess = ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }
+  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo(), assess), { risks })))
+  assert.deepEqual([order.slice(0, 2), order.slice(2, 4), order.slice(4)].map(tier => tier.toSorted()),
+    [['mocha@10.0.0', 'wrap@1.0.0'], ['left-pad@1.3.0', 'ms@2.1.3'], ['is-number@7.0.0', 'ms@2.1.2']])
+  // Two hours on, one of each kind's line gone, as packages new to the lockfile.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  for (const name of ['mocha@', 'left-pad@', 'is-number@']) risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith(name)))
+  order.length = 0
+  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo(), assess), { risks })))
+  assert.deepEqual(order, ['mocha@10.0.0', 'left-pad@1.3.0', 'is-number@7.0.0', 'wrap@1.0.0', 'ms@2.1.3', 'ms@2.1.2'],
+    'none kept: Stasis\'s, needed, dev; then stale: Stasis\'s, needed, dev')
+})
+
+test('a Stasis build still to be made isn\'t waited for: the versions it is to install are assessed as the rest are', async () => {
+  const order = []
+  const source = sourceOf(stasisRepo({ status: 'pending' }), ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) })
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual([order.slice(0, 3), order.slice(3)].map(tier => tier.toSorted()), [['left-pad@1.3.0', 'ms@2.1.3', 'wrap@1.0.0'], ['is-number@7.0.0', 'mocha@10.0.0', 'ms@2.1.2']])
+  assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', pending: true }])
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+// An npm lockfile of `specs` (`name@version`), the root's dependencies, those
+// of `dev` its devDependencies.
+const lockfileOf = (specs, dev = []) => {
+  const parsed = specs.map(spec => ({ spec, name: spec.slice(0, spec.lastIndexOf('@')), version: spec.slice(spec.lastIndexOf('@') + 1) }))
+  const ranges = keep => Object.fromEntries(parsed.filter(({ spec }) => keep(dev.includes(spec))).map(({ name, version }) => [name, `^${version}`]))
+  return `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {
+    '': { name: 'app', version: '1.0.0', dependencies: ranges(isDev => !isDev), devDependencies: ranges(isDev => isDev) },
+    ...Object.fromEntries(parsed.map(({ spec, name, version }) => [`node_modules/${name}`,
+      { version, resolved: tgz(name, version), integrity: sri(name), ...dev.includes(spec) && { dev: true } }])),
+  } }, null, 2)}\n`
+}
+
+test('a version a later repository\'s Stasis build installs is Stasis\'s wherever it is locked: hurried where it still waits, and one put off as only devDependencies need it assessed now', async () => {
+  const order = []
+  let open, taken
+  const gate = new Promise(resolve => { open = resolve }), twoTaken = new Promise(resolve => { taken = resolve })
+  // Every assessment held until the second repository is told, the first two taken meanwhile.
+  const assess = ({ name }) => { order.push(name); if (order.length === 2) taken(); return gate.then(() => noneFound) }
+  const later = ['delta@1.0.0', 'echo@1.0.0']
+  const source = sourceOf({
+    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }],
+      files: { 'package-lock.json': lockfileOf(['alpha@1.0.0', 'bravo@1.0.0', 'charlie@1.0.0', ...later], ['echo@1.0.0']) } },
+    2: { fullName: 'org/two', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': lockfileOf(later, ['echo@1.0.0']) },
+      tree: ['package-lock.json', 'stasis.config.json'], stasis: { 'stasis.config.json': { status: 'ready', dependencies: [{ name: 'delta', version: '1.0.0' }, { name: 'echo', version: '1.0.0' }] } } },
+  }, assess)
+  const opening = source.open
+  source.open = async repo => { if (repo.repoId === 2) await twoTaken; return opening(repo) }
+  const lines = []
+  for await (const line of scan(source)) {
+    lines.push(line)
+    if (line.type === 'stasis') { await setImmediate(); open() }
+  }
+  assert.deepEqual(order.slice(0, 2), ['alpha', 'bravo'], 'taken before the second repository is read')
+  assert.deepEqual(order.slice(2, 4).toSorted(), ['delta', 'echo'], 'Stasis\'s, before charlie, which waited before them')
+  assert.deepEqual(order.slice(4), ['charlie'])
+  assert.equal(risksOf(lines).length, 5, 'each once')
+})
+
+test('a scan in parts tells the versions a repository\'s Stasis builds install with it, a part after assessing them first though it reads none of it', async () => {
+  const stores = { lockfiles: lineStore() }
+  const written = []
+  const progress = { read: () => Promise.resolve(null), write: value => { written.push(structuredClone(value)); return Promise.resolve() } }
+  const hold = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
+  await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(stasisRepo(), hold), stores, { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
+  assert.deepEqual(written.map(({ repos }) => repos.map(({ id, stasis }) => [id, stasis])), [[[1, ['wrap@1.0.0', 'mocha@10.0.0']]]])
+  const order = []
+  const again = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }), stores,
+    { progress: { read: () => Promise.resolve({ at: Date.now(), value: written[0] }), write: () => Promise.resolve() } })
+  await Array.fromAsync(repositoryRiskLines(again, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  assert.deepEqual(again.opened, [], 'GitHub asked nothing')
+  assert.deepEqual(order.slice(0, 2).toSorted(), ['mocha@10.0.0', 'wrap@1.0.0'])
+})
+
+test('a queue gives those added first before the rest, each in the order added', async () => {
+  const items = queue(new AbortController().signal)
+  for (const [item, first] of [[1, false], [2, true], [3, false], [4, true]]) items.add(item, first)
+  items.close()
+  const taken = []
+  for (let item = await items.take(); item !== undefined; item = await items.take()) taken.push(item)
+  assert.deepEqual(taken, [2, 4, 1, 3])
+})
+
+test('downloads of packages given first, or hurried once given, are readied before the rest, at once and one by one, each name once', async () => {
+  const asked = [], given = []
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  const source = {
+    // The first lookup held, while more are added; scoped names left to ready one by one.
+    async atOnce(names, ready) { asked.push(`at once ${names.join(' ')}`); if (asked.length === 1) await gate; for (const name of names) if (!name.startsWith('@')) ready(name) },
+    one(name) { asked.push(`one ${name}`); return Promise.resolve() },
+  }
+  const readying = readyingDownloads(source, new AbortController().signal, item => { given.push(item.name) }, { busy: () => false, retries: 0, waitMs: 0 })
+  readying.add([{ name: '@s/a' }, { name: '@s/b' }, { name: 'plain' }])
+  // Its lookup under way, held.
+  await setImmediate()
+  readying.add([{ name: '@s/c' }])
+  readying.add([{ name: '@s/d' }], true)
+  readying.hurry(['@s/b', 'gone'])
+  open()
+  await readying.close()
+  assert.deepEqual(asked.filter(each => each.startsWith('at once')), ['at once @s/a @s/b plain', 'at once @s/d', 'at once @s/c'],
+    'those first before those added before them; one hurried while asked at once not asked again')
+  assert.equal(asked.find(each => each.startsWith('one')), 'one @s/b', 'hurried before @s/a, asked one by one with it')
+  assert.deepEqual(given.toSorted(), ['@s/a', '@s/b', '@s/c', '@s/d', 'plain'])
+  assert.equal(asked.filter(each => each === 'one @s/b').length, 1)
 })
 
 // A repository whose lockfile locks two unscoped packages and a scoped one.
