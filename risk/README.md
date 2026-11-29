@@ -201,7 +201,7 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   - `new-hosts`, except for nine hosts where packages keep their code and docs (`npm/compare.js` `ALLOWED_HOSTS`: `github.com`, `lit.dev`, MDN, …).
     Each host is matched as written: `api.github.com` is still named, as is a repository `github.com` serves files or releases from (`github.com/owner/repo`).
 - `files`: each file's stamps (`{ name, severity }`, as a list of files tags and orders them), and what was read of it:
-  - how it reads (binary, minified, long lines, source maps, control and invisible characters, an obfuscator's fingerprint)
+  - how it reads (binary, minified, long lines, source maps, control and invisible characters, letters out of place in a word of another script, an obfuscator's fingerprint)
   - what its code runs beyond itself: eval and its kin, child_process, credentials, the whole environment, publishing, shell commands fetching or handing off code, and places code runs from again later.
     Credentials are a credential file's path (`.npmrc`, `.ssh`, `.aws`), a token's name where it is read (`NPM_TOKEN`, `GITHUB_TOKEN`), `gh auth token`, the cloud's instance metadata endpoint (`169.254.169.254`, `metadata.google.internal`), the GitHub Actions runner's process (`Runner.Worker`), another process's memory (`/proc/<pid>/mem`) and trufflehog.
     A shell script (`.sh`, `.bat`, `.ps1` …) is read whole for its shell commands, places and the credentials a command reaches for (all but files, tokens and the metadata endpoint).
@@ -388,7 +388,7 @@ A command built as the script runs (`$x install`, `eval "$cmd"`), or a package a
 
 - `files/`: one file's readers.
   - `script.js`: JavaScript's and CSS's tokens.
-  - `characters.js`: controls and invisible characters.
+  - `characters.js`: controls, invisible characters and words of mixed scripts.
   - `readability.js`
   - `runs-code.js`
   - `hosts.js`

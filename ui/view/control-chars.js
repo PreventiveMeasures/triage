@@ -7,9 +7,10 @@
 // selectors spelling an emoji (characters.js passed). The box replaces the
 // character — in highlighted markup the HTML parser drops a NUL and reads
 // a lone CR as a newline anyway — and is not selectable, so a copy leaves
-// these out.
+// these out. A letter out of place in a word of another script
+// (characters.js mixedScripts) stays as it is, marked, its tooltip naming it.
 import { html } from 'lit'
-import { UNSEEN, passed } from '../../risk/files/characters.js'
+import { NON_LATIN, UNSEEN, mixedScripts, passed, scriptName } from '../../risk/files/characters.js'
 
 // Each match a candidate, not yet one to show: see shown.
 const CANDIDATES = new RegExp(UNSEEN.source, 'gu')
@@ -167,6 +168,27 @@ function kind(code) {
   return FORMAT.test(char) ? 'format character' : IGNORABLE.test(char) && !UNASSIGNED.test(char) ? 'invisible character' : 'unassigned code point'
 }
 
+// The names of the letters most often out of place: Cyrillic's and Greek's
+// basic ones by their offset from the first, capital and small alike (the
+// final sigma's place no capital's), and ASCII's; else a letter is named by
+// its script. A mark's tooltip: its letter's name and code point, and the
+// script of the word it is in.
+const CYRILLIC = ('IE WITH GRAVE,IO,DJE,GJE,UKRAINIAN IE,DZE,BYELORUSSIAN-UKRAINIAN I,YI,JE,LJE,NJE,TSHE,KJE,I WITH GRAVE,SHORT U,DZHE,'
+  + 'A,BE,VE,GHE,DE,IE,ZHE,ZE,I,SHORT I,KA,EL,EM,EN,O,PE,ER,ES,TE,U,EF,HA,TSE,CHE,SHA,SHCHA,HARD SIGN,YERU,SOFT SIGN,E,YU,YA').split(',')
+const GREEK = 'ALPHA,BETA,GAMMA,DELTA,EPSILON,ZETA,ETA,THETA,IOTA,KAPPA,LAMDA,MU,NU,XI,OMICRON,PI,RHO,FINAL SIGMA,SIGMA,TAU,UPSILON,PHI,CHI,PSI,OMEGA'.split(',')
+const letter = (script, capital, name) => `${script} ${capital ? 'CAPITAL' : 'SMALL'} LETTER ${name}`
+function letterName(code, script) {
+  if (code >= 0x400 && code < 0x460) return letter('CYRILLIC', code < 0x430, CYRILLIC[code < 0x430 ? code - 0x400 : code < 0x450 ? code - 0x420 : code - 0x450])
+  const greek = code - (code < 0x3b1 ? 0x391 : 0x3b1)
+  if (greek >= 0 && greek < GREEK.length) return letter('GREEK', code < 0x3b1, GREEK[greek])
+  const char = String.fromCodePoint(code)
+  return /^[A-Z]$/iu.test(char) && code < 0x80 ? letter('LATIN', code < 0x61, char.toUpperCase()) : `${scriptName(script)} character`
+}
+function lookAlike(code, script, home) {
+  const word = scriptName(home)
+  return `${letterName(code, script)}, ${hex(code)}, in ${/^[AEIOU]/u.test(word) ? 'an' : 'a'} ${word} word`
+}
+
 // The characters in `text` to show, in order, as [at, code point] (passed);
 // the first alone where `first`.
 function shown(text, lineEnd, first = false) {
@@ -185,9 +207,19 @@ function shown(text, lineEnd, first = false) {
   return found
 }
 
-// Whether `text` may have any to show: a quick test, before finding which.
+// Those to show, and the letters to mark (mixedScripts), in order, as [at,
+// code point, a mark's tooltip, none for a box].
+function marked(text, lineEnd) {
+  const found = shown(text, lineEnd)
+  if (!NON_LATIN.test(text)) return found
+  mixedScripts(text, (at, code, script, home) => found.push([at, code, lookAlike(code, script, home)]))
+  return found.toSorted(([a], [b]) => a - b)
+}
+
+// Whether `text` may have any to show or mark: a quick test, before finding
+// which.
 export function hasControls(text) {
-  return UNSEEN.test(text)
+  return UNSEEN.test(text) || NON_LATIN.test(text)
 }
 
 // Whether `text` has any to show: a character a copy of it would carry
@@ -200,16 +232,18 @@ const box = code => {
   const { label, title } = describe(code)
   return html`<span class="code-control" data-tooltip=${title}>${label}</span>`
 }
+const mark = (code, title) => html`<span class="code-look-alike" data-tooltip=${title}>${String.fromCodePoint(code)}</span>`
 
 // Plain text as the parts a template renders: its runs of text, and a box
-// for each character to show between them. `lineEnd`: see shown.
+// for each character to show between them, a mark for each letter out of
+// place. `lineEnd`: see shown.
 export function controlParts(text, lineEnd = false) {
   if (!hasControls(text)) return [text]
   const parts = []
   let from = 0
-  for (const [at, code] of shown(text, lineEnd)) {
+  for (const [at, code, tooltip] of marked(text, lineEnd)) {
     if (at > from) parts.push(text.slice(from, at))
-    parts.push(box(code))
+    parts.push(tooltip ? mark(code, tooltip) : box(code))
     from = at + (code > 0xffff ? 2 : 1)
   }
   if (from < text.length) parts.push(text.slice(from))
@@ -218,11 +252,11 @@ export function controlParts(text, lineEnd = false) {
 
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
-// Highlighted markup with the same boxes. The markup is Prism's, or built on
-// it (prism-source-links.js, bundle-compare-code-model.js markHighlighted),
-// so every `<` starts a tag. Only the text between tags is searched: a CR
-// before a newline after a tag still ends its line, and attributes are
-// never boxed.
+// Highlighted markup with the same boxes and marks. The markup is Prism's,
+// or built on it (prism-source-links.js, bundle-compare-code-model.js
+// markHighlighted), so every `<` starts a tag. Only the text between tags is
+// searched: a CR before a newline after a tag still ends its line, and
+// attributes are never boxed.
 export function controlMarkup(markup, lineEnd = false) {
   if (!hasControls(markup)) return markup
   // The text, and where each run of it between tags starts, in it and in
@@ -243,11 +277,11 @@ export function controlMarkup(markup, lineEnd = false) {
   let out = ''
   let copied = 0
   let run = 0
-  for (const [at, code] of shown(text, lineEnd)) {
+  for (const [at, code, tooltip] of marked(text, lineEnd)) {
     while (runs[run + 1]?.text <= at) run++
     const from = runs[run].markup + at - runs[run].text
-    const { label, title } = describe(code)
-    out += `${markup.slice(copied, from)}<span class="code-control" data-tooltip="${escape(title)}">${escape(label)}</span>`
+    const { label, title } = tooltip ? { label: String.fromCodePoint(code), title: tooltip } : describe(code)
+    out += `${markup.slice(copied, from)}<span class="code-${tooltip ? 'look-alike' : 'control'}" data-tooltip="${escape(title)}">${escape(label)}</span>`
     copied = from + (code > 0xffff ? 2 : 1)
   }
   return out + markup.slice(copied)

@@ -41,13 +41,14 @@ const tokenClass = value => {
   const [first, ...rest] = value.split(' ')
   return first === 'token' && rest.every(word => TOKENS.has(word) || /^language-[\w-]+$/u.test(word))
 }
-const SPAN_CLASS = { test: value => tokenClass(value) || /^(?:code-control|evd-lineno|report-logo brand-[\w-]+)$/u.test(value) }
+const SPAN_CLASS = { test: value => tokenClass(value) || /^(?:code-control|code-look-alike|evd-lineno|report-logo brand-[\w-]+)$/u.test(value) }
 
 // Element → attribute → the pattern its whole value must match (`test`).
 const ELEMENTS = {
   __proto__: null,
-  // Prism's tokens (`title` on an entity), a control character's mark, an
-  // export row's line number, a report logo's sticker, a bare label.
+  // Prism's tokens (`title` on an entity), a control character's or a
+  // look-alike letter's mark, an export row's line number, a report logo's
+  // sticker, a bare label.
   span: { class: SPAN_CLASS, title: ANY, 'data-tooltip': ANY, 'aria-hidden': TRUE },
   mark: { class: /^diff-word$/u },
   code: { class: /^evd-line$/u },

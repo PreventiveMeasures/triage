@@ -27,7 +27,7 @@ These are the bundle view's tabs; see [bundles](./bundles.md) for what they shar
 
 ### Overview
 
-- A readability warning counts the files that are hard to review by reading, by category: not UTF-8, control characters (bidirectional controls included), invisible characters text can be hidden in, lines over 1,000 characters, minified, source maps, and inline source maps.
+- A readability warning counts the files that are hard to review by reading, by category: not UTF-8, control characters (bidirectional controls included), invisible characters text can be hidden in, look-alike letters of another script in a word, lines over 1,000 characters, minified, source maps, and inline source maps.
   Each category filters the Files list.
 - The manifest's facts: description, license (opening its file), author, publisher, publish date, GitHub repository with its stars, forks, issues and pull requests, publish commit with its tags, provenance, homepage and integrity.
 - A publisher or author known to publish one of npm's most downloaded packages is marked as such.

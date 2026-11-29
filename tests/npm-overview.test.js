@@ -125,12 +125,15 @@ test('a file is ASCII or UTF-8 text, either with control characters, or binary',
   assert.deepEqual(npmTextEncoding('a\u001Bb\u001B\u202E'), { kind: 'utf8', controls: new Map([[0x1B, 2], [0x202E, 1]]) })
   assert.deepEqual(npmTextEncoding('a\u001B \u3164'), { kind: 'utf8', controls: new Map([[0x1B, 1], [0x3164, 1]]) })
   assert.deepEqual(npmTextEncoding('plain'), { kind: 'ascii', controls: null })
-  const notes = text => Object.fromEntries([...rendered(npmReadabilityFlags(npmFileReadability('lib/a.js', text))).matchAll(/data-tooltip=([^>]*)>(Controls|Invisible)</gu)]
+  assert.deepEqual(npmTextEncoding('const f\u043E\u043Ed = 1'), { kind: 'utf8', controls: new Map([[0x43E, 2]]) }, 'letters out of place too')
+  const notes = text => Object.fromEntries([...rendered(npmReadabilityFlags(npmFileReadability('lib/a.js', text))).matchAll(/data-tooltip=([^>]*)>(Controls|Invisible|Look-alikes)</gu)]
     .map(([, note, tag]) => [tag, note]))
   assert.deepEqual(notes('a\u001B\u202E\u001B'), { Controls: 'Control chars: U+001B \u00D72, U+202E \u00D71' })
   assert.deepEqual(notes('x\u3164'), { Invisible: 'Invisible chars: U+3164 \u00D71' })
   assert.deepEqual(notes('a\u001B \u3164\u3164'), { Controls: 'Control chars: U+001B \u00D71', Invisible: 'Invisible chars: U+3164 \u00D72' },
     'each kind its own tag, though found in one pass')
+  assert.deepEqual(notes('fetch(`https://g\u043E\u043Egle.com/${p\u03BFrt}`)'), { 'Look-alikes': 'Mixed scripts: U+043E Cyrillic \u00D72, U+03BF Greek \u00D71' },
+    'a letter out of place by its script')
 })
 
 test('a file reads as text, or is not UTF-8, holds controls, is a source map, has one in it, is minified, or has unexpected long lines', () => {
@@ -145,6 +148,7 @@ test('a file reads as text, or is not UTF-8, holds controls, is a source map, ha
   assert.equal(category('lib/a.js', `${code}\u001B`), 'ascii')
   assert.deepEqual(labels('lib/a.js', `${code}\u001B`), ['controls'], 'not as readable ASCII')
   assert.deepEqual(labels('lib/a.js', `${code}\u3164`), ['invisible'], 'nor as readable UTF-8')
+  assert.deepEqual(labels('lib/a.js', `${code}\nconst f\u043E\u043Ed = 1`), ['mixed-script'], 'nor letters out of place')
   assert.deepEqual(labels('lib/a.js', `${code}\u001B\u3164`), ['controls', 'invisible'], 'each kind its own')
   assert.deepEqual(labels('lib/a.js', `${code}\n${code}\n${long}\u202E\n${code}`), ['controls', 'long'])
   assert.deepEqual(labels('dist/a.js', `var r=/[ \f]/;${long}`), ['controls', 'long', 'minified'], 'a minified file holding a form feed is all three')
@@ -196,13 +200,13 @@ test('the Overview finds a file under each label it has, counting it once, each 
   })
 
   const mixed = version('labelled', { 'dist/min.js': minified, 'dist/min.js.map': '{"version":3,"mappings":"AAAA"}', 'lib/long.js': long, 'lib/a.js': 'const a = 1\n',
-    'lib/hidden.js': 'const { timeout,\u3164 } = req.query\n' })
+    'lib/hidden.js': 'const { timeout,\u3164 } = req.query\n', 'lib/alike.js': 'fetch(\'https://g\u043E\u043Egle.com/\')\n' })
   const warning = npmReadabilityWarning(mixed.entry, mixed.details)
-  assert.match(rendered(warning), /<strong>4 of 5 files<\/strong>/u, 'each file once')
+  assert.match(rendered(warning), /<strong>5 of 6 files<\/strong>/u, 'each file once')
   assert.match(rendered(warning), /npm-readability-warning is-warn/u)
-  assert.deepEqual(chipsOf(warning), ['Control chars 1 is-warn', 'Invisible chars 1 is-warn', 'Long lines 2 is-warn', 'Minified 1 is-notice', 'Source maps 1 is-notice'],
-    'control and invisible characters each a chip of their own; long lines a warning where some are unexpected')
-  assert.deepEqual(found(mixed), [['dist/min.js'], ['lib/hidden.js'], ['dist/min.js', 'lib/long.js'], ['dist/min.js'], ['dist/min.js.map']], 'the minified file under each of its labels')
+  assert.deepEqual(chipsOf(warning), ['Control chars 1 is-warn', 'Invisible chars 1 is-warn', 'Mixed scripts 1 is-warn', 'Long lines 2 is-warn', 'Minified 1 is-notice', 'Source maps 1 is-notice'],
+    'control and invisible characters and look-alikes each a chip of their own; long lines a warning where some are unexpected')
+  assert.deepEqual(found(mixed), [['dist/min.js'], ['lib/hidden.js'], ['lib/alike.js'], ['dist/min.js', 'lib/long.js'], ['dist/min.js'], ['dist/min.js.map']], 'the minified file under each of its labels')
   // Each file's tags in the list: all its labels, but Map, which a source map's name says.
   const listed = path => [...rendered(npmCompareFiles.tag(mixed.details, path)).matchAll(/class="?npm-(?:flag|encoding)-tag[^>]*>([^<]+)</gu)].map(m => m[1])
   assert.deepEqual(listed('dist/min.js'), ['Controls', 'Long lines', 'Minified'])
@@ -210,6 +214,7 @@ test('the Overview finds a file under each label it has, counting it once, each 
   assert.deepEqual(listed('lib/long.js'), ['Long lines'], 'nor ASCII, as most files are')
   assert.deepEqual(listed('lib/a.js'), [])
   assert.deepEqual(listed('lib/hidden.js'), ['Invisible', 'UTF-8'])
+  assert.deepEqual(listed('lib/alike.js'), ['Look-alikes', 'UTF-8'])
   const utf8 = version('utf8', { 'lib/b.js': 'const ü = 1\n' })
   assert.deepEqual([...rendered(npmCompareFiles.tag(utf8.details, 'lib/b.js')).matchAll(/class="?npm-encoding-tag[^>]*>([^<]+)</gu)].map(m => m[1]), ['UTF-8'], 'UTF-8 tagged')
 

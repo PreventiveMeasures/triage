@@ -1,9 +1,11 @@
 // The characters a text holds that can make it read other than it runs, or
 // hide text in it: control and bidirectional characters, and the invisible
 // characters a payload or a name no one sees can be spelled in (variation
-// selectors, Hangul fillers, tags). Shared with a code viewer that shows each
+// selectors, Hangul fillers, tags), and letters out of place in a word of
+// another script (mixedScripts). Shared with a code viewer that shows each
 // as a labelled box (ui/view/control-chars.js), which leaves what spells an
-// emoji, a recommended flag or a line's end as it is (passed).
+// emoji, a recommended flag or a line's end as it is (passed), and marks
+// each letter out of place.
 
 // What a text holds beyond printing characters and its line breaks: the C0
 // controls other than tab, line feed and carriage return, DEL, the C1
@@ -27,16 +29,21 @@ export const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00A0\u1680\u200
 
 // A file's text: `kind` 'ascii' or 'utf8', by whether it holds anything past
 // ASCII, else 'binary' (which the server tells by its bytes, sending no
-// text); `controls` the control and invisible characters a text holds, how
-// often by code point, or null for none.
+// text); `controls` the control and invisible characters a text holds, and
+// its letters out of place (mixedScripts), how often by code point, or null
+// for none.
 export function npmTextEncoding(text) {
   if (typeof text !== 'string') return { kind: 'binary', controls: null }
   const controls = new Map()
   for (const [char] of text.matchAll(CONTROLS)) controls.set(char.codePointAt(0), (controls.get(char.codePointAt(0)) ?? 0) + 1)
-  // The invisible characters are all past ASCII: looked for in a text that
-  // has any, from its first.
+  // The invisible characters are all past ASCII, as is a letter of any
+  // script but Latin, which a word of mixed scripts holds: looked for in a
+  // text that has any, from its first.
   const past = text.search(NON_ASCII)
-  if (past !== -1) for (const [code, times] of invisibleCharacters(text, past) ?? []) controls.set(code, times)
+  if (past !== -1) {
+    for (const [code, times] of invisibleCharacters(text, past) ?? []) controls.set(code, times)
+    mixedScripts(text, (at, code) => controls.set(code, (controls.get(code) ?? 0) + 1), past)
+  }
   return { kind: past === -1 ? 'ascii' : 'utf8', controls: controls.size > 0 ? controls : null }
 }
 
@@ -83,7 +90,7 @@ export function passed(text, at, code, lineEnd) {
 // grapheme joiner, the Khmer inherent vowels and the Mongolian free variation
 // selectors), which tables of the characters a name may hold, as JavaScript
 // parsers have, hold too; nor what of these hides nothing (benign).
-const INVISIBLE = /[\u115F\u1160\u3164\uFFA0\u{E0001}\u{E0020}-\u{E007F}]|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/u
+export const INVISIBLE = /[\u115F\u1160\u3164\uFFA0\u{E0001}\u{E0020}-\u{E007F}]|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/u
 // The code units they are in, to look for them by, faster than by code point:
 // the high surrogate starting those past the Basic Multilingual Plane (tags,
 // the selectors' supplement) too, told apart from its others once found. No
@@ -205,3 +212,130 @@ export function invisibleCharacters(text, from = 0) {
   return found
 }
 
+// Letters out of place in a word of more than one script, as a look-alike
+// spells a name or a host other than the one it reads as (`food` or
+// `google.com` with a Cyrillic `o`, U+043E): a word a run of letters, marks,
+// digits, `_` and `$`, those of Common and Inherited script of none, as are
+// the default-ignorables (Invisible's fillers). As UTS #39's Highly
+// Restrictive level has it, a word of one script is fine, as is one of Latin,
+// Han and kana, of Latin, Han and Bopomofo, or of Latin, Han and Hangul. Not
+// a word wholly of a script that reads as another (`ape` spelled in
+// Cyrillic), as most of some scripts' words would be.
+const WORD = String.raw`\p{L}\p{M}\p{Nd}_$`
+const NONE = String.raw`\p{sc=Zyyy}\p{sc=Zinh}\p{Default_Ignorable_Code_Point}`
+// A word's character of a script but Latin, which one of mixed scripts
+// holds: past Latin-1, as all are, told first, which passes the rest faster.
+const FOREIGN = new RegExp(String.raw`(?=[^\0-\xFF])[[${WORD}]--[\p{sc=Latn}${NONE}]]`, 'gv')
+export const NON_LATIN = new RegExp(FOREIGN.source, 'v')
+const NO_SCRIPT = new RegExp(`[${NONE}]`, 'uy')
+const WORD_CHAR = new RegExp(`[${WORD}]`, 'uy')
+
+// The scripts by their codes (Unicode 17.0.0), the most met first: those this
+// engine knows, as one with older tables knows no letter of a newer script.
+const SCRIPTS = ('Latn Cyrl Grek Hani Hira Kana Hang Bopo Arab Hebr Armn Geor Thai Deva Adlm Aghb Ahom Armi Avst Bali Bamu'
+  + ' Bass Batk Beng Berf Bhks Brah Brai Bugi Buhd Cakm Cans Cari Cham Cher Chrs Copt Cpmn Cprt Diak Dogr Dsrt'
+  + ' Dupl Egyp Elba Elym Ethi Gara Glag Gong Gonm Goth Gran Gujr Gukh Guru Hano Hatr Hluw Hmng Hmnp Hung Ital'
+  + ' Java Kali Kawi Khar Khmr Khoj Kits Knda Krai Kthi Lana Laoo Lepc Limb Lina Linb Lisu Lyci Lydi Mahj Maka'
+  + ' Mand Mani Marc Medf Mend Merc Mero Mlym Modi Mong Mroo Mtei Mult Mymr Nagm Nand Narb Nbat Newa Nkoo Nshu'
+  + ' Ogam Olck Onao Orkh Orya Osge Osma Ougr Palm Pauc Perm Phag Phli Phlp Phnx Plrd Prti Rjng Rohg Runr Samr'
+  + ' Sarb Saur Sgnw Shaw Shrd Sidd Sidt Sind Sinh Sogd Sogo Sora Soyo Sund Sunu Sylo Syrc Tagb Takr Tale Talu'
+  + ' Taml Tang Tavt Tayo Telu Tfng Tglg Thaa Tibt Tirh Tnsa Todr Tols Toto Tutg Ugar Vaii Vith Wara Wcho Xpeo'
+  + ' Xsux Yezi Yiii Zanb').split(' ').flatMap(code => {
+  try {
+    return [{ code, char: new RegExp(String.raw`\p{sc=${code}}`, 'uy') }]
+  } catch {
+    return []
+  }
+})
+const UNKNOWN = { code: 'Zzzz', char: /\p{sc=Zzzz}/uy }
+const isOf = ({ char }, text, at) => {
+  char.lastIndex = at
+  return char.test(text)
+}
+// The script of the character at `at`, the last found tried first.
+let last = UNKNOWN
+function scriptAt(text, at) {
+  if (!isOf(last, text, at)) last = SCRIPTS.find(script => isOf(script, text, at)) ?? UNKNOWN
+  return last.code
+}
+
+// A script's name by its code, and the script a code point is of.
+const SCRIPT_NAMES = new Intl.DisplayNames('en', { type: 'script' })
+export const scriptName = code => SCRIPT_NAMES.of(code)
+export const scriptOf = code => scriptAt(String.fromCodePoint(code), 0)
+
+// A run read a stretch at a time, as a regular expression's loop over a
+// megabyte past Latin-1 runs out of stack: where one from `at` stops.
+const STRETCH = 4096
+function runEnd(run, text, at) {
+  for (let from = at; ; from = run.lastIndex) {
+    run.lastIndex = from
+    run.test(text)
+    if (run.lastIndex - from < STRETCH) return run.lastIndex
+  }
+}
+// A word; one of `scripts` or of no script; and a passage of such words and
+// what lies between them.
+const WORD_RUN = new RegExp(`[${WORD}]{0,${STRETCH}}`, 'uy')
+const scriptsOf = scripts => `[${scripts.map(code => String.raw`\p{sc=${code}}`).join('')}${NONE}]`
+const wordOf = scripts => new RegExp(String.raw`[[${WORD}]&&${scriptsOf(scripts)}]{0,${STRETCH}}`, 'vy')
+const passageOf = scripts => new RegExp(String.raw`[^[${WORD}]--${scriptsOf(scripts)}]{0,${STRETCH}}`, 'vy')
+// The words of the scripts UTS #39 allows together; and a script's word and
+// passage, made once asked for, its passage of those it is allowed with.
+const TOGETHER = [['Latn', 'Hani', 'Hira', 'Kana'], ['Latn', 'Hani', 'Bopo'], ['Latn', 'Hani', 'Hang']]
+const ALLOWED = TOGETHER.map(wordOf)
+const RUNS = new Map()
+function runsOf(script) {
+  if (!RUNS.has(script)) RUNS.set(script, { word: wordOf([script]), passage: passageOf(TOGETHER.find(scripts => scripts.includes(script)) ?? [script]) })
+  return RUNS.get(script)
+}
+const covers = (word, text, start, end) => runEnd(word, text, start) === end
+
+// Where the word holding `at` starts, from `floor` on.
+function wordStart(text, at, floor) {
+  let start = at
+  while (start > floor) {
+    const back = start - (codePointBefore(text, start) > 0xffff ? 2 : 1)
+    WORD_CHAR.lastIndex = back
+    if (!WORD_CHAR.test(text)) break
+    start = back
+  }
+  return start
+}
+
+// Each letter of a word of mixed scripts but its main script's, the most of
+// its letters' (Latin on a tie, else the first), to `found`: counted, then
+// visited, none kept, as a word can be a megabyte long.
+function misplaced(text, start, end, found) {
+  const letters = visit => {
+    for (let at = start; at < end; at += text.codePointAt(at) > 0xffff ? 2 : 1) {
+      NO_SCRIPT.lastIndex = at
+      if (!NO_SCRIPT.test(text)) visit(at, scriptAt(text, at))
+    }
+  }
+  const counts = new Map()
+  letters((at, script) => counts.set(script, (counts.get(script) ?? 0) + 1))
+  let home = 'Latn'
+  for (const [script, times] of counts) if (times > (counts.get(home) ?? 0)) home = script
+  letters((at, script) => {
+    if (script !== home) found(at, text.codePointAt(at), script, home)
+  })
+}
+
+// Each letter out of place in a text, in order, as `found(at, code point, its
+// script, its word's)`, by their scripts' codes; `from`: where to look from,
+// as the first character past ASCII. From a word holding a letter of a script
+// but Latin, the passage of that script's words is read as one run; the word
+// it stops at, holding a letter of another, is read whole, and on from it.
+export function mixedScripts(text, found, from = 0) {
+  FOREIGN.lastIndex = from
+  for (let floor = 0; FOREIGN.test(text); FOREIGN.lastIndex = floor) {
+    const at = FOREIGN.lastIndex - (codePointBefore(text, FOREIGN.lastIndex) > 0xffff ? 2 : 1)
+    const stop = runEnd(runsOf(scriptAt(text, at)).passage, text, wordStart(text, at, floor))
+    if (stop === text.length) return
+    const start = wordStart(text, stop, floor)
+    const end = runEnd(WORD_RUN, text, start)
+    if (!covers(runsOf(scriptAt(text, stop)).word, text, start, end) && !ALLOWED.some(word => covers(word, text, start, end))) misplaced(text, start, end, found)
+    floor = end
+  }
+}

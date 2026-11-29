@@ -53,3 +53,10 @@
   white-space: nowrap;
   user-select: none;
 }
+/* A letter out of place in a word of another script (view/control-chars.js),
+   left as it is and marked. */
+.code-look-alike {
+  background: rgb(from var(--warning) r g b / .14);
+  text-decoration: underline wavy var(--warning);
+  text-decoration-skip-ink: none;
+}

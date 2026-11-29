@@ -7,6 +7,7 @@ import { html, nothing } from 'lit'
 import { formatBytes } from '../scan/metrics.js'
 import { bundleFileLink, bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fileRiskOf } from './file-risk.js'
+import { scriptName, scriptOf } from '../../risk/files/characters.js'
 import { NPM_LONG_LINE, OBFUSCATED_COUNTED, OBFUSCATED_NAMES, READABILITY, charactersOf, npmFileReadability, npmLabelMark, npmReadabilityLabels, npmTaggedCategory } from '../../risk/files/readability.js'
 
 export { READABILITY, npmLabelMark, npmReadabilityLabels, npmTaggedCategory } from '../../risk/files/readability.js'
@@ -42,10 +43,12 @@ export function npmFileReadabilityRead(details, path, text) {
   return read
 }
 
-// Those characters of a label's kind, by code point and how often.
+// Those characters of a label's kind, by code point and how often, a letter
+// out of place with its script.
 function charactersNote(controls, label) {
   const found = charactersOf(controls, label)
-  const named = found.slice(0, 6).map(([point, times]) => `U+${point.toString(16).toUpperCase().padStart(4, '0')} ×${times.toLocaleString('en')}`)
+  const named = found.slice(0, 6).map(([point, times]) => `U+${point.toString(16).toUpperCase().padStart(4, '0')}${
+    label === 'mixed-script' ? ` ${scriptName(scriptOf(point))}` : ''} ×${times.toLocaleString('en')}`)
   return `${READABILITY.get(label).name}: ${named.join(', ')}${found.length > 6 ? `, and ${found.length - 6} more` : ''}`
 }
 
@@ -87,13 +90,13 @@ export function npmTextKindTag(readability) {
   return npmEncodingTag({ ...readability, category: kind })
 }
 
-// A file's Controls, Invisible and Long lines (npmReadabilityLabels), beside
+// A file's Controls, Invisible, Look-alikes and Long lines (npmReadabilityLabels), beside
 // its tag as Obfuscated is (npmFileFlagTags), not in its place: a minified
 // file can hold control and invisible characters, and has long lines. Each says what it found, marked as it is on
 // the file (npmLabelMark); `marks` those to tag, all by default. Nothing for
 // a file with neither.
 export function npmReadabilityFlags(readability, marks = null) {
-  const shown = readability ? npmReadabilityLabels(readability).filter(label => ['controls', 'invisible', 'long'].includes(label)
+  const shown = readability ? npmReadabilityLabels(readability).filter(label => ['controls', 'invisible', 'mixed-script', 'long'].includes(label)
     && (marks === null || marks.includes(npmLabelMark(readability, label)))) : []
   if (shown.length === 0) return nothing
   const note = label => label === 'long' ? `${linesNote(readability)}${readability.category === 'long' ? ', among readable ones' : ''}`
