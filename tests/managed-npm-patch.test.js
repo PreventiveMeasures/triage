@@ -193,6 +193,10 @@ test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () =
   const added = parsePatch('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n')
   assert.throws(() => patchedFiles(files({ 'x.js': 'a' }), added), failure('patch-does-not-apply'))
   assert.equal(texts(patchedFiles(files({ 'x.js': 'a\n' }), added))['x.js'], 'a\nb', 'where its last line has one, as every pnpm writes it')
+  // Its mark held to where pnpm finds the hunk, not to another place it might be: every pnpm changes the first `b` of
+  // `a\nb\nb`, whose end the mark is not at, so the last isn't shown changed in its place.
+  const marked = parsePatch('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -2 +2 @@\n-b\n\\ No newline at end of file\n+c\n')
+  assert.throws(() => patchedFiles(files({ 'x.js': 'a\nb\nb' }), marked), failure('patch-does-not-apply'))
   assert.deepEqual(texts(patchedFiles(files({ 'x.js': 'a\n' }), parsePatch(`${file('x.js')}\n\n`))), { 'x.js': 'b\n' }, 'blank lines at its end, past which none reads more')
 })
 

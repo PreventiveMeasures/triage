@@ -197,15 +197,6 @@ type LineChange = { splice: number; remove: number; insert: string[] } | 'push' 
 // for the space they end in, as it compares them; else null.
 function changesAt(hunk: PatchHunk, lines: string[], at: number): LineChange[] | null {
   if (at < 0 || lines.length - at < hunk.length) return null
-  // A side marked as ending with no LF (`unended`): pnpm versions apply the
-  // mark alike only where the hunk ends where the file does, and the file
-  // agrees: no LF at its end for the old side's mark; one, or the old side's
-  // mark, for the new side's.
-  const unended = lines.at(-1) !== ''
-  const ending = at + hunk.length === lines.length - (unended ? 0 : 1)
-  const pushes = hunk.parts.some(part => part.kind === 'deletion' && part.unended)
-  const pops = hunk.parts.some(part => part.kind === 'insertion' && part.unended)
-  if ((pushes && !(ending && unended)) || (pops && !(ending && (pushes || !unended)))) return null
   const changes: LineChange[] = []
   for (const part of hunk.parts) {
     if (part.kind === 'insertion') {
@@ -222,6 +213,19 @@ function changesAt(hunk: PatchHunk, lines: string[], at: number): LineChange[] |
   return changes
 }
 
+// Whether `hunk`, found at `at` of `lines`, may say a side ends with no LF
+// (`unended`): pnpm versions apply that mark alike only where the hunk ends
+// where the file does, and the file agrees: no LF at its end for the old
+// side's mark; one, or the old side's mark, for the new side's.
+function endsAgree(hunk: PatchHunk, lines: string[], at: number): boolean {
+  const unended = lines.at(-1) !== ''
+  const ending = at + hunk.length === lines.length - (unended ? 0 : 1)
+  const pushes = hunk.parts.some(part => part.kind === 'deletion' && part.unended)
+  const pops = hunk.parts.some(part => part.kind === 'insertion' && part.unended)
+  return !(pushes && !(ending && unended)) && !(pops && !(ending && (pushes || !unended)))
+}
+const doesNot = (): never => { throw doesNotApply() }
+
 // `text` with `hunks` applied as patch-package applies them (applyPatch):
 // each one's lines found in the text as it was, where its header says, else
 // as near as FUZZ lines either side, the nearer first, and the earlier of
@@ -232,9 +236,10 @@ function applied(text: string, hunks: PatchHunk[]): string {
   const changes = hunks.flatMap(hunk => {
     for (let offset = 0; Math.abs(offset) <= FUZZ; offset = offset < 0 ? -offset : -offset - 1) {
       const found = changesAt(hunk, lines, hunk.at + offset)
-      if (found) return found
+      // Where pnpm finds it, whatever its marks say, lest another place be shown changed than it changes.
+      if (found) return endsAgree(hunk, lines, hunk.at + offset) ? found : doesNot()
     }
-    throw doesNotApply()
+    return doesNot()
   })
   let shift = 0
   for (const change of changes) {
