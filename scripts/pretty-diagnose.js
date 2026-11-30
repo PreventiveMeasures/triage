@@ -11,7 +11,8 @@
 //   node scripts/pretty-diagnose.js src/app.tsx              (one side alone)
 //
 // format()'s check steps aren't exported by the package: a load hook exports
-// them from its own module, so the steps run here are the ones the server runs.
+// them from its own module, so the steps run here are the ones the server runs,
+// patches/@preventive__compare@*.patch's included (droppedBraces, where it has it).
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
@@ -23,12 +24,16 @@ registerHooks({
   load(url, context, nextLoad) {
     const loaded = nextLoad(url, context)
     if (url !== prettyModule) return loaded
-    return { ...loaded, source: `${typeof loaded.source === 'string' ? loaded.source : new TextDecoder().decode(loaded.source)}\nexport { ${PRIVATE.join(', ')} }\n` }
+    const source = typeof loaded.source === 'string' ? loaded.source : new TextDecoder().decode(loaded.source)
+    const names = /^function droppedBraces\(/mu.test(source) ? [...PRIVATE, 'droppedBraces'] : PRIVATE
+    return { ...loaded, source: `${source}\nexport { ${names.join(', ')} }\n` }
   },
 })
 
 const internals = await import(prettyModule)
 const { format, parsed, scriptForm, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, SCRIPTS } = internals
+// The empty braces after an import's default the file's form sets aside where the copy drops them: none unpatched.
+const droppedBraces = internals.droppedBraces ?? (() => [])
 const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', prettyEntry).href)
 const { getOxc } = await import(new URL('./src/oxc.node.js', prettyEntry).href)
 const { MAX_PRETTY_BYTES, prettyExtension, printableSize } = await import('../common/pretty-print.js')
@@ -108,6 +113,20 @@ function divergence(a, b, reach = 40) {
   return { index: i, a: cut(a), b: cut(b) }
 }
 
+// Where in a text (as respelled, whose lines are the file's) the character
+// its form has at `index` comes from: the shortest prefix whose form runs
+// past it, found by halves, as a prefix's form grows with it; its end where
+// the form is shorter.
+function formOffset(spelled, index) {
+  let high = spelled.length, low = 0
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (scriptForm(spelled.slice(0, middle + 1)).length > index) high = middle
+    else low = middle + 1
+  }
+  return Math.min(low, Math.max(0, spelled.length - 1))
+}
+
 // A node's children paired as sameTree pairs them, `[label, x, y]`, or why
 // they can't be (`reason`): a list's empty statements left out, a chain of
 // one logical operator by its operands, else by the fields it compares.
@@ -162,11 +181,17 @@ function checks(text, tree, code, csstree) {
   const types = typed(extension)
   const reads = { booleans: !types && /![01]/u.test(text), templates: !types && text.includes('`') }
   const results = [{ name: 'the copy parses', pass: true }]
-  const [formA, formB] = [scriptForm(respelled(text, tree.program, types, reads)), scriptForm(respelled(code, copyTree.program, types, reads))]
+  const [spelledA, spelledB] = [respelled(text, tree.program, types, reads, droppedBraces(text, code, tree.program, copyTree.program)), respelled(code, copyTree.program, types, reads)]
+  const [formA, formB] = [scriptForm(spelledA), scriptForm(spelledB)]
   if (formA === formB) results.push({ name: `text form alike (${FORM_NOTE})`, pass: true })
   else {
     const { index, a, b } = divergence(formA, formB)
-    results.push({ name: `text form alike (${FORM_NOTE})`, pass: false, detail: `first apart at character ${index} of the form:\n  file  ${a}\n  copy  ${b}` })
+    const near = spelled => {
+      const { where, excerpt } = at(spelled, formOffset(spelled, index))
+      return `${where}\n${indent(excerpt, '        ')}`
+    }
+    results.push({ name: `text form alike (${FORM_NOTE})`, pass: false,
+      detail: `first apart at character ${index} of the form:\n  file  ${a}\n  copy  ${b}\nnear:\n  file  ${near(spelledA)}\n  copy  ${near(spelledB)}` })
   }
   const [listA, listB] = [comments(tree), comments(copyTree)]
   const firstComment = listA.findIndex((comment, i) => comment !== listB[i])

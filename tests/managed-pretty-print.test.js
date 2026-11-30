@@ -149,6 +149,29 @@ test('pretty-printing takes code by extension, up to a size, and leaves template
   await assert.rejects(prettyBody('x'.repeat(MAX_PRETTY_BYTES + 1), 'js'), { status: 413, message: 'file-too-large' })
 })
 
+test('an import\'s empty braces after its default, as TypeScript leaves `{ type B }`, pretty-print dropped, only where the copy has the import without them (patched)', async () => {
+  for (const [extension, text, copy] of [
+    ['js', 'import x from "@a/b"\nimport createF, {} from "@a/c/d"\nexport default createF(x)\n', 'import x from "@a/b";\nimport createF from "@a/c/d";\nexport default createF(x);\n'],
+    ['js', 'import a, { } from "x"\n', 'import a from "x";\n'],
+    ['js', 'import a, {\n} from "x"\n', 'import a from "x";\n'],
+    ['js', 'import a, {} from "x" with { type: "json" }\n', 'import a from "x" with { type: "json" };\n'],
+    ['ts', 'import a, {} from "x"\nexport const b: number = a\n', 'import a from "x";\nexport const b: number = a;\n'],
+  ]) assert.deepEqual(await format(text, extension), { code: copy }, text)
+  assert.deepEqual(await format('import a, { /* c */ } from "x"\n', 'js'), { error: 'pretty-mismatch' }, 'a comment between them is the file\'s')
+  assert.deepEqual(await format('import {} from "x"\n', 'js'), { code: 'import {} from "x";\n' }, 'braces alone, kept as written')
+  // The check, held to copies oxfmt doesn't write: exported by @preventive/compare's module for tests alone.
+  const { sameCode } = await import(new URL('./src/pretty.js', import.meta.resolve('@preventive/compare/pretty.js')).href)
+  const text = 'import a, {} from "x"\nimport b, {} from "y"\na(b)\n'
+  assert.ok(sameCode(text, 'import a from "x";\nimport b from "y";\na(b);\n'), 'both dropped')
+  assert.ok(sameCode(text, 'import a, {} from "x";\nimport b from "y";\na(b);\n'), 'one kept, one dropped')
+  assert.ok(sameCode(text, `${text.replaceAll('\n', ';\n')}`), 'both kept')
+  assert.ok(!sameCode('import a from "x"\na()\n', 'import a, {} from "x";\na();\n'), 'braces the file hasn\'t, added')
+  assert.ok(!sameCode(text, 'import b from "y";\na(b);\n'), 'an import missed')
+  assert.ok(!sameCode(text, 'import a from "x";\nimport b from "z";\na(b);\n'), 'another module')
+  assert.ok(!sameCode(text, 'import c from "x";\nimport b from "y";\na(b);\n'), 'another default')
+  assert.ok(!sameCode('import {} from "x"\n', 'import "x";\n'), 'braces alone are kept: TypeScript drops `import {} from` and keeps `import "x"`')
+})
+
 test('published minified code and styles pretty-print, checked by @preventive/compare to change their layout alone', async () => {
   const require = createRequire(import.meta.url)
   for (const file of ['prismjs/components/prism-core.min.js', 'prismjs/components/prism-javascript.min.js', 'prismjs/themes/prism.min.css']) {
