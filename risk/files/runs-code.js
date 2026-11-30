@@ -29,6 +29,7 @@
 // registry's host read from config), so a file without a label is not one
 // without them.
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
+import { stretched } from './characters.js'
 
 // What may come between a call's parts: blanks and comments
 // (`Function/* note */(…)`), each comment ending at its first `*/`.
@@ -320,13 +321,16 @@ const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|comman
 // string, `"<#"`, `"a <#"`, to the end where none closes); a batch file's, cmd's `::`
 // and `REM` (`@REM`, and `REM` after `&` or `||`, `echo ok & REM …`); as
 // none of its commands.
-const SHELL_COMMENT = /^[ \t]*#.*$|^((?:[^'"\n#\\]|\\.|'[^'\n]*'|"(?:[^"\n\\]|\\.)*")*?[ \t;&|])#.*$/gmu
+const SHELL_COMMENT = new RegExp(String.raw`^(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched('.')}$`, 'gmu')
 const POWERSHELL = /\.psm?1$/iu
-const POWERSHELL_HASHBANG = /^\uFEFF?#!\s*\S*\/(?:env\s+(?:(?:-\S+|\w+=\S*)\s+)*)?pwsh(?![\w-])/u
-const POWERSHELL_COMMENT = /^((?:[^'"\n#\u0060]|\u0060.|'[^'\n]*'|"(?:[^"\n\u0060]|\u0060.)*")*?)(?:(?<=^|[\s;({=,])<#[\s\S]*?(?:#>|(?![\s\S]))|(?<=^|[ \t;&|])#.*$)/gmu
+// A hashbang to the shell it names, by its path or env's (SHELL_SCRIPT).
+const HASHBANG = String.raw`^\uFEFF?#!\s*${stretched(String.raw`\S`)}\/(?:env\s+(?:(?:-\S${stretched(String.raw`\S`)}|\w+=${stretched(String.raw`\S`)})\s+)*)?`
+const POWERSHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}pwsh(?![\w-])`, 'u')
+const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`[^'"\n#\u0060]|\u0060.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\u0060]|\u0060.`)}"`)})`
+  + String.raw`(?:(?<=^|[\s;({=,])<#${stretched(String.raw`[^#]|#(?!>)`)}(?:#>|(?![\s\S]))|(?<=^|[ \t;&|])#${stretched('.')}$)`, 'gmu')
 const BATCH = /\.(?:bat|cmd)$/iu
 const BATCH_COMMENT = /^[ \t]*@?(?:::|rem(?![\w-])).*$|(?<=&|\|\|)[ \t]*@?rem(?![\w-]).*$/gimu
-const SHELL_HASHBANG = new RegExp(String.raw`^\uFEFF?#!\s*\S*\/(?:env\s+(?:(?:-\S+|\w+=\S*)\s+)*)?${SHELLS}(?![\w-])`, 'u')
+const SHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}${SHELLS}(?![\w-])`, 'u')
 // A directory and a file in it named apart, as path.join takes them
 // (`join(home, '.claude', 'settings.json')`): a place code runs from again
 // later where a file names both.
@@ -364,7 +368,7 @@ const METHOD = new RegExp(String.raw`\bmethod["']?${GAP}[:=]${GAP}$`, 'u')
 // line, its arguments' strings after its name, read as a shell command is, a
 // variable's or a property's value between (`['-o', output, 'https://…']`,
 // `outputs[i]`, `options?.out`), its first 20 arguments, however long.
-const COMMAND = /^(["'\u0060])(?:\S*[\\/]|[a-z]:[\\/][^\n]*[\\/])?(?:curl|wget|certutil|bitsadmin|powershell|pwsh|systemctl|gh)(?:\.exe)?\1$/iu
+const COMMAND = new RegExp(String.raw`^(["'\u0060])(?:${stretched(String.raw`\S`)}[\\/]|[a-z]:[\\/]${stretched(String.raw`[^\n]`)}[\\/])?(?:curl|wget|certutil|bitsadmin|powershell|pwsh|systemctl|gh)(?:\.exe)?\1$`, 'iu')
 // An argument a shell would need quoted, its separators no command's end
 // (`'Cookie: a=b; c=d'`), its own double quotes single then.
 const SEPARATES = /[;|&]/u
