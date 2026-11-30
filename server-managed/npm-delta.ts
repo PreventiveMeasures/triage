@@ -15,13 +15,17 @@
 // Compare's, read and kept as Compare keeps them (`copies`). Access is the
 // caller's to check.
 import { createHash } from 'node:crypto'
+import { isExactVersion } from '@preventive/upstream/semver.js'
 import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
-import { type KeptStore, VERSION_DELTA_KEPT_MS } from './npm-kept.ts'
+import { isPatchHash, reviewBase } from '../common/managed/npm-packages.js'
+import { type KeptStore, VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore } from './npm-kept.ts'
 import { type Lru, lru } from './lru.ts'
-import { NpmPackageError, type NpmPackageFile, npmFileText } from './npm-packages.ts'
+import { plainObject } from './npm-manifest.ts'
+import { NpmPackageError, type NpmPackageFile, VERSION_KEPT_MS, npmFileText } from './npm-packages.ts'
 import { PRETTY_VERSION, type PrettyCopy } from './pretty-format.js'
 import type { KeptCopies } from './pretty-copies.ts'
 import { eachOf } from './queue.ts'
+import type { UpstreamCacheStore } from './upstream-cache.ts'
 import { workerTurns } from './worker-turns.ts'
 
 export interface NpmDelta { additions: number; deletions: number; best: { additions: number; deletions: number }; binary: boolean; partial?: true }
@@ -116,10 +120,11 @@ type Side = { integrity: string; files: () => Promise<NpmPackageFile[]>; copies?
 // of the version.
 export const deltaKey = (base: string | null, other: string) => `${COUNTING}\0${base ?? '(empty)'}\0${other}`
 // The same of two public versions by their names and versions (`(empty)`
-// for none), as npm never gives one other files: its key in
-// npmVersionDeltaStore.
-export const versionDeltaKey = (name: string, version: string, otherName: string, otherVersion: string) =>
-  `${COUNTING}\0${name}@${version}\0${otherVersion === '(empty)' ? '(empty)' : `${otherName}@${otherVersion}`}`
+// for none), as npm never gives one other files, the first as the pnpm patch
+// `patchHash` names changes it where one does, whose hash names its text:
+// its key in npmVersionDeltaStore.
+export const versionDeltaKey = (name: string, version: string, otherName: string, otherVersion: string, patchHash: string | null = null) =>
+  `${COUNTING}\0${name}@${version}\0${otherVersion === '(empty)' ? '(empty)' : `${otherName}@${otherVersion}`}${patchHash === null ? '' : `\0patch:${patchHash}`}`
 // Those of `keys` (versionDeltaKey) kept, by key, as of `now`: one kept past
 // VERSION_DELTA_KEPT_MS not, though no write has pruned it yet.
 export async function keptVersionDeltas(keys: string[], kept: KeptStore<NpmDelta>, now = Date.now()): Promise<Map<string, NpmDelta>> {
@@ -195,4 +200,66 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
   await eachOf(made.filter(([at, path, copy]) => sides[at]?.copies && files[at]?.has(path) && isCopy(copy)), COPIES_AT_ONCE,
     ([at, path, copy]) => sides[at]!.copies!.keep(path, files[at]!.get(path)!, copy))
   return delta
+}
+
+// The lines the versions wanting reviews of `answers` (dependencies'
+// answers: pull requests', default branches', bundles') change, as their rows
+// show them (reviewBase), against a version of their package or another's,
+// a patched one's as its patch changes it, where they are counted already:
+// of public versions alone, kept by their names (npmVersionDeltaStore), else,
+// those npm answered for in a day (npmVersionStore), by their integrities,
+// as npmDelta keys them, then kept by their names too. `[name, version,
+// base, delta]` each, or, of one patched or against another package's
+// version, `[name, version, base, patchHash, baseName, delta]`
+// (npm-delta.js seedNpmDeltas); none counted here, nor npm asked.
+type DeltaAsked = { name: string; version: string; base: string; baseName: string; patch: string | null }
+export async function countedDeltas(db: UpstreamCacheStore, answers: object[], debug = false): Promise<unknown[][]> {
+  const asked = new Map<string, DeltaAsked>()
+  const keyOf = ({ name, version, base, baseName, patch }: DeltaAsked) => versionDeltaKey(name, version, baseName, base, patch)
+  for (const answer of answers as { lockfiles?: { added?: unknown; unreviewed?: unknown }[]; review?: { required?: number; reviewedBases?: true } }[]) {
+    const required = answer.review?.required
+    if (!Number.isSafeInteger(required)) continue
+    for (const pkg of (answer.lockfiles ?? []).flatMap(dir => [...Array.isArray(dir.added) ? dir.added : [], ...Array.isArray(dir.unreviewed) ? dir.unreviewed : []]) as
+      { name?: unknown; version?: unknown; source?: unknown; was?: string[]; base?: { name: string; version: string }; reviews?: unknown; rejected?: unknown; baseline?: unknown
+        reviewed?: unknown; unsupported?: unknown; patch?: { hash?: unknown } }[]) {
+      if (pkg.source !== 'registry' || typeof pkg.name !== 'string' || typeof pkg.version !== 'string' || !isExactVersion(pkg.version)) continue
+      if (pkg.patch !== undefined && !isPatchHash(pkg.patch?.hash)) continue
+      if (pkg.unsupported || pkg.baseline || pkg.reviewed || typeof pkg.reviews !== 'number' || (pkg.reviews >= required! && !pkg.rejected)) continue
+      const base = reviewBase({ ...pkg, name: pkg.name, version: pkg.version, ...Array.isArray(pkg.was) ? { was: pkg.was.filter(prior => typeof prior === 'string') } : {} },
+        answer.review)
+      if (base && (typeof base.name !== 'string' || typeof base.version !== 'string')) continue
+      const one = { name: pkg.name, version: pkg.version, base: base?.version ?? '(empty)', baseName: base?.name ?? pkg.name, patch: (pkg.patch?.hash as string | undefined) ?? null }
+      asked.set(keyOf(one), one)
+    }
+  }
+  if (asked.size === 0) return []
+  // As the rows' key them: a version alike unpatched and against its own package's as ever.
+  const told = (one: DeltaAsked, delta: NpmDelta) => one.patch === null && one.baseName === one.name ? [one.name, one.version, one.base, delta]
+    : [one.name, one.version, one.base, one.patch, one.baseName, delta]
+  const byVersions = npmVersionDeltaStore<NpmDelta>(db, debug)
+  const named = await keptVersionDeltas([...asked.keys()], byVersions)
+  const byName = [...asked].flatMap(([key, one]) => named.has(key) ? [told(one, named.get(key)!)] : [])
+  for (const key of named.keys()) asked.delete(key)
+  if (asked.size === 0) return byName
+  const versions = [...asked.values()].flatMap(({ name, version, base, baseName }) => [{ name, version }, ...base === '(empty)' || !isExactVersion(base) ? [] : [{ name: baseName, version: base }]])
+  const kept = await npmVersionStore(db, debug).readMany!(versions)
+  const integrity = (name: string, version: string) => {
+    const hit = kept.get(`${name}@${version}`)
+    const dist = hit && Date.now() - hit.at < VERSION_KEPT_MS ? hit.json['dist'] : null
+    return plainObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
+  }
+  // A patched one by its integrity as its patch changes it, as GET deltas keeps it.
+  const sides = [...asked].flatMap(([key, one]) => {
+    const against = one.base === '(empty)' ? null : integrity(one.baseName, one.base), other = integrity(one.name, one.version)
+    return other && (one.base === '(empty)' || against) ? [{ key, one, sides: [against, one.patch === null ? other : `${other} patch:${one.patch}`] as [string | null, string] }] : []
+  })
+  if (sides.length === 0) return byName
+  const found = await keptNpmDeltas(sides.map(({ sides: pair }) => pair), npmDeltaStore<NpmDelta>(db, debug))
+  const byIntegrity = sides.flatMap(({ key, one, sides: [against, other] }) => {
+    const delta = found.get(deltaKey(against, other))
+    return delta ? [{ key, one, delta }] : []
+  })
+  // Kept by their names too, as those npm told of are public, for a later read past the day.
+  await Promise.all(byIntegrity.map(({ key, delta }) => byVersions.write(key, delta, Date.now())))
+  return [...byName, ...byIntegrity.map(({ one, delta }) => told(one, delta))]
 }

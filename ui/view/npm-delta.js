@@ -61,14 +61,20 @@ export function npmDelta(name, version, base, patch = null, baseName = name) {
 }
 
 // Those told otherwise, as a team's Dependencies are, `[name, version, base,
-// delta]` each, held as those asked are, one asked meanwhile asked no more.
+// delta]` each, or, of one patched or against another package's version,
+// `[name, version, base, patchHash, baseName, delta]`, held as those asked
+// are, one asked meanwhile asked no more.
 export function seedNpmDeltas(deltas) {
   const data = sessionHeld()
-  for (const [name, version, base, told] of deltas) {
-    const all = lines(told), key = keyOf(name, version, base)
+  for (const seeded of deltas) {
+    if (!Array.isArray(seeded)) continue
+    const [name, version, base] = seeded
+    const [patchHash, baseName] = seeded.length === 6 ? [seeded[3], seeded[4]] : [null, name]
+    const all = lines(seeded.at(-1))
+    const key = keyOf(name, version, base, patchHash, baseName)
     if (!all || data.get(key)?.status === 'ready') continue
     asking.delete(key)
-    data.set(key, ready(all, told))
+    data.set(key, ready(all, seeded.at(-1)))
     changed(key)
   }
 }
@@ -129,14 +135,8 @@ function readOf(asked) {
   })
 }
 
-// The version a pull request's row is reviewed against, `{ name, version }`,
-// null for its whole package: the one the host names (`review.reviewedBases`),
-// else one it was, a patched one's the version it patches where it was that.
-export function reviewBase(pkg, review) {
-  if (review?.reviewedBases) return pkg.base ?? null
-  const was = pkg.patch && pkg.was?.includes(pkg.version) ? pkg.version : pkg.was?.find(prior => prior !== pkg.version)
-  return was ? { name: pkg.name, version: was } : null
-}
+// The version a pull request's row is reviewed against (common/managed/npm-packages.js).
+export { reviewBase } from '../../common/managed/npm-packages.js'
 
 const counted = ({ additions, deletions }) =>
   html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`

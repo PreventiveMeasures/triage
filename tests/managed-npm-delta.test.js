@@ -267,3 +267,33 @@ test('several versions\' lines, each of two public versions kept by their names 
   const { VERSION_DELTA_KEPT_MS } = await import('../server-managed/npm-kept.ts')
   assert.equal((await keptVersionDeltas(keys, npmVersionDeltaStore(send.db), Date.now() + VERSION_DELTA_KEPT_MS)).size, 0, 'none read past a month, pruned or not')
 })
+
+test('the lines counted already of the versions dependencies\' answers list wanting reviews, as their rows count them: by their names, else their integrities, then kept by their names; patched ones and those against another package\'s version told with their patch and base', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const { npmDeltaStore, npmVersionDeltaStore, npmVersionStore } = await import('../server-managed/npm-kept.ts')
+  const { countedDeltas, deltaKey, keptVersionDeltas, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  const counts = additions => ({ additions, deletions: 1, best: { additions, deletions: 1 }, binary: false })
+  const hash = 'a'.repeat(64)
+  const wants = (name, more = {}) => ({ name, version: '2.0.0', source: 'registry', reviews: 0, ...more })
+  const answer = (added, review = {}) => ({ lockfiles: [{ paths: ['pnpm-lock.yaml'], added, unreviewed: [] }], review: { required: 1, ...review } })
+  const byName = npmVersionDeltaStore(db)
+  await byName.write(versionDeltaKey('plain', '2.0.0', 'plain', '1.0.0'), counts(1), Date.now())
+  await byName.write(versionDeltaKey('patched', '2.0.0', 'patched', '2.0.0', hash), counts(2), Date.now())
+  await byName.write(versionDeltaKey('renamed', '2.0.0', 'old-name', '1.0.0'), counts(3), Date.now())
+  // One by its integrities alone, patched, as npm told of both sides within a day.
+  for (const version of ['1.0.0', '2.0.0']) await npmVersionStore(db).write('fresh', version, { name: 'fresh', version, dist: { integrity: `sha512-fresh-${version}`, shasum: 'x' } })
+  await npmDeltaStore(db).write(deltaKey('sha512-fresh-1.0.0', `sha512-fresh-2.0.0 patch:${hash}`), counts(4), Date.now())
+  const told = await countedDeltas(db, [
+    answer([wants('plain', { was: ['1.0.0'] }), wants('patched', { was: ['2.0.0'], patch: { hash } }), wants('fresh', { was: ['1.0.0'], patch: { hash } }),
+      wants('uncounted', { was: ['1.0.0'] }), wants('passed', { was: ['1.0.0'], reviews: 1 })]),
+    answer([wants('renamed', { base: { name: 'old-name', version: '1.0.0' } })], { reviewedBases: true }),
+  ])
+  assert.deepEqual(told.toSorted((a, b) => a[0].localeCompare(b[0])), [
+    ['fresh', '2.0.0', '1.0.0', hash, 'fresh', counts(4)],
+    ['patched', '2.0.0', '2.0.0', hash, 'patched', counts(2)],
+    ['plain', '2.0.0', '1.0.0', counts(1)],
+    ['renamed', '2.0.0', '1.0.0', null, 'old-name', counts(3)],
+  ], 'one as ever; one patched against itself unpatched, one against the version it was, and one against another package\'s version the host names, each with its patch and base; none uncounted, nor of one passed')
+  assert.ok((await keptVersionDeltas([versionDeltaKey('fresh', '2.0.0', 'fresh', '1.0.0', hash)], byName)).size === 1, 'that found by its integrities kept by its names too')
+})

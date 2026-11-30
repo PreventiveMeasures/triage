@@ -113,6 +113,19 @@ test('fifty a request, two requests at once, the rest waiting their turn; one th
   state.managedSession = { id: 's', role: 'triage' }
 })
 
+test('those told patched, or against another package\'s version, held as their rows ask for them, none asked; one an older server tells so skipped', async () => {
+  asked.length = 0
+  const hash = 'a'.repeat(64), patch = { hash, repoId: 1, commit: 'f'.repeat(40), path: 'patches/p.patch' }
+  seedNpmDeltas([['p', '2.0.0', '2.0.0', hash, 'p', { additions: 3, deletions: 1 }], ['forked', '2.0.0', '1.0.0', null, 'upstream', { additions: 4, deletions: 0 }]])
+  assert.equal(npmDelta('p', '2.0.0', '2.0.0', patch).additions, 3, 'by its patch')
+  assert.equal(npmDelta('forked', '2.0.0', '1.0.0', null, 'upstream').additions, 4, 'against the other package\'s version')
+  assert.equal(npmDelta('p', '2.0.0', '2.0.0').status, 'loading', 'the same version unpatched not told so')
+  await frame()
+  assert.deepEqual(asked.flat().map(([name]) => name), ['p'], 'only that one asked')
+  pending.at(-1).resolve()
+  await setImmediate()
+})
+
 test('its element is a box wherever it is styled, as its viewport\'s observer sees nothing of one with none', () => {
   for (const sheet of ['../ui/styles/report.css', '../ui/view/dialogs/dialog-repository-item.css']) {
     const rule = /(?:^|\n)npm-delta \{([^}]*)\}/u.exec(readFileSync(new URL(sheet, import.meta.url), 'utf8'))?.[1] ?? ''

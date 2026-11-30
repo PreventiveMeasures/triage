@@ -241,7 +241,7 @@ Each pull request's dependencies are found by the base and head commits that the
 The list of lockfiles at the default branch's head and at the baseline commit, and each lockfile's versions by its contents, are kept in the database for a month.
 Another server instance then reads none of them from GitHub again, and after a push that changes no lockfile only the list is read again.
 A pull request's popup, and its repository's tiles, reuse what the tab read.
-The line counts on its rows come with the tab's answer, and with a pull request's own read, where they are already counted; public versions' are kept by their names and versions for a month. The rest are asked for 50 at a time.
+The line counts on its rows come with the tab's answer, and with a pull request's own read and a bundle's Overview, where they are already counted: patched versions' and those against another package's version included, and what the server kept of a repository with every count made since. Public versions' are kept by their names and versions (and a patched one's by its patch's hash) for a month. Only the rest are asked for, 50 at a time, as their rows near the screen; a private version's always are, as its count is told only to those who may read it.
 
 ## A bundle's dependencies
 
