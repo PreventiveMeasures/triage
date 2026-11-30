@@ -170,12 +170,18 @@ a:hover { text-decoration: underline; }
    as the tags beside it are. */
 .risk-icon { display: inline-flex; flex: none; color: var(--muted); }
 .risk-icon svg { display: block; width: 14px; height: 14px; }
-/* A package: its icon, its name, and its version, muted, on one line, the dev
-   tag after them; and a lockfile it is used in, a link to it on GitHub cut
-   short after GitHub's mark, of the link's color on hover. */
+/* A package: its icon, its name, and its version, muted, the dev tag after
+   them, its name and version wrapping past about 32 characters (26ch of the
+   text's font), a scoped one's as `@opentelemetry/instrumentation-cassandra-driver`;
+   and a lockfile it is used in, a link to it on GitHub cut short after
+   GitHub's mark, of the link's color on hover. */
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }
+/* As wide as it is, to 26ch, past which it wraps, where it may (a hyphen),
+   else within a word: so wide, too, where the table is narrowed, as no
+   other column's width (Used in's) takes its from it. */
+.risk-package-name { width: max-content; max-width: 26ch; white-space: normal; overflow-wrap: break-word; }
 .risk-used .risk-clip { min-width: 0; }
 /* A lockfile's name opens, as a link reads, what depends on the row's package
    there; its link on GitHub beside it is an arrow, as each leaving is. */
@@ -228,8 +234,8 @@ a:hover { text-decoration: underline; }
 /* The tables are links.css's, each cell on one line: a package's findings as
    wide as they are, to a width past which they wrap, where it is used taking
    what width the other columns leave and cut short, its tooltip telling it
-   whole. An advisory's versions wrap too, where the table is wider than its
-   room, no narrower than about three. */
+   whole. An advisory's versions wrap at about four to a line (`4.17.21,`'s,
+   in the text's font, 22ch, beside its padding), however wide the table. */
 th:last-child, td:last-child { text-align: left; }
 td { padding-block: .35rem; vertical-align: top; }
 .risk-used-column { width: 100%; }
@@ -238,7 +244,7 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-advisories :is(th, td) { padding-inline: .375rem; }
 .risk-advisories :is(th, td):first-child { padding-left: 0; }
 .risk-advisories :is(th, td):last-child { padding-right: 0; }
-.risk-versions { min-width: 22ch; white-space: normal; }
+.risk-versions { width: calc(22ch + .75rem); min-width: calc(22ch + .75rem); max-width: calc(22ch + .75rem); white-space: normal; }
 .risk-pin { white-space: nowrap; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .risk-used-in { max-width: 14rem; }
