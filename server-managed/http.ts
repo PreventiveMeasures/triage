@@ -158,7 +158,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, pullDependencyStore, pullListStore, repositoryReadStore, reviewBaselineStore, riskLineStore,
-  scanReadStore, stasisDependencyStore } from './npm-kept.ts'
+  scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, deltaKey, keptNpmDeltas, keptVersionDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
@@ -2915,7 +2915,11 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
 // once, GitHub asked nothing of them; each read with GitHub has its access
 // checked again after (readWholeRepositoryOf), and the reader's session
 // before each line, their team and grants before each telling a
-// repository's.
+// repository's. Each repository's lines, once all were told, are kept for
+// its reader (teamDependencyStore, keptTeamRepository); with `kept=1`, those
+// kept of the repositories it reads are told first, together, one line each
+// (`{ repoId, kept, branch, pulls, dependencies }`, `kept` when they were
+// read), before it is read again, for the tab to show them meanwhile.
 const TEAM_REPOSITORIES_AT_ONCE = 4
 const TEAM_DEPENDENCIES_MS = 240_000
 const TEAM_PULL_PAGES = 20
@@ -2945,7 +2949,9 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
   const every = { branch: query.get('branches') === 'all', draft: query.get('drafts') === 'all' }
   const named = query.get('repoIds')
   const only = named === null ? null : new Set(named.split(',').map(Number))
-  if (only && (only.size === 0 || only.size > 1000 || [...only].some(id => !Number.isSafeInteger(id) || id <= 0))) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if ((only && (only.size === 0 || only.size > 1000 || [...only].some(id => !Number.isSafeInteger(id) || id <= 0))) || !['1', null].includes(query.get('kept'))) {
+    sendJson(res, 400, { error: 'bad-request' }); return
+  }
   const snapshot = await teamSnapshot(deps.db, s.session.id, teamId)
   const repoIds = [...new Set(snapshot.repositories.map(repo => repo.repoId))].filter(id => !only || only.has(id))
   const grants = await repositoryGrants(deps, s.user)
@@ -2963,8 +2969,10 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if (now?.user.id !== s.user.id || !roleAtLeast(now.user.role, 'view')) stopped = true
     const telling = lines.filter(line => line.repoId !== undefined && (line['branch'] || line['dependencies'])).map(line => line.repoId!)
     if (!stopped && telling.length > 0 && !await stillReads(now!.user, telling)) stopped = true
-    // With the app's users its reviewers are, as a repository's activity is told.
-    for (const line of lines) if (stopped || !await out.write(line['branch'] || line['dependencies'] ? await withAppUsers(deps.db, line) : line)) stopped = true
+    // With the app's users its reviewers are, as a repository's activity is
+    // told, those of lines told together looked up at once.
+    const shown = stopped ? [] : await Promise.all(lines.map(line => line['branch'] || line['dependencies'] ? withAppUsers(deps.db, line) : line))
+    for (const line of shown) if (stopped || !await out.write(line)) stopped = true
     if (stopped) out.cut()
     return !stopped
   }
@@ -2984,7 +2992,8 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if ('error' in access || !setting?.enabled) answered.push({ repoId, branch: null })
     else reading.push({ access, setting })
   }
-  if (answered.length > 0 && !await send(...answered)) return
+  const kept = query.get('kept') === '1' ? await keptTeamLines(deps, reading, every) : []
+  if (answered.length + kept.length > 0 && !await send(...answered, ...kept)) return
   const done = await eachOf(reading, TEAM_REPOSITORIES_AT_ONCE, ({ access, setting }) => stopped || Date.now() > deadline ? Promise.resolve(false)
     : teamRepositoryDependencies(deps, access, setting, deadline, send, () => wholeRepositoryAccess(deps, cookie, access.repo.repoId), every))
   if (stopped) return
@@ -3023,13 +3032,66 @@ async function handleTeamReviewChanges(req: IncomingMessage, res: ServerResponse
   sendJson(res, 200, { now, versions: changed.map(({ name, version }) => [name, version]) })
 }
 
+// What a team's Dependencies keeps of a repository it told whole to a
+// reader (teamDependencyStore): its default branch's line, its pull
+// requests' dependencies told (those GitHub failed left out, as still to be
+// told), and the lines their versions change, each once. By the reader and
+// their role, the repository, its review's setting, so that one set anew
+// tells none kept before, and what was asked (`every`).
+type KeptTeamRepository = { branch: object; pulls: object; dependencies: object[]; deltas: unknown[] }
+const TEAM_KEPT_VERSION = 1
+const teamKeptKey = (user: StoredUser, repoId: number, setting: RepoDependencyReview, every: TeamEvery) =>
+  JSON.stringify([TEAM_KEPT_VERSION, user.id, user.role, repoId, setting, every.branch, every.draft])
+const keptTeamStore = (deps: ManagedHttpDeps) => teamDependencyStore<KeptTeamRepository>(deps.db, deps.config.debug)
+
+// The lines kept of those of `reading` its reader was told whole before,
+// one a repository, in one read of the database: `kept` when its read began.
+async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAccess; setting: RepoDependencyReview }[], every: TeamEvery): Promise<TeamDependencyLine[]> {
+  if (reading.length === 0) return []
+  const keys = reading.map(({ access, setting }) => teamKeptKey(access.user, access.repo.repoId, setting, every))
+  const hits = await keptTeamStore(deps).readMany(keys)
+  return reading.flatMap(({ access }, at) => {
+    const hit = hits.get(keys[at]!)
+    const value = hit?.value as Partial<KeptTeamRepository> | undefined
+    if (!hit || !plainObject(value?.branch) || !plainObject(value.pulls) || !Array.isArray(value.dependencies)) return []
+    return [{ repoId: access.repo.repoId, kept: hit.at, branch: value.branch, pulls: value.pulls, dependencies: value.dependencies,
+      ...Array.isArray(value.deltas) && value.deltas.length > 0 ? { deltas: value.deltas } : {} }]
+  })
+}
+
+// The repository a read told `told` of, kept as told whole (KeptTeamRepository),
+// as of when it `began`; one told no review in effect, or why it couldn't be
+// read, kept no more, lest a reader be shown what no longer reads.
+async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
+  const store = keptTeamStore(deps)
+  const head = told.find(line => line['branch'] !== undefined || line['error'] !== undefined)
+  if (!head?.['branch'] || !plainObject(head['pulls'])) { await store.remove(key); return }
+  const dependencies = told.flatMap(line => Array.isArray(line['dependencies']) ? line['dependencies'] as { error?: unknown }[] : []).filter(answer => answer.error === undefined)
+  const deltas = new Map<string, unknown>()
+  for (const line of told) {
+    for (const delta of Array.isArray(line['deltas']) ? line['deltas'] as unknown[][] : []) deltas.set(JSON.stringify(delta.slice(0, 3)), delta)
+  }
+  await store.write(key, { branch: head['branch'] as object, pulls: head['pulls'], dependencies, deltas: [...deltas.values()] }, began)
+}
+
 // A repository's lines of its team's Dependencies, as handleTeamDependencies
-// tells them; whether all were written, none left for its time.
+// tells them; whether all were written, none left for its time. Kept for its
+// reader once all were (keepTeamRepository), what was kept before kept still
+// where they weren't.
 async function teamRepositoryDependencies(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
   send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, every: TeamEvery = DEFAULT_ONLY): Promise<boolean> {
   // The Stasis builds its answers want, asked for a batch of pull requests at a time, its default branch's with the first.
   const wants: StasisWant[] = []
-  try { return await teamRepositoryLines(deps, access, setting, deadline, send, reauthorize, wants, every) } finally { stasisReader(deps).build(wants) }
+  const began = Date.now(), told: TeamDependencyLine[] = []
+  const telling = (...lines: TeamDependencyLine[]) => {
+    told.push(...lines)
+    return send(...lines)
+  }
+  try {
+    const whole = await teamRepositoryLines(deps, access, setting, deadline, telling, reauthorize, wants, every)
+    if (whole) await keepTeamRepository(deps, teamKeptKey(access.user, access.repo.repoId, setting, every), told, began)
+    return whole
+  } finally { stasisReader(deps).build(wants) }
 }
 async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
   send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, wants: StasisWant[], every: TeamEvery): Promise<boolean> {

@@ -207,11 +207,22 @@ function answered(told, entry) {
 }
 
 // A repository's pull requests' answers told together (`answers`, by number,
-// each an answer or an error), held as those asked are; one waiting its turn asked no more.
-export function seedPullDependencies(repoId, answers, review = false) {
+// each an answer or an error), held as those asked are; one waiting its turn
+// asked no more. Those `kept` from a read at that time (team-dependencies.js),
+// the read telling them again behind, held already old, marked so (`kept`),
+// where none is held, read or reading: shown while read again by any other asking
+// for them, and asked of no sooner for awaiting a build.
+export function seedPullDependencies(repoId, answers, review = false, { kept = null } = {}) {
   const data = sessionHeld()
   for (const [number, told] of answers) {
     const key = `${repoId}\0${number}\0${review}`
+    if (kept !== null) {
+      if (data.has(key) || told instanceof Error) continue
+      const next = answered(told, null)
+      if (next?.status === 'ready') data.set(key, { ...next, until: 0, kept })
+      changed({ repoId, number })
+      continue
+    }
     const job = queued.get(key)
     if (job) {
       const list = job.background ? behind : waiting

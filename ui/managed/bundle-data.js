@@ -365,18 +365,23 @@ export function runBundleValidation(id, csrfToken, { signal } = {}) {
 // A team's Dependencies tab, of `repoIds` or all, in one request (GET
 // /api/teams/:id/dependencies, http.ts handleTeamDependencies): `onLine` with
 // each line as it comes, failures (`error`, `pulls.error`) said in words and
-// `dependencies` as fetchPullDependenciesOf gives them.
+// `dependencies` as fetchPullDependenciesOf gives them; with `kept`, those
+// kept of each repository from its last read first, a line each (`kept`).
 const TEAM_DEPENDENCIES_ERRORS = { 'no-team': 'This team is not available to you.', 400: 'Not a team’s repositories.' }
 const GITHUB_FAILED = 'GitHub failed to answer. Try again shortly.'
 const UNREAD_PULLS_ERRORS = { ...REPOSITORY_ISSUES_ERRORS, 'github-status-502': GITHUB_FAILED, 'github-status-504': GITHUB_FAILED, 'time-up': 'Reading them took too long.' }
 const unreadPulls = error => `Not all its open pull requests were read. ${UNREAD_PULLS_ERRORS[error] ?? `(${error})`}`
-export function fetchTeamDependencies(teamId, onLine, { repoIds = null, signal } = {}) {
-  const query = repoIds ? `?${new URLSearchParams({ repoIds: repoIds.join(',') })}` : ''
+export function fetchTeamDependencies(teamId, onLine, { repoIds = null, kept = false, signal } = {}) {
+  const params = new URLSearchParams({ ...repoIds ? { repoIds: repoIds.join(',') } : {}, ...kept ? { kept: '1' } : {} })
+  const query = params.size > 0 ? `?${params}` : ''
   return request(`/api/teams/${encodeURIComponent(teamId)}/dependencies${query}`, TEAM_DEPENDENCIES_ERRORS, async response => {
     for await (const line of sessionLines(response)) {
-      onLine(typeof line.error === 'string' ? { ...line, error: BRANCH_DEPENDENCIES_ERRORS[line.error] ?? BRANCH_DEPENDENCIES_ERRORS[line.status]
-        ?? `It couldn’t be read (${line.error}).`, code: line.error } : Array.isArray(line.dependencies) ? { ...line, dependencies: pullAnswers(line.dependencies, line.users) }
-        : typeof line.pulls?.error === 'string' ? { ...line, pulls: { ...line.pulls, error: unreadPulls(line.pulls.error) } } : line)
+      if (typeof line.error === 'string') {
+        onLine({ ...line, error: BRANCH_DEPENDENCIES_ERRORS[line.error] ?? BRANCH_DEPENDENCIES_ERRORS[line.status] ?? `It couldn’t be read (${line.error}).`, code: line.error })
+        continue
+      }
+      onLine({ ...line, ...Array.isArray(line.dependencies) ? { dependencies: pullAnswers(line.dependencies, line.users) } : {},
+        ...typeof line.pulls?.error === 'string' ? { pulls: { ...line.pulls, error: unreadPulls(line.pulls.error) } } : {} })
     }
   }, signal)
 }
