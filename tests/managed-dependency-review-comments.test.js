@@ -157,10 +157,12 @@ test('a pull request\'s gives one\'s latest review of a version alone, an older 
   const ask = commented => formattedPull(reviewed, db, 'me', told, state, pullRequest, commented)
   const made = (of, status) => published(undefined, of, status, 9, { comment: true })
   assert.equal(await ask([]), 'ms accept, fresh accept', 'the latest of ms alone where its comments make none')
-  // Both of ms posted in one comment, each read back as of it, as late.
+  // Both of ms posted in one comment, each read back as of it, as late: the first stands, not the latest one's verdict, which is given once more.
   const both = [made(pkg, 'accept-with-nits'), made(pkg, 'accept')]
-  assert.equal(await ask(both), 'fresh accept', 'fresh\'s alone, not yet posted')
-  assert.equal(await ask([...both, made(fresh, 'accept')]), null, 'nothing to copy once all of them are posted')
+  assert.equal(await ask(both), 'ms accept, fresh accept', 'the latest of ms, as its comments stand elsewhere')
+  const again = { ...made(pkg, 'accept'), time: 10 }
+  assert.equal(await ask([...both, again]), 'fresh accept', 'fresh\'s alone once the latest of ms is posted again, standing')
+  assert.equal(await ask([...both, again, made(fresh, 'accept')]), null, 'nothing to copy once all of them are posted')
   assert.equal(await ask([made(pkg, 'accept'), made(fresh, 'accept')]), null, 'nothing once the latest one is posted')
   // Read as the older one's verdict alone: the latest one, not posted, is given.
   assert.equal(await ask([made(pkg, 'accept-with-nits'), made(fresh, 'accept')]), 'ms accept')
@@ -186,6 +188,44 @@ test('a pull request\'s gives one\'s review continued in a new one, of the same 
     formatDependencyReviews: input => Promise.resolve(input.reviews.map(one => one.comment).join(' / ')) }
   assert.equal(await formattedPull(reviewed, db, 'me', told, state, { repository: 'org/a', number: 5 }), 'Fine, the timer reads well too.')
   assert.deepEqual(asked, [['revised']], 'the one it was continued from never read')
+})
+
+test('a pull request\'s gives none of one\'s reviews of a version their latest doesn\'t accept, compared with a version it doesn\'t replace, as it holds those before it', async () => {
+  const pkg = { name: 'ms', version: '2.1.3', source: 'registry', integrity: sri('ms@2.1.3'), lockfile: 'npm', was: ['2.1.2'] }
+  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [pkg] }] }
+  const published = (id, baseVersion, status, time) => ({ id, package: 'ms', version: '2.1.3', integrity: pkg.integrity, basePackage: 'ms', baseVersion, reviewer: 'me', login: 'grace',
+    status, full: true, time })
+  const db = { listOwnDependencyReviewsById: (user, ids) => Promise.resolve(ids.map(id => review(id))) }
+  const asking = more => ({ lookup: () => Promise.resolve(false), formatDependencyReviews: input => Promise.resolve(`${input.reviews.length} reviewed`), ...more })
+  const ask = (reviewed, reviews) => formattedPull(reviewed, db, 'me', told, { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews },
+    { repository: 'org/a', number: 5 })
+  for (const status of ['request-changes', 'reject']) {
+    const reviews = [published('accepted', '2.1.2', 'accept', 1), published('since', '1.0.0', status, 2)]
+    assert.equal(await ask(asking(), reviews), null, `the acceptance against the version it replaced held by a later ${status}`)
+    assert.equal(await ask(asking({ parseComments: () => Promise.resolve([]) }), reviews), '1 reviewed', 'the latest given where the host reads comments')
+  }
+})
+
+test('a pull request\'s gives one\'s latest review where their latest comment there stands elsewhere, though an older one made its verdict; none where they commented since, not accepting what it accepts', async () => {
+  const pkg = { name: 'ms', version: '2.1.3', source: 'registry', integrity: sri('ms@2.1.3'), lockfile: 'npm' }
+  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [pkg] }] }
+  const published = (id, status, time, more = {}) => ({ id, package: 'ms', version: '2.1.3', integrity: pkg.integrity, basePackage: null, baseVersion: null, reviewer: 'me', login: 'grace',
+    status, full: true, time, ...more })
+  // Rejected, accepted, and rejected again, each but the last posted.
+  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] },
+    reviews: [published('first', 'reject', 1), published('second', 'accept', 3), published('third', 'reject', 5)] }
+  const db = { listOwnDependencyReviewsById: (user, ids) => Promise.resolve(state.reviews.filter(one => ids.includes(one.id)).map(one => review(one.id, { status: one.status }))) }
+  const reviewed = { lookup: () => Promise.resolve(false), parseComments: () => Promise.resolve([]),
+    formatDependencyReviews: input => Promise.resolve(input.reviews.map(one => one.status).join(', ')) }
+  const ask = commented => formattedPull(reviewed, db, 'me', told, state, { repository: 'org/a', number: 5 }, commented)
+  const made = (status, time) => published(undefined, status, time, { comment: true })
+  assert.equal(await ask([made('reject', 2), made('accept', 4)]), 'reject', 'their comments accepting it, as their latest does')
+  assert.equal(await ask([made('reject', 2), made('accept', 4), made('reject', 6)]), null, 'nothing once posted')
+  assert.equal(await ask([made('reject', 2), made('accept', 6)]), 'reject', 'an acceptance posted since, an older review\'s, given the latest all the same')
+  // Their latest accepting it, a comment since rejecting it: it holds the review before it, never undone by copying it.
+  state.reviews.pop()
+  assert.equal(await ask([made('reject', 2), made('request-changes', 6)]), null, 'nothing where they commented since, not accepting it')
+  assert.equal(await ask([made('reject', 2), made('request-changes', 2.5)]), 'accept', 'their acceptance given, later than their comments')
 })
 
 test('a pull request\'s gives one\'s review compared with a version it doesn\'t replace only where the host reads comments, what it was compared with then the host\'s to weigh', async () => {

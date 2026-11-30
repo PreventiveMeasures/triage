@@ -241,6 +241,19 @@ test('a reviewer\'s latest review tells where they stand: one rejecting a versio
   assert.deepEqual(await judged([rejects], { reviewed: { lookup: () => Promise.resolve(true) } }), { ...strip(pkg), reviewed: true }, 'nor where the reviewed dependencies pass it')
 })
 
+test('a reviewer\'s latest review of a comparison revises those before it: a full acceptance continued into a partial one passes it no more; one of another comparison stands', async () => {
+  const pkg = at('pkg', '1.0.0', { was: ['0.9.0'] })
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [bare(pkg)] }] }
+  const judged = async reviews => (await reviewedDependencies(told, { required: 1, since: null, canReview: true, reviews })).lockfiles[0].added[0]
+  const partly = (base, time) => passing(pkg, 'u1', base, { status: 'accept-with-nits', full: false, time })
+  assert.deepEqual(await judged([passing(pkg, 'u1', '0.9.0'), partly('0.9.0', 2)]), { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'accept-with-nits', false)] },
+    'the full one against 0.9.0 continued into a partial one, the latest alone counting')
+  assert.deepEqual(await judged([passing(pkg, 'u1'), partly('0.9.0', 2)]), { ...strip(pkg), reviews: 1, reviewers: [by('u1', 'accept-with-nits', true)] },
+    'the full one of it whole, another comparison, passing it still, as the latest verdict accepts it')
+  assert.deepEqual(await judged([passing(pkg, 'u1'), passing(pkg, 'u1', '0.9.0', { status: 'request-changes', time: 2 })]),
+    { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'request-changes')] }, 'one asking for changes in another comparison since holds every one before it')
+})
+
 test('a version added locked with another integrity too is judged, by each, against the versions it was, never another', async () => {
   const ms = at('ms', '2.1.3', { was: ['2.1.2'] })
   const variant = { ...bare(ms), integrity: sri('ms@2.1.3 elsewhere') }
