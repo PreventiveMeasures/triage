@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
 
-const PRIVATE = ['parsed', 'scriptForm', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'SCRIPTS']
+const PRIVATE = ['parsed', 'scriptForm', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'CSS_OPTIONS', 'SCRIPTS']
 const prettyEntry = import.meta.resolve('@preventive/compare/pretty.js')
 const prettyModule = new URL('./src/pretty.js', prettyEntry).href
 registerHooks({
@@ -31,7 +31,7 @@ registerHooks({
 })
 
 const internals = await import(prettyModule)
-const { format, parsed, scriptForm, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, SCRIPTS } = internals
+const { format, parsed, scriptForm, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, CSS_OPTIONS = PRETTY_OPTIONS, SCRIPTS } = internals
 // The empty braces after an import's default the file's form sets aside where the copy drops them: none before 1.2.15.
 const droppedBraces = internals.droppedBraces ?? (() => [])
 const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', prettyEntry).href)
@@ -260,7 +260,7 @@ async function diagnose({ name, label, text }) {
   }
   const input = SCRIPTS.has(extension) ? asLiterals(text, typed(extension) ? null : tree) : text
   if (input !== text) console.log('  `!0`/`!1` and plain templates written as the literals they read as, before oxfmt (asLiterals)')
-  const result = await oxfmt(`pretty.${extension}`, input, PRETTY_OPTIONS).catch(err => ({ thrown: err }))
+  const result = await oxfmt(`pretty.${extension}`, input, extension === 'css' ? CSS_OPTIONS : PRETTY_OPTIONS).catch(err => ({ thrown: err }))
   if (result.thrown || result.errors.length > 0) {
     console.log(`  ${no} oxfmt couldn't format it (unformattable):\n${indent(result.thrown ? String(result.thrown?.stack ?? result.thrown) : result.errors.map(error => error.codeframe ?? error.message).join('\n'))}`)
     return { copy: null, verdict: verdict.error, category }

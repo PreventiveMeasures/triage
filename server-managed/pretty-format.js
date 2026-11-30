@@ -5,7 +5,7 @@ import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
 // Part of every kept copy's name; bumped when what the formatter writes for
 // the same file changes, or what its check lets through, so copies written
 // before are no longer read.
-export const PRETTY_VERSION = 6
+export const PRETTY_VERSION = 7
 
 export async function prettyFormat(text, extension) {
   const result = await format(text, extension)
