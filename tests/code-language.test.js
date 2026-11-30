@@ -96,6 +96,15 @@ test('native mobile code wears its language\'s icon by name, a .h a header\'s wh
   assert.equal(sourceFileType('ios/Podfile'), 'generic', 'and only by it: the name alone says nothing')
 })
 
+test('a podspec is Ruby by its extension alone, as an npm package ships it with no format recorded', () => {
+  for (const path of ['RNScreens.podspec', 'packages/react-native/React-Core.podspec', 'ios/Example.PODSPEC']) {
+    assert.equal(langForPath(path), 'ruby', path)
+    assert.equal(sourceFileType(path), 'ruby', path)
+  }
+  assert.equal(langForPath('Example.podspec.json'), 'json', 'a JSON podspec is JSON: only the last extension counts')
+  assert.match(highlight("Pod::Spec.new do |s|\n  s.name = 'Example'\nend\n", langForPath('Example.podspec')), /class="token keyword">do/u)
+})
+
 test('Bundler\'s Gemfile and its lock, and .ruby-version, wear Ruby\'s gem by name', () => {
   for (const path of ['Gemfile', 'Gemfile.lock', '.ruby-version', 'apps/api/Gemfile', 'apps/api/Gemfile.lock', 'gemfile']) assert.equal(sourceFileType(path), 'ruby', path)
   for (const [path, icon] of [['Gemfile.json', 'json'], ['my-Gemfile', 'generic'], ['Gemfile.lock.bak', 'generic'], ['.ruby-version.txt', 'generic'], ['Gemfile/README.md', 'markdown']]) {
