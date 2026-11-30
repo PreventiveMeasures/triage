@@ -38,7 +38,7 @@ const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
 // Bumped when what a delta counts changes; its keys carry it and PRETTY_VERSION, so none counted otherwise is read.
-const DELTA_VERSION = 2
+const DELTA_VERSION = 3
 const COUNTING = `v${DELTA_VERSION}.${PRETTY_VERSION}`
 const COPIES_AT_ONCE = 8
 
@@ -69,10 +69,14 @@ const sofar = (told: unknown): Counted | null => {
 }
 const isCopy = (copy: unknown): copy is PrettyCopy => typeof (copy as { text?: unknown } | null)?.text === 'string' && layoutBlankList((copy as { blank?: unknown }).blank) !== null
 
+// What Compare can do with a comparison, as it reads one (type-only.js provable, rename-diff.js renameDiffable): prove
+// its types, and print its code or hide its renamed names; JSON and source maps it prints in any.
+export interface Drawable { proves: boolean; prints: boolean }
+
 // What the worker counts of `base` against `other`, each its files by path (a binary one's by its digest), given the copies kept.
-function counted(base: [string, unknown][], other: [string, unknown][], copies: SideCopy[], deadline: number): Promise<Counted> {
+function counted(base: [string, unknown][], other: [string, unknown][], copies: SideCopy[], drawable: Drawable, deadline: number): Promise<Counted> {
   return workers.run(new URL('./npm-delta-worker.js', import.meta.url), {
-    workerData: { base, other, copies, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
+    workerData: { base, other, copies, ...drawable, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
   }, told => (isCounted(told) ? told : null), deadline, sofar)
 }
 
@@ -145,14 +149,14 @@ export async function keptVersionDeltas(keys: string[], kept: KeptStore<NpmDelta
 // `base`, or none, as held, else shared with one asked before it, else
 // looked for where it is kept, else worked out and kept: shared from before
 // it is looked for, lest those asked together each look, find none, and work
-// it out.
-export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null = null): Promise<NpmDelta> {
+// it out. As Compare reads two unpatched versions of one package, unless `drawable` says otherwise.
+export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null = null, drawable?: Drawable): Promise<NpmDelta> {
   const key = deltaKey(base?.integrity ?? null, other.integrity)
   const known = deltas.get(key)
   if (known) return Promise.resolve(known)
   const shared = working.get(key)
   if (shared) return shared
-  const work = worked(key, base, other, kept).finally(() => working.delete(key))
+  const work = worked(key, base, other, kept, drawable ?? { proves: true, prints: base !== null }).finally(() => working.delete(key))
   working.set(key, work)
   return work
 }
@@ -183,7 +187,7 @@ async function keptCopies(sides: (Side | null)[], files: Map<string, Uint8Array>
 
 // As kept, else its turn awaited, then both sides' files read, counted and
 // kept, the copies it printed kept for Compare.
-async function worked(key: string, base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null): Promise<NpmDelta> {
+async function worked(key: string, base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null, drawable: Drawable): Promise<NpmDelta> {
   const known = deltaOf((await kept?.read(key))?.value)
   if (known) { deltas.set(key, known); return known }
   const sides = [base, other]
@@ -197,7 +201,7 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
     const binary = binaryChanged(olds.binaries, news.binaries)
     const byPath = [baseRead.value ?? [], otherRead.value].map(side => new Map(side.filter(file => file.link === undefined).map(file => [file.path, file.bytes])))
     const withBinaries = (side: typeof olds) => [...side.read, ...side.binaries.map(file => [file.path, { format: 'digest', digest: digest(file.bytes) }] as [string, unknown])]
-    const told = await counted(withBinaries(olds), withBinaries(news), await keptCopies(sides, byPath), Date.now() + DELTA_TIMEOUT_MS)
+    const told = await counted(withBinaries(olds), withBinaries(news), await keptCopies(sides, byPath), drawable, Date.now() + DELTA_TIMEOUT_MS)
     const counts: NpmDelta = { additions: told.additions, deletions: told.deletions, best: told.best, binary, ...told.complete ? {} : { partial: true as const } }
     return [counts, told.made, byPath] as const
   })

@@ -148,6 +148,8 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
+// A source map of one source, its text so.
+const mapOf = text => `${JSON.stringify({ version: 3, sources: ['a.js'], sourcesContent: [`${text}\n`], names: [], mappings: 'AAAA;AACA' })}\n`
 // A minified script, its function's parameter and its callback's named so.
 const minifiedAs = (param, item) => `var a=[${Array.from({ length: 400 }, (_, i) => i).join(',')}];function f(${param}){return a.map(${item}=>${item}*${param})}export{f};\n`
 
@@ -168,11 +170,24 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
       'types but for what runs: those lines alone, as Compare hides type-only changes'],
     'types/new.d.ts': ['', 'import { B } from \'./b\'\nexport interface N { b: B }\n', [2, 0], [1, 0], 'added, types but for what runs'],
     'dist/app.min.js': [minifiedAs('b', 'c'), minifiedAs('d', 'e'), [1, 1], [0, 0], 'minified, its renamed names hidden'],
+    'dist/app.js.map': [mapOf('a'), mapOf('b'), [1, 1], [1, 1], 'a source map as published, its listing longer'],
+    'added.json': ['', '{\n"a": 1,\n"b": 2\n}\n', [4, 0], [1, 0], 'added JSON as Compare folds it'],
   }
   for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {
     const told = await npmDelta(side(`sha512-fewest-${path}`, before ? { [path]: before } : {}), side(`sha512-fewest-other-${path}`, { [path]: after }))
     assert.deepEqual([told.additions, told.deletions, told.best.additions, told.best.deletions], [...published, ...fewest], `${path}: ${why ?? ''}`)
   }
+})
+
+test('where Compare proves no types nor prints code, as of a patched version, a file counts no such way', async () => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
+  const before = { 'call.js': 'call(first, second, third)\n', 'types.d.ts': 'export interface A { a: string }\n' }
+  const after = { 'call.js': 'call(\n  first,\n  second,\n  fourth\n)\n', 'types.d.ts': 'export interface A { a: number }\n' }
+  const told = await npmDelta(side('sha512-undrawn-base', before), side('sha512-undrawn-other', after), null, { proves: false, prints: false })
+  assert.deepEqual([told.additions, told.deletions, told.best], [6, 2, { additions: 6, deletions: 2 }])
+  const drawn = await npmDelta(side('sha512-drawn-base', before), side('sha512-drawn-other', after))
+  assert.deepEqual(drawn.best, { additions: 1, deletions: 1 }, 'where it does, printed, and the types none')
 })
 
 test('Compare\'s copies read where kept, those printed kept for it; a count not all printed in time told partial, held, not kept', async t => {
