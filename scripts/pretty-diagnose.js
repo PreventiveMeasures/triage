@@ -11,8 +11,8 @@
 //   node scripts/pretty-diagnose.js src/app.tsx              (one side alone)
 //
 // format()'s check steps aren't exported by the package: a load hook exports
-// them from its own module, so the steps run here are the ones the server runs,
-// patches/@preventive__compare@*.patch's included (droppedBraces, where it has it).
+// them from its own module, so the steps run here are the ones the server runs
+// (droppedBraces from 1.2.15, set aside where the installed version has it).
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'

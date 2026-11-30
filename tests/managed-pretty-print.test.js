@@ -149,7 +149,7 @@ test('pretty-printing takes code by extension, up to a size, and leaves template
   await assert.rejects(prettyBody('x'.repeat(MAX_PRETTY_BYTES + 1), 'js'), { status: 413, message: 'file-too-large' })
 })
 
-test('an object pretty-prints by its width alone, not kept over lines where the file breaks one after its `{` (patched)', async () => {
+test('an object pretty-prints by its width alone, not kept over lines where the file breaks one after its `{`', async () => {
   const printed = async (text, extension = 'js') => (await format(text, extension)).code
   assert.equal(await printed('f.y("/a/b", {\n  a: true,\n  b: g(parameters)\n})\n'), 'f.y("/a/b", { a: true, b: g(parameters) });\n')
   assert.equal(await printed('const o = { a: {\n  b: 1 } }\n'), 'const o = { a: { b: 1 } };\n', 'nested')
@@ -159,7 +159,7 @@ test('an object pretty-prints by its width alone, not kept over lines where the 
   assert.ok((await printed(wide)).split('\n').length > 3)
 })
 
-test('an import\'s empty braces after its default, as TypeScript leaves `{ type B }`, pretty-print dropped, only where the copy has the import without them (patched)', async () => {
+test('an import\'s empty braces after its default, as TypeScript leaves `{ type B }`, pretty-print dropped, only where the copy has the import without them', async () => {
   for (const [extension, text, copy] of [
     ['js', 'import x from "@a/b"\nimport createF, {} from "@a/c/d"\nexport default createF(x)\n', 'import x from "@a/b";\nimport createF from "@a/c/d";\nexport default createF(x);\n'],
     ['js', 'import a, { } from "x"\n', 'import a from "x";\n'],
