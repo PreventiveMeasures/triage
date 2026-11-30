@@ -15,6 +15,7 @@ import { html, nothing, svg } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleDependencyReview } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
+import { seedNpmDeltas } from './npm-delta.js'
 import { checked, reviewFailures, unreviewedVersions } from './pull-dependencies.js'
 import { versionRow } from './team-dependencies.js'
 import { CHECKS, icon } from './repository-tiles.js'
@@ -40,6 +41,8 @@ const isVersion = one => typeof one?.name === 'string' && typeof one.version ===
 // (`moreUnlocked`).
 function checkedBundleReview(answer) {
   if (!answer?.review) return null
+  // Its line counts held before its rows ask for them (npm-delta.js).
+  if (Array.isArray(answer.deltas)) seedNpmDeltas(answer.deltas)
   const shown = checked(answer)
   if (!shown.review) return null
   return { ...shown, versions: count(answer.versions), moreUnlocked: count(answer.moreUnlocked),

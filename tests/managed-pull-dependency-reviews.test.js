@@ -1152,6 +1152,18 @@ test('a team\'s Dependencies keep what each repository told whole for its reader
   assert.ok(!(await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'kept no more once it told so')
 })
 
+test('what a team\'s Dependencies kept is told with the lines its versions change counted by now, those its rows asked for since it was kept among them', async t => {
+  const { db, read } = await teamFixture(t)
+  const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
+  const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  const kept = '/api/teams/one/dependencies?kept=1'
+  await read(kept)
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
+  await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now())
+  const told = (await read(kept)).lines.find(line => Object.hasOwn(line, 'kept'))
+  assert.deepEqual(told.deltas, [['kept', '1.0.0', '(empty)', delta]], 'counted after its read, told with it')
+})
+
 test('a team\'s Dependencies read a repository\'s open pull requests in pages of their own, of less each than its Pull requests tab\'s; those carrying its dependencies label alone, where it has one, by its name as it has it', async t => {
   const issues = '/api/admin/repositories/issues?repoId=1&kind=pulls&state=open'
   const pagesOf = async label => {

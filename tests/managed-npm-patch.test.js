@@ -16,7 +16,8 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { foundPatch, isPatchOf, keptPatch, parsePatch, patchKey, patchWeight, patchedFiles, readPatch, requestedPatch, withPatchFiles } from '../server-managed/npm-patch.ts'
-import { patchStore } from '../server-managed/npm-kept.ts'
+import { npmVersionDeltaStore, patchStore } from '../server-managed/npm-kept.ts'
+import { keptVersionDeltas, versionDeltaKey } from '../server-managed/npm-delta.ts'
 import { isPatchHash } from '../common/managed/npm-packages.js'
 import { packageOf, registry } from './_managed-npm.js'
 
@@ -344,6 +345,8 @@ test('a version as a patch changes it is read, compared and reviewed by one who 
   const located = { hash, repoId: 1, commit, path }
   const [delta] = (await deltas([['patched-lib', '1.0.0', '1.0.0', located]])).lines()
   assert.deepEqual([delta.patchHash, delta.additions, delta.deletions], [hash, 5, 3], 'TWO and eleven, added.js\'s two and new name.js\'s one; two, gone, old')
+  assert.equal((await keptVersionDeltas([versionDeltaKey('patched-lib', '1.0.0', 'patched-lib', '1.0.0', hash)], npmVersionDeltaStore(h.db))).get(versionDeltaKey('patched-lib', '1.0.0',
+    'patched-lib', '1.0.0', hash))?.additions, 5, 'kept by its names and its patch\'s hash, for a team\'s Dependencies to tell without asking npm')
   assert.equal((await deltas([['patched-lib', '1.0.0', '(empty)', located]])).lines()[0].additions, 15, 'whole, as patched')
   assert.deepEqual((await deltas([['patched-lib', '1.0.0', '1.0.0', located]], 'outsider')).lines()[0], { name: 'patched-lib', version: '1.0.0', otherVersion: '1.0.0', patchHash: hash,
     error: 'no-repository', status: 404 })
