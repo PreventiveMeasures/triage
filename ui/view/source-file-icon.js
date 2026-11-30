@@ -87,14 +87,11 @@ export function sourceFileType(path, format) {
   const extension = extensionOf(path)
   // A .h is C's, C++'s or Objective-C's alike: a header, whichever reads it.
   if (['c', 'cpp', 'objectivec'].includes(lang) && extension === 'h') return 'header'
-  if (['solidity', 'rust', 'php', 'python', 'json', 'markdown', 'css', 'yaml', 'markup', 'java', 'ruby', 'c', 'cpp'].includes(lang)) return lang
+  if (['solidity', 'rust', 'php', 'python', 'json', 'markdown', 'css', 'yaml', 'markup', 'java', 'swift', 'ruby', 'c', 'cpp'].includes(lang)) return lang
   if (lang === 'bash') return 'shell'
   if (lang === 'objectivec') return 'objc'
   if (lang === null && RUBY_NAMES.has(nameOf(path).toLowerCase())) return 'ruby'
   if (lang === null && nameOf(path).toLowerCase() === 'codeowners') return 'owners'
-  // Swift, which no grammar here reads: by its extension, or the format Stasis
-  // records for it.
-  if (lang === null && (extension === 'swift' || format === 'swift')) return 'swift'
   if (extension === 'wasm') return 'wasm'
   if (NATIVE.has(extension)) return 'native'
   return 'generic'
