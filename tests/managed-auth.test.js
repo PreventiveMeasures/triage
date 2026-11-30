@@ -28,6 +28,7 @@ import { managedCsv, managedCsvIds } from './_managed-csv.js'
 import { defaultScanModels } from '../ui/scan/default-models.js'
 import { createGithubIssue, parseIssueContext, prepareGithubIssue } from '../server-managed/github-issues.ts'
 import { isIssueOAuthCallback, issueLoginRedirect, issueOAuthCallback } from '../server-managed/github-issue-oauth.ts'
+import { readTeamResponse } from './_team-response.js'
 
 // Authentication scenarios need real RSA signatures, but not a new key pair
 // for every request fixture. The key-rotation cache tests use distinct keys in
@@ -1315,7 +1316,7 @@ for (const [label, filename] of [
     assert.equal((await send('GET', view, adminCookie)).body, managedCsv)
     const own = await send('GET', `/api/teams/${team}/reports`, memberCookie)
     assert.equal(own.statusCode, 200)
-    assert.deepEqual(JSON.parse(own.body).reports[0].data.findings.map((finding) => finding.id), managedCsvIds)
+    assert.deepEqual(readTeamResponse(JSON.parse(own.body)).reports[0].data.findings.map((finding) => finding.id), managedCsvIds)
     const annotate = (cookie, csrf, id) => upload(triage, cookie, csrf, JSON.stringify({ entries: { [id]: { fix: 'Reviewed' } } }))
     assert.equal((await annotate(memberCookie, member.csrfToken, managedCsvIds[0])).statusCode, 200)
     assert.equal((await annotate(memberCookie, member.csrfToken, managedCsvIds[1])).statusCode, 200, 'external App findings survive dependency restrictions')

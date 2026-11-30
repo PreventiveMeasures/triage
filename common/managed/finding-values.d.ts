@@ -1,2 +1,2 @@
-export function findingValueIndex(): { values: unknown[]; index<T>(data: T): T }
-export function expandFindingValues<T>(data: T, values: unknown): T
+export function packTeamReports<T extends { repo?: unknown; data: unknown }>(reports: readonly T[]): { reports: T[]; values: Record<string, unknown[]> | null; keys: string[][] | null }
+export function unpackTeamReport<T>(report: T, sent?: { values?: unknown; keys?: unknown }): T | null

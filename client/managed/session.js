@@ -2,7 +2,7 @@ import { getPreviewRole, managedFetch } from './request.js'
 import { getPublicShare, publicShareBootstrapPath } from './public-share.js'
 import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
-import { expandFindingValues } from '../../common/managed/finding-values.js'
+import { unpackTeamReport } from '../../common/managed/finding-values.js'
 // Managed-mode client auth. Loaded lazily (see ui/view/client-managed.js) so
 // this managed-only code stays out of the main view bundle, mirroring
 // client/sync. For now it covers the session lifecycle against the managed
@@ -147,13 +147,11 @@ function responseLinks(body) {
   if (body?.links === undefined) return []
   return Array.isArray(body.links) && body.links.every(row => Array.isArray(row) && row.length >= 2 && row.every(id => typeof id === 'string')) ? body.links : null
 }
-// A team's reports send their findings' packages and repositories once each,
-// in `values` (common/managed/finding-values.js).
-function reportContent(body, values = null) {
+function reportContent(body) {
   if (reportEntries(body?.data) === null || typeof body.repo?.directory !== 'string') return null
   if (body.repo.github !== null && typeof body.repo.github !== 'string') return null
   if (responseLinks(body) === null) return null
-  return { data: expandFindingValues(body.data, values), repo: body.repo, ...(body.links ? { links: body.links } : {}) }
+  return { data: body.data, repo: body.repo, ...(body.links ? { links: body.links } : {}) }
 }
 
 export async function fetchReport(id, { signal } = {}) {
@@ -192,7 +190,9 @@ export async function fetchTeamReports(teamId, { signal, reportId = null, lite =
   if (!Array.isArray(body?.reports)) return null
   const reports = [], seen = new Set()
   for (const entry of body.reports) {
-    const content = reportContent(entry, body.values)
+    // Its repeated values and its findings' field names sent once each
+    // (common/managed/finding-values.js).
+    const content = reportContent(unpackTeamReport(entry, body))
     if (!content || typeof entry.id !== 'string' || typeof entry.filename !== 'string' || seen.has(entry.id)) return null
     seen.add(entry.id)
     // `opensAsApp`: it opens as an App view on its own, so its team's view
