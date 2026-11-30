@@ -274,6 +274,19 @@ function runEnd(run, text, at) {
     if (run.lastIndex - from < STRETCH) return run.lastIndex
   }
 }
+// A pattern's loop over a run of `unit`s (a source, or what makes one where
+// it holds such a loop) read so in one match, as one of alternatives runs
+// out within Latin-1 too: whole stretches (a lookahead's, matched again by
+// its name), then up to one more a unit at a time, at least one after any
+// stretch, so each end is read one way, and what backtracks into it tries
+// them in turn as the loop would. Its units each read one way, or another
+// only to end the run (a string's `\` before CRLF), as a stretch short of
+// its length tries every way. Each of its names its own.
+let stretches = 0
+export function stretched(unit) {
+  const name = `stretch${stretches++}`, source = typeof unit === 'function' ? unit : () => unit
+  return String.raw`(?:(?:(?=(?<${name}>(?:${source()}){${STRETCH}}))\k<${name}>)+(?:${source()}){1,${STRETCH}}|(?:${source()}){0,${STRETCH}})`
+}
 // A word; one of `scripts` or of no script; and a passage of such words and
 // what lies between them.
 const WORD_RUN = new RegExp(`[${WORD}]{0,${STRETCH}}`, 'uy')
