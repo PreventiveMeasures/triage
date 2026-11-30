@@ -1,30 +1,17 @@
-/* Review controls decorate the shared comparison layout. */
-npm-review {
+/* Review controls decorate the shared comparison layout: a version's
+   Review tab, and a pull request's versions reviewed together
+   (pull-dependency-review.js), its tree of versions and their files beside
+   the version picked. */
+:is(npm-review, pull-dependency-review) {
   position: relative;
   display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
   background: var(--bg); font-size: .78rem;
   container-type: inline-size; container-name: dependency-review;
 }
-/* A pull request's versions reviewed together (pull-dependency-review.js),
-   under its team's header: its toolbar, then its tree of versions and their
-   files beside the version picked, as Review lays out one. */
-.workspace-content-view.is-pull-review, #workspace-content-slot:has(> .workspace-content-view.is-pull-review) {
-  display: flex; flex-direction: column; flex: 1; min-height: 0;
-}
-.workspace-content-view.is-pull-review > :not(pull-dependency-review) { flex: none; }
-pull-dependency-review, .pull-review {
-  position: relative;
-  display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
-  background: var(--bg); font-size: .78rem;
-}
-pull-dependency-review { container-type: inline-size; container-name: dependency-review; }
 .pull-review-view { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.pull-review-main > :is(bundle-compare-code, bundle-compare-all) { display: flex; flex: 1; min-height: 0; }
-.pull-review-main .bundle-code-view { border-left: 0; }
 .pull-review-toolbar .npm-review-toolbar-group { flex: 1 1 auto; }
 .pull-review-pull { color: var(--text); padding: .3rem .25rem; text-decoration: none; &:hover { color: var(--accent); } }
-.pull-review-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.pull-review-toolbar .pull-review-title { flex: 0 1 auto; }
+.pull-review-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .pull-review-package > details > summary { gap: .3rem; }
 .pull-review-package.current > details > summary { color: var(--text); font-weight: 600; }
 /* A version's row: its patch tag whole, what it is against cut short before its name is. */
@@ -32,15 +19,14 @@ pull-dependency-review { container-type: inline-size; container-name: dependency
 .pull-review-package-name, .pull-review-package-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pull-review-package-name { flex: 0 1 auto; }
 .pull-review-package-version { flex: 0 100 auto; color: var(--muted); font-weight: 400; font-size: .7rem; }
-.pull-review-package-label .pull-review-patched { flex: none; }
 .pull-review-package-against { opacity: .8; }
-.pull-review-patched { cursor: default; }
-.pull-review-package-bar .npm-review-patched { max-width: 9rem; }
+.pull-review-patched { flex: none; cursor: default; }
 .pull-review-package-state { flex: none; margin-left: auto; color: var(--muted); }
 .pull-review-package-state.is-error { color: var(--critical); font-weight: 600; }
 .pull-review-package .npm-review-badge { flex: none; margin-left: auto; padding: 0 .3rem; }
 .pull-review-package-note { margin: .2rem 0 .35rem 1.6rem; color: var(--muted); font-size: .72rem; }
 .pull-review-package-bar { gap: .6rem; }
+.pull-review-package-bar .npm-review-patched { max-width: 9rem; }
 .pull-review-package-bar .npm-review-button { min-height: 1.6rem; padding-block: .15rem; text-decoration: none; }
 .pull-review-finals { display: flex; flex-direction: column; gap: .7rem; list-style: none; margin: 0; padding: 0; }
 .pull-review-final {
@@ -430,15 +416,14 @@ dependency-review-copy svg, .dependency-review-discard svg { width: .95rem; heig
 @container dependency-review (width <= 600px) {
   :is(npm-review, .pull-review-main) > :is(bundle-compare-code, bundle-compare-all) { overflow: auto; }
   npm-review .bundle-code-view { flex-direction: column; overflow: visible; }
-  npm-review .bundle-code-rail { width: 100%; flex: none; height: 13rem; border-right: 0; border-bottom: 1px solid var(--border); }
-  npm-review .bundle-code-main { flex: none; height: 70dvh; min-height: 16rem; }
-  npm-review bundle-code-splitter { display: none; }
-  pull-dependency-review .pull-review-view { flex-direction: column; }
-  pull-dependency-review .pull-review-rail {
+  :is(npm-review, pull-dependency-review) .bundle-code-rail {
     width: 100%; flex: none; height: 13rem; border-right: 0; border-bottom: 1px solid var(--border);
   }
+  npm-review .bundle-code-main { flex: none; height: 70dvh; min-height: 16rem; }
+  :is(npm-review, pull-dependency-review) bundle-code-splitter { display: none; }
+  /* Its panes scroll each their own, lest the diff's scrolling to a file carry its tree out of view. */
+  pull-dependency-review .pull-review-view { flex-direction: column; }
   pull-dependency-review .pull-review-main { flex: 1 1 auto; min-height: 16rem; }
-  pull-dependency-review bundle-code-splitter { display: none; }
   .npm-review-decision { max-height: none; overflow: visible; }
   .npm-review-summary-actions { justify-content: space-between; gap: .5rem; }
 }

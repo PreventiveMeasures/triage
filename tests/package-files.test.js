@@ -14,11 +14,11 @@ test('package.json "files" lists every server source file (publish allowlist)', 
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   const allow = new Set(pkg.files)
   // Tracked sources only: operator configuration/data and the development-only
-  // managed test server are not part of the published runtime.
+  // managed test server, and its own modules, are not part of the published runtime.
   const tracked = execSync('git ls-files cli.js server.ts strip-types-loader.js server-e2e server-managed server-common common/managed', { cwd: root, encoding: 'utf8' })
     .trim().split('\n').filter(Boolean)
   const needsPublish = tracked.filter((f) =>
-    /\.(ts|js)$/u.test(f) && f !== 'server-managed/test-server.ts' && !/\.test\.(ts|js)$/u.test(f))
+    /\.(ts|js)$/u.test(f) && !/^server-managed\/test-server(?:-[\w-]+)?\.ts$/u.test(f) && !/\.test\.(ts|js)$/u.test(f))
   const missing = needsPublish.filter((f) => !allow.has(f))
   assert.deepEqual(
     missing, [],

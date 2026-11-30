@@ -553,11 +553,11 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   if (!parent || kind === 'dependencies' && (parent.dependencyReview !== true || !DEPENDENCY_TABS.has(tab))) return false
   if (kind === 'risk' && !canScanTeamRisk(state.managedSession)) return false
   if (managed && history && managedHistory.active) {
-    return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? pullReview ? { pullReview } : { dependencyTab: tab } : {} }, state.managedTeams))
+    return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab, pullReview } : {} }, state.managedTeams))
   }
   if (kind === 'dependencies') {
     if (!pullReview) state.teamDependenciesTab = tab
-    state.teamDependenciesReview = pullReview ? { repoId: pullReview.repoId, number: pullReview.number } : null
+    state.teamDependenciesReview = pullReview
   }
   const workspaceId = managed ? `managed-team:${id}` : id
   const gen = beginViewNavigation()

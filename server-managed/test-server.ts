@@ -1635,11 +1635,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     else send405(res)
     return
   }
-  // A team's Dependencies and the reviews of their versions; the team's
-  // repositories it reviews, those it holds whole.
+  // A team's Dependencies and the reviews of their versions, of the teams reviewing them.
   if (serveDependencyFixtures(req, url, res, { user: { id: 'fixture-user', login: 'managed-preview', name: fixtureProfile().name },
-    teams: teamFixtures.filter(team => 'dependencyReview' in team).map(team => ({ id: team.id, name: team.name,
-      repoIds: team.repoLinks.map(link => link.path ? -link.repoId : link.repoId).map(Math.abs) })), readJson, sendJson })) return
+    teams: teamFixtures.filter(team => 'dependencyReview' in team).map(team => ({ id: team.id, name: team.name, repoIds: team.repoLinks.map(link => link.repoId) })),
+    readJson, sendJson })) return
   if (url.pathname.startsWith('/api/auth/profile')) { void handleProfile(req, res, method, url.pathname).catch(() => sendJson(res, 400, { error: 'bad-request' })); return }
   if (serveFixtureFeed(url.pathname, res) || serveBundleDependencyReview(url.pathname, res) || serveBundleValidation(url.pathname, method, res) || serveTeamReports(url, res) || serveNpmFixture(req, url, method, res) || appAvatarFixture(url, method, res)) return
   if (url.pathname === '/api/reports/query') {

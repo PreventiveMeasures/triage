@@ -1570,8 +1570,7 @@ async function restoreManagedPageContent(route, isCurrent) {
     return managedRouteForIds({ view: 'findings', teamId: state.currentManagedTeam, reportId: state.currentManagedReport, finding: { id: route.finding.id } }, state.managedTeams)
   }
   if (WORKSPACE_CONTENT_VIEWS.includes(route.view)) {
-    return switchToWorkspaceContent(route.teamId, route.view.slice('workspace-'.length), { history: false, tab: route.dependencyTab ?? 'pulls',
-      pullReview: route.pullReview ?? null })
+    return switchToWorkspaceContent(route.teamId, route.view.slice('workspace-'.length), { history: false, tab: route.dependencyTab ?? 'pulls', pullReview: route.pullReview })
   }
   if (route.view === 'bundles') {
     const entries = route.teamId == null ? adminBundles.map(managedBundleEntry) : managedTeamBundleEntries(state.managedTeams)

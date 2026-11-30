@@ -1,23 +1,20 @@
 import { LitElement, nothing } from 'lit'
 import { state } from '#client/index.js'
-import { dependencyReviews, discardDependencyReview, latestDependencyReview } from './client-managed.js'
+import { discardDependencyReview, latestDependencyReview } from './client-managed.js'
 import { openDiscardReviewDialog } from './lazy-dialogs.js'
 import { loadNpmVersion, loadPatchedNpmVersion, npmPackageRoute, parseNpmPackageInput } from './npm-package.js'
 import { managedHistory } from './managed-history.js'
 import { showToast } from './toast.js'
-import { isReviewableFile } from '../../common/dependency-reviews.js'
 import { bundleComparisonDiff } from './bundle-comparison.js'
-import { comparisonFileList, withinComparisonLimits } from './bundle-compare-files.js'
-import { buildBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
 import { unifiedSections } from './bundle-compare-unified.js'
 import { reviewTitle, sameReviewContext, selectReviewOnOpen, takeReviewSelection } from './npm-review-presentation.js'
 import { renderReview } from './npm-review-view.js'
-import { ReviewDraft } from './npm-review-draft.js'
+import { DRAFT_STATE, ReviewDraft } from './npm-review-draft.js'
 import { reviewView } from './bundle-compare-prefs.js'
 import './bundle-selector.js'
 import './mode-switch.js'
 
-export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
+export { REVIEW_DISPLAY_LIMITS } from './npm-review-draft.js'
 export const EMPTY_REVIEW_BASE = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
 // A review's context: its version, as `patch` changes it where given,
 // against `base` or none, each as its patch changes it where it is so
@@ -33,12 +30,8 @@ const targetOf = (name, spec) => name ? `${name}@${spec ?? 'latest'}` : '(empty)
 export class NpmReview extends ReviewDraft(LitElement) {
   static properties = {
     entry: { attribute: false }, details: { attribute: false }, request: { attribute: false }, session: { attribute: false }, source: { attribute: false },
-    _teams: { state: true }, _selectedTeams: { state: true }, _additionalTeams: { state: true },
-    _reviews: { state: true }, _loading: { state: true }, _error: { state: true }, _saving: { state: true }, _saveBlocked: { state: true },
-    _file: { state: true }, _seek: { state: true },
-    _finalStatus: { state: true }, _finalComment: { state: true },
-    _base: { state: true }, _baseError: { state: true }, _panel: { state: true }, _path: { state: true },
-    _selectedReview: { state: true }, _unchecked: { state: true }, _notice: { state: true }, _continuation: { state: true },
+    ...Object.fromEntries(DRAFT_STATE.map(name => [name, { state: true }])), _selectedTeams: { state: true }, _additionalTeams: { state: true }, _seek: { state: true },
+    _base: { state: true }, _baseError: { state: true }, _panel: { state: true }, _path: { state: true }, _unchecked: { state: true }, _notice: { state: true },
   }
   createRenderRoot() { return this }
   constructor() {
@@ -64,11 +57,7 @@ export class NpmReview extends ReviewDraft(LitElement) {
   }
   get _draftStarted() { return this._canEdit && (this._unsaved || this._activeReview && !this._continuation
     || this._continuation && this._publishRevision != null && !this._unchangedContinuation) }
-  get _canPublish() {
-    return this._canEdit && this._panel === 'publish' && this._activeReview?.revision === this._publishRevision
-      && this._summary.checkedFiles > 0 && !this._needsPackageJson && !this._unchangedContinuation
-      && this._selectedTeams.size > 0 && !this._unsaved && this._allowedVerdicts.includes(this._finalStatus)
-  }
+  get _canPublish() { return this._panel === 'publish' && this._selectedTeams.size > 0 && this._publishReady }
   // The route's location of a review against `target`, of this version as
   // patched where it is (unless `patched` is false), `target` as `basePatch`
   // changes it, by default the base's now where it is the same.
@@ -139,16 +128,11 @@ export class NpmReview extends ReviewDraft(LitElement) {
     const context = reviewContext(this.entry, base, this._patch), key = JSON.stringify([this.session?.id, this.session?.role, context])
     if (key === this._key) return
     this._restart()
-    this._context = context; this._diff = diff
-    const files = comparisonFileList(base, this._other, this._diff)
-    this._files = orderedComparisonFiles(buildBundleSourceTree(files.map(file => file.path)))
-    const nonText = new Set(files.filter(file => !isReviewableFile(file.before, file.after)).map(file => file.path))
-    this._nonTextFiles = this._files.filter(path => nonText.has(path))
+    this._context = context
+    const byPath = this._compared(base, diff)
     // The whole diff in the tree's order, where it is of text alone, as the
     // Files rail copies it: its sections, and its text once it is asked for.
-    const byPath = new Map(files.map(file => [file.path, file]))
     this._unified = unifiedSections(this._files.map(path => byPath.get(path))); this._unifiedText = null
-    this._mode = withinComparisonLimits(files, REVIEW_DISPLAY_LIMITS) ? 'diff' : 'code'
     this._key = key; this._teams = []; this._reviews = []; this._selectedTeams = new Set(); this._additionalTeams = new Map()
     this._selectedReview = null; this._continuation = null; this._editors.clear(); this._path = this._files[0] ?? null; this._panel = null; this._notice = ''
     this._resetEditor(this._path); this._saving = false
@@ -162,33 +146,21 @@ export class NpmReview extends ReviewDraft(LitElement) {
       managedHistory?.replaceRoute(this._shownRoute(base))
     }
   }
-  async _refresh(initializeTeams = false) {
-    const key = this._key
-    while (key === this._key && this._pendingSaves.length > 0) {
-      if ((await Promise.all(this._pendingSaves.map(save => save.promise))).some(review => !review)) return
-    }
-    if (key !== this._key) return
+  // Its reviews read (ReviewDraft _refresh) under a toast, the review a list
+  // row opened shown or continued, and its teams picked anew.
+  _reviewsLoading() {
     this._dismissLoading?.()
-    const dismiss = this._dismissLoading = showToast('Loading reviews…', { duration: 0 })
-    this._loading = true; this._error = null
-    try {
-      const { reviews, teams } = await dependencyReviews({ ...this._context, allBases: true }, null, null, this._controller.signal)
-      if (key === this._key) {
-        const preserve = this._unsaved
-        this._reviews = reviews; this._teams = teams
-        if (reviews.some(review => review.publishedAt === null && this._ownHere(review))) this._continuation = null
-        this._rememberBase()
-        const selection = takeReviewSelection(this._context)
-        const selected = selection && reviews.find(review => review.id === selection.review.id)
-        if (selected?.publishedAt != null) {
-          if (selection.continueReview) this._continue(selected.id, selected.revision)
-          else this._selectedReview = selected.id
-        }
-        this._selectedTeams = new Set(teams.filter(team => initializeTeams ? teams.length === 1 : this._selectedTeams.has(team.id)).map(team => team.id))
-        if (!preserve) this._clearEditors(this._file)
-      }
-    } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
-    finally { dismiss(); if (key === this._key) this._loading = false }
+    return this._dismissLoading = showToast('Loading reviews…', { duration: 0 })
+  }
+  _reviewsRead(reviews, teams, initializeTeams) {
+    this._rememberBase()
+    const selection = takeReviewSelection(this._context)
+    const selected = selection && reviews.find(review => review.id === selection.review.id)
+    if (selected?.publishedAt != null) {
+      if (selection.continueReview) this._continue(selected.id, selected.revision)
+      else this._selectedReview = selected.id
+    }
+    this._selectedTeams = new Set(teams.filter(team => initializeTeams ? teams.length === 1 : this._selectedTeams.has(team.id)).map(team => team.id))
   }
   _selectFile(path) {
     if (this._blocked || !this._files.includes(path)) return
@@ -257,9 +229,7 @@ export class NpmReview extends ReviewDraft(LitElement) {
       if (key !== this._key || !this._canEdit || this._unsaved || !this._summary.checkedFiles) return
       const review = this._activeReview
       if (!review) return
-      const allowed = this._allowedVerdicts, continued = this._continuation?.source.status
-      this._finalStatus = allowed.includes(continued) ? continued : allowed[0]; this._finalComment = review.comment ?? ''
-      this._publishRevision = review.revision; this._panel = 'publish'
+      this._seedFinal(review); this._panel = 'publish'
     } finally { this._finalizing = false }
   }
   _publish() {

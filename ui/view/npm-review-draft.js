@@ -9,17 +9,77 @@
 //
 // A class it extends holds `session`, `entry` (the version), `details` (its
 // files), `_patched` (them as its patch changes them, where it is so),
-// `_base`, `source` (its verdict limit), `_files` and `_nonTextFiles` (the
-// paths changed, and those of them not text), `_reviews` and `_teams` (as
-// the server lists them), `_controller`, `_key` (the context's, changed as
-// it is), and calls requestUpdate as they change; `_rememberBase` hears that
-// a draft or a publication was written.
+// `_base`, `source` (its verdict limit), `_controller`, `_key` (the
+// context's, changed as it is), and draws itself again as DRAFT_STATE
+// changes; `_rememberBase` hears that a draft or a publication was written,
+// `_reviewsLoading` and `_reviewsRead` that its reviews are read.
 import { dependencyReviews } from './client-managed.js'
-import { allowedReviewVerdicts, needsPackageJsonReview, summarizeReview } from '../../common/dependency-reviews.js'
+import { allowedReviewVerdicts, isReviewableFile, needsPackageJsonReview, summarizeReview } from '../../common/dependency-reviews.js'
 import { sameReviewContext } from './npm-review-presentation.js'
+import { comparisonFileList, withinComparisonLimits } from './bundle-compare-files.js'
+import { buildBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
+
+// A comparison short enough to draw as one diff, else drawn a file at a time.
+export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
+// What it holds that draws its page again as it changes.
+export const DRAFT_STATE = ['_teams', '_reviews', '_loading', '_error', '_saving', '_saveBlocked', '_file', '_finalStatus', '_finalComment', '_selectedReview', '_continuation']
 
 export const ReviewDraft = Base => class extends Base {
   _rememberBase() {}
+  // What shows its reviews are read, answering what hides it; and what hears them read.
+  _reviewsLoading() { return () => {} }
+  _reviewsRead() {}
+  // Its files as `diff` pairs them with `base`'s: the paths changed
+  // (`_files`) in its tree's order, those not text (`_nonTextFiles`), and
+  // whether they are drawn as one diff (`_mode`); each one's row, by path.
+  _compared(base, diff) {
+    this._diff = diff
+    const files = comparisonFileList(base, this._other, diff)
+    this._files = orderedComparisonFiles(buildBundleSourceTree(files.map(file => file.path)))
+    const nonText = new Set(files.filter(file => !isReviewableFile(file.before, file.after)).map(file => file.path))
+    this._nonTextFiles = this._files.filter(path => nonText.has(path))
+    this._mode = withinComparisonLimits(files, REVIEW_DISPLAY_LIMITS) ? 'diff' : 'code'
+    return new Map(files.map(file => [file.path, file]))
+  }
+  // Its reviews, of any base, as the server lists them once its saves are
+  // made; whether they were read.
+  async _refresh(initializeTeams = false) {
+    const key = this._key
+    while (key === this._key && this._pendingSaves.length > 0) {
+      if ((await Promise.all(this._pendingSaves.map(save => save.promise))).some(review => !review)) return false
+    }
+    if (key !== this._key) return false
+    const dismiss = this._reviewsLoading()
+    this._loading = true; this._error = null
+    try {
+      const { reviews, teams } = await dependencyReviews({ ...this._context, allBases: true }, null, null, this._controller.signal)
+      if (key !== this._key) return false
+      const preserve = this._unsaved
+      this._reviews = reviews; this._teams = teams
+      if (reviews.some(review => review.publishedAt === null && this._ownHere(review))) this._continuation = null
+      this._reviewsRead(reviews, teams, initializeTeams)
+      if (!preserve) this._clearEditors(this._file)
+      return true
+    } catch (error) {
+      if (key === this._key && error.name !== 'AbortError') this._error = error.message
+      return false
+    } finally { dismiss(); if (key === this._key) this._loading = false }
+  }
+  // Its final verdict and note as Finalize sets them out of its draft
+  // `review`: a continued one's verdict where still allowed, else the most
+  // favorable allowed; and the revision they are of.
+  _seedFinal(review) {
+    const allowed = this._allowedVerdicts, continued = this._continuation?.source.status
+    this._finalStatus = allowed.includes(continued) ? continued : allowed[0]; this._finalComment = review.comment ?? ''
+    this._publishRevision = review.revision
+  }
+  // Whether its draft publishes as its final verdict stands: as Finalize
+  // read it, a file checked, package.json too where partial, changed from
+  // what it continues, saved, its verdict allowed.
+  get _publishReady() {
+    return this._canEdit && this._activeReview?.revision === this._publishRevision && this._summary.checkedFiles > 0 && !this._needsPackageJson
+      && !this._unchangedContinuation && !this._unsaved && this._allowedVerdicts.includes(this._finalStatus)
+  }
   get _writable() { return ['triage', 'manage', 'admin'].includes(this.session?.role) && !this.session?.viewer }
   // The files reviewed: the version's as its patch changes them, where the review is of it patched.
   get _other() { return this._patched ?? this.details }

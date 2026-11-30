@@ -1679,10 +1679,15 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 /* A team's dependencies to review (team-dependencies.js): sub-tabs drawn as
    a dialog's (dialog-tabs.css), the open one scrolling under the team's
    header; versions in as many columns as fit. */
-#workspace-content-slot:has(team-dependencies), .workspace-content-view:has(> team-dependencies), team-dependencies, .team-deps {
+#workspace-content-slot:has(team-dependencies, pull-dependency-review),
+.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)),
+team-dependencies,
+.team-deps {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
-.workspace-content-view:has(> team-dependencies) > :not(team-dependencies) { flex: none; }
+.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)) > :not(team-dependencies, pull-dependency-review) {
+  flex: none;
+}
 /* A team's risk (ui/managed/repository-risk.js), as Manage's Risk scans a
    team's, under the team's header: its results scrolling beneath it, at the
    team page's own width and padding, not Manage's. */

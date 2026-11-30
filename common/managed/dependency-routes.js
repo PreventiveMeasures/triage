@@ -5,7 +5,7 @@
 // number, `/team/<slug>/dependencies/review/<repo id>/<number>` (`pullReview`).
 export const DEPENDENCY_TABS = new Set(['pulls', 'versions', 'branch', 'reviews'])
 // A pull request a team's Dependencies review: its repository's id and its number.
-export const isPullReview = pull => Number.isSafeInteger(pull?.repoId) && pull.repoId > 0 && Number.isSafeInteger(pull.number) && pull.number > 0
+const isPullReview = pull => Number.isSafeInteger(pull?.repoId) && pull.repoId > 0 && Number.isSafeInteger(pull.number) && pull.number > 0
 
 // A route's fields of its Dependencies page, where it is one: its
 // `pullReview`, else its `dependencyTab`, where it names one.

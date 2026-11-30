@@ -11,11 +11,13 @@
 // together; nothing of it is checked as the managed server checks it.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { pipeline } from 'node:stream/promises'
+import type { OpenedBlob } from './blob-store.ts'
 import { prepareComparison } from '../common/bundle-comparison.js'
-import { type ReviewVerdict, allowedReviewVerdicts, isReviewableFile, summarizeReview } from '../common/dependency-reviews.js'
+import { REVIEW_VERDICTS, type ReviewVerdict, allowedReviewVerdicts, isReviewableFile, summarizeReview } from '../common/dependency-reviews.js'
 import { comparisonBody, emptySide, npmComparedSide, patchedVersionBody } from './comparison.ts'
 import { loadNpmFiles } from './npm-loads.ts'
-import { type NpmPackageFile, type NpmVersionDocument, readNpmVersion } from './npm-packages.ts'
+import { NpmPackageError, type NpmPackageFile, type NpmVersionDocument, readNpmVersion } from './npm-packages.ts'
 import { hashOfPatch, parsePatch, patchedFiles } from './npm-patch.ts'
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void
@@ -29,15 +31,14 @@ export interface DependencyFixtureContext {
 // The pull request, its head and the versions it adds, each against the one it replaced.
 export const DEPENDENCY_PULL = { repoId: 101, number: 850, head: 'e'.repeat(40), title: 'Bump dependencies' }
 // The patch files of its head, by their paths: as git writes a diff of the package's files.
-const PATCH_TEXTS: [string, string][] = [['patches/ms@2.1.3.patch', "diff --git a/index.js b/index.js\nindex ea734fb..4fb2ff3 100644\n--- a/index.js\n+++ b/index.js\n@@ -2,7 +2,7 @@\n  * Helpers.\n  */\n \n-var s = 1000;\n+var s = 1000; // patched: milliseconds in a second\n var m = s * 60;\n var h = m * 60;\n var d = h * 24;\n@@ -31,7 +31,7 @@ module.exports = function (val, options) {\n   } else if (type === 'number' && isFinite(val)) {\n     return options.long ? fmtLong(val) : fmtShort(val);\n   }\n-  throw new Error(\n+  throw new TypeError(\n     'val is not a non-empty string or a valid number. val=' +\n       JSON.stringify(val)\n   );\n"], ['patches/escape-string-regexp@4.0.0.patch', "diff --git a/index.js b/index.js\nindex 387c561..7754882 100644\n--- a/index.js\n+++ b/index.js\n@@ -2,7 +2,7 @@\n \n module.exports = string => {\n \tif (typeof string !== 'string') {\n-\t\tthrow new TypeError('Expected a string');\n+\t\tthrow new TypeError(`Expected a string, got ${typeof string}`);\n \t}\n \n \t// Escape characters with special meaning either inside or outside character sets.\n"]]
-const FIXTURE_PATCHES = new Map(PATCH_TEXTS.map(([path, text]) => [hashOfPatch(text), { path, text }]))
-const patchAt = (path: string) => [...FIXTURE_PATCHES].find(([, patch]) => patch.path === path)![0]
-const BUMPS: { name: string; version: string; was: string | null; patch?: string }[] = [{ name: 'debug', version: '4.3.7', was: '4.3.4' },
-  { name: 'ms', version: '2.1.3', was: '2.1.2', patch: 'patches/ms@2.1.3.patch' }, { name: 'is-number', version: '7.0.0', was: null },
-  { name: 'escape-string-regexp', version: '4.0.0', was: '4.0.0', patch: 'patches/escape-string-regexp@4.0.0.patch' }]
+const [MS_PATCH, ESR_PATCH] = ([['patches/ms@2.1.3.patch', "diff --git a/index.js b/index.js\nindex ea734fb..4fb2ff3 100644\n--- a/index.js\n+++ b/index.js\n@@ -2,7 +2,7 @@\n  * Helpers.\n  */\n \n-var s = 1000;\n+var s = 1000; // patched: milliseconds in a second\n var m = s * 60;\n var h = m * 60;\n var d = h * 24;\n@@ -31,7 +31,7 @@ module.exports = function (val, options) {\n   } else if (type === 'number' && isFinite(val)) {\n     return options.long ? fmtLong(val) : fmtShort(val);\n   }\n-  throw new Error(\n+  throw new TypeError(\n     'val is not a non-empty string or a valid number. val=' +\n       JSON.stringify(val)\n   );\n"], ['patches/escape-string-regexp@4.0.0.patch', "diff --git a/index.js b/index.js\nindex 387c561..7754882 100644\n--- a/index.js\n+++ b/index.js\n@@ -2,7 +2,7 @@\n \n module.exports = string => {\n \tif (typeof string !== 'string') {\n-\t\tthrow new TypeError('Expected a string');\n+\t\tthrow new TypeError(`Expected a string, got ${typeof string}`);\n \t}\n \n \t// Escape characters with special meaning either inside or outside character sets.\n"]] as [string, string][]).map(([path, text]) => ({ path, text, hash: hashOfPatch(text) }))
+const FIXTURE_PATCHES = new Map([MS_PATCH!, ESR_PATCH!].map(patch => [patch.hash, patch]))
+const BUMPS: { name: string; version: string; was: string | null; patch?: { path: string; hash: string } }[] = [{ name: 'debug', version: '4.3.7', was: '4.3.4' },
+  { name: 'ms', version: '2.1.3', was: '2.1.2', patch: MS_PATCH! }, { name: 'is-number', version: '7.0.0', was: null },
+  { name: 'escape-string-regexp', version: '4.0.0', was: '4.0.0', patch: ESR_PATCH! }]
 const REQUIRED = 2
 const ACCEPTING = new Set(['accept', 'accept-with-nits'])
-const VERDICTS = new Set(['accept', 'accept-with-nits', 'request-changes', 'reject'])
+const VERDICTS = new Set(Object.keys(REVIEW_VERDICTS))
 const CONTEXT = ['ecosystem', 'package', 'version', 'integrity', 'patchHash', 'basePackage', 'baseVersion', 'baseIntegrity', 'basePatchHash'] as const
 
 interface Entry { id: string; file: string; comment: string; status: ReviewVerdict | null; time: number }
@@ -50,8 +51,10 @@ type Changed = { path: string; basePath?: string }[]
 const reviews: Review[] = []
 
 const sameContext = (a: Record<string, string | null>, b: Record<string, string | null>) => CONTEXT.every(key => (a[key] ?? null) === (b[key] ?? null))
-const contextOf = (from: (key: string) => unknown): Record<string, string | null> =>
-  Object.fromEntries(CONTEXT.map(key => [key, typeof from(key) === 'string' && from(key) !== '' ? from(key) as string : null]))
+const contextOf = (from: (key: string) => unknown): Record<string, string | null> => Object.fromEntries(CONTEXT.map(key => {
+  const value = from(key)
+  return [key, typeof value === 'string' && value !== '' ? value : null]
+}))
 
 // A review as the server answers it (dependency-reviews.ts DependencyReview).
 function shown(review: Review, context: DependencyFixtureContext) {
@@ -87,12 +90,11 @@ function latestOf(name: string, version: string, patchHash: string | null) {
 // A version the pull request adds, as its answer tells it: its reviews, who
 // they are by, and the reader's own.
 function addedVersion({ name, version, was, patch }: (typeof BUMPS)[number], context: DependencyFixtureContext) {
-  const hash = patch ? patchAt(patch) : null
-  const latest = latestOf(name, version, hash)
+  const latest = latestOf(name, version, patch?.hash ?? null)
   const reviewers = [...latest.values()].map(review => ({ login: review.userLogin, status: review.status,
     ...ACCEPTING.has(review.status ?? '') && summarizeReview(review.entries, review.files, review.nonTextFiles).coverage === 'full' ? { passes: true } : {} }))
   const yours = latest.get(context.user.id)
-  return { name, version, source: 'registry', ...was ? { was: [was] } : {}, ...hash ? { patch: { hash, path: patch } } : {}, reviews: reviewers.filter(one => one.passes).length,
+  return { name, version, source: 'registry', ...was ? { was: [was] } : {}, ...patch ? { patch: { hash: patch.hash, path: patch.path } } : {}, reviews: reviewers.filter(one => one.passes).length,
     ...reviewers.some(one => one.status === 'reject') ? { rejected: true } : {}, ...reviewers.length > 0 ? { reviewers } : {},
     ...yours ? { yours: { status: yours.status, ...summarizeReview(yours.entries, yours.files, yours.nonTextFiles).coverage === 'full' ? {} : { partial: true } } } : {} }
 }
@@ -100,7 +102,7 @@ function addedVersion({ name, version, was, patch }: (typeof BUMPS)[number], con
 // The pull request's dependencies with their review (GET /api/admin/repositories/pull-dependencies?review=1).
 function pullAnswer(context: DependencyFixtureContext) {
   const added = BUMPS.map(bump => addedVersion(bump, context))
-  const mine = BUMPS.flatMap(({ name, version, patch }) => latestOf(name, version, patch ? patchAt(patch) : null).get(context.user.id) ?? [])
+  const mine = BUMPS.flatMap(({ name, version, patch }) => latestOf(name, version, patch?.hash ?? null).get(context.user.id) ?? [])
   const text = formatted(mine)
   return { number: DEPENDENCY_PULL.number, head: DEPENDENCY_PULL.head, cut: false,
     lockfiles: [{ paths: ['package-lock.json'], added, more: 0, moreLocked: 0, unreviewed: [], moreUnreviewed: 0, unsupported: [], moreUnsupported: 0 }],
@@ -116,26 +118,38 @@ const patched = (files: NpmPackageFile[], hash: string | null) => {
 // Where a fixture patch is read: the pull request's repository at its head.
 const sourceOf = (hash: string) => ({ hash, repoId: DEPENDENCY_PULL.repoId, commit: DEPENDENCY_PULL.head, path: FIXTURE_PATCHES.get(hash)!.path })
 
-// The paths a review of `context` holds, as the server works them out of
-// both versions' tarballs at publication, and those of them not text.
-async function changedFiles(context: Record<string, string | null>) {
+// A version's sides compared with another's or none (`baseName`, null),
+// as `patchHash` changes its files where given, as the server reads them of
+// npm's tarballs; null where npm has either none.
+async function comparedSides(name: string, version: string, baseName: string | null, baseVersion: string | null, patchHash: string | null) {
   const signal = AbortSignal.timeout(60_000)
-  const doc = await readNpmVersion(context['package']!, context['version']!, false, signal)
-  const base = context['basePackage'] ? await readNpmVersion(context['basePackage'], context['baseVersion']!, false, signal) : null
-  if (!doc || (context['basePackage'] && !base)) return null
+  const [doc, base] = await Promise.all([readNpmVersion(name, version, false, signal), baseName ? readNpmVersion(baseName, baseVersion!, false, signal) : null])
+  if (!doc || (baseName && !base)) return null
   const loads = [doc, ...base ? [base] : []].map(loadNpmFiles)
   try {
     const [files, baseFiles] = await Promise.all(loads.map(load => load.result))
-    const after = npmComparedSide(doc.dist.integrity, patched(files!, context['patchHash'] ?? null)), before = base ? npmComparedSide(base.dist.integrity, baseFiles!) : emptySide()
-    const contents = (side: typeof before) => {
-      const { sources, sourcesContent } = side.json as { sources: string[]; sourcesContent: (string | null)[] }
-      return new Map(sources.map((path, at) => [path, sourcesContent[at] ?? undefined]))
-    }
-    const [old, now] = [contents(before), contents(after)]
-    const diff = prepareComparison(before, after).files as unknown as { onlyBase: Changed; onlyOther: Changed; changed: Changed }
-    const changed = [...diff.onlyBase, ...diff.onlyOther, ...diff.changed]
-    return { files: changed.map(file => file.path), nonTextFiles: changed.filter(file => !isReviewableFile(old.get(file.basePath ?? file.path), now.get(file.path))).map(file => file.path) }
+    return { after: npmComparedSide(doc.dist.integrity, patched(files!, patchHash)), before: base ? npmComparedSide(base.dist.integrity, baseFiles!) : emptySide() }
   } finally { for (const load of loads) load.release() }
+}
+// Brotli-encoded JSON, as the managed server sends it (http.ts sendEncoded).
+async function sendBrotli(res: ServerResponse, body: OpenedBlob) {
+  res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'br', 'cache-control': 'no-store' })
+  try { await pipeline(body.stream, res) } catch { res.destroy() }
+}
+
+// The paths a review of `context` holds, as the server works them out of
+// both versions' tarballs at publication, and those of them not text.
+async function changedFiles(context: Record<string, string | null>) {
+  const sides = await comparedSides(context['package']!, context['version']!, context['basePackage'] ?? null, context['baseVersion'] ?? null, context['patchHash'] ?? null)
+  if (!sides) return null
+  const contents = (side: typeof sides.before) => {
+    const { sources, sourcesContent } = side.json as { sources: string[]; sourcesContent: (string | null)[] }
+    return new Map(sources.map((path, at) => [path, sourcesContent[at] ?? undefined]))
+  }
+  const [old, now] = [contents(sides.before), contents(sides.after)]
+  const diff = prepareComparison(sides.before, sides.after).files as unknown as { onlyBase: Changed; onlyOther: Changed; changed: Changed }
+  const changed = [...diff.onlyBase, ...diff.onlyOther, ...diff.changed]
+  return { files: changed.map(file => file.path), nonTextFiles: changed.filter(file => !isReviewableFile(old.get(file.basePath ?? file.path), now.get(file.path))).map(file => file.path) }
 }
 
 // GET and POST /api/npm/reviews: those of a context its reader reads, and a change to theirs.
@@ -198,29 +212,17 @@ async function npmReviews(req: IncomingMessage, url: URL, res: ServerResponse, c
 
 // A version's files compared with another's, as GET /api/npm/comparison answers them.
 async function npmComparison(url: URL, res: ServerResponse, sendJson: Send) {
-  const signal = AbortSignal.timeout(60_000)
   const name = url.searchParams.get('name') ?? '', otherSpec = url.searchParams.get('otherVersion') ?? '(empty)'
-  const doc = await readNpmVersion(name, url.searchParams.get('version') ?? '', false, signal)
-  const old = otherSpec === '(empty)' ? null : await readNpmVersion(url.searchParams.get('otherName') ?? name, otherSpec, false, signal)
-  if (!doc || (otherSpec !== '(empty)' && !old)) { sendJson(res, 404, { error: 'package-not-found' }); return }
-  const loads = [doc, ...old ? [old] : []].map(loadNpmFiles)
-  try {
-    const [files, oldFiles] = await Promise.all(loads.map(load => load.result))
-    const body = await comparisonBody(old ? npmComparedSide(old.dist.integrity, oldFiles!) : emptySide(),
-      npmComparedSide(doc.dist.integrity, patched(files!, url.searchParams.get('patchHash'))))
-    res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'br', 'cache-control': 'no-store' })
-    body.stream.pipe(res)
-  } finally { for (const load of loads) load.release() }
+  const sides = await comparedSides(name, url.searchParams.get('version') ?? '', otherSpec === '(empty)' ? null : url.searchParams.get('otherName') ?? name, otherSpec,
+    url.searchParams.get('patchHash'))
+  if (!sides) { sendJson(res, 404, { error: 'package-not-found' }); return }
+  await sendBrotli(res, await comparisonBody(sides.before, sides.after))
 }
 
 // A version's files as a fixture patch changes them, as GET /api/npm/package?patchHash= answers them.
 async function patchedPackage(doc: NpmVersionDocument, hash: string, res: ServerResponse) {
   const load = loadNpmFiles(doc)
-  try {
-    const body = await patchedVersionBody(doc, sourceOf(hash), patched(await load.result, hash))
-    res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'br', 'cache-control': 'no-store' })
-    body.stream.pipe(res)
-  } finally { load.release() }
+  try { await sendBrotli(res, await patchedVersionBody(doc, sourceOf(hash), patched(await load.result, hash))) } finally { load.release() }
 }
 
 // A team's Dependencies, a line each (GET /api/teams/:id/dependencies): the
@@ -242,7 +244,10 @@ function teamDependencies(teamId: string, res: ServerResponse, context: Dependen
 
 // Whether `url` is one of these routes, answered.
 export function serveDependencyFixtures(req: IncomingMessage, url: URL, res: ServerResponse, context: DependencyFixtureContext): boolean {
-  const failed = (err: unknown) => { if (!res.headersSent) context.sendJson(res, 502, { error: err instanceof Error ? err.message : 'upstream-unavailable' }) }
+  // As the fixture's npm reads fail (test-server.ts serveFixtureNpm): npm's refusal as it is, else upstream's.
+  const failed = (err: unknown) => {
+    if (!res.headersSent) context.sendJson(res, err instanceof NpmPackageError ? err.status : 502, { error: err instanceof NpmPackageError ? err.message : 'upstream-unavailable' })
+  }
   const team = /^\/api\/teams\/([^/]+)\/dependencies$/u.exec(url.pathname)
   if (team && req.method === 'GET') { teamDependencies(decodeURIComponent(team[1]!), res, context); return true }
   if (/^\/api\/teams\/[^/]+\/dependency-reviews\/changed$/u.test(url.pathname) && req.method === 'POST') {
@@ -273,8 +278,8 @@ export function serveDependencyFixtures(req: IncomingMessage, url: URL, res: Ser
     context.sendJson(res, 200, { reviews: of.map(review => shown(review, context)), next: null }); return true
   }
   if (url.pathname === '/api/npm/reviews/latest' && req.method === 'GET') {
-    const asked = contextOf(key => url.searchParams.get(key === 'ecosystem' ? '' : key))
-    const latest = reviews.filter(review => review.user === context.user.id && review.context['package'] === asked['package'] && review.context['version'] === asked['version'])
+    const [name, version] = ['package', 'version'].map(key => url.searchParams.get(key))
+    const latest = reviews.filter(review => review.user === context.user.id && review.context['package'] === name && review.context['version'] === version)
       .toSorted((a, b) => b.time - a.time)[0]
     context.sendJson(res, 200, { review: latest ? shown(latest, context) : null }); return true
   }

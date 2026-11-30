@@ -8,6 +8,7 @@ import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/rol
 import { REPO_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
+import { withCompare } from './compare-load.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -126,10 +127,7 @@ function repositoryRowTemplate(item) {
     : html`<div class="workspace-content-row">${content}</div>`}</li>`
 }
 
-// `compared`, the template it is handed once Compare's bundle, which draws a
-// pull request's versions reviewed together, is here (compare-load.js
-// withCompare, as render.js hands it).
-export function renderWorkspaceContent(context, kind, compared = template => template()) {
+export function renderWorkspaceContent(context, kind) {
   if (!context) return html`<p class="workspace-content-empty">This workspace is no longer available.</p>`
   const view = `workspace-${kind}`
   // Its Dependencies' sub-tabs, or a pull request's versions reviewed
@@ -137,8 +135,8 @@ export function renderWorkspaceContent(context, kind, compared = template => tem
   // team, pull request and reader.
   if (kind === 'dependencies' && context.scope === 'team') {
     const pull = context.pullReview, session = context.session
-    return html`<section class=${`workspace-content-view${pull && context.dependencyReview ? ' is-pull-review' : ''}`}>${teamHeaderTemplate(context, view)}
-      ${context.dependencyReview ? pull ? keyed(JSON.stringify([context.id, pull.repoId, pull.number, session?.id, session?.role]), compared(() => html`<pull-dependency-review
+    return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
+      ${context.dependencyReview ? pull ? keyed(JSON.stringify([context.id, pull.repoId, pull.number, session?.id, session?.role]), withCompare(() => html`<pull-dependency-review
           .team=${context.id} .repositories=${context.repositories} .pull=${pull} .session=${session}></pull-dependency-review>`))
         : html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`

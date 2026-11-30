@@ -46,7 +46,7 @@ import { renameTemplate, rootTemplate, withoutPrefix } from './bundle-compare-re
 import { fileMetaTags, metaSentences } from './bundle-compare-meta.js'
 import { bundleFileGithub, githubFileLink } from './bundle-file-github.js'
 import './bundle-code-splitter.js'
-import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, FILES_MODE_ICON, NEXT_ICON, PREV_ICON } from './lit-icons.js'
+import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, FILES_MODE_ICON, NEXT_ICON, PREV_ICON, SEARCH_ICON } from './lit-icons.js'
 import { readKept, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
@@ -60,7 +60,7 @@ const KINDS = [
   // Same contents, but some of its imports resolve elsewhere, or on one side alone.
   { kind: 'repointed', label: 'Repointed', letter: 'R' },
 ]
-const KIND = Object.fromEntries(KINDS.map(entry => [entry.kind, entry]))
+export const KIND = Object.fromEntries(KINDS.map(entry => [entry.kind, entry]))
 
 // Rows a diff renders before asking to show more; each ask adds as many.
 const ROW_LIMIT = 2000
@@ -534,7 +534,7 @@ export class BundleCompareCode extends LitElement {
           : prefix ? html`<div class="bundle-code-rail-prefix mono" data-tooltip-truncated data-tooltip=${prefix}>${prefix}</div>` : nothing}
         <div class="bundle-compare-code-filter">
           <label class="bundle-compare-code-search">
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+            ${SEARCH_ICON}
             <input type="search" placeholder=${named?.searchPlaceholder ?? search.placeholder} aria-label=${named?.searchLabel ?? search.placeholder} spellcheck="false" autocomplete="off"
               .value=${live(this._query)} @input=${e => { this._query = e.target.value; this._treeLimit = this.extensions?.treePageSize ?? Infinity }}>
             <span class="bundle-code-search-modes" role="tablist">
