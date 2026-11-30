@@ -909,6 +909,7 @@ describe('Code view model', () => {
     assert.deepEqual(diffSize("s = 'é'\n", 's = "é"\n'), { marks: 4, lines: 2 }, 'quotes, a letter past ASCII kept a word')
     assert.deepEqual(diffSize('a\nb\n', ''), { marks: 2, lines: 2 }, 'removed')
     assert.deepEqual(diffSize('    a()\n', '  a()\n', 'leading'), { marks: 0, lines: 0 }, 'indentation set aside, as Hide whitespace sets it aside')
+    assert.deepEqual(diffSize('  a()\n  b(x)\n', '\ta()\n\tb(y)\n', 'leading'), { marks: 2, lines: 4 }, 'but not where spaces turn to tabs, as the view then shows them')
   })
 })
 

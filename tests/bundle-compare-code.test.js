@@ -624,6 +624,20 @@ test('whether printing changes a file\'s diff is told as the diff is drawn: with
   assert.doesNotMatch(renderText(element.render()), /aria-label="Pretty-print"/u, 'hidden, the same one line changes either way')
 })
 
+test('with whitespace hidden, a file whose spaces turned to tabs is told as its diff is drawn, with them shown: offered pretty-printed', async t => {
+  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  const element = view('src/tabs.js', [{ 'src/tabs.js': '  a();\n  b(x);\n' }, { 'src/tabs.js': '\ta();\n\tb(y);\n' }])
+  element.base.managedId = 'b103'
+  element.other.managedId = 'b104'
+  pretty.set('b103:src/tabs.js', 'a();\nb(x);\n')
+  pretty.set('b104:src/tabs.js', 'a();\nb(y);\n')
+  element._setWhitespace(true)
+  assert.equal(await untilPrinted(element, 'src/tabs.js'), 'ready')
+  const drawn = renderText(element.render())
+  assert.match(drawn, /class="add">\+2<\/span><span class="del">−2/u, 'as published, every line, as spaces turned to tabs can\'t be hidden')
+  assert.match(drawn, /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printed, one line changes')
+})
+
 test('a printed diff draws no blank line one side alone has: a file alike but for them and an object\'s line breaks shows no code changes', async t => {
   t.after(() => { state.bundleSourcePretty = false })
   const element = view('src/h.js', [{ 'src/h.js': 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) })\n\n  return 1\n}\n' },

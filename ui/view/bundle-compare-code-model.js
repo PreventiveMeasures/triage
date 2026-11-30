@@ -132,7 +132,9 @@ export function fileLineCounts(before, after) {
 const MARK = /[\p{L}\p{N}_$]+|\S/gu
 
 // How much two texts' diff changes, `{ marks, lines }`, as found with
-// `ignoreWhitespace` (changeBlocks): the words and other characters but blanks
+// `ignoreWhitespace` (changeBlocks) where it hides no change in blanks of more
+// than one kind, else with whitespace shown, as the view draws it then
+// (_fileState, hidesMixedWhitespace): the words and other characters but blanks
 // (MARK) each of its blocks removes and adds, as many of each as it removes
 // and doesn't add back, or adds and didn't remove, whatever lines they are on;
 // and the lines its blocks remove and add. Marks tell what lines don't of a
@@ -142,8 +144,9 @@ const MARK = /[\p{L}\p{N}_$]+|\S/gu
 // block runs over the whole file counts few, however much changed.
 export function diffSize(before, after, ignoreWhitespace = false) {
   const a = textLines(before), b = textLines(after)
-  let lines = 0, marks = 0
-  for (const { a0, a1, b0, b1 } of changeBlocks(before, after, ignoreWhitespace)) {
+  let blocks = changeBlocks(before, after, ignoreWhitespace), lines = 0, marks = 0
+  if (ignoreWhitespace && hidesMixedWhitespace(before, after, blocks)) blocks = changeBlocks(before, after)
+  for (const { a0, a1, b0, b1 } of blocks) {
     const counts = new Map()
     for (let i = a0; i < a1; i++) for (const [mark] of a[i].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) + 1)
     for (let j = b0; j < b1; j++) for (const [mark] of b[j].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) - 1)
