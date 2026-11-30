@@ -141,7 +141,8 @@
 .kind.triage { --kind: var(--accent); }
 .kind.upload { --kind: var(--green); }
 .kind.visibility { --kind: var(--yellow); }
-.kind:is(.triage, .upload, .visibility) {
+.kind.review { --kind: var(--purple); }
+.kind:is(.triage, .review, .upload, .visibility) {
   color: var(--kind);
   border-color: rgb(from var(--kind) r g b / .25);
   background: rgb(from var(--kind) r g b / .06);
