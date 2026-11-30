@@ -248,11 +248,11 @@ test('a delta asked again while where it is kept is still being looked in shares
   assert.deepEqual([looks.length, read], [1, ['sha512-four']], 'looked for once, its files read once')
 })
 
-test('several versions\' lines, each of two public versions kept by their names and versions too, for a team\'s Dependencies to tell without asking npm; a private one\'s not', async t => {
+test('several versions\' lines, each kept by their names and versions too, for a team\'s Dependencies to tell without asking npm; a private one\'s apart', async t => {
   const send = await fixture(t)
   withToken(t)
   registry(t, [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]), { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }])
-  const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
+  const { npmVersionDeltaStore, privateVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
   const { keptVersionDeltas, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
   const kept = keys => keptVersionDeltas(keys, npmVersionDeltaStore(send.db))
   const keys = [versionDeltaKey('lib', '1.1.0', 'lib', '1.0.0'), versionDeltaKey('lib', '1.1.0', 'lib', '(empty)'), versionDeltaKey('@corp/lib', '1.1.0', '@corp/lib', '(empty)')]
@@ -263,7 +263,10 @@ test('several versions\' lines, each of two public versions kept by their names 
     best: told['lib@1.1.0 1.0.0'].best, binary: told['lib@1.1.0 1.0.0'].binary }, 'as told')
   assert.ok(found.has(keys[1]), 'against none too')
   assert.equal(told['@corp/lib@1.1.0 (empty)'].additions, 5, 'a private one counted for its reader')
-  assert.ok(!found.has(keys[2]), 'but not kept by its name')
+  assert.ok(!found.has(keys[2]), 'but not kept by its name with public ones')
+  assert.equal((await keptVersionDeltas(keys, privateVersionDeltaStore(send.db))).get(keys[2])?.additions, 5,
+    'kept by its name apart, for those reading a repository locking it to be told it')
+  assert.ok(!(await keptVersionDeltas(keys, privateVersionDeltaStore(send.db))).has(keys[0]), 'none public there')
   const { VERSION_DELTA_KEPT_MS } = await import('../server-managed/npm-kept.ts')
   assert.equal((await keptVersionDeltas(keys, npmVersionDeltaStore(send.db), Date.now() + VERSION_DELTA_KEPT_MS)).size, 0, 'none read past a month, pruned or not')
 })
@@ -271,7 +274,7 @@ test('several versions\' lines, each of two public versions kept by their names 
 test('the lines counted already of the versions dependencies\' answers list wanting reviews, as their rows count them: by their names, else their integrities, then kept by their names; patched ones and those against another package\'s version told with their patch and base', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
-  const { npmDeltaStore, npmVersionDeltaStore, npmVersionStore } = await import('../server-managed/npm-kept.ts')
+  const { npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
   const { countedDeltas, deltaKey, keptVersionDeltas, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
   const counts = additions => ({ additions, deletions: 1, best: { additions, deletions: 1 }, binary: false })
   const hash = 'a'.repeat(64)
@@ -281,19 +284,21 @@ test('the lines counted already of the versions dependencies\' answers list want
   await byName.write(versionDeltaKey('plain', '2.0.0', 'plain', '1.0.0'), counts(1), Date.now())
   await byName.write(versionDeltaKey('patched', '2.0.0', 'patched', '2.0.0', hash), counts(2), Date.now())
   await byName.write(versionDeltaKey('renamed', '2.0.0', 'old-name', '1.0.0'), counts(3), Date.now())
+  await privateVersionDeltaStore(db).write(versionDeltaKey('@corp/secret', '2.0.0', '@corp/secret', '1.0.0'), counts(5), Date.now())
   // One by its integrities alone, patched, as npm told of both sides within a day.
   for (const version of ['1.0.0', '2.0.0']) await npmVersionStore(db).write('fresh', version, { name: 'fresh', version, dist: { integrity: `sha512-fresh-${version}`, shasum: 'x' } })
   await npmDeltaStore(db).write(deltaKey('sha512-fresh-1.0.0', `sha512-fresh-2.0.0 patch:${hash}`), counts(4), Date.now())
   const told = await countedDeltas(db, [
     answer([wants('plain', { was: ['1.0.0'] }), wants('patched', { was: ['2.0.0'], patch: { hash } }), wants('fresh', { was: ['1.0.0'], patch: { hash } }),
-      wants('uncounted', { was: ['1.0.0'] }), wants('passed', { was: ['1.0.0'], reviews: 1 })]),
+      wants('uncounted', { was: ['1.0.0'] }), wants('passed', { was: ['1.0.0'], reviews: 1 }), wants('@corp/secret', { was: ['1.0.0'] })]),
     answer([wants('renamed', { base: { name: 'old-name', version: '1.0.0' } })], { reviewedBases: true }),
   ])
   assert.deepEqual(told.toSorted((a, b) => a[0].localeCompare(b[0])), [
+    ['@corp/secret', '2.0.0', '1.0.0', counts(5)],
     ['fresh', '2.0.0', '1.0.0', hash, 'fresh', counts(4)],
     ['patched', '2.0.0', '2.0.0', hash, 'patched', counts(2)],
     ['plain', '2.0.0', '1.0.0', counts(1)],
     ['renamed', '2.0.0', '1.0.0', null, 'old-name', counts(3)],
-  ], 'one as ever; one patched against itself unpatched, one against the version it was, and one against another package\'s version the host names, each with its patch and base; none uncounted, nor of one passed')
+  ], 'one as ever, a private one too, as its answer is of a repository locking it; one patched against itself unpatched, one against the version it was, and one against another package\'s version the host names, each with its patch and base; none uncounted, nor of one passed')
   assert.ok((await keptVersionDeltas([versionDeltaKey('fresh', '2.0.0', 'fresh', '1.0.0', hash)], byName)).size === 1, 'that found by its integrities kept by its names too')
 })

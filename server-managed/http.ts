@@ -157,7 +157,8 @@ import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
-  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, pullDependencyStore, pullListStore, repositoryReadStore, reviewBaselineStore, riskLineStore,
+  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, repositoryReadStore,
+  reviewBaselineStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
@@ -5448,10 +5449,10 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
 // DELTAS_AT_ONCE at a time. Each read as GET delta reads it, with the
 // reader's access to each package, which is checked again once it is
 // counted: a private one's told only to a reader who may still read it,
-// none told to one whose session is gone. Each of two public versions kept
-// by their names too, a patched one's with its patch's hash
-// (npmVersionDeltaStore), for a team's Dependencies to tell it without
-// asking npm of them (teamDeltas).
+// none told to one whose session is gone. Each kept by its versions' names
+// too, a patched one's with its patch's hash (npmVersionDeltaStore, and
+// privateVersionDeltaStore where either is private), for a team's
+// Dependencies to tell it without asking npm of them (teamDeltas).
 const MAX_ASKED_DELTAS = 50
 const DELTAS_AT_ONCE = 2
 // A version as npmDelta takes it: its integrity, and its files, loaded as
@@ -5479,7 +5480,7 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
   res.once('close', () => { if (!res.writableEnded) controller.abort() })
   dropIdle(res)
   const kept = npmDeltaStore<NpmDelta>(deps.db, deps.config.debug), keptVersions = npmVersionStore(deps.db, deps.config.debug)
-  const byVersions = npmVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug)
+  const byVersions = npmVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug), privately = privateVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug)
   const out = openLines(res)
   let stopped = false
   await eachOf(versions, DELTAS_AT_ONCE, async ([name, version, otherVersion, patch, otherName]) => {
@@ -5499,8 +5500,9 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       else {
         const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null,
           patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept)
-        if (!doc.private && !old?.private && !delta.partial) {
-          await byVersions.write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)', patch && patched ? patch.hash : null), delta, Date.now())
+        if (!delta.partial) {
+          await (doc.private || old?.private ? privately : byVersions).write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)',
+            patch && patched ? patch.hash : null), delta, Date.now())
         }
         line = { ...asOne, ...delta }
       }
