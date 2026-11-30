@@ -159,6 +159,7 @@ test('each file at its fewest lines added, then removed: as published, its white
     'indent.py': ['if a:\n  b()\n', 'if a:\n    b()\n', [1, 1], [1, 1], 'indentation that means something shown'],
     'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [2, 2], 'fewer added, those removed as printed'],
     'min.js': ['a(1);b(2)\n', 'a(3);b(4)\n', [1, 1], [1, 1], 'not printed where that adds more'],
+    'blank.js': ['a()\nb()\n', 'a()\n\nb()\nc()\n', [2, 0], [1, 0], 'printed, a blank line one side alone has not counted'],
     'added.js': ['', 'call(\n  first\n)\n', [3, 0], [3, 0], 'one side alone not printed'],
   }
   for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {

@@ -6,8 +6,8 @@
 // pretty-printed too.
 import { parentPort, workerData } from 'node:worker_threads'
 import { compareTrees } from '@preventive/compare'
-import { format } from '@preventive/compare/pretty.js'
-import { changeBlocks, indentHiddenBlocks } from '../common/line-diff.js'
+import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
+import { changeBlocks, indentHiddenBlocks, withSharedBlankLines } from '../common/line-diff.js'
 import { jsonPrinted, prettyJsonText } from '../common/pretty-json.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
 import { whitespaceInsensitive } from '../common/whitespace-insensitive.js'
@@ -18,13 +18,14 @@ const least = (a, b) => (b.additions < a.additions || (b.additions === a.additio
 const counted = (before, after, insensitive) => (insensitive ? indentHiddenBlocks(before, after) : changeBlocks(before, after))
   .reduce((sum, { a0, a1, b0, b1 }) => ({ additions: sum.additions + b1 - b0, deletions: sum.deletions + a1 - a0 }), NONE)
 
-// As Compare's pretty-print toggle prints it, or null.
+// As Compare's pretty-print toggle prints it, with its layout blank lines (none for JSON), or null.
 async function printed(path, text) {
   try {
     if (!printableSize(text)) return null
-    if (jsonPrinted(path)) return prettyJsonText(text, { width: 0 })
-    const result = prettyExtension(path) && await format(text, prettyExtension(path))
-    return result && 'code' in result ? result.code : null
+    const extension = prettyExtension(path), json = jsonPrinted(path) ? prettyJsonText(text, { width: 0 }) : null
+    if (json !== null) return { text: json, blank: [] }
+    const result = extension && await format(text, extension)
+    return result && 'code' in result ? { text: result.code, blank: await layoutBlankLines(result.code, extension) } : null
   } catch {
     return null
   }
@@ -49,8 +50,9 @@ for (const change of compareTrees(tree(base), tree(other), { paths: 'keys', line
 // Smallest first, so the time left goes to the most files.
 for (const file of printing.toSorted((a, b) => a.before.length + a.after.length - b.before.length - b.after.length)) {
   if (Date.now() >= prettyUntil) break
-  const [before, after] = [await printed(file.from, file.before), await printed(file.to, file.after)]
-  if (before === null || after === null) continue
+  const [a, b] = [await printed(file.from, file.before), await printed(file.to, file.after)]
+  if (a === null || b === null) continue
+  const { before, after } = withSharedBlankLines(a.text, b.text, a.blank, b.blank)
   const now = least(file.fewest, counted(before, after, file.insensitive))
   best.additions += now.additions - file.fewest.additions
   best.deletions += now.deletions - file.fewest.deletions
