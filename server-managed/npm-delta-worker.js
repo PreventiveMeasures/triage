@@ -3,29 +3,35 @@
 // the server's event loop: of its text files, renames found as git finds
 // them, a side not there empty; and each file's fewest (`best`), as Compare
 // can draw it: as published, without type-only and whitespace changes, or
-// pretty-printed too.
+// pretty-printed too: by Compare's copies where kept (`copies`), else made and
+// told (`made`), as `complete` where none was left for want of time.
 import { parentPort, workerData } from 'node:worker_threads'
 import { compareTrees } from '@preventive/compare'
-import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
 import { changeBlocks, indentHiddenBlocks, withSharedBlankLines } from '../common/line-diff.js'
 import { jsonPrinted, prettyJsonText } from '../common/pretty-json.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
 import { whitespaceInsensitive } from '../common/whitespace-insensitive.js'
+import { prettyFormat } from './pretty-format.js'
 
-const { base, other, prettyUntil } = workerData
+const { base, copies, other, prettyUntil } = workerData
+const kept = new Map(copies.map(([at, path, copy]) => [`${at}\0${path}`, copy])), made = []
 const NONE = { additions: 0, deletions: 0 }
 const least = (a, b) => (b.additions < a.additions || (b.additions === a.additions && b.deletions < a.deletions) ? b : a)
 const counted = (before, after, insensitive) => (insensitive ? indentHiddenBlocks(before, after) : changeBlocks(before, after))
   .reduce((sum, { a0, a1, b0, b1 }) => ({ additions: sum.additions + b1 - b0, deletions: sum.deletions + a1 - a0 }), NONE)
 
-// As Compare's pretty-print toggle prints it, with its layout blank lines (none for JSON), or null.
-async function printed(path, text) {
+// A side's file (`at` 0 the base, 1 the other) as Compare's pretty-print toggle prints it, or null.
+async function printed(at, path, text) {
+  const copy = kept.get(`${at}\0${path}`)
+  if (copy) return copy
   try {
     if (!printableSize(text)) return null
     const extension = prettyExtension(path), json = jsonPrinted(path) ? prettyJsonText(text, { width: 0 }) : null
     if (json !== null) return { text: json, blank: [] }
-    const result = extension && await format(text, extension)
-    return result && 'code' in result ? { text: result.code, blank: await layoutBlankLines(result.code, extension) } : null
+    const result = extension && await prettyFormat(text, extension)
+    if (!result || 'error' in result) return null
+    made.push([at, path, result])
+    return result
   } catch {
     return null
   }
@@ -48,9 +54,10 @@ for (const change of compareTrees(tree(base), tree(other), { paths: 'keys', line
   if (fewest.additions + fewest.deletions > 0 && before !== '' && after !== '') printing.push({ from: change.old.path, to: change.new.path, before, after, insensitive, fewest })
 }
 // Smallest first, so the time left goes to the most files.
+let complete = true
 for (const file of printing.toSorted((a, b) => a.before.length + a.after.length - b.before.length - b.after.length)) {
-  if (Date.now() >= prettyUntil) break
-  const [a, b] = [await printed(file.from, file.before), await printed(file.to, file.after)]
+  if (Date.now() >= prettyUntil) { complete = false; break }
+  const [a, b] = [await printed(0, file.from, file.before), await printed(1, file.to, file.after)]
   if (a === null || b === null) continue
   const { before, after } = withSharedBlankLines(a.text, b.text, a.blank, b.blank)
   const now = least(file.fewest, counted(before, after, file.insensitive))
@@ -59,4 +66,4 @@ for (const file of printing.toSorted((a, b) => a.before.length + a.after.length 
 }
 // Node worker messages have no browser target origin.
 // oxlint-disable-next-line unicorn/require-post-message-target-origin
-parentPort.postMessage({ ...total, best })
+parentPort.postMessage({ ...total, best, complete, made })

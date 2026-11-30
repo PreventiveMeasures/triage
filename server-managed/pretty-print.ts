@@ -12,7 +12,6 @@ import { Buffer } from 'node:buffer'
 import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import { brotliDecompress } from 'node:zlib'
-import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
 import { computeFileHash } from '@preventive/report'
 import { FILE_HASH, computeBundleFileHashes } from '../common/bundle-metadata.js'
 import { bundleCompareFiles, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
@@ -28,11 +27,8 @@ import { keptBriefly } from './kept-briefly.ts'
 import { loadNpmFiles } from './npm-loads.ts'
 import { type NpmVersionDocument, npmFileText, pathOrder } from './npm-packages.ts'
 import { inTurns } from './queue.ts'
+import { PRETTY_VERSION, type PrettyCopy, prettyFormat } from './pretty-format.js'
 
-// Part of every kept copy's name; bumped when what the formatter writes for
-// the same file changes, or what its check lets through, so copies written
-// before are no longer read.
-const PRETTY_VERSION = 6
 // Formats running at once per process, each holding its file's syntax tree,
 // and those waiting their turn past them (a version's files are formatted one
 // after another, beside other readers'), any more refused.
@@ -96,7 +92,7 @@ export function prettyRequest(params: URLSearchParams): PrettyRequest | null {
 }
 
 // A copy's name: its file's hash in hex, with the extension it was parsed by.
-const prettyFile = ({ hash, extension }: PrettyRequest) =>
+export const prettyFile = ({ hash, extension }: PrettyRequest) =>
   `pretty-v${PRETTY_VERSION}/${Buffer.from(hash.slice('sha512-'.length), 'base64').toString('hex')}.${extension}.br`
 
 let activeFormats = 0
@@ -113,11 +109,9 @@ export async function prettyBody(text: string, extension: string): Promise<Buffe
   if (activeFormats < MAX_ACTIVE_FORMATS) activeFormats++
   else if (waitingFormats.length >= MAX_WAITING_FORMATS) throw new PrettyError(429, 'pretty-busy')
   else await new Promise<void>(resolve => { waitingFormats.push(resolve) })
-  let blank: number[] = [], result
-  try {
-    result = await format(text, extension)
-    if (!('error' in result)) blank = await layoutBlankLines(result.code, extension)
-  } finally {
+  let result
+  try { result = await prettyFormat(text, extension) }
+  finally {
     const next = waitingFormats.shift()
     if (next) next()
     else activeFormats--
@@ -126,7 +120,7 @@ export async function prettyBody(text: string, extension: string): Promise<Buffe
     if (result.error === 'pretty-mismatch') console.warn(`managed: pretty-printing a .${extension} file changed more than its layout; not served`)
     throw new PrettyError(422, result.error)
   }
-  return encodeBrotli(Buffer.from(JSON.stringify({ text: result.code, blank })))
+  return encodeBrotli(Buffer.from(JSON.stringify(result)))
 }
 
 export const opened = (body: Buffer): OpenedBlob => ({ size: body.byteLength, stream: Readable.from([body]) })
@@ -134,7 +128,7 @@ export const opened = (body: Buffer): OpenedBlob => ({ size: body.byteLength, st
 // A version's file's hash, by its bytes: those of a version's files loaded
 // a little while since are the same bytes (npm-loads.ts), hashed once.
 const fileHashes = new WeakMap<Uint8Array, Promise<string>>()
-function npmFileHash(bytes: Uint8Array): Promise<string> {
+export function npmFileHash(bytes: Uint8Array): Promise<string> {
   let hash = fileHashes.get(bytes)
   if (!hash) {
     fileHashes.set(bytes, hash = computeFileHash(bytes))
@@ -147,7 +141,7 @@ const decompress = promisify(brotliDecompress)
 
 // A pretty-printed copy's text and layout blank lines, from its Brotli-encoded
 // bytes (prettyBody).
-export async function prettyCopy(copy: OpenedBlob): Promise<{ text: string; blank: number[] }> {
+export async function prettyCopy(copy: OpenedBlob): Promise<PrettyCopy> {
   const { text, blank } = JSON.parse((await decompress(await readBytes(copy))).toString()) as { text: unknown; blank: unknown }
   const numbers = layoutBlankList(blank)
   if (typeof text !== 'string' || !numbers) throw new Error('managed: a kept pretty-printed copy is not one')
@@ -249,12 +243,12 @@ function sharing<T>(): (key: string, make: () => Promise<T>) => Promise<T> {
   }
 }
 
-async function keep(put: () => Promise<void>) {
+export async function keep(put: () => Promise<void>) {
   try { await put() } catch (err) { console.warn('managed: pretty-print cache write failed:', err) }
 }
 
 // A copy kept, or null where none is.
-async function kept(open: () => Promise<OpenedBlob>): Promise<OpenedBlob | null> {
+export async function kept(open: () => Promise<OpenedBlob>): Promise<OpenedBlob | null> {
   try { return await open() }
   catch (err) { if (err instanceof CacheMissError) return null; throw err }
 }

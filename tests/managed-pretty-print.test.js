@@ -55,7 +55,7 @@ async function setup(t) {
   const bundleCache = createBundleCache(stores.cacheStorage, db, stores.bundleStore)
   const prettyCache = createPrettyCache(stores.cacheStorage, stores.npmCacheStorage, db, stores.bundleStore)
   const server = createServer(createManagedRequestHandler({
-    config, db, bundleStore: stores.bundleStore, reportStore: stores.reportStore, bundleCache, prettyCache,
+    config, db, bundleStore: stores.bundleStore, reportStore: stores.reportStore, bundleCache, prettyCache, npmCacheStorage: stores.npmCacheStorage,
     avatarStore: { get: () => Promise.resolve(null) }, originGate: { isOriginAllowed: () => true },
     isShuttingDown: () => false, track: () => {},
   }))
@@ -498,6 +498,18 @@ test('the files that changed between two npm versions are pretty-printed in one 
   assert.equal(missing.json().error, 'package-not-found')
   assert.equal((await h.send(npmChanges('lib', '1.0.0', '>=<'))).status, 400)
   assert.equal((await h.send(npmChanges('lib', '1.0.0', '1.1.0'), null)).status, 401)
+})
+
+test('a version\'s line count keeps the copies it prints as Compare keeps them, which Compare then serves', async t => {
+  const h = await setup(t)
+  const after = 'call(\n  first,\n  second,\n  fourth\n)\nother()\n', before = 'call(first, second, third)\nother()\n'
+  registry(t, [packageOf('lib', '1.0.0', { 'src/call.js': before }), packageOf('lib', '1.1.0', { 'src/call.js': after })])
+  const counted = await h.send(`/api/npm/delta?${new URLSearchParams({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0' })}`)
+  assert.deepEqual(counted.json().best, { additions: 1, deletions: 1 })
+  const name = text => `${Buffer.from(fileHash(text).slice(7), 'base64').toString('hex')}.js.br`
+  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm', 'pretty-v6'))).toSorted(), [name(before), name(after)].toSorted(), 'both sides\' kept')
+  assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), [{ side: 'base', path: 'src/call.js', source: fileHash(before), ...await copied(before) },
+    { side: 'other', path: 'src/call.js', source: fileHash(after), ...await copied(after) }], 'served as Compare makes them')
 })
 
 test('a public link pretty-prints the files that changed between its own bundles alone', async t => {

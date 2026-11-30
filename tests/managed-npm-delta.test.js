@@ -168,6 +168,25 @@ test('each file at its fewest lines added, then removed: as published, its white
   }
 })
 
+test('Compare\'s copies read where kept, those printed kept for it; a count not all printed in time told partial, held, not kept', async t => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, files, copies = null) => ({ integrity, copies, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
+  const after = { 'call.js': 'call(\n  first,\n  second,\n  fourth\n)\nother()\n' }, before = { 'call.js': 'call(first, second, third)\nother()\n' }
+  const kept = [], printed = { text: 'call(first, second, fourth);\nother();\n', blank: [] }
+  const copies = copy => ({ kept: () => Promise.resolve(copy), keep: (path, bytes, made) => { kept.push([path, Buffer.from(bytes).toString(), made]); return Promise.resolve() } })
+  // The base's kept copy the other's as printed, so its count is none where it is read.
+  const told = await npmDelta(side('sha512-copies-base', before, copies(printed)), side('sha512-copies-other', after, copies(null)))
+  assert.deepEqual([told.best, kept], [{ additions: 0, deletions: 0 }, [['call.js', after['call.js'], printed]]], 'the base\'s read, the other\'s printed and kept')
+
+  const store = { read: () => Promise.resolve(null), write: (key, row) => { written.push(row); return Promise.resolve() } }, written = []
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now - 50_000)
+  const late = await npmDelta(side('sha512-late-base', before), side('sha512-late-other', after), store)
+  t.mock.restoreAll()
+  assert.deepEqual([late.best, late.partial, written], [{ additions: 5, deletions: 1 }, true, []], 'none printed in time')
+  assert.equal(await npmDelta(side('sha512-late-base', before), side('sha512-late-other', after), store), late, 'held')
+})
+
 test('a symlink is no text to count, and told of as a binary file is', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const side = (integrity, link) => ({ integrity, files: () => Promise.resolve([{ path: 'index.js', bytes: Buffer.from(link), link }]) })

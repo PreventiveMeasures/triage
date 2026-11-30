@@ -281,6 +281,7 @@ import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { type ComparedSide, type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
+import { npmCopies } from './pretty-copies.ts'
 import { renameDiffOf, renameDiffRequest, renamedPairs } from './rename-diff.ts'
 import { runsAsked, typeOnlyFiles } from './type-only.ts'
 import { comparisonBody, emptySide, npmComparedSide, patchedVersionBody } from './comparison.ts'
@@ -5442,7 +5443,7 @@ const MAX_ASKED_DELTAS = 50
 const DELTAS_AT_ONCE = 2
 // A version as npmDelta takes it: its integrity, and its files, loaded as
 // they are asked for and released once read.
-const deltaSide = (doc: NpmVersionDocument) => ({ integrity: doc.dist.integrity, files: async () => {
+const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity: doc.dist.integrity, copies: npm ? npmCopies(npm, doc) : null, files: async () => {
   const load = loadNpmFiles(doc)
   try { return await load.result } finally { load.release() }
 } })
@@ -5480,10 +5481,10 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       isPrivate = doc.private
       oldPrivate = old?.private === true
       const patched = patch && await (patches.get(patch.hash) ?? patches.set(patch.hash, npmPatchOf(deps, cookie, patch)).get(patch.hash)!)
-      const side = deltaSide(doc)
+      const side = deltaSide(doc, deps.npmCacheStorage)
       if (patched && 'error' in patched) line = { ...asOne, error: patched.error, status: patched.status }
       else {
-        const delta = await npmDelta(old ? deltaSide(old) : null,
+        const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null,
           patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept)
         if (!patched && !doc.private && !old?.private) await byVersions.write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)'), delta, Date.now())
         line = { ...asOne, ...delta }
@@ -5648,7 +5649,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     if (path === NPM_DELTA_PATH) {
       const old = otherSpec === '(empty)' ? null : await otherDoc()
       dropIdle(res)
-      const delta = await npmDelta(old ? deltaSide(old) : null, deltaSide(doc), npmDeltaStore<NpmDelta>(deps.db, deps.config.debug))
+      const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null, deltaSide(doc, deps.npmCacheStorage), npmDeltaStore<NpmDelta>(deps.db, deps.config.debug))
       await reply(doc.private || old?.private === true, { name, version: doc.version, otherVersion: old?.version ?? null, ...delta })
       return
     }
