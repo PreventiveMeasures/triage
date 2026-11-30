@@ -1,8 +1,19 @@
 diff --git a/src/pretty.js b/src/pretty.js
-index b7893c00e5a91ebbfe139015a8a109479caeaf15..b46954744500edbd3a3dffd9831134dfd56bf44e 100644
+index b7893c00e5a91ebbfe139015a8a109479caeaf15..f9035b56928805886ba67bb597020a69b3298b1a 100644
 --- a/src/pretty.js
 +++ b/src/pretty.js
-@@ -170,8 +170,9 @@ function readings(program, reads, also = () => {}) {
+@@ -6,7 +6,9 @@ import { getOxc } from '#oxc'
+ import { indentless, sameCss } from './css.js'
+ import { loadCssTree, loadFormatter } from './peers.js'
+ 
+-const PRETTY_OPTIONS = { quoteProps: 'preserve', trailingComma: 'none', arrowParens: 'avoid', embeddedLanguageFormatting: 'off' }
++// Objects (and object types) laid out by their width alone, not kept over lines where the file breaks one
++// after its `{` (`objectWrap: 'preserve'`): two files alike but for that break print alike.
++const PRETTY_OPTIONS = { quoteProps: 'preserve', trailingComma: 'none', arrowParens: 'avoid', embeddedLanguageFormatting: 'off', objectWrap: 'collapse' }
+ 
+ const SCRIPTS = new Set(['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx'])
+ const NUMBER = /(?<![\p{L}\p{N}_$])(?:0[box][\d_a-f]+n?|\d[\d_]*(?:\.[\d_]*)?(?:e[+-]?\d+)?n?)|(?<![\p{N}.])\.\d[\d_]*(?:e[+-]?\d+)?/giu
+@@ -170,8 +172,9 @@ function readings(program, reads, also = () => {}) {
  // where it has `types`, a member's separator `;` where it was `,` (`{ a: string, b: number }`), and
  // no `|` or `&` before a union's or an intersection's first type (`type P =\n  | A\n  | B`,
  // `[K in\n  | A\n  | B]`). oxc reads a member with the separator ending it and a union from the mark
@@ -14,7 +25,7 @@ index b7893c00e5a91ebbfe139015a8a109479caeaf15..b46954744500edbd3a3dffd9831134df
    const edits = []
    const found = readings(program, reads, (node) => {
      if (node.regex) edits.push([node.end - node.regex.flags.length, node.end, sorted(node.regex.flags)])
-@@ -182,9 +183,47 @@ function respelled(text, program, types, reads) {
+@@ -182,9 +185,47 @@ function respelled(text, program, types, reads) {
      if (mark && text[node.start] === mark && node.types[0]?.start > node.start) edits.push([node.start, node.start + 1, ''])
    })
    for (const [node, put] of found) edits.push([node.start, node.end, put])
@@ -22,8 +33,8 @@ index b7893c00e5a91ebbfe139015a8a109479caeaf15..b46954744500edbd3a3dffd9831134df
    return edited(text, edits)
  }
  
-+// An import's empty braces after its default (`import a, {} from "m"`, as TypeScript writes
-+// `import a, { type B } from "m"` once it erases the type), `[start, end]` from its `,` to its `}`;
++// An import's empty braces after its default (the `, {}` of `import a, {} from`, as TypeScript writes
++// `import a, { type B }` once it erases the type), `[start, end]` from its `,` to its `}`;
 +// null for an import without them, or with anything but blanks between them (a comment is the file's).
 +function emptyBraces(text, node) {
 +  const [first, ...rest] = node.specifiers
@@ -62,7 +73,7 @@ index b7893c00e5a91ebbfe139015a8a109479caeaf15..b46954744500edbd3a3dffd9831134df
  // A safeguard on oxfmt's own output, not a comparison of any two texts: exported
  // for tests alone, not by the package. CSS is read by `csstree` where given; a
  // script's text by `tree`, its syntax tree as parsed, where given.
-@@ -198,8 +237,8 @@ export function sameCode(text, formatted, extension = 'js', csstree = null, tree
+@@ -198,8 +239,8 @@ export function sameCode(text, formatted, extension = 'js', csstree = null, tree
    // literals for them nowhere else, so a copy of any other has none.
    const types = typed(extension)
    const reads = { booleans: !types && /![01]/u.test(text), templates: !types && text.includes('`') }

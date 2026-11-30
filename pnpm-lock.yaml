@@ -175,7 +175,7 @@ overrides:
   brotli>base64-js: '-'
 
 patchedDependencies:
-  '@preventive/compare@1.2.14': 6d02603d9cfa73473164df5078efb0de8470fbaf7c23a0816c8edcc69e4b5c98
+  '@preventive/compare@1.2.14': a37f8d61011eef578076c3e07486df3f5974481a8a4a94d16a50d6aacb6fc402
   '@rray/frontend@1.0.0': b4e4e5daf828cd9a6fc29f9e07fbea3f4ee14c8694d7afc10f8e72ca87876d62
   brotli@1.3.3: 2de9aaceea4f7e487950a927ea724dca824b568223f03ace67b8d7a27b66f732
 
@@ -194,7 +194,7 @@ importers:
         version: 1.4.1
       '@preventive/compare':
         specifier: ^1.2.14
-        version: 1.2.14(patch_hash=6d02603d9cfa73473164df5078efb0de8470fbaf7c23a0816c8edcc69e4b5c98)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)
+        version: 1.2.14(patch_hash=a37f8d61011eef578076c3e07486df3f5974481a8a4a94d16a50d6aacb6fc402)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)
       '@preventive/diff':
         specifier: ^1.1.1
         version: 1.1.1
@@ -2141,7 +2141,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  '@preventive/compare@1.2.14(patch_hash=6d02603d9cfa73473164df5078efb0de8470fbaf7c23a0816c8edcc69e4b5c98)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)':
+  '@preventive/compare@1.2.14(patch_hash=a37f8d61011eef578076c3e07486df3f5974481a8a4a94d16a50d6aacb6fc402)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)':
     dependencies:
       '@exodus/bytes': 1.16.0
       '@preventive/diff': 1.1.1
@@ -2158,7 +2158,7 @@ snapshots:
       '@chalker/queue': 1.0.1
       '@exodus/bytes': 1.16.0
       '@preventive/archive': 1.4.1
-      '@preventive/compare': 1.2.14(patch_hash=6d02603d9cfa73473164df5078efb0de8470fbaf7c23a0816c8edcc69e4b5c98)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)
+      '@preventive/compare': 1.2.14(patch_hash=a37f8d61011eef578076c3e07486df3f5974481a8a4a94d16a50d6aacb6fc402)(css-tree@3.2.1)(oxc-minify@0.158.0)(oxc-parser@0.152.0)(oxfmt@0.78.0)
       '@preventive/diff': 1.1.1
       '@preventive/lockfile': 1.3.1
       '@preventive/upstream': 1.10.0(semver@7.8.6)
