@@ -10,6 +10,9 @@ export const verdictLabels = { ...REVIEW_VERDICTS, 'accept-with-nits': 'Accept w
 const reviewState = review => review.revokedAt === null ? review.publishedAt === null ? 'Draft' : 'Published' : 'Revoked'
 const symbols = { accept: '✓', 'accept-with-nits': '·', 'request-changes': '!', reject: '×' }
 export const verdictIcon = status => html`<span class=${`npm-review-verdict-icon ${status ?? 'unchecked'}`} aria-hidden="true">${symbols[status] ?? ''}</span>`
+// The reader's own published review of a version: its verdict, and whether partial.
+export const yoursSaid = ({ status, partial }) => `${verdictLabels[status]}${partial ? ', partial' : ''}`
+export const yoursMark = yours => html`<span class="team-deps-yours" role="img" aria-label=${`Your review: ${yoursSaid(yours)}`}>${verdictIcon(yours.status)}</span>`
 export const verdictLabel = status => html`<span class="npm-review-verdict">${verdictIcon(status)}${verdictLabels[status] ?? 'Not reviewed'}</span>`
 export const reviewBadge = review => html`<span class=${`npm-review-badge ${review.revokedAt === null ? review.publishedAt === null ? '' : 'published' : 'revoked'}`}>${reviewState(review)}</span>`
 // Who wrote a review: the app's user by their avatar and the name they have

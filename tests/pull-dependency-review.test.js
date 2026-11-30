@@ -173,4 +173,9 @@ test('Finalize publishes each whole draft with its own verdict and note; partial
     [['debug', 'publish', 'accept', 'All read.', ['two']], ['esr', 'publish', 'request-changes', '', ['two']]])
   assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the pull request read again, its copy telling them')
   assert.equal(units.ms._activeReview?.publishedAt, null)
+  const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
+  assert.match(rows[0], /^">debug[^]*<span class="team-deps-yours" role="img" aria-label=Your review: Accept><span class=npm-review-verdict-icon accept aria-hidden="true">✓<\/span><\/span>/u,
+    'one published marked as the Dependencies tab marks it')
+  assert.doesNotMatch(rows.join(''), /Published/u)
+  assert.match(rows[2], /^">ms[^]*npm-review-badge [^]*Draft/u, 'a draft still told so')
 })
