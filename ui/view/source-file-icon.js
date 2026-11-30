@@ -92,6 +92,9 @@ export function sourceFileType(path, format) {
   if (lang === 'objectivec') return 'objc'
   if (lang === null && RUBY_NAMES.has(nameOf(path).toLowerCase())) return 'ruby'
   if (lang === null && nameOf(path).toLowerCase() === 'codeowners') return 'owners'
+  // Swift, which no grammar here reads: by its extension, or the format Stasis
+  // records for it.
+  if (lang === null && (extension === 'swift' || format === 'swift')) return 'swift'
   if (extension === 'wasm') return 'wasm'
   if (NATIVE.has(extension)) return 'native'
   return 'generic'
@@ -148,6 +151,8 @@ const MARKS = {
   c: badge('#3949ab', 'C'),
   cpp: badge('#00599c', 'C++'),
   header: badge('#607d8b', 'H'),
+  // Swift's: its bird, white on its orange square.
+  swift: svg`<rect x="1" y="1" width="14" height="14" rx="2" fill="#f05138"/><path d="M12.6 12.6C10.8 11.6 9 12.4 6.9 12.3 4.9 12.2 3.2 11.2 2.2 9.8 4 11 6.6 11.1 8.4 10.1 6.6 8.8 4.6 6.6 3.3 4.6 5 6.1 7 7.6 8.6 8.6 7.3 7.3 6 5.6 5.1 4.1 7.2 6 9.6 7.8 11 8.6 11.6 6.6 11.2 4.6 10 3.2 12.4 4.6 13.6 7.4 13 9.8 13.6 10.6 13.9 11.8 12.6 12.6Z" fill="#fff"/>`,
   // CODEOWNERS's: two people, the owners it names.
   owners: svg`<circle cx="11" cy="4.7" r="2" fill="currentColor" opacity=".55"/><path d="M11.3 8.3c2.1.2 3.5 1.9 3.5 4.2h-3.4c-.2-1.7-1-3-2.2-3.8.6-.3 1.3-.4 2.1-.4Z" fill="currentColor" opacity=".55"/><circle cx="6" cy="5.3" r="2.4" fill="currentColor"/><path d="M1.6 13.5c0-2.6 2-4.5 4.4-4.5s4.4 1.9 4.4 4.5Z" fill="currentColor"/>`,
   // Ruby's: a cut gem, Gemfiles, Podfiles, podspecs and Fastfiles too.
