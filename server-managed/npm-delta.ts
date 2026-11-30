@@ -10,15 +10,21 @@
 // those waiting past MAX_WAITING refused, each waiting a minute at most and
 // counting in a minute at most; one asked again meanwhile sharing the
 // first's; and kept by both sides' integrities, in this instance and beyond
-// it (`kept`), what a version holds never changing. Access is the caller's
-// to check.
+// it (`kept`), what a version holds never changing, but for one whose copies
+// weren't all printed in time (`partial`). Its pretty-printed copies are
+// Compare's, read and kept as Compare keeps them (`copies`). Access is the
+// caller's to check.
 import { createHash } from 'node:crypto'
+import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
 import { type KeptStore, VERSION_DELTA_KEPT_MS } from './npm-kept.ts'
 import { type Lru, lru } from './lru.ts'
 import { NpmPackageError, type NpmPackageFile, npmFileText } from './npm-packages.ts'
+import { PRETTY_VERSION, type PrettyCopy } from './pretty-format.js'
+import type { KeptCopies } from './pretty-copies.ts'
+import { eachOf } from './queue.ts'
 import { workerTurns } from './worker-turns.ts'
 
-export interface NpmDelta { additions: number; deletions: number; best: { additions: number; deletions: number }; binary: boolean }
+export interface NpmDelta { additions: number; deletions: number; best: { additions: number; deletions: number }; binary: boolean; partial?: true }
 
 const MAX_ACTIVE = 2
 const MAX_WAITING = 64
@@ -27,6 +33,10 @@ const DELTA_TIMEOUT_MS = 60_000
 const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
+// Bumped when what a delta counts changes; its keys carry it and PRETTY_VERSION, so none counted otherwise is read.
+const DELTA_VERSION = 1
+const COUNTING = `v${DELTA_VERSION}.${PRETTY_VERSION}`
+const COPIES_AT_ONCE = 8
 
 const deltas: Lru<NpmDelta> = lru(20_000)
 const working = new Map<string, Promise<NpmDelta>>()
@@ -35,21 +45,25 @@ const workers = workerTurns({ what: 'package delta', active: MAX_ACTIVE, waiting
 
 const lines = (told: unknown): told is { additions: number; deletions: number } => typeof told === 'object' && told !== null
   && Number.isSafeInteger((told as { additions?: unknown }).additions) && Number.isSafeInteger((told as { deletions?: unknown }).deletions)
-// A delta as kept, none where it isn't one, or was kept before it told of
-// binary files, or `best`.
+// A delta as kept, none where it isn't one, or is partial.
 function deltaOf(told: unknown): NpmDelta | null {
   if (!lines(told)) return null
-  const { best, binary } = told as { best?: unknown; binary?: unknown }
-  return lines(best) && typeof binary === 'boolean' ? { additions: told.additions, deletions: told.deletions, best: { additions: best.additions, deletions: best.deletions }, binary } : null
+  const { best, binary, partial } = told as { best?: unknown; binary?: unknown; partial?: unknown }
+  return lines(best) && typeof binary === 'boolean' && partial === undefined
+    ? { additions: told.additions, deletions: told.deletions, best: { additions: best.additions, deletions: best.deletions }, binary } : null
 }
 
-type Counted = Omit<NpmDelta, 'binary'>
+// A copy by side (0 the base, 1 the other) and path, as the worker reads and makes them.
+type SideCopy = [number, string, PrettyCopy]
+type Counted = Omit<NpmDelta, 'binary' | 'partial'> & { complete: boolean; made: SideCopy[] }
 const isCounted = (told: unknown): told is Counted => lines(told) && lines((told as { best?: unknown }).best)
+  && typeof (told as { complete?: unknown }).complete === 'boolean' && Array.isArray((told as { made?: unknown }).made)
+const isCopy = (copy: unknown): copy is PrettyCopy => typeof (copy as { text?: unknown } | null)?.text === 'string' && layoutBlankList((copy as { blank?: unknown }).blank) !== null
 
-// What the worker counts of `base` against `other`, each its text files' paths and texts.
-function counted(base: [string, string][], other: [string, string][], deadline: number): Promise<Counted> {
+// What the worker counts of `base` against `other`, each its text files' paths and texts, given the copies kept.
+function counted(base: [string, string][], other: [string, string][], copies: SideCopy[], deadline: number): Promise<Counted> {
   return workers.run(new URL('./npm-delta-worker.js', import.meta.url), {
-    workerData: { base, other, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
+    workerData: { base, other, copies, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
   }, told => (isCounted(told) ? told : null), deadline)
 }
 
@@ -97,15 +111,15 @@ function binaryChanged(olds: NpmPackageFile[], news: NpmPackageFile[]): boolean 
   })
 }
 
-type Side = { integrity: string; files: () => Promise<NpmPackageFile[]> }
+type Side = { integrity: string; files: () => Promise<NpmPackageFile[]>; copies?: KeptCopies | null }
 // A delta's key: the integrities of the version it is against, or none, and
 // of the version.
-export const deltaKey = (base: string | null, other: string) => `${base ?? '(empty)'}\0${other}`
+export const deltaKey = (base: string | null, other: string) => `${COUNTING}\0${base ?? '(empty)'}\0${other}`
 // The same of two public versions by their names and versions (`(empty)`
 // for none), as npm never gives one other files: its key in
 // npmVersionDeltaStore.
 export const versionDeltaKey = (name: string, version: string, otherName: string, otherVersion: string) =>
-  `${name}@${version}\0${otherVersion === '(empty)' ? '(empty)' : `${otherName}@${otherVersion}`}`
+  `${COUNTING}\0${name}@${version}\0${otherVersion === '(empty)' ? '(empty)' : `${otherName}@${otherVersion}`}`
 // Those of `keys` (versionDeltaKey) kept, by key, as of `now`: one kept past
 // VERSION_DELTA_KEPT_MS not, though no write has pruned it yet.
 export async function keptVersionDeltas(keys: string[], kept: KeptStore<NpmDelta>, now = Date.now()): Promise<Map<string, NpmDelta>> {
@@ -149,11 +163,21 @@ export async function keptNpmDeltas(sides: [string | null, string][], kept: Kept
   return found
 }
 
-// As kept, else its turn awaited, then both sides' files read, counted and kept.
+// Those kept of the printable files both sides have, changed, by side and path.
+async function keptCopies(sides: (Side | null)[], files: Map<string, Uint8Array>[]): Promise<SideCopy[]> {
+  const changed = [...files[1]!].filter(([path, bytes]) => prettyExtension(path) !== null && files[0]!.has(path) && !same(files[0]!.get(path)!, bytes))
+  const asked = changed.flatMap(([path]) => [0, 1].map(at => [at, path] as const)).filter(([at]) => sides[at]?.copies)
+  const found = await eachOf(asked, COPIES_AT_ONCE, async ([at, path]) => [at, path, await sides[at]!.copies!.kept(path, files[at]!.get(path)!).catch(() => null)] as const)
+  return found.filter((copy): copy is SideCopy => copy[2] !== null)
+}
+
+// As kept, else its turn awaited, then both sides' files read, counted and
+// kept, the copies it printed kept for Compare.
 async function worked(key: string, base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null): Promise<NpmDelta> {
   const known = deltaOf((await kept?.read(key))?.value)
   if (known) { deltas.set(key, known); return known }
-  const delta = await workers.inTurn(Date.now() + DELTA_TIMEOUT_MS, async (): Promise<NpmDelta> => {
+  const sides = [base, other]
+  const [delta, made, files] = await workers.inTurn(Date.now() + DELTA_TIMEOUT_MS, async () => {
     // Its turn held till both sides are read, or have failed.
     const [baseRead, otherRead] = await Promise.allSettled([base ? base.files() : Promise.resolve(null), other.files()])
     if (baseRead.status === 'rejected') throw baseRead.reason
@@ -161,10 +185,14 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
     const [olds, news] = [texts(baseRead.value), texts(otherRead.value)]
     if (olds.length + news.length > MAX_TEXT_LENGTH) throw new NpmPackageError(413, 'package-too-large')
     const binary = binaryChanged(olds.binaries, news.binaries)
-    const told = await counted(olds.read, news.read, Date.now() + DELTA_TIMEOUT_MS)
-    return { additions: told.additions, deletions: told.deletions, best: told.best, binary }
+    const byPath = [baseRead.value ?? [], otherRead.value].map(side => new Map(side.filter(file => file.link === undefined).map(file => [file.path, file.bytes])))
+    const told = await counted(olds.read, news.read, await keptCopies(sides, byPath), Date.now() + DELTA_TIMEOUT_MS)
+    const counts: NpmDelta = { additions: told.additions, deletions: told.deletions, best: told.best, binary, ...told.complete ? {} : { partial: true as const } }
+    return [counts, told.made, byPath] as const
   })
   deltas.set(key, delta)
-  await kept?.write(key, delta, Date.now())
+  if (!delta.partial) await kept?.write(key, delta, Date.now())
+  await eachOf(made.filter(([at, path, copy]) => sides[at]?.copies && files[at]?.has(path) && isCopy(copy)), COPIES_AT_ONCE,
+    ([at, path, copy]) => sides[at]!.copies!.keep(path, files[at]!.get(path)!, copy))
   return delta
 }
