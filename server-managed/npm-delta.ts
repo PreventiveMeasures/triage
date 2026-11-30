@@ -38,7 +38,7 @@ const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
 // Bumped when what a delta counts changes; its keys carry it and PRETTY_VERSION, so none counted otherwise is read.
-const DELTA_VERSION = 3
+const DELTA_VERSION = 4
 const COUNTING = `v${DELTA_VERSION}.${PRETTY_VERSION}`
 const COPIES_AT_ONCE = 8
 
