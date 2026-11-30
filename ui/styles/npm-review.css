@@ -1,10 +1,38 @@
-/* Review controls decorate the shared comparison layout. */
-npm-review {
+/* Review controls decorate the shared comparison layout, a version's or a pull request's (pull-dependency-review.js). */
+:is(npm-review, pull-dependency-review) {
   position: relative;
   display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
   background: var(--bg); font-size: .78rem;
   container-type: inline-size; container-name: dependency-review;
 }
+pull-dependency-review > .bundle-code-view { display: flex; flex: 1; min-height: 0; }
+pull-dependency-review .npm-review-toolbar-group { flex: 1 1 0; }
+.pull-review-pull { color: var(--text); padding: .3rem .25rem; text-decoration: none; &:hover { color: var(--accent); } }
+.pull-review-package > details > summary { gap: .35rem; }
+.pull-review-package.current > details > summary { color: var(--text); font-weight: 600; }
+/* Its version cut short before its name is; its counts in columns. */
+.pull-review-package-label { display: inline-flex; align-items: baseline; gap: .35rem; min-width: 0; overflow: hidden; }
+.pull-review-package-label > :is(.pull-review-package-name, .pull-review-package-version) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pull-review-package-name { flex: none; max-width: 70%; }
+.pull-review-package-version { flex: 0 1 auto; color: var(--muted); font-weight: 400; font-size: .7rem; }
+.pull-review-package .npm-review-badge { flex: none; padding: 0 .3rem; }
+.pull-review-package .bundle-compare-code-dir-count { min-width: 2.4rem; text-align: right; }
+/* The files of the one shown, a level in. */
+.pull-review-package > details > .bundle-code-tree.root { margin-left: 14px; padding-left: 2px; border-left: 1px solid var(--border); }
+.pull-review-package-note { margin: .2rem 0 .35rem 1.2rem; color: var(--muted); font-size: .72rem; }
+.pull-review-finals { display: flex; flex-direction: column; gap: .7rem; list-style: none; margin: 0; padding: 0; }
+.pull-review-final {
+  display: flex; flex-direction: column; gap: .45rem; padding: .7rem .8rem;
+  border: 1px solid var(--border); border-radius: var(--ui-radius, 5px); background: var(--surface);
+  &.is-left { opacity: .7; }
+}
+.pull-review-final-head { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; overflow-wrap: anywhere; }
+.pull-review-final-head > span { flex: none; color: var(--muted); font-size: .7rem; }
+pull-dependency-review .npm-review-dialog { width: min(34rem, 100%); }
+.pull-review-partial { align-self: flex-start; }
+
 /* Only decorate review controls; Compare owns the controls inside its viewer. */
 .npm-review-button {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
@@ -25,7 +53,7 @@ npm-review {
 .npm-review-button:focus-visible, .dependency-review-list :is(button, a):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
-npm-review textarea {
+:is(npm-review, pull-dependency-review) textarea {
   padding: .4rem .6rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 5px);
   background: var(--bg); color: var(--text); font: inherit; min-width: 0;
   display: block; width: 100%; resize: vertical; line-height: 1.5;
@@ -88,10 +116,10 @@ npm-review .npm-review-progress-block button { min-height: 0; padding: 0; line-h
 .npm-review-status dependency-review-copy { display: inline-flex; }
 .npm-review-status dependency-review-copy:empty { display: none; }
 .npm-review-filters { gap: .7rem; padding: 0 .15rem; }
-npm-review .npm-review-filters button {
+:is(npm-review, pull-dependency-review) .npm-review-filters button {
   padding: 0; border: 0; background: transparent; min-height: 1.4rem; color: var(--muted); font-size: .68rem;
   }
-npm-review .npm-review-filters button[aria-pressed='true'] { color: var(--text); }
+:is(npm-review, pull-dependency-review) .npm-review-filters button[aria-pressed='true'] { color: var(--text); }
 .npm-review-note-dot { color: var(--muted); }
 .npm-review-decision, .npm-review-entry, .npm-review-dialog-body { display: flex; flex-direction: column; gap: .55rem; }
 .npm-review-decision {
@@ -156,7 +184,7 @@ npm-review .npm-review-filters button[aria-pressed='true'] { color: var(--text);
 .npm-review-badge.revoked { color: var(--critical); background: rgb(from var(--critical) r g b / .1); }
 .npm-review-empty { padding: 1rem; color: var(--muted); }
 .npm-review-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-npm-review .npm-review-dialog {
+:is(npm-review, pull-dependency-review) .npm-review-dialog {
   position: fixed; inset: 0 0 0 auto; margin: 0; width: min(26rem, 100%); max-width: 100%; height: 100dvh; max-height: 100dvh;
   border: 0; padding: 0;
   border-left: 1px solid var(--border);
@@ -165,8 +193,8 @@ npm-review .npm-review-dialog {
   box-shadow: -10px 0 30px rgb(0 0 0 / .2);
   font: inherit; overflow: auto;
 }
-npm-review .npm-review-dialog[open] { display: flex; flex-direction: column; }
-npm-review .npm-review-dialog::backdrop { background: rgb(0 0 0 / .45); }
+:is(npm-review, pull-dependency-review) .npm-review-dialog[open] { display: flex; flex-direction: column; }
+:is(npm-review, pull-dependency-review) .npm-review-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .npm-review-dialog-head {
   padding: .85rem 2rem .75rem 1rem;
   border-bottom: 1px solid var(--border);
@@ -178,7 +206,7 @@ npm-review .npm-review-dialog::backdrop { background: rgb(0 0 0 / .45); }
    button, placed from the padding box's edge, takes the same inset. */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
-  npm-review .npm-review-dialog {
+  :is(npm-review, pull-dependency-review) .npm-review-dialog {
     --npm-review-wco-top: clamp(0px, var(--wco-right-toolbar) * 1000, var(--wco-titlebar-height));
     padding-top: var(--npm-review-wco-top);
   }
@@ -380,11 +408,13 @@ dependency-review-copy svg, .dependency-review-discard svg { width: .95rem; heig
   .npm-review-toolbar { padding-inline: .7rem; }
 }
 @container dependency-review (width <= 600px) {
-  npm-review > :is(bundle-compare-code, bundle-compare-all) { overflow: auto; }
-  npm-review .bundle-code-view { flex-direction: column; overflow: visible; }
-  npm-review .bundle-code-rail { width: 100%; flex: none; height: 13rem; border-right: 0; border-bottom: 1px solid var(--border); }
-  npm-review .bundle-code-main { flex: none; height: 70dvh; min-height: 16rem; }
-  npm-review bundle-code-splitter { display: none; }
+  :is(npm-review, pull-dependency-review) > :is(bundle-compare-code, bundle-compare-all) { overflow: auto; }
+  :is(npm-review, pull-dependency-review) .bundle-code-view { flex-direction: column; overflow: visible; }
+  :is(npm-review, pull-dependency-review) .bundle-code-rail {
+    width: 100%; flex: none; height: 13rem; border-right: 0; border-bottom: 1px solid var(--border);
+  }
+  :is(npm-review, pull-dependency-review) .bundle-code-main { flex: none; height: 70dvh; min-height: 16rem; }
+  :is(npm-review, pull-dependency-review) bundle-code-splitter { display: none; }
   .npm-review-decision { max-height: none; overflow: visible; }
   .npm-review-summary-actions { justify-content: space-between; gap: .5rem; }
 }
@@ -392,6 +422,6 @@ dependency-review-copy svg, .dependency-review-discard svg { width: .95rem; heig
   .dependency-review-list { padding: 1rem; }
 }
 @media (pointer: coarse) {
-  npm-review button { min-height: 44px !important; }
-  npm-review input[type='search'], npm-review textarea { font-size: 16px !important; }
+  :is(npm-review, pull-dependency-review) button { min-height: 44px !important; }
+  :is(npm-review, pull-dependency-review) :is(input[type='search'], textarea) { font-size: 16px !important; }
 }

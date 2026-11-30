@@ -181,6 +181,13 @@ Its page's toolbar shows its author **Copy dependency review** left of its **Pub
 Each author has one unpublished review per comparison.
 **My reviews** (`/my/reviews`) lists one's unpublished, published and revoked reviews, and discards an unpublished one after a confirmation.
 
+## Reviewing a pull request's versions together
+
+A pull request's card on a team's **Dependencies** tab links (**Review**) to `/team/<slug>/dependencies/review/<repo id>/<number>`, for a repository that tab reaches and a reader who publishes to a counting team.
+Its tree lists the versions the card links to review pages, each by its package and what it is reviewed against, tagged **patched** where pnpm patches it; the one picked holds its changed files, shown as its review page shows them.
+Each version keeps its own draft, written as its review page writes it, so either page continues it.
+**Finalize reviews** gives each draft its own final verdict and final comment, and publishes those every file of which has a verdict, or with **Include partial** on, partial ones too; the pull request's **Copy your dependency reviews** then copies them, as its card's does.
+
 ## A team's Dependencies tab
 
 A team that reviews dependencies shows a **Dependencies** tab (`/team/<slug>/dependencies`) to those who review in it.
@@ -189,7 +196,7 @@ Where a repository has a `dependencies` label, as Dependabot's pull requests car
 An open pull request without the label is then not listed there, whatever it adds; its tile and its popup still tell its versions' reviews.
 Its sub-tabs are:
 
-- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup.
+- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup and links to [review its versions together](#reviewing-a-pull-requests-versions-together).
   One into a branch other than the default that adds no version to review is left out, unless its comments review its dependencies.
   A selector orders them newest first (the default), most recently updated first, or fewest versions to review first.
   Pull requests into a branch other than their repository's default are hidden, and their dependencies aren't read, until **All branches** is switched on; each is then read on its own, and its card names the branch it targets.

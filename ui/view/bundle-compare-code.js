@@ -550,13 +550,16 @@ export class BundleCompareCode extends LitElement {
               @click=${() => this._toggleKind(kind)}>${label.toLowerCase()}</button>`)}
           </div>`}
         </div>
-        <div class="bundle-code-rail-body bundle-compare-code-tree">${this._mode === 'code' ? this._renderSearch(order, current, prefix) : treeContent}
+        <div class="bundle-code-rail-body bundle-compare-code-tree">${this._wrapTree(this._mode === 'code' ? this._renderSearch(order, current, prefix) : treeContent)}
           ${this._mode === 'files' && this._treeTruncated ? action('Show more files', () => { this._treeLimit += this.extensions.treePageSize; this.requestUpdate() }) : nothing}
         </div>
       </aside>
       <bundle-code-splitter role="separator" tabindex="0" aria-orientation="vertical"
         aria-label="Resize file tree" data-tooltip="Drag to resize · double-click to reset"></bundle-code-splitter>`
   }
+
+  // A page nesting the tree in its own (pull-dependency-review.js) wraps it.
+  _wrapTree(tree) { return this.extensions?.railTree?.(tree) ?? tree }
 
   // The whole diff (extensions.copyDiff) to the clipboard, its button green
   // a moment once it is there.

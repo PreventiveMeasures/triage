@@ -16,7 +16,7 @@ const savingMessage = page => page._saveBlocked ? html`<div class="npm-review-sa
 const listedReviews = page => [page._continuation?.review, ...page._reviews].filter(Boolean).toSorted((a, b) =>
   Number(a.publishedAt !== null) - Number(b.publishedAt !== null) || (b.publishedAt ?? b.time) - (a.publishedAt ?? a.time))
 const finalizeClass = page => `npm-review-button npm-review-primary npm-review-finalize ${page._allowedVerdicts[0]}`
-const verdictChoices = (name, status, change, disabled, allowed = Object.keys(verdictLabels), unchecked = false) => html`<div class="npm-review-verdict-options" role="group" aria-label="Verdict">
+export const verdictChoices = (name, status, change, disabled, allowed = Object.keys(verdictLabels), unchecked = false) => html`<div class="npm-review-verdict-options" role="group" aria-label="Verdict">
   ${Object.entries(unchecked ? { '': 'Not checked', ...verdictLabels } : verdictLabels).map(([value, label]) => html`<label class=${`npm-review-verdict-choice ${value || 'unchecked'}`}>
     <input type="radio" name=${name} aria-label=${label} value=${value} .checked=${live(status === value)} ?disabled=${disabled || value !== '' && !allowed.includes(value)}
       @change=${() => change(value)}>${label}</label>`)}</div>`
@@ -77,8 +77,8 @@ function reviewHeader(page) {
 // as the page names it (its path and commit perhaps left out).
 const readPatch = page => page._patched?.npmPatch?.patch ?? page._patch
 const patchNote = patch => `As pnpm’s patch${patch?.path ? ` ${patch.path}` : ''} changes it`
-const patchTag = page => page._patch ? html`<span class="npm-review-patched" data-tooltip=${`${patchNote(readPatch(page))}${readPatch(page).commit
-  ? `, read at ${readPatch(page).commit.slice(0, 7)}` : ''}`}>patch:${page._patch.hash}</span>` : nothing
+export const patchSaid = page => `${patchNote(readPatch(page))}${readPatch(page).commit ? `, read at ${readPatch(page).commit.slice(0, 7)}` : ''}`
+export const patchTag = page => page._patch ? html`<span class="npm-review-patched" data-tooltip=${patchSaid(page)}>patch:${page._patch.hash}</span>` : nothing
 
 function toolbar(page) {
   return html`<div class="npm-review-toolbar"><nav class="npm-review-toolbar-group" aria-label="Review breadcrumbs">
@@ -109,7 +109,7 @@ export function renderReviewEditor(page, file = page._file, inline = false) {
   </section>`
 }
 
-function teamOptions(page, title, teams, selected, change, footer) {
+export function teamOptions(page, title, teams, selected, change, footer) {
   return html`<fieldset class="npm-review-team-options"><legend>${title}</legend>${teams.map(team => html`<mode-switch label=${team.name}
     .checked=${selected.has(team.id)} .disabled=${busy(page)} @click=${() => {
       if (busy(page)) return

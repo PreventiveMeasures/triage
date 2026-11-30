@@ -183,9 +183,11 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
     String.raw`<span>kay</span>\s*<span>accepts, in a#1’s comments</span></div>\s*</div>>`, 'u'),
   'its details its tooltip, formatted: its name and version whole, those present before, its review, the one listing it; the pull requests adding it, each with its review there, ' +
   'the one it is listed under marked; and who reviews it, where')
-  assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy><\/div>/u,
-    'the reader\'s reviews of its versions to copy, as the server\'s host formats them')
+  assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
+    'the reader\'s reviews of its versions to copy, as the server\'s host formats them, but its link to review them together after it')
   assert.doesNotMatch(cards.slice(1).join(''), /dependency-review-copy/u, 'none where it formats none')
+  assert.match(cards[0], /<a class="team-deps-together" href=\/team\/deps\/dependencies\/review\/8\/2\s+data-tooltip=Review its 2 versions together @click=[^]*?>Review<\/a><\/div>/u,
+    'its versions the reader reviews, to review together (pull-dependency-review.js)')
   assert.doesNotMatch(cards[0], /vouched/u, 'one the reviewed dependencies pass not told')
   assert.match(cards[0], /rej[^]*<npm-delta \.name=rej [^]*shared[^]*<npm-delta \.name=shared \.version=1\.0\.0 \.base=\(empty\) \.baseName=shared \.patch=><\/npm-delta>/u,
     'the lines each wanting reviews changes, a new one\'s whole; the one reviewed there already first, the one another lists after its own')

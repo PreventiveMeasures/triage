@@ -506,7 +506,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 /* ── Code mode ──────────────────────────────────────────────────────
    The Code tab's rail + splitter + main column (report.css) over the files
    that differ, a review diff in the main column. */
-:is(.bundle-compare, npm-review) > :is(bundle-compare-code, bundle-compare-all) {
+:is(.bundle-compare, npm-review, pull-dependency-review) > :is(bundle-compare-code, bundle-compare-all) {
   display: flex;
   flex: 1;
   min-height: 0;

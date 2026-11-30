@@ -73,7 +73,7 @@ export function filtered(items, filter, words) {
 
 // A click to open a tile's popup: the main button's, none held with it, which
 // would open its link in a new tab or window instead.
-const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+export const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
 // A subclass of `Base` whose connected elements are `shown`, all drawn again
 // by `repaint`: each a view, drawn in itself, of the directory shown

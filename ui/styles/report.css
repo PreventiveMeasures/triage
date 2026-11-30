@@ -36,7 +36,7 @@
        scrolls the page instead. */
     &:has(
       .bundles-view, .packages-view, .links-view,
-      .findings-content, team-dependencies, .team-risk, .bundle-code-view.is-single-file
+      .findings-content, team-dependencies, pull-dependency-review, .team-risk, .bundle-code-view.is-single-file
     ) { flex-shrink: 1; }
     &:has(> .managed-page-slot) { flex: 1; min-height: 0; }
   }
@@ -1679,10 +1679,15 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 /* A team's dependencies to review (team-dependencies.js): sub-tabs drawn as
    a dialog's (dialog-tabs.css), the open one scrolling under the team's
    header; versions in as many columns as fit. */
-#workspace-content-slot:has(team-dependencies), .workspace-content-view:has(> team-dependencies), team-dependencies, .team-deps {
+#workspace-content-slot:has(team-dependencies, pull-dependency-review),
+.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)),
+team-dependencies,
+.team-deps {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
-.workspace-content-view:has(> team-dependencies) > :not(team-dependencies) { flex: none; }
+.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)) > :not(team-dependencies, pull-dependency-review) {
+  flex: none;
+}
 /* A team's risk (ui/managed/repository-risk.js), as Manage's Risk scans a
    team's, under the team's header: its results scrolling beneath it, at the
    team page's own width and padding, not Manage's. */
@@ -1740,6 +1745,13 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   display: flex; align-items: center; gap: .5rem; min-width: 0;
   & > dependency-review-copy { display: inline-flex; flex: none; }
   & > dependency-review-copy .bundle-code-copy-path { width: 1.25rem; height: 1.25rem; margin-right: -.15rem; }
+}
+/* Its versions the reader reviews, to review together (pull-dependency-review.js). */
+.team-deps-together {
+  flex: none; align-self: center; padding: .05rem .45rem; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--muted); font-size: .7rem; line-height: 1.4; text-decoration: none;
+  &:hover { color: var(--accent); border-color: rgb(from var(--accent) r g b / .45); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .team-deps-pull-head {
   display: flex; flex: 1 1 auto; align-items: baseline; gap: .625rem; min-width: 0; color: var(--text); text-decoration: none;
