@@ -13,7 +13,6 @@ const EXT_TO_LANG = {
   sol: 'solidity',
   php: 'php', phtml: 'php',
   rs: 'rust',
-  // A podspec is Ruby, CocoaPods' DSL.
   rb: 'ruby', podspec: 'ruby',
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
