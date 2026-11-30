@@ -26,7 +26,7 @@ import { highlight, langForPath, splitHighlightedLines } from './prism-highlight
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
 import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
-import { blocksHold, changeBlocks, indentHiddenBlocks } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
 import { railHitText } from './search-marks.js'
@@ -64,10 +64,6 @@ const KIND = Object.fromEntries(KINDS.map(entry => [entry.kind, entry]))
 
 // Rows a diff renders before asking to show more; each ask adds as many.
 const ROW_LIMIT = 2000
-// A diff past these is computed only when asked: the search takes seconds
-// over a few hundred thousand lines that share nothing.
-const LARGE_LINES = 100_000
-const LARGE_CHARS = 16 * 1024 * 1024
 // Models kept for files viewed recently, so going back to one is instant.
 const MODEL_CACHE = 24
 // Importing lines a repointed import lists before summing up the rest.
@@ -253,8 +249,7 @@ export const diffCounts = (additions, deletions) => html`<span class="bundle-com
 // Whether hiding whitespace hides a change in a file drawn with it hidden, kept on the model.
 const hidesAnyWhitespace = (model, before, after) => (model.hideable ??= hidesWhitespace(before, after, model.blocks))
 
-// A diff too large to compute before it is asked for.
-export const isLargeDiff = (before, after) => before.length + after.length > LARGE_CHARS || countLines(before) + countLines(after) > LARGE_LINES
+export { isLargeDiff }
 
 // A file's import resolutions that differ, as its R and their list name them.
 function importsNote(rows) {

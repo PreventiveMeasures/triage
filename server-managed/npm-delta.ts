@@ -38,7 +38,7 @@ const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
 // Bumped when what a delta counts changes; its keys carry it and PRETTY_VERSION, so none counted otherwise is read.
-const DELTA_VERSION = 2
+const DELTA_VERSION = 3
 const COUNTING = `v${DELTA_VERSION}.${PRETTY_VERSION}`
 const COPIES_AT_ONCE = 8
 
@@ -69,10 +69,11 @@ const sofar = (told: unknown): Counted | null => {
 }
 const isCopy = (copy: unknown): copy is PrettyCopy => typeof (copy as { text?: unknown } | null)?.text === 'string' && layoutBlankList((copy as { blank?: unknown }).blank) !== null
 
-// What the worker counts of `base` against `other`, each its files by path (a binary one's by its digest), given the copies kept.
-function counted(base: [string, unknown][], other: [string, unknown][], copies: SideCopy[], deadline: number): Promise<Counted> {
+// What the worker counts of `base` against `other`, each its files by path (a binary one's by its digest), given the copies
+// kept, and whether Compare proves types and prints code (`drawable`).
+function counted(base: [string, unknown][], other: [string, unknown][], copies: SideCopy[], drawable: { proves: boolean; prints: boolean }, deadline: number): Promise<Counted> {
   return workers.run(new URL('./npm-delta-worker.js', import.meta.url), {
-    workerData: { base, other, copies, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
+    workerData: { base, other, copies, ...drawable, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
   }, told => (isCounted(told) ? told : null), deadline, sofar)
 }
 
@@ -121,9 +122,9 @@ function binaryChanged(olds: NpmPackageFile[], news: NpmPackageFile[]): boolean 
 }
 
 type Side = { integrity: string; files: () => Promise<NpmPackageFile[]>; copies?: KeptCopies | null }
-// A delta's key: the integrities of the version it is against, or none, and
-// of the version.
-export const deltaKey = (base: string | null, other: string) => `${COUNTING}\0${base ?? '(empty)'}\0${other}`
+// A delta's key: the integrities of the version it is against, or none, and of the version; and, against one, whether
+// they are `alike`, two unpatched versions of one package, as Compare proves types and prints code of those alone.
+export const deltaKey = (base: string | null, other: string, alike = true) => `${COUNTING}\0${base !== null && !alike ? 'apart\0' : ''}${base ?? '(empty)'}\0${other}`
 // The same of two public versions by their names and versions (`(empty)`
 // for none), as npm never gives one other files, the first as the pnpm patch
 // `patchHash` names changes it where one does, whose hash names its text:
@@ -145,14 +146,14 @@ export async function keptVersionDeltas(keys: string[], kept: KeptStore<NpmDelta
 // `base`, or none, as held, else shared with one asked before it, else
 // looked for where it is kept, else worked out and kept: shared from before
 // it is looked for, lest those asked together each look, find none, and work
-// it out.
-export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null = null): Promise<NpmDelta> {
-  const key = deltaKey(base?.integrity ?? null, other.integrity)
+// it out. `alike` as deltaKey has it.
+export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null = null, alike = true): Promise<NpmDelta> {
+  const key = deltaKey(base?.integrity ?? null, other.integrity, alike)
   const known = deltas.get(key)
   if (known) return Promise.resolve(known)
   const shared = working.get(key)
   if (shared) return shared
-  const work = worked(key, base, other, kept).finally(() => working.delete(key))
+  const work = worked(key, base, other, kept, { proves: !base || alike, prints: !!base && alike }).finally(() => working.delete(key))
   working.set(key, work)
   return work
 }
@@ -160,8 +161,8 @@ export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelt
 // The deltas of those of `sides` (each the integrities of the version it is
 // against, or none, and of the version) held or kept, by their keys
 // (npmDelta's), in one read of `kept` for those not held: none worked out.
-export async function keptNpmDeltas(sides: [string | null, string][], kept: KeptStore<NpmDelta>): Promise<Map<string, NpmDelta>> {
-  const keys = [...new Set(sides.map(([base, other]) => deltaKey(base, other)))]
+export async function keptNpmDeltas(sides: [string | null, string, boolean][], kept: KeptStore<NpmDelta>): Promise<Map<string, NpmDelta>> {
+  const keys = [...new Set(sides.map(([base, other, alike]) => deltaKey(base, other, alike)))]
   const found = new Map(keys.flatMap(key => { const known = deltas.get(key); return known ? [[key, known] as const] : [] }))
   const unheld = keys.filter(key => !found.has(key))
   for (const [key, row] of unheld.length > 0 ? await kept.readMany(unheld) : []) {
@@ -183,7 +184,7 @@ async function keptCopies(sides: (Side | null)[], files: Map<string, Uint8Array>
 
 // As kept, else its turn awaited, then both sides' files read, counted and
 // kept, the copies it printed kept for Compare.
-async function worked(key: string, base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null): Promise<NpmDelta> {
+async function worked(key: string, base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null, drawable: { proves: boolean; prints: boolean }): Promise<NpmDelta> {
   const known = deltaOf((await kept?.read(key))?.value)
   if (known) { deltas.set(key, known); return known }
   const sides = [base, other]
@@ -197,7 +198,7 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
     const binary = binaryChanged(olds.binaries, news.binaries)
     const byPath = [baseRead.value ?? [], otherRead.value].map(side => new Map(side.filter(file => file.link === undefined).map(file => [file.path, file.bytes])))
     const withBinaries = (side: typeof olds) => [...side.read, ...side.binaries.map(file => [file.path, { format: 'digest', digest: digest(file.bytes) }] as [string, unknown])]
-    const told = await counted(withBinaries(olds), withBinaries(news), await keptCopies(sides, byPath), Date.now() + DELTA_TIMEOUT_MS)
+    const told = await counted(withBinaries(olds), withBinaries(news), await keptCopies(sides, byPath), drawable, Date.now() + DELTA_TIMEOUT_MS)
     const counts: NpmDelta = { additions: told.additions, deletions: told.deletions, best: told.best, binary, ...told.complete ? {} : { partial: true as const } }
     return [counts, told.made, byPath] as const
   })
@@ -261,12 +262,13 @@ export async function countedDeltas(db: UpstreamCacheStore, answers: object[], d
   // A patched one by its integrity as its patch changes it, as GET deltas keeps it.
   const sides = [...asked].flatMap(([key, one]) => {
     const against = one.base === '(empty)' ? null : integrity(one.baseName, one.base), other = integrity(one.name, one.version)
-    return other && (one.base === '(empty)' || against) ? [{ key, one, sides: [against, one.patch === null ? other : `${other} patch:${one.patch}`] as [string | null, string] }] : []
+    const alike = one.patch === null && one.baseName === one.name
+    return other && (one.base === '(empty)' || against) ? [{ key, one, sides: [against, one.patch === null ? other : `${other} patch:${one.patch}`, alike] as [string | null, string, boolean] }] : []
   })
   if (sides.length === 0) return byName
   const found = await keptNpmDeltas(sides.map(({ sides: pair }) => pair), npmDeltaStore<NpmDelta>(db, debug))
-  const byIntegrity = sides.flatMap(({ key, one, sides: [against, other] }) => {
-    const delta = found.get(deltaKey(against, other))
+  const byIntegrity = sides.flatMap(({ key, one, sides: [against, other, alike] }) => {
+    const delta = found.get(deltaKey(against, other, alike))
     return delta ? [{ key, one, delta }] : []
   })
   // Kept by their names too, as those npm told of are public, for a later read past the day.

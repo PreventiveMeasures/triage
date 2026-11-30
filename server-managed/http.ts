@@ -5499,7 +5499,8 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       if (patched && 'error' in patched) line = { ...asOne, error: patched.error, status: patched.status }
       else {
         const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null,
-          patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept)
+          patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept,
+          !patched && otherName === name)
         if (!delta.partial) {
           await (doc.private || old?.private ? privately : byVersions).write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)',
             patch && patched ? patch.hash : null), delta, Date.now())

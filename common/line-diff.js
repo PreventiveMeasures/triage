@@ -117,6 +117,52 @@ export function typeFolds(before, after, { runs, otherRuns }) {
   return { before: a.text, after: b.text, lineOf: { a: a.lineOf, b: b.lineOf }, lines: { a: a.lines, b: b.lines } }
 }
 
+// The lines `blocks` add and remove, but for those that are one of `marks`, counted apart (`renamed`, `marked`).
+export function markedCounts(blocks, marks) {
+  const told = new Set((marks ?? []).map(({ a0, a1, b0, b1 }) => `${a0},${a1},${b0},${b1}`))
+  const marked = new Set()
+  let additions = 0, deletions = 0, renamed = 0
+  blocks.forEach(({ a0, a1, b0, b1 }, i) => {
+    if (told.has(`${a0},${a1},${b0},${b1}`) && a1 - a0 === b1 - b0) {
+      marked.add(i)
+      renamed += b1 - b0
+    } else {
+      additions += b1 - b0
+      deletions += a1 - a0
+    }
+  })
+  return { additions, deletions, renamed, marked }
+}
+
+const MARK = /[\p{L}\p{N}_$]+|\S/gu
+
+// How much two texts' diff changes, `{ marks, lines }`: its lines removed and added, and its words and other
+// characters but blanks (MARK) a block removes or adds and doesn't put back elsewhere in it, as a printer's
+// semicolon changes a mark and no line. Whitespace hidden as the view hides it (mixed blanks shown).
+export function diffSize(before, after, ignoreWhitespace = false) {
+  const a = textLines(before), b = textLines(after)
+  let blocks = changeBlocks(before, after, ignoreWhitespace), lines = 0, marks = 0
+  if (ignoreWhitespace && hidesMixedWhitespace(before, after, blocks)) blocks = changeBlocks(before, after)
+  for (const { a0, a1, b0, b1 } of blocks) {
+    const counts = new Map()
+    for (let i = a0; i < a1; i++) for (const [mark] of a[i].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) + 1)
+    for (let j = b0; j < b1; j++) for (const [mark] of b[j].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) - 1)
+    for (const count of counts.values()) marks += Math.abs(count)
+    lines += a1 - a0 + b1 - b0
+  }
+  return { marks, lines }
+}
+
+// Past these a diff is computed only when asked, as one of lines that share nothing takes seconds.
+const LARGE_LINES = 100_000
+const LARGE_CHARS = 16 * 1024 * 1024
+const lineEnds = text => {
+  let count = 0
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) count++
+  return count
+}
+export const isLargeDiff = (before, after) => before.length + after.length > LARGE_CHARS || lineEnds(before) + lineEnds(after) > LARGE_LINES
+
 // Whether `blocks` take `before`'s lines to `after`'s: each in order and apart
 // from the last, within both texts, and every line between them alike on both
 // sides (alike but for how much whitespace they have where `ignoreWhitespace`,
