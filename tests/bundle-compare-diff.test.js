@@ -908,6 +908,7 @@ describe('Code view model', () => {
     assert.deepEqual(diffSize('if (a) {\n    b()\n}\n', 'if (a) {\n  b()\n}\n'), { marks: 0, lines: 2 }, 'indentation alone')
     assert.deepEqual(diffSize("s = 'é'\n", 's = "é"\n'), { marks: 4, lines: 2 }, 'quotes, a letter past ASCII kept a word')
     assert.deepEqual(diffSize('a\nb\n', ''), { marks: 2, lines: 2 }, 'removed')
+    assert.deepEqual(diffSize('    a()\n', '  a()\n', 'leading'), { marks: 0, lines: 0 }, 'indentation set aside, as Hide whitespace sets it aside')
   })
 })
 

@@ -1131,8 +1131,8 @@ export class BundleCompareCode extends LitElement {
   // A file's two sides pretty-printed (pretty-source.js comparedCopy), and
   // whether the toggle applies (`applies`): to JSON and source maps (whose
   // copies are their listings) always; else where either side is minified,
-  // or where the copies' diff changes less than the files' (`smaller`, as
-  // formatting changed: _smaller). `copies`: the first failure, else one coming, else
+  // or where the copies' diff changes less than the files' as drawn
+  // (`smaller`, as formatting changed: _smaller). `copies`: the first failure, else one coming, else
   // one not made while off, else both texts as drawn (_drawn) and the copies'
   // hashes. Null for a file whose sides can't both be printed.
   _printing(path, entry, contents) {
@@ -1147,7 +1147,7 @@ export class BundleCompareCode extends LitElement {
     const copies = this._unrebuilt.get(`${basePath}\0${path}`)
       ?? both.find(copy => copy.status === 'error') ?? both.find(copy => copy.status === 'loading') ?? both.find(copy => copy.status === 'off')
       ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash) }
-    const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, contents, copies)
+    const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, entry, contents, copies)
     return { copies, json, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
   }
 
@@ -1169,18 +1169,19 @@ export class BundleCompareCode extends LitElement {
     return remembered(this._larges, path, [before, after], () => isLargeDiff(before, after))
   }
 
-  // Whether a file's printed copies' diff changes less than its texts'
-  // (diffSize): fewer marks, wherever on a line they are (a semicolon or
-  // quotes printing gives both sides alike), else as many in fewer lines
-  // (indentation alone); false where either is too large to diff unasked.
-  // Not fewer lines alone, as a printer's layout isn't the file's: it would
-  // keep a semicolon added to a line changed otherwise, or one added beside a
-  // change printing wraps over more lines.
-  _smaller(path, { before, after }, printed) {
-    return remembered(this._shorter, path, [before, after, printed.before, printed.after], () => {
+  // Whether a file's printed copies' diff changes less than its texts' as the
+  // view draws them (diffSize), indentation set aside where Hide whitespace
+  // sets it aside there (_unlisted): fewer lines, else as many with fewer
+  // marks (a semicolon or quotes printing gives a line changed otherwise);
+  // false where either is too large to diff unasked. Lines first, as a block
+  // counts its marks alone: a file a build rewrote, its diff one block, counts
+  // few marks however much moved, and its printed diff, where it moved, many.
+  _smaller(path, entry, { before, after }, printed) {
+    const ignoreWhitespace = prefs.ignoreWhitespace && !this._unlisted(path, entry, { before, after }) && 'leading'
+    return remembered(this._shorter, `${path}\0${ignoreWhitespace}`, [before, after, printed.before, printed.after], () => {
       if (isLargeDiff(before, after) || isLargeDiff(printed.before, printed.after)) return false
-      const now = diffSize(printed.before, printed.after), was = diffSize(before, after)
-      return now.marks < was.marks || (now.marks === was.marks && now.lines < was.lines)
+      const now = diffSize(printed.before, printed.after, ignoreWhitespace), was = diffSize(before, after, ignoreWhitespace)
+      return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks)
     })
   }
 

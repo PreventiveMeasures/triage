@@ -599,6 +599,31 @@ test('a minified file renamed without changes is not offered pretty-printed: the
   assert.doesNotMatch(drawn, /aria-label="Pretty-print"/u)
 })
 
+test('a file a build rewrote is offered pretty-printed where its copies\' diff changes fewer lines, though it counts more marks: what moved counts nothing within one block', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  // Every line rewritten, so its diff is one block, which counts the functions swapped as nothing.
+  const element = view('src/swap.js', [{ 'src/swap.js': 'const a = () =>{\n    x()\n}\nconst b = () =>{\n    y()\n}\n' }, { 'src/swap.js': 'const b = () => {\n  y();\n};\nconst a = () => {\n  x();\n};\n' }])
+  element.base.managedId = 'b99'
+  element.other.managedId = 'b100'
+  pretty.set('b99:src/swap.js', 'const a = () => {\n  x();\n};\nconst b = () => {\n  y();\n};\n')
+  pretty.set('b100:src/swap.js', 'const b = () => {\n  y();\n};\nconst a = () => {\n  x();\n};\n')
+  assert.equal(await untilPrinted(element, 'src/swap.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: 6 lines changed for 12, if 28 marks for 4')
+})
+
+test('whether printing changes a file\'s diff is told as the diff is drawn: with whitespace hidden, a file reindented and changed on one line is drawn as published', async t => {
+  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  const element = view('src/indent.js', [{ 'src/indent.js': '    a()\n    b(x)\n' }, { 'src/indent.js': '  a()\n  b(y)\n' }])
+  element.base.managedId = 'b101'
+  element.other.managedId = 'b102'
+  pretty.set('b101:src/indent.js', 'a();\nb(x);\n')
+  pretty.set('b102:src/indent.js', 'a();\nb(y);\n')
+  assert.equal(await untilPrinted(element, 'src/indent.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-label="Pretty-print"/u, 'with whitespace counted, printing takes the reindented line out')
+  element._setWhitespace(true)
+  assert.doesNotMatch(renderText(element.render()), /aria-label="Pretty-print"/u, 'hidden, the same one line changes either way')
+})
+
 test('a printed diff draws no blank line one side alone has: a file alike but for them and an object\'s line breaks shows no code changes', async t => {
   t.after(() => { state.bundleSourcePretty = false })
   const element = view('src/h.js', [{ 'src/h.js': 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) })\n\n  return 1\n}\n' },

@@ -131,17 +131,19 @@ export function fileLineCounts(before, after) {
 // A word (a run of letters, digits, `_` and `$`), or any other character but a blank.
 const MARK = /[\p{L}\p{N}_$]+|\S/gu
 
-// How much two texts' diff changes, `{ marks, lines }`: the words and other
-// characters but blanks (MARK) each of its blocks removes and adds, as many of
-// each as it removes and doesn't add back, or adds and didn't remove, whatever
-// lines they are on; and the lines its blocks remove and add. A count of
-// marks holds across layouts, as lines don't: a printer that adds the
-// semicolon a changed line lacked takes a mark out of its diff and no line,
-// and one that wraps a changed line adds lines and no mark.
-export function diffSize(before, after) {
+// How much two texts' diff changes, `{ marks, lines }`, as found with
+// `ignoreWhitespace` (changeBlocks): the words and other characters but blanks
+// (MARK) each of its blocks removes and adds, as many of each as it removes
+// and doesn't add back, or adds and didn't remove, whatever lines they are on;
+// and the lines its blocks remove and add. Marks tell what lines don't of a
+// change within lines: a printer that adds the semicolon a changed line lacked
+// takes a mark out of its diff and no line. But a block counts its marks alone,
+// not where they stand, so what moves within one counts nothing: a diff whose
+// block runs over the whole file counts few, however much changed.
+export function diffSize(before, after, ignoreWhitespace = false) {
   const a = textLines(before), b = textLines(after)
   let lines = 0, marks = 0
-  for (const { a0, a1, b0, b1 } of changeBlocks(before, after)) {
+  for (const { a0, a1, b0, b1 } of changeBlocks(before, after, ignoreWhitespace)) {
     const counts = new Map()
     for (let i = a0; i < a1; i++) for (const [mark] of a[i].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) + 1)
     for (let j = b0; j < b1; j++) for (const [mark] of b[j].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) - 1)

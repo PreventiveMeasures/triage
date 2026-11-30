@@ -38,7 +38,7 @@ const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', pr
 const { getOxc } = await import(new URL('./src/oxc.node.js', prettyEntry).href)
 const { MAX_PRETTY_BYTES, prettyExtension, printableSize } = await import('../common/pretty-print.js')
 const { npmFileReadability } = await import('../risk/files/readability.js')
-const { diffSize, withSharedBlankLines } = await import('../ui/view/bundle-compare-code-model.js')
+const { diffSize, whitespaceInsensitive, withSharedBlankLines } = await import('../ui/view/bundle-compare-code-model.js')
 // A copy's blank lines its layout alone holds, as the server tells them (from @preventive/compare 1.2.16): none before.
 const { layoutBlankLines = () => Promise.resolve([]) } = await import('@preventive/compare/pretty.js')
 
@@ -308,12 +308,17 @@ if (found.length === 2) {
     // The copies as Compare draws them: without the layout blank lines one side alone has.
     const drawn = withSharedBlankLines(before.copy, after.copy, ...await Promise.all([before.copy, after.copy].map(copy => layoutBlankLines(copy, extension))))
     if (drawn.before !== before.copy || drawn.after !== after.copy) console.log('  drawn without the layout blank lines one side alone has (withSharedBlankLines)')
-    const now = diffSize(drawn.before, drawn.after), was = diffSize(a, b)
-    console.log(`  diff as published: ${was.marks} marks changed in ${plural(was.lines, 'line')}; printed: ${now.marks} marks in ${plural(now.lines, 'line')}`)
-    const smaller = a !== '' && b !== '' && (now.marks < was.marks || (now.marks === was.marks && now.lines < was.lines))
-    const why = minified ? 'a side is minified' : smaller ? (now.marks < was.marks ? 'its printed diff changes fewer marks' : 'its printed diff changes as many marks in fewer lines')
-      : a === '' || b === '' ? 'a side is empty and neither is minified' : 'its printed diff changes no less'
-    console.log(`  ${minified || smaller ? ok : no} drawn pretty-printed with the toggle on: ${why}`)
+    // As _smaller tells it: fewer lines changed, else as many with fewer marks; with whitespace counted,
+    // and with Hide whitespace on, which sets indentation aside where the file's kind allows (_unlisted).
+    const settings = [['whitespace counted', false], ...whitespaceInsensitive(shownPath, a) && whitespaceInsensitive(shownPath, b) ? [['Hide whitespace on', 'leading']] : []]
+    for (const [setting, ignoreWhitespace] of settings) {
+      const now = diffSize(drawn.before, drawn.after, ignoreWhitespace), was = diffSize(a, b, ignoreWhitespace)
+      const smaller = a !== '' && b !== '' && (now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks))
+      const why = minified ? 'a side is minified' : smaller ? (now.lines < was.lines ? 'its printed diff changes fewer lines' : 'its printed diff changes as many lines with fewer marks')
+        : a === '' || b === '' ? 'a side is empty and neither is minified' : 'its printed diff changes no less'
+      console.log(`  ${setting}: as published ${plural(was.lines, 'line')} changed, ${was.marks} marks; printed ${plural(now.lines, 'line')}, ${now.marks} marks`)
+      console.log(`    ${minified || smaller ? ok : no} drawn pretty-printed with the toggle on: ${why}`)
+    }
     if (drawn.before === drawn.after) console.log('  the copies as drawn are the same: printed, it says no code changed')
     console.log('  (and only between two managed bundles or two versions of an npm package, a diff not too large to draw unasked)')
   }
