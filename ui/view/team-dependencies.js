@@ -834,8 +834,7 @@ class TeamDependencies extends StateElement {
       const others = unreviewedVersions(pull.entry)
       const href = `https://github.com/${pull.repo.name}/pull/${pull.item.number}`
       const opened = !covered || this._open.has(`${key}:covered`)
-      const reviewable = reviewableVersions(pull.entry).length
-      const together = reviewable > 0 ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } },
+      const together = reviewableVersions(pull.entry).length > 0 ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } },
         state.managedTeams) : null
       return html`<li class="team-deps-pull${covered ? ' is-covered' : ''}">
         <div class="team-deps-pull-top">${covered ? html`<button type="button" class="team-deps-fold" aria-expanded=${String(opened)} aria-label=${`${named(pull)}’s versions`}
@@ -848,8 +847,7 @@ class TeamDependencies extends StateElement {
             : pull.size === 0 ? html`<span class="team-deps-count is-wanted">${plural(pull.others, 'other version')} unreviewed</span>`
             : deps(pull)}
         </a>${pull.entry.formatted ? html`<dependency-review-copy .text=${pull.entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>`
-          : nothing}${together ? html`<a class="team-deps-together" href=${managedRoutePath(together)}
-          data-tooltip=${`Review ${reviewable === 1 ? 'its version' : `its ${plural(reviewable, 'version')} together`}`} @click=${event => this.reviewTogether(event, together)}>Review</a>`
+          : nothing}${together ? html`<a class="team-deps-together" href=${managedRoutePath(together)} @click=${event => this.reviewTogether(event, together)}>Review</a>`
           : nothing}</div>
         ${opened ? html`${this.rows(`${key}:own`, listed, row(pull))}
         ${pull.untold > 0 ? html`<p class="team-deps-quiet">and ${plural(pull.untold, 'more version')} past those listed</p>` : nothing}
