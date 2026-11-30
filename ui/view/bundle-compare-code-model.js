@@ -5,9 +5,9 @@
 // highlighted markup. Lines are numbered from zero, a final newline ending
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
-import { blocksHold, changeBlocks, textLines, withSharedBlankLines } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
 
-export { textLines, withSharedBlankLines }
+export { textLines, typeFolds, withSharedBlankLines }
 
 // Unchanged lines kept on each side of a change, as `diff -u` keeps them.
 export const DIFF_CONTEXT = 3
@@ -50,27 +50,6 @@ export function markedCounts(blocks, marks) {
     }
   })
   return { additions, deletions, renamed, marked }
-}
-
-// A file that changed in types alone but for what runs (type-only.js
-// typeProof), its types set aside: `before` and `after` the texts of each
-// side's lines that run (`runs`, `otherRuns`, `[from, to)` each), diffed in
-// place of the files'; `lineOf` each of their lines' line in its file, and
-// `lines` the file's count, for diffRows to show where the types stand. Null
-// where that would hide no change or leave none to show.
-export function typeFolds(before, after, { runs, otherRuns }) {
-  const side = (text, ranges) => {
-    const lineOf = [], lines = textLines(text)
-    for (const [from, to] of ranges) for (let i = from; i < Math.min(to, lines.length); i++) lineOf.push(i)
-    const run = lineOf.map(i => lines[i]), shown = new Set(lineOf)
-    // A last line with no newline after it stays so where it is shown.
-    const open = text !== '' && !text.endsWith('\n') && lineOf.at(-1) === lines.length - 1
-    return { text: run.length === 0 ? '' : `${run.join('\n')}${open ? '' : '\n'}`, lineOf, lines: lines.length, run: run.join('\n'),
-      types: lines.filter((_, i) => !shown.has(i)).join('\n') }
-  }
-  const a = side(before, runs), b = side(after, otherRuns)
-  if (a.types === b.types || a.run === b.run) return null
-  return { before: a.text, after: b.text, lineOf: { a: a.lineOf, b: b.lineOf }, lines: { a: a.lines, b: b.lines } }
 }
 
 // Rows of a diff of a file's lines that run (typeFolds), with a `types` row

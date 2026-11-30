@@ -15,7 +15,7 @@ import { html } from 'lit'
 import { computeFileHash } from '@preventive/report'
 import { state } from '#client/index.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { jsonPrinted, prettyJsonText } from '../../common/pretty-json.js'
+import { JSON_LAYOUT_WIDTHS, jsonPrinted, prettyJsonText } from '../../common/pretty-json.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
 import { listSourcemap, sourcemapDiffRebuilds, sourcemapPrinted } from '../../common/pretty-sourcemap.js'
 import { isSourceMap } from '../../risk/files/source-map-link.js'
@@ -38,8 +38,8 @@ export const prettyTooltip = (copy, json = false) => copy?.status === 'loading' 
 // JSON's layouts while the toggle is on: the width prettyJSON folds to, and
 // what its tooltip tells of it.
 const JSON_LAYOUTS = {
-  indented: { width: 0, tooltip: 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.' },
-  folded: { width: 120, tooltip: 'Pretty-printed, what fits on a line folded onto it. Press to show as published.' },
+  indented: { width: JSON_LAYOUT_WIDTHS.indented, tooltip: 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.' },
+  folded: { width: JSON_LAYOUT_WIDTHS.folded, tooltip: 'Pretty-printed, what fits on a line folded onto it. Press to show as published.' },
 }
 
 // Whether a toggle shows JSON's third state, folded.
