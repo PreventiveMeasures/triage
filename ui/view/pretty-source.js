@@ -9,16 +9,15 @@
 // versions' and comparisons', for the session; a copy's line numbers are its
 // own, so the file's line links and marks stay with the file as published.
 // JSON is formatted here instead, in any bundle, and a source map listed
-// (VIEWER_KINDS), a comparison's two listings drawn only where their diff
+// (common/pretty-kinds.js), a comparison's two listings drawn only where their diff
 // reads back to the new map (comparedListingRefusal).
 import { html } from 'lit'
 import { computeFileHash } from '@preventive/report'
 import { state } from '#client/index.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { JSON_LAYOUT_WIDTHS, jsonPrinted, prettyJsonText } from '../../common/pretty-json.js'
+import { JSON_LAYOUT_WIDTHS } from '../../common/pretty-json.js'
+import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
-import { listSourcemap, sourcemapDiffRebuilds, sourcemapPrinted } from '../../common/pretty-sourcemap.js'
-import { isSourceMap } from '../../risk/files/source-map-link.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
 import { renameDiffable } from './rename-diff.js'
@@ -105,18 +104,6 @@ const versions = new Map()
 // as the server was busy, is asked for alone (fileCopy).
 const comparisons = new Map()
 
-// The files formatted here, by kind, each by what its path names: JSON, in
-// the toggle's layout (`layouts`), and source maps, listed (pretty-sourcemap.js);
-// and what makes a file of the kind printable, past being no larger than formatted.
-const parses = text => {
-  try { JSON.parse(text); return true } catch { return false }
-}
-const VIEWER_KINDS = [
-  { printed: jsonPrinted, printable: parses, layouts: true, copy: (_details, _path, content, layout) => prettyJsonText(content, { width: JSON_LAYOUTS[layout].width }) },
-  { printed: sourcemapPrinted, printable: isSourceMap, layouts: false, copy: (_details, _path, content) => listSourcemap(content) },
-]
-const viewerKind = path => VIEWER_KINDS.find(kind => kind.printed(path)) ?? null
-
 // Files formatted here by details and path: the text each was read from,
 // whether it can be formatted, and its copy in the layout last asked for.
 const viewerFiles = new WeakMap()
@@ -125,7 +112,7 @@ function viewerFile(details, kind, path, content) {
   let files = viewerFiles.get(details)
   if (!files) viewerFiles.set(details, files = new Map())
   let file = files.get(path)
-  if (file?.content !== content) files.set(path, file = { content, printable: printableSize(content) && kind.printable(content), layout: null, copy: null })
+  if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), layout: null, copy: null })
   return file
 }
 
@@ -138,7 +125,7 @@ function viewerCopy(details, kind, path, content) {
   if (file.layout !== layout) {
     file.layout = layout
     try {
-      file.copy = { status: 'ready', text: kind.copy(details, path, content, layout) }
+      file.copy = { status: 'ready', text: kind.copy(content, layout) }
     } catch (err) {
       file.copy = { status: 'error', message: err?.message ?? String(err), retry: false }
     }
@@ -362,18 +349,14 @@ export function comparedCopy(base, other, side, path, content, notify) {
   return comparison.copies.get(`${side}\0${path}`) ?? comparison.rest ?? (comparison.ended ? fileCopy(details, path, content, notify) : { status: 'loading' })
 }
 
-// Why a diff drawn of a comparison's source map, as the two sides' listings,
-// doesn't show every change between them (pretty-sourcemap.js
-// sourcemapDiffRebuilds), or null where it does: `basePath` and `path` the
-// map's on each side, `before` and `after` their texts ('' for a side with
-// none), `drawn` the diff's lines (`a`, `b`) and `blocks`; each side held to
-// the listing its copy has.
+// Why a diff of a file's two copies printed here (`drawn`: its lines `a`, `b` and `blocks`) doesn't show every
+// change between its texts (pretty-kinds.js `refusal`: a source map's listings), or null where it does.
 export function comparedListingRefusal(base, other, basePath, path, { before, after }, drawn) {
-  const side = (details, file, text) => {
-    const copy = text === '' ? { status: 'ready', text: '' } : viewerCopy(details, viewerKind(file), file, text)
-    return { text, listing: copy?.status === 'ready' ? copy.text : null }
+  const copy = (details, file, text) => {
+    const made = text === '' ? { status: 'ready', text: '' } : viewerCopy(details, viewerKind(file), file, text)
+    return made?.status === 'ready' ? made.text : null
   }
-  return sourcemapDiffRebuilds(drawn, side(base, basePath, before), side(other, path, after))
+  return viewerKind(path)?.refusal?.(drawn, [before, after], [copy(base, basePath, before), copy(other, path, after)]) ?? null
 }
 
 // The toggle pressed: on, then off, or on a JSON file's (`json`) on indented,

@@ -5498,11 +5498,9 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       const side = deltaSide(doc, deps.npmCacheStorage)
       if (patched && 'error' in patched) line = { ...asOne, error: patched.error, status: patched.status }
       else {
-        // As Compare reads them: types proven but where patched or another package's is the base, code printed of two of one package.
-        const alike = !patched && otherName === name
         const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null,
           patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept,
-          { proves: !old || alike, prints: !!old && alike })
+          !patched && otherName === name)
         if (!delta.partial) {
           await (doc.private || old?.private ? privately : byVersions).write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)',
             patch && patched ? patch.hash : null), delta, Date.now())

@@ -114,7 +114,8 @@ test('several versions\' lines each against a version of another package, as the
   const told = lines => Object.fromEntries(lines.map(line => [`${line.otherName ?? line.name}@${line.otherVersion}`, line]))
   const answer = told((await send.lines(deltas(asked))).lines)
   const same = (await send(delta('lib', '1.1.0', '1.0.0'))).body
-  assert.deepEqual(answer['lib@1.0.0'], { ...same, name: 'fork', otherName: 'lib' }, 'counted as the same package\'s two versions are, of the other package\'s named')
+  assert.deepEqual(answer['lib@1.0.0'], { ...same, best: { additions: same.additions, deletions: same.deletions }, name: 'fork', otherName: 'lib' },
+    'counted as the same package\'s two versions are, of the other package\'s named, but for its types, which Compare proves of one package\'s alone')
   assert.deepEqual(answer['@corp/lib@1.0.0'], { name: 'fork', version: '1.1.0', otherVersion: '1.0.0', otherName: '@corp/lib', error: 'package-not-found', status: 404 },
     'a private one refused a reader without access to it')
   assert.deepEqual([answer['fork@1.0.0'].error, answer['fork@1.0.0'].otherName], ['package-not-found', undefined], 'its own package named so, as none is')
@@ -148,8 +149,8 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
-// A source map of one source, its text so.
-const mapOf = text => `${JSON.stringify({ version: 3, sources: ['a.js'], sourcesContent: [`${text}\n`], names: [], mappings: 'AAAA;AACA' })}\n`
+// A source map of one source, its text and names so.
+const mapOf = (text, names = []) => `${JSON.stringify({ version: 3, sources: ['a.js'], sourcesContent: [`${text}\n`], names, mappings: 'AAAA;AACA' })}\n`
 // A minified script, its function's parameter and its callback's named so.
 const minifiedAs = (param, item) => `var a=[${Array.from({ length: 400 }, (_, i) => i).join(',')}];function f(${param}){return a.map(${item}=>${item}*${param})}export{f};\n`
 
@@ -170,7 +171,8 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
       'types but for what runs: those lines alone, as Compare hides type-only changes'],
     'types/new.d.ts': ['', 'import { B } from \'./b\'\nexport interface N { b: B }\n', [2, 0], [1, 0], 'added, types but for what runs'],
     'dist/app.min.js': [minifiedAs('b', 'c'), minifiedAs('d', 'e'), [1, 1], [0, 0], 'minified, its renamed names hidden'],
-    'dist/app.js.map': [mapOf('a'), mapOf('b'), [1, 1], [1, 1], 'a source map as published, its listing longer'],
+    'dist/app.js.map': [mapOf('a'), mapOf('b'), [1, 1], [1, 1], 'a source map as published, its listing no shorter'],
+    'dist/names.js.map': [mapOf('a', ['a']), mapOf('a', ['a', 'b']), [1, 1], [1, 0], 'a source map listed, where that removes fewer'],
     'added.json': ['', '{\n"a": 1,\n"b": 2\n}\n', [4, 0], [1, 0], 'added JSON as Compare folds it'],
   }
   for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {
@@ -179,15 +181,15 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
   }
 })
 
-test('where Compare proves no types nor prints code, as of a patched version, a file counts no such way', async () => {
+test('where Compare proves no types nor prints code, as of a patched version, a file counts no such way, apart from the same two counted alike', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   const before = { 'call.js': 'call(first, second, third)\n', 'types.d.ts': 'export interface A { a: string }\n' }
   const after = { 'call.js': 'call(\n  first,\n  second,\n  fourth\n)\n', 'types.d.ts': 'export interface A { a: number }\n' }
-  const told = await npmDelta(side('sha512-undrawn-base', before), side('sha512-undrawn-other', after), null, { proves: false, prints: false })
-  assert.deepEqual([told.additions, told.deletions, told.best], [6, 2, { additions: 6, deletions: 2 }])
   const drawn = await npmDelta(side('sha512-drawn-base', before), side('sha512-drawn-other', after))
   assert.deepEqual(drawn.best, { additions: 1, deletions: 1 }, 'where it does, printed, and the types none')
+  const apart = await npmDelta(side('sha512-drawn-base', before), side('sha512-drawn-other', after), null, false)
+  assert.deepEqual([apart.additions, apart.deletions, apart.best], [6, 2, { additions: 6, deletions: 2 }], 'the same two apart, not the count alike')
 })
 
 test('Compare\'s copies read where kept, those printed kept for it; a count not all printed in time told partial, held, not kept', async t => {
@@ -309,7 +311,7 @@ test('the lines counted already of the versions dependencies\' answers list want
   await privateVersionDeltaStore(db).write(versionDeltaKey('@corp/secret', '2.0.0', '@corp/secret', '1.0.0'), counts(5), Date.now())
   // One by its integrities alone, patched, as npm told of both sides within a day.
   for (const version of ['1.0.0', '2.0.0']) await npmVersionStore(db).write('fresh', version, { name: 'fresh', version, dist: { integrity: `sha512-fresh-${version}`, shasum: 'x' } })
-  await npmDeltaStore(db).write(deltaKey('sha512-fresh-1.0.0', `sha512-fresh-2.0.0 patch:${hash}`), counts(4), Date.now())
+  await npmDeltaStore(db).write(deltaKey('sha512-fresh-1.0.0', `sha512-fresh-2.0.0 patch:${hash}`, false), counts(4), Date.now())
   const told = await countedDeltas(db, [
     answer([wants('plain', { was: ['1.0.0'] }), wants('patched', { was: ['2.0.0'], patch: { hash } }), wants('fresh', { was: ['1.0.0'], patch: { hash } }),
       wants('uncounted', { was: ['1.0.0'] }), wants('passed', { was: ['1.0.0'], reviews: 1 }), wants('@corp/secret', { was: ['1.0.0'] })]),

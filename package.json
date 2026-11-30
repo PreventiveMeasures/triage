@@ -298,6 +298,7 @@
     "common/github-issue-labels.d.ts",
     "common/gzip.js",
     "common/pretty-json.js",
+    "common/pretty-kinds.js",
     "common/pretty-print.d.ts",
     "common/pretty-print.js",
     "common/pretty-sourcemap.js",

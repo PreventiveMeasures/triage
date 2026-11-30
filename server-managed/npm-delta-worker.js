@@ -8,12 +8,10 @@ import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
 import { blocksHold, changeBlocks, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
-import { JSON_LAYOUT_WIDTHS, jsonPrinted, prettyJsonText } from '../common/pretty-json.js'
+import { viewerKind, viewerPrintable } from '../common/pretty-kinds.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
-import { listSourcemap, sourcemapDiffRebuilds, sourcemapPrinted } from '../common/pretty-sourcemap.js'
 import { whitespaceInsensitive } from '../common/whitespace-insensitive.js'
 import { npmFileReadability } from '../risk/files/readability.js'
-import { isSourceMap } from '../risk/files/source-map-link.js'
 import { prettyFormat } from './pretty-format.js'
 import { typeOnlyRuns, typeOnlyStamped } from './type-only-proof.js'
 
@@ -27,7 +25,6 @@ const tell = told => parentPort.postMessage(told)
 const TYPESCRIPT = new Set(['ts', 'mts', 'cts'])
 const RENAMABLE = /\.[cm]?js$/iu
 const minified = (path, text) => text !== '' && npmFileReadability(path, text).category === 'minified'
-// What a file makes once of `key`, as Compare keeps it once made.
 const once = (file, key, make) => {
   if (!file.memo.has(key)) file.memo.set(key, make())
   return file.memo.get(key)
@@ -43,16 +40,14 @@ function diffed(file, key, before, after, ws, { blocks = null, marks = null } = 
   })
 }
 
-// A side's file as Compare's toggle prints it in `layout` (pretty-source.js): JSON by its width, a source map
-// listed, code as the server copies it where the comparison has copies; null where it can't be.
+// A side's file as Compare's toggle prints it in `layout`: as the viewer prints its kind (pretty-kinds.js), else
+// as the server copies code where the comparison has copies; null where it can't be.
 async function copyOf(at, path, text, layout) {
   if (text === '') return { text, blank: [] }
-  if (!printableSize(text)) return null
+  const kind = viewerKind(path)
   try {
-    const json = jsonPrinted(path) ? prettyJsonText(text, { width: JSON_LAYOUT_WIDTHS[layout] }) : undefined
-    if (json !== undefined) return json === null ? null : { text: json, blank: [] }
-    if (sourcemapPrinted(path)) return isSourceMap(text) ? { text: listSourcemap(text), blank: [] } : null
-    if (!prints || prettyExtension(path) === null) return null
+    if (kind) return viewerPrintable(kind, text) ? { text: kind.copy(text, layout), blank: [] } : null
+    if (!prints || prettyExtension(path) === null || !printableSize(text)) return null
     const known = kept.get(`${at}\0${path}`)
     const copy = known ?? await prettyFormat(text, prettyExtension(path))
     if ('error' in copy) return null
@@ -63,17 +58,19 @@ async function copyOf(at, path, text, layout) {
   }
 }
 
-// As _printing: a file's sides printed and drawn (_drawn), where Compare's toggle applies to it (JSON and maps always,
-// else either side minified, or its copies' diff smaller as drawn: _smaller); null where it doesn't.
+// As _printing: a file's sides printed and drawn (_drawn), where Compare's toggle applies to it (a kind the viewer
+// prints always, else either side minified, or its copies' diff smaller as drawn: _smaller); null where it doesn't.
 async function printingOf(file, layout, ws) {
   const sides = [[0, file.basePath, file.before], [1, file.path, file.after]]
-  const json = sides.every(([, path, text]) => text === '' || jsonPrinted(path)), map = sides.every(([, path, text]) => text === '' || sourcemapPrinted(path))
-  const unreadable = !json && !map && sides.some(([, path, text]) => minified(path, text))
-  if (!json && !map && !unreadable && (file.before === '' || file.after === '')) return null
-  const [a, b] = [await once(file, `copy\0${layout}\0a`, () => copyOf(...sides[0], layout)), await once(file, `copy\0${layout}\0b`, () => copyOf(...sides[1], layout))]
+  const kinds = sides.filter(([, , text]) => text !== '').map(([, path]) => viewerKind(path))
+  const viewed = kinds.every(kind => kind && kind === kinds[0])
+  const unreadable = !viewed && sides.some(([, path, text]) => minified(path, text))
+  if (!viewed && !unreadable && (file.before === '' || file.after === '')) return null
+  const copy = ([at, path, text]) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
+  const a = await copy(sides[0]), b = a && await copy(sides[1])
   if (!a || !b) return null
   const shown = file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank)
-  if (json || map || unreadable) return { ...shown, map, listings: [a.text, b.text] }
+  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0], copies: [a.text, b.text] }
   if (isLargeDiff(file.before, file.after) || isLargeDiff(shown.before, shown.after)) return null
   const mode = ws && 'leading', now = diffSize(shown.before, shown.after, mode), was = diffSize(file.before, file.after, mode)
   return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks) ? shown : null
@@ -95,17 +92,15 @@ async function drawn(file, { ws, types, layout, renames }) {
     if (diff) return diffed(file, `marked\0${layout}`, printing.before, printing.after, ws, { marks: diff.marks })
   }
   const found = diffed(file, `printed\0${layout}`, printing.before, printing.after, ws)
-  // A map's listings are drawn only where their diff reads back to the new map (comparedListingRefusal).
-  const [listed, listing] = printing.listings ?? []
-  if (printing.map && sourcemapDiffRebuilds({ a: textLines(printing.before), b: textLines(printing.after), blocks: found.blocks },
-    { text: file.before, listing: listed }, { text: file.after, listing }) !== null) return diffed(file, 'texts', file.before, file.after, ws)
-  return found
+  // Drawn as published where its kind refuses the diff of its copies (comparedListingRefusal).
+  const refused = printing.kind?.refusal?.({ a: textLines(printing.before), b: textLines(printing.after), blocks: found.blocks }, [file.before, file.after], printing.copies)
+  return refused == null ? found : diffed(file, 'texts', file.before, file.after, ws)
 }
 
 // Each setting of Compare's toggles that may draw a file otherwise.
 const SETTINGS = [false, true].flatMap(ws => [false, true].flatMap(types => [null, 'indented', 'folded'].flatMap(layout => [false, true].map(renames => ({ ws, types, layout, renames })))))
 const settingsOf = file => SETTINGS.filter(({ ws, types, layout, renames }) => (!ws || file.insensitive) && (!types || file.ts)
-  && (layout !== 'folded' || file.json) && (!renames || (layout && file.generated)))
+  && (layout !== 'folded' || file.layouts) && (!renames || (layout && file.generated)))
 
 const [olds, news] = [new Map(base), new Map(other)]
 const { files } = computeBundleDiff(olds, news, path => bundlePkgOf(path), treeLayout(olds.keys(), news.keys()))
@@ -116,7 +111,7 @@ for (const { path, basePath = path, side } of [...files.changed, ...files.onlyBa
   const from = side === 1 ? null : { path: basePath, text: before }, to = side === 0 ? null : { path, text: after }
   const ts = proves && [from, to].every(file => !file || TYPESCRIPT.has(prettyExtension(file.path)))
   const file = { path, basePath, before, after, from, to, ts, stamped: ts && typeOnlyStamped(from, to), memo: new Map(),
-    insensitive: whitespaceInsensitive(path, after) && whitespaceInsensitive(basePath, before), json: jsonPrinted(path) || jsonPrinted(basePath),
+    insensitive: whitespaceInsensitive(path, after) && whitespaceInsensitive(basePath, before), layouts: [path, basePath].some(name => viewerKind(name)?.layouts),
     generated: prints && RENAMABLE.test(path) && RENAMABLE.test(basePath) && minified(basePath, before) && minified(path, after) }
   const published = diffed(file, 'texts', before, after, false)
   // Additions less deletions is the same for any diff of two texts, so hiding whitespace can't lower one adding or removing none.
@@ -125,7 +120,7 @@ for (const { path, basePath = path, side } of [...files.changed, ...files.onlyBa
     sum.additions += count.additions
     sum.deletions += count.deletions
   }
-  const printable = [basePath, path].some(name => jsonPrinted(name) || sourcemapPrinted(name) || (prints && prettyExtension(name) !== null))
+  const printable = [basePath, path].some(name => viewerKind(name) || (prints && prettyExtension(name) !== null))
   if (fewest !== NONE && (ts || printable)) later.push({ ...file, fewest, size: before.length + after.length })
 }
 const count = complete => ({ ...total, best, complete })
@@ -139,7 +134,7 @@ for (const file of later.toSorted((a, b) => a.size - b.size)) {
     const counts = await drawn(file, setting)
     if (counts) now = least(now, counts)
   }
-  if (now.additions === file.fewest.additions && now.deletions === file.fewest.deletions) continue
+  if (now === file.fewest) continue
   best.additions += now.additions - file.fewest.additions
   best.deletions += now.deletions - file.fewest.deletions
   tell({ sofar: count(false) })
