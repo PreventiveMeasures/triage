@@ -1,12 +1,12 @@
-// The change blocks between two texts' lines, found by @preventive/diff: what
-// the viewer's Compare diffs (ui/view/bundle-compare-code-model.js); and the
-// server's check, apart from @preventive/compare's own, that its diff with
-// renamed names hidden takes the old side to the new (server-managed/rename-diff.ts).
+// The change blocks between two texts' lines, as @preventive/compare's lineBlocks
+// finds them: what the viewer's Compare diffs (ui/view/bundle-compare-code-model.js)
+// and the server counts (server-managed/npm-delta-worker.js); and the server's
+// check, apart from @preventive/compare's own, that its diff with renamed names
+// hidden takes the old side to the new (server-managed/rename-diff.ts).
 //
 // Lines are numbered the way the diff numbers them: from zero, a final
 // newline ending the last line rather than starting an empty one.
-import { changeSet } from '@preventive/diff'
-import { hidesMixedWhitespace } from '@preventive/compare/view.js'
+import { hidesMixedWhitespace, lineBlocks } from '@preventive/compare/view.js'
 
 export function textLines(text) {
   if (text === '') return []
@@ -31,16 +31,13 @@ const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
 const unindent = text => (text === '' || text.endsWith('\n') ? text : `${text}\n`).replaceAll(INDENT, '')
 const unindentLine = line => line.replace(/^[ \t\v\f]+/u, '')
 
-// Each `a[a0..a1)` replaced by `b[b0..b1)`. `ignoreWhitespace` is diff -b
-// (true): lines differing only in how much whitespace they have pair up as
-// unchanged, whitespace added or removed between other characters still a
-// change; or `leading`: lines differing only in their indentation. Those a
-// unified diff with no context shows (horizon 0), found without printing one
-// and reading it back.
+// Each `a[a0..a1)` replaced by `b[b0..b1)`, the fewest lines where that costs
+// little to find (lineBlocks). `ignoreWhitespace` is diff -b (true), or `leading`:
+// lines differing only in their indentation alike. As a unified diff with no
+// context places them (horizon 0).
 export function changeBlocks(before, after, ignoreWhitespace = false) {
   const leading = ignoreWhitespace === 'leading'
-  return changeSet(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
-    .map(({ a0, a1, b0, b1 }) => ({ a0, a1, b0, b1 }))
+  return lineBlocks(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
 }
 
 // The blocks Compare draws with whitespace hidden: indentation set aside, but
