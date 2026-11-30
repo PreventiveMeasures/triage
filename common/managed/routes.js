@@ -5,6 +5,7 @@ import { isGithubRepoName } from '../github-pr.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
 import { parseRiskRoute, riskPath } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
+import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
 import { filtersOf, filtersQuery } from './team-filters.js'
 
 // How Compare reviews the changes, past its Overview: `code`, beside the
@@ -33,12 +34,10 @@ export const MANAGED_PAGES = Object.freeze({
 })
 
 // A team's lists, each at /team/<slug>/<what it lists>; its dependencies'
-// sub-tabs past the first at /team/<slug>/dependencies/<tab>; and its risk,
-// scanned at /team/<slug>/risk.
+// pages past the first (dependency-routes.js); and its risk, scanned at
+// /team/<slug>/risk.
 const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
-export const DEPENDENCY_TABS = new Set(['pulls', 'versions', 'branch', 'reviews'])
-// A route's `dependencyTab` field, where it names one.
-const dependencyTabField = route => route.view === 'workspace-dependencies' && route.dependencyTab != null ? { dependencyTab: route.dependencyTab } : {}
+export { DEPENDENCY_TABS } from './dependency-routes.js'
 
 // Dot-only path components are normalised away by URL parsers, even escaped.
 function findingPath(id) {
@@ -54,9 +53,8 @@ export function managedRoutePath(route) {
   if (route.view === 'npm') return npmPackagePath(route)
   if (route.view === 'repository-code') return repositoryCodePath(route)
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
-    const tab = dependencyTabField(route).dependencyTab ?? 'pulls'
-    if (!/^[A-Za-z0-9_-]+$/u.test(route.teamSlug ?? '') || !DEPENDENCY_TABS.has(tab)) return null
-    return `/team/${route.teamSlug}/${route.view.slice(10)}${tab === 'pulls' ? '' : `/${tab}`}`
+    if (!/^[A-Za-z0-9_-]+$/u.test(route.teamSlug ?? '')) return null
+    return route.view === 'workspace-dependencies' ? dependenciesPath(route.teamSlug, route) : `/team/${route.teamSlug}/${route.view.slice(10)}`
   }
   if (route.view === 'bundles') {
     if (!/^[A-Za-z0-9_-]+$/u.test(route.bundleSlug ?? '')
@@ -291,8 +289,8 @@ export function parseManagedRoute(url) {
   if (code !== undefined) return code
   const contentList = /^\/team\/([A-Za-z0-9_-]+)\/(reports|bundles|repositories|dependencies|risk)$/u.exec(path)
   if (contentList) return { view: `workspace-${contentList[2]}`, teamSlug: contentList[1] }
-  const dependencies = /^\/team\/([A-Za-z0-9_-]+)\/dependencies\/([a-z]+)$/u.exec(path)
-  if (dependencies) return DEPENDENCY_TABS.has(dependencies[2]) ? { view: 'workspace-dependencies', teamSlug: dependencies[1], dependencyTab: dependencies[2] } : null
+  const dependencies = parseDependenciesRoute(path)
+  if (dependencies !== undefined) return dependencies
   const match = /^\/team\/([^/]+)(?:\/report\/([^/]+))?(?:\/(files)|\/finding\/([^/]+))?$/u.exec(path)
   // Risk's scopes, past its own page (MANAGED_PAGES).
   if (!match) return parseRiskRoute(path) ?? null
@@ -314,7 +312,7 @@ export function parseManagedRoute(url) {
 export function resolveManagedRoute(route, teams, adminBundles = []) {
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     const matches = teams.filter(team => team.slug === route.teamSlug)
-    return matches.length === 1 ? { view: route.view, teamId: matches[0].id, ...dependencyTabField(route) } : null
+    return matches.length === 1 ? { view: route.view, teamId: matches[0].id, ...dependencyFields(route) } : null
   }
   if (route.view === 'bundles') {
     const { teamSlug, bundleSlug, compareSlug, compareMode, ...rest } = route
@@ -353,7 +351,7 @@ export function resolveManagedRoute(route, teams, adminBundles = []) {
 export function managedRouteForIds(route, teams, adminBundles = []) {
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     const team = teams.find(entry => entry.id === route.teamId)
-    const result = { view: route.view, teamSlug: team?.slug, ...dependencyTabField(route) }
+    const result = { view: route.view, teamSlug: team?.slug, ...dependencyFields(route) }
     return team?.slug && resolveManagedRoute(result, teams) ? result : null
   }
   if (route.view === 'bundles') {

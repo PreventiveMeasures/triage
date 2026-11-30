@@ -127,6 +127,7 @@ export interface State {
   bundleDetails: unknown
   bundleDetailsTab: string
   teamDependenciesTab: 'pulls' | 'versions' | 'branch' | 'reviews'
+  teamDependenciesReview: { repoId: number, number: number } | null
   teamDependenciesSort: 'newest' | 'updated' | 'fewest'
   teamDependenciesAllBranches: boolean
   teamDependenciesDrafts: boolean
@@ -607,6 +608,10 @@ export const state: State = store<State>({
   // address names it, /team/<slug>/dependencies[/<tab>]: the one last
   // picked, which its header tab opens again.
   teamDependenciesTab: 'pulls',
+  // The pull request whose versions its Dependencies review together
+  // (pull-dependency-review.js), as its address names it,
+  // /team/<slug>/dependencies/review/<repo id>/<number>; none on its sub-tabs.
+  teamDependenciesReview: null,
   // How its Pull requests sub-tab orders them (team-dependencies.js): the
   // newest opened first, the latest updated first, or those adding fewest
   // versions to review first.

@@ -712,7 +712,10 @@ const REPORT_CLICKS = [
   }],
   [near(['reports', 'bundles', 'repositories', 'dependencies', 'risk'].map(kind => `[data-action="workspace-${kind}"]`).join(', ')), (el) => {
     const kind = el.dataset.action.slice('workspace-'.length)
-    if (state.currentView !== `workspace-${kind}`) void switchToWorkspaceContent(state.currentManagedTeam ?? state.currentWorkspace, kind)
+    // Dependencies' tab, from a pull request's versions reviewed together, opens its sub-tabs again.
+    if (state.currentView !== `workspace-${kind}` || kind === 'dependencies' && state.teamDependenciesReview) {
+      void switchToWorkspaceContent(state.currentManagedTeam ?? state.currentWorkspace, kind)
+    }
   }],
   [near('[data-action="workspace-findings"]'), () => {
     if (state.currentView === 'findings') return

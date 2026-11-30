@@ -2,7 +2,8 @@
 // /team/<slug>/dependencies[/<tab>]: the open pull requests whose versions
 // want reviews, in the order picked (SORTS), each version listed under one
 // of those reviewing it alike, dimmed under the rest, red where it lacks a
-// review made in another (standings); every version they add wanting one;
+// review made in another (standings), each card linking those the reader
+// reviews to review together (pull-dependency-review.js); every version they add wanting one;
 // what each default branch locks wanting one; and the reviews published to
 // the team (dependency-review-list.js). Repositories not held are read in
 // one request (GET /api/teams/:id/dependencies), each as its lines come, its
@@ -18,8 +19,8 @@ import { styleMap } from './style-map.js'
 import { StateElement } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { fetchTeamDependencies, fetchTeamReviewChanges } from './client-managed.js'
-import { UNSUPPORTED_WHY, addedVersions, checked, heldPullDependencies, isPending, passedByComments, pullDependencies, readsDependencies, reviewFailures, reviewOf, seedPullDependencies,
-  staleReviews, subscribePullDependencies, unreviewedVersions, versionKey } from './pull-dependencies.js'
+import { UNSUPPORTED_WHY, addedVersions, checked, heldPullDependencies, isPending, passedByComments, pullDependencies, readsDependencies, reviewFailures, reviewOf, reviewableVersions,
+  seedPullDependencies, staleReviews, subscribePullDependencies, unreviewedVersions, versionKey } from './pull-dependencies.js'
 import { openRepositoryItemDialog } from './lazy-dialogs.js'
 import { icon } from './repository-tiles.js'
 import { sourcePackageIcon } from './source-file-icon.js'
@@ -576,6 +577,19 @@ class TeamDependencies extends StateElement {
     openRepositoryItemDialog({ repository: { repoId: repo.repoId, repo: repo.name }, target: { number: item.number, preview: { ...item, kind: 'pulls' } } })
   }
 
+  // The route of a pull request's versions reviewed together (pull-dependency-review.js).
+  reviewRoute({ repo, item }) {
+    return managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: repo.repoId, number: item.number } }, state.managedTeams)
+  }
+
+  // Opened in place, by a plain click; held with a key, as a link opens elsewhere.
+  reviewTogether(event, pull) {
+    const route = this.reviewRoute(pull)
+    if (!route || !managedHistory?.active || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    void managedHistory.navigate(route)
+  }
+
   // Rows of `items`, all where as many as `upTo`, else `folded` till the rest
   // are asked for, under `key`; those listed under other pull requests (`same`) dimmed.
   rows(key, items, row, [upTo, folded] = SHOWN_VERSIONS, same = false) {
@@ -762,6 +776,8 @@ class TeamDependencies extends StateElement {
       const others = unreviewedVersions(pull.entry)
       const href = `https://github.com/${pull.repo.name}/pull/${pull.item.number}`
       const opened = !covered || this._open.has(`${key}:covered`)
+      // Its versions the reader reviews here, to review together.
+      const reviewable = reviewableVersions(pull.entry).length, together = reviewable > 0 ? managedRoutePath(this.reviewRoute(pull)) : null
       return html`<li class="team-deps-pull${covered ? ' is-covered' : ''}">
         <div class="team-deps-pull-top">${covered ? html`<button type="button" class="team-deps-fold" aria-expanded=${String(opened)} aria-label=${`${named(pull)}’s versions`}
           @click=${() => this.toggle(`${key}:covered`)}>${CHEVRON}</button>` : nothing}<a class="team-deps-pull-head" href=${href} target="_blank" rel="noopener noreferrer" @click=${event => this.open(event, pull)}>
@@ -773,7 +789,8 @@ class TeamDependencies extends StateElement {
             : pull.size === 0 ? html`<span class="team-deps-count is-wanted">${plural(pull.others, 'other version')} unreviewed</span>`
             : deps(pull)}
         </a>${pull.entry.formatted ? html`<dependency-review-copy .text=${pull.entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>`
-          : nothing}</div>
+          : nothing}${together ? html`<a class="team-deps-together" href=${together} data-tooltip=${`Review ${reviewable === 1 ? 'its version' : `its ${plural(reviewable, 'version')} together`}`}
+          @click=${event => this.reviewTogether(event, pull)}>Review</a>` : nothing}</div>
         ${opened ? html`${this.rows(`${key}:own`, listed, row(pull))}
         ${pull.untold > 0 ? html`<p class="team-deps-quiet">and ${plural(pull.untold, 'more version')} past those listed</p>` : nothing}
         ${this.rows(`${key}:same`, same, row(pull), covered ? SHOWN_VERSIONS : SHOWN_SAME, true)}

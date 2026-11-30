@@ -308,6 +308,13 @@ export function reviewOf(pkg, review) {
   return pkg.reviews >= review.required && !pkg.rejected ? 'passed' : 'wanted'
 }
 
+// The versions an answer adds that its reader reviews here, each on its
+// review page or all together (pull-dependency-review.js): of npm's registry,
+// wanting reviews where they may publish one (`canReview`), a patched one's
+// patch file known, as it is read at the commit its lockfiles were (`head`).
+export const reviewableVersions = answer => answer.review?.canReview ? addedVersions(answer).versions.filter(pkg => pkg.source === 'registry' && pkg.version
+  && reviewOf(pkg, answer.review) === 'wanted' && (!pkg.patch || Boolean(pkg.patch.path && answer.head))) : []
+
 // Whether `pkg` passes by its pull request's comments alone (`byComments`),
 // which its reviewed dependencies take in only once merged.
 export const passedByComments = (pkg, review) => Boolean(review?.byComments) && pkg.commented > 0 && !pkg.reviewed && reviewOf(pkg, review) === 'passed'

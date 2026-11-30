@@ -34,6 +34,7 @@ import { APP_AGENTS } from './app-agents.ts'
 import { usesOfKey } from '../risk/index.js'
 import { actionsLines } from './repository-actions.ts'
 import { SHA } from './github-values.ts'
+import { serveDependencyFixtures } from './test-server-dependencies.ts'
 
 const host = process.env['MANAGED_TEST_HOST'] ?? '127.0.0.1'
 const port = Number(process.env['MANAGED_TEST_PORT'] ?? 8766)
@@ -258,7 +259,7 @@ function serveBundleDependencyReview(path: string, res: ServerResponse): boolean
 
 const teamFixtures = [
   {
-    id: 'fixture-team', slug: 'fixture-team', name: 'Security fixtures',
+    id: 'fixture-team', slug: 'fixture-team', name: 'Security fixtures', dependencyReview: true,
     reportIds: ['fixture-report-1', 'fixture-report-2', 'fixture-report-3', 'fixture-report-md', 'fixture-links'],
     repoLinks: [{ repoId: 101, path: '' }, { repoId: 102, path: 'services/worker' }],
     memberIds: ['fixture-user', 'fixture-alex', 'fixture-riley'],
@@ -345,6 +346,8 @@ const currentTeams = () => teamFixtures.map((team) => ({
   slug: team.slug,
   name: team.name,
   permissions: { dependencies: true, security: true },
+  // Its Dependencies, and the reviews published to it (test-server-dependencies.ts).
+  ...'dependencyReview' in team ? { dependencyReview: team.dependencyReview } : {},
   repos: team.repoLinks.map(link => ({ ...linkedRepo(link), path: link.path || null })),
   reports: teamReportRefs(team),
   bundles: bundles.filter(bundle => bundle.visible || manages).filter(bundle => team.repoLinks.some(link => linkReaches(link, bundle))).map((bundle) => ({ id: bundle.id, slug: bundle.slug, kind: bundle.kind, visible: bundle.visible, integrity: bundle.integrity, byteSize: bundle.byteSize, repoId: bundle.repoId!, repoDirectory: bundle.repoDirectory, filename: bundle.filename, repoFullName: repoById(bundle.repoId)?.fullName ?? '' })),
@@ -1632,6 +1635,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     else send405(res)
     return
   }
+  // A team's Dependencies and the reviews of their versions; the team's
+  // repositories it reviews, those it holds whole.
+  if (serveDependencyFixtures(req, url, res, { user: { id: 'fixture-user', login: 'managed-preview', name: fixtureProfile().name },
+    teams: teamFixtures.filter(team => 'dependencyReview' in team).map(team => ({ id: team.id, name: team.name,
+      repoIds: team.repoLinks.map(link => link.path ? -link.repoId : link.repoId).map(Math.abs) })), readJson, sendJson })) return
   if (url.pathname.startsWith('/api/auth/profile')) { void handleProfile(req, res, method, url.pathname).catch(() => sendJson(res, 400, { error: 'bad-request' })); return }
   if (serveFixtureFeed(url.pathname, res) || serveBundleDependencyReview(url.pathname, res) || serveBundleValidation(url.pathname, method, res) || serveTeamReports(url, res) || serveNpmFixture(req, url, method, res) || appAvatarFixture(url, method, res)) return
   if (url.pathname === '/api/reports/query') {

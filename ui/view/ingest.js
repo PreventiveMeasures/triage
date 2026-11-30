@@ -541,8 +541,9 @@ export function switchToManagedDeduplication(id) {
 
 // A workspace's or team's list of its `kind`: its reports or bundles, or a
 // team's repositories or dependencies, these on their sub-tab `tab`, else
-// the one last picked.
-export async function switchToWorkspaceContent(id, kind, { history = true, tab = state.teamDependenciesTab } = {}) {
+// the one last picked, or a pull request's versions reviewed together
+// (`pullReview`, `{ repoId, number }`) in place of its sub-tabs.
+export async function switchToWorkspaceContent(id, kind, { history = true, tab = state.teamDependenciesTab, pullReview = null } = {}) {
   const managed = isManagedUiMode()
   if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false
   const view = `workspace-${kind}`
@@ -552,9 +553,12 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   if (!parent || kind === 'dependencies' && (parent.dependencyReview !== true || !DEPENDENCY_TABS.has(tab))) return false
   if (kind === 'risk' && !canScanTeamRisk(state.managedSession)) return false
   if (managed && history && managedHistory.active) {
-    return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab } : {} }, state.managedTeams))
+    return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? pullReview ? { pullReview } : { dependencyTab: tab } : {} }, state.managedTeams))
   }
-  if (kind === 'dependencies') state.teamDependenciesTab = tab
+  if (kind === 'dependencies') {
+    if (!pullReview) state.teamDependenciesTab = tab
+    state.teamDependenciesReview = pullReview ? { repoId: pullReview.repoId, number: pullReview.number } : null
+  }
   const workspaceId = managed ? `managed-team:${id}` : id
   const gen = beginViewNavigation()
   closeSessionsExcept(new Set())

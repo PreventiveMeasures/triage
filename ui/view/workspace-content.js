@@ -23,9 +23,11 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     const session = state.managedSession
     // `risk` where the reader scans its risk, a scan theirs alone: another
     // session's or role's scans afresh.
+    // `pullReview`, the pull request whose versions its Dependencies review
+    // together, where its address names one, by `session`.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true,
-      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null }
+      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -124,12 +126,21 @@ function repositoryRowTemplate(item) {
     : html`<div class="workspace-content-row">${content}</div>`}</li>`
 }
 
-export function renderWorkspaceContent(context, kind) {
+// `compared`, the template it is handed once Compare's bundle, which draws a
+// pull request's versions reviewed together, is here (compare-load.js
+// withCompare, as render.js hands it).
+export function renderWorkspaceContent(context, kind, compared = template => template()) {
   if (!context) return html`<p class="workspace-content-empty">This workspace is no longer available.</p>`
   const view = `workspace-${kind}`
+  // Its Dependencies' sub-tabs, or a pull request's versions reviewed
+  // together (pull-dependency-review.js, in Compare's bundle), one element a
+  // team, pull request and reader.
   if (kind === 'dependencies' && context.scope === 'team') {
-    return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
-      ${context.dependencyReview ? html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
+    const pull = context.pullReview, session = context.session
+    return html`<section class=${`workspace-content-view${pull && context.dependencyReview ? ' is-pull-review' : ''}`}>${teamHeaderTemplate(context, view)}
+      ${context.dependencyReview ? pull ? keyed(JSON.stringify([context.id, pull.repoId, pull.number, session?.id, session?.role]), compared(() => html`<pull-dependency-review
+          .team=${context.id} .repositories=${context.repositories} .pull=${pull} .session=${session}></pull-dependency-review>`))
+        : html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
   }
   // Its repositories' risk, as Manage's Risk scans a team's (one element a

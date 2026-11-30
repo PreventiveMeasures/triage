@@ -1328,7 +1328,7 @@ function renderImpl() {
     const kind = state.currentView.slice(10)
     const context = workspaceContent(state, listWorkspaces(), getKind)
     const slot = ensureReportSlot('workspace-content-slot')
-    litRender(renderWorkspaceContent(context, kind), slot)
+    litRender(renderWorkspaceContent(context, kind, withCompare), slot)
     document.title = context ? `${context.title} — ${kind}` : `DeepView — ${kind}`
     return
   }

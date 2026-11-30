@@ -599,9 +599,11 @@ export class BundleCompareCode extends LitElement {
     return this._layout(rail, current, main)
   }
 
+  // Its rail beside the file shown, but where a page draws a tree of its
+  // own beside it (`extensions.rail` false: pull-dependency-review.js).
   _layout(rail, current, main) {
     return html`<div class="bundle-code-view bundle-compare-code">
-      ${this._renderRail(rail, current)}
+      ${this.extensions?.rail === false ? nothing : this._renderRail(rail, current)}
       <div class="bundle-code-main">${main}</div>
     </div>`
   }
