@@ -85,6 +85,7 @@ A file made executable, or no longer, is a changed file too, marked +x or −x: 
 In Code, a JavaScript or TypeScript file that is not text (not UTF-8, or holding a NUL) is told as code node runs all the same, not as a binary file, though no text diff of it is shown.
 
 In Code, the pretty-print toggle is offered wherever formatting changes the diff, and on any JSON file, with its three states, as in Review.
+Where neither side is minified, formatting changes a file's diff where its printed copies' diff changes fewer words and marks, a semicolon or quotes say, wherever on a line they are, or as many in fewer lines (indentation alone): a line count alone would keep a semicolon added to a line changed otherwise.
 For JavaScript minified on both sides, lines that differ only in names the minifier renamed are drawn faint and counted apart.
 **Hide renamed names** gives the old side the new side's names; where either side reads names (`.name`, `.toString`, `.stack`), or a script's top-level names were renamed as its own (globals where it runs as a classic script), a note warns that values may change.
 The viewer draws the server's diff only where its blocks take the old side to the new one as shown.

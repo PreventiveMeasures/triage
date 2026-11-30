@@ -460,6 +460,22 @@ test('a file whose copies diff in as many lines as it is not offered pretty-prin
   assert.match(on, /class="add">\+1<\/span><span class="del">−1/u)
 })
 
+test('a file given a semicolon on a line changed otherwise is offered pretty-printed: its copies diff in as many lines, but change less', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('src/semi.js', [{ 'src/semi.js': 'export const a = 1\nexport const n = 1\n' }, { 'src/semi.js': 'export const a = 1\nexport const n = 2;\n' }])
+  element.base.managedId = 'b93'
+  element.other.managedId = 'b94'
+  pretty.set('b93:src/semi.js', 'export const a = 1;\nexport const n = 1;\n')
+  pretty.set('b94:src/semi.js', 'export const a = 1;\nexport const n = 2;\n')
+  assert.equal(await untilPrinted(element, 'src/semi.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printing takes the semicolon out of its diff')
+  state.bundleSourcePretty = 'indented'
+  const on = renderText(element.render())
+  assert.match(on, /aria-pressed=true aria-busy= aria-label="Pretty-print"/u)
+  assert.match(on, /const a = 1;/u, 'its printed copy')
+  assert.match(on, /class="add">\+1<\/span><span class="del">−1/u)
+})
+
 test('minified JSON is offered pretty-printed at once in any comparison, printed by the viewer, indented then folded', t => {
   t.after(() => { state.bundleSourcePretty = false })
   const json = v => `${JSON.stringify({ items: Array.from({ length: 60 }, (_, id) => ({ id, name: `item ${id}` })), v })}\n`
