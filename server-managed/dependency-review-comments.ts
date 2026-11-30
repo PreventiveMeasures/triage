@@ -119,9 +119,13 @@ function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: str
 // `lookup` fails to answer of keeps its review. Where the host reads reviews
 // of comments (`parseComments`), what a review was compared with is its to
 // weigh, so one compared with any version is given.
+// With it, the versions it is of (`versions`), as the client tells them:
+// those wanting it, each once, by its name, version and patch, so that one
+// listing them can tell whether it copies any it shows.
+export interface CopiedVersion { name: string; version: string; patch?: { hash: string } }
 export async function formattedPull(reviewed: ReviewedDependencies | null, db: Pick<DependencyReviewStore, 'listOwnDependencyReviewsById'>, user: string,
   told: PullDependencies, state: RepoReviewState | null, pullRequest: { repository: string; number: number }, commented: PublishedReview[] = [],
-  bases: Map<string, ReviewedBase> = new Map()): Promise<string | null> {
+  bases: Map<string, ReviewedBase> = new Map()): Promise<{ text: string; versions: CopiedVersion[] } | null> {
   if (!reviewed?.formatDependencyReviews || !state) return null
   const mine = ownOfPull(told, state.reviews, user, reviewed.parseComments !== undefined, bases)
   if (mine.size === 0) return null
@@ -135,9 +139,20 @@ export async function formattedPull(reviewed: ReviewedDependencies | null, db: P
     return stance.time > review.time && !ACCEPTING.has(stance.status) && ACCEPTING.has(review.status)
       && !made.some(one => one.time === stance.time && one.status === review.status)
   }
-  const ids = [...mine].filter(([, { review, pkgs }]) => pkgs.some(pkg => !passed.has(askedOf(pkg)[0]) && !posted(review, pkg))).map(([id]) => id)
-  if (ids.length === 0) return null
+  // Those wanting a comment of each review given, by its id.
+  const wanting = new Map([...mine].map(([id, { review, pkgs }]) => [id, pkgs.filter(pkg => !passed.has(askedOf(pkg)[0]) && !posted(review, pkg))] as const)
+    .filter(([, pkgs]) => pkgs.length > 0))
+  if (wanting.size === 0) return null
+  const ids = [...wanting.keys()]
   const reviews: DependencyReview[] = []
   for (let at = 0; at < ids.length; at += REVIEWS_AT_ONCE) reviews.push(...await db.listOwnDependencyReviewsById(user, ids.slice(at, at + REVIEWS_AT_ONCE)))
-  return formatOwn(reviewed, user, reviews, pullRequest)
+  const text = await formatOwn(reviewed, user, reviews, pullRequest)
+  if (text === null) return null
+  const versions = new Map<string, CopiedVersion>()
+  for (const review of reviews.filter(one => ownPublished(one, user))) {
+    for (const pkg of wanting.get(review.id) ?? []) {
+      versions.set(`${pkg.name}@${pkg.version}\0${pkg.patchHash ?? ''}`, { name: pkg.name, version: pkg.version ?? '', ...pkg.patchHash ? { patch: { hash: pkg.patchHash } } : {} })
+    }
+  }
+  return { text, versions: [...versions.values()] }
 }

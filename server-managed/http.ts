@@ -2763,10 +2763,13 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
     wantedIn })
   askBuilds(deps, wanted, wantedIn, wants)
   // The comment the host formats of the reader's reviews of its versions, for
-  // its copy button, but those its comments make of theirs already.
+  // its copy button, but those its comments make of theirs already; with the
+  // versions it is of, whence a team's Dependencies hides it where it copies
+  // only those another pull request lists.
   const formatted = await formattedPull(reviewed, deps.db, user.id, told, state, { repository: fullName, number }, commented, bases)
   const intoOther = review && defaultBranch !== null && typeof answered.value.baseRef === 'string' && answered.value.baseRef !== defaultBranch
-  return { value: { number: told.number, ...dependencies, ...formatted ? { formatted } : {}, ...intoOther ? { intoOther } : {} }, kept: answered.kept && held !== null && !asked.github }
+  return { value: { number: told.number, ...dependencies, ...formatted ? { formatted: formatted.text, formattedVersions: formatted.versions } : {}, ...intoOther ? { intoOther } : {} },
+    kept: answered.kept && held !== null && !asked.github }
 }
 
 // What the stasis.config.json files repository `repoId`'s review holds to

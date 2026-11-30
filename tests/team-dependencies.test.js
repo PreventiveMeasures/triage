@@ -479,10 +479,14 @@ test('a version several pull requests add: listed under one of those reviewing i
   pulls[14] = { items: Array.from({ length: 15 }, (_, at) => pull(at + 1)), more: false }
   Object.assign(dependencies, {
     // Reviewed alike in three: the two adding it alone leave as many reviews, the newer listing it, the other set apart; the one adding more tells it under that one.
-    '14#1': adds(wants('alike', by('ann')), wants('solo')),
+    // The reader's reviews to copy of both, the one others list and its own: copied still.
+    '14#1': { ...adds(wants('alike', by('ann')), wants('solo')), formatted: 'Reviewed alike, solo', formattedVersions: [{ name: 'alike', version: '1.0.0' }, { name: 'solo', version: '1.0.0' }] },
     // Its lockfiles lock another version wanting reviews, which no other lists.
-    '14#2': { cut: false, review: { ...three, unreviewed: 1 }, formatted: 'Reviewed alike', lockfiles: [dir({ added: [wants('alike', by('ann'))], unreviewed: [wants('before')] })] },
-    '14#3': adds(wants('alike', by('ann'))),
+    // The reader's review to copy of the one others list alone: none to copy, as it is reviewed under that one.
+    '14#2': { cut: false, review: { ...three, unreviewed: 1 }, formatted: 'Reviewed alike', formattedVersions: [{ name: 'alike', version: '1.0.0' }],
+      lockfiles: [dir({ added: [wants('alike', by('ann'))], unreviewed: [wants('before')] })] },
+    // The one listing it, the reader's review of it to copy there.
+    '14#3': { ...adds(wants('alike', by('ann'))), formatted: 'Reviewed alike', formattedVersions: [{ name: 'alike', version: '1.0.0' }] },
     // One holds a review the other lacks, which holds one too: the one lacking it red, the other as it was. The review lacked is the reader's.
     '14#4': adds(wants('part', by('ann'))),
     '14#5': adds(wants('part', by('ann', 'bo'))),
@@ -495,7 +499,8 @@ test('a version several pull requests add: listed under one of those reviewing i
     // Two hold no review of it, a third one: those holding none never red, but unreviewed, dimmed under the one holding one.
     '14#10': adds(wants('none')),
     '14#11': adds(wants('none', by('ann'))),
-    '14#12': adds(wants('none')),
+    // Its reviews to copy told, as kept before, without the versions they are of: copied still.
+    '14#12': { ...adds(wants('none')), formatted: 'Reviewed none' },
     // One holding no review of what the two above differ on: under the first of them, as none holds every review.
     '14#13': adds(wants('differ')),
     // One adding a version with a review in its comments, one published to the team not counting of it there, as compared with a version it doesn't replace;
@@ -549,8 +554,12 @@ test('a version several pull requests add: listed under one of those reviewing i
     const apart = apartOf(text)
     const aside = ['m#13', 'm#12', 'm#10', 'm#8', 'm#2']
     assert.deepEqual(apart.map(nameOf), aside, 'in the order picked')
-    assert.match(apart[4], /<button type="button" class="team-deps-fold" aria-expanded=false aria-label=m#2’s versions\s[^]*>m#2<[^]*>Pull 2<\/span>\s*<span class="team-deps-count is-wanted">1 other unreviewed<\/span>\s*<span class="team-deps-under">m#3<\/span>\s*<\/a><dependency-review-copy \.text=Reviewed alike /u,
-      'its head alone, naming the one listing its versions, the reader\'s reviews of them to copy still; and how many other versions its lockfiles lock want reviews, which none else lists')
+    assert.match(apart[4], /<button type="button" class="team-deps-fold" aria-expanded=false aria-label=m#2’s versions\s[^]*>m#2<[^]*>Pull 2<\/span>\s*<span class="team-deps-count is-wanted">1 other unreviewed<\/span>\s*<span class="team-deps-under">m#3<\/span>\s*<\/a>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
+      'its head alone, naming the one listing its versions; and how many other versions its lockfiles lock want reviews, which none else lists')
+    assert.doesNotMatch(apart[4], /dependency-review-copy/u, 'the reader\'s review to copy, of one the other lists alone, not offered')
+    assert.match(apart[1], /<\/a><dependency-review-copy \.text=Reviewed none /u, 'one told without the versions it copies offered still')
+    assert.match(card(1), /<\/a><dependency-review-copy \.text=Reviewed alike, solo /u, 'one copying its own too offered')
+    assert.match(card(3), /<\/a><dependency-review-copy \.text=Reviewed alike /u, 'offered by the one listing it')
     assert.match(apart[3], /<span class="team-deps-under">m#9<\/span>/u, 'one reviewed by the same reviewer, her login cased otherwise, alike')
     assert.match(apart[1] + apart[2], /<span class="team-deps-under">m#11<\/span>[^]*<span class="team-deps-under">m#11<\/span>/u, 'each holding no review under the one holding one')
     assert.match(apart[0], /<span class="team-deps-under">m#7<\/span>/u, 'one holding none of what two differ on under the first of them')

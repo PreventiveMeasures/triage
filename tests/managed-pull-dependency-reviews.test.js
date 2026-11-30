@@ -849,9 +849,17 @@ test('where the host formats dependency reviews, a pull request tells the reader
   await publish(db, users.bob, context('ms', '2.1.3', '2.1.2'), ['one'])
   github(t, PULL)
   const ask = who => send(`/api/admin/repositories/pull-dependencies?${new URLSearchParams({ repoId: '1', number: '5', review: '1' })}`, { who })
-  assert.equal((await ask('alice')).body.formatted, 'ms@2.1.3 by alice', 'hers alone, though bob\'s passes it too')
+  const hers = (await ask('alice')).body
+  assert.equal(hers.formatted, 'ms@2.1.3 by alice', 'hers alone, though bob\'s passes it too')
+  assert.deepEqual(hers.formattedVersions, [{ name: 'ms', version: '2.1.3' }], 'with the versions it is of')
+  const { checked } = await import('../ui/view/pull-dependencies.js')
+  const read = answer => checked(JSON.parse(JSON.stringify(answer)))
+  assert.deepEqual([read(hers).formatted, read(hers).formattedVersions], [hers.formatted, [{ name: 'ms', version: '2.1.3' }]], 'as the client reads them')
+  assert.equal(Object.hasOwn(read({ ...hers, formattedVersions: [{ name: 'ms' }] }), 'formattedVersions'), false, 'none where one isn\'t a version')
+  assert.equal(Object.hasOwn(read({ ...hers, formatted: ' ' }), 'formattedVersions'), false, 'none where it copies nothing')
   assert.deepEqual(given.map(input => [input.pullRequest, input.reviews.map(review => review.reviewer)]), [[{ repository: 'org/repo', number: 5 }, ['alice']]])
-  assert.equal(Object.hasOwn((await ask('carol')).body, 'formatted'), false, 'one with no review of its versions told none')
+  const none = (await ask('carol')).body
+  assert.deepEqual([Object.hasOwn(none, 'formatted'), Object.hasOwn(none, 'formattedVersions')], [false, false], 'one with no review of its versions told none')
 })
 
 test('the reviews a pull request gives to copy leave out those the reader\'s own comments on it make already, and those of versions the host passes', async t => {
