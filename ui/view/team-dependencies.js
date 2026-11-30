@@ -9,7 +9,9 @@
 // one request (GET /api/teams/:id/dependencies), each as its lines come, its
 // pull requests' dependencies seeded into pull-dependencies.js and its line
 // counts into npm-delta.js; held a while (KEEP_MS), shown as they were while
-// read again, and read anew once a review is set anew. Where Stasis still
+// read again, and read anew once a review is set anew. Those not held at all
+// shown first as the server kept them from its last read of them for the
+// reader, however old, said so, while read again. Where Stasis still
 // builds a stasis.config.json a review holds to, a pull request awaiting it
 // is asked again alone, a default branch read again sooner; once built, a
 // version only a lockfile locks is marked (!). Each list shows those
@@ -65,10 +67,11 @@ const ontoDefault = (item, defaultBranch) => !defaultBranch || typeof item.base 
 const toldOf = (item, defaultBranch) => ontoDefault(item, defaultBranch) && item.draft !== true
 // A pull request's dependencies as the team's read told them, else still to
 // be told; one awaiting a Stasis build, or whose versions' reviews changed
-// (`stale`, staleReviews), asked again alone.
-function pullEntry(repoId, number) {
+// (`stale`, staleReviews), asked again alone, but while the team's read is
+// to tell it (`told`).
+function pullEntry(repoId, number, told = false) {
   const held = heldPullDependencies(repoId, number, true)
-  return held?.pending || held?.stale ? pullDependencies(repoId, number, true, { background: true }) : held ?? TELLING
+  return !told && (held?.pending || held?.stale) ? pullDependencies(repoId, number, true, { background: true }) : held ?? TELLING
 }
 // How often a tab showing asks whether reviews counting for its team's
 // repositories changed, while its page is seen; and how long before its
@@ -89,6 +92,8 @@ const inFlight = new Map()
 // The team each tab shows, by its element.
 const showing = new Map()
 let sweeping = false
+// Whether the next read is to ask for nothing kept, a review set anew since.
+let anew = false
 const changed = () => { for (const notify of listeners) notify() }
 // The reads in flight stopped, and with them what is held, as another session or role reads.
 const stopReads = { clear: () => { for (const read of inFlight.keys()) read.abort(); inFlight.clear() } }
@@ -106,6 +111,7 @@ function stopUnshown() {
 globalThis.addEventListener?.('dependency-review-changed', () => {
   held.clear()
   stopReads.clear()
+  anew = true
   changed()
 })
 
@@ -114,27 +120,35 @@ globalThis.addEventListener?.('dependency-review-changed', () => {
 // then 'ready' with its default branch's dependencies (`branch`, null where
 // no review is in effect for the reader), its open `pulls` (with `error`
 // where not all were read) and those still to be told (`telling`), or
-// 'error'; one grown old shown as it was while read again (`refreshing`).
+// 'error'; one grown old shown as it was while read again (`refreshing`), as
+// is one not held but kept by the server, from when it was read (`kept`),
+// asked for where any is not held, but once a review is set anew.
 function teamRepositories(team, repoIds) {
   const data = sessionHeld()
   const asked = []
+  let unheld = false
   const entries = repoIds.map(repoId => {
     const entry = data.get(repoId)
     if (entry && Date.now() < entry.until) return entry
     const loading = entry?.status === 'ready' ? { ...entry, until: Number.POSITIVE_INFINITY, telling: null, refreshing: true }
       : { status: 'loading', until: Number.POSITIVE_INFINITY }
+    unheld ||= loading.status === 'loading'
     data.set(repoId, loading)
     asked.push(repoId)
     return loading
   })
-  if (asked.length > 0) readTeam(team, asked, asked.length === repoIds.length ? null : asked, RESUMES)
+  if (asked.length > 0) {
+    readTeam(team, asked, asked.length === repoIds.length ? null : asked, RESUMES, unheld && !anew)
+    anew = false
+  }
   return entries
 }
 
 // Repositories `asked` read in one request (only `repoIds` where given), each
-// held as its lines tell it; those the server's time left asked again,
-// `resumes` times at most.
-function readTeam(team, asked, repoIds, resumes) {
+// held as its lines tell it, as the server kept it first where asked
+// (`kept`) and none is held of it; those the server's time left asked again,
+// `resumes` times at most, nothing kept asked for.
+function readTeam(team, asked, repoIds, resumes, kept = false) {
   // Each one's entry as this read last held it, those it told all of left out.
   const current = new Map(asked.map(repoId => [repoId, held.get(repoId)]))
   const set = (repoId, entry) => {
@@ -142,17 +156,28 @@ function readTeam(team, asked, repoIds, resumes) {
     if (held.get(repoId) === entry && entry.telling) current.set(repoId, entry)
     else current.delete(repoId)
   }
+  // One kept shown while this read is still to tell it.
+  const keep = (repoId, entry) => {
+    if (held.get(repoId) !== current.get(repoId)) return
+    held.set(repoId, entry)
+    current.set(repoId, entry)
+  }
   const controller = new AbortController()
   inFlight.set(controller, team)
   let unread = null
+  // Those this read told, of which nothing kept is shown.
+  const told = new Set()
   fetchTeamDependencies(team, line => {
     if (controller.signal.aborted) return
     if (typeof line.done === 'boolean') unread = line.done ? [] : (Array.isArray(line.unread) ? line.unread : [])
     else if (current.has(line.repoId)) {
-      toldLine(line, current.get(line.repoId), entry => set(line.repoId, entry))
+      if (typeof line.kept !== 'number') {
+        told.add(line.repoId)
+        toldLine(line, current.get(line.repoId), entry => set(line.repoId, entry))
+      } else if (!told.has(line.repoId) && current.get(line.repoId).status === 'loading') keptLine(line, entry => keep(line.repoId, entry))
       changed()
     }
-  }, { repoIds, signal: controller.signal }).then(() => {
+  }, { repoIds, kept, signal: controller.signal }).then(() => {
     const again = (unread ?? []).filter(repoId => current.has(repoId)), resuming = again.length > 0 && resumes > 0
     for (const [repoId, entry] of [...current]) {
       if (resuming && again.includes(repoId)) continue
@@ -179,6 +204,17 @@ function readTeam(team, asked, repoIds, resumes) {
 const failedRead = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
 const unreviewed = () => ({ status: 'ready', until: Date.now() + KEEP_MS, branch: null })
 
+// A repository's default branch's dependencies (`branch`, checked) and open
+// pull requests as a line tells them, held ready; and those of the pull
+// requests the team's read tells (`told`).
+function readyOf(branch, pulls) {
+  const items = (Array.isArray(pulls?.items) ? pulls.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0)
+  const defaultBranch = typeof pulls?.defaultBranch === 'string' && pulls.defaultBranch ? pulls.defaultBranch : null
+  const unread = typeof pulls?.error === 'string' && pulls.error ? { error: pulls.error } : {}
+  return { entry: { status: 'ready', branch, pulls: { items, more: pulls?.more === true, ...unread, ...defaultBranch ? { defaultBranch } : {} }, ...branch.pending ? { pending: true } : {} },
+    told: new Set(items.filter(item => readsDependencies(item) && toldOf(item, defaultBranch)).map(item => item.number)) }
+}
+
 // What repository line `line` tells of one held as `entry`, given to `hold`:
 // no review in effect, or why it couldn't be read; its default branch's
 // dependencies and open pull requests; or some of their dependencies,
@@ -194,16 +230,27 @@ function toldLine(line, entry, hold) {
       hold(failedRead(err.message))
       return
     }
-    const items = (Array.isArray(line.pulls?.items) ? line.pulls.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0)
-    const defaultBranch = typeof line.pulls?.defaultBranch === 'string' && line.pulls.defaultBranch ? line.pulls.defaultBranch : null
-    const unread = typeof line.pulls?.error === 'string' && line.pulls.error ? { error: line.pulls.error } : {}
-    hold(telling({ status: 'ready', branch, pulls: { items, more: line.pulls?.more === true, ...unread, ...defaultBranch ? { defaultBranch } : {} },
-      ...branch.pending ? { pending: true } : {} }, new Set(items.filter(item => readsDependencies(item) && toldOf(item, defaultBranch)).map(item => item.number))))
+    const ready = readyOf(branch, line.pulls)
+    hold(telling(ready.entry, ready.told))
   } else if (line.dependencies instanceof Map && entry.telling) {
     seedPullDependencies(line.repoId, line.dependencies, true)
     hold(telling(entry, new Set([...entry.telling].filter(number => !line.dependencies.has(number)))))
   }
 }
+// What a line the server kept of a repository (`kept`, when it was read)
+// tells, given to `hold`: its default branch's dependencies, open pull
+// requests and theirs, as told then, shown while the read tells them anew
+// (`refreshing`); its pull requests' held already old (seedPullDependencies).
+// One that can't be read shows nothing.
+function keptLine(line, hold) {
+  let branch
+  try { branch = checked(line.branch) } catch { return }
+  knowGithubUsers(line)
+  if (Array.isArray(line.deltas)) seedNpmDeltas(line.deltas)
+  if (line.dependencies instanceof Map) seedPullDependencies(line.repoId, line.dependencies, true, { kept: line.kept })
+  hold({ ...readyOf(branch, line.pulls).entry, until: Number.POSITIVE_INFINITY, telling: null, refreshing: true, kept: line.kept })
+}
+
 // One held with the pull requests still to be told, till none are; one not
 // all read, or awaiting a Stasis build (`pending`), read again sooner, the tab told then.
 function telling(entry, numbers) {
@@ -225,6 +272,14 @@ function untold(repoId, entry, failure) {
 }
 
 const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
+// How long ago `at` was, as the tab says when what it shows was read.
+function ago(at, now = Date.now()) {
+  const minutes = Math.floor((now - at) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${plural(minutes, 'minute')} ago`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${plural(hours, 'hour')} ago` : `${plural(Math.floor(hours / 24), 'day')} ago`
+}
 const pullName = ({ repo, item }) => `${repo.name}#${item.number}`
 // `map`'s entry for `key`, made first where it has none.
 const entryOf = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key)
@@ -619,11 +674,11 @@ class TeamDependencies extends StateElement {
     // alone, as the team's read tells none.
     const every = state.teamDependenciesAllBranches === true
     const drafts = state.teamDependenciesDrafts === true
-    const listing = reviewed.flatMap(({ repo, read }) => read.pulls.items.filter(readsDependencies).map(item => ({ repo, item, onto: ontoDefault(item, read.pulls.defaultBranch) })))
+    const listing = reviewed.flatMap(({ repo, read }) => read.pulls.items.filter(readsDependencies).map(item => ({ repo, read, item, onto: ontoDefault(item, read.pulls.defaultBranch) })))
     const intoOthers = listing.filter(({ onto }) => !onto).length
     const draftCount = listing.filter(({ item, onto }) => item.draft === true && (onto || every)).length
-    const pulls = listing.flatMap(({ repo, item, onto }) => (!onto && !every) || (item.draft === true && !drafts) ? []
-      : onto && item.draft !== true ? [{ repo, item, entry: pullEntry(repo.repoId, item.number) }]
+    const pulls = listing.flatMap(({ repo, read, item, onto }) => (!onto && !every) || (item.draft === true && !drafts) ? []
+      : onto && item.draft !== true ? [{ repo, item, entry: pullEntry(repo.repoId, item.number, read.refreshing === true || read.telling?.has(item.number) === true) }]
       : [{ repo, item, ...onto ? {} : { into: item.base }, entry: pullDependencies(repo.repoId, item.number, true, { background: true }) }])
     // Those shown, for reviews changed since to make those listing their versions stale (_askReviews).
     this._listed = pulls
@@ -658,6 +713,10 @@ class TeamDependencies extends StateElement {
       }
     }
     const reading = reads.some(({ read }) => read.status === 'loading') || pulls.some(({ entry }) => entry.status === 'loading')
+    // When the oldest of what is shown as the server kept it was read, while it is read again.
+    const kept = [...reads.map(({ read }) => read.kept), ...pulls.map(({ entry }) => entry.kept)].filter(Number.isFinite)
+    const keptAt = kept.length > 0 ? Math.min(...kept) : null
+    const busy = reading || keptAt !== null
     // Whether Stasis still builds what a stasis.config.json of theirs reaches.
     const building = pulls.some(({ entry }) => entry.pending) || reviewed.some(({ read }) => read.branch.pending)
     const failures = [...reads.filter(({ read }) => read.status === 'error').map(({ repo, read }) => [repo.name, read.error]),
@@ -708,21 +767,26 @@ class TeamDependencies extends StateElement {
     const failed = failures.map(([name, error]) => `${shorten(name)}: ${error}`)
     // The default branch's sub-tab where it wants reviews, or while read where picked.
     const picked = state.teamDependenciesTab
-    const tabs = TABS.filter(([kind]) => kind !== 'branch' || branches.length > 0 || reading && picked === 'branch')
+    const tabs = TABS.filter(([kind]) => kind !== 'branch' || branches.length > 0 || busy && picked === 'branch')
     const tab = tabs.some(([kind]) => kind === picked) ? picked : 'pulls'
     this._shown = tab
     const counts = { pulls: wanting.length, versions: adding.size, branch: branches.reduce((sum, { count }) => sum + count, 0) }
+    // What the line above the lists says first: when what it shows as kept
+    // was read, while read again; else that it is read, or how far Stasis is.
+    const status = keptAt === null ? reading ? html`<p class="team-deps-quiet" role="status">Reading their pull requests…</p>`
+      : building ? stasisProgress([...pulls.map(({ repo, entry }) => [repo.repoId, entry]), ...reviewed.map(({ repo, read }) => [repo.repoId, read.branch])]) : nothing
+      : html`<p class="team-deps-quiet" role="status" data-tooltip=${`As read ${new Date(keptAt).toLocaleString('en-US')}`}>Shown as read ${ago(keptAt)};
+        reading their pull requests again…</p>`
     // Above each sub-tab's lists but Reviews', one line, there whatever it
     // says lest what is under it move: reading and failures, the red rows'
     // key, and the order.
     return html`<div class="team-deps">
-      ${dialogTabs({ tabs: tabs.map(([id, label]) => ({ id, label: html`${label}${counts[id] == null || reading && counts[id] === 0 ? nothing
+      ${dialogTabs({ tabs: tabs.map(([id, label]) => ({ id, label: html`${label}${counts[id] == null || busy && counts[id] === 0 ? nothing
         : html`<span class="team-deps-tab-n">${counts[id].toLocaleString('en-US')}</span>`}` })), current: tab, prefix: 'team-deps', select: kind => this.pick(kind) })}
       <div class="team-deps-panel" role="tabpanel" id=${`team-deps-panel-${tab}`} aria-labelledby=${`team-deps-tab-${tab}`}>
       ${tab === 'reviews' ? withCompare(() => html`<dependency-review-list .session=${state.managedSession} .team=${this.team}></dependency-review-list>`) : html`
       <div class="team-deps-bar">
-        ${reading ? html`<p class="team-deps-quiet" role="status">Reading their pull requests…</p>`
-          : building ? stasisProgress([...pulls.map(({ repo, entry }) => [repo.repoId, entry]), ...reviewed.map(({ repo, read }) => [repo.repoId, read.branch])]) : nothing}
+        ${status}
         ${failed.length === 1 ? html`<p class="team-deps-quiet" data-tooltip=${failed[0]} role="alert">${failed[0]}</p>` : failed.length > 1
           ? html`<p class="team-deps-quiet" role="alert" data-tooltip=${failed.join('\n')} .tooltipContent=${html`<div class="compare-tip">
             <div class="compare-tip-head">Couldn’t be read</div>
@@ -739,13 +803,13 @@ class TeamDependencies extends StateElement {
           .map(([value, [label]]) => html`<button type="button" aria-pressed=${String(value === sort)} @click=${() => { state.teamDependenciesSort = value }}>${label}</button>`)}</span>`
           : nothing}
       </div>
-      ${!reading && reads.length > 0 && reviewed.length === 0 && failures.length === 0
+      ${!busy && reads.length > 0 && reviewed.length === 0 && failures.length === 0
         ? html`<p class="workspace-content-empty">None of this team’s repositories reviews its dependencies for you.</p>` : nothing}
       ${tab === 'branch' ? nothing : unchecked.map(({ repo, read }) => html`<p class="team-deps-quiet" role="alert">Only ${shorten(repo.name)}’s ${plural(read.pulls.items.length, 'open pull request')}
         updated latest are checked; its others aren’t.</p>`)}
-      ${reviewed.length === 0 ? nothing : tab === 'pulls' ? this.renderPulls(cards, adding, reading || building, unchecked.length + unread.length > 0, naming,
+      ${reviewed.length === 0 ? nothing : tab === 'pulls' ? this.renderPulls(cards, adding, busy || building, unchecked.length + unread.length > 0, naming,
         { others: !every && intoOthers > 0, drafts: !drafts && draftCount > 0 })
-        : tab === 'versions' ? this.renderVersions(adding, reading || building, naming) : branches.map(({ repo, read }) => this.renderBranch(repo, read, naming))}`}
+        : tab === 'versions' ? this.renderVersions(adding, busy || building, naming) : branches.map(({ repo, read }) => this.renderBranch(repo, read, naming))}`}
       </div>
     </div>`
   }

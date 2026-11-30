@@ -1127,6 +1127,31 @@ test('a team\'s Dependencies in one request: each repository as its own endpoint
   assert.equal((await read('/api/teams/two/dependencies')).status, 404, 'a team not hers')
 })
 
+test('a team\'s Dependencies keep what each repository told whole for its reader, told first where asked, a line each, before it is read again; none kept of another reader, nor under its review set anew, nor once it reviews nothing', async t => {
+  const { db, read } = await teamFixture(t)
+  const kept = '/api/teams/one/dependencies?kept=1'
+  const first = (await read(kept)).lines
+  assert.ok(!first.some(line => Object.hasOwn(line, 'kept')), 'none kept before it was read')
+  const shape = lines => lines.map(line => line.repoId === undefined ? 'done' : `${line.repoId}${Object.hasOwn(line, 'kept') ? ' kept' : line.dependencies ? ' dependencies' : ''}`)
+  const again = (await read(kept)).lines
+  assert.deepEqual(shape(again), ['2', '3', '1 kept', '1', '1 dependencies', 'done'], 'those read of no GitHub, then what is kept, together, then each read again')
+  const told = again[2], [, , branch, dependencies] = first
+  assert.ok(Number.isSafeInteger(told.kept) && told.kept <= Date.now(), 'when its read began')
+  assert.deepEqual(without(told), { repoId: 1, kept: told.kept, branch: branch.branch, pulls: branch.pulls, dependencies: dependencies.dependencies }, 'its lines as told, as one')
+  assert.deepEqual(Object.keys(told.users), ['alice'], 'with the app\'s users it names, as its lines are told')
+  assert.deepEqual(shape((await read()).lines), ['2', '3', '1', '1 dependencies', 'done'], 'none told unasked')
+  assert.equal((await read('/api/teams/one/dependencies?kept=0')).status, 400)
+  assert.deepEqual(shape((await read(kept, 'bob')).lines), ['2', '3', '1', '1 dependencies', 'done'], 'none of another reader\'s')
+
+  await db.setRepoDependencyReview(1, { enabled: true, required: 2, since })
+  assert.ok(!(await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'none under its review set anew')
+  assert.ok((await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'kept under it once read so')
+  t.mock.method(db, 'repoDependencyReviewState', () => Promise.resolve(null))
+  assert.deepEqual(shape((await read(kept)).lines), ['2', '3', '1 kept', '1', 'done'], 'shown till told it reviews nothing for her')
+  t.mock.restoreAll()
+  assert.ok(!(await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'kept no more once it told so')
+})
+
 test('a team\'s Dependencies read a repository\'s open pull requests in pages of their own, of less each than its Pull requests tab\'s; those carrying its dependencies label alone, where it has one, by its name as it has it', async t => {
   const issues = '/api/admin/repositories/issues?repoId=1&kind=pulls&state=open'
   const pagesOf = async label => {

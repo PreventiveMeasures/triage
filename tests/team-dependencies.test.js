@@ -16,9 +16,10 @@ import './_polyfills.js'
 import { templateText, templates } from './_lit.js'
 
 const state = { managedSession: { id: 's', role: 'triage' }, managedTeams: [{ id: 'team-1', slug: 'deps' }], teamDependenciesTab: 'pulls', teamDependenciesSort: 'fewest' }
-// The team reads asked, by the repositories each names (none: all), and the
-// pull requests or deltas asked alone.
-const asked = { teams: [], dependencies: [], deltas: [], reviews: [] }
+// The team reads asked, by the repositories each names (none: all), and
+// whether each asked for what the server kept (`kept`); and the pull
+// requests or deltas asked alone.
+const asked = { teams: [], kept: [], dependencies: [], deltas: [], reviews: [] }
 // What each ask whether reviews changed is answered, in turn.
 const reviewChanges = []
 // Each team read's signal, as asked.
@@ -75,6 +76,10 @@ const dependencies = {
 // the read's time, once, their default branch told.
 const TEAM = [7, 8, 9, 10, 11, 12, 13]
 let timeUp = new Set()
+// What the server kept of a repository, by its id, told first where asked;
+// and what the lines after them wait for, where anything is.
+const keptLines = new Map()
+let freshAfter = null
 function teamLines(repoIds) {
   const lines = [], unread = []
   for (const repoId of repoIds ?? TEAM) {
@@ -97,9 +102,16 @@ function teamLines(repoIds) {
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   fetchNpmDeltas(versions) { asked.deltas.push(versions); return new Promise(() => {}) },
-  async fetchTeamDependencies(teamId, onLine, { repoIds, signal }) {
+  async fetchTeamDependencies(teamId, onLine, { repoIds, kept, signal }) {
     asked.teams.push([teamId, repoIds])
+    asked.kept.push(kept === true)
     reads.push(signal)
+    for (const line of kept ? (repoIds ?? TEAM).flatMap(repoId => keptLines.has(repoId) ? [keptLines.get(repoId)] : []) : []) {
+      await setImmediate()
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      onLine(line)
+    }
+    if (kept) await freshAfter
     for (const line of teamLines(repoIds)) {
       await setImmediate()
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -126,7 +138,7 @@ mock.module('../ui/view/managed-history.js', { exports: { managedHistory: {
 } } })
 await import('../ui/view/team-dependencies.js')
 const Dependencies = customElements.get('team-dependencies')
-const { pullDependencies } = await import('../ui/view/pull-dependencies.js')
+const { heldPullDependencies, pullDependencies } = await import('../ui/view/pull-dependencies.js')
 const { npmDelta } = await import('../ui/view/npm-delta.js')
 
 const repo = (repoId, name) => ({ repoId, name, paths: [], reports: 0, bundles: 0, available: true })
@@ -352,6 +364,41 @@ test('a read the server\'s time cut short asks again for the repositories it lef
   assert.deepEqual(asked.teams, [['team-1', null], ['team-1', [8]]], 'the one left asked for again, alone')
   assert.deepEqual(cardsOf(text).map(card => />([ab]#\d+)</u.exec(card)?.[1]), ['b#2', 'b#6', 'a#1', 'a#9'], 'all told as one read tells them')
   assert.deepEqual(asked.dependencies, [], 'none asked alone')
+})
+
+test('a team not held shown first as the server kept it of its last read, however old, said so, while it is read again; its pull requests asked of alone no more meanwhile, nor anything kept asked for again', async () => {
+  state.managedSession = { id: 'kept', role: 'triage' }
+  state.teamDependenciesTab = 'pulls'
+  for (const list of [asked.teams, asked.kept, asked.dependencies]) list.length = 0
+  const at = Date.now() - 3 * 60 * 60_000
+  // Repository 7 as read then: its pull request 1 alone, awaiting a build of Stasis's.
+  const awaiting = { number: 1, ...dependencies['7#1'], lockfiles: [...dependencies['7#1'].lockfiles, { paths: ['stasis.config.json'], error: 'stasis-pending' }] }
+  keptLines.set(7, { repoId: 7, kept: at, branch: branches[7], pulls: { items: [pull(1)], more: false }, dependencies: new Map([[1, awaiting]]) })
+  const { promise, resolve } = Promise.withResolvers()
+  freshAfter = promise
+  timeUp = new Set([8])
+  const view = shown([repo(7, 'org/a'), repo(8, 'org/b')])
+  const text = await read(view)
+  assert.deepEqual(asked.kept, [true], 'what the server kept asked for, none held')
+  assert.match(text, /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status" data-tooltip=[^>]+>Shown as read 3 hours ago;\s+reading their pull requests again…<\/p>/u,
+    'said so, in place of its reading')
+  assert.doesNotMatch(text, /Reading their pull requests…|team-deps-building/u)
+  assert.deepEqual(cardsOf(text).map(nameOf), ['a#1'], 'its pull requests as kept')
+  assert.equal(heldPullDependencies(7, 1, true).kept, at, 'their dependencies held as kept, already old, for a popup to read afresh')
+  assert.deepEqual(asked.dependencies, [], 'none asked alone, awaiting a build or not, as the read tells it anew')
+  resolve()
+  freshAfter = null
+  const fresh = await read(view)
+  assert.doesNotMatch(fresh, /Shown as read/u)
+  assert.deepEqual(cardsOf(fresh).map(nameOf), ['b#2', 'b#6', 'a#1', 'a#9'], 'all as read anew')
+  assert.equal(heldPullDependencies(7, 1, true).kept, undefined)
+  assert.deepEqual(asked.kept, [true, false], 'the one its time left asked for again, nothing kept')
+  assert.deepEqual(asked.dependencies, [])
+  globalThis.dispatchEvent(new Event('dependency-review-changed'))
+  assert.match(templateText(view.render()), /role="status">Reading their pull requests…/u)
+  assert.deepEqual(asked.kept, [true, false, false], 'nothing kept asked for once a review is set anew')
+  await read(view)
+  keptLines.clear()
 })
 
 test('a team\'s grown old shown as it was while it is read again; all read anew once a review is set anew', async t => {
