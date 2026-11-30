@@ -13,8 +13,7 @@ const EXT_TO_LANG = {
   sol: 'solidity',
   php: 'php', phtml: 'php',
   rs: 'rust',
-  // A podspec is Ruby: CocoaPods evaluates it as a Gem::Specification-style
-  // DSL, so a React Native package's `.podspec` reads as the Ruby it is.
+  // A podspec is Ruby, CocoaPods' DSL.
   rb: 'ruby', podspec: 'ruby',
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
