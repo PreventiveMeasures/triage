@@ -158,7 +158,7 @@ const widths = text => [...text.matchAll(/<li class="?team-deps-pull( is-[a-z\d-
 
 test('the pull requests wanting reviews, fewest first, each version with its review, one unreviewed there dimmed under one reviewing it; every version apart, once; the default branches\'; and the team\'s reviews, a sub-tab each', async () => {
   const view = shown([repo(7, 'org/a'), repo(8, 'org/b'), repo(9, 'other/c'), repo(7, 'org/a')])
-  assert.match(templateText(view.render()), /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status">Reading their pull requests…<\/p>\s*<\/div>/u,
+  assert.match(templateText(view.render()), /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status">Reading pull requests…<\/p>\s*<\/div>/u,
     'said in the line above the lists, none yet to order')
   const text = await read(view)
   assert.deepEqual(tabs(text), [['Pull requests', '4', true], ['Versions', '16', false], ['Default branch', '2', false], ['Reviews', null, false]])
@@ -169,7 +169,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   assert.deepEqual(asked.dependencies, [], 'none asked again')
   assert.equal(npmDelta('old', '1.0.0', '(empty)').additions, 3, 'the lines a version changes, counted already, held as its row asks for them')
   assert.match(text, /role="alert">Only b’s 3 open pull requests\s+updated latest are checked; its others aren’t\./u)
-  assert.doesNotMatch(text, /Reading their pull requests/u)
+  assert.doesNotMatch(text, /Reading pull requests/u)
   const cards = cardsOf(text)
   assert.equal(cards.length, 4, 'one adding none wanting reviews not shown')
   assert.deepEqual(widths(text), ['column', 'column', 'column', 'column'], 'every card a column wide, however many versions it lists: two, none, twelve, none')
@@ -264,7 +264,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   view.pick('reviews')
   const reviews = templateText(view.render())
   assert.match(reviews, /<dependency-review-list \.session=\[object Object\] \.team=team-1><\/dependency-review-list>/u, 'those published to the team')
-  assert.doesNotMatch(reviews, /Reading their pull requests|team-deps-pull"|team-deps-bar/u)
+  assert.doesNotMatch(reviews, /Reading pull requests|team-deps-pull"|team-deps-bar/u)
   assert.equal(state.teamDependenciesTab, 'reviews', 'the sub-tab last picked, which the team\'s Dependencies tab opens again')
   assert.deepEqual(routes.splice(0), ['versions', 'branch', 'reviews'].map(dependencyTab => ['push', { view: 'workspace-dependencies', teamSlug: 'deps', dependencyTab }]),
     'each picked at its address, an entry of its own')
@@ -381,9 +381,9 @@ test('a team not held shown first as the server kept it of its last read, howeve
   const view = shown([repo(7, 'org/a'), repo(8, 'org/b')])
   const text = await read(view)
   assert.deepEqual(asked.kept, [true], 'what the server kept asked for, none held')
-  assert.match(text, /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status" data-tooltip=[^>]+>Shown as read 3 hours ago;\s+reading their pull requests again…<\/p>/u,
+  assert.match(text, /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status" data-tooltip=[^>]+>Shown as read 3 hours ago;\s+reading pull requests again…<\/p>/u,
     'said so, in place of its reading')
-  assert.doesNotMatch(text, /Reading their pull requests…|team-deps-building/u)
+  assert.doesNotMatch(text, /Reading pull requests…|team-deps-building/u)
   assert.deepEqual(cardsOf(text).map(nameOf), ['a#1'], 'its pull requests as kept')
   assert.equal(heldPullDependencies(7, 1, true).kept, at, 'their dependencies held as kept, already old, for a popup to read afresh')
   assert.deepEqual(asked.dependencies, [], 'none asked alone, awaiting a build or not, as the read tells it anew')
@@ -396,7 +396,7 @@ test('a team not held shown first as the server kept it of its last read, howeve
   assert.deepEqual(asked.kept, [true, false], 'the one its time left asked for again, nothing kept')
   assert.deepEqual(asked.dependencies, [])
   globalThis.dispatchEvent(new Event('dependency-review-changed'))
-  assert.match(templateText(view.render()), /role="status">Reading their pull requests…/u)
+  assert.match(templateText(view.render()), /role="status">Reading pull requests…/u)
   assert.deepEqual(asked.kept, [true, false, false], 'nothing kept asked for once a review is set anew')
   await read(view)
   keptLines.clear()
@@ -411,11 +411,11 @@ test('a team\'s grown old shown as it was while it is read again; all read anew 
   const refreshing = templateText(view.render())
   assert.deepEqual(asked.teams, [['team-1', null], ['team-1', null]], 'asked again once old')
   assert.match(refreshing, />a#1</u, 'its pull requests shown meanwhile')
-  assert.doesNotMatch(refreshing, /Reading their pull requests/u)
+  assert.doesNotMatch(refreshing, /Reading pull requests/u)
   await read(view)
   t.mock.timers.reset()
   globalThis.dispatchEvent(new Event('dependency-review-changed'))
-  assert.match(templateText(view.render()), /role="status">Reading their pull requests…/u, 'a review set anew, read anew')
+  assert.match(templateText(view.render()), /role="status">Reading pull requests…/u, 'a review set anew, read anew')
   assert.equal(asked.teams.length, 3)
   await read(view)
   assert.deepEqual(asked.dependencies, [])
@@ -1063,7 +1063,7 @@ test('a tab showing asks which of the versions it lists had reviews counting for
   // Drawn till its team's read, of every repository this file's tests added, is told.
   const told = async () => {
     let text = await read(view)
-    for (let round = 0; round < 20 && text.includes('Reading their pull requests'); round++) text = await read(view)
+    for (let round = 0; round < 20 && text.includes('Reading pull requests'); round++) text = await read(view)
     return text
   }
   // Those asked again, alone or several of a repository's together.
