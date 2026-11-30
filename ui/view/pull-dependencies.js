@@ -11,6 +11,7 @@
 // its lockfiles lock wanting reviews, and what fails it. While Stasis still
 // builds a stasis.config.json its review holds to (`stasis-pending`), its
 // answer is held a short while (PENDING_MS), then asked again.
+import { html, nothing } from 'lit'
 import { fetchPullDependencies, fetchPullDependenciesOf } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
 import { seedNpmDeltas } from './npm-delta.js'
@@ -322,6 +323,32 @@ export function reviewOf(pkg, review) {
 // The versions an answer adds that its reader may review: npm's, wanting reviews, a patched one's patch file known.
 export const reviewableVersions = answer => answer.review?.canReview ? addedVersions(answer).versions.filter(pkg => pkg.source === 'registry' && pkg.version
   && reviewOf(pkg, answer.review) === 'wanted' && (!pkg.patch || Boolean(pkg.patch.path && answer.head))) : []
+
+// The versions an answer lists wanting reviews, and how many it wants in
+// all, some past those listed (`untold`).
+export function wantedOf(answer) {
+  const told = addedVersions(answer).versions.filter(pkg => reviewOf(pkg, answer.review) === 'wanted')
+  const toReview = Math.max(answer.review.toReview ?? told.length, told.length)
+  return { told, toReview, untold: toReview - told.length }
+}
+
+// How many versions an answer wants reviewed, where more than one or
+// `always`; and where only a lockfile asks for some (`!`), how many Stasis
+// reaches, at least, where it lists only some.
+const STASIS_MARK = html`<img class="team-deps-stasis" src="./stasis.svg" alt="by Stasis">`
+export function depsCount(answer, always = false) {
+  const { told, toReview, untold: past } = wantedOf(answer), alone = told.filter(pkg => pkg.unreached).length
+  if (!always && toReview < 2 && alone === 0) return nothing
+  const n = value => value.toLocaleString('en-US'), reached = toReview - past - alone
+  const said = `${n(reached)} by Stasis, ${n(alone)} only lockfile${past > 0 ? `, ${n(past)} more not listed` : ''}`
+  return html`<span class="team-deps-count">${n(toReview)} ${toReview === 1 ? 'dep' : 'deps'}${alone > 0
+    ? html`<span class="team-deps-reach" data-tooltip=${said}>(${n(reached)}${past > 0 ? '+' : ''} ${STASIS_MARK})</span>`
+    : nothing}</span>`
+}
+
+// What a version only its lockfile asks for says of that, and its mark.
+export const UNREACHED_SAID = 'only lockfile, not stasis.config.json'
+export const unreachedMark = pkg => pkg.unreached ? html`<span class="team-deps-unreached" role="img" aria-label=${`Needed by ${UNREACHED_SAID}`}>!</span>` : nothing
 
 // Whether `pkg` passes by its pull request's comments alone (`byComments`),
 // which its reviewed dependencies take in only once merged.
