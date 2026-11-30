@@ -106,28 +106,39 @@ export function reviewsOf(pkg: LockedPackage, reviews: ReviewsOf): PublishedRevi
 export const comparedWith = (review: PublishedReview, pkg: LockedPackage, bases: string[] | 'any') => review.basePackage === null
   || review.basePackage !== pkg.name || bases === 'any' || bases.includes(review.baseVersion ?? '')
 
-const ACCEPTING = new Set(['accept', 'accept-with-nits'])
+// The latest of `reviews`, some, the first of those as late.
+export const latestOf = (reviews: PublishedReview[]) => reviews.reduce((one, other) => other.time > one.time ? other : one)
+// What a review compares its version with, as one continued from it in a new
+// review does too: none (whole), or a package's version; one a pull
+// request's comments make, which revises no review here, of its comments.
+const comparisonOf = (review: PublishedReview) => review.comment ? '\0comment' : review.basePackage === null ? '' : `${review.basePackage}@${review.baseVersion ?? ''}`
+
+export const ACCEPTING = new Set(['accept', 'accept-with-nits'])
 // Where `pkg`'s reviewers stand on it among `reviews`, those of its version,
 // of an integrity it is locked with, and of its patch: each one's latest
-// telling it, any rejecting it holding it unreviewed (`rejected`); those
-// accepting it passing it (`passing`), each once, by a full, accepting
-// review of theirs, whole, compared with another package's version, or
-// compared with one of `bases` of its own (any, for `any`); and how many review it in its pull request's comments
-// alone (`commented`), which count for it alone: whose reviews passing it,
-// else whose latest, are its comments'. Each reviewer too (`reviewers`), by
-// their login, their latest verdict, whether they pass it, and whether that
-// verdict is its comments' (`comment`), which counts for it alone.
+// telling it, whatever it was compared with, any rejecting it holding it
+// unreviewed (`rejected`), any not accepting it holding each of theirs
+// before it; those accepting it passing it (`passing`), each once, by a
+// full, accepting review of theirs, the latest of its comparison, which
+// revises those of it before, whole, compared with another package's
+// version, or compared with one of `bases` of its own (any, for `any`); and
+// how many review it in its pull request's comments alone (`commented`),
+// which count for it alone: whose reviews passing it, else whose latest, are
+// its comments'. Each reviewer too (`reviewers`), by their login, their
+// latest verdict, whether they pass it, and whether that verdict is its
+// comments' (`comment`), which counts for it alone.
 function stancesOf(pkg: LockedPackage, reviews: ReviewsOf, bases: string[] | 'any') {
   const by = Map.groupBy(reviewsOf(pkg, reviews), review => review.reviewer)
   const qualifies = (review: PublishedReview) => review.full && ACCEPTING.has(review.status) && comparedWith(review, pkg, bases)
   let commented = 0, passing = 0, rejected = false
   const reviewers: Reviewer[] = []
   for (const theirs of by.values()) {
-    const latest = theirs.reduce((one, other) => other.time > one.time ? other : one)
-    const passes = ACCEPTING.has(latest.status) && theirs.some(qualifies)
+    const latest = latestOf(theirs)
+    const current = [...Map.groupBy(theirs, comparisonOf).values()].map(latestOf).filter(qualifies)
+    const passes = ACCEPTING.has(latest.status) && current.length > 0
     // In its comments alone where those telling where they stand are: those
     // passing it, where they pass it, else their latest.
-    const comment = (passes ? theirs.filter(qualifies) : [latest]).every(review => review.comment)
+    const comment = (passes ? current : [latest]).every(review => review.comment)
     if (comment) commented++
     if (latest.status === 'reject') rejected = true
     else if (passes) passing++
