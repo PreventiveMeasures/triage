@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
 import { isPatchHash, reviewBase } from '../common/managed/npm-packages.js'
-import { type KeptStore, VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore } from './npm-kept.ts'
+import { type KeptStore, VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } from './npm-kept.ts'
 import { type Lru, lru } from './lru.ts'
 import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, VERSION_KEPT_MS, npmFileText } from './npm-packages.ts'
@@ -206,9 +206,12 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
 // answers: pull requests', default branches', bundles') change, as their rows
 // show them (reviewBase), against a version of their package or another's,
 // a patched one's as its patch changes it, where they are counted already:
-// of public versions alone, kept by their names (npmVersionDeltaStore), else,
-// those npm answered for in a day (npmVersionStore), by their integrities,
-// as npmDelta keys them, then kept by their names too. `[name, version,
+// kept by their names (npmVersionDeltaStore, and privateVersionDeltaStore of
+// private ones, as their readers read what the repository locks), else, of
+// public versions npm answered for in a day (npmVersionStore), by their
+// integrities, as npmDelta keys them, then kept by their names too. Only
+// those `answers` list are told, of repositories their reader reads whole,
+// whose lockfiles name them. `[name, version,
 // base, delta]` each, or, of one patched or against another package's
 // version, `[name, version, base, patchHash, baseName, delta]`
 // (npm-delta.js seedNpmDeltas); none counted here, nor npm asked.
@@ -237,7 +240,8 @@ export async function countedDeltas(db: UpstreamCacheStore, answers: object[], d
   const told = (one: DeltaAsked, delta: NpmDelta) => one.patch === null && one.baseName === one.name ? [one.name, one.version, one.base, delta]
     : [one.name, one.version, one.base, one.patch, one.baseName, delta]
   const byVersions = npmVersionDeltaStore<NpmDelta>(db, debug)
-  const named = await keptVersionDeltas([...asked.keys()], byVersions)
+  const [publicly, privately] = await Promise.all([byVersions, privateVersionDeltaStore<NpmDelta>(db, debug)].map(store => keptVersionDeltas([...asked.keys()], store)))
+  const named = new Map([...privately!, ...publicly!])
   const byName = [...asked].flatMap(([key, one]) => named.has(key) ? [told(one, named.get(key)!)] : [])
   for (const key of named.keys()) asked.delete(key)
   if (asked.size === 0) return byName
