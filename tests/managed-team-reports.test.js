@@ -5,7 +5,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createSession } from '../server-managed/session.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from '../server-managed/report-query.ts'
-import { expandFindingValues } from '../common/managed/finding-values.js'
+import { readTeamResponse } from './_team-response.js'
 
 async function fixture(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -56,7 +56,9 @@ async function fixture(t) {
       writeHead(status) { this.statusCode = status }, write(data) { this.body += data; return true }, end(data) { this.body += data ?? ''; this.headersSent = true } }
     handler(req, res)
     await pending
-    return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null }
+    // A team's reports read as its reader reads them, and as they were sent.
+    const sent = res.body ? JSON.parse(res.body) : null
+    return { status: res.statusCode, body: /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? readTeamResponse(sent) : sent, sent }
   }
   return { db, store, seed, sessions, reads, request }
 }
@@ -489,11 +491,14 @@ test('a team\'s board reports send its findings without their detail, an untitle
   assert.deepEqual(h.reads.slice(reads).filter(id => id === 'detailed'), ['detailed'], 'both answered by one build of the workspace')
   const sent = response => response.body.reports.find(report => report.id === 'detailed').data
   for (const response of [full, lite]) {
-    const [first, [second]] = sent(response).findings
-    assert.deepEqual([first.package, first.repo, second.package, second.repo], [0, 1, 0, 1], 'a package or repository sent once, its findings telling its index')
-    assert.deepEqual(response.body.values, [shared.package, shared.repo])
+    const { values, keys, reports } = response.sent
+    const [first, [second]] = reports.find(report => report.id === 'detailed').data.findings
+    const told = (finding, field) => finding[keys[finding[0]].indexOf(field) + 1]
+    assert.deepEqual([told(first, 'package'), told(second, 'package')], [0, 0], 'a package sent once, its findings telling its index')
+    assert.deepEqual(values.package, [shared.package])
+    assert.ok(reports.every(report => Number.isInteger(report.repo)) && values.repo.some(repo => repo.directory === 'app'), 'a report\'s own repository sent once with its findings\'')
   }
-  const findings = response => expandFindingValues(structuredClone(sent(response)), response.body.values).findings
+  const findings = response => sent(response).findings
   const [titled, [untitled, bare]] = findings(lite)
   assert.deepEqual(titled, { id: 'titled', file: 'src/a.js', line: 3, severity: 'high', title: 'Titled', revalidate: 'confirmed', model: 'm', type: 'security',
     priority: 'P1', ...shared, isSecurity: true }, 'what the board sorts, filters and draws by stays')

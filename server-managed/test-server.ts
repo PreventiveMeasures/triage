@@ -17,7 +17,7 @@ import { MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, type TriageEntryPatch, parse
 import { acceptsReportMetadata } from './report-response.ts'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { managedReportConfirmedDefaultOffered, managedTeamView } from '../common/managed/team-app.js'
-import { findingValueIndex } from '../common/managed/finding-values.js'
+import { packTeamReports } from '../common/managed/finding-values.js'
 import { findingsRepository, readManagedReport } from '../common/managed/report-content.ts'
 import { type ManagedComment, canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -1574,9 +1574,9 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
   const view = managedTeamView(Object.assign(whole.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links: [] }))
   view.opensAsApp.forEach((opens, index) => { if (opens) whole[index]!.opensAsApp = true })
   const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, [], view) : { reports: whole, folded: false, lens: null }
-  // Its findings' packages and repositories sent once each, as the managed server sends them.
-  const values = findingValueIndex()
-  sendJson(res, 200, { reports: lite.reports.map(report => ({ ...report, data: values.index(report.data) })), ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...values.values.length > 0 ? { values: values.values } : {} })
+  // Its repeated values and field names sent once each, as the managed server sends them.
+  const packed = packTeamReports(lite.reports)
+  sendJson(res, 200, { reports: packed.reports, ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...packed.values ? { values: packed.values } : {}, ...packed.keys ? { keys: packed.keys } : {} })
 }
 
 const fixtureFeeds = new Set<ServerResponse>()

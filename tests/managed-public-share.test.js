@@ -8,6 +8,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { withReap } from '../server-common/reap.ts'
 import { createHttpServer } from '../server-e2e/http.ts'
 import { OSV, osvNone } from './_managed-npm.js'
+import { readTeamResponse } from './_team-response.js'
 
 async function fixture(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -49,7 +50,9 @@ async function fixture(t) {
     res.writeHead = (status, values) => { res.status = status; res.headers = values }
     await withReap(createManagedRequestHandler(deps), { managed: () => Promise.reject(new Error('Share reached reap')) }, { secret: 'cron' })(req, res)
     const text = Buffer.concat(chunks).toString()
-    return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null }
+    // A team's reports read as its reader reads them.
+    const read = text ? JSON.parse(text) : null
+    return { status: res.status, headers: res.headers, body: /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? readTeamResponse(read) : read }
   }
   const mint = async (team = 'team', permissions) => {
     const response = await request(`/api/teams/${team}/share`, { role: 'manage', method: 'POST', body: permissions })
