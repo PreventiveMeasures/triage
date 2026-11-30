@@ -14,7 +14,7 @@ import type { PullDependencies } from './pull-dependencies.ts'
 import { ACCEPTING, askedOf, basesOf, comparedWith, latestOf, reviewsByVersion, reviewsOf } from './pull-dependency-reviews.ts'
 import { eachOf } from './queue.ts'
 import type { PublishedReview, RepoReviewState } from './repository-dependency-reviews.ts'
-import { type DependencyReviewEntry, type ReviewedBase, type ReviewedDependencies, askReviewed } from './reviewed-dependencies.ts'
+import { type DependencyReviewEntry, type ReviewVerdict, type ReviewedBase, type ReviewedDependencies, askReviewed } from './reviewed-dependencies.ts'
 
 const FORMAT_AT_ONCE = 8
 // The longest comment told, past which none is.
@@ -78,6 +78,9 @@ export function withFormatted<T extends DependencyReview>(reviewed: ReviewedDepe
 // before a latest not accepting it, whatever that was compared with, as it
 // holds them all.
 interface Own { review: PublishedReview; pkgs: LockedPackage[] }
+// What a verdict does to a version's review, as pull-dependency-reviews.ts
+// stancesOf counts it: passes it, holds it rejected, or passes it by none.
+const effectOf = (status: ReviewVerdict) => ACCEPTING.has(status) ? 'passes' : status === 'reject' ? 'holds' : 'withholds'
 function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: string, any: boolean, bases: Map<string, ReviewedBase>): Map<string, Own> {
   // Theirs by the version they are of, each version probed once.
   const theirs = reviewsByVersion(reviews.filter(review => review.id !== undefined && review.reviewer === user))
@@ -106,14 +109,16 @@ function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: str
 // there, as copying it would but repeat what `user` posted there, or undo a
 // later word of theirs holding it: the host's `lookup` passes it already; or
 // `user`'s own comments there (of `commented`, the reviews its comments
-// make) stand where it does, by their latest of it, the first of those as
-// late (as pull-dependency-reviews.ts stancesOf reads them), with its
-// verdict, or, later than it, not accepting what it accepts. Where their
-// latest comment stands elsewhere, an older one with its verdict leaves it
-// in: posted again, it stands. A version `lookup` fails to answer of keeps
-// its review. Where the host reads reviews of comments (`parseComments`),
-// what a review was compared with is its to weigh, so one compared with any
-// version is given.
+// make) stand on it, by their latest of it, the first of those as late (as
+// pull-dependency-reviews.ts stancesOf reads them), as it does (effectOf):
+// accepting it with nits or without alike, as a host may read one verdict of
+// a comment for each version it tells, which posting it again would but
+// repeat. Or, later than it, they don't accept what it accepts, but where
+// those as late tell its verdict too, posted beside another of an older
+// review, which, standing first, posting it again sets right. A version
+// `lookup` fails to answer of keeps its review. Where the host reads reviews
+// of comments (`parseComments`), what a review was compared with is its to
+// weigh, so one compared with any version is given.
 export async function formattedPull(reviewed: ReviewedDependencies | null, db: Pick<DependencyReviewStore, 'listOwnDependencyReviewsById'>, user: string,
   told: PullDependencies, state: RepoReviewState | null, pullRequest: { repository: string; number: number }, commented: PublishedReview[] = [],
   bases: Map<string, ReviewedBase> = new Map()): Promise<string | null> {
@@ -126,7 +131,9 @@ export async function formattedPull(reviewed: ReviewedDependencies | null, db: P
     const made = reviewsOf(pkg, there)
     if (made.length === 0) return false
     const stance = latestOf(made)
-    return stance.status === review.status || (stance.time > review.time && !ACCEPTING.has(stance.status) && ACCEPTING.has(review.status))
+    if (effectOf(stance.status) === effectOf(review.status)) return true
+    return stance.time > review.time && !ACCEPTING.has(stance.status) && ACCEPTING.has(review.status)
+      && !made.some(one => one.time === stance.time && one.status === review.status)
   }
   const ids = [...mine].filter(([, { review, pkgs }]) => pkgs.some(pkg => !passed.has(askedOf(pkg)[0]) && !posted(review, pkg))).map(([id]) => id)
   if (ids.length === 0) return null
