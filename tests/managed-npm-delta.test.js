@@ -1,8 +1,7 @@
 // The lines a version changes against another, or against none, a whole
 // package's (GET /api/npm/delta, server-managed/npm-delta.ts): added and
-// removed, of its text files, as git's --numstat counts them, and, where
-// some declaration files changed in types alone, those of the rest; whether
-// a binary file changed; kept by both sides' integrities, each version's
+// removed, of its text files, as git's --numstat counts them, and of each
+// file as Compare draws it with the fewest; whether a binary file changed; kept by both sides' integrities, each version's
 // access checked as it is asked.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -47,19 +46,19 @@ const versions = [
   { 'index.js': 'a\nc\nd\n', 'types/index.d.ts': 'export interface A { a: number }\n', 'README.md': 'x\n', 'logo.bin': Buffer.from([0, 2]) },
 ]
 
-test('a version\'s lines against another, and those but for declaration files changed in types alone; against none, its whole package\'s; kept, a private one\'s to its readers', async t => {
+test('a version\'s lines against another, and at their fewest, a declaration file changed in types alone none; against none, its whole package\'s; kept, a private one\'s to its readers', async t => {
   const send = await fixture(t)
   withToken(t)
   const calls = registry(t, [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]), packageOf('plain', '1.0.0', { 'a.js': 'a\n' }),
     packageOf('plain', '2.0.0', { 'a.js': 'b\n' }), { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }])
   const res = await send(delta('lib', '1.1.0', '1.0.0'))
   assert.equal(res.status, 200)
-  assert.deepEqual(res.body, { name: 'lib', version: '1.1.0', otherVersion: '1.0.0', additions: 3, deletions: 2, typeless: { additions: 2, deletions: 1 },
-    binary: true }, 'the script\'s two and one, the declaration file\'s apart, the binary\'s none, told it changed')
+  assert.deepEqual(res.body, { name: 'lib', version: '1.1.0', otherVersion: '1.0.0', additions: 3, deletions: 2, best: { additions: 2, deletions: 1 },
+    binary: true }, 'the script\'s two and one, the declaration file\'s none at their fewest, the binary\'s none, told it changed')
   assert.deepEqual((await send(delta('lib', '1.1.0', '(empty)'))).body, { name: 'lib', version: '1.1.0', otherVersion: null, additions: 5, deletions: 0,
-    typeless: { additions: 4, deletions: 0 }, binary: true }, 'its whole package\'s, an added declaration file holding types alone apart')
+    best: { additions: 4, deletions: 0 }, binary: true }, 'its whole package\'s, an added declaration file holding types alone none at their fewest')
   const plain = (await send(delta('plain', '2.0.0', '1.0.0'))).body
-  assert.deepEqual([plain.typeless, plain.binary], [null, false], 'none apart where no declaration file changed so, nor binary where none is')
+  assert.deepEqual([plain.best, plain.binary], [{ additions: 1, deletions: 1 }, false], 'as published where nothing changes less, nor binary where none is')
 
   const tarballs = () => calls.filter(call => call.url.endsWith('.tgz')).length
   const read = tarballs()
@@ -149,6 +148,26 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
+test('each file at its fewest lines added, then removed: as published, its whitespace hidden as Compare hides it, or pretty-printed too', async () => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
+  // Each file's two sides, its lines as published, and at their fewest.
+  const files = {
+    'call.js': ['call(first, second, third)\nother()\n', 'call(\n  first,\n  second,\n  fourth\n)\nother()\n', [5, 1], [1, 1]],
+    'indent.js': ['if (a) {\n  b()\n}\n', 'if (a) {\n    b()\n}\n', [1, 1], [0, 0]],
+    'mixed.sh': ['if a; then\n  b\nfi\n', 'if a; then\n\tb\nfi\n', [1, 1], [1, 1], 'blanks of more than one kind changing shown'],
+    'indent.py': ['if a:\n  b()\n', 'if a:\n    b()\n', [1, 1], [1, 1], 'indentation that means something shown'],
+    'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [2, 2], 'fewer added, those removed as printed'],
+    'min.js': ['a(1);b(2)\n', 'a(3);b(4)\n', [1, 1], [1, 1], 'not printed where that adds more'],
+    'blank.js': ['a()\nb()\n', 'a()\n\nb()\nc()\n', [2, 0], [1, 0], 'printed, a blank line one side alone has not counted'],
+    'added.js': ['', 'call(\n  first\n)\n', [3, 0], [3, 0], 'one side alone not printed'],
+  }
+  for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {
+    const told = await npmDelta(side(`sha512-fewest-${path}`, before ? { [path]: before } : {}), side(`sha512-fewest-other-${path}`, { [path]: after }))
+    assert.deepEqual([told.additions, told.deletions, told.best.additions, told.best.deletions], [...published, ...fewest], `${path}: ${why ?? ''}`)
+  }
+})
+
 test('a symlink is no text to count, and told of as a binary file is', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const side = (integrity, link) => ({ integrity, files: () => Promise.resolve([{ path: 'index.js', bytes: Buffer.from(link), link }]) })
@@ -222,7 +241,7 @@ test('several versions\' lines, each of two public versions kept by their names 
   const told = byAsked((await send.lines(deltas([['lib', '1.1.0', '1.0.0'], ['lib', '1.1.0', '(empty)'], ['@corp/lib', '1.1.0', '(empty)']]), 'admin')).lines)
   const found = await kept(keys)
   assert.deepEqual(found.get(keys[0]), { additions: told['lib@1.1.0 1.0.0'].additions, deletions: told['lib@1.1.0 1.0.0'].deletions,
-    typeless: told['lib@1.1.0 1.0.0'].typeless, binary: told['lib@1.1.0 1.0.0'].binary }, 'as told')
+    best: told['lib@1.1.0 1.0.0'].best, binary: told['lib@1.1.0 1.0.0'].binary }, 'as told')
   assert.ok(found.has(keys[1]), 'against none too')
   assert.equal(told['@corp/lib@1.1.0 (empty)'].additions, 5, 'a private one counted for its reader')
   assert.ok(!found.has(keys[2]), 'but not kept by its name')

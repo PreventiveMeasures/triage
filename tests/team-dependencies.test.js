@@ -81,7 +81,7 @@ function teamLines(repoIds) {
     // Repository 11 read only in part, 9 reviewing none.
     if (repoId === 11 || branches[repoId]?.review === null) lines.push({ repoId, branch: null })
     else if (branches[repoId]) {
-      lines.push({ repoId, branch: branches[repoId], pulls: pulls[repoId], ...repoId === 7 ? { deltas: [['old', '1.0.0', '(empty)', { additions: 3, deletions: 0, typeless: null }]] } : {} })
+      lines.push({ repoId, branch: branches[repoId], pulls: pulls[repoId], ...repoId === 7 ? { deltas: [['old', '1.0.0', '(empty)', { additions: 3, deletions: 0 }]] } : {} })
       if (timeUp.has(repoId)) { unread.push(repoId); continue }
       const { defaultBranch } = pulls[repoId]
       const numbers = pulls[repoId].items.filter(item => item.touchesLockfile !== false && (!defaultBranch || !item.base || item.base === defaultBranch) && !item.draft)
@@ -972,7 +972,7 @@ test('a pull request read alone, into another branch, holds the lines its versio
   branches[22] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
   pulls[22] = { items: [pull(1, { base: 'next' })], more: false, defaultBranch: 'main' }
   answers.set('22#1', { number: 1, cut: false, review: terms, lockfiles: [dir({ added: [wants('counted-alone')] })],
-    deltas: [['counted-alone', '1.0.0', '(empty)', { additions: 9, deletions: 0, typeless: null, binary: false }]] })
+    deltas: [['counted-alone', '1.0.0', '(empty)', { additions: 9, deletions: 0, binary: false }]] })
   Object.assign(state, { managedSession: { id: 'alone-deltas', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesAllBranches: true })
   try {
     await read(shown([repo(22, 'org/a')]))

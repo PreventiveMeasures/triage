@@ -5,4 +5,6 @@ export interface ChangeBlock { a0: number; a1: number; b0: number; b1: number }
 
 export function textLines(text: string): string[]
 export function changeBlocks(before: string, after: string, ignoreWhitespace?: boolean | 'leading'): ChangeBlock[]
+export function indentHiddenBlocks(before: string, after: string): ChangeBlock[]
+export function withSharedBlankLines(before: string, after: string, blankBefore: readonly number[], blankAfter: readonly number[]): { before: string; after: string }
 export function blocksHold(before: string, after: string, blocks: unknown, ignoreWhitespace?: boolean | 'leading'): boolean

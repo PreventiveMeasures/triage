@@ -26,7 +26,7 @@ import { highlight, langForPath, splitHighlightedLines } from './prism-highlight
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
 import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
-import { blocksHold, changeBlocks } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, indentHiddenBlocks } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
 import { railHitText } from './search-marks.js'
@@ -684,8 +684,7 @@ export class BundleCompareCode extends LitElement {
       // As _fileState diffs it: indentation set aside where the setting and
       // the file's language hide it, but for blanks of more than one kind.
       const hide = prefs.ignoreWhitespace && !this._unlisted(path, this._entries.get(path), { before, after })
-      let blocks = changeBlocks(before, after, hide && 'leading')
-      if (hide && hidesMixedWhitespace(before, after, blocks)) blocks = changeBlocks(before, after)
+      const blocks = hide ? indentHiddenBlocks(before, after) : changeBlocks(before, after)
       this._blocks.set(kept, blocks)
       return blocks
     }

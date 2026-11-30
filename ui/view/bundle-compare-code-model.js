@@ -5,9 +5,9 @@
 // highlighted markup. Lines are numbered from zero, a final newline ending
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
-import { blocksHold, changeBlocks, textLines } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, textLines, withSharedBlankLines } from '../../common/line-diff.js'
 
-export { textLines }
+export { textLines, withSharedBlankLines }
 
 // Unchanged lines kept on each side of a change, as `diff -u` keeps them.
 export const DIFF_CONTEXT = 3
@@ -151,75 +151,11 @@ export function diffSize(before, after) {
   return { marks, lines }
 }
 
-// Two printed copies as Compare draws their diff, `{ before, after }`: each
-// without those of its blank lines that are its layout alone (`blankBefore`,
-// `blankAfter`, their numbers: @preventive/compare layoutBlankLines) that the
-// other has none of there. The copies without any are diffed: a blank line
-// stays between two lines that diff leaves alike, where both sides have one
-// there (as many as the side with fewer), and between two lines of one change
-// on its side; one beside a change, or that one side alone has, goes. A
-// printer keeps one wherever the file it printed has one, so blank lines alone
-// then change nothing; and each side drawn is its copy but for blank lines its
-// layout alone holds, those kept drawn empty. A side with no numbers is ''.
-export function withSharedBlankLines(before, after, blankBefore, blankAfter) {
-  if (blankBefore.length === 0 && blankAfter.length === 0) return { before, after }
-  const [a, b] = [[before, blankBefore], [after, blankAfter]].map(([text, blank]) => {
-    const gaps = [], layout = new Set(blank), lines = []
-    let run = 0
-    textLines(text).forEach((line, i) => {
-      if (layout.has(i)) run++
-      else {
-        lines.push(line)
-        gaps.push(run)
-        run = 0
-      }
-    })
-    return { lines, gaps, ends: text.endsWith('\n') }
-  })
-  const joined = (lines, ends) => (lines.length === 0 ? '' : `${lines.join('\n')}${ends ? '\n' : ''}`)
-  // Blank lines drawn before each line of either side without them.
-  const [keptA, keptB] = [a, b].map(side => side.gaps.map(() => 0))
-  let i = 0, j = 0
-  const end = { a0: a.lines.length, a1: a.lines.length, b0: b.lines.length, b1: b.lines.length }
-  for (const block of [...changeBlocks(joined(a.lines, a.ends), joined(b.lines, b.ends)), end]) {
-    // Lines alike, past the first after a change (or the start).
-    for (let k = i + 1, l = j + 1; k < block.a0; k++, l++) keptA[k] = keptB[l] = Math.min(a.gaps[k], b.gaps[l])
-    for (let k = block.a0 + 1; k < block.a1; k++) keptA[k] = a.gaps[k]
-    for (let k = block.b0 + 1; k < block.b1; k++) keptB[k] = b.gaps[k]
-    i = block.a1
-    j = block.b1
-  }
-  // A side as drawn, the text it came as where that is the same: kept by what keeps the drawn texts, a copy alone.
-  const drawn = (side, kept, text) => {
-    const out = joined(side.lines.map((line, k) => `${'\n'.repeat(kept[k])}${line}`), side.ends)
-    return out === text ? text : out
-  }
-  return { before: drawn(a, keptA, before), after: drawn(b, keptB, after) }
-}
-
 // Whether hiding whitespace hides a change between two texts: whether
 // `blocks`, found with it, pair as unchanged lines that differ.
 export const hidesWhitespace = (before, after, blocks) => !blocksHold(before, after, blocks)
 
-// The files a view hides whitespace changes in, their lines' indentation
-// alone (changeBlocks' `leading`): JS/TS, JSON, CSS, HTML/XML, PHP, shell and
-// the brace languages, where indentation means nothing outside a string or
-// text that runs over lines, which is not read (a template's, a heredoc's,
-// `<pre>`). Anything else (Python's or YAML's indentation, a Makefile's tabs)
-// shows all of it. Told by the format a stasis bundle records, else by
-// extension, or by a whole #! line known to run Node, Deno, Bun or a shell.
-const INSENSITIVE_FORMATS = new Set(['module', 'commonjs', 'module-typescript', 'commonjs-typescript', 'json', 'xml', 'php', 'shell', 'gradle', 'cmake',
-  'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj'])
-const INSENSITIVE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc|css|scss|less|html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u
-const INSENSITIVE_SCRIPTS = new Set([
-  '#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun',
-  '#!/bin/sh', '#! /bin/sh', '#!/bin/sh -e', '#!/usr/bin/env sh', '#!/bin/bash', '#! /bin/bash', '#!/bin/bash -e', '#!/usr/bin/env bash',
-  '#!/bin/zsh', '#!/usr/bin/env zsh', '#!/bin/dash',
-])
-export function whitespaceInsensitive(path, text = '', format = undefined) {
-  if (typeof format === 'string') return INSENSITIVE_FORMATS.has(format)
-  return INSENSITIVE.test(path.toLowerCase()) || (typeof text === 'string' && INSENSITIVE_SCRIPTS.has(text.split('\n', 1)[0]))
-}
+export { whitespaceInsensitive } from '../../common/whitespace-insensitive.js'
 
 // What hiding whitespace, indentation alone, would hide between two texts:
 // whether it hides a change (`hides`), and whether one mixes kinds of blank

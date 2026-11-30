@@ -6,6 +6,7 @@
 // Lines are numbered the way the diff numbers them: from zero, a final
 // newline ending the last line rather than starting an empty one.
 import { changeSet } from '@preventive/diff'
+import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 
 export function textLines(text) {
   if (text === '') return []
@@ -40,6 +41,59 @@ export function changeBlocks(before, after, ignoreWhitespace = false) {
   const leading = ignoreWhitespace === 'leading'
   return changeSet(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
     .map(({ a0, a1, b0, b1 }) => ({ a0, a1, b0, b1 }))
+}
+
+// The blocks Compare draws with whitespace hidden: indentation set aside, but
+// not where that would hide blanks of more than one kind changing.
+export function indentHiddenBlocks(before, after) {
+  const blocks = changeBlocks(before, after, 'leading')
+  return hidesMixedWhitespace(before, after, blocks) ? changeBlocks(before, after) : blocks
+}
+
+// Two printed copies as Compare draws their diff, `{ before, after }`: each
+// without those of its blank lines that are its layout alone (`blankBefore`,
+// `blankAfter`, their numbers: @preventive/compare layoutBlankLines) that the
+// other has none of there. The copies without any are diffed: a blank line
+// stays between two lines that diff leaves alike, where both sides have one
+// there (as many as the side with fewer), and between two lines of one change
+// on its side; one beside a change, or that one side alone has, goes. A
+// printer keeps one wherever the file it printed has one, so blank lines alone
+// then change nothing; and each side drawn is its copy but for blank lines its
+// layout alone holds, those kept drawn empty. A side with no numbers is ''.
+export function withSharedBlankLines(before, after, blankBefore, blankAfter) {
+  if (blankBefore.length === 0 && blankAfter.length === 0) return { before, after }
+  const [a, b] = [[before, blankBefore], [after, blankAfter]].map(([text, blank]) => {
+    const gaps = [], layout = new Set(blank), lines = []
+    let run = 0
+    textLines(text).forEach((line, i) => {
+      if (layout.has(i)) run++
+      else {
+        lines.push(line)
+        gaps.push(run)
+        run = 0
+      }
+    })
+    return { lines, gaps, ends: text.endsWith('\n') }
+  })
+  const joined = (lines, ends) => (lines.length === 0 ? '' : `${lines.join('\n')}${ends ? '\n' : ''}`)
+  // Blank lines drawn before each line of either side without them.
+  const [keptA, keptB] = [a, b].map(side => side.gaps.map(() => 0))
+  let i = 0, j = 0
+  const end = { a0: a.lines.length, a1: a.lines.length, b0: b.lines.length, b1: b.lines.length }
+  for (const block of [...changeBlocks(joined(a.lines, a.ends), joined(b.lines, b.ends)), end]) {
+    // Lines alike, past the first after a change (or the start).
+    for (let k = i + 1, l = j + 1; k < block.a0; k++, l++) keptA[k] = keptB[l] = Math.min(a.gaps[k], b.gaps[l])
+    for (let k = block.a0 + 1; k < block.a1; k++) keptA[k] = a.gaps[k]
+    for (let k = block.b0 + 1; k < block.b1; k++) keptB[k] = b.gaps[k]
+    i = block.a1
+    j = block.b1
+  }
+  // A side as drawn, the text it came as where that is the same: kept by what keeps the drawn texts, a copy alone.
+  const drawn = (side, kept, text) => {
+    const out = joined(side.lines.map((line, k) => `${'\n'.repeat(kept[k])}${line}`), side.ends)
+    return out === text ? text : out
+  }
+  return { before: drawn(a, keptA, before), after: drawn(b, keptB, after) }
 }
 
 // Whether `blocks` take `before`'s lines to `after`'s: each in order and apart

@@ -144,7 +144,7 @@
 //        or with otherVersion (empty) of the version against no files, each added, as Review reads one with no base; and
 //        with runs=1 those in types alone but for what runs, Brotli-encoded ndjson | 400/401/404/413/429/501/502/503
 //   GET  /api/npm/delta?name=&version=&otherVersion= → the lines a version adds and removes against another, or `(empty)`, and
-//        those but for declaration files changed in types alone, where any are, and whether binary files changed
+//        those of each file as Compare draws it with the fewest (`best`), and whether binary files changed
 //        | 400/401/404/413/422/429/502/503/504
 //   GET  /api/npm/risk?name=&version=&otherVersion= → what calls for a look at a version, as risk tells it, against another where given | 400/401/404/413/429/502
 //   POST /api/auth/logout        → same-origin + CSRF, drops the session (and any view)
@@ -5643,8 +5643,8 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     }
     if (path === NPM_PROVENANCE_PATH) { await reply(doc.private, { name, version: doc.version, provenance: await provenanceOf() }); return }
     // The lines it changes against `otherVersion`, or `(empty)`, its whole
-    // package's, and those but for declaration files changed in types alone
-    // (npm-delta.ts), as a list of versions wanting reviews tells them.
+    // package's, and those of each file at its fewest (npm-delta.ts), as a
+    // list of versions wanting reviews tells them.
     if (path === NPM_DELTA_PATH) {
       const old = otherSpec === '(empty)' ? null : await otherDoc()
       dropIdle(res)
