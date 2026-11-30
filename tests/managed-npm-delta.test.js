@@ -148,7 +148,10 @@ test('a binary file added, removed or changed is told of, one moved as it was no
   assert.deepEqual([told.binary, written.map(value => value.binary)], [true, [true]], 'one kept before worked out again, and kept so')
 })
 
-test('each file at its fewest lines added, then removed: as published, its whitespace hidden as Compare hides it, or pretty-printed too', async () => {
+// A minified script, its function's parameter and its callback's named so.
+const minifiedAs = (param, item) => `var a=[${Array.from({ length: 400 }, (_, i) => i).join(',')}];function f(${param}){return a.map(${item}=>${item}*${param})}export{f};\n`
+
+test('each file at its fewest lines added, then removed, as Compare can draw it: as published, its type-only and whitespace changes hidden, pretty-printed, its renamed names hidden', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   // Each file's two sides, its lines as published, and at their fewest.
@@ -157,10 +160,14 @@ test('each file at its fewest lines added, then removed: as published, its white
     'indent.js': ['if (a) {\n  b()\n}\n', 'if (a) {\n    b()\n}\n', [1, 1], [0, 0]],
     'mixed.sh': ['if a; then\n  b\nfi\n', 'if a; then\n\tb\nfi\n', [1, 1], [1, 1], 'blanks of more than one kind changing shown'],
     'indent.py': ['if a:\n  b()\n', 'if a:\n    b()\n', [1, 1], [1, 1], 'indentation that means something shown'],
-    'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [2, 2], 'fewer added, those removed as printed'],
+    'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [1, 1], 'printed as Compare folds JSON'],
     'min.js': ['a(1);b(2)\n', 'a(3);b(4)\n', [1, 1], [1, 1], 'not printed where that adds more'],
     'blank.js': ['a()\nb()\n', 'a()\n\nb()\nc()\n', [2, 0], [1, 0], 'printed, a blank line one side alone has not counted'],
     'added.js': ['', 'call(\n  first\n)\n', [3, 0], [3, 0], 'one side alone not printed'],
+    'types/a.d.ts': ['export interface A { a: string }\n', 'import { B } from \'./b\'\nexport interface A { a: B }\nexport interface C { c: number }\n', [3, 1], [1, 0],
+      'types but for what runs: those lines alone, as Compare hides type-only changes'],
+    'types/new.d.ts': ['', 'import { B } from \'./b\'\nexport interface N { b: B }\n', [2, 0], [1, 0], 'added, types but for what runs'],
+    'dist/app.min.js': [minifiedAs('b', 'c'), minifiedAs('d', 'e'), [1, 1], [0, 0], 'minified, its renamed names hidden'],
   }
   for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {
     const told = await npmDelta(side(`sha512-fewest-${path}`, before ? { [path]: before } : {}), side(`sha512-fewest-other-${path}`, { [path]: after }))

@@ -3,6 +3,9 @@
 // Whether a path is JSON, which the viewer formats rather than the server.
 export const jsonPrinted = path => /\.json$/iu.test(path)
 
+// The widths prettyJSON folds to in the pretty-print toggle's layouts.
+export const JSON_LAYOUT_WIDTHS = { indented: 0, folded: 120 }
+
 const isContainer = value => value !== null && typeof value === 'object'
 
 // `value` on one line, `{ "a": [1, 2] }`, or null where that is longer than

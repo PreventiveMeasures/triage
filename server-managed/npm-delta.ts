@@ -38,7 +38,7 @@ const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
 // Bumped when what a delta counts changes; its keys carry it and PRETTY_VERSION, so none counted otherwise is read.
-const DELTA_VERSION = 1
+const DELTA_VERSION = 2
 const COUNTING = `v${DELTA_VERSION}.${PRETTY_VERSION}`
 const COPIES_AT_ONCE = 8
 
@@ -62,13 +62,18 @@ type SideCopy = [number, string, PrettyCopy]
 type Counted = Omit<NpmDelta, 'binary' | 'partial'> & { complete: boolean; made: SideCopy[] }
 const isCounted = (told: unknown): told is Counted => lines(told) && lines((told as { best?: unknown }).best)
   && typeof (told as { complete?: unknown }).complete === 'boolean' && Array.isArray((told as { made?: unknown }).made)
+// The count a worker told so far, settled for should it be gone before its answer (a proof of what runs may take minutes).
+const sofar = (told: unknown): Counted | null => {
+  const count = { ...(told as { sofar?: object } | null)?.sofar, made: [] }
+  return isCounted(count) ? count : null
+}
 const isCopy = (copy: unknown): copy is PrettyCopy => typeof (copy as { text?: unknown } | null)?.text === 'string' && layoutBlankList((copy as { blank?: unknown }).blank) !== null
 
-// What the worker counts of `base` against `other`, each its text files' paths and texts, given the copies kept.
-function counted(base: [string, string][], other: [string, string][], copies: SideCopy[], deadline: number): Promise<Counted> {
+// What the worker counts of `base` against `other`, each its files by path (a binary one's by its digest), given the copies kept.
+function counted(base: [string, unknown][], other: [string, unknown][], copies: SideCopy[], deadline: number): Promise<Counted> {
   return workers.run(new URL('./npm-delta-worker.js', import.meta.url), {
     workerData: { base, other, copies, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
-  }, told => (isCounted(told) ? told : null), deadline)
+  }, told => (isCounted(told) ? told : null), deadline, sofar)
 }
 
 // A side's text files, by path, how long their texts are, and its other,
@@ -191,7 +196,8 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
     if (olds.length + news.length > MAX_TEXT_LENGTH) throw new NpmPackageError(413, 'package-too-large')
     const binary = binaryChanged(olds.binaries, news.binaries)
     const byPath = [baseRead.value ?? [], otherRead.value].map(side => new Map(side.filter(file => file.link === undefined).map(file => [file.path, file.bytes])))
-    const told = await counted(olds.read, news.read, await keptCopies(sides, byPath), Date.now() + DELTA_TIMEOUT_MS)
+    const withBinaries = (side: typeof olds) => [...side.read, ...side.binaries.map(file => [file.path, { format: 'digest', digest: digest(file.bytes) }] as [string, unknown])]
+    const told = await counted(withBinaries(olds), withBinaries(news), await keptCopies(sides, byPath), Date.now() + DELTA_TIMEOUT_MS)
     const counts: NpmDelta = { additions: told.additions, deletions: told.deletions, best: told.best, binary, ...told.complete ? {} : { partial: true as const } }
     return [counts, told.made, byPath] as const
   })
