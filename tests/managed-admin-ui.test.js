@@ -1179,8 +1179,8 @@ test('history type filter offers each kind by the chip its rows show, Access to 
     return [...templateText(page._kindFilter()).matchAll(/<option value="?(\w+)"?[^>]*>(.*?)<\/option>/gu)].map(([, value, label]) => [value, label])
   }
   const chip = kind => `<span class=kind ${kind}>${kind[0].toUpperCase()}${kind.slice(1)}</span>`
-  assert.deepEqual(options('admin'), [['all', 'All activity'], ...['triage', 'visibility', 'upload', 'repository', 'access', 'delete'].map(kind => [kind, chip(kind)])])
-  assert.deepEqual(options('manage').map(([value]) => value), ['all', 'triage', 'visibility', 'upload', 'repository', 'delete'])
+  assert.deepEqual(options('admin'), [['all', 'All activity'], ...['triage', 'review', 'visibility', 'upload', 'repository', 'access', 'delete'].map(kind => [kind, chip(kind)])])
+  assert.deepEqual(options('manage').map(([value]) => value), ['all', 'triage', 'review', 'visibility', 'upload', 'repository', 'delete'])
   assert.match(templateText(page._row({ id: 'h', kind: 'upload', at: 1 })), new RegExp(`^<div class="row">${chip('upload')}`, 'u'), 'the rows\' chip')
   page._filter = 'upload'
   assert.match(templateText(page._kindFilter()), /<option value=upload \?selected=true>/u)

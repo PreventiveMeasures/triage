@@ -2,6 +2,7 @@ import { checkLinkReports } from './_managed-link-reports.js'
 import { checkRepositoryAliases, checkRepositoryRenames } from './_managed-repository-aliases.js'
 import { checkManagedIssueFixes } from './_managed-issue-fixes.js'
 import { checkHiddenTeams } from './_managed-hidden-teams.js'
+import { checkReviewActivity } from './_managed-review-activity.js'
 import { checkViewSessions } from './_managed-view-sessions.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
 import { checkGithubLinks, checkUsersByAccount } from './_managed-github-links.js'
@@ -141,6 +142,11 @@ const identity = i => ({ githubUserId: i, login: `user${i}`, name: null, avatarU
 test('hidden teams disable navigation, grants and public links on Postgres', async t => {
   const { db } = await database(t)
   await checkHiddenTeams(db)
+})
+
+test('published package reviews show in history and count as their author\'s Last activity on Postgres', async t => {
+  const { db } = await database(t)
+  await checkReviewActivity(db)
 })
 
 test('Postgres migrates existing teams as visible and preserves hidden teams across restarts', async t => {

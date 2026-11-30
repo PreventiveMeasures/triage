@@ -260,14 +260,17 @@ A comment whose text the finding already has is skipped, and history records the
 
 ## Activity history
 
-**Manage → Activity history** lists uploads, triage, publication and opening changes, repository assignments and connections, deletions, roles, teams and team access, newest first.
+**Manage → Activity history** lists uploads, triage, published package reviews, publication and opening changes, repository assignments and connections, deletions, roles, teams and team access, newest first.
 Admins see everything.
 Managers see uploads, publication and opening changes, assignments and triage for reports and bundles within their current team access and directory scopes, including unpublished reports.
+They also see the [package reviews](./dependency-review.md) published to a visible team of theirs, and their own.
 Repository administration, team changes and role changes are admin-only.
 Counts, search results and context follow the same limits.
 A deletion shows to managers who could reach the content's repository and path when it was deleted, and other events about removed content are admin-only.
 
 Entries hold the actor, action, target and time, never comment text, annotation bodies or credentials.
+A package review shows once, when it was first published, with its final verdict and the version it reviewed (and what it was compared with), never its comments; publishing it to more teams or revoking it adds no entry.
+History reads it from the review itself, so it lists reviews published before history showed them too.
 Unchanged edits, failed requests and deduplicated uploads add no entries.
 Upload and management entries survive content deletion and account renames.
 Triage history is kept in full unless `TRIAGE_HISTORY_LIMIT` bounds it per finding, and explicit triage deletion removes it.

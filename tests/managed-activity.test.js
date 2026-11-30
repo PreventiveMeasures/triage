@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
+import { checkReviewActivity } from './_managed-review-activity.js'
 
 const query = { page: 1, limit: 100, kind: 'all', query: '', contexts: null }
 const report = { id: 'r', filename: 'scan.json', contentType: 'application/json', byteSize: 2, sha256: 'x', uploadedBy: null, uploadedByLogin: 'alice', repoId: null, bundleId: null, bundleIntegrity: null }
@@ -174,4 +175,10 @@ test('history shows each user by their login and the name they chose as they are
   assert.equal((await db.listActivity({ ...query, query: 'alice example' })).total, 3, 'search finds a user by the name they show by')
   assert.equal((await db.listActivity({ ...query, query: 'alice-renamed' })).total, 3)
   assert.equal((await db.listActivity({ ...query, actor: `user:${alice}` })).total, 3)
+})
+
+test('published package reviews show in history and count as their author\'s Last activity', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  await checkReviewActivity(db)
 })

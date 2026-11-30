@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { type ManagedSql, sqliteTransaction } from './sql.ts'
 import { inUserTeamScope } from './db-schema.ts'
+import { reviewsIn } from './dependency-reviews.ts'
+import { REVIEW_VERDICTS } from '../common/dependency-reviews.js'
 
 export interface ActivityInput {
   kind: 'access' | 'repository' | 'visibility' | 'delete'
@@ -71,9 +73,26 @@ const commentFields = `'comment:' || e.seq AS id, 'triage' AS kind,
 // recorded.
 const recordedEvents = (fields: string, table: string) => `SELECT ${fields}, e.repo, e.report_id AS reportId, e.report, e.finding_id AS finding, e.at
   FROM ${table} e LEFT JOIN managed_user u ON u.id = e.actor_id`
+// Package reviews as published, read of the reviews themselves, never copied
+// into managed_activity: each once, when it was first published, by its author
+// (their login as they reviewed, and who they are), with its final verdict and
+// what it reviewed as its target; never its comments. Publishing it to more
+// teams, or revoking it, adds no entry. `where` narrows them.
+const reviewVerdict = `CASE r.status ${Object.entries(REVIEW_VERDICTS)
+  .map(([status, label]) => `WHEN '${status}' THEN '${label.replace(/ \(.*\)$/u, '')}'`).join(' ')} END`
+const reviewedVersion = (name: string, version: string, patch: string) => `${name} || '@' || ${version} || CASE WHEN ${patch} <> '' THEN ' (patched)' ELSE '' END`
+const reviewEvents = (where = '') => `SELECT 'review:' || r.id AS id, 'review' AS kind, r.user_login AS actor, r.user_id AS actorId,
+  'published a review' || COALESCE(' (' || ${reviewVerdict} || ')', '') AS action,
+  NULL AS repo, NULL AS reportId,
+  ${reviewedVersion('r.package', 'r.version', 'r.patch_hash')} || CASE WHEN r.base_package = '' THEN ''
+    WHEN r.base_package = r.package THEN ' compared with ' || r.base_version || CASE WHEN r.base_patch_hash <> '' THEN ' (patched)' ELSE '' END
+    ELSE ' compared with ' || ${reviewedVersion('r.base_package', 'r.base_version', 'r.base_patch_hash')} END AS report,
+  NULL AS finding, r.published_at AS at
+  FROM managed_dependency_review r WHERE r.published_at IS NOT NULL${where}`
 const adminSource = `${recordedEvents(triageFields, 'managed_finding_triage_event')}
   UNION ALL ${recordedEvents(commentFields, 'managed_finding_comment_event')} UNION ALL
-  SELECT id, kind, actor, actor_id AS actorId, action, repo, report_id AS reportId, report, NULL AS finding, at FROM managed_activity`
+  SELECT id, kind, actor, actor_id AS actorId, action, repo, report_id AS reportId, report, NULL AS finding, at FROM managed_activity
+  UNION ALL ${reviewEvents()}`
 // The events of the accessible findings in a finding trail (`table`), with
 // `fields` and the context the server gives each finding. Keep the finite
 // set of accessible findings outside the indexed event lookup. Scanning all
@@ -103,7 +122,10 @@ const managerSource = `${contextEvents(triageFields, 'managed_finding_triage_eve
   WHERE a.kind = 'delete' AND (a.report_id IS NOT NULL OR a.bundle_id IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM managed_report WHERE id = a.report_id)
     AND NOT EXISTS (SELECT 1 FROM managed_bundle WHERE id = a.bundle_id)
-    AND ${inUserTeamScope(':userId', 'a')}`
+    AND ${inUserTeamScope(':userId', 'a')}
+  UNION ALL ${reviewEvents(` AND (r.user_id = :userId OR EXISTS (SELECT 1 FROM managed_dependency_review_team rt
+    JOIN managed_team t ON t.id = rt.team_id JOIN managed_user u ON u.id = :userId
+    WHERE rt.review_id = r.id AND ${reviewsIn(false)}))`)}`
 
 export const ACTIVITY_SCHEMA = `
     CREATE TABLE IF NOT EXISTS managed_activity (

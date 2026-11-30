@@ -59,7 +59,7 @@ function actorAvatar(id, shown) {
 
 // The kinds of history, each shown by its chip in the rows and the filter;
 // capitalized here, as an option's plain text is not styled.
-const HISTORY_KINDS = ['triage', 'visibility', 'upload', 'repository', 'access', 'delete']
+const HISTORY_KINDS = ['triage', 'review', 'visibility', 'upload', 'repository', 'access', 'delete']
 const kindChip = kind => {
   const text = kind ?? 'activity'
   return html`<span class=${`kind ${kind ?? ''}`}>${text[0].toUpperCase()}${text.slice(1)}</span>`
@@ -217,7 +217,7 @@ class ManagedAdminHistory extends ManagedPage {
     const start = (page - 1) * 100
     return html`<div class="wrap">${this._nav()}
       <h1 class="sr-only">History</h1>
-      <div class="page-intro"><p class="intro">${this._role === 'admin' ? 'Uploads, builds, access changes, repository changes, deletions, and triage.' : 'Bundle, report, and triage history within your team access.'}</p><span class="result-count">${this._history ? this._total : '…'} entries</span></div>
+      <div class="page-intro"><p class="intro">${this._role === 'admin' ? 'Uploads, builds, access changes, repository changes, deletions, triage, and package reviews.' : 'Bundle, report, triage, and package review history within your team access.'}</p><span class="result-count">${this._history ? this._total : '…'} entries</span></div>
       <div class="toolbar" role="search">
         <input type="search" maxlength="500" aria-label="Search history" placeholder="Search history…" .value=${this._query} @input=${(event) => this._search(event.target.value)}>
         ${this._kindFilter()}

@@ -457,7 +457,7 @@ async function handleHistory(res: ServerResponse, deps: ManagedHttpDeps, cookie:
   const repo = query.get('repo') ?? ''
   const actor = query.get('actor') ?? ''
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100
-    || !['all', 'triage', 'upload', 'visibility', 'access', 'repository', 'delete'].includes(kind) || search.length > 500
+    || !['all', 'triage', 'review', 'upload', 'visibility', 'access', 'repository', 'delete'].includes(kind) || search.length > 500
     || repo.length > 500 || actor.length > 500) {
     sendJson(res, 400, { error: 'bad-request' }); return
   }
