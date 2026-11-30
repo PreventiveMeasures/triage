@@ -6,11 +6,11 @@ import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
 import { loadNpmVersion } from './npm-package.js'
 import { ReviewTab } from './npm-review.js'
-import { patchSaid, patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-review-view.js'
+import { patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-review-view.js'
 import { reviewBadge, reviewProgress, reviewTitle } from './npm-review-presentation.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { npmComparisonSource } from './npm-compare-source.js'
-import { pullDependencies, reviewableVersions, staleReviews, subscribePullDependencies, versionKey } from './pull-dependencies.js'
+import { depsCount, pullDependencies, reviewableVersions, staleReviews, subscribePullDependencies, unreachedMark, versionKey } from './pull-dependencies.js'
 import { reviewBase } from './npm-delta.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { sourcePackageIcon } from './source-file-icon.js'
@@ -65,7 +65,7 @@ function packageRow(unit) {
   return html`${sourcePackageIcon('npm')}<span class="bundle-code-tree-dirname pull-review-package-label" data-tooltip-truncated data-tooltip=${unit.title}>
       <span class="pull-review-package-name">${pkg.name}</span><span class="pull-review-package-version">${target
         ? `${target.name === pkg.name ? target.version : `${target.name}@${target.version}`} → ` : 'new '}${pkg.version}</span>${unit._patch
-        ? html`<span class="team-deps-patched" data-tooltip=${patchSaid(unit)}>patched</span>` : nothing}</span>
+        ? html`<span class="team-deps-patched">patched</span>` : nothing}</span>${unreachedMark(pkg)}
     ${shown ? reviewBadge(shown) : nothing}
     <npm-delta .name=${pkg.name} .version=${pkg.version} .base=${target?.version ?? '(empty)'} .baseName=${target?.name ?? pkg.name} .patch=${unit._patch}></npm-delta>
     <span class="bundle-compare-code-dir-count">${unit.status === 'ready' ? `${summary.checkedFiles}/${summary.totalFiles}` : unit.status === 'error' ? '!' : '…'}</span>`
@@ -176,8 +176,7 @@ export class PullDependencyReview extends LitElement {
     const checked = ready.reduce((sum, one) => sum + one._summary.checkedFiles, 0), total = ready.reduce((sum, one) => sum + one._summary.totalFiles, 0)
     return html`<div class="npm-review-toolbar"><nav class="npm-review-toolbar-group" aria-label="Review breadcrumbs">
         <a class="pull-review-pull" href=${`https://github.com/${this._repository.name}/pull/${this.pull.number}`} target="_blank" rel="noopener noreferrer">${this._repository.name}#${this.pull.number}</a>
-        ${NEXT_ICON}<a class="npm-review-button npm-review-text-button npm-review-package" href=${managedRoutePath(unit.route)} target="_blank" rel="noopener noreferrer"
-          data-tooltip="Open its review page"><span>${unit.title}</span></a>${patchTag(unit)}</nav>
+        ${depsCount(answer, true)}${NEXT_ICON}<a class="npm-review-button npm-review-text-button npm-review-package" href=${managedRoutePath(unit.route)} target="_blank" rel="noopener noreferrer"><span>${unit.title}</span></a>${patchTag(unit)}</nav>
       <div class="npm-review-summary-actions">
         ${answer.formatted ? html`<dependency-review-copy .text=${answer.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>` : nothing}
         <div class="npm-review-progress-block"><span><strong>${checked} of ${total}</strong> files checked</span>${reviewProgress(checked, total)}</div>

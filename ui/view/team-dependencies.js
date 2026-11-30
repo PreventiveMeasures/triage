@@ -21,8 +21,8 @@ import { styleMap } from './style-map.js'
 import { StateElement } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { fetchTeamDependencies, fetchTeamReviewChanges } from './client-managed.js'
-import { UNSUPPORTED_WHY, addedVersions, checked, heldPullDependencies, isPending, passedByComments, pullDependencies, readsDependencies, reviewFailures, reviewOf, reviewableVersions,
-  seedPullDependencies, staleReviews, subscribePullDependencies, unreviewedVersions, versionKey } from './pull-dependencies.js'
+import { UNREACHED_SAID, UNSUPPORTED_WHY, addedVersions, checked, depsCount, heldPullDependencies, isPending, passedByComments, pullDependencies, readsDependencies, reviewFailures, reviewOf,
+  reviewableVersions, seedPullDependencies, staleReviews, subscribePullDependencies, unreachedMark, unreviewedVersions, versionKey, wantedOf } from './pull-dependencies.js'
 import { openRepositoryItemDialog } from './lazy-dialogs.js'
 import { icon } from './repository-tiles.js'
 import { sourcePackageIcon } from './source-file-icon.js'
@@ -383,9 +383,6 @@ const prioritized = (items, of = item => item) => items.toSorted((a, b) => rank(
 // The first of `names`, and how many more there are.
 const few = (names, more = names.length - 1) => `${names[0]}${more > 0 ? ` +${more}` : ''}`
 
-// What a version only its lockfile asks for says of that.
-const UNREACHED_SAID = 'only lockfile, not stasis.config.json'
-
 // The reader's own review of a version: its verdict, and whether partial.
 const yoursSaid = ({ status, partial }) => `${verdictLabels[status]}${partial ? ', partial' : ''}`
 
@@ -451,7 +448,7 @@ export function versionRow(pkg, review, { others = [], adders = false, elsewhere
   const unnamed = adders ? others.filter(name => !elsewhere.includes(name) && !lacking.includes(name)) : others
   const label = html`${sourcePackageIcon(pkg.ecosystem)}<span class="team-deps-name">${pkg.name}${pkg.version ? html`<span class="team-deps-version">@${pkg.version}</span>` : nothing}</span>
     ${pkg.patch ? html`<span class="team-deps-patched">patched</span>` : nothing}
-    ${pkg.unreached ? html`<span class="team-deps-unreached" role="img" aria-label=${`Needed by ${UNREACHED_SAID}`}>!</span>` : nothing}
+    ${unreachedMark(pkg)}
     ${npm && (!pkg.patch || patch) && reviewOf(pkg, review) === 'wanted'
       ? html`<npm-delta .name=${pkg.name} .version=${pkg.version} .base=${before?.version ?? '(empty)'} .baseName=${before?.name ?? pkg.name} .patch=${patch}></npm-delta>` : nothing}
     ${reviewBadge(pkg, review)}
@@ -463,20 +460,6 @@ export function versionRow(pkg, review, { others = [], adders = false, elsewhere
   const behind = lacks.length > 0 ? ' is-behind' : ''
   return html`<li>${href ? html`<a class="team-deps-row${behind}" href=${href} target="_blank" rel="noopener noreferrer" data-tooltip=${named} .tooltipContent=${tip}>${label}</a>`
     : html`<span class="team-deps-row${behind}" data-tooltip=${named} .tooltipContent=${tip}>${label}</span>`}</li>`
-}
-
-// How many versions a pull request wants reviewed, where more than one; and
-// where only a lockfile asks for some (`!`), how many Stasis reaches, at
-// least, where its answer lists only some (`untold`).
-const STASIS_MARK = html`<img class="team-deps-stasis" src="./stasis.svg" alt="by Stasis">`
-function deps(pull) {
-  const alone = pull.wanted.filter(pkg => pkg.unreached && reviewOf(pkg, pull.entry.review) === 'wanted').length
-  if (pull.toReview < 2 && alone === 0) return nothing
-  const count = value => value.toLocaleString('en-US'), reached = pull.toReview - pull.untold - alone
-  const said = `${count(reached)} by Stasis, ${count(alone)} only lockfile${pull.untold > 0 ? `, ${count(pull.untold)} more not listed` : ''}`
-  return html`<span class="team-deps-count">${count(pull.toReview)} ${pull.toReview === 1 ? 'dep' : 'deps'}${alone > 0
-    ? html`<span class="team-deps-reach" data-tooltip=${said}>(${count(reached)}${pull.untold > 0 ? '+' : ''} ${STASIS_MARK})</span>`
-    : nothing}</span>`
 }
 
 // How far Stasis is with what the stasis.config.json files of `answers`
@@ -683,17 +666,15 @@ class TeamDependencies extends StateElement {
     // Those shown, for reviews changed since to make those listing their versions stale (_askReviews).
     this._listed = pulls
     // Each pull request's versions wanting reviews, how many in all
-    // (`toReview`), how many reviews they still want (`left`), and the other
+    // (`size`), how many reviews they still want (`left`), and the other
     // versions its lockfiles lock wanting them (`others`, mostly its base's),
     // one into another branch left out where it adds none and its comments
     // review none; those adding fewest first, as Versions takes them.
     const wanting = pulls.filter(({ entry }) => entry.status === 'ready' && entry.review).map(pull => {
       const { review } = pull.entry
       const wanted = addedVersions(pull.entry).versions.filter(pkg => ['wanted', 'unsupported'].includes(reviewOf(pkg, review)) || passedByComments(pkg, review))
-      const told = wanted.filter(pkg => reviewOf(pkg, review) === 'wanted')
-      const toReview = Math.max(review.toReview ?? told.length, told.length)
-      const past = toReview - told.length
-      return { ...pull, wanted, failed: reviewFailures(pull.entry), toReview, untold: past, size: wanted.length + past,
+      const { told, untold: past } = wantedOf(pull.entry)
+      return { ...pull, wanted, failed: reviewFailures(pull.entry), untold: past, size: wanted.length + past,
         left: told.reduce((sum, pkg) => sum + Math.max(1, review.required - pkg.reviews), past * review.required), others: unreviewedVersions(pull.entry).count }
     }).filter(pull => pull.size > 0 || ((pull.others > 0 || pull.failed) && !(pull.entry.intoOther && !pull.entry.review.commentReviews))).toSorted(fewest)
     const sort = Object.hasOwn(SORTS, state.teamDependenciesSort) ? state.teamDependenciesSort : 'newest'
@@ -845,9 +826,9 @@ class TeamDependencies extends StateElement {
             <span class="team-deps-under">${few([...new Set(same.map(pkg => standing(pkg, pull).under))])}</span>`
             : pull.failed ? html`<span class="team-deps-count is-failed">review fails</span>`
             : pull.size === 0 ? html`<span class="team-deps-count is-wanted">${plural(pull.others, 'other version')} unreviewed</span>`
-            : deps(pull)}
+            : together ? nothing : depsCount(pull.entry)}
         </a>${pull.entry.formatted ? html`<dependency-review-copy .text=${pull.entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>`
-          : nothing}${together ? html`<a class="team-deps-together" href=${managedRoutePath(together)} @click=${event => this.reviewTogether(event, together)}>Review</a>`
+          : nothing}${together ? html`<a class="team-deps-together" href=${managedRoutePath(together)} @click=${event => this.reviewTogether(event, together)}>${depsCount(pull.entry, true)}</a>`
           : nothing}</div>
         ${opened ? html`${this.rows(`${key}:own`, listed, row(pull))}
         ${pull.untold > 0 ? html`<p class="team-deps-quiet">and ${plural(pull.untold, 'more version')} past those listed</p>` : nothing}

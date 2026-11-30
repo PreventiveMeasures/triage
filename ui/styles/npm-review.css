@@ -8,6 +8,7 @@
 pull-dependency-review > .bundle-code-view { display: flex; flex: 1; min-height: 0; }
 pull-dependency-review .npm-review-toolbar-group { flex: 1 1 0; }
 .pull-review-pull { color: var(--text); padding: .3rem .25rem; text-decoration: none; &:hover { color: var(--accent); } }
+pull-dependency-review .npm-review-toolbar-group > .team-deps-count { padding-right: .25rem; }
 .pull-review-package > details > summary { gap: .35rem; }
 .pull-review-package.current > details > summary { color: var(--text); font-weight: 600; }
 /* Its version cut short before its name is; its counts in columns. */

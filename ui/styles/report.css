@@ -1746,10 +1746,11 @@ team-dependencies,
   & > dependency-review-copy { display: inline-flex; flex: none; }
   & > dependency-review-copy .bundle-code-copy-path { width: 1.25rem; height: 1.25rem; margin-right: -.15rem; }
 }
-/* Its versions the reader reviews, to review together (pull-dependency-review.js). */
+/* How many versions it wants reviewed, a link to review them together (pull-dependency-review.js). */
 .team-deps-together {
   flex: none; align-self: center; padding: .05rem .45rem; border: 1px solid var(--border); border-radius: 999px;
-  color: var(--muted); font-size: .7rem; line-height: 1.4; text-decoration: none;
+  color: var(--muted); font-size: .75rem; line-height: 1.4; text-decoration: none;
+  & > .team-deps-count { color: inherit; font-size: inherit; }
   &:hover { color: var(--accent); border-color: rgb(from var(--accent) r g b / .45); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }

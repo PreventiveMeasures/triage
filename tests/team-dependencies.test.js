@@ -198,8 +198,9 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
     'the reader\'s reviews of its versions to copy, as the server\'s host formats them, but its link to review them together after it')
   assert.doesNotMatch(cards.slice(1).join(''), /dependency-review-copy/u, 'none where it formats none')
-  assert.match(cards[0], /<a class="team-deps-together" href=\/team\/deps\/dependencies\/review\/8\/2 @click=[^]*?>Review<\/a><\/div>/u,
-    'its versions the reader reviews, to review together (pull-dependency-review.js)')
+  assert.match(cards[0], /<a class="team-deps-together" href=\/team\/deps\/dependencies\/review\/8\/2 @click=[^]*?><span class="team-deps-count">2 deps<\/span><\/a><\/div>/u,
+    'how many versions it wants reviewed, a link to review them together (pull-dependency-review.js)')
+  assert.doesNotMatch(cards[0].split('</a>')[0], /team-deps-count/u, 'not told in its head too')
   assert.doesNotMatch(cards[0], /vouched/u, 'one the reviewed dependencies pass not told')
   assert.match(cards[0], /rej[^]*<npm-delta \.name=rej [^]*shared[^]*<npm-delta \.name=shared \.version=1\.0\.0 \.base=\(empty\) \.baseName=shared \.patch=><\/npm-delta>/u,
     'the lines each wanting reviews changes, a new one\'s whole; the one reviewed there already first, the one another lists after its own')
@@ -516,7 +517,8 @@ test('a version several pull requests add: listed under one of those reviewing i
     // Reviewed alike: one lists it, the rest tell it under that one.
     assert.match(card(3), /<ul class="team-deps-versions"><li><a class="team-deps-row" href=\/npm\/alike@[^]*1\/3<\/span>\s*<span class="team-deps-also">\+2<\/span>/u,
       'listed under one of those leaving fewest reviews, the first of them')
-    assert.doesNotMatch(card(3), /is-same|team-deps-under|is-behind|team-deps-count/u, 'nor how many, as one')
+    assert.doesNotMatch(card(3), /is-same|team-deps-under|is-behind/u)
+    assert.match(card(3), /<a class="team-deps-together" [^]*?><span class="team-deps-count">1 dep<\/span><\/a>/u, 'how many in its link to review them, one too')
     assert.match(card(1), /class="team-deps-count">2 deps<[^]*<ul class="team-deps-versions"><li><a class="team-deps-row" href=\/npm\/solo@[^]*<\/ul>\s*<ul class="team-deps-versions is-same"><li><a class="team-deps-row" href=\/npm\/alike@[^]*<span class="team-deps-under">m#3<\/span>\s*<span class="team-deps-also">\+1<\/span>/u,
       'dimmed after its own under one leaving more, naming the one listing it, not besides')
     assert.match(card(1), /data-tooltip=alike@1\.0\.0 \.tooltipContent=[^]*<span class="compare-tip-label">Listed<\/span><span>under m#3<\/span>/u, 'told so in its tooltip')
@@ -553,7 +555,7 @@ test('a version several pull requests add: listed under one of those reviewing i
     assert.match(apart[1] + apart[2], /<span class="team-deps-under">m#11<\/span>[^]*<span class="team-deps-under">m#11<\/span>/u, 'each holding no review under the one holding one')
     assert.match(apart[0], /<span class="team-deps-under">m#7<\/span>/u, 'one holding none of what two differ on under the first of them')
     assert.doesNotMatch(apart.join(''), /<li>|is-behind/u, 'none of their versions listed till asked for, none red')
-    assert.doesNotMatch(apart[3], /team-deps-count/u, 'nothing told of one whose lockfiles lock no others')
+    assert.doesNotMatch(apart[3].split('</a>')[0], /team-deps-count/u, 'nothing told of one whose lockfiles lock no others')
     assert.match(card(9), /<a class="team-deps-row" href=\/npm\/cased@/u)
 
     view.toggle('org/m#2:covered')
@@ -897,7 +899,7 @@ test('a card\'s own versions shown whole up to fifteen, more folded to ten; thos
   }
 })
 
-test('a card\'s count of versions to review tells how many Stasis reaches where its lockfile alone asks for some; one version told so only where its lockfile alone asks for it', async () => {
+test('a card\'s count of versions to review, in its link to review them, tells how many Stasis reaches where its lockfile alone asks for some', async () => {
   TEAM.push(18)
   branches[18] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
   pulls[18] = { items: [1, 2, 3, 4, 5].map(number => pull(number)), more: false }
@@ -914,12 +916,12 @@ test('a card\'s count of versions to review tells how many Stasis reaches where 
   Object.assign(state, { managedSession: { id: 'stasis-count', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesSort: 'newest' })
   try {
     const text = await read(shown([repo(18, 'org/s')]))
-    const head = number => cardsOf(text).find(one => nameOf(one) === `s#${number}`).split('</a>')[0]
+    const head = number => cardsOf(text).find(one => nameOf(one) === `s#${number}`).match(/<a class="team-deps-together"[^]*?<\/a>/u)[0]
     const mark = String.raw`<img class="team-deps-stasis" src="\./stasis\.svg" alt="by Stasis">`
     assert.match(head(3), new RegExp(String.raw`<span class="team-deps-count">3 deps<span class="team-deps-reach" data-tooltip=2 by Stasis, 1 only lockfile>\(2 ${mark}\)</span></span>`, 'u'))
     assert.match(head(1), new RegExp(String.raw`<span class="team-deps-count">1 dep<span class="team-deps-reach" data-tooltip=0 by Stasis, 1 only lockfile>\(0 ${mark}\)</span></span>`, 'u'),
       'one its lockfile alone asks for told so')
-    assert.doesNotMatch(head(2), /team-deps-count/u, 'one Stasis reaches not')
+    assert.match(head(2), /<span class="team-deps-count">1 dep<\/span>/u, 'one Stasis reaches, but how many')
     assert.match(head(4), /<span class="team-deps-count">2 deps<\/span>/u, 'nor any Stasis reaches all of')
     assert.match(head(5), new RegExp(String.raw`<span class="team-deps-count">5 deps<span class="team-deps-reach" data-tooltip=1 by Stasis, 1 only lockfile, 3 more not listed>\(1\+ ${mark}\)</span></span>`, 'u'),
       'of those listed alone, at least as many where some aren\'t')

@@ -60,7 +60,7 @@ const pullAnswer = (more = {}) => ({ status: 'ready', head: HEAD, formatted: 'Co
   lockfiles: [{ paths: ['package-lock.json'], added: [
     { name: 'debug', version: '4.3.7', source: 'registry', was: ['4.3.4'], reviews: 0 },
     { name: 'ms', version: '2.1.3', source: 'registry', was: ['2.1.2'], patch: PATCH, reviews: 0 },
-    { name: 'esr', version: '4.0.0', source: 'registry', was: ['4.0.0'], patch: ALONE, reviews: 0 },
+    { name: 'esr', version: '4.0.0', source: 'registry', was: ['4.0.0'], patch: ALONE, reviews: 0, unreached: true },
     { name: 'unknown-patch', version: '1.0.0', source: 'registry', patch: { hash: 'c'.repeat(64) }, reviews: 0 },
     { name: 'from-git', version: '1.0.0', source: 'git', unsupported: 'git' },
     { name: 'passed', version: '1.0.0', source: 'registry', reviews: 2 },
@@ -104,7 +104,7 @@ test('only of a repository its team\'s Dependencies reach, for one who reviews t
   }
 })
 
-test('one tree names each version, patched ones as such, the one shown holding its own tree of files', async () => {
+test('one tree names each version, patched ones and those only a lockfile asks for as such, the one shown holding its own tree of files; how many above, as its card tells', async () => {
   answer = pullAnswer()
   stored = []
   const element = page(), units = await loaded(element)
@@ -115,7 +115,15 @@ test('one tree names each version, patched ones as such, the one shown holding i
   assert.match(drawn, /<details \?open=true>[^]*debug[^]*FILES<\/details>/u, 'the files under the one shown')
   assert.match(drawn, /debug<\/span><span class="pull-review-package-version">4\.3\.4 → 4\.3\.7<[^]*FILES[^]*<details \?open=false>/u)
   assert.equal(drawn.match(/>patched</gu).length, 2, 'every patched one')
-  assert.match(text(element.render()), /<dependency-review-copy \.text=Copied reviews \.label=Copy your dependency reviews>/u)
+  assert.deepEqual(drawn.match(/>[\w-]+<\/span><span class="pull-review-package-version">[^]*?(?:team-deps-unreached|<npm-delta)/gu).map(row => row.endsWith('unreached')),
+    [false, true, false], 'the one only a lockfile asks for marked')
+  const said = text(element.render())
+  assert.match(said, /<dependency-review-copy \.text=Copied reviews \.label=Copy your dependency reviews>/u)
+  assert.match(said, /<span class="team-deps-count">4 deps<span class="team-deps-reach" data-tooltip=3 by Stasis, 1 only lockfile>\(3 <img class="team-deps-stasis"/u,
+    'all it wants reviewed, those it can\'t review here too')
+  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: [{ name: 'debug', version: '4.3.7', source: 'registry', reviews: 0 }] }] })
+  element.willUpdate()
+  assert.match(text(element.render()), /<span class="team-deps-count">1 dep<\/span>/u, 'Stasis not told where it reaches all')
 })
 
 test('each verdict and publication is asked as the version\'s own Review tab asks it', async () => {
