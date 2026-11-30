@@ -1270,7 +1270,7 @@ test('a team\'s Dependencies, read of what is kept, check their reader\'s team a
 
 test('a team\'s Dependencies tell with each line of dependencies the lines its versions wanting reviews change, those counted already, of public versions npm told within a day', async t => {
   const { db, read } = await teamFixture(t)
-  const delta = { additions: 2, deletions: 0, typeless: null, binary: false }
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
   await npmVersionStore(db).write('kept', '1.0.0', { name: 'kept', version: '1.0.0', dist: { integrity: 'sha512-kept' } })
   await npmDeltaStore(db).write('(empty)\0sha512-kept', delta, Date.now())
   const lines = (await read()).lines.filter(line => line.repoId === 1)
@@ -1625,7 +1625,7 @@ test('a team\'s Dependencies tell the lines its versions change kept by their na
   const { db, read } = await teamFixture(t)
   const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
   const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
-  const delta = { additions: 2, deletions: 0, typeless: null, binary: false }
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
   const deltasOf = async () => (await read()).lines.filter(line => line.repoId === 1).map(line => line.deltas ?? null)
   const { VERSION_DELTA_KEPT_MS } = await import('../server-managed/npm-kept.ts')
   await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now() - VERSION_DELTA_KEPT_MS)
@@ -1636,7 +1636,7 @@ test('a team\'s Dependencies tell the lines its versions change kept by their na
 
   // Told by their integrities, npm's document kept within the day: kept by their names too, so told once that document is gone.
   const other = await teamFixture(t)
-  const counted = { additions: 3, deletions: 1, typeless: null, binary: false }
+  const counted = { additions: 3, deletions: 1, best: { additions: 3, deletions: 1 }, binary: false }
   await npmVersionStore(other.db).write('kept', '1.0.0', { name: 'kept', version: '1.0.0', dist: { integrity: 'sha512-kept-by-names' } })
   await npmDeltaStore(other.db).write('(empty)\0sha512-kept-by-names', counted, Date.now())
   assert.deepEqual((await other.read()).lines.filter(line => line.repoId === 1).map(line => line.deltas ?? null)[0], [['kept', '1.0.0', '(empty)', counted]])
@@ -1649,7 +1649,7 @@ test('a pull request\'s dependencies read alone tell the lines its versions want
   const { db, send } = await teamFixture(t)
   const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
   const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
-  const delta = { additions: 7, deletions: 1, typeless: null, binary: false }
+  const delta = { additions: 7, deletions: 1, best: { additions: 7, deletions: 1 }, binary: false }
   await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now())
   const ask = query => send(`/api/admin/repositories/pull-dependencies?${query}`, { who: 'alice' })
   const alone = (await ask('repoId=1&number=5&review=1')).body

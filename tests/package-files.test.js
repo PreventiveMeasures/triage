@@ -54,8 +54,10 @@ test('published entry points include their complete runtime dependency graph', a
   const root = fileURLToPath(new URL('..', import.meta.url))
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   // Parse static and dynamic imports without executing server initialization.
-  // This also follows shared helpers outside the server source directories.
-  const entryPoints = [...new Set(['./server.ts', './cli.js', ...Object.values(pkg.exports), ...Object.values(pkg.bin)])]
+  // This also follows shared helpers outside the server source directories,
+  // and the workers the servers start by URL.
+  const workers = execSync("git ls-files 'server-*/*-worker.js'", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
+  const entryPoints = [...new Set(['./server.ts', './cli.js', ...Object.values(pkg.exports), ...Object.values(pkg.bin), ...workers])]
     .filter(path => /\.(ts|js)$/u.test(path))
   const { metafile } = await build({
     absWorkingDir: root, entryPoints, bundle: true, platform: 'node', format: 'esm',

@@ -2,12 +2,8 @@
 // its whole package's (GET /api/npm/delta), as a list of versions wanting
 // reviews tells them beside each: added and removed (`additions`,
 // `deletions`), as git's --numstat counts them, of their text files, a
-// renamed one diffed with what it was; and, where some of the files changed
-// are declaration files @preventive/compare's compareTrees proves changed in
-// types alone (`typeOnly`, proveTypeOnly: types and comments alone erased,
-// the runtime they leave as it was, an added one's empty or a single bare
-// `export {}`), those of the rest (`typeless`), what a reviewer may pass by
-// leaving those out; and whether a binary file, which they count none of,
+// renamed one diffed with what it was; each file's fewest as Compare can
+// draw it (`best`); and whether a binary file, which they count none of,
 // was added, removed or changed (`binary`), one moved as it was not. Worked
 // out in a worker, off the event loop, as many at once per process as
 // MAX_ACTIVE, both sides' files read together only once their turn has come,
@@ -22,11 +18,13 @@ import { type Lru, lru } from './lru.ts'
 import { NpmPackageError, type NpmPackageFile, npmFileText } from './npm-packages.ts'
 import { workerTurns } from './worker-turns.ts'
 
-export interface NpmDelta { additions: number; deletions: number; typeless: { additions: number; deletions: number } | null; binary: boolean }
+export interface NpmDelta { additions: number; deletions: number; best: { additions: number; deletions: number }; binary: boolean }
 
 const MAX_ACTIVE = 2
 const MAX_WAITING = 64
 const DELTA_TIMEOUT_MS = 60_000
+// No file is begun pretty-printing in this last part of it, as one may take seconds.
+const PRETTY_MARGIN_MS = 15_000
 // The text the two sides may hold together, past which none is counted.
 const MAX_TEXT_LENGTH = 64 * 1024 * 1024
 
@@ -38,21 +36,20 @@ const workers = workerTurns({ what: 'package delta', active: MAX_ACTIVE, waiting
 const lines = (told: unknown): told is { additions: number; deletions: number } => typeof told === 'object' && told !== null
   && Number.isSafeInteger((told as { additions?: unknown }).additions) && Number.isSafeInteger((told as { deletions?: unknown }).deletions)
 // A delta as kept, none where it isn't one, or was kept before it told of
-// binary files.
+// binary files, or `best`.
 function deltaOf(told: unknown): NpmDelta | null {
   if (!lines(told)) return null
-  const { typeless, binary } = told as { typeless?: unknown; binary?: unknown }
-  return (typeless === null || lines(typeless)) && typeof binary === 'boolean' ? { additions: told.additions, deletions: told.deletions, typeless, binary } : null
+  const { best, binary } = told as { best?: unknown; binary?: unknown }
+  return lines(best) && typeof binary === 'boolean' ? { additions: told.additions, deletions: told.deletions, best: { additions: best.additions, deletions: best.deletions }, binary } : null
 }
 
-type Counted = { additions: number; deletions: number; typeAdditions: number; typeDeletions: number; typeFiles: number }
-const isCounted = (told: unknown): told is Counted => typeof told === 'object' && told !== null
-  && ['additions', 'deletions', 'typeAdditions', 'typeDeletions', 'typeFiles'].every(key => Number.isSafeInteger((told as Record<string, unknown>)[key]))
+type Counted = Omit<NpmDelta, 'binary'>
+const isCounted = (told: unknown): told is Counted => lines(told) && lines((told as { best?: unknown }).best)
 
 // What the worker counts of `base` against `other`, each its text files' paths and texts.
 function counted(base: [string, string][], other: [string, string][], deadline: number): Promise<Counted> {
   return workers.run(new URL('./npm-delta-worker.js', import.meta.url), {
-    workerData: { base, other }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
+    workerData: { base, other, prettyUntil: deadline - PRETTY_MARGIN_MS }, execArgv: ['--disable-warning=ExperimentalWarning'], resourceLimits: { maxOldGenerationSizeMb: 1536 },
   }, told => (isCounted(told) ? told : null), deadline)
 }
 
@@ -165,8 +162,7 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
     if (olds.length + news.length > MAX_TEXT_LENGTH) throw new NpmPackageError(413, 'package-too-large')
     const binary = binaryChanged(olds.binaries, news.binaries)
     const told = await counted(olds.read, news.read, Date.now() + DELTA_TIMEOUT_MS)
-    return { additions: told.additions, deletions: told.deletions,
-      typeless: told.typeFiles > 0 ? { additions: told.additions - told.typeAdditions, deletions: told.deletions - told.typeDeletions } : null, binary }
+    return { additions: told.additions, deletions: told.deletions, best: told.best, binary }
   })
   deltas.set(key, delta)
   await kept?.write(key, delta, Date.now())

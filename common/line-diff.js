@@ -6,6 +6,7 @@
 // Lines are numbered the way the diff numbers them: from zero, a final
 // newline ending the last line rather than starting an empty one.
 import { changeSet } from '@preventive/diff'
+import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 
 export function textLines(text) {
   if (text === '') return []
@@ -40,6 +41,13 @@ export function changeBlocks(before, after, ignoreWhitespace = false) {
   const leading = ignoreWhitespace === 'leading'
   return changeSet(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
     .map(({ a0, a1, b0, b1 }) => ({ a0, a1, b0, b1 }))
+}
+
+// The blocks Compare draws with whitespace hidden: indentation set aside, but
+// not where that would hide blanks of more than one kind changing.
+export function indentHiddenBlocks(before, after) {
+  const blocks = changeBlocks(before, after, 'leading')
+  return hidesMixedWhitespace(before, after, blocks) ? changeBlocks(before, after) : blocks
 }
 
 // Whether `blocks` take `before`'s lines to `after`'s: each in order and apart
