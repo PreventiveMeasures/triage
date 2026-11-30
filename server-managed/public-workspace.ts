@@ -197,7 +197,7 @@ async function serveBundle(res: ServerResponse, deps: ManagedHttpDeps, bundle: M
     if (!prettyCache) { json(res, 503, { error: 'unavailable' }); return }
     const pretty = await prettyOr(res, () => prettyCache.bundle(bundle, file))
     if (pretty === undefined) return
-    await stream(pretty, 'br', 'text/plain; charset=utf-8'); return
+    await stream(pretty, 'br', 'application/json'); return
   }
   if (!deps.bundleCache) { json(res, 503, { error: 'unavailable' }); return }
   if (part === 'advisories') {

@@ -25,7 +25,7 @@ import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } fr
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
-import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from './bundle-compare-code-model.js'
+import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
@@ -367,8 +367,10 @@ export class BundleCompareCode extends LitElement {
     this._countModels = new Map()
     this._drawnCounts = new Map()
     this._drawnTotals = new Map()
-    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _large.
+    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _large,
+    // and printed copies as drawn (_drawn).
     this._spaced = new Map()
+    this._shared = new Map()
     this._shorter = new Map()
     this._larges = new Map()
     // Source maps whose listings' diff didn't read back to the new map, by
@@ -388,7 +390,7 @@ export class BundleCompareCode extends LitElement {
     const pair = `${this.base?.integrity}|${this.other?.integrity}`
     if (pair !== this._pair || changed.has('files')) {
       this._pair = pair
-      for (const kept of [this._models, this._spaced, this._shorter, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
+      for (const kept of [this._models, this._spaced, this._shared, this._shorter, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
     }
     if (['files', 'resolutions', 'base', 'other'].some(name => changed.has(name))) {
       this._entries = comparisonEntries(this.base, this.other, this.files, this.resolutions ?? [])
@@ -1033,8 +1035,7 @@ export class BundleCompareCode extends LitElement {
     const { before, after } = folded ? folds : pretty?.status === 'ready' ? pretty : contents
     // Renamed names are found by the server in its printed copies, once those
     // came (rename-diff.js): the lines differing in them alone marked, or hidden.
-    const generated = textual && renamable(path) && renamable(entry.basePath ?? path) && ['ready', 'loading', 'error'].includes(pretty?.status)
-      && this._generated(path, entry, contents)
+    const generated = textual && ['ready', 'loading', 'error'].includes(pretty?.status) && this._generated(path, entry, contents)
     const renames = generated && pretty.status === 'ready'
     // A hit sought here asks for a diff too large to show unasked, as "Show diff" does.
     if (!counting && textual && this._sought?.path === path && !this._forced.has(path) && this._large(path, before, after)) this._forced.add(path)
@@ -1118,10 +1119,11 @@ export class BundleCompareCode extends LitElement {
     return remembered(this._spaced, key, [before, after], () => whitespaceHidden(before, after), this._modelCap)
   }
 
-  // Whether both sides are minified and the server can diff them: renamed
-  // names are hidden there alone, as an author's renamed is a change.
+  // Whether both sides are JavaScript minified and the server can diff them:
+  // renamed names are hidden there alone, as an author's renamed is a change.
   _generated(path, { kind, basePath = path }, { before, after }) {
-    return kind !== 'repointed' && renameDiffable(this.base, this.other) && minified(this.base, basePath, before) && minified(this.other, path, after)
+    return kind !== 'repointed' && renamable(path) && renamable(basePath) && renameDiffable(this.base, this.other)
+      && minified(this.base, basePath, before) && minified(this.other, path, after)
   }
 
   // A file's two sides pretty-printed (pretty-source.js comparedCopy), and
@@ -1129,8 +1131,8 @@ export class BundleCompareCode extends LitElement {
   // copies are their listings) always; else where either side is minified,
   // or where the copies' diff changes less than the files' (`smaller`, as
   // formatting changed: _smaller). `copies`: the first failure, else one coming, else
-  // one not made while off, else both texts and hashes. Null for a file
-  // whose sides can't both be printed.
+  // one not made while off, else both texts as drawn (_drawn) and the copies'
+  // hashes. Null for a file whose sides can't both be printed.
   _printing(path, entry, contents) {
     const { kind, basePath = path, modified } = entry, { before, after } = contents
     if (kind === 'repointed' || modified === false || typeof before !== 'string' || typeof after !== 'string' || before === after) return null
@@ -1142,9 +1144,21 @@ export class BundleCompareCode extends LitElement {
     const both = sides.map(([side, , file, text]) => (text === '' ? { status: 'ready', text } : comparedCopy(this.base, this.other, side, file, text, this._repaint)))
     const copies = this._unrebuilt.get(`${basePath}\0${path}`)
       ?? both.find(copy => copy.status === 'error') ?? both.find(copy => copy.status === 'loading') ?? both.find(copy => copy.status === 'off')
-      ?? { status: 'ready', before: both[0].text, after: both[1].text, hashes: both.map(copy => copy.hash) }
+      ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash) }
     const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, contents, copies)
     return { copies, json, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
+  }
+
+  // Both sides' printed copies as their diff draws them, `{ before, after }`:
+  // without the blank lines their layout alone holds that one side alone has
+  // (withSharedBlankLines; none for a copy made here, a JSON file's or a
+  // source map's); as made where the server finds renamed names in them
+  // (_generated), as its blocks are of the copies as made. Kept by the copies,
+  // every file's, as the search and the tree ask of every file.
+  _drawn(path, entry, contents, [base, other]) {
+    if (this._generated(path, entry, contents)) return { before: base.text, after: other.text }
+    return remembered(this._shared, path, [base.text, other.text, base.blank, other.blank],
+      () => withSharedBlankLines(base.text, other.text, base.blank ?? [], other.blank ?? []))
   }
 
   // Whether the texts a file shows are too large to diff unasked, kept: every

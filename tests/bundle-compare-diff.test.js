@@ -17,7 +17,7 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { bundleCompareFiles, bundleCompareScopes, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { scanScopeOptions } from '../ui/scan/scopes.js'
-import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, diffSize, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from '../ui/view/bundle-compare-code-model.js'
+import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, diffSize, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from '../ui/view/bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../common/line-diff.js'
 import { bundleFilesAsMap, bundlePackageVersions, fileRowDetails } from '../common/bundle-sources.js'
 import { bundleFileMeta, comparePackages, compareSemver, computeBundleDiff, computeVersionUpdates, versionDirection } from '../common/bundle-compare-diff.js'
@@ -880,6 +880,22 @@ describe('Code view model', () => {
     assert.equal(fileLineCounts('', new Uint8Array([1])), null)
     assert.equal(fileLineCounts(text(lines(10_001)), text(lines(10_000))), null, 'too large to count while the tree draws')
     assert.deepEqual(fileLineCounts('', text(lines(30_000))), { additions: 30_000, deletions: 0 }, 'an added file is counted however large')
+  })
+
+  test('printed copies drawn without the layout blank lines one side alone has: those both share kept, and those inside a change', () => {
+    const one = 'function h() {\n  f.y(1);\n\n  return 1;\n}\n', other = 'function h() {\n  f.y(1);\n  return 1;\n}\n'
+    assert.deepEqual(withSharedBlankLines(one, other, [2], []), { before: other, after: other }, 'one side\'s alone: none')
+    assert.deepEqual(withSharedBlankLines(one, one, [2], [2]), { before: one, after: one }, 'both sides\': kept')
+    const after = 'a;\n\nb;\n\nc;\nx;\n\ny;\n', before = 'a;\n\nb;\nc;\n\nd;\n'
+    assert.deepEqual(withSharedBlankLines(before, after, [1, 4], [1, 3, 6]), { before: 'a;\n\nb;\nc;\nd;\n', after: 'a;\n\nb;\nc;\nx;\n\ny;\n' },
+      'shared kept, one side\'s between lines alike gone, beside a change gone, inside one kept')
+    const drawn = withSharedBlankLines(before, after, [1, 4], [1, 3, 6])
+    assert.deepEqual(changeBlocks(drawn.before, drawn.after), [{ a0: 4, a1: 5, b0: 4, b1: 7 }], 'blank lines alone change nothing')
+    assert.deepEqual(withSharedBlankLines('s = `p\n\nq`;\n', 's = `p\nq`;\n', [], []), { before: 's = `p\n\nq`;\n', after: 's = `p\nq`;\n' }, 'one no layout holds: as it is')
+    assert.deepEqual(withSharedBlankLines('a;\n  \nb;\n', 'a;\n\t\nb;\n', [1], [1]), { before: 'a;\n\nb;\n', after: 'a;\n\nb;\n' }, 'drawn empty, its blanks its layout\'s')
+    assert.deepEqual(withSharedBlankLines('', 'a;\n\nb;\n', [], [1]), { before: '', after: 'a;\n\nb;\n' }, 'an added file\'s, inside its change')
+    assert.deepEqual(withSharedBlankLines('a;\n', 'a;\n\nb;\n', [], [1]), { before: 'a;\n', after: 'a;\nb;\n' }, 'beside a change, at its start')
+    assert.deepEqual(withSharedBlankLines('a;\n\nb;', 'a;\nb;', [1], []), { before: 'a;\nb;', after: 'a;\nb;' }, 'no newline ending them')
   })
 
   test('a diff\'s size: the marks its blocks change, whatever lines they are on, and the lines', () => {

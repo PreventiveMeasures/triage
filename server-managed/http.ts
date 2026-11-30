@@ -89,7 +89,8 @@
 //   GET  /api/bundles/<id>/validation → its last validation the reader may see, else none; POST validates it anew: its own code
 //        as GitHub has it at its commit, its dependencies as upstream's packages have them, those covering every file | 401/403/404/409/422/429/502
 //   GET  /api/bundles/<id>/download → authorized original upload | 401/404
-//   GET  /api/bundles/<id>/pretty?path=&hash= → one of its files pretty-printed, Brotli-encoded | 400/401/404/409/413/422/429
+//   GET  /api/bundles/<id>/pretty?path=&hash= → one of its files pretty-printed, `{ text, blank }` (its layout blank lines),
+//        Brotli-encoded JSON | 400/401/404/409/413/422/429
 //   GET  /api/bundles/<id>/pretty?other= → the files that changed between it and another bundle, both sides' pretty-printed,
 //        Brotli-encoded ndjson | 400/401/404/422/503
 //   GET  /api/bundles/<id>/rename-diff?path=&hash=&other=&otherPath=&otherHash= → a JavaScript file diffed with another
@@ -134,7 +135,7 @@
 //   GET  /api/npm/pretty?name=&version= → every one of its files that needs it pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
 //   GET  /api/npm/pretty?name=&version=&otherVersion= → the files that changed between it and another version, both sides'
 //        pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/pretty?name=&version=&path=&hash= → one of its files pretty-printed, Brotli-encoded | 400/401/404/409/413/422/429/502/503
+//   GET  /api/npm/pretty?name=&version=&path=&hash= → one of its files pretty-printed, as a bundle's is, Brotli-encoded JSON | 400/401/404/409/413/422/429/502/503
 //   GET  /api/npm/rename-diff?name=&version=&path=&hash=&otherVersion=&otherPath=&otherHash= → a JavaScript file diffed with
 //        another version's, both pretty-printed, renamed names hidden, whitespace changes shown and hidden | 400/401/404/409/413/422/429/502/503/504
 //   GET  /api/npm/rename-diff?name=&version=&otherVersion= → every pair of their JavaScript files the viewer diffs so,
@@ -5693,7 +5694,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       if (!deps.prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
       const copy = await deps.prettyCache.npm(doc, file)
       if (!(await recheck(doc.private))) { copy.stream.destroy(); return }
-      await sendEncoded(req, res, copy, 'text/plain; charset=utf-8', prettySource(file))
+      await sendEncoded(req, res, copy, 'application/json', prettySource(file))
       return
     }
     // Against another version, the pairs of its files that changed that the
@@ -6084,7 +6085,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (part !== 'pretty') { await handleBundleCache(req, res, deps, session, id, bundleCache && (rec => bundleCache.open(rec, part as BundleCachePart))); return }
       const file = prettyRequest(url.searchParams)
       if (!file) { sendJson(res, 400, { error: 'bad-file' }); return }
-      await handleBundleCache(req, res, deps, session, id, prettyCache && (rec => prettyCache.bundle(rec, file)), 'text/plain; charset=utf-8', prettySource(file))
+      await handleBundleCache(req, res, deps, session, id, prettyCache && (rec => prettyCache.bundle(rec, file)), 'application/json', prettySource(file))
       return
     }
     if (path === BUNDLE_CREATE_PATH) {

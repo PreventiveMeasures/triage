@@ -11,13 +11,13 @@
 //   node scripts/pretty-diagnose.js src/app.tsx              (one side alone)
 //
 // format()'s check steps aren't exported by the package: a load hook exports
-// them from its own module, so the steps run here are the ones the server runs
-// (droppedBraces from 1.2.15, set aside where the installed version has it).
+// those of them it declares but doesn't export from its own module, so the
+// steps run here are the ones the server runs, whichever the installed version has.
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
 
-const PRIVATE = ['parsed', 'scriptForm', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'PRETTY_OPTIONS', 'SCRIPTS']
+const PRIVATE = ['parsed', 'scriptForm', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'SCRIPTS']
 const prettyEntry = import.meta.resolve('@preventive/compare/pretty.js')
 const prettyModule = new URL('./src/pretty.js', prettyEntry).href
 registerHooks({
@@ -25,20 +25,22 @@ registerHooks({
     const loaded = nextLoad(url, context)
     if (url !== prettyModule) return loaded
     const source = typeof loaded.source === 'string' ? loaded.source : new TextDecoder().decode(loaded.source)
-    const names = /^function droppedBraces\(/mu.test(source) ? [...PRIVATE, 'droppedBraces'] : PRIVATE
+    const names = PRIVATE.filter(name => new RegExp(`^(?:const|function) ${name}\\b`, 'mu').test(source))
     return { ...loaded, source: `${source}\nexport { ${names.join(', ')} }\n` }
   },
 })
 
 const internals = await import(prettyModule)
 const { format, parsed, scriptForm, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, SCRIPTS } = internals
-// The empty braces after an import's default the file's form sets aside where the copy drops them: none unpatched.
+// The empty braces after an import's default the file's form sets aside where the copy drops them: none before 1.2.15.
 const droppedBraces = internals.droppedBraces ?? (() => [])
 const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', prettyEntry).href)
 const { getOxc } = await import(new URL('./src/oxc.node.js', prettyEntry).href)
 const { MAX_PRETTY_BYTES, prettyExtension, printableSize } = await import('../common/pretty-print.js')
 const { npmFileReadability } = await import('../risk/files/readability.js')
-const { diffSize } = await import('../ui/view/bundle-compare-code-model.js')
+const { diffSize, withSharedBlankLines } = await import('../ui/view/bundle-compare-code-model.js')
+// A copy's blank lines its layout alone holds, as the server tells them (from @preventive/compare 1.2.16): none before.
+const { layoutBlankLines = () => Promise.resolve([]) } = await import('@preventive/compare/pretty.js')
 
 const USAGE = `Usage: node scripts/pretty-diagnose.js [options] <before> [<after>]
 
@@ -303,13 +305,16 @@ if (found.length === 2) {
     console.log(minified ? '  as a side is minified, its toggle is offered and says it couldn\'t pretty-print, and why'
       : '  as neither side is minified, its toggle isn\'t offered at all: nothing says it failed')
   } else {
-    const now = diffSize(before.copy, after.copy), was = diffSize(a, b)
+    // The copies as Compare draws them: without the layout blank lines one side alone has.
+    const drawn = withSharedBlankLines(before.copy, after.copy, ...await Promise.all([before.copy, after.copy].map(copy => layoutBlankLines(copy, extension))))
+    if (drawn.before !== before.copy || drawn.after !== after.copy) console.log('  drawn without the layout blank lines one side alone has (withSharedBlankLines)')
+    const now = diffSize(drawn.before, drawn.after), was = diffSize(a, b)
     console.log(`  diff as published: ${was.marks} marks changed in ${plural(was.lines, 'line')}; printed: ${now.marks} marks in ${plural(now.lines, 'line')}`)
     const smaller = a !== '' && b !== '' && (now.marks < was.marks || (now.marks === was.marks && now.lines < was.lines))
     const why = minified ? 'a side is minified' : smaller ? (now.marks < was.marks ? 'its printed diff changes fewer marks' : 'its printed diff changes as many marks in fewer lines')
       : a === '' || b === '' ? 'a side is empty and neither is minified' : 'its printed diff changes no less'
     console.log(`  ${minified || smaller ? ok : no} drawn pretty-printed with the toggle on: ${why}`)
-    if (before.copy === after.copy) console.log('  the copies are the same: printed, it says no code changed')
+    if (drawn.before === drawn.after) console.log('  the copies as drawn are the same: printed, it says no code changed')
     console.log('  (and only between two managed bundles or two versions of an npm package, a diff not too large to draw unasked)')
   }
 }
