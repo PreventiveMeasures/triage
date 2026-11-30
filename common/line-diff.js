@@ -1,8 +1,5 @@
-// The change blocks between two texts' lines, as @preventive/compare's lineBlocks
-// finds them: what the viewer's Compare diffs (ui/view/bundle-compare-code-model.js)
-// and the server counts (server-managed/npm-delta-worker.js); and the server's
-// check, apart from @preventive/compare's own, that its diff with renamed names
-// hidden takes the old side to the new (server-managed/rename-diff.ts).
+// Two texts' lines diffed as Compare draws and the server counts them (@preventive/compare's lineBlocks), and the
+// check that a diff found elsewhere (server-managed/rename-diff.ts) takes one to the other.
 //
 // Lines are numbered the way the diff numbers them: from zero, a final
 // newline ending the last line rather than starting an empty one.
@@ -31,10 +28,7 @@ const INDENT = /(?<=^|\n)[ \t\v\f]+/gu
 const unindent = text => (text === '' || text.endsWith('\n') ? text : `${text}\n`).replaceAll(INDENT, '')
 const unindentLine = line => line.replace(/^[ \t\v\f]+/u, '')
 
-// Each `a[a0..a1)` replaced by `b[b0..b1)`, the fewest lines where that costs
-// little to find (lineBlocks). `ignoreWhitespace` is diff -b (true), or `leading`:
-// lines differing only in their indentation alike. As a unified diff with no
-// context places them (horizon 0).
+// The fewest lines where that costs little to find; `ignoreWhitespace` diff -b (true), or `leading`, indentation alone.
 export function changeBlocks(before, after, ignoreWhitespace = false) {
   const leading = ignoreWhitespace === 'leading'
   return lineBlocks(leading ? unindent(before) : before, leading ? unindent(after) : after, { horizon: 0, whitespace: ignoreWhitespace === true ? 'change' : 'none' })
