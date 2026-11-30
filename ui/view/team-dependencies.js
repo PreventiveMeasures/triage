@@ -764,10 +764,10 @@ class TeamDependencies extends StateElement {
     const counts = { pulls: wanting.length, versions: adding.size, branch: branches.reduce((sum, { count }) => sum + count, 0) }
     // What the line above the lists says first: when what it shows as kept
     // was read, while read again; else that it is read, or how far Stasis is.
-    const status = keptAt === null ? reading ? html`<p class="team-deps-quiet" role="status">Reading their pull requests…</p>`
+    const status = keptAt === null ? reading ? html`<p class="team-deps-quiet" role="status">Reading pull requests…</p>`
       : building ? stasisProgress([...pulls.map(({ repo, entry }) => [repo.repoId, entry]), ...reviewed.map(({ repo, read }) => [repo.repoId, read.branch])]) : nothing
       : html`<p class="team-deps-quiet" role="status" data-tooltip=${`As read ${new Date(keptAt).toLocaleString('en-US')}`}>Shown as read ${ago(keptAt)};
-        reading their pull requests again…</p>`
+        reading pull requests again…</p>`
     // Above each sub-tab's lists but Reviews', one line, there whatever it
     // says lest what is under it move: reading and failures, the red rows'
     // key, and the order.
