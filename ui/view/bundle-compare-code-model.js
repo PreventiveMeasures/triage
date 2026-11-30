@@ -128,6 +128,29 @@ export function fileLineCounts(before, after) {
   return { additions, deletions }
 }
 
+// A word (a run of letters, digits, `_` and `$`), or any other character but a blank.
+const MARK = /[\p{L}\p{N}_$]+|\S/gu
+
+// How much two texts' diff changes, `{ marks, lines }`: the words and other
+// characters but blanks (MARK) each of its blocks removes and adds, as many of
+// each as it removes and doesn't add back, or adds and didn't remove, whatever
+// lines they are on; and the lines its blocks remove and add. A count of
+// marks holds across layouts, as lines don't: a printer that adds the
+// semicolon a changed line lacked takes a mark out of its diff and no line,
+// and one that wraps a changed line adds lines and no mark.
+export function diffSize(before, after) {
+  const a = textLines(before), b = textLines(after)
+  let lines = 0, marks = 0
+  for (const { a0, a1, b0, b1 } of changeBlocks(before, after)) {
+    const counts = new Map()
+    for (let i = a0; i < a1; i++) for (const [mark] of a[i].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) + 1)
+    for (let j = b0; j < b1; j++) for (const [mark] of b[j].matchAll(MARK)) counts.set(mark, (counts.get(mark) ?? 0) - 1)
+    for (const count of counts.values()) marks += Math.abs(count)
+    lines += a1 - a0 + b1 - b0
+  }
+  return { marks, lines }
+}
+
 // Whether hiding whitespace hides a change between two texts: whether
 // `blocks`, found with it, pair as unchanged lines that differ.
 export const hidesWhitespace = (before, after, blocks) => !blocksHold(before, after, blocks)

@@ -25,7 +25,7 @@ import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } fr
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
-import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from './bundle-compare-code-model.js'
+import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
@@ -1127,8 +1127,8 @@ export class BundleCompareCode extends LitElement {
   // A file's two sides pretty-printed (pretty-source.js comparedCopy), and
   // whether the toggle applies (`applies`): to JSON and source maps (whose
   // copies are their listings) always; else where either side is minified,
-  // or where the copies' diff is smaller than the files' (`smaller`, as
-  // formatting changed). `copies`: the first failure, else one coming, else
+  // or where the copies' diff changes less than the files' (`smaller`, as
+  // formatting changed: _smaller). `copies`: the first failure, else one coming, else
   // one not made while off, else both texts and hashes. Null for a file
   // whose sides can't both be printed.
   _printing(path, entry, contents) {
@@ -1153,12 +1153,19 @@ export class BundleCompareCode extends LitElement {
     return remembered(this._larges, path, [before, after], () => isLargeDiff(before, after))
   }
 
-  // Whether a file's printed copies' diff has fewer changed lines than its
-  // texts', false where either is too large to diff unasked.
+  // Whether a file's printed copies' diff changes less than its texts'
+  // (diffSize): fewer marks, wherever on a line they are (a semicolon or
+  // quotes printing gives both sides alike), else as many in fewer lines
+  // (indentation alone); false where either is too large to diff unasked.
+  // Not fewer lines alone, as a printer's layout isn't the file's: it would
+  // keep a semicolon added to a line changed otherwise, or one added beside a
+  // change printing wraps over more lines.
   _smaller(path, { before, after }, printed) {
-    const changed = (a, b) => changeBlocks(a, b).reduce((sum, { a0, a1, b0, b1 }) => sum + a1 - a0 + b1 - b0, 0)
-    return remembered(this._shorter, path, [before, after, printed.before, printed.after],
-      () => !isLargeDiff(before, after) && !isLargeDiff(printed.before, printed.after) && changed(printed.before, printed.after) < changed(before, after))
+    return remembered(this._shorter, path, [before, after, printed.before, printed.after], () => {
+      if (isLargeDiff(before, after) || isLargeDiff(printed.before, printed.after)) return false
+      const now = diffSize(printed.before, printed.after), was = diffSize(before, after)
+      return now.marks < was.marks || (now.marks === was.marks && now.lines < was.lines)
+    })
   }
 
   // What a file shows in place of a diff: why there is none, or how to have

@@ -17,7 +17,7 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { bundleCompareFiles, bundleCompareScopes, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { scanScopeOptions } from '../ui/scan/scopes.js'
-import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from '../ui/view/bundle-compare-code-model.js'
+import { DIFF_CONTEXT, affixRanges, changedRanges, diffRows, diffSize, fileLineCounts, lineDiff, markHighlighted, markSegments, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive } from '../ui/view/bundle-compare-code-model.js'
 import { blocksHold, changeBlocks } from '../common/line-diff.js'
 import { bundleFilesAsMap, bundlePackageVersions, fileRowDetails } from '../common/bundle-sources.js'
 import { bundleFileMeta, comparePackages, compareSemver, computeBundleDiff, computeVersionUpdates, versionDirection } from '../common/bundle-compare-diff.js'
@@ -880,6 +880,18 @@ describe('Code view model', () => {
     assert.equal(fileLineCounts('', new Uint8Array([1])), null)
     assert.equal(fileLineCounts(text(lines(10_001)), text(lines(10_000))), null, 'too large to count while the tree draws')
     assert.deepEqual(fileLineCounts('', text(lines(30_000))), { additions: 30_000, deletions: 0 }, 'an added file is counted however large')
+  })
+
+  test('a diff\'s size: the marks its blocks change, whatever lines they are on, and the lines', () => {
+    assert.deepEqual(diffSize('a\n', 'a\n'), { marks: 0, lines: 0 })
+    assert.deepEqual(diffSize('const n = 1\n', 'const n = 2;\n'), { marks: 3, lines: 2 }, 'a semicolon added to a line changed otherwise is a mark more, no line more')
+    assert.deepEqual(diffSize('const n = 1;\n', 'const n = 2;\n'), { marks: 2, lines: 2 })
+    assert.deepEqual(diffSize('f(a, b)\n', 'f(\n  a,\n  b\n)\n'), { marks: 0, lines: 5 }, 'wrapped: lines alone')
+    assert.deepEqual(diffSize('f(a)\n', 'f(\n  a,\n  b\n)\n'), { marks: 2, lines: 5 }, 'an argument added and wrapped: its comma and name')
+    assert.deepEqual(diffSize('let x = foo\n', 'let x = foobar\n'), { marks: 2, lines: 2 }, 'a word changed is one removed and one added')
+    assert.deepEqual(diffSize('if (a) {\n    b()\n}\n', 'if (a) {\n  b()\n}\n'), { marks: 0, lines: 2 }, 'indentation alone')
+    assert.deepEqual(diffSize("s = 'é'\n", 's = "é"\n'), { marks: 4, lines: 2 }, 'quotes, a letter past ASCII kept a word')
+    assert.deepEqual(diffSize('a\nb\n', ''), { marks: 2, lines: 2 }, 'removed')
   })
 })
 
