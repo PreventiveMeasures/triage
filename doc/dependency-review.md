@@ -228,6 +228,7 @@ A version you reviewed yourself, published to a team counting for the repository
 A version with a review of those it needs shows how many (`1/2`), and its tooltip names the reviewers; one with none shows no count.
 Its lines, `+30 −1 (+1,234 −2)`, count each file as Compare draws it with the fewest lines added: as published, with type-only and whitespace changes hidden, or pretty-printed too (a file both versions have); those as published follow, muted, where more.
 Each list shows the versions with a review already (`1/2`, or rejected) first, and those marked **!** (see [Stasis entries](#stasis-entries)) last; on a card, the dimmed ones stay below both.
+A card offers **Copy your dependency reviews** only where they are of some version it doesn't show dimmed: of those it dims alone, they are to be posted on the pull request listing them, as on one adding only versions others list.
 Where some of a card's versions to review are marked **!**, its count says how many Stasis reaches, by Stasis's mark: `3 deps (2 ◆)`, or `1 dep (0 ◆)` for a lone one, which otherwise shows no count; where its pull request adds more than are listed, of those listed, at least that many (`205 deps (150+ ◆)`).
 
 The tab reads all its repositories in one request, and shows each one as soon as the server has read it.
@@ -362,6 +363,7 @@ That is where the latest of their comments' reviews of the version (the first of
 A comment written after the review that doesn't accept the version where the review does leaves it out too, unless that comment tells the review's verdict as well.
 An older comment of the same verdict leaves it in where a later one stands elsewhere, as posting it again sets it right; where none is left, there is nothing to copy, and no button.
 It returns the text to copy, and an empty, null or undefined answer, one over a million characters, or a failure (logged) gives nothing to copy.
+The pull request's answer tells, with it, the versions it is of (`formattedVersions`), whence a team's Dependencies tab [hides its card's button](#a-teams-dependencies-tab) where it copies only versions the card dims.
 It is given only the asker's own published, unrevoked reviews, however it is asked, so another author's review never offers the button.
 
 ## Limits

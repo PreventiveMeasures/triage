@@ -7,9 +7,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { formattedPull, withFormatted } from '../server-managed/dependency-review-comments.ts'
+import { formattedPull as copyOfPull, withFormatted } from '../server-managed/dependency-review-comments.ts'
 import { askedOf } from '../server-managed/pull-dependency-reviews.ts'
 
+// A pull request's comment to copy, its text alone (copyOfPull's versions told apart).
+const formattedPull = async (...args) => (await copyOfPull(...args))?.text ?? null
 const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const sha1 = text => createHash('sha1').update(text).digest('hex')
 const review = (id, more = {}) => ({ id, user: 'me', userLogin: 'grace', ecosystem: 'npm', package: 'ms', version: '2.1.3', integrity: sri('ms@2.1.3'),
@@ -273,4 +275,25 @@ test('a pull request\'s gives one\'s review compared with a version it doesn\'t 
   const pullRequest = { repository: 'org/a', number: 5 }
   assert.equal(await formattedPull(hooks(), db, 'me', told, state, pullRequest), null, 'not where reviews published here count, as it counts for nothing there')
   assert.equal(await formattedPull(hooks({ parseComments: () => Promise.resolve([]) }), db, 'me', told, state, pullRequest), '1 reviewed')
+})
+
+test('a pull request\'s is told with the versions it is of, each once, as the client tells them: those wanting it, by their patch too', async () => {
+  const pkgs = [{ name: 'ms', version: '2.1.3', source: 'registry', integrity: sri('ms@2.1.3'), lockfile: 'npm' },
+    { name: 'patched', version: '1.0.0', source: 'registry', integrity: sri('patched'), patchHash: 'ab'.repeat(32), lockfile: 'pnpm' },
+    { name: 'vouched', version: '1.0.0', source: 'registry', integrity: sri('vouched'), lockfile: 'npm' },
+    { name: 'posted', version: '1.0.0', source: 'registry', integrity: sri('posted'), lockfile: 'npm' }]
+  // ms locked twice, in two lockfiles.
+  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: pkgs, locked: pkgs },
+    { paths: ['web/package-lock.json'], more: 0, moreLocked: 0, added: [pkgs[0]], locked: [pkgs[0]] }] }
+  const published = (pkg, more = {}) => ({ id: pkg.name, package: pkg.name, version: pkg.version, integrity: pkg.integrity, ...pkg.patchHash ? { patchHash: pkg.patchHash } : {},
+    basePackage: null, baseVersion: null, reviewer: 'me', login: 'grace', status: 'accept', full: true, time: 1, ...more })
+  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews: pkgs.map(pkg => published(pkg)) }
+  const db = { listOwnDependencyReviewsById: (user, ids) => Promise.resolve(ids.map(id => review(id, { package: id, basePackage: null, baseVersion: null, baseIntegrity: null }))) }
+  const reviewed = { lookup: dependency => Promise.resolve(dependency.name === 'vouched'), parseComments: () => Promise.resolve([]),
+    formatDependencyReviews: input => Promise.resolve(`${input.reviews.length} reviewed`) }
+  const copy = await copyOfPull(reviewed, db, 'me', told, state, { repository: 'org/a', number: 5 }, [{ ...published(pkgs[3]), id: undefined, comment: true }])
+  assert.deepEqual(copy, { text: '2 reviewed', versions: [{ name: 'ms', version: '2.1.3' }, { name: 'patched', version: '1.0.0', patch: { hash: 'ab'.repeat(32) } }] },
+    'one the host passes, and one posted, of none')
+  assert.equal(await copyOfPull({ ...reviewed, formatDependencyReviews: () => Promise.resolve('') }, db, 'me', told, state, { repository: 'org/a', number: 5 }), null,
+    'none where the host formats none')
 })

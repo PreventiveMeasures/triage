@@ -91,12 +91,20 @@ const checkedReviewers = list => Array.isArray(list) ? list.flatMap(one => typeo
   ? [{ login: one.login, status: one.status, ...one.passes === true ? { passes: true } : {}, ...one.comment === true ? { comment: true } : {} }] : []) : []
 const versionsOf = list => Array.isArray(list) ? list.flatMap(checkedVersion) : []
 
+// The versions the reader's reviews to copy are of (`formattedVersions`),
+// each by its name, version and patch, where the server tells them; none
+// where one isn't a version.
+const formattedOf = list => Array.isArray(list) && list.every(one => typeof one?.name === 'string' && typeof one.version === 'string'
+  && (one.patch === undefined || typeof one.patch?.hash === 'string'))
+  ? { formattedVersions: list.map(({ name, version, patch }) => ({ name, version, ...patch ? { patch: { hash: patch.hash } } : {} })) } : {}
+
 // A server's answer checked: its directories by their lockfiles' paths with
 // their versions (checkedVersion), the commit its lockfiles were read at
 // (`head`), its review's terms where told (counts across its directories,
 // reviewed dependencies and bases, comment reviews, the lockfiles it holds
-// to), the reader's reviews formatted to copy, whether it is into another
-// branch than the default, and whether Stasis still builds one (`pending`).
+// to), the reader's reviews formatted to copy and the versions they are of
+// (formattedOf), whether it is into another branch than the default, and
+// whether Stasis still builds one (`pending`).
 export function checked(answer) {
   if (!Array.isArray(answer?.lockfiles)) throw new TypeError('The server answered with no lockfiles.')
   const lockfiles = answer.lockfiles.filter(dir => Array.isArray(dir?.paths) && (Array.isArray(dir.added) || typeof dir.error === 'string')).map(dir => dir.error ? dir
@@ -105,7 +113,8 @@ export function checked(answer) {
       moreLocked: count(dir.moreLocked) ?? 0 })
   const review = answer.review
   return { lockfiles, cut: answer.cut === true, pending: lockfiles.some(isPending), ...typeof answer.head === 'string' && /^[\da-f]{40}$/u.test(answer.head) ? { head: answer.head } : {},
-    ...typeof answer.formatted === 'string' && answer.formatted.trim() !== '' ? { formatted: answer.formatted } : {}, ...answer.intoOther === true ? { intoOther: true } : {},
+    ...typeof answer.formatted === 'string' && answer.formatted.trim() !== '' ? { formatted: answer.formatted, ...formattedOf(answer.formattedVersions) } : {},
+    ...answer.intoOther === true ? { intoOther: true } : {},
     ...count(review?.required) > 0 ? { review: { required: review.required,
     since: typeof review.since === 'string' ? review.since : null, canReview: review.canReview === true,
     ...fieldsOf(review, ['toReview', 'unreviewed', 'unsupported'], value => count(value) !== null),

@@ -374,6 +374,16 @@ function standings(wanting, involved) {
   return stood
 }
 
+// Whether the reader's reviews to copy of `entry` are all of versions among
+// `versions` (those its card lists dimmed, under another), where the server
+// tells which they are of: posted there, they would but repeat what the
+// other one is to tell.
+const copiesOnly = (entry, versions) => {
+  const of = entry.formattedVersions ?? []
+  const dimmed = new Set(versions.map(versionKey))
+  return of.length > 0 && of.every(pkg => dimmed.has(versionKey(pkg)))
+}
+
 // Versions in a list's order: those reviewed there already first, those only
 // a lockfile asks for (`unreached`) last. `of`: an item's version, where it isn't one.
 const begun = pkg => (pkg.reviews ?? 0) > 0 || pkg.rejected === true
@@ -797,9 +807,10 @@ class TeamDependencies extends StateElement {
 
   // The pull requests wanting reviews (`cards`), in the order picked: each
   // card its own versions (lacking reviews red), then those others list,
-  // dimmed, and the reader's reviews to copy (dependency-review-copy.js).
-  // Those adding only versions others list come after, each its head alone
-  // till opened.
+  // dimmed, and the reader's reviews to copy (dependency-review-copy.js),
+  // but where they are only of those dimmed, reviewed under another
+  // (copiesOnly). Those adding only versions others list come after, each
+  // its head alone till opened.
   renderPulls(cards, adding, reading, unchecked, { elsewhere, named, among, standing }, { others: othersHidden = false, drafts: draftsHidden = false } = {}) {
     if (cards.length === 0) {
       return reading ? nothing : html`<p class="workspace-content-empty">No open pull request${unchecked ? ' checked' : ''}${othersHidden ? ' into a default branch' : ''} wants its dependencies reviewed.${
@@ -827,7 +838,7 @@ class TeamDependencies extends StateElement {
             : pull.failed ? html`<span class="team-deps-count is-failed">review fails</span>`
             : pull.size === 0 ? html`<span class="team-deps-count is-wanted">${plural(pull.others, 'other version')} unreviewed</span>`
             : together ? nothing : depsCount(pull.entry)}
-        </a>${pull.entry.formatted ? html`<dependency-review-copy .text=${pull.entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>`
+        </a>${pull.entry.formatted && !copiesOnly(pull.entry, same) ? html`<dependency-review-copy .text=${pull.entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>`
           : nothing}${together ? html`<a class="team-deps-together" href=${managedRoutePath(together)} @click=${event => this.reviewTogether(event, together)}>${depsCount(pull.entry, true)}</a>`
           : nothing}</div>
         ${opened ? html`${this.rows(`${key}:own`, listed, row(pull))}
