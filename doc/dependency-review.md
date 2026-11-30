@@ -338,8 +338,9 @@ It receives `reviews`, each entry with:
 | `reviewer`, `publishedAt` | The author's login and the publication time |
 
 It is asked of each of the asker's reviews alone, wherever it is shown to its author.
-For an open pull request, it is asked of all the asker's reviews published to a team counting for its repository of the versions it adds (matched by integrity and patch; where the host has no `parseComments`, only those whole, compared with a version they replaced, or compared with another package's), with `pullRequest` as `{ repository, number }`, for its popup and its card on a team's Dependencies tab to copy.
-Reviews of versions `lookup` already passes are left out, as they want no review there, and so are those the asker's own comments on that pull request already make: one there of the version with the same verdict, whatever the asker commented of it since, or, of a version they reviewed more than once, their latest comment of it standing where their latest review of it does; where none is left, there is nothing to copy, and no button.
+For an open pull request, it is asked of the asker's reviews published to a team counting for its repository of the versions it adds (matched by integrity and patch; where the host has no `parseComments`, only those whole, compared with a version they replaced, or compared with another package's), with `pullRequest` as `{ repository, number }`, for its popup and its card on a team's Dependencies tab to copy.
+Of a version they reviewed more than once, as by **Continue in a new review**, only their latest published review is given, never the ones before it.
+Reviews of versions `lookup` already passes are left out, as they want no review there, and so are those the asker's own comments on that pull request already make: one there of the version with the same verdict, whatever the asker commented of it since; where none is left, there is nothing to copy, and no button.
 It returns the text to copy, and an empty, null or undefined answer, one over a million characters, or a failure (logged) gives nothing to copy.
 It is given only the asker's own published, unrevoked reviews, however it is asked, so another author's review never offers the button.
 

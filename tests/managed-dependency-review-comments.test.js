@@ -49,9 +49,10 @@ test('a pull request\'s, of one\'s own published reviews of the versions it adds
     { paths: ['web/yarn.lock'], error: 'lockfile-unreadable' }] }
   const published = (id, more = {}) => ({ id, package: 'ms', version: '2.1.3', integrity: sri('ms@2.1.3'), patchHash: 'patch', basePackage: 'ms', baseVersion: '2.1.2',
     reviewer: 'me', status: 'accept', full: true, time: 1, ...more })
-  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews: [published('mine'), published('theirs', { reviewer: 'them' }),
-    published('other-base', { baseVersion: '1.0.0' }), published('unpatched', { patchHash: undefined }), published('commented', { id: undefined, comment: true }),
-    published('forked', { basePackage: 'ms-fork', baseVersion: '9.0.0' })] }
+  // Those it isn't of, or not one's own, later than one's own of it.
+  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews: [published('mine', { time: 2 }), published('theirs', { reviewer: 'them', time: 9 }),
+    published('other-base', { baseVersion: '1.0.0', time: 9 }), published('unpatched', { patchHash: undefined, time: 9 }), published('commented', { id: undefined, comment: true, time: 9 }),
+    published('forked', { basePackage: 'ms-fork', baseVersion: '9.0.0', time: 1 })] }
   const asked = []
   // A store answering another's too, which the formatter is never given.
   const db = { listOwnDependencyReviewsById: (user, ids) => { asked.push([user, ids]); return Promise.resolve([review('mine', { patchHash: 'patch' }), review('sneaky', { user: 'them' })]) } }
@@ -59,16 +60,18 @@ test('a pull request\'s, of one\'s own published reviews of the versions it adds
   const reviewed = { lookup: () => Promise.resolve(false), formatDependencyReviews: input => { given.push(input); return Promise.resolve('Reviewed in #5') } }
   const pullRequest = { repository: 'org/a', number: 5 }
   assert.equal(await formattedPull(reviewed, db, 'me', told, state, pullRequest), 'Reviewed in #5')
-  assert.deepEqual(asked, [['me', ['mine', 'forked']]], 'those of its versions, of their integrity, patch and a base they were or another package\'s, alone')
+  assert.deepEqual(asked, [['me', ['mine']]], 'the latest of those of its versions, of their integrity, patch and a base they were, alone')
   assert.deepEqual([given[0].pullRequest, given[0].reviews.map(one => [one.new.name, one.new.shasum, one.old.shasum, one.new.patchHash])],
     [pullRequest, [['ms', sha1('ms@2.1.3'), sha1('ms@2.1.2'), 'patch']]], 'the shasums the review kept of the tarballs it read, not the lockfile\'s, and the patch it is of')
   assert.equal(await formattedPull(reviewed, db, 'me', told, null, pullRequest), null, 'none where its review is not in effect')
   assert.equal(await formattedPull({ lookup: reviewed.lookup }, db, 'me', told, state, pullRequest), null, 'nor where none is registered')
   assert.equal(await formattedPull(reviewed, db, 'nobody', told, state, pullRequest), null, 'nor for one with no review of its versions')
   assert.equal(asked.length, 1, 'the store asked of none of them')
+  await formattedPull(reviewed, db, 'me', told, { ...state, reviews: state.reviews.filter(one => one.id !== 'mine') }, pullRequest)
+  assert.deepEqual(asked.at(-1), ['me', ['forked']], 'one compared with another package\'s version too')
   // One compared with the version the host names its base, as its review was told it, too.
   await formattedPull(reviewed, db, 'me', told, state, pullRequest, [], new Map([[askedOf(pkg)[0], { name: 'ms', version: '1.0.0' }]]))
-  assert.deepEqual(asked.at(-1), ['me', ['mine', 'other-base', 'forked']])
+  assert.deepEqual(asked.at(-1), ['me', ['other-base']])
 })
 
 test('a pull request\'s reviews are read a page at a time, every one formatted, however many', async () => {
@@ -136,7 +139,7 @@ test('a pull request\'s leaves out one\'s reviews its own comments there make al
   assert.equal(await formattedPull(reviewed, db, 'me', told, state, pullRequest, pkgs.map(pkg => published(pkg, { comment: true }))), null, 'nothing to copy once its comments make them all')
 })
 
-test('a pull request\'s leaves out one\'s several reviews of a version once posted, its comments reading back each verdict, or only that of one\'s latest review of it', async () => {
+test('a pull request\'s gives one\'s latest review of a version alone, an older one never, left out once its comments make its verdict', async () => {
   const pkg = { name: 'ms', version: '2.1.3', source: 'registry', integrity: sri('ms@2.1.3'), lockfile: 'npm' }
   const fresh = { name: 'fresh', version: '1.0.0', source: 'registry', integrity: sri('fresh'), lockfile: 'npm' }
   const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg, fresh], locked: [pkg, fresh] }] }
@@ -153,16 +156,36 @@ test('a pull request\'s leaves out one\'s several reviews of a version once post
   const pullRequest = { repository: 'org/a', number: 5 }
   const ask = commented => formattedPull(reviewed, db, 'me', told, state, pullRequest, commented)
   const made = (of, status) => published(undefined, of, status, 9, { comment: true })
-  assert.equal(await ask([]), 'ms accept-with-nits, ms accept, fresh accept', 'all of them where its comments make none')
+  assert.equal(await ask([]), 'ms accept, fresh accept', 'the latest of ms alone where its comments make none')
   // Both of ms posted in one comment, each read back as of it, as late.
   const both = [made(pkg, 'accept-with-nits'), made(pkg, 'accept')]
   assert.equal(await ask(both), 'fresh accept', 'fresh\'s alone, not yet posted')
   assert.equal(await ask([...both, made(fresh, 'accept')]), null, 'nothing to copy once all of them are posted')
-  // Its comments read as one verdict of ms, its latest review's: the older one wants no comment either.
-  assert.equal(await ask([made(pkg, 'accept'), made(fresh, 'accept')]), null, 'the older one left, as the latest one stands')
+  assert.equal(await ask([made(pkg, 'accept'), made(fresh, 'accept')]), null, 'nothing once the latest one is posted')
   // Read as the older one's verdict alone: the latest one, not posted, is given.
   assert.equal(await ask([made(pkg, 'accept-with-nits'), made(fresh, 'accept')]), 'ms accept')
   assert.equal(given.reviews.length, 1)
+})
+
+test('a pull request\'s gives one\'s review continued in a new one, of the same verdict, with its new comment, alone; its version locked twice, once', async () => {
+  const pkg = { name: 'ms', version: '2.1.3', source: 'registry', integrity: sri('ms@2.1.3'), lockfile: 'npm' }
+  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [pkg] },
+    { paths: ['web/yarn.lock'], more: 0, moreLocked: 0, added: [{ ...pkg, lockfile: 'yarn1' }], locked: [{ ...pkg, lockfile: 'yarn1' }] }] }
+  const published = (id, time) => ({ id, package: 'ms', version: '2.1.3', integrity: pkg.integrity, basePackage: null, baseVersion: null, reviewer: 'me', login: 'grace',
+    status: 'accept', full: true, time })
+  // The revision published after the review it was continued from, listed first.
+  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews: [published('revised', 7), published('first', 3)] }
+  const comments = { revised: 'Fine, the timer reads well too.', first: 'Fine.' }
+  const asked = []
+  const db = { listOwnDependencyReviewsById: (user, ids) => {
+    asked.push(ids)
+    return Promise.resolve(state.reviews.filter(one => ids.includes(one.id)).map(one => review(one.id, { basePackage: null, baseVersion: null, baseIntegrity: null, status: 'accept',
+      comment: comments[one.id], publishedAt: one.time })))
+  } }
+  const reviewed = { lookup: () => Promise.resolve(false), parseComments: () => Promise.resolve([]),
+    formatDependencyReviews: input => Promise.resolve(input.reviews.map(one => one.comment).join(' / ')) }
+  assert.equal(await formattedPull(reviewed, db, 'me', told, state, { repository: 'org/a', number: 5 }), 'Fine, the timer reads well too.')
+  assert.deepEqual(asked, [['revised']], 'the one it was continued from never read')
 })
 
 test('a pull request\'s gives one\'s review compared with a version it doesn\'t replace only where the host reads comments, what it was compared with then the host\'s to weigh', async () => {
