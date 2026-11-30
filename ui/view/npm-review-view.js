@@ -77,7 +77,6 @@ function reviewHeader(page) {
 // as the page names it (its path and commit perhaps left out).
 const readPatch = page => page._patched?.npmPatch?.patch ?? page._patch
 const patchNote = patch => `As pnpm’s patch${patch?.path ? ` ${patch.path}` : ''} changes it`
-// What a patched version's review is of, as its patch tag's tooltip says it; the tag.
 export const patchSaid = page => `${patchNote(readPatch(page))}${readPatch(page).commit ? `, read at ${readPatch(page).commit.slice(0, 7)}` : ''}`
 export const patchTag = page => page._patch ? html`<span class="npm-review-patched" data-tooltip=${patchSaid(page)}>patch:${page._patch.hash}</span>` : nothing
 

@@ -34,8 +34,7 @@ export const MANAGED_PAGES = Object.freeze({
 })
 
 // A team's lists, each at /team/<slug>/<what it lists>; its dependencies'
-// pages past the first (dependency-routes.js); and its risk, scanned at
-// /team/<slug>/risk.
+// pages (dependency-routes.js); and its risk, scanned at /team/<slug>/risk.
 const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
 export { DEPENDENCY_TABS } from './dependency-routes.js'
 

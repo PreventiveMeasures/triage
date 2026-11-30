@@ -608,9 +608,7 @@ export const state: State = store<State>({
   // address names it, /team/<slug>/dependencies[/<tab>]: the one last
   // picked, which its header tab opens again.
   teamDependenciesTab: 'pulls',
-  // The pull request whose versions its Dependencies review together
-  // (pull-dependency-review.js), as its address names it,
-  // /team/<slug>/dependencies/review/<repo id>/<number>; none on its sub-tabs.
+  // The pull request whose versions its Dependencies review together, none on its sub-tabs.
   teamDependenciesReview: null,
   // How its Pull requests sub-tab orders them (team-dependencies.js): the
   // newest opened first, the latest updated first, or those adding fewest

@@ -541,8 +541,7 @@ export function switchToManagedDeduplication(id) {
 
 // A workspace's or team's list of its `kind`: its reports or bundles, or a
 // team's repositories or dependencies, these on their sub-tab `tab`, else
-// the one last picked, or a pull request's versions reviewed together
-// (`pullReview`, `{ repoId, number }`) in place of its sub-tabs.
+// the one last picked, or a pull request's versions reviewed together (`pullReview`).
 export async function switchToWorkspaceContent(id, kind, { history = true, tab = state.teamDependenciesTab, pullReview = null } = {}) {
   const managed = isManagedUiMode()
   if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false

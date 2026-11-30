@@ -24,8 +24,6 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     const session = state.managedSession
     // `risk` where the reader scans its risk, a scan theirs alone: another
     // session's or role's scans afresh.
-    // `pullReview`, the pull request whose versions its Dependencies review
-    // together, where its address names one, by `session`.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true,
       risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
@@ -130,9 +128,6 @@ function repositoryRowTemplate(item) {
 export function renderWorkspaceContent(context, kind) {
   if (!context) return html`<p class="workspace-content-empty">This workspace is no longer available.</p>`
   const view = `workspace-${kind}`
-  // Its Dependencies' sub-tabs, or a pull request's versions reviewed
-  // together (pull-dependency-review.js, in Compare's bundle), one element a
-  // team, pull request and reader.
   if (kind === 'dependencies' && context.scope === 'team') {
     const pull = context.pullReview, session = context.session
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}

@@ -2,8 +2,8 @@
 // /team/<slug>/dependencies[/<tab>]: the open pull requests whose versions
 // want reviews, in the order picked (SORTS), each version listed under one
 // of those reviewing it alike, dimmed under the rest, red where it lacks a
-// review made in another (standings), each card linking those the reader
-// reviews to review together (pull-dependency-review.js); every version they add wanting one;
+// review made in another (standings), each card linking to review them
+// together (pull-dependency-review.js); every version they add wanting one;
 // what each default branch locks wanting one; and the reviews published to
 // the team (dependency-review-list.js). Repositories not held are read in
 // one request (GET /api/teams/:id/dependencies), each as its lines come, its
@@ -577,8 +577,7 @@ class TeamDependencies extends StateElement {
     openRepositoryItemDialog({ repository: { repoId: repo.repoId, repo: repo.name }, target: { number: item.number, preview: { ...item, kind: 'pulls' } } })
   }
 
-  // A pull request's versions reviewed together (pull-dependency-review.js),
-  // `route`, opened in place by a plain click; held with a key, as a link opens elsewhere.
+  // Opened in place, but where held with a key, as a link opens elsewhere.
   reviewTogether(event, route) {
     if (!managedHistory?.active || !plainClick(event)) return
     event.preventDefault()
@@ -771,7 +770,6 @@ class TeamDependencies extends StateElement {
       const others = unreviewedVersions(pull.entry)
       const href = `https://github.com/${pull.repo.name}/pull/${pull.item.number}`
       const opened = !covered || this._open.has(`${key}:covered`)
-      // Its versions the reader reviews here, to review together.
       const reviewable = reviewableVersions(pull.entry).length
       const together = reviewable > 0 ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } },
         state.managedTeams) : null

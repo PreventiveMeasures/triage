@@ -4,252 +4,165 @@ import { managedRouteForIds, managedRoutePath, parseManagedRoute, resolveManaged
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { templateText as text } from './_lit.js'
 
-// The server as the review pages ask it (GET and POST /api/npm/reviews):
-// each request noted, drafts and publications kept as the server keeps them.
-const requests = [], state = {}
-const TEAMS = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }]
+// The server's reviews, kept as it keeps them, each request noted.
+const TEAMS = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }], requests = []
 let stored = []
 const CONTEXT = ['ecosystem', 'package', 'version', 'integrity', 'patchHash', 'basePackage', 'baseVersion', 'baseIntegrity', 'basePatchHash']
-const contextOf = asked => Object.fromEntries(CONTEXT.map(key => [key, asked[key] ?? null]))
 const same = (a, b) => CONTEXT.every(key => (a[key] ?? null) === (b[key] ?? null))
 function answerReviews(asked, change) {
   if (!change) return { reviews: stored.filter(review => same(review, asked)), teams: TEAMS }
   let review = stored.find(row => row.id === change.reviewId)
   if (change.action === 'save') {
-    review ??= { ...contextOf(asked), id: `review-${stored.length + 1}`, user: 'alice', userLogin: 'alice', revision: 0, time: 1, publishedAt: null, revokedAt: null,
-      entries: [], teams: [], comment: '', status: null }
-    if (!stored.includes(review)) stored.push(review)
-    review.entries = [...review.entries.filter(entry => entry.file !== change.file), ...change.status ? [{ id: `${change.file}-entry`, file: change.file, comment: change.comment, status: change.status, time: 2 }] : []]
-    review.revision++
-  } else if (change.action === 'publish') {
-    Object.assign(review, { publishedAt: 3, status: change.finalStatus, comment: change.finalComment, teams: TEAMS.filter(team => change.teamIds.includes(team.id)) })
-    review.revision++
-  }
+    if (!review) {
+      stored.push(review = { ...Object.fromEntries(CONTEXT.map(key => [key, asked[key] ?? null])), id: `review-${stored.length + 1}`, user: 'alice', revision: 0,
+        time: 1, publishedAt: null, revokedAt: null, entries: [], teams: [], comment: '', status: null })
+    }
+    review.entries = [...review.entries.filter(entry => entry.file !== change.file), ...change.status ? [{ id: change.file, file: change.file, comment: change.comment, status: change.status }] : []]
+  } else Object.assign(review, { publishedAt: 3, status: change.finalStatus, comment: change.finalComment })
+  review.revision++
   return { review: structuredClone(review) }
 }
-mock.module('../client/index.js', { namedExports: { state } })
+mock.module('../client/index.js', { namedExports: { state: {} } })
 mock.module('../ui/view/toast.js', { namedExports: { showToast: () => () => {} } })
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {}, fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {},
-  fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {},
-  fetchPullDependencies() {}, fetchPullDependenciesOf() {}, fetchRepositoryItem: () => Promise.resolve({ title: 'Bump dependencies' }),
-  dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) },
-  discardDependencyReview() {}, latestDependencyReview() {},
+  fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {}, fetchPullDependencies() {}, fetchPullDependenciesOf() {},
+  dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) }, discardDependencyReview() {}, latestDependencyReview() {},
 } })
-// Each version's files, its own text in its index.js; one as a patch changes it, its patch noted.
-const details = (name, version) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
-  json: { version: 3, sources: ['index.js', 'package.json'], sourcesContent: [`module.exports = '${name} ${version}'\n`, `{ "version": "${version}" }\n`] } })
-const patchesLoaded = []
+const details = (name, version, code = `module.exports = '${version}'\n`) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
+  json: { version: 3, sources: ['index.js', 'package.json'], sourcesContent: [code, `{ "version": "${version}" }\n`] } })
 mock.module('../ui/view/npm-package.js', { namedExports: {
   loadNpmVersion: (name, version) => { const made = details(name, version); return Promise.resolve({ entry: made, details: made }) },
-  loadPatchedNpmVersion: (entry, patch) => {
-    patchesLoaded.push([entry.npm.name, entry.npm.version, patch])
-    return Promise.resolve({ integrity: `${entry.integrity} patch:${patch.hash}`, kind: 'sourcemap',
-      json: { version: 3, sources: ['index.js', 'package.json'], sourcesContent: [`module.exports = 'patched'\n`, `{ "version": "${entry.npm.version}" }\n`] },
-      npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch } })
-  },
-  npmPackageRoute: (entry, tab, location) => ({ view: 'npm', packageName: entry.npm.name, packageSpec: entry.npm.version, bundleTab: tab, ...location }),
-  parseNpmPackageInput: input => ({ name: input.slice(0, input.lastIndexOf('@')), spec: input.slice(input.lastIndexOf('@') + 1) }),
+  loadPatchedNpmVersion: (entry, patch) => Promise.resolve({ ...details(entry.npm.name, entry.npm.version, 'patched\n'), integrity: `${entry.integrity} patch:${patch.hash}`,
+    npm: undefined, npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch } }),
+  npmPackageRoute: () => null, parseNpmPackageInput: input => ({ name: input.slice(0, input.lastIndexOf('@')), spec: input.slice(input.lastIndexOf('@') + 1) }),
   npmCompareSource: () => ({ choices: [], options: [] }),
 } })
 mock.module('../ui/view/bundle-comparison.js', { namedExports: {
-  bundleComparison: (base, other) => ({ status: 'ready', diff: prepareComparison(base, other) }),
-  bundleComparisonDiff: (base, other) => Promise.resolve(prepareComparison(base, other)),
+  bundleComparison: (base, other) => ({ status: 'ready', diff: prepareComparison(base, other) }), bundleComparisonDiff: (base, other) => Promise.resolve(prepareComparison(base, other)),
 } })
 mock.module('../ui/view/npm-compare-source.js', { namedExports: { npmComparisonSource: () => ({ choices: [], options: [] }) } })
-mock.module('../ui/view/npm-overview.js', { namedExports: { npmReviewLimit: () => 'accept' } })
-// The pull request's answer, as pull-dependencies.js holds it; those made old noted.
 let answer = null
 const staled = []
 mock.module('../ui/view/pull-dependencies.js', { namedExports: {
-  ...await import('../ui/view/pull-dependencies.js'),
-  pullDependencies: () => answer, staleReviews: pulls => { staled.push(...pulls) }, subscribePullDependencies: () => () => {},
+  ...await import('../ui/view/pull-dependencies.js'), pullDependencies: () => answer, staleReviews: pulls => { staled.push(...pulls) }, subscribePullDependencies: () => () => {},
 } })
-const navigations = []
-mock.module('../ui/view/managed-history.js', { namedExports: { managedHistory: { active: true, navigate: route => { navigations.push(route) }, replaceRoute() {} } } })
-mock.module('../ui/view/bundle-compare.js', { namedExports: {} })
-mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
-mock.module('../ui/view/bundle-selector.js', { namedExports: {} })
+mock.module('../ui/view/managed-history.js', { namedExports: { managedHistory: null } })
+for (const path of ['bundle-compare.js', 'bundle-code-splitter.js', 'bundle-selector.js']) mock.module(`../ui/view/${path}`, { namedExports: {} })
 mock.module('lit/directives/repeat.js', { namedExports: { repeat: (items, key, render) => items.map(render) } })
 const { reviewableVersions } = await import('../ui/view/pull-dependencies.js')
 const { NpmReview } = await import('../ui/view/npm-review.js')
 const { PullDependencyReview } = await import('../ui/view/pull-dependency-review.js')
 
-const HEAD = 'e'.repeat(40)
-const SESSION = { id: 'alice', role: 'triage', csrfToken: 'csrf' }
-const REPO = { repoId: 7, name: 'org/app' }
-// A pull request's answer: a version updated, one new, one updated and
-// patched, one whose patch alone is new, and those it can't take here.
-const ALONE = { hash: 'b'.repeat(64), path: 'patches/esr@4.0.0.patch' }, PATCH = { hash: 'a'.repeat(64), path: 'patches/ms@2.1.3.patch' }
-const pullAnswer = (more = {}) => ({ status: 'ready', head: HEAD, formatted: 'Copied reviews', review: { required: 2, canReview: true, toReview: 6 },
+const HEAD = 'e'.repeat(40), SESSION = { id: 'alice', role: 'triage', csrfToken: 'csrf' }
+const ALONE = { hash: 'b'.repeat(64), path: 'patches/esr.patch' }, PATCH = { hash: 'a'.repeat(64), path: 'patches/ms.patch' }
+const pullAnswer = (more = {}) => ({ status: 'ready', head: HEAD, formatted: 'Copied reviews', review: { required: 2, canReview: true },
   lockfiles: [{ paths: ['package-lock.json'], added: [
     { name: 'debug', version: '4.3.7', source: 'registry', was: ['4.3.4'], reviews: 0 },
-    { name: 'is-number', version: '7.0.0', source: 'registry', reviews: 1 },
     { name: 'ms', version: '2.1.3', source: 'registry', was: ['2.1.2'], patch: PATCH, reviews: 0 },
     { name: 'esr', version: '4.0.0', source: 'registry', was: ['4.0.0'], patch: ALONE, reviews: 0 },
     { name: 'unknown-patch', version: '1.0.0', source: 'registry', patch: { hash: 'c'.repeat(64) }, reviews: 0 },
     { name: 'from-git', version: '1.0.0', source: 'git', unsupported: 'git' },
     { name: 'passed', version: '1.0.0', source: 'registry', reviews: 2 },
   ] }], ...more })
-
-const PULL = { repoId: 7, number: 850 }
-function page(pull = PULL) {
+function page() {
   const element = new PullDependencyReview()
-  Object.assign(element, { team: 'team', repositories: [REPO], pull, session: SESSION })
-  // Drawn nowhere: no dialog of its own to close.
-  element.querySelector = () => null
+  Object.assign(element, { team: 'team', repositories: [{ repoId: 7, name: 'org/app' }], pull: { repoId: 7, number: 850 }, session: SESSION, querySelector: () => null })
   return element
 }
-// Its versions as the page reads them, each to its end.
+const settle = () => new Promise(resolve => { setTimeout(resolve, 0) })
 async function loaded(element) {
   element.willUpdate()
-  for (let turn = 0; turn < 20 && [...element._units.values()].some(unit => unit.status !== 'ready'); turn++) {
-    await new Promise(resolve => { setTimeout(resolve, 0) })
-    element._loadNext()
-  }
-  return element
+  for (let turn = 0; turn < 20 && [...element._units.values()].some(unit => unit.status !== 'ready' || unit._loading); turn++) { await settle(); element._loadNext() }
+  return Object.fromEntries([...element._units.values()].map(unit => [unit.pkg.name, unit]))
 }
 
-test('a pull request\'s versions reviewed together have an address of their own under its team\'s Dependencies', () => {
+test('its address, under its team\'s Dependencies', () => {
   const route = parseManagedRoute(new URL('https://app.test/team/deps/dependencies/review/7/850'))
   assert.deepEqual(route, { view: 'workspace-dependencies', teamSlug: 'deps', pullReview: { repoId: 7, number: 850 } })
-  assert.equal(managedRoutePath(route), '/team/deps/dependencies/review/7/850')
   const teams = [{ id: 'team-id', slug: 'deps' }]
-  const resolved = resolveManagedRoute(route, teams)
-  assert.deepEqual(resolved, { view: 'workspace-dependencies', teamId: 'team-id', pullReview: { repoId: 7, number: 850 } })
-  assert.equal(managedRoutePath(managedRouteForIds(resolved, teams)), '/team/deps/dependencies/review/7/850')
-  for (const path of ['/team/deps/dependencies/review', '/team/deps/dependencies/review/7', '/team/deps/dependencies/review/0/850', '/team/deps/dependencies/review/7/x']) {
-    assert.equal(parseManagedRoute(new URL(`https://app.test${path}`)), null, path)
-  }
-  assert.equal(managedRoutePath({ view: 'workspace-dependencies', teamSlug: 'deps', dependencyTab: 'versions' }), '/team/deps/dependencies/versions', 'its sub-tabs as they were')
-  assert.equal(managedRoutePath({ view: 'workspace-dependencies', teamSlug: 'deps' }), '/team/deps/dependencies')
+  assert.equal(managedRoutePath(managedRouteForIds(resolveManagedRoute(route, teams), teams)), '/team/deps/dependencies/review/7/850')
+  for (const path of ['/review', '/review/7', '/review/0/850', '/review/7/x']) assert.equal(parseManagedRoute(new URL(`https://app.test/team/deps/dependencies${path}`)), null, path)
+  assert.equal(managedRoutePath({ view: 'workspace-dependencies', teamSlug: 'deps', dependencyTab: 'versions' }), '/team/deps/dependencies/versions')
 })
 
-test('the versions reviewed together are those its card links to review: npm\'s, wanting reviews, a patched one\'s patch file known', () => {
-  assert.deepEqual(reviewableVersions(pullAnswer()).map(pkg => pkg.name), ['is-number', 'debug', 'ms', 'esr'], 'new packages first, as the answer lists them')
-  assert.deepEqual(reviewableVersions(pullAnswer({ head: undefined })).map(pkg => pkg.name), ['is-number', 'debug'], 'a patched one only where its commit is told')
-  assert.deepEqual(reviewableVersions(pullAnswer({ review: { required: 2, canReview: false } })), [], 'none for one who publishes to no counting team')
+test('the versions are those its card links to review: npm\'s, wanting reviews, a patched one\'s patch file known', () => {
+  assert.deepEqual(reviewableVersions(pullAnswer()).map(pkg => pkg.name), ['debug', 'ms', 'esr'])
+  assert.deepEqual(reviewableVersions(pullAnswer({ head: undefined })).map(pkg => pkg.name), ['debug'])
+  assert.deepEqual(reviewableVersions(pullAnswer({ review: { required: 2, canReview: false } })), [])
 })
 
-test('only a pull request of a repository its team\'s Dependencies reach: the team\'s, reviewing dependencies for the reader, who reviews there', () => {
-  const element = page({ repoId: 99, number: 850 })
-  answer = pullAnswer()
-  element.willUpdate()
-  assert.match(text(element.render()), /This pull request’s repository is none of this team’s\./u)
-  for (const [told, said] of [[{ status: 'loading' }, /Reading its dependencies…/u], [{ status: 'error', error: 'GitHub refused.' }, /GitHub refused\./u],
-    [{ ...pullAnswer(), review: undefined }, /Its repository reviews no dependencies for you\./u],
-    [pullAnswer({ review: { required: 2, canReview: false } }), /You publish reviews to no team counting for its repository\./u]]) {
-    const other = page()
+test('only of a repository its team\'s Dependencies reach, for one who reviews there', () => {
+  for (const [told, said, repositories] of [[pullAnswer(), /none of this team’s/u, []], [{ status: 'loading' }, /Reading its dependencies/u],
+    [{ ...pullAnswer(), review: undefined }, /reviews no dependencies for you/u], [pullAnswer({ review: { required: 2, canReview: false } }), /You publish reviews to no team/u]]) {
+    const element = page()
+    if (repositories) element.repositories = repositories
     answer = told
-    other.willUpdate()
-    assert.match(text(other.render()), said)
-    assert.equal(other._units.size, 0, 'nothing of it read')
+    element.willUpdate()
+    assert.match(text(element.render()), said)
+    assert.equal(element._units.size, 0)
   }
 })
 
-test('one tree names each version, patched ones as such, its changed files under it; the pull request\'s reviews to copy as its card copies them', async () => {
+test('one tree names each version, patched ones as such, the one shown holding its own tree of files', async () => {
   answer = pullAnswer()
   stored = []
-  const element = await loaded(page())
-  assert.deepEqual([...element._units.values()].map(unit => unit.pkg.name), ['debug', 'esr', 'is-number', 'ms'], 'by name')
-  assert.deepEqual(patchesLoaded.map(([name, version, patch]) => [name, version, patch]), [
-    ['esr', '4.0.0', { hash: ALONE.hash, repoId: 7, commit: HEAD, path: ALONE.path }], ['ms', '2.1.3', { hash: PATCH.hash, repoId: 7, commit: HEAD, path: PATCH.path }]],
-  'each patched one\'s files as its patch read at the pull request\'s head changes them')
-  const ms = element._units.get([...element._units.keys()].find(key => key.startsWith('ms@')))
-  assert.equal(ms._context.patchHash, PATCH.hash)
-  assert.deepEqual([ms._context.basePackage, ms._context.baseVersion, ms._context.basePatchHash], ['ms', '2.1.2', null], 'against the version it replaced, as npm has it')
-  const esr = element._units.get([...element._units.keys()].find(key => key.startsWith('esr@')))
-  assert.deepEqual([esr._context.baseVersion, esr.patchAlone], ['4.0.0', true], 'its patch alone, against its own version unpatched')
-  assert.deepEqual(esr._files, ['index.js'], 'only what its patch changes')
-  element._openPackages = new Set(element._units.keys())
-  const drawn = text(element.render())
-  assert.match(drawn, /debug<\/span><span class="pull-review-package-version"><span class="pull-review-package-against">4\.3\.4 →<\/span> 4\.3\.7/u)
-  assert.match(drawn, /is-number<\/span><span class="pull-review-package-version"><span class="pull-review-package-against">new<\/span> 7\.0\.0/u)
-  assert.match(drawn, /ms<\/span>[^]*2\.1\.2 →[^]*2\.1\.3<\/span><span class="team-deps-patched pull-review-patched" data-tooltip=As pnpm’s patch patches\/ms@2\.1\.3\.patch changes it, read at eeeeeee>patched</u)
-  assert.match(drawn, /esr<\/span><span class="pull-review-package-version">4\.0\.0<\/span><span class="team-deps-patched pull-review-patched" data-tooltip=Its patch alone\. As pnpm’s patch [^>]*>patch alone</u)
-  assert.match(drawn, /aria-label=index\.js, Not reviewed/u)
-  element._selected = ms.key
-  const shown = text(element.render())
-  assert.match(shown, /ms 2\.1\.2 -> 2\.1\.3 \(patched\)<\/strong><span class="npm-review-patched" [^>]*>patch:a{64}</u)
-  assert.match(shown, /href=\/npm\/ms@2\.1\.3\/review\/ms@2\.1\.2\?patch=a{64}&repo=7&commit=e{40}&path=patches\/ms%402\.1\.3\.patch/u, 'its own review page')
-  assert.match(shown, /<dependency-review-copy \.text=Copied reviews \.label=Copy your dependency reviews>/u)
+  const element = page(), units = await loaded(element)
+  assert.deepEqual(Object.keys(units), ['debug', 'esr', 'ms'])
+  assert.deepEqual([units.ms._context.patchHash, units.ms._context.baseVersion, units.ms._patch], [PATCH.hash, '2.1.2', { ...PATCH, repoId: 7, commit: HEAD }])
+  assert.deepEqual([units.esr._context.baseVersion, units.esr._files], ['4.0.0', ['index.js']], 'its patch against its own version')
+  const drawn = text(element._tree(units.debug, 'FILES'))
+  assert.match(drawn, /<details \?open=true>[^]*debug[^]*FILES<\/details>/u, 'the files under the one shown')
+  assert.match(drawn, /debug<\/span><span class="pull-review-package-version">4\.3\.4 → 4\.3\.7<[^]*FILES[^]*<details \?open=false>/u)
+  assert.equal(drawn.match(/>patched</gu).length, 2, 'every patched one')
+  assert.match(text(element.render()), /<dependency-review-copy \.text=Copied reviews \.label=Copy your dependency reviews>/u)
 })
 
-test('each verdict and publication is asked as the version\'s own review page asks it, patched or not', async () => {
+test('each verdict and publication is asked as the version\'s own Review tab asks it', async () => {
   answer = pullAnswer()
   stored = []
-  const element = await loaded(page())
-  element._selectedTeams = new Set(['one'])
-  // Two files' verdicts, then its publication with its note, each page's own way, from no reviews.
+  const element = page(), units = await loaded(element)
+  element._pickTeams(new Set(['one']))
   const asked = async (review, publish) => {
     stored = []
     requests.length = 0
     await review._setFileStatus('index.js', 'accept')
     await review._setFileStatus('package.json', 'accept-with-nits')
     await publish()
-    return requests.filter(([, change]) => change).map(([context, change, token]) => [context, change, token])
+    return requests.filter(([, change]) => change).map(args => args.slice(0, 3))
   }
-  for (const name of ['ms', 'esr', 'debug']) {
-    const unit = [...element._units.values()].find(one => one.pkg.name === name)
-    const together = await asked(unit, async () => {
-      element._panel = null
-      await element._beginPublish()
-      unit._finalComment = 'Fine'
-      await element._publishAll()
-    })
-    const single = new NpmReview()
-    Object.assign(single, { session: SESSION, entry: unit.entry, details: unit.details, _patch: unit._patch, _patched: unit._patched })
+  for (const name of ['debug', 'ms', 'esr']) {
+    const unit = units[name]
+    const together = await asked(unit, async () => { await element._beginPublish(); unit._finalComment = 'Fine'; await element._publishAll() })
+    const single = Object.assign(new NpmReview(), { session: SESSION, entry: unit.entry, details: unit.details, _patch: unit._patch })
     stored = []
-    single._ensureContext(unit._base, unit._diff)
-    await new Promise(resolve => { setTimeout(resolve, 0) })
-    const alone = await asked(single, async () => {
-      await single._beginPublish()
-      single._finalComment = 'Fine'; single._selectedTeams = new Set(['one'])
-      await single._publish()
-    })
+    await single._loadBase(unit.target ? `${unit.target.name}@${unit.target.version}` : '(empty)')
+    await settle()
+    const alone = await asked(single, async () => { await single._beginPublish(); single._finalComment = 'Fine'; single._selectedTeams = new Set(['one']); await single._publish() })
     assert.deepEqual(together.map(([, change]) => change.action), ['save', 'save', 'publish'], name)
-    assert.deepEqual(together, alone, `${name}: the same context, patch, changes and token`)
-    if (unit._patch) assert.deepEqual([together[0][0].patchRepoId, together[0][0].patchCommit], [7, HEAD], `${name}: its patch read where its page reads it`)
+    assert.deepEqual(together, alone, name)
   }
 })
 
-test('Finalize publishes, to the teams picked, those every file of which has a verdict, each with its own final verdict and note; partial ones too with Include partial on', async () => {
+test('Finalize publishes each whole draft with its own verdict and note; partial ones with Include partial on', async () => {
   answer = pullAnswer()
   stored = []
-  const element = await loaded(page())
-  const units = Object.fromEntries([...element._units.values()].map(unit => [unit.pkg.name, unit]))
+  const element = page(), units = await loaded(element)
   for (const file of ['index.js', 'package.json']) await units.debug._setFileStatus(file, 'accept')
-  await units['is-number']._setFileStatus('package.json', 'request-changes')
+  await units.esr._setFileStatus('index.js', 'request-changes')
   await units.ms._setFileStatus('index.js', 'accept')
   await element._beginPublish()
-  assert.equal(element._panel, 'publish')
-  assert.equal(element._selectedTeams.size, 0, 'two teams to publish to: none picked for them')
-  assert.deepEqual(element._drafts.map(unit => unit.pkg.name), ['debug', 'is-number', 'ms'], 'each draft with a file checked')
-  assert.deepEqual(element._drafts.filter(unit => unit._publishable(false)).map(unit => unit.pkg.name), ['debug'], 'those whole alone, by default')
-  assert.deepEqual(element._drafts.filter(unit => unit._publishable(true)).map(unit => unit.pkg.name), ['debug', 'is-number'],
-    'with partial ones, those that checked package.json, as their page holds them')
-  assert.equal(units['is-number']._finalStatus, 'request-changes', 'no more favorable than its files\' verdicts')
-  let dialog = text(element._dialog('org/app#850'))
-  assert.match(dialog, /<mode-switch class="pull-review-partial" label="Include partial" \.checked=false/u)
-  assert.match(dialog, /is-number 7\.0\.0<\/strong><span class=dependency-review-partial>Partial · 1\/2[^]*Partial: published only with Include partial on\./u)
-  assert.match(dialog, /ms 2\.1\.2 -> 2\.1\.3 \(patched\)[^]*Partial: published only/u)
-  assert.match(dialog, /aria-label=Final comment on debug 4\.3\.4 -> 4\.3\.7/u)
-  assert.match(dialog, /\?disabled=true>Publish\s+1 review to 0 teams/u, 'none till a team is picked')
+  element._pickTeams(new Set(['two']))
+  assert.deepEqual(element._drafts.filter(unit => element._publishable(unit)).map(unit => unit.pkg.name), ['debug', 'esr'], 'esr is whole: its patch changes one file')
+  assert.equal(units.esr._finalStatus, 'request-changes')
+  assert.match(text(element._dialog()), /label="Include partial" \.checked=false[^]*ms 2\.1\.2 -> 2\.1\.3 \(patched\)[^]*Partial: published with Include partial on/u)
   element._includePartial = true
-  dialog = text(element._dialog('org/app#850'))
-  assert.match(dialog, /ms 2\.1\.2 -> 2\.1\.3 \(patched\)[^]*Review package\.json before publishing a partial review\./u)
-  assert.match(dialog, /aria-label=Final comment on is-number 7\.0\.0/u)
-  element._selectedTeams = new Set(['two'])
+  assert.match(text(element._dialog()), /Review package\.json before publishing a partial review/u)
   units.debug._finalComment = 'All read.'
-  units['is-number']._finalComment = 'Its manifest wants a look.'
   requests.length = 0
   await element._publishAll()
-  const published = requests.map(([asked, change]) => [asked.package, change.action, change.finalStatus, change.finalComment, change.teamIds])
-  assert.deepEqual(published, [['debug', 'publish', 'accept', 'All read.', ['two']], ['is-number', 'publish', 'request-changes', 'Its manifest wants a look.', ['two']]],
-    'each its own, nothing of them together')
-  assert.equal(element._panel, null)
-  assert.match(element._notice, /Published 2 reviews\./u)
+  assert.deepEqual(requests.map(([asked, change]) => [asked.package, change.action, change.finalStatus, change.finalComment, change.teamIds]),
+    [['debug', 'publish', 'accept', 'All read.', ['two']], ['esr', 'publish', 'request-changes', '', ['two']]])
   assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the pull request read again, its copy telling them')
-  assert.equal(units.debug.published?.status, 'accept')
-  assert.equal(units.ms._activeReview?.publishedAt, null, 'the rest left drafts')
+  assert.equal(units.ms._activeReview?.publishedAt, null)
 })

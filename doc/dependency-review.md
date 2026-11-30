@@ -183,18 +183,10 @@ Each author has one unpublished review per comparison.
 
 ## Reviewing a pull request's versions together
 
-A pull request's card on a team's **Dependencies** tab links its versions to review together (**Review**), at `/team/<slug>/dependencies/review/<repo id>/<number>`.
-The page opens only for a repository that tab reaches: one of the team's, whose review is in effect for the reader, read whole, where they publish to a counting team.
-It lists the versions the pull request adds that its card links to their review pages: from npm's registry, wanting reviews, and, for a [patched](#patched-versions) one, its patch's file known.
-
-Its tree names each version by its package, what it is reviewed against (the version it replaced, the one the host names as its [base](#base), or `new`), and its changed files under it, each with its verdict.
-A patched version is tagged **patched**, or **patch alone** where only its patch is new, its patch's file, commit and hash in the tag's tooltip, and it is reviewed as its patch, read at the pull request's head, changes it.
-The version picked shows as its review page shows it, its files' verdicts and notes with them, and **Open alone** opens that page.
-
-Nothing of it is its own: each version is reviewed against the base its row links, its own draft saved a file at a time as its review page saves it, so its review page shows the same draft, and either continues it.
-**Finalize reviews** lists each draft with a file checked, each with its own final verdict and final comment; there is none for the pull request as a whole.
-It publishes, to the teams picked, those every file of which has a verdict; with **Include partial** switched on (it is off by default), partial ones too, held to package.json as a partial review is.
-Each is published on its own, as its review page would publish it, so what is kept is what reviewing them one by one keeps, and the pull request's **Copy your dependency reviews** (on the page and on its card, where the host formats them) copies the same.
+A pull request's card on a team's **Dependencies** tab links (**Review**) to `/team/<slug>/dependencies/review/<repo id>/<number>`, for a repository that tab reaches and a reader who publishes to a counting team.
+Its tree lists the versions the card links to review pages, each by its package and what it is reviewed against, tagged **patched** where pnpm patches it; the one picked holds its changed files, shown as its review page shows them.
+Each version keeps its own draft, written as its review page writes it, so either page continues it.
+**Finalize reviews** gives each draft its own final verdict and final comment, and publishes those every file of which has a verdict, or with **Include partial** on, partial ones too; the pull request's **Copy your dependency reviews** then copies them, as its card's does.
 
 ## A team's Dependencies tab
 
@@ -204,7 +196,7 @@ Where a repository has a `dependencies` label, as Dependabot's pull requests car
 An open pull request without the label is then not listed there, whatever it adds; its tile and its popup still tell its versions' reviews.
 Its sub-tabs are:
 
-- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup, and links its versions to review together where the reader reviews any of them (see [Reviewing a pull request's versions together](#reviewing-a-pull-requests-versions-together)).
+- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup and links to [review its versions together](#reviewing-a-pull-requests-versions-together).
   One into a branch other than the default that adds no version to review is left out, unless its comments review its dependencies.
   A selector orders them newest first (the default), most recently updated first, or fewest versions to review first.
   Pull requests into a branch other than their repository's default are hidden, and their dependencies aren't read, until **All branches** is switched on; each is then read on its own, and its card names the branch it targets.
