@@ -4,6 +4,7 @@ import { keyed } from 'lit/directives/keyed.js'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { computeFileHash } from '@preventive/report'
 import { renamedDiffs } from '@preventive/compare/names.js'
+import { changeBlocks } from '../common/line-diff.js'
 import { needsPrettyPrint } from '../common/pretty-print.js'
 import { encodeMappings } from '../common/sourcemap-mappings.js'
 import { toldVersion } from './_npm-risk.js'
@@ -25,6 +26,8 @@ mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
 // copies it has, but those it leaves out (`unsent`), each comparison asked
 // for noted (`renameStreams`).
 const comparisons = [], pretty = new Map(), renameDiffs = [], renameStreams = [], unsent = new Set(), viewed = new Set()
+// Copies' layout blank lines, by `id:path`, as the server tells them; none told where unset.
+const blanks = new Map()
 // Each comparison's proofs of files changed in types alone asked for, as the
 // server proves them (type-only-proof.js: @preventive/compare's compareTrees
 // `typeOnly`), and of those in types alone but for what runs, with its lines,
@@ -65,7 +68,8 @@ async function renameAnswer(id, other, path, otherPath, hash, otherHash) {
     hash: otherFile ? `${hash}x` : hash, otherHash, prettyHash, otherPrettyHash }
 }
 mock.module('../ui/view/client-managed.js', { namedExports: {
-  fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`)) : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash })),
+  fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`))
+    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...blanks.has(`${id}:${path}`) ? { blank: blanks.get(`${id}:${path}`) } : {} })),
   fetchPrettyNpmFile() {},
   fetchPrettyNpmFiles() {},
   async fetchPrettyBundleChanges(id, other, onLine) {
@@ -77,7 +81,8 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
         const file = bundle && bundleFilesAsMap(bundle).get(path)
         if (typeof file !== 'string') continue
         const source = await computeFileHash(file)
-        await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message } : { side, path, source, text: copy })
+        await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message }
+          : { side, path, source, text: copy, ...blanks.has(named) ? { blank: blanks.get(named) } : {} })
       }
     }
   },
@@ -592,6 +597,43 @@ test('a minified file renamed without changes is not offered pretty-printed: the
   const drawn = renderText(element.render())
   assert.match(drawn, /Renamed without changes\./u)
   assert.doesNotMatch(drawn, /aria-label="Pretty-print"/u)
+})
+
+test('a printed diff draws no blank line one side alone has: a file alike but for them and an object\'s line breaks shows no code changes', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('src/h.js', [{ 'src/h.js': 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) })\n\n  return 1\n}\n' },
+    { 'src/h.js': 'function h() {\n  f.y("/a/b", {\n    a: true,\n    b: g(parameters)\n  })\n  return 1\n}\n' }])
+  element.base.managedId = 'b95'
+  element.other.managedId = 'b96'
+  pretty.set('b95:src/h.js', 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) });\n\n  return 1;\n}\n')
+  blanks.set('b95:src/h.js', [2])
+  pretty.set('b96:src/h.js', 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) });\n  return 1;\n}\n')
+  blanks.set('b96:src/h.js', [])
+  assert.equal(await untilPrinted(element, 'src/h.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printed, its diff changes nothing')
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /No actual code changes in this file\./u)
+})
+
+test('a printed diff keeps the blank lines both sides share and those inside a change, and draws one side\'s alone nowhere', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  // Printed as a semicolon added to a() alone is printed away.
+  const element = view('src/k.js', [{ 'src/k.js': 'a()\n\nb();\nc();\n\nd();\n' }, { 'src/k.js': 'a();\n\nb();\n\nc();\ne();\n\nf();\n' }])
+  element.base.managedId = 'b97'
+  element.other.managedId = 'b98'
+  pretty.set('b97:src/k.js', 'a();\n\nb();\nc();\n\nd();\n')
+  blanks.set('b97:src/k.js', [1, 4])
+  pretty.set('b98:src/k.js', 'a();\n\nb();\n\nc();\ne();\n\nf();\n')
+  blanks.set('b98:src/k.js', [1, 3, 6])
+  assert.equal(await untilPrinted(element, 'src/k.js'), 'ready')
+  // As made, the copies' diff adds a blank line alone before c(): a block of its own.
+  assert.deepEqual(changeBlocks(pretty.get('b97:src/k.js'), pretty.get('b98:src/k.js')).length, 3)
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /aria-pressed=true aria-busy= aria-label="Pretty-print"/u)
+  const file = element._fileState('src/k.js', element._entries.get('src/k.js'))
+  assert.equal(file.before, 'a();\n\nb();\nc();\nd();\n', 'the blank line both share kept, the one beside the change gone')
+  assert.equal(file.after, 'a();\n\nb();\nc();\ne();\n\nf();\n', 'its own between lines alike gone, the one inside the change kept')
+  assert.deepEqual(file.model.blocks, [{ a0: 4, a1: 5, b0: 4, b1: 7 }], 'the change alone')
 })
 
 test('the Diff view offers pretty-printing where it changes any file\'s diff, and prints those files alone', async t => {

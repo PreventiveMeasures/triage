@@ -86,6 +86,7 @@ In Code, a JavaScript or TypeScript file that is not text (not UTF-8, or holding
 
 In Code, the pretty-print toggle is offered wherever formatting changes the diff, and on any JSON file, with its three states, as in Review.
 Where neither side is minified, formatting changes a file's diff where its printed copies' diff changes fewer words and marks, a semicolon or quotes say, wherever on a line they are, or as many in fewer lines (indentation alone): a line count alone would keep a semicolon added to a line changed otherwise.
+A printed diff draws a blank line that is the copy's layout alone (as the server tells them, see [bundles](./bundles.md#reading-a-bundle)) only where both sides have it between lines left alike, or inside a change: one that one side alone has, or beside a change, is left out, so blank lines alone change nothing. A blank line in a template, a string, JSX text or a comment is drawn as it is. Where the server finds renamed names, the copies are drawn as made.
 For JavaScript minified on both sides, lines that differ only in names the minifier renamed are drawn faint and counted apart.
 **Hide renamed names** gives the old side the new side's names; where either side reads names (`.name`, `.toString`, `.stack`), or a script's top-level names were renamed as its own (globals where it runs as a classic script), a note warns that values may change.
 The viewer draws the server's diff only where its blocks take the old side to the new one as shown.

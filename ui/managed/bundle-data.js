@@ -473,8 +473,9 @@ const PRETTY_ERRORS = {
 }
 
 // A bundle's file pretty-printed by the server, which keeps the copy (the
-// viewer only while it is open): `{ text, source }`, `source` the hash of the
-// file formatted.
+// viewer only while it is open): `{ text, blank, source }`, `blank` the
+// numbers of its blank lines that are its layout alone, `source` the hash of
+// the file formatted.
 export function fetchPrettyBundleFile(id, path, hash, { signal } = {}) {
   return request(`/api/bundles/${encodeURIComponent(id)}/pretty?${new URLSearchParams({ path, hash })}`, PRETTY_ERRORS, prettyFile, signal)
 }
@@ -484,7 +485,8 @@ export function fetchPrettyNpmFile(name, version, path, hash, { signal } = {}) {
   return request(`/api/npm/pretty?${new URLSearchParams({ name, version, path, hash })}`, { ...NPM_ERRORS, ...PRETTY_ERRORS }, prettyFile, signal)
 }
 
-const prettyFile = async response => ({ text: await response.text(), source: response.headers.get('x-source-hash') })
+// A copy alone as the server sends one, `{ text, blank }`.
+const prettyFile = async response => ({ ...await response.json(), source: response.headers.get('x-source-hash') })
 
 // A response's lines of JSON, as the server sends them (http.ts sendLines),
 // each as it comes.
@@ -515,8 +517,9 @@ async function* sessionLines(response) {
 }
 
 // Every file of an npm version needing it, pretty-printed in one request:
-// `onLine` with each in path order, `{ path, source, text }` or `{ path,
-// source, status, message }`; resolves once all came.
+// `onLine` with each in path order, `{ path, source, text, blank }` (as a
+// copy alone has them) or `{ path, source, status, message }`; resolves once
+// all came.
 export function fetchPrettyNpmFiles(name, version, onLine, { signal } = {}) {
   return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version })}`, NPM_ERRORS, onLine, signal)
 }
