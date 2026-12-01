@@ -17,7 +17,7 @@ import { openNpmRoute } from './npm-package.js'
 import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-code.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
-import { ManagedTeamSections, SectionExpansion, filterManagedTeams, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
+import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { teamIcon } from './team-icon.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
@@ -187,6 +187,13 @@ const WORKSPACE_EXPORT_ICON = html`<svg viewBox="0 0 16 16" width="11" height="1
 const WORKSPACE_LEAVE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H4v10h5"/><path d="M7 8h7M11 5l3 3-3 3"/></svg>`
 const WORKSPACE_SHARE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9.5L9 7.5"/><path d="M9.5 5.5L10.5 4.5a2.1 2.1 0 1 1 3 3l-1 1"/><path d="M6.5 11.5L5.5 12.5a2.1 2.1 0 1 1-3-3l1-1"/></svg>`
 
+// A team, from its row or the rail: on the tab of the team shown where its
+// page shows that too, else on its findings (keptTeamTab).
+function openTeam(team) {
+  const tab = keptTeamTab(state, team)
+  return tab ? switchToWorkspaceContent(team.id, tab) : switchToManagedTeam(team)
+}
+
 // The signed-in user's teams (managed mode). Opening a team combines its
 // reports in a workspace view; repository-owned bundles list alongside.
 function teamsSectionTemplate() {
@@ -203,7 +210,7 @@ function teamsSectionTemplate() {
       return html`
       <li class=${`file-item team-item${teamIsCurrent(t) ? ' current' : ''}`} data-team-id=${t.id}>
         <div class="workspace-heading">
-          <button type="button" class="file-name" @click=${() => void switchToManagedTeam(t)}>${teamIcon(t, TEAM_ICON)}<span class="file-label">${t.name}</span></button>
+          <button type="button" class="file-name" @click=${() => void openTeam(t)}>${teamIcon(t, TEAM_ICON)}<span class="file-label">${t.name}</span></button>
           ${state.managed?.allowShare && ['admin', 'manage'].includes(state.managedSession?.role) ? html`<button type="button" class="workspace-share" aria-label=${`Share ${t.name} publicly`} @click=${() => void openManagedShareDialog(t)}>${WORKSPACE_SHARE_ICON}</button>` : nothing}
         </div>
         ${compact ? sectionsMetaTemplate(true, findings, reportCount, bundles.length, showReports, showBundles) : nothing}
@@ -389,7 +396,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
     if (!root) return
     litRender(html`${teamsSectionTemplate()}`, fileList)
     renderRail('Teams', sortManagedTeams(state.managedTeams), (t) => teamIcon(t, TEAM_ICON), (t) => teamIsCurrent(t) || (t.reports ?? []).some(r => teamReportIsCurrent(t, r))
-      || (t.bundles ?? []).some(b => teamBundleIsCurrent(t, b)), (t) => void switchToManagedTeam(t))
+      || (t.bundles ?? []).some(b => teamBundleIsCurrent(t, b)), (t) => void openTeam(t))
     for (const selector of [...VIEW_BUTTONS.map(([kind]) => `sidebar-view-button[kind="${kind}"]`), '#storage-status']) setHidden(selector, true)
     renderSyncStatus()
     return
@@ -634,7 +641,7 @@ const SIDEBAR_CLICKS = [
   // opens the team, its collapsed second row included, as a workspace row does.
   ['.file-item.team-item[data-team-id]', (el, e) => {
     const team = e.target.closest('button') ? null : state.managedTeams.find(t => t.id === el.dataset.teamId)
-    if (team) void switchToManagedTeam(team)
+    if (team) void openTeam(team)
   }],
   ['[data-action="toggle-client-mode"]', () => switchClientMode()],
   // The brand drops back to the welcome screen: only the in-memory selection

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, keptTeamTab, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -64,6 +64,23 @@ test('a team\'s repositories, each once with the paths it is linked by, open the
     { repoId: 3, name: 'o/3', paths: ['z'], codePath: 'z' },
   ])
   assert.deepEqual(managedTeamRepositories({}), [])
+})
+
+test('switching teams keeps the tab shown where the other team\'s page shows it too, else opens its findings', () => {
+  const repos = [{ repoId: 1, fullName: 'o/a', path: null }]
+  const bare = { id: 'bare', repos: [] }, plain = { id: 'plain', repos }, reviewed = { id: 'reviewed', repos, dependencyReview: true }
+  const from = (view, role = 'manage') => ({ currentView: view, currentManagedTeam: 'shown', managedSession: { role } })
+  for (const tab of ['reports', 'bundles', 'repositories']) {
+    assert.equal(keptTeamTab(from(`workspace-${tab}`), bare), tab, `${tab}: every team's page has it`)
+  }
+  assert.equal(keptTeamTab(from('workspace-dependencies'), reviewed), 'dependencies')
+  assert.equal(keptTeamTab(from('workspace-dependencies'), plain), null, 'dependencies not reviewed in it: its findings')
+  assert.equal(keptTeamTab(from('workspace-risk'), plain), 'risk')
+  assert.equal(keptTeamTab(from('workspace-risk'), bare), null, 'no repositories to scan: its findings')
+  assert.equal(keptTeamTab(from('workspace-risk', 'view'), plain), null, 'a reader who scans no risk: its findings')
+  for (const view of ['findings', 'files', 'bundles', 'npm', 'home']) assert.equal(keptTeamTab(from(view), plain), null, `${view}: its findings`)
+  assert.equal(keptTeamTab({ ...from('workspace-reports'), currentManagedTeam: null }, plain), null, 'no team shown')
+  assert.equal(keptTeamTab(from('workspace-reports'), { ...plain, id: 'shown' }), null, 'the team shown itself: its findings, as before')
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {
