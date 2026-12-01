@@ -18,10 +18,12 @@ const PATCH = 'ab'.repeat(32)
 const dep = (name, version, more = {}) => ({ name, version, integrity: sri(`${name}@${version}`), ...more })
 const locked = (name, version, more = {}) => ({ name, version, source: 'registry', integrity: sri(`${name}@${version}`), lockfile: 'pnpm', ...more })
 
-// A store as the database's is, by key: what is kept, and when.
+// A store as the database's is, by key: what is kept, and when, none kept
+// over one kept as of later.
 function memory() {
   const kept = new Map()
-  return { kept, read: key => Promise.resolve(kept.get(key) ?? null), write: (key, value, at) => { kept.set(key, { at, value }); return Promise.resolve() } }
+  return { kept, read: key => Promise.resolve(kept.get(key) ?? null),
+    write: (key, value, at) => { if (!(kept.get(key)?.at > at)) kept.set(key, { at, value }); return Promise.resolve() } }
 }
 // A reader whose builds are handed over as asked for and settled as the test
 // tells it (`builds`), what goes on behind its answers awaited by `settled`.
@@ -114,6 +116,20 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, base, 'read as the head again since')
   await other.atTip({ repoId: 1, commit: head, config, branch: 'release' })
   assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, head, 'another commit read at its head since')
+  // One read as the head before that, built on an instance holding what it read of the store before: not moved back either.
+  const stale = reader({ store: one.store })
+  assert.equal((await stale.last(1, 'release', config)).commit, head)
+  const later = 'a'.repeat(40), pause = () => new Promise(resolve => { setTimeout(resolve, 2) })
+  await pause()
+  const before = Date.now()
+  await pause()
+  await other.atTip({ repoId: 1, commit: later, config, branch: 'release' })
+  stale.store.kept.delete(key(base))
+  stale.build([want(base, { branch: 'release', headAt: before })])
+  await tick()
+  stale.builds.shift().resolve([dep('ms', '2.1.7')])
+  await stale.settled()
+  assert.equal(one.store.kept.get([...one.store.kept.keys()].find(at => at.includes('\0last\0release\0'))).value.commit, later, 'kept as of when read as the head')
   // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
   const building = reader()
   building.build([want(head)])

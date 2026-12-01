@@ -184,9 +184,11 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
   }
 }
 
-// The commit each file was last built of at a branch's head, and when it was
-// read as the head (`headAt`), kept in `store` and held here LAST_HELD_MS,
-// what is told none too; and what that build reached, as `read` tells it.
+// The commit each file was last built of at a branch's head, kept in `store`
+// as of when it was read as the head (`headAt`), which keeps none read so
+// before what it has, whichever instance kept that, and held here
+// LAST_HELD_MS, what is told none too; and what that build reached, as `read`
+// tells it.
 type LastBuilt = { commit: string | null; headAt: number; until: number }
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
   const held: Lru<LastBuilt> = lru(10_000)
@@ -194,8 +196,8 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
   const lastOf = async (key: string): Promise<LastBuilt> => {
     const at = held.get(key)
     if (at && Date.now() < at.until) return at
-    const told = (await store.read(key))?.value
-    return plainObject(told) && typeof told['commit'] === 'string' ? hold(key, told['commit'], typeof told['headAt'] === 'number' ? told['headAt'] : 0) : hold(key, null, 0)
+    const told = await store.read(key)
+    return plainObject(told?.value) && typeof told.value['commit'] === 'string' ? hold(key, told.value['commit'], told.at) : hold(key, null, 0)
   }
   return {
     // A build made of `input`, read as its branch's head at `headAt`: the
@@ -206,7 +208,7 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
       if (!branch) return
       const key = lastKeyOf(repoId, branch, config), was = await lastOf(key)
       if (was.headAt > headAt || was.commit === commit && was.headAt === headAt) return
-      await store.write(key, { commit, headAt }, Date.now())
+      await store.write(key, { commit }, headAt)
       hold(key, commit, headAt)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
