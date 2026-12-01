@@ -88,6 +88,17 @@ test("a team's bundles list a line each, a column a fact: its kind's mark, its n
     files: '', lines: '', arrow: '→' }, 'what its catalog does not know, each column empty')
 })
 
+test("a workspace's reports name their producers as the sidebar does: by the kind read of each, guessed from its name only where none was", () => {
+  // As client/counts.js getKind answers: a producer, `null` for a report
+  // read and naming none (the analyzer's own), `undefined` for one unread.
+  const kinds = { 'read.md': null, 'unread.md': undefined, 'codex.json': 'codex-security', 'plain.json': null }
+  const context = workspaceContent({ currentWorkspace: 'w', bundles: [], storedFiles: Object.keys(kinds) },
+    [{ id: 'w', name: 'App', reports: Object.keys(kinds) }], name => kinds[name])
+  assert.deepEqual(rowCells(templateText(renderWorkspaceContent(context, 'reports'))).map(row => [row.name, row.producer]), [
+    ['read.md', 'DeepView'], ['unread.md', 'Claude Security'], ['codex.json', 'Codex Security'], ['plain.json', 'DeepView'],
+  ])
+})
+
 test('workspace titles navigate from Files and bundle lists but are plain text in findings', () => {
   const context = { title: 'Workspace: App' }
   assert.equal(workspaceTitleTemplate(context, 'findings'), context.title)

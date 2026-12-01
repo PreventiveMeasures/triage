@@ -37,7 +37,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   const files = new Set(state.storedFiles ?? [])
   return { id: workspace.id, scope: 'workspace', title: `Workspace: ${workspace.name}`,
     reports: [...new Set(workspace.reports ?? [])].filter(name => reportKind(name) !== 'links')
-      .map(name => ({ name, group: reportGroup(name, reportKind(name) ?? undefined), available: files.has(name) })),
+      .map(name => ({ name, group: reportGroup(name, reportKind(name)), available: files.has(name) })),
     bundles: [...new Set(workspace.bundles ?? [])].map(integrity => {
       const entry = entries.get(integrity)
       return entry ? { ...entry, available: true } : { integrity, name: `${integrity.slice(0, 24)}…`, available: false }
