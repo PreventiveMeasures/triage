@@ -1700,11 +1700,120 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 .workspace-content-label { display: flex; flex-direction: column; gap: .125rem; min-width: 0; }
 .workspace-content-name { font-size: .875rem; font-weight: 500; overflow-wrap: anywhere; }
 .workspace-content-repo { font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.workspace-content-visibility { margin-left: .625rem; font-size: .7rem; font-weight: 400; }
+.workspace-content-visibility {
+  display: inline-block;
+  margin-left: .35rem; padding: 0 .45rem;
+  color: var(--muted); background: rgb(from var(--text) r g b / .06);
+  border: 1px solid var(--border); border-radius: 999px;
+  font-size: .68rem; font-weight: 500; line-height: 1.45; vertical-align: .1em;
+}
 .workspace-content-hidden .workspace-content-row { color: var(--muted); }
 .workspace-content-stats { margin-left: auto; font-size: .75rem; color: var(--muted); text-align: right; }
 .workspace-content-arrow { color: var(--muted); }
 .workspace-content-empty { color: var(--muted); padding: 1rem 0; }
+
+/* A team's or workspace's reports and bundles (workspace-content.js
+   contentRowTemplate): a line a row, in columns lined up row to row, each
+   row a subgrid: its mark; its name (up to 45% of the list); its repository
+   (the first to give way, cut short); then a report's producer, or a
+   bundle's commit, tag and date and its size, files and lines (numbers to
+   the right); its arrow. Too narrow for that, a row sets all but its mark,
+   name and arrow on a line under its name (below). */
+.workspace-content-list:is(.is-reports, .is-bundles) {
+  container: content-list / inline-size;
+  display: grid;
+  grid-template-columns: auto fit-content(45%) minmax(0, 1fr) max-content auto;
+  column-gap: .75rem;
+
+  & > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  & .workspace-content-row {
+    display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center;
+    padding: .55rem .75rem;
+
+    /* Each cell in its column on the one line, whatever its order, which
+       only a row on two lines (below) takes; there, a line's end. */
+    & > * { grid-row: 1; }
+    &::after { content: ''; display: none; flex-basis: 100%; order: 1; }
+  }
+  & .workspace-content-icon {
+    display: grid; place-items: center; grid-column: 1;
+
+    & > :is(svg, img) { display: block; width: 16px; height: 16px; }
+  }
+  & .workspace-content-name {
+    flex: 1 1 0; grid-column: 2;
+    min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
+  }
+  & :is(.workspace-content-repo, .workspace-content-producer, .workspace-content-commit, .workspace-content-tag, .workspace-content-date,
+    .workspace-content-size, .workspace-content-files, .workspace-content-lines, .workspace-content-stats) {
+    order: 2;
+    min-width: 0;
+    color: var(--muted); font-size: .75rem; white-space: nowrap;
+  }
+  & :is(.workspace-content-repo, .workspace-content-commit, .workspace-content-tag) {
+    display: flex; align-items: center; gap: .35rem;
+
+    & svg { width: 12px; height: 12px; flex-shrink: 0; }
+  }
+  & .workspace-content-repo {
+    grid-column: 3;
+
+    & > span { overflow: hidden; text-overflow: ellipsis; }
+  }
+  & .workspace-content-producer { grid-column: 4; }
+  & .workspace-content-commit {
+    grid-column: 4;
+
+    & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
+  }
+  & .workspace-content-tag { grid-column: 5; }
+  & .workspace-content-date { grid-column: 6; }
+  & .workspace-content-size { grid-column: 7; }
+  & .workspace-content-files { grid-column: 8; }
+  & .workspace-content-lines { grid-column: 9; }
+  & :is(.workspace-content-size, .workspace-content-files, .workspace-content-lines) {
+    text-align: right; font-variant-numeric: tabular-nums;
+  }
+  /* One not here, which says so in their place. */
+  & .workspace-content-stats { grid-column: 4 / -2; margin-left: 0; text-align: left; }
+  & .workspace-content-arrow { grid-column: -2; order: 1; }
+}
+.workspace-content-list.is-bundles {
+  grid-template-columns: auto fit-content(45%) minmax(0, 1fr) repeat(6, max-content) auto;
+}
+
+/* Two lines a row: its mark, name and arrow, then the rest under its name
+   (its mark hanging before both), but for cells with nothing to show; a
+   list of reports below 32rem, of bundles, with more to fit, below 50rem. */
+@container content-list (width < 32rem) {
+  .workspace-content-list.is-reports {
+    & > li { display: block; }
+    & .workspace-content-row {
+      display: flex; flex-wrap: wrap; gap: 0 .75rem;
+      padding-block: .45rem; padding-left: calc(.75rem + 16px + .75rem);
+
+      &::after { display: block; }
+      & > :not(.workspace-content-icon, .workspace-content-name, .workspace-content-arrow) { line-height: 1.35; }
+      & > :empty { display: none; }
+    }
+    & .workspace-content-icon { margin-left: calc(-16px - .75rem); }
+  }
+}
+@container content-list (width < 50rem) {
+  .workspace-content-list.is-bundles {
+    & > li { display: block; }
+    & .workspace-content-row {
+      display: flex; flex-wrap: wrap; gap: 0 .75rem;
+      padding-block: .45rem; padding-left: calc(.75rem + 16px + .75rem);
+
+      &::after { display: block; }
+      & > :not(.workspace-content-icon, .workspace-content-name, .workspace-content-arrow) { line-height: 1.35; }
+      & > :empty { display: none; }
+    }
+    & .workspace-content-icon { margin-left: calc(-16px - .75rem); }
+  }
+}
 
 /* A team's dependencies to review (team-dependencies.js): sub-tabs drawn as
    a dialog's (dialog-tabs.css), the open one scrolling under the team's

@@ -5,7 +5,10 @@ import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
 import { managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
-import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG } from './icons.js'
+import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, GITHUB_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
+  TAG_ICON_SVG } from './icons.js'
+import { FILE_ICONS, PRODUCER_LABELS, displayName, reportGroup } from './file-display.js'
+import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
@@ -17,7 +20,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     const team = state.managedTeams.find(t => t.id === state.currentManagedTeam)
     if (!team) return null
     const reports = (team.reports ?? []).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
-      hidden: report.visible === false, available: true }))
+      group: reportGroup(report.filename, report.analyzer), hidden: report.visible === false, available: true }))
     const bundles = (team.bundles ?? []).map(bundle => ({
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
     }))
@@ -33,7 +36,8 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   const entries = new Map(state.bundles.map(bundle => [bundle.integrity, bundle]))
   const files = new Set(state.storedFiles ?? [])
   return { id: workspace.id, scope: 'workspace', title: `Workspace: ${workspace.name}`,
-    reports: [...new Set(workspace.reports ?? [])].filter(name => reportKind(name) !== 'links').map(name => ({ name, available: files.has(name) })),
+    reports: [...new Set(workspace.reports ?? [])].filter(name => reportKind(name) !== 'links')
+      .map(name => ({ name, group: reportGroup(name, reportKind(name)), available: files.has(name) })),
     bundles: [...new Set(workspace.bundles ?? [])].map(integrity => {
       const entry = entries.get(integrity)
       return entry ? { ...entry, available: true } : { integrity, name: `${integrity.slice(0, 24)}…`, available: false }
@@ -121,6 +125,56 @@ function repositoryRowTemplate(item) {
     : html`<div class="workspace-content-row">${content}</div>`}</li>`
 }
 
+const BUNDLE_KINDS = { stasis: 'Stasis', sourcemap: 'Sourcemap' }
+const STASIS_MARK = html`<img src="./stasis.svg" alt="">`
+
+// A date as a list shows it: its day and month, and its year where it isn't this one's.
+const listDate = time => {
+  const date = new Date(time)
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
+}
+
+// What a bundle's catalog knows of it beyond its name, a cell a column, so
+// each lines up row to row (report.css): the commit it is of, by its short
+// hash, the commit's first tag and its date; and its size, files and lines.
+function bundleCellsTemplate(item) {
+  const hash = bundleCommitHash(item.commitInfo?.sha ?? item.summary?.commit)
+  const [tag] = hash ? item.commitInfo?.tags ?? [] : [], time = item.commitInfo?.details?.committedAt ?? item.commitInfo?.details?.authoredAt
+  const count = (n, noun) => Number.isFinite(n) ? `${n.toLocaleString()} ${noun}` : nothing
+  return html`<span class="workspace-content-commit">${hash ? html`${appMarkup(COMMIT_ICON_SVG)}<code>${hash.slice(0, 7)}</code>` : nothing}</span>
+    <span class="workspace-content-tag">${tag ? html`${appMarkup(TAG_ICON_SVG)}<span>${tag}</span>` : nothing}</span>
+    <span class="workspace-content-date">${hash && time != null ? listDate(time) : nothing}</span>
+    <span class="workspace-content-size">${Number.isFinite(item.size) ? formatBytes(item.size) : nothing}</span>
+    <span class="workspace-content-files">${count(item.summary?.files, 'files')}</span>
+    <span class="workspace-content-lines">${count(item.summary?.lines, 'LoC')}</span>`
+}
+
+// A report's or a bundle's row, in its list's columns (report.css): what
+// made it, by its mark (a report's producer; a bundle's kind, Stasis by its
+// own, named for a screen reader); its name, and Hidden where it is; the
+// repository it is of, by GitHub's mark, and its directory there; then what
+// else its catalog knows: a report's producer, by name; a bundle's commit,
+// size, files and lines (bundleCellsTemplate). One not here says so.
+function contentRowTemplate(kind, item) {
+  const report = kind === 'reports'
+  const repo = item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : null
+  return html`<li class=${item.hidden ? 'workspace-content-hidden' : ''}>
+    <button type="button" class="workspace-content-row"
+      data-workspace-report=${report ? item.managedId ?? item.name : nothing}
+      data-workspace-bundle=${report ? nothing : item.managedId ?? item.integrity} ?disabled=${!item.available}>
+      <span class="workspace-content-icon">${report ? appMarkup(FILE_ICONS[item.group] ?? FILE_ICONS.default)
+        : item.kind === 'stasis' ? STASIS_MARK : appMarkup(BUNDLE_ICON_SVG)}${BUNDLE_KINDS[item.kind] && !report
+        ? html`<span class="sr-only">${BUNDLE_KINDS[item.kind]}</span>` : nothing}</span>
+      <span class="workspace-content-name">${report ? displayName(item.name) : item.name}${item.hidden
+        ? html` <span class="workspace-content-visibility">Hidden</span>` : nothing}</span>
+      <span class="workspace-content-repo">${repo ? html`${appMarkup(GITHUB_ICON_SVG)}<span>${repo}</span>` : nothing}</span>
+      ${item.available ? report ? html`<span class="workspace-content-producer">${PRODUCER_LABELS[item.group] ?? nothing}</span>` : bundleCellsTemplate(item)
+        : html`<span class="workspace-content-stats">Not available locally</span>`}
+      <span class="workspace-content-arrow" aria-hidden="true">${item.available ? '→' : nothing}</span>
+    </button>
+  </li>`
+}
+
 export function renderWorkspaceContent(context, kind) {
   if (!context) return html`<p class="workspace-content-empty">This workspace is no longer available.</p>`
   const view = `workspace-${kind}`
@@ -148,29 +202,8 @@ export function renderWorkspaceContent(context, kind) {
     ${context.scope === 'team' ? teamHeaderTemplate(context, view) : html`<header class="page-head"><div class="page-title">
       <h1>${workspaceTitleTemplate(context, view)}${workspaceContentButton(context, 'reports', view)}${workspaceContentButton(context, 'bundles', view)}</h1>
     </div></header>`}
-    ${items.length > 0 ? html`<ul class="workspace-content-list">
-      ${kind === 'repositories' ? items.map(repositoryRowTemplate) : items.map(item => {
-        const details = [item.kind === 'stasis' ? 'Stasis' : item.kind === 'sourcemap' ? 'Sourcemap' : null,
-          Number.isFinite(item.size) ? formatBytes(item.size) : null,
-          Number.isFinite(item.summary?.files) ? `${item.summary.files.toLocaleString()} files` : null,
-          Number.isFinite(item.summary?.lines) ? `${item.summary.lines.toLocaleString()} LoC` : null,
-        ].filter(Boolean).join(' · ')
-        const repo = item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : null
-        return html`<li class=${item.hidden ? 'workspace-content-hidden' : ''}>
-          <button type="button" class="workspace-content-row"
-            data-workspace-report=${kind === 'reports' ? item.managedId ?? item.name : nothing}
-            data-workspace-bundle=${kind === 'bundles' ? item.managedId ?? item.integrity : nothing} ?disabled=${!item.available}>
-            <svg class="workspace-content-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <path d=${kind === 'bundles' ? 'm12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5' : 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5'}></path>
-            </svg>
-            <span class="workspace-content-label"><span class="workspace-content-name">${item.name}${item.hidden ? html` <span class="workspace-content-visibility">Hidden</span>` : nothing}</span>
-              ${repo ? html`<span class="workspace-content-repo">${repo}</span>` : nothing}
-            </span>
-            <span class="workspace-content-stats">${item.available ? details : 'Not available locally'}</span>
-            ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}
-          </button>
-        </li>`
-      })}
+    ${items.length > 0 ? html`<ul class=${`workspace-content-list${kind === 'repositories' ? '' : ` is-${kind}`}`}>
+      ${kind === 'repositories' ? items.map(repositoryRowTemplate) : items.map(item => contentRowTemplate(kind, item))}
     </ul>` : html`<p class="workspace-content-empty">No ${kind} in this ${context.scope}.</p>`}
   </section>`
 }
