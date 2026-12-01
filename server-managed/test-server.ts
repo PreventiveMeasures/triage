@@ -1290,6 +1290,11 @@ function fixtureWorkflows(repo: number, owner: string, locked: string[]): RiskFi
     [{ path: 'package-lock.json', names: new Set(locked) }]).lines as unknown as RiskFixtureLine[]
 }
 
+// Who dismissed the first repository's Dependabot alerts, as the server
+// tells the app's users they are (github-users.ts withLineUsers): Grace one,
+// Ada none.
+const DISMISSERS = { 'grace-hopper': { id: 'fixture-grace', login: 'grace-hopper', name: 'Grace Hopper' } }
+
 // left-pad's and event-stream's findings, each with what a scan keeps of it
 // for its tooltip (repository-risk-assess.ts toldFinding).
 const LEFT_PAD_FINDINGS: [string, string, object][] = [['deprecated', 'critical', { message: 'Use String.prototype.padStart()' }], ['popularity', 'high', { tier: 31_000 }],
@@ -1353,7 +1358,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.
-    { type: 'dependabot', repo: first!.id, alerts: [
+    { type: 'dependabot', repo: first!.id, users: DISMISSERS, alerts: [
       alert(first!.fullName, 11, 'package-lock.json', 'event-stream', 'GHSA-mh6f-8j2x-4483', 'Critical severity vulnerability that affects event-stream and flatmap-stream',
         'critical', '= 3.3.6', ['3.3.6'], { dismissed: { reason: 'inaccurate', at: '2026-10-02T09:30:00Z', by: 'grace-hopper' } }),
       alert(first!.fullName, 12, 'package-lock.json', 'minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', '>= 1.0.0, < 1.2.6', ['1.2.5'],

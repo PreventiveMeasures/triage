@@ -4882,14 +4882,24 @@ a.npm-compare-publisher {
 /* A place the Risk page names (repository-risk.js placeLine), in a tooltip:
    by its mark (GitHub's, Dependabot's for an alert), centered on the text's
    capitals as an advisory's source is, its repository, then, a slash
-   apart, its path as code. A Used in cell's whole (placeTip), what is said
-   of it beneath. */
-.risk-place { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; overflow-wrap: anywhere; }
+   apart, its path as code, wrapping beside its mark. A Used in cell's whole
+   (placeTip), what is said of it beneath, or, by a mark of its own (an
+   alert's), a line alike. */
+.risk-place { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
+.risk-place > :last-child { min-width: 0; }
 .risk-place-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
 .risk-place-icon svg { display: block; width: 12px; height: 12px; }
 .risk-place code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
 .risk-place-tip { display: flex; flex-direction: column; gap: .15rem; max-width: 28rem; }
 .risk-place-said { padding-left: calc(12px + .35rem); }
+/* A Dependabot alert in a place's tooltip (repository-risk.js alertTip): its
+   number; its dismissal on a line of its own, pale, who dismissed it by
+   their avatar and name where the app knows them; what they said, quoted. */
+.risk-alert { display: flex; flex-direction: column; gap: .15rem; }
+.risk-alert-dismissed { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; color: var(--muted); }
+.risk-alert-dismissed > * + *::before { margin-right: .4rem; color: var(--muted); content: '·'; }
+.risk-alert-by { display: inline-flex; align-items: center; color: var(--text); }
+.risk-alert-comment { color: var(--muted); font-style: italic; }
 /* What the Risk page couldn't have, in a note's tooltip (repository-risk.js
    failedTip): its head as an advisory's, then by why, its detail pale, the
    places beneath (.risk-place); how many more after them, pale. */

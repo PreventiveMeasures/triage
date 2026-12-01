@@ -9,6 +9,7 @@ import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
+import { forgetGithubUsers } from '../ui/view/github-users.js'
 
 test('a package’s malware is told from npm’s registry or a mirror alike, but where its integrity differs from npm’s', () => {
   const malware = new Set(['GHSA-2v46-p5h4-248w'])
@@ -731,8 +732,12 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   assert.ok(text.includes(`href=https://github.com/org/a/blob/${'a'.repeat(40)}/package-lock.json`), 'A to its lockfile')
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
   // Each repository of one owner: where each is used named without it.
-  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/b\/package-lock\.json/u,
-    'B to its alert, its tooltip naming it whole')
+  // B's lockfile read, as Dependabot alerts of it: what depends on it opened, its alert linked beside it.
+  assert.match(text, new RegExp(String.raw`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=What depends on lodash in org/b/package-lock\.json\s+@click=[^]*?` +
+    String.raw`data-tooltip=org/b/package-lock\.json\nDependabot alert #4\s+\.tooltipContent=<div class="risk-place-tip"><div class="risk-place"><span class="risk-place-icon" aria-hidden="true">[^<]*</span><span>org/b/<code>package-lock\.json</code></span></div>` +
+    String.raw`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">[^<]*</span><span>Dependabot alert #4</span></div></div>>/b/package-lock\.json</span></button>` +
+    String.raw`<a class="risk-used-external" href=https://github\.com/org/b/security/dependabot/4 target="_blank"\s+rel="noopener noreferrer" aria-label=Dependabot alert #4 on GitHub>`, 'u'),
+    'B opening what depends on it, its alert an arrow beside it, its tooltip the lockfile and the alert a line each')
   assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7\s+\.tooltipContent=[^]*?<\/div><\/div>>\/c\/bun\.lock</u, 'C to its alert')
   assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?data-tooltip=[^]*?\nAffected: <4\.17\.21\nVersions: 4\.17\.20\n/u, 'npm\'s range alone, in its advisory\'s tooltip, not GitHub\'s beside it')
   assert.doesNotMatch(text, /<th>Affected<\/th>/u, 'no column of its own')
@@ -847,19 +852,25 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
-    'struck, linked to its alert')
+  assert.match(text, /<span class="risk-used is-dismissed"><button type="button" class="risk-name risk-used-why" [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2\nAuto-dismissed by a rule\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><\/button><a class="risk-used-external" href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 /u,
+    'struck, opening what depends on it, its alert linked beside it')
   assert.doesNotMatch(text, /<summary>2 lockfiles/u, 'two, a line each')
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
-  assert.match(text, /<a class=risk-name risk-used href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')
+  assert.match(text, /<span class="risk-used is-dismissed"><button [^]*?<a class="risk-used-external" href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
+  assert.match(text, /<span class="risk-used"><button [^]*?<a class="risk-used-external" href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')
   assert.match(text, /<p class="risk-dependabot" role="status">[^]*?data-tooltip=org\/a: 0 open and 2 dismissed alerts\norg\/b: 1 open alert>1 open and 2 dismissed alerts of 2 repositories<\/span>/u)
 })
 
-test('a dismissed alert says why, by whom and when, and what they said', () => {
+test('a dismissed alert says why, by whom and when, and what they said, its dismissal a line of its own, its dismisser as the app knows them', t => {
   assert.equal(alertSaid({ number: 4 }), 'Dependabot alert #4')
-  assert.equal(alertSaid({ number: 4, dismissed: tolerable }), 'Dependabot alert #4, dismissed: Risk is tolerable to this project (by @ada, 2026-10-01)\n“Only in a CLI we run ourselves.”')
-  assert.equal(alertSaid({ number: 4, dismissed: {} }), 'Dependabot alert #4, dismissed')
-  assert.equal(alertSaid({ number: 4, dismissed: { auto: true, at: '2026-09-30T08:00:00Z' } }), 'Dependabot alert #4, auto-dismissed by a rule (2026-09-30)')
+  assert.equal(alertSaid({ number: 4, dismissed: tolerable }), 'Dependabot alert #4\nDismissed: Risk is tolerable to this project (by @ada, 2026-10-01)\n“Only in a CLI we run ourselves.”')
+  assert.equal(alertSaid({ number: 4, dismissed: {} }), 'Dependabot alert #4\nDismissed')
+  assert.equal(alertSaid({ number: 4, dismissed: { auto: true, at: '2026-09-30T08:00:00Z' } }), 'Dependabot alert #4\nAuto-dismissed by a rule (2026-09-30)')
+  // A scan's Dependabot line names the app's users its dismissers are.
+  t.after(() => forgetGithubUsers())
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._apply({ type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] })
+  page._apply({ type: 'dependabot', repo: 1, alerts: [], users: { ada: { id: 'u1', login: 'ada', name: 'Ada Lovelace' } } })
+  assert.equal(alertSaid({ number: 4, dismissed: tolerable }).split('\n')[1], 'Dismissed: Risk is tolerable to this project (by Ada Lovelace, 2026-10-01)')
 })
 
 test('a dismissed alert of an advisory npm tells none of lists none of its own, but joins one an open alert lists, whichever repository tells it first', () => {

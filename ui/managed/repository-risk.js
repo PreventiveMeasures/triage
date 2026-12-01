@@ -36,6 +36,7 @@ import { advisoryId, advisoryTooltip, shownIds, tipHead } from './repository-ris
 import { findingTip } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
+import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
 import commonStyles from './styles/common.css'
@@ -265,13 +266,26 @@ const DISMISSED_REASONS = {
   tolerable_risk: 'Risk is tolerable to this project',
 }
 
-// A Dependabot alert's number, and its dismissal: why, by whom, when, and
-// what they said.
-export function alertSaid({ number, dismissed }) {
-  if (!dismissed) return `Dependabot alert #${number}`
-  const why = dismissed.auto ? 'auto-dismissed by a rule' : `dismissed${DISMISSED_REASONS[dismissed.reason] ? `: ${DISMISSED_REASONS[dismissed.reason]}` : ''}`
-  const who = [dismissed.by ? `by @${dismissed.by}` : '', dismissed.at?.slice(0, 10) ?? ''].filter(Boolean).join(', ')
-  return [`Dependabot alert #${number}, ${why}${who ? ` (${who})` : ''}`, ...dismissed.comment ? [`“${dismissed.comment}”`] : []].join('\n')
+// A Dependabot alert's number; then, a line of its own, its dismissal: how,
+// by whom, as the app names their GitHub account (github-users.js, its user
+// or agent, else `@login`), and when; and what they said, quoted.
+const alertName = ({ number }) => `Dependabot alert #${number}`
+const dismissedHow = dismissed => dismissed.auto ? 'Auto-dismissed by a rule' : `Dismissed${DISMISSED_REASONS[dismissed.reason] ? `: ${DISMISSED_REASONS[dismissed.reason]}` : ''}`
+const dismisser = login => githubUserName(login) === login ? `@${login}` : githubUserName(login)
+export function alertSaid(alert) {
+  const { dismissed } = alert
+  if (!dismissed) return alertName(alert)
+  const who = [dismissed.by ? `by ${dismisser(dismissed.by)}` : '', dismissed.at?.slice(0, 10) ?? ''].filter(Boolean).join(', ')
+  return [alertName(alert), `${dismissedHow(dismissed)}${who ? ` (${who})` : ''}`, ...dismissed.comment ? [`“${dismissed.comment}”`] : []].join('\n')
+}
+// Alike, for a tooltip: who dismissed it by their avatar and name where the
+// app knows them (githubUser).
+const alertTip = alert => {
+  const { dismissed } = alert
+  if (!dismissed) return alertName(alert)
+  return html`<span class="risk-alert"><span>${alertName(alert)}</span><span class="risk-alert-dismissed"><span>${dismissedHow(dismissed)}</span>${dismissed.by
+    ? html`<span class="risk-alert-by">${githubUser(dismissed.by, `@${dismissed.by}`)}</span>` : nothing}${dismissed.at ? html`<span>${dismissed.at.slice(0, 10)}</span>` : nothing}</span>${
+    dismissed.comment ? html`<span class="risk-alert-comment">“${dismissed.comment}”</span>` : nothing}</span>`
 }
 
 // A lockfile (`used`: a repository's name and path), linked to its
@@ -331,10 +345,12 @@ export function ownerOf(repos) {
 // owner left out where all share it, shownUsed), its tooltip it wholly
 // (`full`, as GitHub cases it) by its mark, GitHub's or, for an alert,
 // Dependabot's, its repository then its path as code, and what is `said`
-// of it beneath: shown whenever its owner is left out, else only while it
-// is cut short, as it then tells nothing more.
-function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null) {
-  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said)
+// of it beneath, or, by a mark of its own (`saidMark`, Dependabot's for an
+// alert of a lockfile the scan read too), on a line of its own: shown
+// whenever its owner is left out or something is said of it, else only
+// while it is cut short, as it then tells nothing more.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null, saidTip = said) {
+  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, saidTip, saidMark)
   return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
     : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
 }
@@ -342,32 +358,39 @@ const placeLine = (full, mark = GITHUB_ICON_SVG) => {
   const [, repo = full, path = ''] = /^([^/]+\/[^/]+)\/(.+)$/su.exec(full) ?? []
   return html`<span class="risk-place-icon" aria-hidden="true">${appMarkup(mark)}</span><span>${repo}${path ? html`/<code>${path}</code>` : nothing}</span>`
 }
-const placeTip = (full, mark, said) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? html`<div class="risk-place-said">${said}</div>` : nothing}</div>`
+const saidLine = (said, saidMark) => saidMark ? html`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">${appMarkup(saidMark)}</span><span>${said}</span></div>`
+  : html`<div class="risk-place-said">${said}</div>`
+const placeTip = (full, mark, said, saidMark) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? saidLine(said, saidMark) : nothing}</div>`
 
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
-// `[name, versions]`, there, beside it. Its owner left out where all share
+// `[name, versions]`, there, its link beside it: the alert's where
+// Dependabot alerts of it too, by Dependabot's mark, its tooltip naming the
+// lockfile by GitHub's and the alert by Dependabot's, a line each; an alert
+// of a lockfile the scan read no such of links to the alert alone. Its owner left out where all share
 // `owner` (shownUsed), but in what it is named to assistive technology. A
 // reference used through another (`via`, the Actions tab's), by GitHub's
 // mark, its owner left out alike.
 function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
-  const alert = alerts?.get(used)
-  if (alert && isHttpUrl(alert.url)) {
-    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
-      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alert))}${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
-  }
+  const alert = alerts?.get(used), alerted = alert && isHttpUrl(alert.url) ? alert : null
   const link = links.get(used)
+  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
+  const dismissed = alerted?.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing
+  if (alerted && !chainable) {
+    return html`<a class=${alerted.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
+      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted), null, alertTip(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
+  }
   if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
   const href = link?.href
-  const path = placeIn(shown, used)
-  if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
+  if (chainable) {
     const [name, versions] = chains(used)
-    return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
-      @click=${() => openChains(used, link, name, versions)}>${icon(GITHUB_ICON_SVG)}${path}</button><a class="risk-used-external" href=${href} target="_blank"
-      rel="noopener noreferrer" aria-label=${`${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG, alertTip(alerted)) : placeIn(shown, used)
+    return html`<span class="risk-used${alerted?.dismissed ? ' is-dismissed' : ''}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${path}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
   }
-  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}${EXTERNAL_LINK_ICON}</a>` : path
+  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
 }
 
 // Its one lockfile, or how many (`noun`), opening into each; `owner`, where
@@ -784,6 +807,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     } else if (line.type === 'advisories') {
       this._applyAdvisories(line)
     } else if (line.type === 'dependabot') {
+      // Who dismissed its alerts, as the app knows their GitHub accounts.
+      if (line.users) knowGithubUsers({ users: line.users })
       this._applyDependabot(line)
     } else if (line.type === 'stasis') {
       const repo = this._repos.get(line.repo)
