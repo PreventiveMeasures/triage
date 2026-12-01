@@ -1,6 +1,7 @@
 import { displayName } from '../../common/report-display-name.js'
 import { formatBytes } from '../scan/metrics.js'
 import { shownManagedBundleId } from './managed-bundle-navigation.js'
+import { canScanTeamRisk } from '../../common/managed/roles.ts'
 
 export function managedRepositoryPath(item) {
   return item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : ''
@@ -22,6 +23,13 @@ export function managedBundleStats(bundle) {
 export function managedTeamCounts(team) {
   return { reports: (team.reports ?? []).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
     repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
+}
+
+// Whether a team's Risk shows, as its page's tab and on its landing card:
+// where its reader scans its risk (canScanTeamRisk), and it has repositories
+// for that to scan.
+export function managedTeamRiskShown(team, session) {
+  return canScanTeamRisk(session) && (team?.repos ?? []).length > 0
 }
 
 // Teams as the sidebar and the landing list them: most reports first, then

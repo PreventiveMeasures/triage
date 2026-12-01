@@ -4,8 +4,8 @@ import { appMarkup } from './markup.js'
 import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
-import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
-import { managedTeamCounts, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
+import { canReadRepositoryCode } from '../../common/managed/roles.ts'
+import { managedTeamCounts, managedTeamFindings, managedTeamRiskShown, sortManagedTeams } from './managed-sidebar.js'
 
 let pendingLanding = null
 
@@ -44,15 +44,14 @@ function teamPageHref(team, teams, page) {
 // A card's other links, each a tab of its team's page, as its header shows
 // them (workspace-content.js teamTabShown): its lists, Reports and Bundles,
 // counting theirs, where it has any; and its tools, Dependencies, where its
-// reader reviews them in it, and Risk, where they scan it and it has
-// repositories to.
+// reader reviews them in it, and Risk, where it shows (managedTeamRiskShown).
 function teamLinks(team, session) {
-  const { reports, bundles, repositories } = managedTeamCounts(team)
+  const { reports, bundles } = managedTeamCounts(team)
   return {
     lists: [...reports ? [{ page: 'reports', label: 'Reports', count: reports, icon: REPORT_ICON_SVG }] : [],
       ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles, icon: BUNDLE_ICON_SVG }] : []],
     tools: [...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
-      ...repositories && canScanTeamRisk(session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : []],
+      ...managedTeamRiskShown(team, session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : []],
   }
 }
 

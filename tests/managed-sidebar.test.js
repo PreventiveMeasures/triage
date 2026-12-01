@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRiskShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -40,6 +40,17 @@ test('managed teams list by their reports, links documents aside, then their rep
   assert.deepEqual(sortManagedTeams(catalog).map(team => team.id), ['two', 'one-wide', 'one', 'one-again', 'paths', 'links', 'none'])
   assert.equal(sortManagedTeams(catalog)[0], catalog[4], 'the catalog\'s own teams, in a new order')
   assert.deepEqual(sortManagedTeams(null), [])
+})
+
+test('a team\'s Risk shows to its managers and admins, signed in, where it has repositories to scan', () => {
+  const linked = { id: 'a', repos: [{ repoId: 1, fullName: 'o/a', path: 'x' }] }
+  for (const role of ['admin', 'manage']) {
+    assert.equal(managedTeamRiskShown(linked, { role }), true, role)
+    assert.equal(managedTeamRiskShown({ id: 'a', repos: [] }, { role }), false, `${role}: no repositories`)
+    assert.equal(managedTeamRiskShown({ id: 'a' }, { role }), false, `${role}: none listed`)
+    assert.equal(managedTeamRiskShown(linked, { role, publicShare: true }), false, `${role}: a public link`)
+  }
+  for (const session of [{ role: 'triage' }, { role: 'view' }, { role: 'none' }, null]) assert.equal(managedTeamRiskShown(linked, session), false, JSON.stringify(session))
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {

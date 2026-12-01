@@ -273,7 +273,7 @@
 .managed-team-findings {
   display: inline-flex; align-items: center; gap: .45rem; flex-shrink: 0;
   min-width: 10rem; height: 2.25rem;
-  margin-left: 1rem;
+  margin-left: 1.9375rem;
   padding: 0 .625rem 0 .875rem;
   color: var(--text); background: color-mix(in srgb, var(--text) 5%, var(--surface));
   border: 1px solid var(--border); border-radius: var(--ui-radius, 7px);
