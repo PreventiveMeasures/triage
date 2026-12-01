@@ -222,6 +222,20 @@ test('a team\'s change reads its repositories again, which teams count reviews f
   assert.deepEqual(told, ['changed'])
 })
 
+test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  page._data = { repos: [{ repoId: 1, fullName: 'acme/app' }, { repoId: 2, fullName: 'acme/lib' }, { repoId: 3, fullName: 'acme/web' }] }
+  const offered = team => templates(page._addRepoRow(team)).flatMap(template => template.values)
+    .find(value => Array.isArray(value) && value.every(option => 'value' in option))?.map(option => option.label)
+  const team = repos => ({ name: 'Team', repos })
+  assert.deepEqual(offered(team([])), ['acme/app', 'acme/lib', 'acme/web'])
+  assert.deepEqual(offered(team([{ repoId: 1, fullName: 'acme/app', path: null }, { repoId: 2, fullName: 'acme/lib', path: 'src' }])),
+    ['acme/lib', 'acme/web'], 'one granted a directory alone is offered, for another or the whole of it')
+  const all = team([1, 2, 3].map(repoId => ({ repoId, fullName: '', path: null })))
+  assert.match(templateText(page._addRepoRow(all)), /Every selected repository is linked\./u)
+  assert.doesNotMatch(templateText(page._addRepoRow(all)), /repository-selector/u)
+})
+
 test('late report preview success and failure cannot overwrite a newer request, even for the same report', async (t) => {
   const page = createPage(Reports)
   const pending = []

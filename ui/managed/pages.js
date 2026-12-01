@@ -1555,12 +1555,18 @@ class ManagedAdminTeams extends ManagedPage {
     </li>`
   }
 
+  // The repositories `team` may be granted, those it has whole left out: a
+  // whole grant covers every path. One granted some directories alone is
+  // offered still, for another, or the whole of it.
   _addRepoRow(team) {
     const repos = Array.isArray(this._data.repos) ? this._data.repos : []
     if (repos.length === 0) return html`<p class="muted ui-hint">No selected repositories to link — pick some on “Manage repositories”.</p>`
+    const whole = new Set(team.repos.filter(link => !link.path).map(link => link.repoId))
+    const offered = repos.filter(repo => !whole.has(repo.repoId))
+    if (offered.length === 0) return html`<p class="muted ui-hint">Every selected repository is linked.</p>`
     return html`<div class="add-row">
       <repository-selector class="add-repo-sel" label=${`Repository to add to ${team.name}`} placeholder="Add repository…" ?disabled=${this._busy}
-        .options=${repos.map(repo => ({ value: repo.repoId, label: repo.fullName }))} .value=${this._repoChoices.get(team.id) ?? null}
+        .options=${offered.map(repo => ({ value: repo.repoId, label: repo.fullName }))} .value=${this._repoChoices.get(team.id) ?? null}
         @repository-change=${event => { this._repoChoices = new Map(this._repoChoices).set(team.id, event.detail.value) }}></repository-selector>
       <input class="add-repo-path" type="text" placeholder="Path (optional)" aria-label=${`Repository path in ${team.name} (optional)`} maxlength="500" ?disabled=${this._busy}>
       <button class="btn" aria-label=${`Add repository to ${team.name}`} ?disabled=${this._busy || !this._repoChoices.has(team.id)} @click=${(e) => this._addRepo(team, e)}>${ADMIN_PLUS_ICON} Add</button>
