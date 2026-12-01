@@ -49,7 +49,8 @@ function teamPageHref(team, teams, page) {
 function teamLinks(team, session) {
   const { reports, bundles, repositories } = managedTeamCounts(team)
   return {
-    lists: [...reports ? [{ page: 'reports', label: 'Reports', count: reports }] : [], ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles }] : []],
+    lists: [...reports ? [{ page: 'reports', label: 'Reports', count: reports, icon: REPORT_ICON_SVG }] : [],
+      ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles, icon: BUNDLE_ICON_SVG }] : []],
     tools: [...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
       ...repositories && canScanTeamRisk(session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : []],
   }
