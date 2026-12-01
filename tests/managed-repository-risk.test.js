@@ -8,7 +8,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
-import { TOLD_ROWS, toldFinding } from '../server-managed/repository-risk-assess.ts'
+import { TOLD_HOSTS, TOLD_ROWS, toldFinding } from '../server-managed/repository-risk-assess.ts'
 import { namedLockfiles, stasisBuilding, stasisConfigRow, stasisVersions } from '../server-managed/repository-risk-read.ts'
 import { queue } from '../server-managed/queue.ts'
 import { readyingDownloads } from '../server-managed/scan-downloads.ts'
@@ -1375,6 +1375,10 @@ test('a risk line keeps of each finding what its tooltip says, bounded: the firs
   assert.deepEqual(toldFinding({ id: 'held-unused-deps', severity: 'high', dependencies: [{ name: 'left-pad', range: '^1.0.0', created: false, tier: 5 }] }).dependencies, [{ name: 'left-pad', spec: '^1.0.0' }])
   assert.deepEqual(toldFinding({ id: 'new-hosts', severity: 'high', hosts: [{ host: 'evil.example', places: [{ path: 'a.js', line: 4 }, { path: 'b.js', line: 1 }] }] }).hosts,
     [{ host: 'evil.example', path: 'a.js', line: 4 }], 'where first')
+  const hosts = Array.from({ length: TOLD_HOSTS + 3 }, (_, at) => ({ host: `h${at}.example`, places: [{ path: 'a.js', line: at + 1 }] }))
+  const told = toldFinding({ id: 'new-hosts', severity: 'high', hosts })
+  assert.deepEqual([told.hosts.length, told.count], [TOLD_HOSTS, TOLD_HOSTS + 3], 'more of its hosts than of the rest, short as each is')
+  assert.equal(TOLD_HOSTS, 10)
   assert.deepEqual(toldFinding({ id: 'popularity', severity: 'critical', tier: Infinity }), { id: 'popularity', severity: 'critical', tier: null }, 'past the last tier')
   assert.deepEqual(toldFinding({ id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasKnown: true, nowKnown: false }),
     { id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasStanding: 'known', nowStanding: 'unknown' })

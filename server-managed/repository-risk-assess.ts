@@ -49,10 +49,12 @@ export interface AssessedPackage { name: string; version: string; integrity?: st
 export type Assessment = { published: string | null; findings: ({ id: string; severity: Severity } & Record<string, unknown>)[]; score: { score: number } }
 
 // How many of what a finding found a risk line keeps, the first (its files,
-// hosts, dependencies or scripts), with how many there are (`count`), for the
-// Packages tab's tooltips (repository-risk.js); and how long a text of it
-// (npm's deprecation message, a script's command) may be.
+// dependencies or scripts; the hosts it names anew, short as each is, up to
+// TOLD_HOSTS), with how many there are (`count`), for the Packages tab's
+// tooltips (repository-risk.js); and how long a text of it (npm's
+// deprecation message, a script's command) may be.
 export const TOLD_ROWS = 5
+export const TOLD_HOSTS = 10
 const TOLD_TEXT = 300
 
 // What a risk line tells of a finding: its id and severity, whether npm took
@@ -69,8 +71,8 @@ export type ToldFinding = { id: string; severity: Severity; takenDown?: true } &
 type Row = Record<string, unknown>
 const cut = (text: unknown) => typeof text === 'string' && text.length > TOLD_TEXT ? `${text.slice(0, TOLD_TEXT - 1)}…` : typeof text === 'string' ? text : undefined
 const keysOf = (found: unknown) => found && typeof found === 'object' ? Object.keys(found) : []
-const first = (key: string, rows: unknown, pick: (row: Row) => Row) => Array.isArray(rows)
-  ? { [key]: (rows as Row[]).slice(0, TOLD_ROWS).map(pick), count: rows.length } : {}
+const first = (key: string, rows: unknown, pick: (row: Row) => Row, most = TOLD_ROWS) => Array.isArray(rows)
+  ? { [key]: (rows as Row[]).slice(0, most).map(pick), count: rows.length } : {}
 const FILES: Partial<Record<string, (row: Row) => Row>> = {
   'held-runs-code': row => ({ path: row['path'], kinds: keysOf(row['found']) }),
   'held-credentials': row => ({ path: row['path'], kinds: keysOf(row['found']) }),
@@ -102,7 +104,7 @@ export function toldFinding({ id, severity, ...found }: { id: string; severity: 
     case 'new-hosts': return { ...told, ...first('hosts', found['hosts'], row => {
       const [place] = Array.isArray(row['places']) ? row['places'] as Row[] : []
       return { host: row['host'], ...place ? { path: place['path'], line: place['line'] } : {} }
-    }) }
+    }, TOLD_HOSTS) }
     default: return told
   }
 }

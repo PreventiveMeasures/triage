@@ -1289,8 +1289,10 @@ function fixtureWorkflows(repo: number, owner: string, locked: string[]): RiskFi
     [{ path: 'package-lock.json', names: new Set(locked) }]).lines as unknown as RiskFixtureLine[]
 }
 
-// event-stream's findings, each with what a scan keeps of it for its
-// tooltip (repository-risk-assess.ts toldFinding).
+// left-pad's and event-stream's findings, each with what a scan keeps of it
+// for its tooltip (repository-risk-assess.ts toldFinding).
+const LEFT_PAD_FINDINGS: [string, string, object][] = [['deprecated', 'critical', { message: 'Use String.prototype.padStart()' }], ['popularity', 'high', { tier: 31_000 }],
+  ['publisher', 'high', { was: 'stevemao', now: 'azer', wasStanding: 'maintainer', nowStanding: 'new' }]]
 const EVENT_STREAM_FINDINGS: [string, string, object][] = [['held-exfiltration', 'critical', { files: [{ path: 'lib/flatmap.js', services: ['webhook-site'] }], count: 1 }],
   ['held-runs-code', 'high', { files: [{ path: 'lib/flatmap.js', kinds: ['function', 'child-process'] }, { path: 'index.js', kinds: ['eval'] }], count: 7 }],
   ['held-install-scripts', 'high', { scripts: [['postinstall', 'node ./scripts/setup.js']], count: 1 }],
@@ -1360,7 +1362,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     risk('minimist', '0.0.8', []),
     risk('path-to-regexp', '0.1.12', []),
     { type: 'risk', name: 'minimist', version: '1.2.5', error: 'upstream-unavailable', detail: 'npm couldn\'t be asked for minimist\'s downloads: The operation was aborted due to timeout' },
-    risk('left-pad', '1.3.0', [['deprecated', 'critical', { message: 'Use String.prototype.padStart()' }], ['popularity', 'high', { tier: 31_000 }]]),
+    risk('left-pad', '1.3.0', LEFT_PAD_FINDINGS),
     { type: 'repo', id: second!.id, commit, lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }] },
     { type: 'lockfile', repo: second!.id, path: 'pnpm-lock.yaml', format: 'pnpm', packages: [
       { name: 'lodash', version: '4.17.21', source: 'registry' }, { ...chalk, source: 'mirror', from: 'https://npm.example.com/api/npm/remote/chalk/-/chalk-5.3.0.tgz' },
