@@ -168,11 +168,11 @@ test('a reference of an owner the app is installed on is named as GitHub cases i
   page._changed()
   let text = templateText(page.render())
   assert.match(text, /<span data-tooltip=Third\/party@v1>Third\/party<span class="risk-version">@v1<\/span><\/span>/u, 'its owner as the app lists it, its repository as the key keeps it')
-  assert.match(text, /<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=Third\/party@v1>Third\/party@v1<\/span><\/span>/u,
+  assert.match(text, /<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=Third\/party@v1\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<span>Third\/party@v1<\/span><\/div><\/div>>Third\/party@v1<\/span><\/span>/u,
     'used through it, by GitHub\'s mark, cased alike')
   assert.match(text, /<span data-tooltip=actions\/checkout@c{40} # v4\.2\.0>actions\/checkout</u, 'another owner\'s as the key keeps it')
   const owned = page._actionUsedIn([{ via: 'org/shared@v1' }], 'org', 'k')
-  assert.match(templateText(owned), /^<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=\/shared@v1>\/shared@v1<\/span>/u,
+  assert.match(templateText(owned), /^<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip=org\/shared@v1\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<span>org\/shared@v1<\/span><\/div><\/div>>\/shared@v1<\/span>/u,
     'of the owner every repository scanned shares, that owner left out, as of a place')
   page._choices = { teams: [], repos: [{ repoId: 9, fullName: 'Third/Party' }] }
   page._changed()

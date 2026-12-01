@@ -55,7 +55,7 @@ test('a package is told by its risk score, in its level’s color, and its findi
   assert.match(text, /<span class=risk-score risk-high>62<\/span>/u, 'orange from 50')
   assert.match(text, /<span class=risk-score risk-low>7<\/span>/u, 'plain under 25, however severe its findings')
   assert.deepEqual(page._rows().map(row => row.name), ['chalk', 'debug', 'left-pad'], 'the riskiest first, one that couldn\'t be told after')
-  assert.equal(text.split('>org/one<').length - 1, 1, 'a repository named once, its lockfiles beside it')
+  assert.equal(text.replaceAll(/\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>/gu, '').split('>org/one<').length - 1, 1, 'a repository named once, its lockfiles beside it')
   assert.match(text, /package-lock\.json<\/a><span class="risk-lockfile-meta">npm · 3 packages/u)
   assert.match(text, /data-tooltip=not YAML>Unreadable/u)
   assert.match(text, /data-tooltip=listing its lockfiles: TimeoutError[^>]*>GitHub unreachable/u)
@@ -266,6 +266,8 @@ test('the progress counts packages only devDependencies need apart from the rest
   const text = templateText(page.render())
   assert.match(text, /<div class="risk-scan"><span class="risk-state" role="status" data-state=running>Scanning<\/span><button type="button" class="risk-scan-action" @click=[^]*?>Stop<\/button><\/div>/u,
     'the state and what stops the scan, as one')
+  page._parts = 3
+  assert.match(templateText(page.render()), /data-state=running>Scanning<\/span>/u, 'which of the server\'s parts it is in not said')
   assert.match(text, /data-tooltip=3\/3 lockfiles\. [^]*?Repositories<\/span>\s*<span class="risk-metric-value">1<span class="risk-metric-of"><span class="risk-metric-slash">\/<\/span>1<\/span><span class="sr-only"> 3\/3 lockfiles\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-read/u, 'the lockfiles read told with the repositories')
   assert.match(text, /data-tooltip=2\/3 prod, 0\/1 dev\. \.tooltipContent=<div class="tooltip-counts"><span class="tooltip-count">2<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>3<\/span><\/span><span>prod<\/span><span class="tooltip-count">0<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>1<\/span><\/span><span>dev<\/span><\/div>>/u)
   assert.match(text, /<span class="risk-metric-label">Flagged<\/span>\s*<span class="risk-metric-value">2<span class="sr-only"> 2 prod\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-prod[^<]*<\/span><\/span>/u)
@@ -317,7 +319,7 @@ test('a scan whose parts go on finding nothing more stops, rather than asking ag
   assert.equal(page._packages.get('debug@4.4.0\0').risk.stale.assessedAt, 1, 'what was told kept')
 })
 
-test('a scan\'s first part asks for what the server kept of the last, shown at once and said when it was scanned, till each repository is read anew; its progress of those read anew alone', async t => {
+test('a scan\'s first part asks for what the server kept of the last, shown at once, no line saying when it was scanned shifting the page, till each repository is read anew; its progress of those read anew alone', async t => {
   const at = Date.now() - 3 * 60 * 60_000
   const keptLines = [{ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] },
@@ -326,7 +328,7 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   Object.assign(page, { _state: 'running', _tab: 'packages', _filter: 'all' })
   for (const told of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, ...keptLines.map(line => ({ ...line, kept: at }))]) page._apply(told)
   let text = templateText(page.render())
-  assert.match(text, /<p class="msg" role="status" data-tooltip=[^>]+>Shown as scanned 3 hours ago; reading 1 repository again…<\/p>/u)
+  assert.doesNotMatch(text, /Shown as scanned|ago;/u, 'no line saying when')
   assert.match(text, /debug<span class="risk-version">@4\.4\.0/u, 'its packages shown')
   assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [0, 0, 0], 'none read anew yet')
   for (const line of keptLines) page._apply(line)
@@ -335,7 +337,7 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [1, 1, 3])
   page._state = 'stopped'
   page._apply({ ...keptLines[0], id: 2, kept: at })
-  assert.match(templateText(page.render()), />Shown as scanned 3 hours ago; 1 repository not read again\.<\/p>/u, 'stopped before it was')
+  assert.doesNotMatch(templateText(page.render()), /Shown as scanned/u, 'stopped before it was, none either')
 
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
@@ -639,16 +641,19 @@ test('where every repository scanned is of one owner, Used in names each place w
   page._folds.opened.has = () => true
   const read = repos => [{ type: 'repos', repos }, ...repos.flatMap(({ id }) => [{ type: 'repo', id, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: id, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] }])]
-  const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=([^>]+)>([^<]+)</gu)].map(([, tooltip, place]) => [tooltip, place])
+  const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" (data-tooltip-truncated )?data-tooltip=([^\n>]+?)\s+\.tooltipContent=([^]*?<\/div><\/div>)>([^<]+)</gu)]
+    .map(([, truncated, tooltip, tip, place]) => [tooltip, place, Boolean(truncated), /<span class="risk-place-icon" aria-hidden="true">[^]*?<\/span><span>([^<]+)<code>([^<]+)<\/code><\/span>/u.exec(tip)?.slice(1).join('')])
   for (const line of read([{ id: 1, fullName: 'acme/web' }, { id: 2, fullName: 'acme/api' }])) page._apply(line)
-  assert.deepEqual(shown(), [['/web/package-lock.json', '/web/package-lock.json'], ['/api/package-lock.json', '/api/package-lock.json']], 'without the owner, its tooltip alike')
+  assert.deepEqual(shown(), [['acme/web/package-lock.json', '/web/package-lock.json', false, 'acme/web/package-lock.json'], ['acme/api/package-lock.json', '/api/package-lock.json', false, 'acme/api/package-lock.json']],
+    'without the owner, its tooltip naming it whole, by GitHub\'s mark, its path as code, whether or not it is cut short')
   const text = templateText(page.render())
   assert.ok(text.includes('aria-label=What depends on left-pad in acme/web/package-lock.json'), 'named whole to assistive technology')
   assert.ok(text.includes(`href=https://github.com/acme/web/blob/${'a'.repeat(40)}/package-lock.json`), 'linked as before')
   assert.deepEqual([...text.matchAll(/class="risk-repo-name[^>]*><span class="risk-icon"[^]*?<\/span>([^<]+)</gu)].map(([, name]) => name), ['acme/web', 'acme/api'],
     'the files read name each repository whole, after GitHub\'s mark')
   for (const line of read([{ id: 1, fullName: 'acme/web' }, { id: 2, fullName: 'acme/api' }, { id: 3, fullName: 'other/lib' }])) page._apply(line)
-  assert.deepEqual(shown().map(([, place]) => place), ['acme/web/package-lock.json', 'acme/api/package-lock.json', 'other/lib/package-lock.json'], 'of two owners, whole')
+  assert.deepEqual(shown().map(([, place, truncated]) => [place, truncated]), [['acme/web/package-lock.json', true], ['acme/api/package-lock.json', true], ['other/lib/package-lock.json', true]],
+    'of two owners, whole, its tooltip only where it is cut short')
 })
 
 test('the packages\' filter is a toggle of those it has any of, but All and the one chosen, each saying how many; none where All alone is left', () => {
@@ -725,8 +730,9 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   assert.ok(text.includes(`href=https://github.com/org/a/blob/${'a'.repeat(40)}/package-lock.json`), 'A to its lockfile')
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
   // Each repository of one owner: where each is used named without it.
-  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=\/b\/package-lock\.json\nDependabot alert #4>\/b\/package-lock\.json/u, 'B to its alert')
-  assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=\/c\/bun\.lock\nDependabot alert #7>/u, 'C to its alert')
+  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/b\/package-lock\.json/u,
+    'B to its alert, its tooltip naming it whole')
+  assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7\s+\.tooltipContent=[^]*?<\/div><\/div>>\/c\/bun\.lock</u, 'C to its alert')
   assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?data-tooltip=[^]*?\nAffected: <4\.17\.21\nVersions: 4\.17\.20\n/u, 'npm\'s range alone, in its advisory\'s tooltip, not GitHub\'s beside it')
   assert.doesNotMatch(text, /<th>Affected<\/th>/u, 'no column of its own')
   page._tab = 'packages'
@@ -783,17 +789,27 @@ test('Dependabot alerts that couldn\'t be had are said small beside the advisori
   page._apply(advised('package-lock.json', [lodashAdvisory]))
   page._apply({ type: 'dependabot', repo: 1, error: 'dependabot-forbidden' })
   const status = () => /<p class="risk-dependabot" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1].replaceAll(/>\s+</gu, '> <') ?? null
-  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/a<\/span>[^]*?<div class="risk-failed-why">No access to Dependabot alerts<\/div>[^]*?<\/div>>alerts unavailable for org\/a<\/span>/u,
-    'its repository by GitHub\'s mark, why beneath, in its tooltip alone')
+  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\nNo access to Dependabot alerts: org\/a\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<div class="risk-failed-why">No access to Dependabot alerts<\/div>\s*<ul class="risk-failed-list"><li class="risk-place">[^]*?<span>org\/a<\/span><\/li><\/ul><\/div><\/div>>alerts unavailable for org\/a<\/span>/u,
+    'why, its repository beneath by GitHub\'s mark, in its tooltip alone')
   assert.match(templateText(page.render()), />GHSA-35jh-r3h4-6jhm<svg class="external-link-icon"/u, 'npm\'s advisories shown')
   for (const line of lockfileOf(2, 'package-lock.json', [locked('lodash', '4.17.20')])) page._apply(line)
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 4, 'package-lock.json', ['4.17.20'])] })
   page._apply({ type: 'dependabot', repo: 3, error: 'github-rate-limited' })
-  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\norg\/c: GitHub rate limit reached\s+\.tooltipContent=[^]*?<\/div>>unavailable for 2 repositories<\/span>/u)
+  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\nNo access to Dependabot alerts: org\/a\nGitHub rate limit reached: org\/c\s+\.tooltipContent=[^]*?<\/div>>unavailable for 2 repositories<\/span>/u)
   // A later part that couldn't have them again keeps those told, saying why.
   page._apply({ type: 'dependabot', repo: 2, error: 'github-unreachable', detail: 'TimeoutError, after 20.0s' })
   assert.deepEqual([...page._advisoryRows()[0].alerts.keys()], ['org/b/package-lock.json'])
-  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^]*?org\/b: GitHub unreachable \(TimeoutError, after 20\.0s\)[^]*?<\/div>>unavailable for 3 repositories</u)
+  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^]*?\nGitHub unreachable \(TimeoutError, after 20\.0s\): org\/b[^]*?<\/div>>unavailable for 3 repositories</u)
+  // An app without Dependabot's permission tells it of each repository alike: said once, the repositories beneath, the first 30.
+  const denied = Array.from({ length: 33 }, (_, at) => ({ id: 100 + at, fullName: `org/r${at}` }))
+  page._apply({ type: 'repos', repos: [...page._repos.values()].map(({ id, fullName }) => ({ id, fullName })).concat(denied) })
+  for (const { id } of denied) page._apply({ type: 'dependabot', repo: id, error: 'dependabot-forbidden' })
+  const [, grouped, groupedTip] = /data-tooltip=([^]*?)\s+\.tooltipContent=([^]*?<\/div>)>unavailable for/u.exec(status()) ?? []
+  assert.match(grouped, new RegExp(String.raw`\nNo access to Dependabot alerts: org/a, ${Array.from({ length: 29 }, (_, at) => `org/r${at}`).join(', ')} and 4 more(?:\n|$)`, 'u'), 'its why once')
+  assert.equal(groupedTip.split('No access to Dependabot alerts').length, 2, 'once in its markup too')
+  const noAccess = groupedTip.split('<div class="risk-failed">').find(group => group.includes('No access to Dependabot alerts'))
+  assert.equal(noAccess.split('<li class="risk-place">').length - 1, 30, 'the first 30 of its repositories')
+  assert.match(groupedTip, /<span>org\/r28<\/span><\/li><li class="risk-failed-more">and 4 more<\/li><\/ul>/u)
   // Its access withdrawn in a later part: its alert forgotten, where npm didn't tell it.
   page._apply({ type: 'repo', id: 2, error: 'no-repository' })
   assert.deepEqual([...page._advisoryRows()[0].usedIn], ['org/a/package-lock.json'])
@@ -830,7 +846,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
+  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
     'struck, linked to its alert')
   assert.doesNotMatch(text, /<summary>2 lockfiles/u, 'two, a line each')
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
@@ -1165,7 +1181,7 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
-    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=Stasis builds failed\norg\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/one<\/span><code>tools\/stasis\.config\.json<\/code><\/div>\s*<div class="risk-failed-why">Stasis build failed<span class="risk-failed-detail"> commit-not-own<\/span><\/div>[^]*?<\/div>>1 build failed<\/span>/u,
+    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=Stasis builds failed\nStasis build failed \(commit-not-own\): org\/one\/tools\/stasis\.config\.json\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<div class="risk-failed-why">Stasis build failed<span class="risk-failed-detail"> commit-not-own<\/span><\/div>\s*<ul class="risk-failed-list"><li class="risk-place">[^]*?<span>org\/one\/<code>tools\/stasis\.config\.json<\/code><\/span><\/li><\/ul>[^]*?<\/div>>1 build failed<\/span>/u,
     'a failed one made, which and why in its tooltip')
   page._files = 'lockfiles'
   assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')

@@ -300,12 +300,20 @@ function openChains(used, { repoId, commit, path, format }, name, versions) {
 }
 
 // What couldn't be had, `head` it, in a note's tooltip, as text and as
-// markup: each where, its repository by GitHub's mark and its file (`path`)
-// as code, then why, its `detail` after it, pale.
-const failedText = (head, failures) => [head, ...failures.map(({ repo, path, why, detail }) => `${repo}${path ? `/${path}` : ''}: ${why}${detail ? ` (${detail})` : ''}`)].join('\n')
-const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failures.map(({ repo, path, why, detail }) => html`<div class="risk-failed">
-  <div class="risk-failed-where"><span class="risk-failed-icon" aria-hidden="true">${appMarkup(GITHUB_ICON_SVG)}</span><span>${repo}</span>${path ? html`<code>${path}</code>` : nothing}</div>
-  <div class="risk-failed-why">${why}${detail ? html`<span class="risk-failed-detail"> ${detail}</span>` : nothing}</div></div>`)}</div>`
+// markup: by why, each once, its `detail` after it, pale (an app without
+// Dependabot's permission tells it of every repository alike), then where,
+// each repository by GitHub's mark and its file (`path`) as code, the first
+// FAILED_SHOWN of them, how many more after them, as the tooltip can't
+// scroll.
+const FAILED_SHOWN = 30
+const failedGroups = failures => [...Map.groupBy(failures, ({ why, detail }) => `${why}\0${detail ?? ''}`).values()]
+const failedAt = ({ repo, path }) => `${repo}${path ? `/${path}` : ''}`
+const failedText = (head, failures) => [head, ...failedGroups(failures).map(group => `${group[0].why}${group[0].detail ? ` (${group[0].detail})` : ''}: ${
+  group.slice(0, FAILED_SHOWN).map(failedAt).join(', ')}${group.length > FAILED_SHOWN ? ` and ${formatCount.format(group.length - FAILED_SHOWN)} more` : ''}`)].join('\n')
+const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failedGroups(failures).map(group => html`<div class="risk-failed">
+  <div class="risk-failed-why">${group[0].why}${group[0].detail ? html`<span class="risk-failed-detail"> ${group[0].detail}</span>` : nothing}</div>
+  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(({ repo, path }) => html`<li class="risk-place">${placeLine(path ? `${repo}/${path}` : repo)}</li>`)}${group.length > FAILED_SHOWN
+    ? html`<li class="risk-failed-more">and ${formatCount.format(group.length - FAILED_SHOWN)} more</li>` : nothing}</ul></div>`)}</div>`
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
 // `owner/repo/path` as `/repo/path`; any other as it is.
@@ -318,6 +326,23 @@ export function ownerOf(repos) {
   return owners.size === 1 ? [...owners][0] : null
 }
 
+// A place as a cell shows it (`shown`: cut short where it doesn't fit, its
+// owner left out where all share it, shownUsed), its tooltip it wholly
+// (`full`, as GitHub cases it) by its mark, GitHub's or, for an alert,
+// Dependabot's, its repository then its path as code, and what is `said`
+// of it beneath: shown whenever its owner is left out, else only while it
+// is cut short, as it then tells nothing more.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null) {
+  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said)
+  return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+    : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+}
+const placeLine = (full, mark = GITHUB_ICON_SVG) => {
+  const [, repo = full, path = ''] = /^([^/]+\/[^/]+)\/(.+)$/su.exec(full) ?? []
+  return html`<span class="risk-place-icon" aria-hidden="true">${appMarkup(mark)}</span><span>${repo}${path ? html`/<code>${path}</code>` : nothing}</span>`
+}
+const placeTip = (full, mark, said) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? html`<div class="risk-place-said">${said}</div>` : nothing}</div>`
+
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
 // `[name, versions]`, there, beside it. Its owner left out where all share
@@ -328,16 +353,13 @@ function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used)
   if (alert && isHttpUrl(alert.url)) {
-    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}<span
-      class="risk-clip risk-used-in" data-tooltip=${`${shown}\n${alertSaid(alert)}`}>${shown}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
+    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
+      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alert))}${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
   const link = links.get(used)
-  if (link?.via) {
-    const via = shownUsed(link.via, owner)
-    return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${via}>${via}</span></span>`
-  }
+  if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
   const href = link?.href
-  const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${shown}>${shown}</span>`
+  const path = placeIn(shown, used)
   if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
     const [name, versions] = chains(used)
     return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
@@ -1184,7 +1206,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <h1 class="sr-only">Repository risk</h1>`}
       ${team ? nothing : this._scopeBar()}
       ${this._progress()}
-      ${this._keptNote()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}
         ${this._packages.size === 0 && this._actions.files.size === 0 ? nothing
@@ -1288,12 +1309,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // The scan's state and what changes it, as one, at the progress line's
   // end beside the arrow showing its details: its state by a dot of its
-  // color (Scanning, Stopped, Done; none before a first scan), said to
-  // screen readers as it changes, then, a rule apart, what stops a scan
-  // running or starts one.
+  // color (Scanning, Stopped, Done; none before a first scan; not which of
+  // the server's parts a scan is in, which tells nothing), said to screen
+  // readers as it changes, then, a rule apart, what stops a scan running or
+  // starts one.
   _scanControl() {
-    const state = this._state === 'idle' ? null : this._state === 'running' && this._parts > 1 ? `Scanning · part ${formatCount.format(this._parts)}`
-      : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
+    const state = this._state === 'idle' ? null : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
     const action = this._state === 'running' ? html`<button type="button" class="risk-scan-action" @click=${() => this.stop()}>Stop</button>`
       : html`<button type="button" class=${state ? 'risk-scan-action' : 'risk-scan-action is-start'} ?disabled=${this._scope !== 'all' && !this._target}
         @click=${() => { void this.start() }}>${state ? 'Scan again' : 'Start scan'}</button>`
@@ -1319,16 +1340,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
           style=${styleMap({ width: `${some / scale * 100}%` })}></span>`)}</span>
       </span>`
     })}</div>${this._scanControl()}${this._filesToggle()}</div>`
-  }
-
-  // While repositories are shown as the server kept them, when the oldest of
-  // them was read, and how many are still to be read anew.
-  _keptNote() {
-    const kept = this._derived('kept', () => [...this._repos.values()].flatMap(repo => repo.kept === null ? [] : [repo.kept]), true)
-    if (kept.length === 0) return nothing
-    const at = Math.min(...kept), count = plural(kept.length, 'repository', 'repositories')
-    return html`<p class="msg" role="status" data-tooltip=${`As scanned ${new Date(at).toLocaleString('en-US')}`}>Shown as scanned ${ago(at)}; ${this._state === 'running'
-      ? `reading ${count} again…` : `${count} not read again.`}</p>`
   }
 
   _pending(running, otherwise) {
