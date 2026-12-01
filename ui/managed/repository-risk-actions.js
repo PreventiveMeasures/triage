@@ -142,7 +142,8 @@ export class ActionsState {
   counts() {
     const named = this.rows('actions')
     return { workflows: [...this.listed.values()].reduce((sum, line) => sum + (line.paths?.length ?? 0), 0),
-      workflowsRead: [...this.files.values()].reduce((sum, files) => sum + [...files.values()].filter(file => file.kind === 'workflow').length, 0),
+      // Read this scan: those the server kept (`kept`) not yet.
+      workflowsRead: [...this.files.values()].reduce((sum, files) => sum + [...files.values()].filter(file => file.kind === 'workflow' && file.kept === undefined).length, 0),
       actions: named.length, resolved: named.filter(row => row.line).length }
   }
 

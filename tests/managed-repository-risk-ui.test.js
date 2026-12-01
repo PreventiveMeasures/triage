@@ -597,10 +597,10 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
   assert.ok(text.includes(link) && text.includes(`href=https://github.com/org/one/blob/${'c'.repeat(40)}/package-lock.json`), 'each linked')
   page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: lockfiles.map(path => ({ path, format: path.endsWith('.yaml') ? 'pnpm' : 'npm' })) })
   page._apply({ type: 'lockfile', repo: 1, path: 'docs/package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] })
-  assert.match(templateText(page.render()), /<details class="risk-used-all" \?open=false @toggle=.*?><summary>3 lockfiles<\/summary><\/details>/u,
+  assert.match(templateText(page.render()), /<details class="risk-used-all" data-fold=package\0left-pad@1\.3\.0\0 \?open=false @toggle=[^]*?><summary>3 lockfiles<\/summary><\/details>/u,
     'three, collapsed, their lines not drawn till opened')
-  page._fold(`package\0left-pad@1.3.0\0`).toggle(true)
-  assert.match(templateText(page.render()), /<details class="risk-used-all" \?open=true @toggle=.*?><summary>3 lockfiles<\/summary><ul class="risk-used-lines"><li>/u, 'opened, drawn')
+  page._folds.opened.add('package\0left-pad@1.3.0\0')
+  assert.match(templateText(page.render()), /<details class="risk-used-all" data-fold=[^ ]+ \?open=true @toggle=[^]*?><summary>3 lockfiles<\/summary><ul class="risk-used-lines"><li>/u, 'opened, drawn')
 })
 
 test('where every repository scanned is of one owner, Used in names each place without it, as `/repo/path`; of more than one, whole', () => {
@@ -614,7 +614,7 @@ test('where every repository scanned is of one owner, Used in names each place w
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'packages', _filter: 'all', _filesOpen: true })
   // Each Used in list drawn, as though opened.
-  page._fold = () => ({ open: true, toggle() {} })
+  page._folds.opened.has = () => true
   const read = repos => [{ type: 'repos', repos }, ...repos.flatMap(({ id }) => [{ type: 'repo', id, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: id, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] }])]
   const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=([^>]+)>([^<]+)</gu)].map(([, tooltip, place]) => [tooltip, place])
@@ -683,7 +683,7 @@ const lockfileOf = (repo, path, packages, format = 'npm') => [{ type: 'repo', id
 test('a Dependabot alert of an advisory npm tells links where it is used to the alert, adding where npm didn\'t tell it, the rest to their lockfiles', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   // Each Used in list drawn, as though opened.
-  page._fold = () => ({ open: true, toggle() {} })
+  page._folds.opened.has = () => true
   page._state = 'done'
   page._tab = 'packages'
   page._filter = 'all'
@@ -1189,7 +1189,7 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _filter: 'all', _tab: 'packages' })
   // Each Used in list drawn, as though opened.
-  page._fold = () => ({ open: true, toggle() {} })
+  page._folds.opened.has = () => true
   const ms = (dev = false) => [{ name: 'ms', version: '2.0.0', source: 'registry', ...dev && { dev } }]
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
@@ -1406,7 +1406,7 @@ test('a stasis.config.json still to be built at the commit read shows what the l
     { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', pending: true, dependencies: [{ name: 'ms', version: '2.1.3' }], lastBuilt: 'b'.repeat(40) }] }]) page._apply(line)
   page._stopAsking()
   assert.deepEqual(page._rows().map(row => row.name), ['ms'], 'its versions Stasis\'s meanwhile')
-  assert.deepEqual(page._stasisCounts(), { total: 1, built: 0, pending: 1, failed: 0 }, 'still building')
+  assert.deepEqual(page._stasisCounts(), { total: 1, built: 0, pending: 1, meanwhile: 1, failed: 0 }, 'still building, shown as last built meanwhile')
   const text = templateText(page.render())
   assert.match(text, /<span class="risk-pending">Building…<\/span> · <span data-tooltip=As built at b{40}, the last made on its branch, till this commit’s is>1 package as at bbbbbbb<\/span>/u)
   assert.match(text, /Stasis is still building 1 project; the last builds made of them are shown meanwhile\./u)

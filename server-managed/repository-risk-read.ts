@@ -26,7 +26,7 @@ import { type RiskFailure, failureOf } from './repository-risk-assess.ts'
 import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
 import type { StasisDependency } from './bundle-build.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
-import type { StasisRead } from './stasis-dependencies.ts'
+import type { StasisBuilt, StasisRead } from './stasis-dependencies.ts'
 
 // The formats of npm's ecosystem, as findRepoLockfiles names them, and those
 // of them read here.
@@ -75,10 +75,15 @@ export const stasisVersions = (read: StasisConfigsRead | null): string[] => [...
 // to be made.
 export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read && 'configs' in read ? read.configs.flatMap(config => 'pending' in config ? [config.path] : []) : []
 
+// What a scan reads of a config (http.ts riskStasis): as its dependency
+// review's reader has it, a build still to be made with the last built at
+// its branch's head (`last`, of an earlier commit), where one was.
+export type RiskStasisRead = StasisRead | { status: 'pending'; last: StasisBuilt }
+
 // A config's row of its read: a failed build told by its code (`detail`).
-export function stasisConfigRow(path: string, read: StasisRead): StasisConfigRow {
+export function stasisConfigRow(path: string, read: RiskStasisRead): StasisConfigRow {
   if (read.status === 'ready') return { path, dependencies: read.dependencies }
-  if (read.status === 'pending') return read.last ? { path, pending: true, dependencies: read.last.dependencies, lastBuilt: read.last.commit } : { path, pending: true }
+  if (read.status === 'pending') return 'last' in read ? { path, pending: true, dependencies: read.last.dependencies, lastBuilt: read.last.commit } : { path, pending: true }
   return { path, error: 'stasis-failed', detail: read.error }
 }
 
@@ -100,7 +105,7 @@ export interface OpenedRepository {
   // as a dependency review's reader has it (stasis-dependencies.ts), its
   // build asked for where none is kept yet, never waited for.
   files?(): Promise<string[]>
-  stasis?(config: string): Promise<StasisRead>
+  stasis?(config: string): Promise<RiskStasisRead>
 }
 
 // What a repository is read with: the scan's source and caches, and its

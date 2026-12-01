@@ -215,7 +215,7 @@ import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySa
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
-import { lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
@@ -265,7 +265,7 @@ import { eachOf } from './queue.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isStasisConfig, reviewedIn, scopeOf, stasisConfigs } from './lockfile-scope.ts'
-import { type StasisDependencyReader, type StasisRead, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
+import { type StasisDependencyReader, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
 import { type BundledVersion, bundleDependencies, installsBundle } from './bundle-dependency-reviews.ts'
 import { type CommentReviews, type ReviewBaselineStore, baselineFor, heldDependencies, reviewedDependencies, reviewedPackages } from './pull-dependency-reviews.ts'
 import { formattedPull, withFormatted } from './dependency-review-comments.ts'
@@ -3632,13 +3632,14 @@ async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: num
 // commit; none is waited for. One with no token to build it with fails, as
 // a review refuses it (readWholeRepositoryOf).
 async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullName: string }, token: string | null, commit: string, branch: string,
-  config: string): Promise<StasisRead> {
+  config: string): Promise<RiskStasisRead> {
   const reader = stasisReader(deps)
   const read = await reader.read(repo.repoId, commit, config)
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
-  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, priority: 0 }])
-  // Meanwhile, what the last built of it on its branch reached, where one was.
+  // Of its default branch's head, as a scan reads it: the last built there once made.
+  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch, tip: true as const } : {}, priority: 0 }])
+  // Meanwhile, what the last built of it at its branch's head reached, where one was.
   const last = branch ? await reader.last(repo.repoId, branch, config) : null
   return last && last.commit !== commit ? { status: 'pending', last } : read
 }
@@ -3795,7 +3796,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // repository, as its dependency review's reader has it: the page asks
     // for the build again (handleRepositoryRiskStasis), the scan only looks.
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
-    kept: keptRepositories<(typeof repos)[number]>(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
+    kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
     // References resolved with the admin's token, and each one's advisories
     // asked as a bundle's `github` package's are (bundle-advisories.ts), one
     // `internal` of its repository alone, each bounded on its own.
