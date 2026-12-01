@@ -171,8 +171,7 @@
 
 .managed-team-list { display: grid; gap: .5rem; }
 
-/* The landing's cards: a team, a managed page, a workspace; a team's lit
-   while its main button is. */
+/* The landing's cards: a team, a managed page, a workspace. */
 .managed-team-card,
 .managed-content-card,
 .landing-workspace {
@@ -183,9 +182,15 @@
   font: inherit; text-align: left; cursor: default;
   transition: background .12s, border-color .12s;
 
-  &:hover:not(.managed-team-card),
-  &:has(.managed-team-findings:hover) { background: var(--surface-active); border-color: var(--muted); }
+  &:hover:not(.managed-team-card) { background: var(--surface-active); border-color: var(--muted); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+/* A team's, while its main button is hovered, lit more faintly than those:
+   half way to their background, its border a third of the way to theirs. */
+.managed-team-card:has(.managed-team-findings:hover) {
+  background: color-mix(in srgb, var(--surface-active) 50%, var(--surface));
+  border-color: color-mix(in srgb, var(--muted) 35%, var(--border));
 }
 
 .managed-team-card {
