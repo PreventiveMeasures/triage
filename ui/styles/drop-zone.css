@@ -243,7 +243,7 @@
 .managed-team-stack {
   display: grid; gap: .25rem;
   min-width: 7.5rem;
-  margin-block: -.25rem;
+  margin-block: -.375rem;
 }
 
 /* Its buttons: its other links and its main one, counting in a pill. */
@@ -271,7 +271,7 @@
 
 .managed-team-link {
   gap: .375rem;
-  height: 1.5rem;
+  height: 1.625rem;
   padding: 0 .5rem;
   background: color-mix(in srgb, var(--bg) 40%, var(--surface));
   border-radius: var(--ui-radius, 6px);
