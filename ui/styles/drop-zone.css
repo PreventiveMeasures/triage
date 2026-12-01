@@ -269,15 +269,17 @@
     font-weight: 600; font-variant-numeric: tabular-nums;
   }
   &:is(a):hover {
-    background: var(--surface-active); border-color: var(--muted);
+    color: var(--text); background: var(--surface-active); border-color: var(--muted);
 
     & .n { color: var(--text); }
   }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
+/* Its other links, muted till hovered. */
 .managed-team-link {
   gap: .375rem;
+  color: var(--muted);
   height: 1.625rem;
   padding: 0 .5rem;
   background: color-mix(in srgb, var(--bg) 40%, var(--surface));
