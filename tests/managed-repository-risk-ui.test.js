@@ -783,17 +783,27 @@ test('Dependabot alerts that couldn\'t be had are said small beside the advisori
   page._apply(advised('package-lock.json', [lodashAdvisory]))
   page._apply({ type: 'dependabot', repo: 1, error: 'dependabot-forbidden' })
   const status = () => /<p class="risk-dependabot" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1].replaceAll(/>\s+</gu, '> <') ?? null
-  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/a<\/span>[^]*?<div class="risk-failed-why">No access to Dependabot alerts<\/div>[^]*?<\/div>>alerts unavailable for org\/a<\/span>/u,
-    'its repository by GitHub\'s mark, why beneath, in its tooltip alone')
+  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\nNo access to Dependabot alerts: org\/a\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<div class="risk-failed-why">No access to Dependabot alerts<\/div>\s*<ul class="risk-failed-list"><li class="risk-failed-where">[^]*?<span>org\/a<\/span><\/li><\/ul><\/div><\/div>>alerts unavailable for org\/a<\/span>/u,
+    'why, its repository beneath by GitHub\'s mark, in its tooltip alone')
   assert.match(templateText(page.render()), />GHSA-35jh-r3h4-6jhm<svg class="external-link-icon"/u, 'npm\'s advisories shown')
   for (const line of lockfileOf(2, 'package-lock.json', [locked('lodash', '4.17.20')])) page._apply(line)
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 4, 'package-lock.json', ['4.17.20'])] })
   page._apply({ type: 'dependabot', repo: 3, error: 'github-rate-limited' })
-  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\norg\/c: GitHub rate limit reached\s+\.tooltipContent=[^]*?<\/div>>unavailable for 2 repositories<\/span>/u)
+  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\nNo access to Dependabot alerts: org\/a\nGitHub rate limit reached: org\/c\s+\.tooltipContent=[^]*?<\/div>>unavailable for 2 repositories<\/span>/u)
   // A later part that couldn't have them again keeps those told, saying why.
   page._apply({ type: 'dependabot', repo: 2, error: 'github-unreachable', detail: 'TimeoutError, after 20.0s' })
   assert.deepEqual([...page._advisoryRows()[0].alerts.keys()], ['org/b/package-lock.json'])
-  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^]*?org\/b: GitHub unreachable \(TimeoutError, after 20\.0s\)[^]*?<\/div>>unavailable for 3 repositories</u)
+  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^]*?\nGitHub unreachable \(TimeoutError, after 20\.0s\): org\/b[^]*?<\/div>>unavailable for 3 repositories</u)
+  // An app without Dependabot's permission tells it of each repository alike: said once, the repositories beneath, the first 30.
+  const denied = Array.from({ length: 33 }, (_, at) => ({ id: 100 + at, fullName: `org/r${at}` }))
+  page._apply({ type: 'repos', repos: [...page._repos.values()].map(({ id, fullName }) => ({ id, fullName })).concat(denied) })
+  for (const { id } of denied) page._apply({ type: 'dependabot', repo: id, error: 'dependabot-forbidden' })
+  const [, grouped, groupedTip] = /data-tooltip=([^]*?)\s+\.tooltipContent=([^]*?<\/div>)>unavailable for/u.exec(status()) ?? []
+  assert.match(grouped, new RegExp(String.raw`\nNo access to Dependabot alerts: org/a, ${Array.from({ length: 29 }, (_, at) => `org/r${at}`).join(', ')} and 4 more(?:\n|$)`, 'u'), 'its why once')
+  assert.equal(groupedTip.split('No access to Dependabot alerts').length, 2, 'once in its markup too')
+  const noAccess = groupedTip.split('<div class="risk-failed">').find(group => group.includes('No access to Dependabot alerts'))
+  assert.equal(noAccess.split('<li class="risk-failed-where">').length - 1, 30, 'the first 30 of its repositories')
+  assert.match(groupedTip, /<span>org\/r28<\/span><\/li><li class="risk-failed-more">and 4 more<\/li><\/ul>/u)
   // Its access withdrawn in a later part: its alert forgotten, where npm didn't tell it.
   page._apply({ type: 'repo', id: 2, error: 'no-repository' })
   assert.deepEqual([...page._advisoryRows()[0].usedIn], ['org/a/package-lock.json'])
@@ -1165,7 +1175,7 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
-    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=Stasis builds failed\norg\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/one<\/span><code>tools\/stasis\.config\.json<\/code><\/div>\s*<div class="risk-failed-why">Stasis build failed<span class="risk-failed-detail"> commit-not-own<\/span><\/div>[^]*?<\/div>>1 build failed<\/span>/u,
+    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=Stasis builds failed\nStasis build failed \(commit-not-own\): org\/one\/tools\/stasis\.config\.json\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<div class="risk-failed-why">Stasis build failed<span class="risk-failed-detail"> commit-not-own<\/span><\/div>\s*<ul class="risk-failed-list"><li class="risk-failed-where">[^]*?<span>org\/one<\/span><code>tools\/stasis\.config\.json<\/code><\/li><\/ul>[^]*?<\/div>>1 build failed<\/span>/u,
     'a failed one made, which and why in its tooltip')
   page._files = 'lockfiles'
   assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')

@@ -300,12 +300,21 @@ function openChains(used, { repoId, commit, path, format }, name, versions) {
 }
 
 // What couldn't be had, `head` it, in a note's tooltip, as text and as
-// markup: each where, its repository by GitHub's mark and its file (`path`)
-// as code, then why, its `detail` after it, pale.
-const failedText = (head, failures) => [head, ...failures.map(({ repo, path, why, detail }) => `${repo}${path ? `/${path}` : ''}: ${why}${detail ? ` (${detail})` : ''}`)].join('\n')
-const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failures.map(({ repo, path, why, detail }) => html`<div class="risk-failed">
-  <div class="risk-failed-where"><span class="risk-failed-icon" aria-hidden="true">${appMarkup(GITHUB_ICON_SVG)}</span><span>${repo}</span>${path ? html`<code>${path}</code>` : nothing}</div>
-  <div class="risk-failed-why">${why}${detail ? html`<span class="risk-failed-detail"> ${detail}</span>` : nothing}</div></div>`)}</div>`
+// markup: by why, each once, its `detail` after it, pale (an app without
+// Dependabot's permission tells it of every repository alike), then where,
+// each repository by GitHub's mark and its file (`path`) as code, the first
+// FAILED_SHOWN of them, how many more after them, as the tooltip can't
+// scroll.
+const FAILED_SHOWN = 30
+const failedGroups = failures => [...Map.groupBy(failures, ({ why, detail }) => `${why}\0${detail ?? ''}`).values()]
+const failedAt = ({ repo, path }) => `${repo}${path ? `/${path}` : ''}`
+const failedText = (head, failures) => [head, ...failedGroups(failures).map(group => `${group[0].why}${group[0].detail ? ` (${group[0].detail})` : ''}: ${
+  group.slice(0, FAILED_SHOWN).map(failedAt).join(', ')}${group.length > FAILED_SHOWN ? ` and ${formatCount.format(group.length - FAILED_SHOWN)} more` : ''}`)].join('\n')
+const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failedGroups(failures).map(group => html`<div class="risk-failed">
+  <div class="risk-failed-why">${group[0].why}${group[0].detail ? html`<span class="risk-failed-detail"> ${group[0].detail}</span>` : nothing}</div>
+  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(({ repo, path }) => html`<li class="risk-failed-where"><span class="risk-failed-icon" aria-hidden="true">${
+    appMarkup(GITHUB_ICON_SVG)}</span><span>${repo}</span>${path ? html`<code>${path}</code>` : nothing}</li>`)}${group.length > FAILED_SHOWN
+    ? html`<li class="risk-failed-more">and ${formatCount.format(group.length - FAILED_SHOWN)} more</li>` : nothing}</ul></div>`)}</div>`
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
 // `owner/repo/path` as `/repo/path`; any other as it is.

@@ -4876,17 +4876,20 @@ a.npm-compare-publisher {
 .advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
 .advisory-tip-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* What the Risk page couldn't have, in a note's tooltip (repository-risk.js
-   failedTip): its head as an advisory's, then each, where by GitHub's mark,
-   centered on the text's capitals as an advisory's source is, its
-   repository and its file as code; then why, beneath, its detail pale. */
-.risk-failed-tip { display: flex; flex-direction: column; gap: .45rem; min-width: 12rem; max-width: 28rem; }
-.risk-failed { display: flex; flex-direction: column; gap: .1rem; }
+   failedTip): its head as an advisory's, then by why, its detail pale, the
+   places beneath, each by GitHub's mark, centered on the text's capitals as
+   an advisory's source is, its repository and its file as code; how many
+   more after them, pale. */
+.risk-failed-tip { display: flex; flex-direction: column; gap: .55rem; min-width: 12rem; max-width: 28rem; }
+.risk-failed { display: flex; flex-direction: column; gap: .2rem; }
+.risk-failed-why { font-size: .75rem; }
+.risk-failed-detail { color: var(--muted); }
+.risk-failed-list { display: flex; flex-direction: column; gap: .1rem; margin: 0; padding: 0; list-style: none; }
 .risk-failed-where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; overflow-wrap: anywhere; }
 .risk-failed-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
 .risk-failed-icon svg { display: block; width: 12px; height: 12px; }
 .risk-failed-where code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
-.risk-failed-why { padding-left: calc(12px + .35rem); font-size: .75rem; }
-.risk-failed-detail { color: var(--muted); }
+.risk-failed-more { padding-left: calc(12px + .35rem); color: var(--muted); }
 /* A finding's tooltip (repository-risk-finding.js), laid out as an
    advisory's: its code, in what it is and in its rows, monospace, and in
    what it is tinted apart from the words around it; a note under its rows,
