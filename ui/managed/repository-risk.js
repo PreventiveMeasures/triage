@@ -534,6 +534,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // neededIn (those of usedIn needing it beyond devDependencies), dev (none
     // does), risk, wasStale (told stale this scan), malware (advisory ids) }.
     this._packages = new Map()
+    // Each risk told, `{ risk, wasStale }` by riskKey, whatever lists its
+    // package: a row forgotten as its repository moved on, or listed only
+    // after its risk was told, has it again, as a scan tells each once.
+    this._risks = new Map()
     // By id and package: an advisory, its versions and where (Sets), and
     // Dependabot's alerts of it by where (_alert).
     this._advisories = new Map()
@@ -707,7 +711,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         const key = packageKey(pkg)
         let row = this._packages.get(key)
         if (!row) {
-          this._packages.set(key, row = { ...pkg, usedIn: new Set(), neededIn: new Set(), risk: null })
+          const told = assessable(pkg.source) ? this._risks.get(key) : undefined
+          this._packages.set(key, row = { ...pkg, usedIn: new Set(), neededIn: new Set(), risk: told?.risk ?? null, ...told?.wasStale ? { wasStale: true } : {} })
           if (assessable(row.source)) (this._versions.get(versionKey(row)) ?? this._versions.set(versionKey(row), new Set()).get(versionKey(row))).add(row)
         }
         row.usedIn.add(usedIn)
@@ -715,9 +720,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         row.dev = row.neededIn.size === 0
       }
     } else if (line.type === 'risk') {
-      const row = this._packages.get(riskKey(line))
+      const key = riskKey(line), was = this._risks.get(key)
       // Told stale stays marked for the scan (_metrics), assessed again or not.
-      if (row) { row.risk = riskOf(line, row.risk); row.wasStale ||= Boolean(row.risk.stale) }
+      const risk = riskOf(line, was?.risk), told = { risk, wasStale: Boolean(was?.wasStale || risk.stale) }
+      this._risks.set(key, told)
+      const row = this._packages.get(key)
+      if (row) Object.assign(row, told)
     } else if (line.type === 'advisories') {
       this._applyAdvisories(line)
     } else if (line.type === 'dependabot') {

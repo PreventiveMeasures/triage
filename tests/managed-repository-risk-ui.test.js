@@ -328,6 +328,24 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   assert.equal(scanning._state, 'done')
 })
 
+test('a package\'s risk told of what was kept is kept for it when its repository, read anew, moved on since: the scan tells each risk once', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const at = Date.now() - 60 * 60_000
+  const lockfile = { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] }
+  const found = { severity: 'high', score: 40, findings: [{ id: 'too-new', severity: 'high' }] }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }], kept: at }, { ...lockfile, kept: at },
+    { type: 'risk', name: 'debug', version: '4.4.0', published: null, ...found, stale: { assessedAt: at } },
+    // Read anew at another commit: its lockfile forgotten, then told again.
+    { type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] }, lockfile]) page._apply(line)
+  const row = page._packages.get('debug@4.4.0\0')
+  assert.deepEqual([row.risk.score, row.risk.stale, row.wasStale], [40, { assessedAt: at }, true], 'as told, stale and all')
+  // One told before any lockfile lists its package has it once one does.
+  page._apply({ type: 'risk', name: 'ms', version: '2.1.3', published: null, severity: null, score: 2, findings: [] })
+  page._apply({ ...lockfile, packages: [...lockfile.packages, { name: 'ms', version: '2.1.3', source: 'registry' }] })
+  assert.equal(page._packages.get('ms@2.1.3\0').risk.score, 2)
+})
+
 // The server answering a scan's parts, one a request, as ndjson; how many
 // were asked.
 function partsServed(t, parts) {
