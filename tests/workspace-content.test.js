@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
-import { templateText as text } from './_lit.js'
+import { templateText } from './_lit.js'
 
 // Compare's bundle, which draws a pull request's versions reviewed together, here at once.
 mock.module('../ui/view/compare-load.js', { namedExports: { withCompare: template => template() } })
+// The app's own markup (markup.js appMarkup), its icons, read as the markup it is.
+mock.module('lit/directives/unsafe-html.js', { namedExports: { unsafeHTML: value => value } })
 const { filesButtonTemplate, renderWorkspaceContent, teamHeaderTemplate, triageLoadingTemplate, workspaceContent, workspaceContentButton, workspaceTitleTemplate } =
   await import('../ui/view/workspace-content.js')
+const icons = await import('../ui/view/icons.js')
+// A template's text, its icons aside (but where a test reads them).
+const text = value => templateText(value).replaceAll(/<svg[\s\S]*?<\/svg>/gu, '')
 
 test('workspace bundle count and list share membership, including unavailable bundles', () => {
   const bundles = [{ integrity: 'one', name: 'one.stasis', size: 123, kind: 'stasis' }, { integrity: 'other', name: 'unrelated.map' }]
@@ -97,6 +102,13 @@ test("a team's header is its title, its findings' bar and its tabs, each countin
   const tabs = [...header.matchAll(/aria-selected=(true|false)\s+data-action=workspace-(\w+)>(\w+)<span class="n">(\d+)<\/span>/gu)].map(m => [m[2], m[3], m[4], m[1]])
   assert.deepEqual(tabs, [['findings', 'Findings', '224', 'true'], ['reports', 'Reports', '2', 'false'], ['bundles', 'Bundles', '1', 'false'], ['repositories', 'Repositories', '3', 'false']])
   assert.doesNotMatch(header, /repo-chip|toggle-files/u)
+  // Each tab its icon before its name: Findings a bug, the rest as a team's
+  // card shows them, Risk and Dependencies where they show.
+  const everyTab = templateText(teamHeaderTemplate({ ...context, dependencyReview: true, risk: 'scan' }, 'findings'))
+  for (const [kind, label, icon] of [['findings', 'Findings', 'FINDINGS'], ['reports', 'Reports', 'REPORT'], ['bundles', 'Bundles', 'BUNDLE'],
+    ['repositories', 'Repositories', 'REPO'], ['dependencies', 'Dependencies', 'DEPENDENCIES'], ['risk', 'Risk', 'RISK']]) {
+    assert.ok(everyTab.includes(`data-action=workspace-${kind}>${icons[`${icon}_ICON_SVG`]}${label}`), kind)
+  }
   // Files is its findings' tab too; lists count the team's findings as its catalog does.
   assert.match(text(teamHeaderTemplate(context, 'files')), /aria-selected=true\s+data-action=workspace-findings>Findings<span class="n">40</u)
   const list = text(renderWorkspaceContent(context, 'repositories'))

@@ -596,8 +596,8 @@ triage-filter .count {
 
   &.active .n { color: var(--text); }
 }
-/* A tab's, lifted to its top edge, past its padding (.bundles-tab). */
-.team-slide-tab .n { margin-top: calc(1px - .35rem); }
+/* A tab's, lifted to its top edge, past its padding (report.css). */
+.team-slide-tab .n { margin-top: calc(1px - var(--tab-padding-block)); }
 
 severity-chips > button.sev-chip {
   &.active { color: var(--text); }

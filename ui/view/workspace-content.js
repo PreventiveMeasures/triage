@@ -5,7 +5,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
 import { managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
-import { REPO_ICON_SVG } from './icons.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
@@ -53,12 +53,12 @@ function teamRepositories(team, reports, bundles, browsable) {
   return repositories
 }
 
-// What a team shows, the tab of each, and the view it is (Files is its
-// findings' too); its dependencies only where its reader reviews them in it,
-// its risk only where they scan it and it has repositories to
-// (managedTeamTabShown).
-const TEAM_TABS = [['findings', 'Findings'], ['reports', 'Reports'], ['bundles', 'Bundles'], ['repositories', 'Repositories'], ['dependencies', 'Dependencies'],
-  ['risk', 'Risk']]
+// What a team shows, the tab of each, by its icon and name, and the view it
+// is (Files is its findings' too); its dependencies only where its reader
+// reviews them in it, its risk only where they scan it and it has
+// repositories to (managedTeamTabShown).
+const TEAM_TABS = [['findings', 'Findings', FINDINGS_ICON_SVG], ['reports', 'Reports', REPORT_ICON_SVG], ['bundles', 'Bundles', BUNDLE_ICON_SVG],
+  ['repositories', 'Repositories', REPO_ICON_SVG], ['dependencies', 'Dependencies', DEPENDENCIES_ICON_SVG], ['risk', 'Risk', RISK_ICON_SVG]]
 const teamTabShown = (kind, context) => kind === 'dependencies' ? context.dependencyReview : kind === 'risk' ? context.risk != null : true
 const teamTab = view => view === 'findings' || view === 'files' ? 'findings' : view.slice(10)
 
@@ -73,9 +73,9 @@ export function teamHeaderTemplate(context, view, { findings = context.findings,
     <h1 class="team-slide-name" data-tooltip-truncated data-tooltip=${context.title}>${context.title}</h1>
     ${statusBar}
     <div class="bundles-slide-tabs" role="tablist" aria-label="Team">${TEAM_TABS.filter(([kind]) => teamTabShown(kind, context))
-      .map(([kind, label]) => html`<button type="button"
+      .map(([kind, label, icon]) => html`<button type="button"
       class=${classMap({ 'bundles-tab': true, 'team-slide-tab': true, active: shown === kind })} role="tab" aria-selected=${String(shown === kind)}
-      data-action=${`workspace-${kind}`}>${label}${counts[kind] == null ? nothing : html`<span class="n">${counts[kind].toLocaleString()}</span>`}</button>`)}</div>
+      data-action=${`workspace-${kind}`}>${appMarkup(icon)}${label}${counts[kind] == null ? nothing : html`<span class="n">${counts[kind].toLocaleString()}</span>`}</button>`)}</div>
   </header></bundle-slide-header>`
 }
 
