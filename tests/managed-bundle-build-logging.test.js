@@ -40,8 +40,8 @@ function capture(t) {
 }
 
 test('the worker env holds the npm tokens upstream reads and VERCEL_ENV alone, each when set', async t => {
-  const names = ['NPM_TOKEN', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN', 'ACME_CORP_NPM_TOKEN', 'EMPTY_NPM_TOKEN', 'acme_npm_token', 'NPM_TOKEN_OLD',
-    'MY_NPM_TOKENS', 'GITHUB_TOKEN', 'TRIAGE_TEST_SECRET', 'VERCEL_ENV']
+  const names = ['NPM_TOKEN', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN', 'ACME_CORP_NPM_TOKEN', 'NPM_TOKEN_ACME_CORP', 'EMPTY_NPM_TOKEN', 'NPM_TOKEN_EMPTY',
+    'acme_npm_token', 'npm_token_acme', 'MY_NPM_TOKENS', 'NPM_TOKENS', 'A_NPM_TOKEN_B', 'NPM_TOKEN_', 'GITHUB_TOKEN', 'TRIAGE_TEST_SECRET', 'VERCEL_ENV']
   const before = Object.fromEntries(names.map(name => [name, process.env[name]]))
   const set = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value }
   t.after(() => { for (const name of names) set(name, before[name]) })
@@ -52,11 +52,14 @@ test('the worker env holds the npm tokens upstream reads and VERCEL_ENV alone, e
     return Worker.env
   }
   assert.deepEqual(await build(), {}, 'none set, none passed')
-  // A scope's own (@acme-corp/x's), the two any scope's, NPM_TOKEN; not one
-  // empty, nor a name upstream reads none by, nor another credential.
-  const tokens = { NPM_TOKEN: 'npm_plain', PREVENTIVE_MEASURES_NPM_TOKEN: 'npm_preventive', STASIS_NPM_TOKEN: 'npm_stasis', ACME_CORP_NPM_TOKEN: 'npm_acme' }
-  for (const [name, value] of Object.entries({ ...tokens, EMPTY_NPM_TOKEN: '', acme_npm_token: 'npm_lower', NPM_TOKEN_OLD: 'npm_old', MY_NPM_TOKENS: 'npm_many',
-    GITHUB_TOKEN: 'ghp_secret', TRIAGE_TEST_SECRET: 'not for the worker' })) set(name, value)
+  // A scope's own (@acme-corp/x's), the two any scope's, NPM_TOKEN, and an
+  // NPM_TOKEN_* a later upstream may read; not one empty, nor another name of
+  // the token's, nor another credential.
+  const tokens = { NPM_TOKEN: 'npm_plain', PREVENTIVE_MEASURES_NPM_TOKEN: 'npm_preventive', STASIS_NPM_TOKEN: 'npm_stasis', ACME_CORP_NPM_TOKEN: 'npm_acme',
+    NPM_TOKEN_ACME_CORP: 'npm_acme_later' }
+  for (const [name, value] of Object.entries({ ...tokens, EMPTY_NPM_TOKEN: '', NPM_TOKEN_EMPTY: '', acme_npm_token: 'npm_lower', npm_token_acme: 'npm_lower',
+    MY_NPM_TOKENS: 'npm_many', NPM_TOKENS: 'npm_many', A_NPM_TOKEN_B: 'npm_both', NPM_TOKEN_: 'npm_bare', GITHUB_TOKEN: 'ghp_secret',
+    TRIAGE_TEST_SECRET: 'not for the worker' })) set(name, value)
   assert.deepEqual(await build(), tokens)
   assert.deepEqual(workerEnv({ ...tokens, PATH: '/bin' }), tokens, 'of the env given')
   // Stasis takes VERCEL_ENV as set even when empty, so an empty one passes.

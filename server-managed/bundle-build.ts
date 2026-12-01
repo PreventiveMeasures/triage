@@ -206,8 +206,8 @@ export async function withBundleBuildLease<T>(db: BundleBuildLeaseStore, userId:
 // The names of the npm tokens upstream reads, as it reads them: NPM_TOKEN, and
 // *_NPM_TOKEN, a scope's own (ACME_CORP_NPM_TOKEN for @acme-corp/x, its name
 // uppercased, `.` and `-` as `_`) and PREVENTIVE_MEASURES_NPM_TOKEN or
-// STASIS_NPM_TOKEN for any scope.
-const NPM_TOKEN_NAME = /^(?:[A-Z\d_]+_)?NPM_TOKEN$/u
+// STASIS_NPM_TOKEN for any scope; and NPM_TOKEN_*, which a later one may read.
+const NPM_TOKEN_NAME = /^(?:NPM_TOKEN(?:_[A-Z\d_]+)?|[A-Z\d_]+_NPM_TOKEN)$/u
 
 // The env a build's worker is given, of the server's `env`: each npm token set,
 // as upstream reads it for a scoped package, which npm answers with 404 when
