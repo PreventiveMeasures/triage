@@ -65,7 +65,7 @@ function credentialFailure(err: unknown): err is GithubApiError {
 // that token (`userToken`, hashed), whichever credential reads it: a private
 // repository's was granted on who that token told GitHub they are. The next
 // check asks GitHub, falling back to the installation's or none as it does.
-type RepoMetadata = { id?: unknown; full_name?: unknown; private?: unknown; visibility?: unknown; default_branch?: unknown; archived?: unknown }
+type RepoMetadata = { id?: unknown; full_name?: unknown; private?: unknown; visibility?: unknown; default_branch?: unknown; archived?: unknown; owner?: unknown }
 type AccessVerdict = { until: number; data: RepoMetadata; credential: 'user' | 'app' | 'none'; level: string | null; userToken: string | null }
 type VerdictCache = { get(): AccessVerdict | undefined; set(verdict: Omit<AccessVerdict, 'until' | 'userToken'>): void }
 const MAX_ACCESS_VERDICTS = 1000
@@ -176,7 +176,7 @@ type Access = { data: RepoMetadata; token: string | null; level: string | null }
 // github-moved) or names another repository by it since, by its id,
 // which neither changes. Where GitHub names it otherwise now, `repo` is named
 // so, and `renamed` told. Throws where GitHub tells of no repository of its id.
-async function currentMetadata(repo: SelectedRepo, metadata: (url: string) => Promise<unknown>, renamed: RepositoryRenamed | undefined): Promise<RepoMetadata> {
+export async function currentMetadata(repo: SelectedRepo, metadata: (url: string) => Promise<unknown>, renamed: RepositoryRenamed | undefined): Promise<RepoMetadata> {
   let movedTo: number | null = null, named: RepoMetadata | null = null
   try { named = await metadata(repoApi(repo.fullName)) as RepoMetadata } catch (err) {
     if (!isGithubMoved(err)) throw err

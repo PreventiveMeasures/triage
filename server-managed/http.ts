@@ -181,7 +181,7 @@ import { contentAccess } from './content-access.ts'
 import type { BundleStore } from './bundle-store.ts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
-import type { AvatarStore, CachedAvatar } from './avatar-store.ts'
+import { type AvatarStore, type CachedAvatar, type GithubAvatar, githubAvatarKey, githubAvatarUrl } from './avatar-store.ts'
 import type { BlobStore, OpenedBlob } from './blob-store.ts'
 import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundleHashes } from './bundle.ts'
 import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
@@ -206,7 +206,7 @@ import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
 import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
 import { SHA, timeOf } from './github-values.ts'
-import { ORGANIZATION_AVATAR, type TeamIconRepo, cacheOrganizationAvatar, isOrganizationLogin, organizationAvatarKey, teamOrganizations } from './team-icons.ts'
+import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.ts'
 import { createClient } from '@preventive/upstream/github.js'
@@ -569,9 +569,8 @@ function sendAvatar(req: IncomingMessage, res: ServerResponse, avatar: CachedAva
 
 // The avatars `/api/avatar/app-<id>` and `/api/avatar/user-<id>` serve, these
 // alone: those the app draws agents by (GITHUB_AGENTS), on the Agents tab and
-// wherever their work shows. Each is fetched from GitHub once and
-// kept, under a key no user's, a v4 UUID, can be: an app's, `…-0000-<id>`,
-// an account's, `…-0001-<id>`.
+// wherever their work shows. Each is fetched from GitHub once and kept
+// (githubAvatarKey).
 const AGENT_AVATARS: ReadonlySet<string> = new Set(Object.values(GITHUB_AGENTS).flatMap(agent => 'avatar' in agent ? [agent.avatar] : []))
 const AGENT_AVATAR = /^(app|user)-([1-9]\d{0,11})$/u
 // An agent's mark is a public GitHub image that never changes with anyone's
@@ -579,34 +578,23 @@ const AGENT_AVATAR = /^(app|user)-([1-9]\d{0,11})$/u
 // for it alone.
 const AGENT_AVATAR_CACHE = 'private, max-age=86400'
 
-async function serveAgentAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, avatar: string): Promise<void> {
-  const [, kind, id] = AGENT_AVATAR.exec(avatar)!
-  const key = `00000000-0000-0000-000${kind === 'app' ? 0 : 1}-${id!.padStart(12, '0')}`
-  // Read once where it is kept; read again only past fetching it.
-  const kept = await avatarStore.get(key)
-  if (kept != null) { sendAvatar(req, res, kept, AGENT_AVATAR_CACHE); return }
-  await cacheAvatar(avatarStore, key, `https://avatars.githubusercontent.com/${kind === 'app' ? 'in' : 'u'}/${id}`, globalThis.fetch)
-    .catch((err) => { console.warn('managed: agent avatar caching failed:', err) })
-  await serveAvatar(req, res, avatarStore, key, key, AGENT_AVATAR_CACHE)
+// Keep the avatar GitHub serves of account `id` now, replacing what was
+// kept; a failure is told the operator, never thrown.
+function keepGithubAvatar(avatarStore: AvatarStore, kind: GithubAvatar, id: number | string): Promise<void> {
+  return cacheAvatar(avatarStore, githubAvatarKey(kind, id), githubAvatarUrl(kind, id), globalThis.fetch)
+    .catch((err) => { console.warn(`managed: ${kind} ${id} avatar caching failed:`, err) })
 }
 
-// Organization `githubId`'s avatar, a team's icon (team-icons.ts): for an
-// admin, who chooses icons, any organization's; for anyone else, one a team
-// of theirs shows, else none (404, as of one not kept). Fetched from GitHub
-// where it is not kept; kept by the browser as a user's is.
-async function serveOrganizationAvatar(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, user: StoredUser, githubId: number): Promise<void> {
-  if (user.role !== 'admin' && !await deps.db.userCanReadTeamIcon(user.id, githubId)) { sendJson(res, 404, { error: 'no-avatar' }); return }
-  const key = organizationAvatarKey(githubId)
-  const kept = await deps.avatarStore.get(key)
-  if (kept == null) {
-    await cacheOrganizationAvatar(deps.avatarStore, githubId, globalThis.fetch)
-      .catch((err) => { console.warn('managed: organization avatar caching failed:', err) })
-  }
-  sendAvatar(req, res, kept ?? await deps.avatarStore.get(key), USER_AVATAR_CACHE)
+// Account `id`'s avatar, as kept, else fetched from GitHub and kept then.
+async function serveGithubAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, kind: GithubAvatar, id: number | string, cacheControl: string): Promise<void> {
+  const key = githubAvatarKey(kind, id)
+  sendAvatar(req, res, await avatarStore.get(key) ?? await keepGithubAvatar(avatarStore, kind, id).then(() => avatarStore.get(key)), cacheControl)
 }
-// The keys kept for agents and organizations (`00000000-0000-0000-…`, no
-// user's): served by their own paths alone, an organization's to those it is for.
-const RESERVED_AVATAR = /^00000000-0000-0000-/u
+
+// What the generic path serves: a user's id, or a linked account's, each a v4
+// UUID (randomUUID); never a GitHub account's kept avatar, served by its own
+// path alone, an organization's to those whose team shows it.
+const USER_AVATAR = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 
 const MAX_JSON_BODY_BYTES = 4096
 
@@ -5197,36 +5185,30 @@ async function handleSetTeamNpmScopes(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, scopes: (await deps.db.listTeamNpmScopes())[teamId] ?? [] })
 }
 
-// Team `team`'s repositories, as GitHub is asked of them for its icon: each
-// once, by its name now and the installation that reads it.
-async function teamIconRepos(deps: ManagedHttpDeps, team: AdminTeam): Promise<TeamIconRepo[]> {
-  const repos = new Map((await deps.db.listAllRepos()).map(repo => [repo.repoId, repo]))
-  return [...new Map(team.repos.map(link => [link.repoId, link])).values()].map(link => {
-    const repo = repos.get(link.repoId)
-    return { fullName: repo?.fullName ?? link.fullName, installationId: repo?.installationId ?? null }
-  })
+// Team `team`'s repositories, each once, as GitHub is asked of them for its icon.
+async function teamIconRepos(deps: ManagedHttpDeps, team: AdminTeam): Promise<SelectedRepo[]> {
+  const linked = new Set(team.repos.map(link => link.repoId))
+  return (await deps.db.listAllRepos()).filter(repo => linked.has(repo.repoId))
 }
 
 // GET /api/admin/teams/icons?teamId= — what team `teamId` may show as its
 // icon: the GitHub organizations owning its repositories, as GitHub tells them
-// now (`organizations`, each { id, login }), the owners GitHub could not be
-// asked about (`unchecked`), and its icon (`icon`, null for the default).
-// Admin, read-only.
+// now (`organizations`, each { id, login }), and the owners GitHub could not
+// be asked about (`unchecked`). Admin, read-only.
 async function handleTeamIcons(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string | null): Promise<void> {
   const s = await readAdminSession(res, deps, cookie, { handed: true })
   if (s == null) return
   if (!teamId || teamId.length > 100) { sendJson(res, 400, { error: 'bad-request' }); return }
   const team = (await deps.db.listTeams()).find(row => row.id === teamId)
   if (team == null) { sendJson(res, 404, { error: 'no-team' }); return }
-  const choices = await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch)
-  sendJson(res, 200, { ...choices, icon: team.icon ?? null })
+  sendJson(res, 200, await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch))
 }
 
 // POST /api/admin/teams/set-icon — a team's icon. Body { teamId, organization }:
 // the login of a GitHub organization owning one of its repositories, as GitHub
 // tells it now, its avatar fetched again; or null for the default icon.
 // 400 not-team-organization where none of its repositories is that
-// organization's; 502 github-unavailable where GitHub could not tell.
+// organization's; 502 github-unavailable where GitHub could not tell of one.
 async function handleSetTeamIcon(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5238,15 +5220,14 @@ async function handleSetTeamIcon(req: IncomingMessage, res: ServerResponse, deps
   if (team == null) { sendJson(res, 404, { error: 'no-team' }); return }
   let icon = null
   if (organization !== null) {
-    const choices = await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch, organization)
-    icon = choices.organizations[0] ?? null
+    const choices = await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch)
+    icon = choices.organizations.find(choice => choice.login.toLowerCase() === organization.toLowerCase()) ?? null
     if (icon == null) {
       if (choices.unchecked.length > 0) sendJson(res, 502, { error: 'github-unavailable' })
       else sendJson(res, 400, { error: 'not-team-organization' })
       return
     }
-    await cacheOrganizationAvatar(deps.avatarStore, icon.id, globalThis.fetch)
-      .catch((err) => { console.warn('managed: organization avatar caching failed:', err) })
+    await keepGithubAvatar(deps.avatarStore, 'user', icon.id)
   }
   if (await readAdminSession(res, deps, cookie) == null) return
   if (!(await deps.db.setTeamIcon(teamId, icon, Date.now()))) { sendJson(res, 404, { error: 'no-team' }); return }
@@ -6068,10 +6049,16 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (path.startsWith(AVATAR_PREFIX)) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const id = path.slice(AVATAR_PREFIX.length)
-      if (AGENT_AVATARS.has(id) && AGENT_AVATAR.test(id)) { await serveAgentAvatar(req, res, avatarStore, id); return }
-      const organization = ORGANIZATION_AVATAR.exec(id)
-      if (organization) { await serveOrganizationAvatar(req, res, deps, workspaceSession!.user, Number(organization[1])); return }
-      if (RESERVED_AVATAR.test(id)) { sendJson(res, 404, { error: 'no-avatar' }); return }
+      const agent = AGENT_AVATARS.has(id) ? AGENT_AVATAR.exec(id) : null
+      if (agent) { await serveGithubAvatar(req, res, avatarStore, agent[1] as GithubAvatar, agent[2]!, AGENT_AVATAR_CACHE); return }
+      // A team's icon (team-icons.ts): any organization's for an admin, who
+      // chooses them; one a team of theirs shows for anyone else.
+      const organization = Number(ORGANIZATION_AVATAR.exec(id)?.[1])
+      const user = workspaceSession!.user
+      if (organization && (user.role === 'admin' || await db.userCanReadTeamIcon(user.id, organization))) {
+        await serveGithubAvatar(req, res, avatarStore, 'user', organization, USER_AVATAR_CACHE); return
+      }
+      if (!USER_AVATAR.test(id)) { sendJson(res, 404, { error: 'no-avatar' }); return }
       await serveAvatar(req, res, avatarStore, id, url.searchParams.has('own') ? id : await db.getAvatarKey(id))
       return
     }

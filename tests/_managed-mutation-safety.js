@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
@@ -10,6 +11,33 @@ export function memoryStore() {
   return { blobs, put(id, bytes) { blobs.set(id, bytes); return Promise.resolve() },
     get(id) { return Promise.resolve(blobs.get(id) ?? null) }, delete(id) { blobs.delete(id); return Promise.resolve() } }
 }
+// An in-memory AvatarStore, its avatars in `map` by key.
+export function avatarStore() {
+  const map = new Map()
+  return { map,
+    put(id, contentType, bytes) { map.set(id, { contentType, bytes }); return Promise.resolve() },
+    get(id) { return Promise.resolve(map.get(id) ?? null) },
+    delete(id) { map.delete(id); return Promise.resolve() } }
+}
+
+// The managed server's routes, avatars kept in `avatars`: a request by
+// `method` and `url`, with a `cookie`, a CSRF token and a JSON `body` where
+// given; its answer's status, headers, body bytes and JSON.
+export function routes(db, avatars) {
+  const handler = createManagedRequestHandler({ config, db, avatarStore: avatars, reportStore: memoryStore(), bundleStore: memoryStore(),
+    originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
+  return async (method, url, { cookie, csrf, body } = {}) => {
+    const req = { method, url, headers: { ...cookie ? { cookie } : {}, ...csrf ? { 'x-csrf-token': csrf } : {} },
+      async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(JSON.stringify(body)) } }
+    const res = { status: 0, headers: {}, body: Buffer.alloc(0), headersSent: false,
+      writeHead(status, headers = {}) { this.status = status; this.headers = headers; this.headersSent = true; return this },
+      write(chunk) { this.body = Buffer.concat([this.body, Buffer.from(chunk)]); return true },
+      end(chunk) { if (chunk != null) this.write(chunk) } }
+    await handler(req, res)
+    return { status: res.status, headers: res.headers, body: res.body, json: () => JSON.parse(res.body.toString()) }
+  }
+}
+
 export function harness(db, reports = memoryStore(), bundles = memoryStore(), uploads = memoryStore()) {
   const handler = createManagedRequestHandler({ config, db, reportStore: reports, bundleStore: bundles, uploadStore: uploads,
     originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })

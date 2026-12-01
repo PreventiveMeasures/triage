@@ -30,6 +30,7 @@ import { managedTeamFeedLive, setManagedTeamFeedRefresh, startManagedTeamFeed, s
 import { announceManagedSession, heardManagedSessions, toldOtherThan, watchManagedSessions } from './managed-session-channel.js'
 import sidebarCSS from './sidebar.css'
 import fileIconCSS from '../styles/file-icon.css'
+import teamAvatarCSS from '../styles/team-avatar.css'
 import { initEncryptionToggle, refreshEncryptionToggle } from './encryption-toggle.js'
 import { initStorageStatus, scheduleStorageStatusRefresh } from './storage-status.js'
 import { render } from './render.js'
@@ -1880,9 +1881,10 @@ function mount(host) {
 // renders once; `#file-list` (no `${}` inside it, so a re-render never
 // wipes it) and the rail are filled imperatively by renderSidebar().
 class AppSidebar extends LitElement {
-  // `file-icon.css` (the brand stickers' fills) is global for the main
-  // content's light DOM; inlined here, as no global rule reaches the rows.
-  static styles = [unsafeCSS(fileIconCSS), unsafeCSS(sidebarCSS)]
+  // `file-icon.css` (the brand stickers' fills) and `team-avatar.css` are
+  // global for the main content's light DOM; inlined here, as no global rule
+  // reaches the rows.
+  static styles = [unsafeCSS(fileIconCSS), unsafeCSS(teamAvatarCSS), unsafeCSS(sidebarCSS)]
 
   render() {
     return html`

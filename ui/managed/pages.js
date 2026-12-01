@@ -18,7 +18,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { adminIcon, openAdminPage } from './navigation.js'
 import { ManagedLocalImport } from './local-import.js'
 import { fetchBundleOrigin } from './bundle-data.js'
-import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, setTeamIcon, uploadBundle, uploadReport } from './admin-api.js'
+import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, uploadBundle, uploadReport } from './admin-api.js'
 import { uploadFiles, uploadLocalFile } from './file-uploads.js'
 import { viewAs } from '../../client/managed/session.js'
 import localImportStyles from './styles/local-import.css'
@@ -31,6 +31,7 @@ import reportsStyles from './styles/reports.css'
 import bundlesStyles from './styles/bundles.css'
 import locationStyles from './styles/location.css'
 import teamsStyles from './styles/teams.css'
+import teamAvatarStyles from '../styles/team-avatar.css'
 import { loadScanPage } from '../view/scan-load.js'
 import './create-bundle.js'
 import '../view/mode-switch.js'
@@ -1369,6 +1370,9 @@ const withoutKey = (map, key) => new Map([...map].filter(([id]) => id !== key))
 // A team's default icon.
 const TEAM_GLYPH = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13v-1c0-2 1.8-3.5 4.5-3.5s4.5 1.5 4.5 3.5v1M11 2.5a2.5 2.5 0 0 1 0 5M12 9c1.7.5 2.5 1.5 2.5 3v1"/></svg>`
 
+// Whether `team` shows `icon`, an organization or null (the default).
+const showsIcon = (team, icon) => (team.icon?.id ?? null) === (icon?.id ?? null)
+
 // What the icon picker tells under its choices: where they come from, and
 // the owners GitHub couldn't be asked about.
 function iconPickerHint(team, { organizations, unchecked }) {
@@ -1383,7 +1387,7 @@ function iconPickerHint(team, { organizations, unchecked }) {
 class ManagedAdminTeams extends ManagedPage {
   static view = 'manage-teams'
   static properties = { _busy: { state: true }, _renamingId: { state: true }, _repoChoices: { state: true }, _memberChoices: { state: true }, _iconPicker: { state: true } }
-  static styles = [unsafeCSS(teamsStyles), unsafeCSS(commonStyles)]
+  static styles = [unsafeCSS(teamsStyles), unsafeCSS(teamAvatarStyles), unsafeCSS(commonStyles)]
   static collection = ['teams', 'teams', fetchTeams]
 
   constructor() {
@@ -1492,11 +1496,11 @@ class ManagedAdminTeams extends ManagedPage {
     if (picker?.teamId !== team.id) return nothing
     const organizations = picker.choices?.organizations ?? []
     const shown = team.icon && !organizations.some(organization => organization.id === team.icon.id) ? [team.icon, ...organizations] : organizations
-    const choice = (icon, label) => html`<button type="button" class="icon-choice" aria-pressed=${String((team.icon?.id ?? null) === (icon?.id ?? null))}
-      ?disabled=${this._busy} @click=${() => this._chooseIcon(team, icon)}><span class="icon-choice-image">${icon ? teamIcon({ icon }, TEAM_GLYPH) : TEAM_GLYPH}</span><span class="ln">${label}</span></button>`
+    const choice = (icon, label) => html`<button type="button" class="icon-choice" aria-pressed=${String(showsIcon(team, icon))}
+      ?disabled=${this._busy} @click=${() => this._chooseIcon(team, icon)}><span class="icon-choice-image">${teamIcon({ icon }, TEAM_GLYPH)}</span><span class="ln">${label}</span></button>`
     return html`<div class="icon-picker" role="group" aria-label=${`Icon of ${team.name}`}>
       <div class="icon-choices">${choice(null, 'No icon')}${shown.map(icon => choice(icon, icon.login))}</div>
-      ${picker.error ? html`<p class="msg error">Couldn’t load organizations: ${picker.error}</p>`
+      ${picker.error ? errorMessage(`Couldn’t load organizations: ${picker.error}`)
         : picker.choices == null ? html`<p class="muted ui-hint" role="status">Loading organizations…</p>`
           : html`<p class="muted ui-hint">${iconPickerHint(team, picker.choices)}</p>`}
     </div>`
@@ -1504,8 +1508,8 @@ class ManagedAdminTeams extends ManagedPage {
 
   // Show `icon` (an organization, or null for the default) as the team's.
   _chooseIcon(team, icon) {
-    if ((team.icon?.id ?? null) === (icon?.id ?? null)) { this._iconPicker = null; return }
-    void this._do(async () => { await setTeamIcon(team.id, icon?.login ?? null, this._csrf); this._iconPicker = null })
+    if (showsIcon(team, icon)) { this._iconPicker = null; return }
+    void this._post('/set-icon', { teamId: team.id, organization: icon?.login ?? null }, () => { this._iconPicker = null })
   }
 
   // Scopes whose private packages members open in the npm viewer, as admins

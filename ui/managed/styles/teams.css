@@ -79,23 +79,10 @@
   width: 1.05rem;
   height: 1.05rem;
 }
-/* An organization's avatar (team-icon.js) over the default icon, which
-   shows only where the avatar fails to load. */
+/* An organization's avatar (team-avatar.css), a little past its icon. */
 .team-avatar-frame {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-.team-avatar {
-  position: absolute;
-  inset: -.15rem;
-  width: calc(100% + .3rem);
-  height: calc(100% + .3rem);
-  object-fit: cover;
-  border-radius: var(--ui-radius, 4px);
-}
-.team-avatar-frame:has(> .team-avatar:not([hidden])) > :not(.team-avatar) {
-  visibility: hidden;
+  --team-avatar-bleed: .15rem;
+  --team-avatar-radius: var(--ui-radius, 4px);
 }
 .icon-picker {
   padding: .6rem .85rem .2rem;

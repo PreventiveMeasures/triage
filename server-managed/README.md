@@ -75,6 +75,7 @@ A team shows the default icon until an admin picks another: select the team's ic
 The choices are **No icon**, which resets it to the default, and the GitHub organizations that own the team's repositories.
 Repositories owned by a user account offer no icon.
 The server asks GitHub who owns each repository when the choices open and again when one is chosen, and names any owner it could not check.
+A repository renamed or transferred since it was connected offers its current owner.
 
 The chosen organization's avatar shows wherever the team does: the sidebar, the home page and **Manage → Teams**.
 The server fetches the avatar when it is chosen, so choosing it again picks up a changed avatar.

@@ -13,9 +13,8 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createSession, readSession } from '../server-managed/session.ts'
 import { OAuthError, handleCallback } from '../server-managed/github-oauth.ts'
 import { isLinkOAuthCallback, linkLoginRedirect, linkOAuthCallback } from '../server-managed/github-link-oauth.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { checkGithubLinks } from './_managed-github-links.js'
-import { config, memoryStore } from './_managed-mutation-safety.js'
+import { avatarStore, config, routes } from './_managed-mutation-safety.js'
 
 const identity = (id, login, name = null) => ({ githubUserId: id, login, name, avatarUrl: null })
 const cookiePair = setCookie => setCookie.split(';', 1)[0]
@@ -30,29 +29,6 @@ function github(user, avatar = 'linked-avatar') {
     if (u === 'https://api.github.com/user') return json(user)
     if (u.startsWith('https://avatars.githubusercontent.com/')) return Promise.resolve(new Response(avatar, { headers: { 'content-type': 'image/png' } }))
     return json({}, 404)
-  }
-}
-
-function avatarStore() {
-  const map = new Map()
-  return { map,
-    put(id, contentType, bytes) { map.set(id, { contentType, bytes }); return Promise.resolve() },
-    get(id) { return Promise.resolve(map.get(id) ?? null) },
-    delete(id) { map.delete(id); return Promise.resolve() } }
-}
-
-function routes(db, avatars) {
-  const handler = createManagedRequestHandler({ config, db, avatarStore: avatars, reportStore: memoryStore(), bundleStore: memoryStore(),
-    originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  return async (method, url, { cookie, csrf, body } = {}) => {
-    const req = { method, url, headers: { ...cookie ? { cookie } : {}, ...csrf ? { 'x-csrf-token': csrf } : {} },
-      async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(JSON.stringify(body)) } }
-    const res = { status: 0, headers: {}, body: Buffer.alloc(0), headersSent: false,
-      writeHead(status, headers = {}) { this.status = status; this.headers = headers; this.headersSent = true; return this },
-      write(chunk) { this.body = Buffer.concat([this.body, Buffer.from(chunk)]); return true },
-      end(chunk) { if (chunk != null) this.write(chunk) } }
-    await handler(req, res)
-    return { status: res.status, headers: res.headers, body: res.body, json: () => JSON.parse(res.body.toString()) }
   }
 }
 

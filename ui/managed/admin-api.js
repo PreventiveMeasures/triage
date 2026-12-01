@@ -296,30 +296,22 @@ export function fetchTeams(signal) {
   return readJson('/api/admin/teams', signal)
 }
 
-// A team change (`path` under /api/admin/teams); 409 is a duplicate name.
-export async function postTeam(path, csrfToken, body) {
-  const res = await postJson(`/api/admin/teams${path}`, csrfToken, body)
-  if (!res.ok) throw new Error(res.status === 409 ? 'name already taken' : `HTTP ${res.status}`)
-}
-
-// What a team may show as its icon: the GitHub organizations owning its
-// repositories ({ id, login }), the owners GitHub could not be asked about,
-// and its icon now (null for the default).
-export async function fetchTeamIcons(teamId, signal) {
-  const { organizations, unchecked, icon } = await readJson(`/api/admin/teams/icons?teamId=${encodeURIComponent(teamId)}`, signal)
-  return { organizations: Array.isArray(organizations) ? organizations : [], unchecked: Array.isArray(unchecked) ? unchecked : [], icon: icon ?? null }
-}
-
-const TEAM_ICON_ERRORS = {
+// A team change's failures, by the error code the server answers.
+const TEAM_ERRORS = {
+  'name-taken': 'name already taken',
   'not-team-organization': 'that organization owns none of the team’s repositories',
   'github-unavailable': 'GitHub couldn’t be reached to check the organization',
 }
 
-// A team's icon: an organization's login, or null for the default.
-export async function setTeamIcon(teamId, organization, csrfToken) {
-  const res = await postJson('/api/admin/teams/set-icon', csrfToken, { teamId, organization })
-  if (!res.ok) {
-    const code = await res.json().then(body => body?.error, () => null)
-    throw new Error(TEAM_ICON_ERRORS[code] ?? `HTTP ${res.status}`)
-  }
+// A team change (`path` under /api/admin/teams).
+export async function postTeam(path, csrfToken, body) {
+  const res = await postJson(`/api/admin/teams${path}`, csrfToken, body)
+  if (!res.ok) throw new Error(TEAM_ERRORS[await res.json().then(answer => answer?.error, () => null)] ?? `HTTP ${res.status}`)
+}
+
+// What a team may show as its icon: the GitHub organizations owning its
+// repositories ({ id, login }), and the owners GitHub could not be asked about.
+export async function fetchTeamIcons(teamId, signal) {
+  const { organizations, unchecked } = await readJson(`/api/admin/teams/icons?teamId=${encodeURIComponent(teamId)}`, signal)
+  return { organizations: Array.isArray(organizations) ? organizations : [], unchecked: Array.isArray(unchecked) ? unchecked : [] }
 }

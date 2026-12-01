@@ -293,7 +293,7 @@ function teamIconChoices(team: (typeof teamFixtures)[number]) {
     const account = fixtureOwners.get(owner)
     return account?.type === 'Organization' ? [{ id: account.id, login: account.login }] : []
   })
-  return { organizations, unchecked: [], icon: teamIcons.get(team.id) ?? null }
+  return { organizations, unchecked: [] }
 }
 
 // The icon picker's reads and choices (admin only, as handleAdmin checks).

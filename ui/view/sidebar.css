@@ -446,19 +446,8 @@ sidebar-view-button[hidden] { display: none !important; }
 }
 
 .file-item.team-item .team-icon { flex-shrink: 0; color: var(--muted); }
-/* A team's organization avatar (team-icon.js) over its default icon, which
-   shows only where the avatar fails to load. */
-.team-avatar-frame {
-  position: relative; flex-shrink: 0;
-  display: inline-grid; place-items: center;
-
-  & > .team-avatar {
-    position: absolute; inset: -1px;
-    width: calc(100% + 2px); height: calc(100% + 2px);
-    object-fit: cover; border-radius: var(--ui-radius, 3px);
-  }
-  &:has(> .team-avatar:not([hidden])) > :not(.team-avatar) { visibility: hidden; }
-}
+/* A team's organization avatar (team-avatar.css), a little past its 13px icon. */
+.team-avatar-frame { --team-avatar-bleed: 1px; }
 /* Managed bundle links: the indented report row, borderless. */
 .file-item.team-bundle-item > .file-name { border: 0; }
 
