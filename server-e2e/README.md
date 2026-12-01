@@ -104,7 +104,8 @@ E2E page navigation is unchanged.
 
 Set `GITHUB_NEW_ISSUE_LABELS` to a comma-separated list of extra labels for prefilled GitHub issue forms, for example `team,needs-review`.
 The server advertises the value through `/api/config` and the WebSocket/SSE `server-info` frame, including on combined deployments.
-The client adds `deepview` and, for security findings, `security`, then trims and deduplicates the labels.
+The client adds `deepview`, for security findings `security`, and for findings on an advisory `dependencies` and `deps`, then trims and deduplicates the labels.
+GitHub sets only those the repository has.
 Labels stay runtime configuration and are not saved in local storage.
 
 ## Storage backends

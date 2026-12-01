@@ -1,4 +1,5 @@
-import { descriptionSections, isHttpUrl, locationLabel, stripExportMarker } from '@preventive/report'
+import { descriptionSections, locationLabel, stripExportMarker } from '@preventive/report'
+import { issueAdvisoryUrl } from '../../common/github-issue-labels.js'
 import { codeSpan } from './code-span.js'
 
 const FIELDS = [
@@ -33,8 +34,9 @@ function sectionText({ id, label, parts }, finding) {
 
 // An issue's draft: the description, and the narrative sections apart from
 // it, whether fields or labelled paragraphs. The caller formats the source
-// and evidence (format.js), so this needs only @preventive/report and
-// code-span.js, for the card's GitHub form and the lazy managed dialog alike.
+// and evidence (format.js), so this needs only @preventive/report,
+// github-issue-labels.js and code-span.js, for the card's GitHub form and
+// the lazy managed dialog alike.
 // A source linking nowhere is a code span, so no `@scope` reads as a mention.
 // Only Impact starts selected unless `allSections`; `findingLink` ends the
 // body, sections toggled on later going above it.
@@ -46,9 +48,10 @@ export function createIssueDraft(finding, { sourceUrl, evidence = '', showRevali
     if (!section.parts.includes(text.trim())) section.parts.push(text.trim())
     content.set(id, section)
   }
-  // A finding on an advisory opens on the advisory, in place of its source.
+  // A finding on an advisory opens on the advisory, in place of its source,
+  // and its issue asks for a dependencies label (github-issue-labels.js).
   const location = locationLabel(finding)
-  const advisory = isHttpUrl(finding.advisory?.url) ? finding.advisory.url : null
+  const advisory = issueAdvisoryUrl(finding)
   if (advisory) blocks.push(`Advisory: ${advisory}`)
   else if (finding.file) blocks.push(PERMALINK_RE.test(sourceUrl ?? '') ? sourceUrl : `File: ${sourceUrl ? `[${location}](${sourceUrl})` : codeSpan(location)}`)
   let current = null
