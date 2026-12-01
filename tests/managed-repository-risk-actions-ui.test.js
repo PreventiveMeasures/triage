@@ -156,11 +156,29 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
   assert.match(items[1], /^class=risk-critical><span class=risk-advisory risk-critical data-tooltip=MAL-2025-1 · Malware · Critical\nVersions: v1\.0\.0 [^]*<div class="advisory-tip-meta"><span>MAL-2025-1<\/span><\/div><span\s+class="advisory-tip-chips"><span class=advisory-tip-chip is-critical>Malware<\/span><span class=advisory-tip-chip is-critical>Critical<\/span><\/span><\/div>\s*<div class="advisory-tip-rows">[^]*>MAL-2025-1<\/span><\/li>/u,
     'one of no title its line of what it is alone, Malware and its severity a chip each in critical\'s color, of no link plain')
   assert.match(items[2], /data-tooltip=GHSA-3456-789c-fghj · Unrated\nVersions: v1\.0\.0 [^]*class=advisory-tip-chip is-unrated>Unrated<[^]*>GHSA-3456-789c-fghj<\/span><\/li>/u, 'one its source rates none unrated, of no CVE by its GHSA, its link to no web page none')
-  assert.match(items[3], /^class=risk-notice\s+data-tooltip=Its advisories couldn’t be had: asked again by the next scan\.>Advisories unavailable</u)
+  assert.match(items[3], /^class=risk-notice\s+data-tooltip=Advisories unavailable · Notice\nIts advisories couldn’t be fetched; the next scan asks again\. \.tooltipContent=<div class="advisory-tip">[^]*?<span>Advisories unavailable<\/span>[^]*?class=advisory-tip-chip is-unrated>Notice<[^]*?<\/div>>Advisories unavailable</u,
+    'one not found, as a finding is: its tooltip what it is')
 })
 
 test('a comment beside a pin its commit doesn\'t hold says the tags on it, and the branch it names without it', () => {
-  const said = finding => /data-tooltip=([^]*?)>Comment mismatch</u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }])))[1]
-  assert.equal(said({ comment: 'v1.0.0', tags: ['v1.1.0'] }), 'The version or branch the comment beside it names isn’t this commit’s.\n# v1.0.0, tags here: v1.1.0')
-  assert.equal(said({ comment: 'main', tags: [], branch: 'main' }), 'The version or branch the comment beside it names isn’t this commit’s.\n# main, not in the history of branch main; no tag is on it')
+  const shown = finding => /data-tooltip=([^]*?) \.tooltipContent=([^]*)>Comment mismatch</u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }]))).slice(1)
+  const [said, tip] = shown({ comment: 'v1.0.0', tags: ['v1.1.0'] })
+  assert.equal(said, 'Comment mismatch · High\nThe version or branch its comment names isn’t this commit.\nComment: # v1.0.0\nTags here: v1.1.0')
+  assert.match(tip, /<span class="advisory-tip-label">Comment<\/span><span><code># v1\.0\.0<\/code><\/span><span class="advisory-tip-label">Tags here<\/span><div><div class="advisory-tip-line"><code>v1\.1\.0<\/code><\/div><\/div>/u,
+    'what it names and the tags here as code, a tag a line')
+  assert.equal(shown({ comment: 'main', tags: [], branch: 'main' })[0],
+    'Comment mismatch · High\nThe version or branch its comment names isn’t this commit.\nComment: # main\nBranch: main doesn’t hold it\nTags here: None')
+})
+
+test('a finding\'s tooltip says what it is in a line, its code as code, and what it found beside its labels', () => {
+  const [said, tip] = /data-tooltip=([^]*?) \.tooltipContent=([^]*)>Script injection</u.exec(templateText(findingsCell([
+    { id: 'script-injection', severity: 'critical', expression: 'github.event.pull_request.title', file: 'action.yml', line: 12 }]))).slice(1)
+  assert.equal(said, 'Script injection · Critical\nAn expression anyone can set, in a script: its value runs as code.\nExpression: ${{ github.event.pull_request.title }}\nIn: action.yml, line 12')
+  assert.match(tip, /^<div class="advisory-tip"><div class="advisory-tip-head"><div class="advisory-tip-meta"><span>Script injection<\/span><\/div><span\s+class="advisory-tip-chips"><span class=advisory-tip-chip is-critical>Critical<\/span>/u,
+    'its label pale, its severity at its end')
+  assert.match(tip, /<span class="advisory-tip-label">Expression<\/span><span><code>\$\{\{ github\.event\.pull_request\.title \}\}<\/code><\/span><span class="advisory-tip-label">In<\/span><span><code>action\.yml<\/code>, line 12<\/span>/u)
+  const [, described] = /\.tooltipContent=([^]*)>Inherits secrets</u.exec(templateText(findingsCell([{ id: 'secrets-inherited', severity: 'high', uses: 'other/repo/.github/workflows/w.yml@v1' }])))
+  assert.match(described, /<div class="advisory-tip-title">Passes every secret to another owner’s reusable workflow \(<code>secrets: inherit<\/code>\)\.<\/div>/u, 'code in what it is as code')
+  const [hosts] = /data-tooltip=([^]*?) \.tooltipContent=/u.exec(templateText(findingsCell([{ id: 'hosts', severity: 'critical', tag: 'Exfiltration', services: ['webhook-site'] }]))).slice(1)
+  assert.match(hosts, /\nHosts: webhook\.site$/u, 'a service by its name')
 })

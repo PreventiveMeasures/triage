@@ -118,6 +118,34 @@ test('a risk line told as kept is stale where it says so, an error of one stale 
   assert.deepEqual([5 * 60_000, 3 * 60 * 60_000, 3 * 24 * 60 * 60_000].map(before => ago(now - before, now)), ['5 minutes ago', '3 hours ago', '3 days ago'])
 })
 
+test('a package\'s finding says in its tooltip what it is and what of it the scan kept: its files, scripts or dependencies as code, how many more, and its severity', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'packages', _filter: 'all' })
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'evil', version: '1.0.0', source: 'registry' }, { name: 'old', version: '2.0.0', source: 'registry' }] },
+    { type: 'risk', name: 'evil', version: '1.0.0', published: '2026-11-28T12:00:00.000Z', severity: 'critical', score: 90, findings: [
+      { id: 'held-runs-code', severity: 'high', files: [{ path: 'lib/run.js', kinds: ['child-process', 'eval'] }], count: 3 },
+      { id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', 'node setup.js']], count: 1 },
+      { id: 'held-exfiltration', severity: 'critical', files: [{ path: 'lib/send.js', services: ['webhook-site'] }], count: 1 },
+      { id: 'too-new', severity: 'high' }] },
+    { type: 'risk', name: 'old', version: '2.0.0', published: null, severity: 'critical', score: 70, findings: [
+      { id: 'deprecated', severity: 'critical', message: 'Use new instead' }, { id: 'popularity', severity: 'high' }] },
+  ]) page._apply(line)
+  const items = name => templateText(page._findings(page._packages.get([...page._packages.keys()].find(key => key.startsWith(`${name}@`))))).split('<li ').slice(1)
+  const [runs, scripts, hosts, recent] = items('evil')
+  assert.match(runs, /^class=risk-high data-tooltip=Runs code · High\nCode that runs other code or programs\.\nlib\/run\.js: child_process, eval\nAnd 2 more \.tooltipContent=/u, 'each kind by its name, how many more files')
+  assert.match(runs, /<span class="advisory-tip-label"><code>lib\/run\.js<\/code><\/span><span>child_process, eval<\/span>/u, 'its path as code')
+  assert.match(runs, /<div class="advisory-tip-note">And 2 more<\/div>/u)
+  assert.match(scripts, /<span class="advisory-tip-label"><code>postinstall<\/code><\/span><span><code>node setup\.js<\/code><\/span>/u, 'a script and its command as code')
+  assert.match(hosts, /data-tooltip=Exfiltration host · Critical\n[^\n]*\nlib\/send\.js: webhook\.site /u, 'a service by its name')
+  assert.match(recent, /data-tooltip=Too new · High\nPublished too recently to trust yet\.\nPublished: Nov 28, 2026 /u, 'when, as the scan told it')
+  const [deprecated, unpopular] = items('old')
+  assert.match(deprecated, /data-tooltip=Deprecated · Critical\nnpm marks this version deprecated\.\nnpm says: Use new instead /u)
+  assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
+})
+
 test('packages only devDependencies need, in every lockfile that locks them, are tagged dev and listed by their risk among the rest; their advisories toggled apart, malware\'s shown either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
@@ -483,7 +511,7 @@ test('a mirror\'s copy differing from npm\'s is flagged critical and listed firs
   page._filter = 'failed'
   assert.deepEqual(page._rows().map(row => row.name), ['ms'], 'not among those that couldn\'t be assessed')
   page._filter = 'all'
-  assert.match(templateText(page.render()), /<li class="risk-critical" data-tooltip=Its lockfile’s integrity, a mirror’s, isn’t npm’s[^>]*>Differs from npm’s<\/li>/u)
+  assert.match(templateText(page.render()), /<li class="risk-critical" data-tooltip=Differs from npm’s · Critical\nIts lockfile’s integrity, from a mirror, doesn’t match npm’s[^]*?\.tooltipContent=<div class="advisory-tip">[^]*?<\/div>>Differs from npm’s<\/li>/u)
   assert.deepEqual(page._metrics().find(({ label }) => label === 'Flagged'), { label: 'Flagged', value: 5, bar: [['prod', 4], ['dev', 1]], split: [['prod', 4], ['dev', 1]], tone: 'high' })
   // Told stale, then not assessed again: still flagged.
   page._apply({ type: 'risk', name: 'left-pad', version: '1.3.0', integrity: 'sha512-mirror', error: 'integrity-mismatch', stale: { assessedAt: 1 } })

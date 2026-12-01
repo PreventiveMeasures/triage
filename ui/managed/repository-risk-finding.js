@@ -1,0 +1,39 @@
+// A finding's tooltip as repository risk shows it, a package's
+// (repository-risk.js) and a reference's or step's
+// (repository-risk-actions.js) alike, laid out as an advisory's is
+// (repository-risk-advisory.js): its label, small and pale, its severity's
+// chip at the line's end; what it is, as text, its `code` as code; then its
+// rows of what was found, each a value (findingValue) beside its label; and a
+// note under them.
+import { html, nothing } from 'lit'
+import { tipHead } from './repository-risk-advisory.js'
+
+const SEVERITY_SAID = { critical: 'Critical', high: 'High', moderate: 'Moderate', low: 'Low', notice: 'Notice' }
+const CHIP_LEVELS = new Set(['critical', 'high', 'moderate'])
+
+// A row's value: text, code (`code`), parts of either side by side (an
+// array), or lines of any of these (`lines`), a line each.
+export const code = text => ({ code: String(text) })
+export const lines = items => ({ lines: items })
+
+const markupOf = value => value?.lines ? value.lines.map(line => html`<div class="advisory-tip-line">${markupOf(line)}</div>`)
+  : Array.isArray(value) ? value.map(markupOf) : value?.code === undefined ? value : html`<code>${value.code}</code>`
+const textOf = value => value?.lines ? value.lines.map(textOf).join(', ') : Array.isArray(value) ? value.map(textOf).join('') : value?.code ?? value
+
+// Text with code in backticks, as markup, or as text without them.
+const described = text => text.split(/`([^`]*)`/u).map((part, at) => at % 2 === 1 ? html`<code>${part}</code>` : part)
+
+// A finding's tooltip, as text (`text`) and as markup (`tip`): `label`, its
+// `severity`, what it is (`about`, code in backticks), its `rows`
+// (`[label, value]` each, a label a value too: a file's path as code), and a
+// `note`.
+export function findingTip({ label, severity, about = null, rows = [], note = null }) {
+  const said = SEVERITY_SAID[severity] ?? severity
+  const text = [`${label} · ${said}`, about?.replaceAll('`', ''), ...rows.map(([name, value]) => `${textOf(name)}: ${textOf(value)}`), note].filter(Boolean).join('\n')
+  const tip = html`<div class="advisory-tip">${tipHead([label], [{ level: CHIP_LEVELS.has(severity) ? severity : 'unrated', said }])}
+    ${about ? html`<div class="advisory-tip-title">${described(about)}</div>` : nothing}
+    ${rows.length > 0 ? html`<div class="advisory-tip-rows">${rows.map(([name, value]) => html`<span class="advisory-tip-label">${markupOf(name)}</span>${value?.lines
+      ? html`<div>${markupOf(value)}</div>` : html`<span>${markupOf(value)}</span>`}`)}</div>` : nothing}
+    ${note ? html`<div class="advisory-tip-note">${note}</div>` : nothing}</div>`
+  return { text, tip }
+}

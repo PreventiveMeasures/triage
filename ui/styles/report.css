@@ -4873,6 +4873,16 @@ a.npm-compare-publisher {
 .advisory-tip-source-icon { display: inline-flex; flex: none; align-self: center; }
 .advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
 .advisory-tip-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* A finding's tooltip (repository-risk-finding.js), laid out as an
+   advisory's: its code, in what it is and in its rows, monospace, and in
+   what it is tinted apart from the words around it; a note under its rows,
+   pale. */
+.advisory-tip code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; overflow-wrap: anywhere; }
+.advisory-tip-title code { padding: 0 .25em; border-radius: 3px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+/* A row labeled by what it is of (a file's path, a script's name), its label
+   of the text's color, as what the row tells is. */
+.advisory-tip-label code { color: var(--text); }
+.advisory-tip-note { color: var(--muted); font-size: .7rem; }
 .compare-tip { display: flex; flex-direction: column; gap: .4rem; min-width: 12rem; }
 .compare-tip-head, .compare-tip-note, .compare-tip-label { color: var(--muted); }
 .compare-tip-head { font-size: .66rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }

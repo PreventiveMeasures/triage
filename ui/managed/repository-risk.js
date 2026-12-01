@@ -31,6 +31,8 @@ import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId, shownIds } from './repository-risk-advisory.js'
+import { findingTip } from './repository-risk-finding.js'
+import { packageFindingTip } from './repository-risk-package-finding.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
@@ -163,7 +165,7 @@ const FILTERS = {
 const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long the version has been out among how many download its package. Malware is 100.'
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
-const DIFFERS_SAID = 'Its lockfile’s integrity, a mirror’s, isn’t npm’s of this name and version: not npm’s package, as a private one of a public one’s name is, or one tampered with.'
+const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
 // Yarn 1's); development where only devDependencies do. Malware's either way.
@@ -1355,12 +1357,18 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _findings(row) {
     const findings = findingsOf(row)
     if (findings.length > 0) {
-      return html`<ul class="risk-findings">${findings.map(finding => html`<li class=${`risk-${finding.severity}`}
-        data-tooltip=${finding.id === 'malware' ? malwareSaid(row).join('\n') : nothing}>${FINDING_LABELS[finding.id] ?? finding.id}</li>`)}</ul>`
+      return html`<ul class="risk-findings">${findings.map(finding => {
+        const label = FINDING_LABELS[finding.id] ?? finding.id
+        const { text, tip } = packageFindingTip(finding, row, label)
+        return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${label}</li>`
+      })}</ul>`
     }
     if (!assessable(row.source)) return html`<span class="risk-none">Not assessed</span>`
     if (!row.risk) return this._pending('Waiting…', 'Not assessed')
-    if (differs(row)) return html`<ul class="risk-findings"><li class="risk-critical" data-tooltip=${DIFFERS_SAID}>${errorText(row.risk.error)}</li></ul>`
+    if (differs(row)) {
+      const { text, tip } = findingTip({ label: errorText(row.risk.error), severity: 'critical', about: DIFFERS_SAID })
+      return html`<ul class="risk-findings"><li class="risk-critical" data-tooltip=${text} .tooltipContent=${tip}>${errorText(row.risk.error)}</li></ul>`
+    }
     if (row.risk.error) return failure(row.risk)
     return html`<span class="risk-none">None found</span>`
   }
