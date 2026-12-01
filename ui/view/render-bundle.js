@@ -1635,15 +1635,22 @@ const breadcrumb = (label, onClick) => html`<span class="bundles-slide-breadcrum
 // The bundle slide: its header, with the bundle's name, or an npm version's
 // with the package's versions to switch to, and its `tabs`, `tab` the one
 // open; that tab's `body` under it. An npm version opening (`opening`)
-// shows the header it will have, its versions and tabs waiting for it.
-// Both render through here, so the header stays put as the version opens.
+// shows the header it will have, its versions and tabs waiting for it, but
+// where its tabs open by `onTab`, as a repository's directory's do while it
+// opens. Both render through here, so the header stays put as it opens.
 function bundleSlideView(entry, tab, tabs, body, { overview = false, opening = false, onTab = null } = {}) {
   const { npm } = entry
   // A repository's directory opening in place of the one shown names it in the
-  // header, its bar running, the one shown dimmed under it until it opens.
+  // header, its bar running, the one shown dimmed under it until it opens;
+  // its tabs its own, each opening it on that tab as it reads.
   const pending = entry.repository && !opening ? repositoryCodePending(entry) : null
   const repository = pending ?? entry.repository
   const loading = Boolean(pending) || (opening && Boolean(repository) && !state.repositoryCodeOpening?.error)
+  if (pending) {
+    tab = pending.tab
+    tabs = repositoryCodeTabs(tab)
+    onTab = key => openRepositoryCodeTab(pending, key)
+  }
   // Where tabs open by `onTab`, a tab picked in the body (an Activity view's
   // picker, repository-activity.js) opens by it too, not as a bundle's.
   const pickInBody = onTab ? event => {
@@ -1664,7 +1671,7 @@ function bundleSlideView(entry, tab, tabs, body, { overview = false, opening = f
           : html`<div class="bundles-slide-name" data-tooltip-truncated data-tooltip=${entry.name}>${entry.name}</div>`}
       </div>
       <button type="button" class="bundles-download-btn bundles-scan-button" ?hidden=${!canScanBundle(entry)} @click=${() => void openScan(entry)}>${appMarkup(SCAN_ICON_SVG)}<span>Scan</span></button>
-      <div class="bundles-slide-tabs" role="tablist">${tabs.map(([key, label]) => bundleTab(key, label, tab, opening || Boolean(pending), onTab))}</div>
+      <div class="bundles-slide-tabs" role="tablist">${tabs.map(([key, label]) => bundleTab(key, label, tab, opening, onTab))}</div>
       ${loading ? html`<span class="bundles-slide-progress" role="progressbar" aria-label=${`Opening ${repository.repo ? repositoryCodeName(repository) : 'the repository'}`}></span>` : nothing}
     </header></bundle-slide-header>
     <div class=${classMap({ 'bundles-slide-body': true, 'bundles-slide-body-overview': overview, 'is-pending': Boolean(pending) })}
@@ -1701,7 +1708,7 @@ export function renderRepositoryCodeOpening(opening) {
       : error
         ? html`<div class="bundles-slide-placeholder is-error repository-code-failed"><p role="alert">Couldn't open ${what}${at}: ${error}</p>${repositoryCodeListing(opening)}</div>`
         : html`<div class="bundles-slide-placeholder" role="status">Opening ${what}${at}…</div>`,
-  { opening: !historyOnly, onTab: tabsOpen ? key => openRepositoryCodeTab(opening, key) : null })
+  { opening: !historyOnly, onTab: key => openRepositoryCodeTab(opening, key) })
 }
 
 // The bundles view: the selected bundle's slide (`state.selectedBundle`, set

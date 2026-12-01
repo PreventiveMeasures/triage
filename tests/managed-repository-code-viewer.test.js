@@ -8,7 +8,7 @@ import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js
 import { beginViewNavigation } from '../ui/view/view-navigation.js'
 
 const state = {}
-const contentsRequests = [], navigations = [], pushes = [], requests = [], showings = []
+const contentsRequests = [], navigations = [], pushes = [], requests = [], showings = [], signals = []
 let answer = null, contents = null, refsReads = 0
 const refsListed = { defaultBranch: 'main', branches: ['main', 'develop'], tags: ['v1'] }
 let refsAnswer = () => Promise.resolve(refsListed)
@@ -21,7 +21,7 @@ mock.module('../ui/view/graph/state.js', { exports: { cleanupGraph2() {}, graph2
 mock.module('../ui/view/managed-history.js', { namedExports: { managedHistory: { active: true, navigate: route => { navigations.push(route) },
   pushRoute: route => { pushes.push(route) }, showing: route => { showings.push([route, state.currentView, state.repositoryCodeOpening ?? null]) } } } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryCode(repoId, ref, path) { requests.push([repoId, ref, path]); return answer(repoId, ref, path) },
+  fetchRepositoryCode(repoId, ref, path, options) { requests.push([repoId, ref, path]); signals.push(options?.signal); return answer(repoId, ref, path) },
   // The commit alone asked for, `'commit'`.
   fetchRepositoryContents(repoId, ref, path, options) { contentsRequests.push([repoId, ref, path, ...options?.commitOnly ? ['commit'] : []]); return contents(repoId, ref, path) },
   fetchBrowsableRepositories: () => Promise.resolve([{ repoId: 7, fullName: 'org/repo' }, { repoId: 8, fullName: 'org/other' }]),
@@ -55,7 +55,7 @@ beforeEach(() => {
   refsAnswer = () => Promise.resolve(refsListed)
   // A session of its own each, so nothing kept from another test answers.
   Object.assign(state, { currentView: 'findings', bundles: [], bundleDetails: null, selectedBundle: null, bundleDetailsTab: 'overview',
-    bundleSourceFile: null, bundleCodeFileRequest: null, repositoryCodeOpening: null, reports: [], currentManagedTeam: 'team',
+    bundleSourceFile: null, bundleCodeFileRequest: null, repositoryCodeOpening: null, repositoryCodePending: null, reports: [], currentManagedTeam: 'team',
     managedSession: { id: `s-${++session}`, role: 'manage' } })
   globalThis.document = { body: { classList: { remove() {} } }, querySelector: () => null }
 })
@@ -210,7 +210,8 @@ test('another revision loading names itself in place of the directory shown, whi
     path: '', bundleTab: 'code' }, () => true, () => {})
   assert.equal(state.currentView, 'bundles')
   assert.equal(state.bundles[0], shown, 'the directory shown stays')
-  assert.deepEqual({ ...repositoryCodePending(shown), repo: undefined }, { repoId: 7, repo: undefined, commit: null, path: '', revision: { kind: 'branch', name: 'develop' } })
+  assert.deepEqual({ ...repositoryCodePending(shown), repo: undefined }, { repoId: 7, repo: undefined, commit: null, ref: 'heads/develop', path: '',
+    revision: { kind: 'branch', name: 'develop' }, tab: 'code' }, 'its revision as asked for, and the tab it opens on')
   finish()
   await switching
   assert.equal(state.bundles[0].repository.commit, develop)
@@ -261,8 +262,45 @@ test('a directory that fails to open says why at its route, and lists its direct
   answer = (repoId, ref, path) => Promise.resolve({ ...data, path })
   assert.equal(await openRepositoryCodeRoute({ view: 'repository-code', repoId: 7, commit, path: 'packages/app' }, () => false, () => {}), false)
   assert.notEqual(state.currentView, 'bundles')
+  // Left for another page, what it read let go.
+  beginViewNavigation()
+  await new Promise(resolve => { setTimeout(resolve, 0) })
   answer = () => Promise.reject(new DOMException('Managed session changed', 'AbortError'))
   assert.equal(await openRepositoryCodeRoute({ view: 'repository-code', repoId: 7, commit, path: 'packages/app' }, () => true, () => {}), false)
+})
+
+test('while a directory opens, each of its tabs opens it: an Activity view at once, its files read on behind it, the tab it opens on taking them as read; given up once left', async () => {
+  // Each route as a navigation opens it, the latest alone current.
+  let latest = 0
+  const navigate = route => {
+    beginViewNavigation()
+    const mine = ++latest
+    return openRepositoryCodeRoute(route, () => mine === latest, () => {})
+  }
+  let finish
+  answer = (repoId, ref, path) => new Promise(resolve => { finish = () => resolve({ ...data, path }) })
+  const at = { view: 'repository-code', repoId: 7, commit: null, path: 'packages/app' }
+  const code = navigate({ ...at, bundleTab: 'code' })
+  assert.deepEqual([state.currentView, requests], ['repository-code', [[7, '', 'packages/app']]])
+  // Pulse picked meanwhile: shown at the commit its root is read at, the files still read.
+  const pulse = await navigate({ ...at, bundleTab: 'pulse' })
+  assert.deepEqual([pulse.commit, state.repositoryCodeOpening.tab, state.repositoryCodeOpening.historyOnly], [commit, 'pulse', true])
+  await new Promise(resolve => { setTimeout(resolve, 0) })
+  assert.deepEqual([requests.length, signals[0].aborted], [1, false], 'its files read on')
+  // Code again, as its tabs give it, at that commit: the same read taken.
+  const back = navigate({ ...at, commit, bundleTab: 'code' })
+  assert.equal(requests.length, 1, 'none read again')
+  finish()
+  assert.equal(await code, false, 'the first given up')
+  assert.equal(managedRoutePath(await back), `/repo/7/${commit}?path=packages/app`)
+  assert.deepEqual([state.currentView, state.bundleDetailsTab, state.bundles[0].repository.path], ['bundles', 'code', 'packages/app'])
+
+  // Left for another page while it reads: given up.
+  answer = () => new Promise(() => {})
+  void navigate({ ...at, path: 'src', bundleTab: 'search' })
+  beginViewNavigation()
+  await new Promise(resolve => { setTimeout(resolve, 0) })
+  assert.equal(signals.at(-1).aborted, true)
 })
 
 test('opening on its Treemap, a directory shows at its commit while its files are read, for its Treemap to draw their sizes meanwhile, in place of one shown', async () => {
