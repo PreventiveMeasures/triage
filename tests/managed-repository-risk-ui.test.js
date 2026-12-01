@@ -295,6 +295,57 @@ test('a scan whose parts go on finding nothing more stops, rather than asking ag
   assert.equal(page._packages.get('debug@4.4.0\0').risk.stale.assessedAt, 1, 'what was told kept')
 })
 
+test('a scan\'s first part asks for what the server kept of the last, shown at once and said when it was scanned, till each repository is read anew; its progress of those read anew alone', async t => {
+  const at = Date.now() - 3 * 60 * 60_000
+  const keptLines = [{ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [] }]
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'running', _tab: 'packages', _filter: 'all' })
+  for (const told of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, ...keptLines.map(line => ({ ...line, kept: at }))]) page._apply(told)
+  let text = templateText(page.render())
+  assert.match(text, /<p class="msg" role="status" data-tooltip=[^>]+>Shown as scanned 3 hours ago; reading 1 repository again…<\/p>/u)
+  assert.match(text, /debug<span class="risk-version">@4\.4\.0/u, 'its packages shown')
+  assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [0, 0, 0], 'none read anew yet')
+  for (const line of keptLines) page._apply(line)
+  text = templateText(page.render())
+  assert.doesNotMatch(text, /Shown as scanned/u, 'read anew')
+  assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [1, 1, 3])
+  page._state = 'stopped'
+  page._apply({ ...keptLines[0], id: 2, kept: at })
+  assert.match(templateText(page.render()), />Shown as scanned 3 hours ago; 1 repository not read again\.<\/p>/u, 'stopped before it was')
+
+  const asked = []
+  t.mock.method(globalThis, 'fetch', url => {
+    asked.push(new URL(String(url), 'http://localhost'))
+    const part = asked.length === 1 ? [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...keptLines.map(line => ({ ...line, kept: at })), ...keptLines, { type: 'continue' }]
+      : [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: null, score: 0, findings: [] }, { type: 'done' }]
+    return Promise.resolve(new Response(part.map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
+  })
+  const scanning = new (customElements.get('managed-admin-repo-risk'))()
+  await scanning.start()
+  assert.deepEqual(asked.map(url => url.searchParams.get('kept')), ['1', null], 'by the first part alone')
+  assert.equal(scanning._state, 'done')
+})
+
+test('a package\'s risk told of what was kept is kept for it when its repository, read anew, moved on since: the scan tells each risk once', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const at = Date.now() - 60 * 60_000
+  const lockfile = { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] }
+  const found = { severity: 'high', score: 40, findings: [{ id: 'too-new', severity: 'high' }] }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }], kept: at }, { ...lockfile, kept: at },
+    { type: 'risk', name: 'debug', version: '4.4.0', published: null, ...found, stale: { assessedAt: at } },
+    // Read anew at another commit: its lockfile forgotten, then told again.
+    { type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] }, lockfile]) page._apply(line)
+  const row = page._packages.get('debug@4.4.0\0')
+  assert.deepEqual([row.risk.score, row.risk.stale, row.wasStale], [40, { assessedAt: at }, true], 'as told, stale and all')
+  // One told before any lockfile lists its package has it once one does.
+  page._apply({ type: 'risk', name: 'ms', version: '2.1.3', published: null, severity: null, score: 2, findings: [] })
+  page._apply({ ...lockfile, packages: [...lockfile.packages, { name: 'ms', version: '2.1.3', source: 'registry' }] })
+  assert.equal(page._packages.get('ms@2.1.3\0').risk.score, 2)
+})
+
 // The server answering a scan's parts, one a request, as ndjson; how many
 // were asked.
 function partsServed(t, parts) {
@@ -473,9 +524,9 @@ test('packages are shown all in one list, or those production takes, or those on
   assert.deepEqual(names(), ['crossenv', 'eslint', 'left-pad'], 'all, by their risk alone')
   assert.match(templateText(page.render()), /aria-label=Which packages>[^]*?aria-pressed=true[^]*?>All<span class="n">3<\/span>[^]*?>Prod<span class="n">2<\/span>[^]*?>Dev<span class="n">2<\/span><\/button><\/div>\s*<div class="risk-scope" role="group" aria-label=Show packages>/u,
     'beside the filter, each saying how many in a balloon')
-  page._packageKind = 'production'
+  page._kind = 'production'
   assert.deepEqual(names(), ['crossenv', 'left-pad'])
-  page._packageKind = 'development'
+  page._kind = 'development'
   assert.deepEqual(names(), ['crossenv', 'eslint'])
 })
 
@@ -503,9 +554,9 @@ test('a mirror\'s copy differing from npm\'s is flagged critical and listed firs
   ]) page._apply(line)
   assert.deepEqual(page._rows().map(row => row.name), ['crossenv', 'left-pad', 'zod', 'acorn', 'debug', 'ms'])
   assert.ok(differs(page._packages.get('left-pad@1.3.0\0sha512-mirror')))
-  page._packageKind = 'production'
+  page._kind = 'production'
   assert.ok(page._rows().some(row => row.name === 'zod'), 'shown either way, as malware is')
-  page._packageKind = 'all'
+  page._kind = 'all'
   page._filter = 'flagged'
   assert.deepEqual(page._rows().map(row => row.name), ['crossenv', 'left-pad', 'zod', 'acorn', 'debug', 'ms'], 'flagged, and those that couldn\'t be assessed')
   page._filter = 'failed'
@@ -546,7 +597,10 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
   assert.ok(text.includes(link) && text.includes(`href=https://github.com/org/one/blob/${'c'.repeat(40)}/package-lock.json`), 'each linked')
   page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: lockfiles.map(path => ({ path, format: path.endsWith('.yaml') ? 'pnpm' : 'npm' })) })
   page._apply({ type: 'lockfile', repo: 1, path: 'docs/package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] })
-  assert.match(templateText(page.render()), /<details class="risk-used-all"><summary>3 lockfiles<\/summary>\s*<ul class="risk-used-lines">/u, 'three, collapsed')
+  assert.match(templateText(page.render()), /<details class="risk-used-all" data-fold=package\0left-pad@1\.3\.0\0 \?open=false @toggle=[^]*?><summary>3 lockfiles<\/summary><\/details>/u,
+    'three, collapsed, their lines not drawn till opened')
+  page._folds.opened.add('package\0left-pad@1.3.0\0')
+  assert.match(templateText(page.render()), /<details class="risk-used-all" data-fold=[^ ]+ \?open=true @toggle=[^]*?><summary>3 lockfiles<\/summary><ul class="risk-used-lines"><li>/u, 'opened, drawn')
 })
 
 test('where every repository scanned is of one owner, Used in names each place without it, as `/repo/path`; of more than one, whole', () => {
@@ -559,6 +613,8 @@ test('where every repository scanned is of one owner, Used in names each place w
   assert.equal(shownUsed('acme/web/package-lock.json', null), 'acme/web/package-lock.json')
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'packages', _filter: 'all', _filesOpen: true })
+  // Each Used in list drawn, as though opened.
+  page._folds.opened.has = () => true
   const read = repos => [{ type: 'repos', repos }, ...repos.flatMap(({ id }) => [{ type: 'repo', id, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: id, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] }])]
   const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=([^>]+)>([^<]+)</gu)].map(([, tooltip, place]) => [tooltip, place])
@@ -626,6 +682,8 @@ const lockfileOf = (repo, path, packages, format = 'npm') => [{ type: 'repo', id
 
 test('a Dependabot alert of an advisory npm tells links where it is used to the alert, adding where npm didn\'t tell it, the rest to their lockfiles', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
+  // Each Used in list drawn, as though opened.
+  page._folds.opened.has = () => true
   page._state = 'done'
   page._tab = 'packages'
   page._filter = 'all'
@@ -1017,7 +1075,7 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Prod 2', 'Dev 1'], 'none before Stasis is told of')
   page._apply(stasisLines[3])
   assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Stasis 2', 'Prod 2', 'Dev 1'])
-  page._packageKind = 'stasis'
+  page._kind = 'stasis'
   assert.deepEqual(page._rows().map(row => row.name).toSorted(), ['debug', 'left-pad'], 'those a build installs, dev or not')
   const note = () => /<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1] ?? null
   assert.match(note(), /<img src="\.\/stasis\.svg" alt="">[^]*?<span>Stasis is still building 1 project\.<\/span>[^]*?role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=2 aria-valuenow=1>[^]*?width: 50%[^]*?<span class="risk-builds-n">1\/2<\/span>/u,
@@ -1036,6 +1094,28 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   page._reset()
   for (const line of stasisLines.slice(0, 3)) page._apply(line)
   assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
+})
+
+test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] }]) page._apply(line)
+  const pressed = name => toggled(page, name).find(label => label.startsWith('*'))?.replaceAll(/^\*|\s\d+$/gu, '')
+  page._tab = 'advisories'
+  assert.equal(pressed('Which advisories'), 'Prod', 'Prod\'s, none picked')
+  page._tab = 'packages'
+  assert.equal(pressed('Which packages'), 'All', 'All\'s, none picked')
+  page._kind = 'development'
+  page._tab = 'advisories'
+  assert.equal(pressed('Which advisories'), 'Dev', 'Dev picked of packages, kept for advisories')
+  page._kind = 'actions'
+  page._tab = 'packages'
+  assert.equal(pressed('Which packages'), 'All', 'Actions, which packages have none of')
+  page._tab = 'advisories'
+  assert.equal(pressed('Which advisories'), 'Actions', 'kept as picked')
+  page._kind = 'stasis'
+  assert.equal(pressed('Which advisories'), 'Prod', 'Stasis\'s, where none is told')
 })
 
 test('a scan\'s stasis.config.json files are on a tab of their own before its lockfiles\', where there are some, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
@@ -1060,7 +1140,7 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)
   assert.match(shown, /aria-label=Show repositories>[^]*?>Couldn’t be read<span class="n">1/u)
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
-  Object.assign(page, { _tab: 'packages', _packageKind: 'stasis' })
+  Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
     /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=org\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)>1 build failed<\/span>/u,
     'a failed one made, which and why in its tooltip')
@@ -1108,6 +1188,8 @@ test('builds still to be made are asked for again, as at the commit read, what t
 test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside (or else above) the config that builds it, and needing it beyond devDependencies', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _filter: 'all', _tab: 'packages' })
+  // Each Used in list drawn, as though opened.
+  page._folds.opened.has = () => true
   const ms = (dev = false) => [{ name: 'ms', version: '2.0.0', source: 'registry', ...dev && { dev } }]
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
@@ -1121,11 +1203,11 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
     { type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0' }] }] },
   ]) page._apply(line)
   const usedIn = () => [...new Set(templateText(page.render()).match(/aria-label=What depends on ms in [^\s]+/gu))].map(label => label.slice('aria-label=What depends on ms in '.length))
-  page._packageKind = 'stasis'
+  page._kind = 'stasis'
   assert.deepEqual(usedIn(), ['org/one/apps/web/package-lock.json'], 'the lockfile beside its config, not another repository\'s')
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'tools/stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
   assert.deepEqual(usedIn(), ['org/one/package-lock.json'], 'else the one nearest above it')
-  page._packageKind = 'production'
+  page._kind = 'production'
   assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
     'not docs/, where only devDependencies need it')
   Object.assign(page, { _tab: 'advisories', _kind: 'stasis' })
@@ -1137,7 +1219,7 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['nope/package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
   assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/package-lock.json', 'org/two/package-lock.json']]],
     'never missed: each lockfile locking it')
-  Object.assign(page, { _tab: 'packages', _packageKind: 'stasis' })
+  Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/docs/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
     'a package alike')
 })
@@ -1315,3 +1397,18 @@ test('an advisory upstream tells apart from those OSV joins it with is named by 
   assert.match(shown, /<span class="advisory-tip-label">Related<\/span><div><div class="advisory-tip-line">CVE-2024-45296<\/div><div class="advisory-tip-line">GHSA-9wv6-86v2-598j<\/div><\/div>/u,
     'a line each')
 })
+
+test('a stasis.config.json still to be built at the commit read shows what the last built of it on its branch installs meanwhile, as its kind\'s, said so, and is counted as still building', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'running', _tab: 'packages', _filter: 'all', _filesOpen: true, _files: 'stasis', _kind: 'stasis' })
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'ms', version: '2.1.3', source: 'registry' }, { name: 'debug', version: '4.4.0', source: 'registry' }] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', pending: true, dependencies: [{ name: 'ms', version: '2.1.3' }], lastBuilt: 'b'.repeat(40) }] }]) page._apply(line)
+  page._stopAsking()
+  assert.deepEqual(page._rows().map(row => row.name), ['ms'], 'its versions Stasis\'s meanwhile')
+  assert.deepEqual(page._stasisCounts(), { total: 1, built: 0, pending: 1, meanwhile: 1, failed: 0 }, 'still building, shown as last built meanwhile')
+  const text = templateText(page.render())
+  assert.match(text, /<span class="risk-pending">Building…<\/span> · <span data-tooltip=As built at b{40}, the last made on its branch, till this commit’s is>1 package as at bbbbbbb<\/span>/u)
+  assert.match(text, /Stasis is still building 1 project; the last builds made of them are shown meanwhile\./u)
+})
+

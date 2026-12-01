@@ -258,6 +258,12 @@ export const bundleValidationStore = <T>(db: UpstreamCacheStore, debug = false):
 // shows a reader more than nothing while it is read.
 export const TEAM_DEPENDENCIES_KEPT_MS = 7 * 24 * 60 * 60_000
 export const teamDependencyStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'teams/dependencies', TEAM_DEPENDENCIES_KEPT_MS, debug)
+// What a risk scan told whole of a repository (repository-risk.ts
+// KeptRepository), but its Dependabot alerts, by its reader, the repository
+// and a team's directories in it, compressed: told first as a scan of it
+// opens, while it is read again (http.ts handleRepositoryRisk). Kept as a
+// team's Dependencies are.
+export const riskKeptStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository-risk/kept', TEAM_DEPENDENCIES_KEPT_MS, debug)
 // What a repository's stasis.config.json has Stasis reach at a commit
 // (stasis-dependencies.ts): the versions, never the lockfile, by the
 // repository, the commit and the file's path, kept as its history's pages are.

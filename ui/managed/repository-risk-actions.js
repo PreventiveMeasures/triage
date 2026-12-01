@@ -132,15 +132,18 @@ export class ActionsState {
     return [...this.files.get(repo)?.values() ?? []]
   }
 
-  // How much is told, for a scan to see whether a part went further.
+  // How much is told, for a scan to see whether a part went further: of what
+  // the server kept (`kept`), only what is told anew.
   told() {
-    return this.listed.size + this.rows('actions').filter(row => row.line).length + [...this.files.values()].reduce((sum, files) => sum + files.size, 0)
+    const anew = told => [...told].filter(line => line.kept === undefined).length
+    return anew(this.listed.values()) + this.rows('actions').filter(row => row.line).length + [...this.files.values()].reduce((sum, files) => sum + anew(files.values()), 0)
   }
 
   counts() {
     const named = this.rows('actions')
     return { workflows: [...this.listed.values()].reduce((sum, line) => sum + (line.paths?.length ?? 0), 0),
-      workflowsRead: [...this.files.values()].reduce((sum, files) => sum + [...files.values()].filter(file => file.kind === 'workflow').length, 0),
+      // Read this scan: those the server kept (`kept`) not yet.
+      workflowsRead: [...this.files.values()].reduce((sum, files) => sum + [...files.values()].filter(file => file.kind === 'workflow' && file.kept === undefined).length, 0),
       actions: named.length, resolved: named.filter(row => row.line).length }
   }
 

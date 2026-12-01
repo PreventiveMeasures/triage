@@ -18,10 +18,12 @@ const PATCH = 'ab'.repeat(32)
 const dep = (name, version, more = {}) => ({ name, version, integrity: sri(`${name}@${version}`), ...more })
 const locked = (name, version, more = {}) => ({ name, version, source: 'registry', integrity: sri(`${name}@${version}`), lockfile: 'pnpm', ...more })
 
-// A store as the database's is, by key: what is kept, and when.
+// A store as the database's is, by key: what is kept, and when, none kept
+// over one kept as of later.
 function memory() {
   const kept = new Map()
-  return { kept, read: key => Promise.resolve(kept.get(key) ?? null), write: (key, value, at) => { kept.set(key, { at, value }); return Promise.resolve() } }
+  return { kept, read: key => Promise.resolve(kept.get(key) ?? null),
+    write: (key, value, at) => { if (!(kept.get(key)?.at > at)) kept.set(key, { at, value }); return Promise.resolve() } }
 }
 // A reader whose builds are handed over as asked for and settled as the test
 // tells it (`builds`), what goes on behind its answers awaited by `settled`.
@@ -60,6 +62,53 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   assert.equal(other.builds.length, 0, 'built by none again')
   one.store.kept.set(key(base), { at: Date.now(), value: [{ name: 'x', version: '1.0.0', patch: 1 }] })
   assert.deepEqual(await other.read(1, base, config), pending)
+})
+
+test('the last built of a stasis.config.json at a branch\'s head is told, for a risk scan to show while a later commit\'s is still to be made, that read as the head last whichever was built or told last; none of another branch or file, nor of a build told no branch or not of its head', async () => {
+  const one = reader()
+  const made = async (commit, more, version) => {
+    one.build([want(commit, more)])
+    await tick()
+    one.builds.shift().resolve([dep('ms', version)])
+    await one.settled()
+  }
+  const lastOf = async () => (await reader({ store: one.store }).last(1, 'main', config))?.commit
+  assert.equal(await one.last(1, 'main', config), null, 'none built')
+  await made(base, {}, '2.1.2')
+  assert.equal(await one.last(1, 'main', config), null, 'a build told no branch')
+  // Built again, of its branch's head this time.
+  one.store.kept.delete(key(base))
+  await made(base, { branch: 'main', headAt: 1 }, '2.1.3')
+  assert.deepEqual(await one.last(1, 'main', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
+  assert.equal(await one.last(1, 'release', config), null, 'another branch\'s')
+  assert.equal(await one.last(1, 'main', 'other/stasis.config.json'), null, 'another file\'s')
+  assert.equal(await one.last(2, 'main', config), null, 'another repository\'s')
+  await made(head, { branch: 'main', headAt: 3 }, '2.1.4')
+  assert.equal(await lastOf(), head, 'read as the head later, kept beyond the instance')
+  // Not as its head (a pull request's merge base), or read as its head before, built or told since, on any instance: not moved back.
+  await made('d'.repeat(40), { branch: 'main' }, '2.1.0')
+  await made('e'.repeat(40), { branch: 'main', headAt: 2 }, '2.1.1')
+  await reader({ store: one.store }).atTip({ repoId: 1, commit: base, config, branch: 'main' }, 2)
+  assert.equal(await lastOf(), head, 'not moved back')
+  // One built already, read at the head as a risk scan reads it: the last there, built of none again.
+  await one.atTip({ repoId: 1, commit: base, config, branch: 'main' }, 4)
+  assert.equal(await lastOf(), base)
+  assert.equal(one.builds.length, 0)
+  // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
+  const between = 'f'.repeat(40)
+  one.build([want(between)])
+  await tick()
+  one.build([want(between, { branch: 'main', headAt: 5 })])
+  one.builds.shift().resolve([dep('ms', '2.1.5')])
+  await one.settled()
+  assert.equal(await lastOf(), between, 'the last once made')
+  // One read as the head, still built as the branch is reset to one built already: that one still once it is made.
+  one.build([want('a'.repeat(40), { branch: 'main', headAt: 6 })])
+  await tick()
+  await one.atTip({ repoId: 1, commit: between, config, branch: 'main' }, 7)
+  one.builds.shift().resolve([dep('ms', '2.1.6')])
+  await one.settled()
+  assert.equal(await lastOf(), between, 'read as the head again since')
 })
 
 test('those asked for while one is built wait, and follow it at once: the one of highest priority first, then the one asked for last, each with its latest asker\'s token and branch', async () => {

@@ -215,6 +215,7 @@
     "server-managed/repository-risk.ts",
     "server-managed/repository-risk-assess.ts",
     "server-managed/repository-risk-caches.ts",
+    "server-managed/repository-risk-kept.ts",
     "server-managed/repository-risk-audit.ts",
     "server-managed/repository-risk-read.ts",
     "server-managed/repository-risk-stasis.ts",

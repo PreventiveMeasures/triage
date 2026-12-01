@@ -1,6 +1,7 @@
 // What repository risk scans keep between them (repository-risk.ts), in this
 // instance's memory.
 import { type Lru, lru } from './lru.ts'
+import type { KeptStore } from './npm-kept.ts'
 import { type ActionAnswers, type ActionLine, type WorkflowsRead, answerWeight } from './repository-actions.ts'
 import type { Audit } from './repository-risk-audit.ts'
 import type { ListedLockfile, LockfileRead } from './repository-risk-read.ts'
@@ -35,3 +36,21 @@ export const riskCaches = (): RiskCaches => ({
   // What GitHub answered of public repositories' actions, by answerWeight.
   actionAnswers: lru(200_000, answerWeight),
 })
+
+// How many kept risk lines are read of a source's `risks` at once.
+const KEPT_READ = 500
+
+// Risk lines kept of `keys`, by key: in this instance's memory (`caches`),
+// else a source's `risks`, KEPT_READ at a time, held in memory then.
+export async function keptRiskLines(caches: RiskCaches, risks: KeptStore<RiskLine> | undefined, keys: string[]) {
+  const kept = new Map<string, { at: number; line: RiskLine }>()
+  const left = keys.filter(key => { const hit = caches.risks.get(key); if (hit) kept.set(key, hit); return !hit })
+  if (!risks) return kept
+  for (let from = 0; from < left.length; from += KEPT_READ) {
+    for (const [key, { at, value }] of await risks.readMany(left.slice(from, from + KEPT_READ))) {
+      caches.risks.set(key, { at, line: value })
+      kept.set(key, { at, line: value })
+    }
+  }
+  return kept
+}

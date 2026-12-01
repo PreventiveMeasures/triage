@@ -163,7 +163,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, repositoryReadStore,
-  reviewBaselineStore, riskLineStore,
+  reviewBaselineStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
@@ -214,7 +214,8 @@ import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
-import { lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { keptRepositories } from './repository-risk-kept.ts'
+import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
@@ -264,7 +265,7 @@ import { eachOf } from './queue.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isStasisConfig, reviewedIn, scopeOf, stasisConfigs } from './lockfile-scope.ts'
-import { type StasisDependencyReader, type StasisRead, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
+import { type StasisDependencyReader, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
 import { type BundledVersion, bundleDependencies, installsBundle } from './bundle-dependency-reviews.ts'
 import { type CommentReviews, type ReviewBaselineStore, baselineFor, heldDependencies, reviewedDependencies, reviewedPackages } from './pull-dependency-reviews.ts'
 import { formattedPull, withFormatted } from './dependency-review-comments.ts'
@@ -3631,13 +3632,20 @@ async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: num
 // commit; none is waited for. One with no token to build it with fails, as
 // a review refuses it (readWholeRepositoryOf).
 async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullName: string }, token: string | null, commit: string, branch: string,
-  config: string): Promise<StasisRead> {
+  config: string, headAt?: number): Promise<RiskStasisRead> {
   const reader = stasisReader(deps)
   const read = await reader.read(repo.repoId, commit, config)
+  // Read as its branch's head at `headAt`, as a scan reads it, not as its
+  // page asks of what the scan read: built already, as a dependency review
+  // may have it, the last built there; else the last once made.
+  const head = headAt !== undefined && branch !== ''
+  if (read.status === 'ready' && head) trackBehind(deps, reader.atTip({ repoId: repo.repoId, commit, config, branch }, headAt).catch(() => {}))
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
-  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, priority: 0 }])
-  return read
+  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, ...head ? { headAt } : {}, priority: 0 }])
+  // Meanwhile, what the last built of it at its branch's head reached, where one was.
+  const last = branch ? await reader.last(repo.repoId, branch, config) : null
+  return last && last.commit !== commit ? { status: 'pending', last } : read
 }
 
 // GET /api/admin/repositories/risk/stasis?repoId=&commit=&path=…: what
@@ -3731,8 +3739,10 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // looked at again as the scan goes on. Read by an admin, or by a
 // manager of the team it names (readRiskSession), each alike, with their
 // own access. The reader leaving, losing what let them read it or the
-// server shutting down stops it.
+// server shutting down stops it. With `kept=1`, as a scan's first part asks,
+// what is kept of its last for the reader is told first (keptRepositories).
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
   if (!s) return
   const repos = await riskRepositories(deps.db, query)
@@ -3766,6 +3776,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       // One GitHub has archived is read no further, as nothing installs from it anew.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
+      // When its branch's head was read, for the last Stasis build there (riskStasis).
+      const headAt = Date.now()
       const token = reader.readToken()
       const client = createClient({ token })
       return {
@@ -3780,13 +3792,18 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         // Its files as its tree lists them at the commit, kept by it, as its
         // dependency review's settings read them (handleRepositoryLockfiles).
         files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
-        stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config),
+        stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, headAt),
       }
     },
     // What Stasis has made of a build still to be made as the scan read its
     // repository, as its dependency review's reader has it: the page asks
     // for the build again (handleRepositoryRiskStasis), the scan only looks.
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
+    kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
+    // As opening it checks the reader's GitHub access (kept a while, for the read after), not archived.
+    async readable(repo) {
+      try { return !(await browser.reader(repo)).archived } catch { return false }
+    },
     // References resolved with the admin's token, and each one's advisories
     // asked as a bundle's `github` package's are (bundle-advisories.ts), one
     // `internal` of its repository alone, each bounded on its own.
@@ -3838,7 +3855,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       if (audited.status !== 200) throw new NpmPackageError(502, audited.body.error)
       return audited.body
     },
-  }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null })
+  }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
   await sendLines(res, lines, async () => {
     if (deps.isShuttingDown()) return false
