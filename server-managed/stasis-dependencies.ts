@@ -65,6 +65,9 @@ export interface StasisDependencyReader {
   // last built of at the head of `branch` (StasisWant `tip`); null where
   // none was.
   last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null>
+  // One built already, read at the head of `branch` (as a risk scan reads
+  // it): the last built there, as one built so is.
+  atTip(input: LockfileInput & { branch: string }): Promise<void>
 }
 interface ReaderOptions {
   store: KeptStore<unknown>
@@ -165,6 +168,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
     },
     last: lasts.last,
+    atTip: lasts.keep,
   }
 }
 
@@ -174,11 +178,14 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
   const held: Lru<{ commit: string | null; until: number }> = lru(10_000)
   return {
-    // A build made of `input`, at its branch's head.
+    // A build made of `input`, at its branch's head: written but where held
+    // as that one already.
     async keep({ repoId, commit, config, branch }: LockfileInput) {
       if (!branch) return
-      await store.write(lastKeyOf(repoId, branch, config), { commit }, Date.now())
-      held.set(lastKeyOf(repoId, branch, config), { commit, until: Date.now() + LAST_HELD_MS })
+      const key = lastKeyOf(repoId, branch, config), was = held.get(key)
+      if (was?.commit === commit && Date.now() < was.until) return
+      await store.write(key, { commit }, Date.now())
+      held.set(key, { commit, until: Date.now() + LAST_HELD_MS })
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
       const key = lastKeyOf(repoId, branch, config)

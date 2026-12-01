@@ -92,6 +92,18 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   one.builds.shift().resolve([dep('ms', '2.1.0')])
   await one.settled()
   assert.equal((await reader({ store: one.store }).last(1, 'main', config)).commit, head, 'not moved back')
+  // One built already, read at the head of a branch as a risk scan reads it: the last there, built of none again.
+  const other = reader({ store: one.store })
+  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
+  assert.deepEqual(await other.last(1, 'release', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
+  assert.equal(other.builds.length, 0)
+  const write = one.store.write
+  let writes = 0
+  one.store.write = (...args) => { writes++; return write(...args) }
+  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
+  assert.equal(writes, 0, 'not written again while held so')
+  await other.atTip({ repoId: 1, commit: head, config, branch: 'release' })
+  assert.deepEqual([writes, (await other.last(1, 'release', config)).commit], [1, head], 'another commit read at its head since: written')
 })
 
 test('those asked for while one is built wait, and follow it at once: the one of highest priority first, then the one asked for last, each with its latest asker\'s token and branch', async () => {

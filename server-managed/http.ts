@@ -3635,6 +3635,8 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
   config: string): Promise<RiskStasisRead> {
   const reader = stasisReader(deps)
   const read = await reader.read(repo.repoId, commit, config)
+  // One built already, as a dependency review may have it, the last at its branch's head too.
+  if (read.status === 'ready' && branch) trackBehind(deps, reader.atTip({ repoId: repo.repoId, commit, config, branch }).catch(() => {}))
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
   // Of its default branch's head, as a scan reads it: the last built there once made.
