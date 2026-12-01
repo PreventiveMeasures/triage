@@ -110,6 +110,14 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(writes, 0, 'not written again while held so')
   await other.atTip({ repoId: 1, commit: head, config, branch: 'release' })
   assert.deepEqual([writes, (await other.last(1, 'release', config)).commit], [1, head], 'another commit read at its head since: written')
+  // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
+  const building = reader()
+  building.build([want(head)])
+  await tick()
+  building.build([want(head, { branch: 'next', headAt: 3 })])
+  building.builds.shift().resolve([dep('ms', '2.1.5')])
+  await building.settled()
+  assert.deepEqual(await building.last(1, 'next', config), { commit: head, dependencies: [dep('ms', '2.1.5')] })
 })
 
 test('those asked for while one is built wait, and follow it at once: the one of highest priority first, then the one asked for last, each with its latest asker\'s token and branch', async () => {

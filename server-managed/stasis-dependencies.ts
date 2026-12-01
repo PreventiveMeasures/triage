@@ -80,7 +80,10 @@ interface ReaderOptions {
   stopping(): boolean
 }
 
-type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; headAt: number | null }
+// A build waiting or under way, and the latest read of its commit as a branch's head (`head`), where one was.
+type Head = { branch: string; at: number }
+type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
+const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
 const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
 // Where the commit it was last built of at a branch's head is kept, and how
 // long what is kept there is held in an instance, none too.
@@ -99,7 +102,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
   }
   // Those waiting, the one asked for longest ago first; the one being built here; and till when none is tried after one found its slot busy.
   const waiting = new Map<string, Job>()
-  let building: string | null = null, busyTill = 0
+  let building: Job | null = null, busyTill = 0
 
   // The one to build next: of the highest priority, then asked for last; those not asked for since LAPSED_MS let go.
   function next(): Job | null {
@@ -122,7 +125,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       const dependencies = await build(job.input, job.github, job.token, stop.signal)
       await store.write(job.key, dependencies, Date.now())
       hold(job.key, { status: 'ready', dependencies })
-      if (job.headAt !== null) await lasts.keep(job.input, job.headAt)
+      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at)
     } catch (err) {
       if (stop.signal.aborted) return
       const refused = err instanceof BundleBuildError
@@ -140,7 +143,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
     const began = Date.now()
     try {
       for (let job = next(); job; job = Date.now() - began < FOLLOWED_WITHIN_MS && Date.now() >= busyTill && !stopping() ? next() : null) {
-        building = job.key
+        building = job
         await built(job)
       }
     } finally { building = null }
@@ -159,14 +162,19 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
     build(wants) {
       for (const { repo, token, commit, config, branch, priority, headAt } of wants) {
         const key = keyOf(repo.repoId, commit, config)
-        if (key === building) continue
+        const head = branch && headAt !== undefined ? { branch, at: headAt } : null
+        // The one being built told, too, where it is read as a branch's head since.
+        if (key === building?.key) {
+          building.head = later(building.head, head)
+          continue
+        }
         // Asked for again: last in line, at the higher of its priorities, with
-        // its latest asker's token and branch, and its latest read as its branch's head.
-        const had = waiting.get(key), headAts = [headAt, had?.headAt].filter(at => typeof at === 'number')
+        // its latest asker's token and branch, and its latest read as a branch's head.
+        const had = waiting.get(key)
         waiting.delete(key)
         waiting.set(key, { key, input: { repoId: repo.repoId, commit, config, ...branch === undefined ? had?.input.branch === undefined ? {} : { branch: had.input.branch } : { branch } },
           github: repo.fullName, token, priority: Math.max(priority, had?.priority ?? priority), asked: Date.now(),
-          headAt: headAts.length > 0 ? Math.max(...headAts) : null })
+          head: later(had?.head ?? null, head) })
         if (waiting.size > MAX_WAITING) waiting.delete(waiting.keys().next().value!)
       }
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
