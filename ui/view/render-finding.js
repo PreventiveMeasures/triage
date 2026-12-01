@@ -647,7 +647,7 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   // None once the finding has its issue.
   const issueHref = managedIssueFor(activeTab) ? null : githubIssueUrl(findingRepoId, { title: issueTitle(activeTab),
     body: managedIssue ? '' : createIssueDraft(activeTab, { ...issueDraftOptions(activeTab), allSections: true }).body,
-    labels: newIssueLabels(activeTab.isSecurity === true, state.githubNewIssueLabels) })
+    labels: newIssueLabels(activeTab, state.githubNewIssueLabels) })
   const issueContent = html`${ISSUE_ICON}${label('Issue')}`
   const issueBtn = issueHref
     ? managedIssue

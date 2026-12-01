@@ -56,7 +56,9 @@ Environment:
                              Unset by default (no external scan service).
   GITHUB_NEW_ISSUE_LABELS    optional comma-separated labels for the client's
                              prefilled GitHub issue form, in addition to
-                             deepview and security (for security findings).
+                             deepview, security (for security findings) and
+                             dependencies and deps (for findings on an
+                             advisory).
                              Advertised in /api/config and sync connections.
   DB_PATH                    sqlite file (default: server-e2e/data/data.db);
                              ignored when an e2e database URL is set

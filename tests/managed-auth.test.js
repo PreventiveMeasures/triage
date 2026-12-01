@@ -3732,6 +3732,68 @@ for (const available of [[], ['deepview'], ['security'], ['triage / qa?'], ['dee
   })
 }
 
+for (const [available, labels, reads] of [
+  [[], [], ['dependencies', 'deps']],
+  [['deps'], ['deps'], ['dependencies', 'deps']],
+  [['dependencies'], ['dependencies'], ['dependencies']],
+  [['dependencies', 'deps'], ['dependencies'], ['dependencies']],
+]) {
+  test(`an issue on an advisory takes dependencies, else deps: ${available.join(', ') || '(neither)'}`, async t => {
+    const { db, store, fx, team, session, cfg, context } = await issueFixture(t)
+    cfg.githubNewIssueLabels = ''
+    await store.put(fx.reportId, Buffer.from(JSON.stringify({ source: 'native', findings: [
+      { id: 'advised', advisory: { url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', package: 'x' } },
+      { id: 'unlinked', advisory: { package: 'x' } },
+    ] })))
+    const labelReads = []
+    const fetchImpl = (url, init) => {
+      assert.equal(init.method, 'GET')
+      if (url.endsWith('/installation')) return jsonResponse({ permissions: { issues: 'write' } })
+      const name = decodeURIComponent(new URL(url).pathname.split('/labels/')[1])
+      if (name === 'deepview') return jsonResponse({ name })
+      labelReads.push(name)
+      return available.includes(name) ? jsonResponse({ name }) : jsonResponse({}, 404)
+    }
+    const prepared = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'advised' }, fetchImpl)
+    assert.equal(prepared.mode, 'api')
+    assert.deepEqual(prepared.labels, ['deepview', ...labels])
+    assert.deepEqual(labelReads, reads, 'deps is read only where dependencies is missing')
+    // The form is handed both, GitHub setting those the repository has.
+    assert.deepEqual((await prepareGithubIssue(config, db, store, session, team.id, { ...context, findingId: 'advised' }, () => assert.fail('must not fetch'))).labels,
+      ['deepview', 'dependencies', 'deps'])
+    labelReads.length = 0
+    const unlinked = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'unlinked' }, fetchImpl)
+    assert.deepEqual(unlinked.labels, ['deepview'], 'an advisory without a link is no dependency issue')
+    assert.deepEqual(labelReads, [])
+  })
+}
+
+test('a configured dependencies label is asked for apart from the advisory choice, each name read once', async t => {
+  const { db, store, fx, team, session, cfg, context } = await issueFixture(t)
+  await store.put(fx.reportId, Buffer.from(JSON.stringify({ source: 'native', findings: [
+    { id: 'advised', advisory: { url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc' } },
+  ] })))
+  for (const [configured, available, labels, reads] of [
+    ['deps', ['dependencies', 'deps'], ['dependencies', 'deps'], ['dependencies', 'deps']],
+    ['deps', ['deps'], ['deps'], ['dependencies', 'deps']],
+    ['deps', [], [], ['dependencies', 'deps']],
+    ['Dependencies', ['dependencies', 'deps'], ['dependencies'], ['dependencies']],
+    ['Dependencies', ['deps'], ['deps'], ['dependencies', 'deps']],
+  ]) {
+    cfg.githubNewIssueLabels = configured
+    const labelReads = []
+    const prepared = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'advised' }, url => {
+      if (url.endsWith('/installation')) return jsonResponse({ permissions: { issues: 'write' } })
+      const name = decodeURIComponent(new URL(url).pathname.split('/labels/')[1])
+      if (name === 'deepview') return jsonResponse({}, 404)
+      labelReads.push(name)
+      return available.includes(name.toLowerCase()) ? jsonResponse({ name }) : jsonResponse({}, 404)
+    })
+    assert.deepEqual(prepared.labels, labels, `${configured} with ${available.join(', ') || 'neither'}`)
+    assert.deepEqual(labelReads, reads, `${configured} with ${available.join(', ') || 'neither'}`)
+  }
+})
+
 for (const status of [401, 403, 429, 503]) {
   test(`optional label lookup preserves ${status} failures instead of treating them as missing`, async t => {
     const { db, store, team, session, cfg, context } = await issueFixture(t)

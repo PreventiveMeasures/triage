@@ -5,7 +5,7 @@ import type { ManagedIssue } from './managed-issues.ts'
 import { randomToken } from './crypto.ts'
 import { githubIssueClosedReason } from '../common/github-pr.ts'
 import { reportEntries, reportRepoGithub } from '@preventive/report'
-import { newIssueLabels } from '../common/github-issue-labels.js'
+import { issueLabelChoices, newIssueLabels } from '../common/github-issue-labels.js'
 import { ignoresOwnRepo } from '../common/finding-repo.js'
 import { appJwt, githubAppConfigured, installUrl, publicRepositoryName } from './github-app.ts'
 import { ISSUE_LOGIN_PATH } from './github-issue-oauth.ts'
@@ -72,7 +72,7 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
   if (!finding) throw new TeamReportsError(404, 'no-finding')
   const recheck = () => recheckTeam(db, session.id, snapshot)
   await recheck()
-  const labels = newIssueLabels(finding['isSecurity'] === true, config.githubNewIssueLabels ?? '')
+  const labels = newIssueLabels(finding, config.githubNewIssueLabels ?? '')
   const repoIds = snapshot.repositories.map(repo => repo.repoId)
   const stored = await db.getManagedIssue(context.findingId)
   if (stored) return { ...referenceResult(stored, repoIds), labels, recheck }
@@ -97,13 +97,21 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
   if (!token) return { mode: 'authorize' as const, authorizationPath: ISSUE_LOGIN_PATH, labels, recheck }
   // All requested labels are optional, including security and operator labels.
   // Omit missing names rather than rejecting issue creation or creating labels.
-  const existingLabels: string[] = []
-  for (const name of labels) {
-    const label = await github(`${path}/labels/${encodeURIComponent(name)}`, token, fetchImpl)
-    if (label.status === 401) return { mode: 'authorize' as const, authorizationPath: ISSUE_LOGIN_PATH, labels, recheck }
-    if (label.status === 404) continue
-    if (!label.ok) throw new IssueError(502, 'github-unavailable')
-    existingLabels.push(name)
+  // Of a choice's names, the first the repository has (`dependencies`, else
+  // `deps`), none once a label taken is among them; a name is read once.
+  const existingLabels: string[] = [], missing = new Set<string>()
+  const taken = (name: string) => existingLabels.some(label => label.toLowerCase() === name.toLowerCase())
+  for (const names of issueLabelChoices(finding, config.githubNewIssueLabels ?? '')) {
+    if (names.some(taken)) continue
+    for (const name of names) {
+      if (missing.has(name.toLowerCase())) continue
+      const label = await github(`${path}/labels/${encodeURIComponent(name)}`, token, fetchImpl)
+      if (label.status === 401) return { mode: 'authorize' as const, authorizationPath: ISSUE_LOGIN_PATH, labels, recheck }
+      if (label.status === 404) { missing.add(name.toLowerCase()); continue }
+      if (!label.ok) throw new IssueError(502, 'github-unavailable')
+      existingLabels.push(name)
+      break
+    }
   }
   return { mode: 'api' as const, token, path, labels: existingLabels, recheck,
     db, findingId: context.findingId, repoId: repository.repoId, repository: targetRepository, repoIds, userId: session.userId }

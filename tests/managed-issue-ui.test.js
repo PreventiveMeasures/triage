@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
 import { state } from '../client/state.ts'
-import { newIssueLabels } from '../common/github-issue-labels.js'
+import { issueLabelChoices, newIssueLabels } from '../common/github-issue-labels.js'
 import { templates } from './_lit.js'
 const { githubIssueUrl } = await import('../ui/view/format.js')
 
@@ -22,14 +22,32 @@ function dialogFixture(t) {
 }
 
 test('prefilled issues encode labels, title and body and deduplicate configured labels', () => {
-  assert.deepEqual(newIssueLabels(false, 'review, DEEPVIEW, , review'), ['deepview', 'review'])
-  assert.deepEqual(newIssueLabels(true, 'review, Security'), ['deepview', 'security', 'review'])
+  assert.deepEqual(newIssueLabels({}, 'review, DEEPVIEW, , review'), ['deepview', 'review'])
+  assert.deepEqual(newIssueLabels({ isSecurity: true }, 'review, Security'), ['deepview', 'security', 'review'])
   for (const security of [false, true]) {
-    const url = new URL(githubIssueUrl('o/r', { title: 'Title & stuff', body: 'Multiline\n#text', labels: newIssueLabels(security, 'triage') }))
+    const url = new URL(githubIssueUrl('o/r', { title: 'Title & stuff', body: 'Multiline\n#text', labels: newIssueLabels({ isSecurity: security }, 'triage') }))
     assert.equal(url.pathname, '/o/r/issues/new')
     assert.equal(url.searchParams.get('title'), 'Title & stuff')
     assert.equal(url.searchParams.get('body'), 'Multiline\n#text')
     assert.equal(url.searchParams.get('labels'), security ? 'deepview,security,triage' : 'deepview,triage')
+  }
+})
+
+const ADVISORY = 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc'
+test('an issue on an advisory asks for dependencies, else deps; the prefilled form is handed both', () => {
+  const finding = { isSecurity: true, advisory: { url: ADVISORY, package: 'x' } }
+  assert.deepEqual(issueLabelChoices(finding, ''), [['deepview'], ['security'], ['dependencies', 'deps']])
+  assert.deepEqual(newIssueLabels(finding, 'triage'), ['deepview', 'security', 'dependencies', 'deps', 'triage'])
+  assert.equal(new URL(githubIssueUrl('o/r', { labels: newIssueLabels(finding, '') })).searchParams.get('labels'), 'deepview,security,dependencies,deps')
+  // The draft opens on the same advisory the labels follow.
+  assert.match(createIssueDraft(finding).body, new RegExp(`^Advisory: ${ADVISORY}$`, 'mu'))
+  // A configured name stays a label of its own, asked for once in the form.
+  assert.deepEqual(issueLabelChoices(finding, 'deps, Dependencies, dependencies'), [['deepview'], ['security'], ['dependencies', 'deps'], ['deps'], ['Dependencies']])
+  assert.deepEqual(newIssueLabels(finding, 'deps, Dependencies'), ['deepview', 'security', 'dependencies', 'deps'])
+  // An advisory without a link opens on the source, and is no dependency issue.
+  for (const other of [{ advisory: { package: 'x' } }, { advisory: { url: 'javascript:alert(1)' } }, { file: 'node_modules/x/a.js' }, null]) {
+    assert.deepEqual(issueLabelChoices(other, ''), [['deepview']])
+    assert.deepEqual(newIssueLabels(other, ''), ['deepview'])
   }
 })
 
