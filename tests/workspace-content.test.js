@@ -43,6 +43,51 @@ test('team bundle lists follow only their current catalog and preserve hidden st
   assert.equal(workspaceContent(state, []), null)
 })
 
+// A list's rows as they read, a cell a column: each row's cells by their
+// class (`workspace-content-` aside), and what each holds, its icons named.
+function rowCells(list) {
+  const named = svg => Object.entries(icons).find(([, icon]) => icon === svg)?.[0].replace(/_ICON_SVG$/u, '') ?? 'svg'
+  return list.split('<li').slice(1).map(row => Object.fromEntries([...row.matchAll(/<span class="workspace-content-(\w+)"[^>]*>([\s\S]*?)<\/span>\s*(?=<span class="workspace-content-|<\/button>)/gu)]
+    .map(([, cell, content]) => [cell, content.replaceAll(/<svg[\s\S]*?<\/svg>/gu, svg => `[${named(svg)}] `).replace(/<img src="\.\/stasis\.svg"[^>]*>/u, '[stasis] ')
+      .replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()])))
+}
+
+test("a team's reports list a line each: its producer's mark, its name and Hidden, its repository by GitHub's mark, its producer", () => {
+  const reports = [{ id: 'a', filename: 'api.json', analyzer: 'claude-security', repoFullName: 'o/r', repoDirectory: 'packages/api', visible: false },
+    { id: 'b', filename: 'web.json', analyzer: null, repoFullName: 'o/web', repoDirectory: '' }, { id: 'c', filename: 'links.json', analyzer: 'links' }]
+  const context = workspaceContent({ currentWorkspace: 'managed-team:t', currentManagedTeam: 't', managedTeams: [{ id: 't', name: 'T', reports }] }, [])
+  const list = templateText(renderWorkspaceContent(context, 'reports'))
+  assert.match(list, /<ul class=workspace-content-list is-reports>/u)
+  const [hidden, shown, ...rest] = rowCells(list)
+  assert.deepEqual(rest, [], 'a links document lists as no report')
+  assert.match(list, /<span class="workspace-content-icon"><svg class="file-icon brand-claude/u, "a Claude Security report by Claude's mark")
+  assert.deepEqual(hidden, { icon: '[svg]', name: 'api.json Hidden', repo: '[GITHUB] o/r/packages/api', producer: 'Claude Security', arrow: '→' })
+  assert.match(list, /<span class="workspace-content-visibility">Hidden<\/span>/u)
+  assert.match(list, /data-workspace-report=b[^>]*>\s*<span class="workspace-content-icon"><svg class="file-icon brand-deepview/u)
+  assert.deepEqual(shown, { icon: '[svg]', name: 'web.json', repo: '[GITHUB] o/web', producer: 'DeepView', arrow: '→' }, "the analyzer's own, DeepView's")
+})
+
+test("a team's bundles list a line each, a column a fact: its kind's mark, its name, its repository, its commit, tag and date, its size, files and lines", () => {
+  const time = Date.UTC(new Date().getUTCFullYear(), 2, 14, 12)
+  const commit = { sha: '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345', github: 'https://github.com/o/r', tags: ['v2.4.0', 'latest'],
+    details: { subject: 'Release', authorName: null, authorLogin: 'alex', authoredAt: time - 1000, committedAt: time } }
+  const bundles = [
+    { id: 's', slug: 's', filename: 'app.stasis', kind: 'stasis', byteSize: 4827136, repoId: 1, repoFullName: 'o/r', repoDirectory: '',
+      summary: { files: 1204, lines: 98231, commit: commit.sha }, commitInfo: commit },
+    { id: 'm', slug: 'm', filename: 'maps.zip', kind: 'sourcemap', byteSize: 512000, repoId: 1, repoFullName: 'o/r', repoDirectory: 'web', visible: false,
+      summary: null, commitInfo: null },
+  ]
+  const context = workspaceContent({ currentWorkspace: 'managed-team:t', currentManagedTeam: 't', managedTeams: [{ id: 't', name: 'T', bundles }] }, [])
+  const list = templateText(renderWorkspaceContent(context, 'bundles'))
+  assert.match(list, /<ul class=workspace-content-list is-bundles>/u)
+  const [stasis, maps] = rowCells(list)
+  assert.deepEqual(stasis, { icon: '[stasis] Stasis', name: 'app.stasis', repo: '[GITHUB] o/r', commit: '[COMMIT] 3f9c2a1', tag: '[TAG] v2.4.0',
+    date: new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), size: '4.6 MiB', files: '1,204 files', lines: '98,231 LoC', arrow: '→' },
+    'Stasis by its mark, named for a screen reader; its first tag')
+  assert.deepEqual(maps, { icon: '[BUNDLE] Sourcemap', name: 'maps.zip Hidden', repo: '[GITHUB] o/r/web', commit: '', tag: '', date: '', size: '500.0 KiB',
+    files: '', lines: '', arrow: '→' }, 'what its catalog does not know, each column empty')
+})
+
 test('workspace titles navigate from Files and bundle lists but are plain text in findings', () => {
   const context = { title: 'Workspace: App' }
   assert.equal(workspaceTitleTemplate(context, 'findings'), context.title)
