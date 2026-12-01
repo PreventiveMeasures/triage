@@ -161,7 +161,8 @@ const counted = (n, noun, nouns = `${noun}s`) => Number.isFinite(n) ? `${n.toLoc
 // under it the repository it is of, by GitHub's mark, and its directory
 // there, and its commit (a report's, its bundle's, where its team lists
 // that); then a report's findings and producer, or a bundle's size, and its
-// files over its lines. One not here says so.
+// files and its lines, each in its place whether known or not, so either
+// stays in its column. One not here says so.
 function contentRowTemplate(kind, item) {
   const report = kind === 'reports'
   const repo = item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : null
@@ -182,8 +183,8 @@ function contentRowTemplate(kind, item) {
       ${item.available ? report ? html`<span class="workspace-content-findings">${counted(item.findings, 'finding')}</span>
           <span class="workspace-content-producer">${PRODUCER_LABELS[item.group] ?? nothing}</span>`
         : html`<span class="workspace-content-size">${Number.isFinite(item.size) ? formatBytes(item.size) : nothing}</span>
-          <span class="workspace-content-counts">${Number.isFinite(item.summary?.files) ? html`<span>${counted(item.summary.files, 'file')}</span>` : nothing}${
-            Number.isFinite(item.summary?.lines) ? html`<span>${item.summary.lines.toLocaleString()} LoC</span>` : nothing}</span>`
+          <span class="workspace-content-counts"><span>${counted(item.summary?.files, 'file')}</span><span>${
+            Number.isFinite(item.summary?.lines) ? `${item.summary.lines.toLocaleString()} LoC` : nothing}</span></span>`
         : html`<span class="workspace-content-stats">Not available locally</span>`}
       <span class="workspace-content-arrow" aria-hidden="true">${item.available ? '→' : nothing}</span>
     </button>

@@ -1716,12 +1716,15 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
    contentRowTemplate), in columns lined up row to row, each row a subgrid:
    its mark; its name, and under it the repository it is of and its commit,
    the two lines in a row no taller than one line of a page's was; then a
-   report's findings and producer, or a bundle's size, and its files over its
-   lines (numbers to the right); its arrow. */
+   report's findings and, set apart, its producer, or a bundle's size and,
+   set apart, its files and lines (numbers to the right): over each other,
+   or with room for them (a size container, below), side by side, each a
+   column of its own; its arrow. Spaced by its cells' margins, so a column
+   a list leaves empty takes no room. */
 .workspace-content-list:is(.is-reports, .is-bundles) {
+  container: content-list / inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) max-content max-content auto;
-  column-gap: .75rem;
 
   & > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   & .workspace-content-row {
@@ -1733,7 +1736,7 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 
     & > :is(svg, img) { display: block; width: 16px; height: 16px; }
   }
-  & .workspace-content-label { gap: 1px; }
+  & .workspace-content-label { gap: 1px; margin-left: .75rem; }
   & .workspace-content-name {
     overflow: hidden;
     line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
@@ -1759,12 +1762,27 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   }
   & .workspace-content-date { flex-shrink: 0; }
   & .workspace-content-commit code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .68rem; }
+  & :is(.workspace-content-findings, .workspace-content-size) { margin-left: .75rem; }
+  & :is(.workspace-content-producer, .workspace-content-counts) { margin-left: 2rem; }
   & :is(.workspace-content-findings, .workspace-content-size, .workspace-content-counts) {
     text-align: right; font-variant-numeric: tabular-nums;
   }
-  & .workspace-content-counts { display: grid; }
+  & .workspace-content-counts { display: grid; grid-column: 4; }
+  & .workspace-content-arrow { grid-column: -2; margin-left: .75rem; }
   /* One not here, which says so in their place. */
-  & .workspace-content-stats { grid-column: 3 / -2; margin-left: 0; text-align: left; }
+  & .workspace-content-stats { grid-column: 3 / -2; margin-left: .75rem; text-align: left; }
+}
+/* A bundle's lines, a column of their own where they stand beside its files. */
+.workspace-content-list.is-bundles {
+  grid-template-columns: auto minmax(0, 1fr) max-content max-content max-content auto;
+}
+
+@container content-list (width >= 48rem) {
+  .workspace-content-list.is-bundles .workspace-content-counts {
+    grid-column: 4 / span 2; grid-template-columns: subgrid;
+
+    & > :last-child { margin-left: 1.75rem; }
+  }
 }
 
 /* A team's dependencies to review (team-dependencies.js): sub-tabs drawn as
