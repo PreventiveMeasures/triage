@@ -6,8 +6,9 @@ import { managedBundleRoute, managedTabLocation, managedTeamBundleEntries } from
 import { npmPackageRoute } from './npm-package.js'
 import { repositoryCodeRoute } from './repository-code.js'
 import { setManagedWorkspace } from '../../client/managed/workspace.js'
-import { DEPENDENCY_TABS, managedRouteForIds } from '../../common/managed/routes.js'
-import { canScanTeamRisk } from '../../common/managed/roles.ts'
+import { DEPENDENCY_TABS, managedRouteForIds, parseManagedRoute } from '../../common/managed/routes.js'
+import { managedTeamTabShown } from './managed-sidebar.js'
+import { plainClick } from './activity-reads.js'
 import { LINKS_KIND, adoptRepoUrlFor, analyzeContent, computeLinkHint, deleteBundle, deleteFile, deleteWorkspace, dropBundleFromHashIndex, ensureTriageLoaded, getSecureItem, getWorkspaceAppMetadata, isManagedUiMode, listBundles, listFiles, listWorkspaces, loadRepoUrlFor, parseLinkedFindings, pruneOrphanTriage, readFile, readFileBytes, removeCount, removeSecureItem, saveBundle, saveFile, saveRepoUrlFor, setBundleWorkspace, setCount, setReportWorkspace, setSecureItem, state, workspaceAppCacheToken } from '#client/index.js'
 import { closeWorkspace as closePresence, deleteBundleFromRemote, deleteFromRemote as deletePresence, holdLocalChangeChecks, isInRemoteOrCached, openWorkspace as openPresence, putFile, triageSync } from './client-sync.js'
 import { openImportConflictDialog, openSyncDownloadDialog } from './lazy-dialogs.js'
@@ -547,10 +548,10 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false
   const view = `workspace-${kind}`
   const parent = managed ? state.managedTeams.find(team => team.id === id) : listWorkspaces().find(workspace => workspace.id === id)
-  // A team's dependencies, only where its reader reviews them in it; its
-  // risk, only where they manage it.
-  if (!parent || kind === 'dependencies' && (parent.dependencyReview !== true || !DEPENDENCY_TABS.has(tab))) return false
-  if (kind === 'risk' && !canScanTeamRisk(state.managedSession)) return false
+  // A team's tab, only where its page shows it (managedTeamTabShown): its
+  // dependencies where its reader reviews them in it, its risk where they
+  // manage it and it has repositories to scan.
+  if (!parent || !managedTeamTabShown(parent, state.managedSession, kind) || kind === 'dependencies' && !DEPENDENCY_TABS.has(tab)) return false
   if (managed && history && managedHistory.active) {
     return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab, pullReview } : {} }, state.managedTeams))
   }
@@ -1235,10 +1236,14 @@ dropZone.addEventListener('click', (e) => {
   const managedPage = e.target.closest('[data-managed-page]')
   if (managedPage) { void navigateToAdminPage(managedPage.dataset.managedPage); return }
   if (e.target.closest('[data-managed-login]')) { void managedLogin(state.managed?.loginPath); return }
-  const team = e.target.closest('[data-managed-team]')
-  if (team) {
-    const selected = state.managedTeams.find((candidate) => candidate.id === team.dataset.managedTeam)
-    if (selected) void switchToManagedTeam(selected)
+  // A team card's link, the route it names opened here; held with a key, it
+  // opens as the browser would, in another tab or window.
+  const link = e.target.closest('a[data-team-card-link]')
+  if (link) {
+    const route = plainClick(e) && managedHistory?.active ? parseManagedRoute(new URL(link.href)) : null
+    if (!route) return
+    e.preventDefault()
+    void managedHistory.navigate(link.dataset.repositoryName ? { ...route, repo: link.dataset.repositoryName } : route)
     return
   }
   const workspace = e.target.closest('[data-landing-workspace]')

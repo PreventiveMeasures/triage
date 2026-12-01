@@ -81,7 +81,7 @@ Build the UI with `pnpm build` before starting a managed or combined server.
 | --- | --- |
 | `/` | Team landing and login |
 | `/team/:team[/{files,reports,bundles,repositories}]` | A team's findings, files, reports, bundles or repositories |
-| `/team/:team/risk` | A team's Risk, scanning its repositories as it opens (manager or admin) |
+| `/team/:team/risk` | A team's Risk, scanning its repositories as it opens (manager or admin, of a team with repositories) |
 | `/team/:team/dependencies[/:tab]` | A team's Dependencies: `versions`, `branch`, `reviews`, or none for Pull requests |
 | `/team/:team/dependencies/review/:repoId/:number` | A pull request's versions reviewed together, of a repository the team's Dependencies reach |
 | `/team/:team/report/:report[/files]` | A report's findings or files |
@@ -116,7 +116,7 @@ Where that copy is gone, not the user's to open, or without the finding, the nea
 Access and serving:
 
 - Manage pages require a manager or admin, and the admin pages require an admin.
-- A team's Risk tab requires a manager or admin, and is hidden from anyone else.
+- A team's Risk tab requires a manager or admin and a team with repositories, and is hidden otherwise.
 - Team, report and team bundle URLs require the user's access to that team.
 - A page the user cannot open returns to the landing page, as does a finding link whose finding is in no report they can open.
 - Finding triage history requires an authenticated `triage`, `manage` or `admin` role and access to the finding.

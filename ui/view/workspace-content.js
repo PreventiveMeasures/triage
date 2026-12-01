@@ -3,7 +3,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
-import { managedTeamFindings } from './managed-sidebar.js'
+import { managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { REPO_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
@@ -22,11 +22,11 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
     }))
     const session = state.managedSession
-    // `risk` where the reader scans its risk, a scan theirs alone: another
-    // session's or role's scans afresh.
+    // `risk` where its Risk shows (managedTeamTabShown), a scan the
+    // reader's alone: another session's or role's scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
-      repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true,
-      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
+      repositories: teamRepositories(team, reports, bundles, canReadRepositoryCode(session)), dependencyReview: managedTeamTabShown(team, session, 'dependencies'),
+      risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -41,26 +41,22 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   }
 }
 
-// A team's repositories, one by each it links (`repos`, its links by name
-// and path), with the paths it is linked by, none where it is linked whole,
-// and how many of its `reports` and `bundles` are in it. `browsable` where
-// the reader may open their code (repository-code.js).
-function teamRepositories(repos, reports, bundles, browsable) {
-  const repositories = new Map()
-  for (const { repoId, fullName, path } of repos) {
-    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [], reports: 0, bundles: 0, available: browsable }
-    if (path) repository.paths.push(path)
-    repositories.set(repoId, repository)
-  }
-  const named = new Map([...repositories.values()].map(repository => [repository.name, repository]))
+// A team's repositories (managedTeamRepositories), with how many of its
+// `reports` and `bundles` are in each. `available` where the reader may open
+// their code (repository-code.js).
+function teamRepositories(team, reports, bundles, browsable) {
+  const repositories = managedTeamRepositories(team).map(repository => ({ ...repository, reports: 0, bundles: 0, available: browsable }))
+  const named = new Map(repositories.map(repository => [repository.name, repository]))
+  const byId = new Map(repositories.map(repository => [repository.repoId, repository]))
   for (const report of reports) if (named.has(report.repoFullName)) named.get(report.repoFullName).reports++
-  for (const bundle of bundles) if (repositories.has(bundle.repoId)) repositories.get(bundle.repoId).bundles++
-  return [...repositories.values()]
+  for (const bundle of bundles) if (byId.has(bundle.repoId)) byId.get(bundle.repoId).bundles++
+  return repositories
 }
 
 // What a team shows, the tab of each, and the view it is (Files is its
 // findings' too); its dependencies only where its reader reviews them in it,
-// its risk only where they scan it (canScanTeamRisk).
+// its risk only where they scan it and it has repositories to
+// (managedTeamTabShown).
 const TEAM_TABS = [['findings', 'Findings'], ['reports', 'Reports'], ['bundles', 'Bundles'], ['repositories', 'Repositories'], ['dependencies', 'Dependencies'],
   ['risk', 'Risk']]
 const teamTabShown = (kind, context) => kind === 'dependencies' ? context.dependencyReview : kind === 'risk' ? context.risk != null : true
@@ -121,7 +117,7 @@ function repositoryRowTemplate(item) {
     <span class="workspace-content-stats">${stats}</span>
     ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}`
   return html`<li>${item.available ? html`<button type="button" class="workspace-content-row" data-workspace-repository=${item.repoId}
-    data-repository-name=${item.name} data-repository-path=${item.paths.length === 1 ? item.paths[0] : ''}>${content}</button>`
+    data-repository-name=${item.name} data-repository-path=${item.codePath}>${content}</button>`
     : html`<div class="workspace-content-row">${content}</div>`}</li>`
 }
 
@@ -142,7 +138,8 @@ export function renderWorkspaceContent(context, kind) {
   // bundle can't (repository-risk.js installTooltips).
   if (kind === 'risk' && context.scope === 'team') {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
-      ${context.risk == null ? html`<p class="workspace-content-empty">Only the team’s managers and admins scan its risk.</p>`
+      ${context.risk == null ? html`<p class="workspace-content-empty">${canScanTeamRisk(context.session)
+        ? 'This team has no repositories to scan.' : 'Only the team’s managers and admins scan its risk.'}</p>`
         : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}
           .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)}</section>`
   }

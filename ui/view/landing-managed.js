@@ -1,26 +1,76 @@
 import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { BUNDLE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
-import { getPublicShare } from '../../client/managed/public-share.js'
-import { managedTeamFindings } from './managed-sidebar.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
+import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
+import { canReadRepositoryCode } from '../../common/managed/roles.ts'
+import { managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from './managed-sidebar.js'
 
 let pendingLanding = null
 
-// What a team's header counts (workspace-content.js): its reports (links
-// documents aside), bundles and repositories. A team with any has a card,
-// which counts them, after its findings where its catalog counts them.
-function teamCounts(team) {
-  return { reports: team.reports.filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
-    repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
+// A card's link to `href`, whose route a plain click opens in place
+// (ingest.js), `repo` naming its repository for its header while it opens;
+// where the catalog can't name its URL, the same content, no link.
+const cardLink = (className, href, content, repo = nothing) => href
+  ? html`<a class=${className} href=${href} draggable="false" data-team-card-link data-repository-name=${repo}>${content}</a>`
+  : html`<span class=${className}>${content}</span>`
+
+const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
+
+const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
+
+// A team's page, by its URL, where the catalog's slugs name it; a public
+// link's token kept in its fragment, as navigation keeps it.
+function teamPageHref(team, teams, page) {
+  const path = managedRoutePath(managedRouteForIds(page === 'findings' ? { view: 'findings', teamId: team.id, reportId: null }
+    : { view: `workspace-${page}`, teamId: team.id }, teams))
+  return path ? publicSharePath(path) : null
 }
 
-function teamStats(team) {
-  const count = (n, noun, nouns = `${noun}s`) => `${n.toLocaleString()} ${n === 1 ? noun : nouns}`
-  const findings = managedTeamFindings(team.app)
-  const { reports, bundles, repositories } = teamCounts(team)
-  return [findings == null ? null : count(findings, 'finding'), reports ? count(reports, 'report') : null,
-    bundles ? count(bundles, 'bundle') : null, repositories ? count(repositories, 'repository', 'repositories') : null].filter(Boolean).join(' · ')
+// The line under a card's team name, a link: the one repository the team
+// covers, by name beside GitHub's mark, to its code where the reader may read
+// it, as its Repositories tab opens it; several, by how many beside a
+// repository's mark, to that tab, as is one whose code the reader may not read.
+function teamRepositoriesTemplate(team, teams, session) {
+  const repositories = managedTeamRepositories(team)
+  if (repositories.length === 0) return nothing
+  const only = repositories.length === 1 ? repositories[0] : null
+  const content = html`${appMarkup(only ? GITHUB_ICON_SVG : REPO_ICON_SVG)}<span>${only ? only.name : `${repositories.length.toLocaleString()} repositories`}</span>`
+  const code = only && canReadRepositoryCode(session) ? managedRoutePath({ view: 'repository-code', repoId: only.repoId, commit: null, path: only.codePath }) : null
+  return code ? cardLink('managed-team-repositories', code, content, only.name) : cardLink('managed-team-repositories', teamPageHref(team, teams, 'repositories'), content)
+}
+
+// A card's other links, each a tab of its team's page where its header shows
+// it (managedTeamTabShown): its lists, Reports and Bundles, counting theirs,
+// where it has any; and its tools, Dependencies and Risk.
+function teamLinks(team, session) {
+  const { reports, bundles } = managedTeamCounts(team)
+  return {
+    lists: [{ page: 'reports', label: 'Reports', count: reports, icon: REPORT_ICON_SVG }, { page: 'bundles', label: 'Bundles', count: bundles, icon: BUNDLE_ICON_SVG }]
+      .filter(link => link.count > 0),
+    tools: [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }, { page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }]
+      .filter(link => managedTeamTabShown(team, session, link.page)),
+  }
+}
+
+// A team's card: its name, over the repositories it covers; its lists and
+// its tools, each a column of the two where it has both; then its main
+// button, its findings, counted where its catalog counts them, opened from
+// anywhere on the card but its other links.
+function teamCardTemplate(team, teams, session) {
+  const { lists, tools } = teamLinks(team, session)
+  const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
+    teamPageHref(team, teams, link.page), html`${appMarkup(link.icon)}<span>${link.label}</span>${countPill(link.count)}`))}</div>` : nothing
+  return html`<div class="managed-team-card" role="group" aria-label=${team.name}>
+    <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
+    <div class="managed-team-copy">
+      <strong class="managed-team-name">${team.name}</strong>
+      ${teamRepositoriesTemplate(team, teams, session)}
+    </div>
+    ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
+    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${CHEVRON}`)}
+  </div>`
 }
 
 export function updateManagedLanding(options) {
@@ -49,7 +99,7 @@ export function updateManagedLanding(options) {
   if (localCopy) localCopy.textContent = serverMode === 'local' ? 'Review locally in your browser.' : 'Review locally in your browser. Sync across devices when you need it.'
   if (!managed || deferLanding) { render(nothing, slot); return }
   const canManage = session?.role === 'admin' || session?.role === 'manage'
-  const nonemptyTeams = teams.filter(team => Object.values(teamCounts(team)).some(Boolean))
+  const nonemptyTeams = sortManagedTeams(teams).filter(team => Object.values(managedTeamCounts(team)).some(Boolean))
   render(session == null && getPublicShare() ? html`<section class="managed-login"><h1>Public link unavailable</h1><p>This link is invalid, has been revoked, or public sharing is disabled.</p></section>`
   : session == null ? html`
     <section class="managed-login">
@@ -77,16 +127,7 @@ export function updateManagedLanding(options) {
     </div>
     ${nonemptyTeams.length > 0 ? html`
       <nav class="managed-team-list" aria-label="Teams">
-        ${repeat(nonemptyTeams, (team) => team.id, (team) => html`
-          <button type="button" class="managed-team-button" data-managed-team=${team.id}>
-            <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
-            <span class="managed-team-copy">
-              <strong>${team.name}</strong>
-              <span>${teamStats(team)}</span>
-            </span>
-            <svg class="managed-team-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
-          </button>
-        `)}
+        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session))}
       </nav>
     ` : html`<p class="managed-landing-empty">No team reports are available yet.</p>`}
     <nav class="managed-content-links" aria-label="Content and activity">

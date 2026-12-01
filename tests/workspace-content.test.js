@@ -113,12 +113,12 @@ test("a team's header is its title, its findings' bar and its tabs, each countin
 })
 
 test("a team's Risk tab is its managers' and admins' alone, last, scanning the team as Manage's Risk does, one page a team and reader", () => {
-  const team = { id: 'a', name: 'A', reports: [], bundles: [], repos: [] }
-  const read = session => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: [team], managedSession: session }, [])
+  const team = { id: 'a', name: 'A', reports: [], bundles: [], repos: [{ repoId: 1, fullName: 'o/a', path: null }] }
+  const read = (session, teams = [team]) => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: teams, managedSession: session }, [])
   for (const role of ['admin', 'manage']) {
     const context = read({ id: 's', role })
     assert.equal(context.risk, JSON.stringify(['a', 's', role]), role)
-    assert.match(text(teamHeaderTemplate(context, 'findings')), /data-action=workspace-repositories>Repositories<span class="n">0<\/span><\/button><button[^>]*aria-selected=false\s+data-action=workspace-risk>Risk<\/button><\/div>/u,
+    assert.match(text(teamHeaderTemplate(context, 'findings')), /data-action=workspace-repositories>Repositories<span class="n">1<\/span><\/button><button[^>]*aria-selected=false\s+data-action=workspace-risk>Risk<\/button><\/div>/u,
       `${role}: last, counting none`)
     const shown = text(renderWorkspaceContent(context, 'risk'))
     assert.match(shown, /<bundle-slide-header[^]*aria-selected=true\s+data-action=workspace-risk>Risk</u, `${role}: under the team's header`)
@@ -133,6 +133,15 @@ test("a team's Risk tab is its managers' and admins' alone, last, scanning the t
     assert.match(shown, /Only the team’s managers and admins scan its risk\./u)
   }
   assert.notEqual(read({ id: 's', role: 'admin' }).risk, read({ id: 't', role: 'admin' }).risk, 'another reader\'s scan is their own')
+  // A team with no repositories has none to scan, nor a Risk tab to scan them on.
+  for (const role of ['admin', 'manage']) {
+    const context = read({ id: 's', role }, [{ ...team, repos: [] }])
+    assert.equal(context.risk, null, role)
+    assert.doesNotMatch(text(teamHeaderTemplate(context, 'findings')), /workspace-risk/u, role)
+    const shown = text(renderWorkspaceContent(context, 'risk'))
+    assert.doesNotMatch(shown, /managed-admin-repo-risk/u, role)
+    assert.match(shown, /This team has no repositories to scan\./u, role)
+  }
 })
 
 test('report lists match workspace membership and expose missing local files without opening them', () => {

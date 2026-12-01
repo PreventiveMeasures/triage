@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, managedTeamCollapses, managedTeamFindings } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -23,6 +23,47 @@ test('managed sidebar filters loaded filenames case-insensitively and keeps thei
   assert.equal(result[1].team, teams[1], 'a shared bundle retains the clicked team')
   assert.equal(result[0].reports[0], teams[0].reports[0])
   assert.equal(result[0].bundles[0], shared)
+})
+
+test('managed teams list by their reports, links documents aside, then their repositories, else in the catalog order', () => {
+  const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
+  const catalog = Object.freeze([
+    Object.freeze({ id: 'none', name: 'None' }),
+    Object.freeze({ id: 'one', name: 'One', reports: [{ id: 'r' }], repos: [repo(1)] }),
+    Object.freeze({ id: 'paths', name: 'Paths', reports: [], repos: [repo(1, 'x'), repo(1, 'y'), repo(2)] }),
+    Object.freeze({ id: 'links', name: 'Links', reports: [{ id: 'l', analyzer: 'links' }, { id: 'm', analyzer: 'links' }], repos: [repo(1)] }),
+    Object.freeze({ id: 'two', name: 'Two', reports: [{ id: 'r' }, { id: 's' }] }),
+    Object.freeze({ id: 'one-wide', name: 'One, wide', reports: [{ id: 'r' }, { id: 'l', analyzer: 'links' }], repos: [repo(1), repo(2), repo(3)] }),
+    Object.freeze({ id: 'one-again', name: 'One again', reports: [{ id: 'r' }], repos: [repo(4)] }),
+  ])
+  assert.deepEqual(managedTeamCounts(catalog[2]), { reports: 0, bundles: 0, repositories: 2 }, 'a repository linked by two paths counts once')
+  assert.deepEqual(sortManagedTeams(catalog).map(team => team.id), ['two', 'one-wide', 'one', 'one-again', 'paths', 'links', 'none'])
+  assert.equal(sortManagedTeams(catalog)[0], catalog[4], 'the catalog\'s own teams, in a new order')
+  assert.deepEqual(sortManagedTeams(null), [])
+})
+
+test('a team\'s Risk shows to its managers and admins, signed in, where it has repositories to scan; its Dependencies where they are reviewed in it', () => {
+  const linked = { id: 'a', repos: [{ repoId: 1, fullName: 'o/a', path: 'x' }] }
+  for (const role of ['admin', 'manage']) {
+    assert.equal(managedTeamTabShown(linked, { role }, 'risk'), true, role)
+    assert.equal(managedTeamTabShown({ id: 'a', repos: [] }, { role }, 'risk'), false, `${role}: no repositories`)
+    assert.equal(managedTeamTabShown({ id: 'a' }, { role }, 'risk'), false, `${role}: none listed`)
+    assert.equal(managedTeamTabShown(linked, { role, publicShare: true }, 'risk'), false, `${role}: a public link`)
+  }
+  for (const session of [{ role: 'triage' }, { role: 'view' }, { role: 'none' }, null]) assert.equal(managedTeamTabShown(linked, session, 'risk'), false, JSON.stringify(session))
+  assert.equal(managedTeamTabShown({ ...linked, dependencyReview: true }, { role: 'view' }, 'dependencies'), true)
+  assert.equal(managedTeamTabShown(linked, { role: 'admin' }, 'dependencies'), false, 'not reviewed in it')
+  for (const tab of ['findings', 'reports', 'bundles', 'repositories']) assert.equal(managedTeamTabShown({ id: 'a' }, null, tab), true, tab)
+})
+
+test('a team\'s repositories, each once with the paths it is linked by, open their code at their one path, else at their root', () => {
+  const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
+  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), repo(2), repo(1, 'y'), repo(3, 'z')] }), [
+    { repoId: 1, name: 'o/1', paths: ['x', 'y'], codePath: '' },
+    { repoId: 2, name: 'o/2', paths: [], codePath: '' },
+    { repoId: 3, name: 'o/3', paths: ['z'], codePath: 'z' },
+  ])
+  assert.deepEqual(managedTeamRepositories({}), [])
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {

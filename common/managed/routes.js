@@ -333,7 +333,7 @@ export function resolveManagedRoute(route, teams, adminBundles = []) {
   const { teamSlug, reportSlug, ...rest } = route
   const matches = teams.filter(team => team.slug === teamSlug)
   const team = teamSlug && matches.length === 1 ? matches[0] : null
-  const ids = new Set(teams.flatMap(entry => entry.reports ?? []).filter(report => report.slug === reportSlug).map(report => report.id))
+  const ids = reportSlug == null ? new Set() : new Set(teams.flatMap(entry => entry.reports ?? []).filter(report => report.slug === reportSlug).map(report => report.id))
   const reportId = reportSlug != null && ids.size === 1 ? [...ids][0] : null
   // A finding's link has to name its finding alone. Its team and report are
   // where it was copied, and its reader may hold the finding elsewhere: each

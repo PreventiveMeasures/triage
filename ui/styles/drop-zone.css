@@ -171,8 +171,9 @@
 
 .managed-team-list { display: grid; gap: .5rem; }
 
-/* The landing's card buttons: a team, a managed page, a workspace. */
-.managed-team-button,
+/* The landing's cards: a team, a managed page, a workspace; a team's lit
+   while its main button is. */
+.managed-team-card,
 .managed-content-card,
 .landing-workspace {
   display: flex; align-items: center;
@@ -182,16 +183,16 @@
   font: inherit; text-align: left; cursor: default;
   transition: background .12s, border-color .12s;
 
-  &:hover { background: var(--surface-active); border-color: var(--muted); }
+  &:hover:not(.managed-team-card),
+  &:has(.managed-team-findings:hover) { background: var(--surface-active); border-color: var(--muted); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
-.managed-team-button {
+.managed-team-card {
+  position: relative;
   gap: .875rem;
-  width: 100%;
   padding: .9rem 1rem;
   border-radius: var(--ui-radius, 10px);
-  transition: background .12s, border-color .12s, transform .12s;
 }
 
 .managed-team-icon {
@@ -204,13 +205,98 @@
 }
 
 .managed-team-copy {
-  display: flex; flex: 1; min-width: 0; flex-direction: column; gap: .25rem;
-
-  & strong { overflow-wrap: anywhere; font-size: .9375rem; font-weight: 600; }
-  & span { color: var(--muted); font-size: .75rem; }
+  display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: .25rem;
+  min-width: 8rem;
 }
 
-.managed-team-arrow { color: var(--muted); flex-shrink: 0; }
+.managed-team-name { overflow-wrap: anywhere; font-size: .9375rem; font-weight: 600; }
+
+/* Its links but its main button sit above that button's reach. */
+.managed-team-repositories,
+.managed-team-links { position: relative; z-index: 1; }
+
+.managed-team-repositories {
+  display: inline-flex; align-items: center; gap: .35rem;
+  max-width: 100%;
+  color: var(--muted); font-size: .75rem;
+  text-decoration: none; cursor: default;
+
+  & svg { width: 12px; height: 12px; flex-shrink: 0; }
+  & span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &:is(a):hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+}
+
+/* Its other links, a tab of the team each: its lists, counting theirs, then
+   its tools, each pair a column. A column reaches into the card's padding,
+   so the card is no taller for it; all are as wide, as are its main
+   buttons, so they line up card to card. */
+.managed-team-links { display: flex; align-items: center; gap: .5rem; }
+
+.managed-team-stack {
+  display: grid; gap: .25rem;
+  min-width: 7.5rem;
+  margin-block: -.25rem;
+}
+
+/* Its buttons: its other links and its main one, counting in a pill. */
+.managed-team-link,
+.managed-team-findings {
+  display: flex; align-items: center;
+  color: var(--text);
+  border: 1px solid var(--border);
+  line-height: 1; white-space: nowrap;
+  text-decoration: none; cursor: default;
+  transition: background .12s, border-color .12s;
+
+  & .n {
+    color: var(--muted); background: rgb(from var(--text) r g b / .08);
+    border-radius: 999px;
+    font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  &:is(a):hover {
+    background: var(--surface-active); border-color: var(--muted);
+
+    & .n { color: var(--text); }
+  }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+.managed-team-link {
+  gap: .375rem;
+  height: 1.5rem;
+  padding: 0 .5rem;
+  background: color-mix(in srgb, var(--bg) 40%, var(--surface));
+  border-radius: var(--ui-radius, 6px);
+  font-size: .75rem; font-weight: 500;
+
+  & svg { width: 13px; height: 13px; flex-shrink: 0; }
+  & .n { min-width: 1.125rem; margin-left: auto; padding: .125rem .35rem; font-size: .625rem; text-align: center; }
+}
+
+/* Its main button, its findings, centered at its end, set apart from its
+   other links: opened from anywhere on the card but those. */
+.managed-team-findings {
+  gap: .45rem; flex-shrink: 0;
+  min-width: 10rem; height: 2.25rem;
+  margin-left: 1.9375rem;
+  padding: 0 .625rem 0 .875rem;
+  background: color-mix(in srgb, var(--text) 5%, var(--surface));
+  border-radius: var(--ui-radius, 7px);
+  font-size: .8125rem; font-weight: 600;
+
+  &::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius, 10px); }
+  & .n { padding: .2rem .45rem; font-size: .6875rem; }
+  & svg { flex-shrink: 0; margin-left: auto; color: var(--muted); }
+}
+
+/* Too narrow for its other links beside it, a card sets them in a row of
+   their own under its name, its main button staying at its end. */
+@container (width < 820px) {
+  .managed-team-card { flex-wrap: wrap; row-gap: .625rem; }
+  .managed-team-links { flex-wrap: wrap; order: 1; flex-basis: 100%; gap: .25rem; }
+  .managed-team-stack { display: flex; gap: .25rem; min-width: 0; margin-block: 0; }
+}
 
 .managed-landing-empty {
   margin: 0; padding: 1rem 1.1rem;
