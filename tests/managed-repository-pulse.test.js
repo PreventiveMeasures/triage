@@ -202,6 +202,20 @@ test('what a walk found gone on from, no page kept: one cut short read on where 
   assert.deepEqual([rewritten.complete, rewritten.commits.length, rewritten.commits.some(commit => commit.sha === shaOf(0))], [true, 601, false])
 })
 
+test('a walk of a year past YEAR_COMMITS kept, a shorter period takes of it only as far back as it needs: whole, not too many', async t => {
+  const now = Date.UTC(2026, 9, 15, 12)
+  const asked = github(t, { commits: [] })
+  // 36 minutes apart, forty a day, all within the year.
+  const known = new Map(Array.from({ length: YEAR_COMMITS + 100 }, (_, at) => [shaOf(at), { sha: shaOf(at), parents: [shaOf(at + 1)], subject: '', authorName: null,
+    authorLogin: null, committedAt: now - at * 36 * 60_000, additions: 0, deletions: 0, authoredAt: null, authorZone: null }]))
+  const since = now - 300 * DAY
+  const year = await yearCommits('org/repo', 'token', shaOf(0), since, pages(), globalThis.fetch, since, () => {}, known)
+  assert.deepEqual([year.complete, year.tooMany], [false, true], 'the year too many')
+  const weeks = await yearCommits('org/repo', 'token', shaOf(0), since, pages(), globalThis.fetch, now - 14 * DAY, () => {}, known)
+  assert.deepEqual([weeks.complete, weeks.tooMany, weeks.commits.length, graphQueries(asked)], [true, undefined, 562, 0],
+    'two weeks of forty a day, and the one beneath where it stops, none asked of GitHub')
+})
+
 test('a commit dated before the year whose parent is dated in it, its clock behind, is read on from all the same', async t => {
   const now = Date.UTC(2026, 9, 15, 12)
   const commits = chain(300, now, DAY)

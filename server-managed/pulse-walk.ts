@@ -56,7 +56,9 @@ export async function yearCommits(fullName: string, token: string, head: string,
   // Those within it, and the parents beneath them read past it, where a walk stops.
   const walked = () => onEdge([...found.values()], within)
   const parentsUnread = () => [...new Set([...found.values()].filter(within).flatMap(commit => commit.parents))].filter(sha => !found.has(sha) && !tried.has(sha))
-  // Those of `shas` found before taken, and those beneath them: whether any was.
+  // Those of `shas` found before taken, and those beneath them as far back
+  // as it needs, no further, as a walk reading them stops: whether any was.
+  const needed = (commit: HistoryCommit) => within(commit) && (need <= since || commit.committedAt === null || commit.committedAt >= need)
   const take = (shas: string[]) => {
     const waiting = shas.filter(sha => known.has(sha) && !found.has(sha))
     const any = waiting.length > 0
@@ -64,7 +66,7 @@ export async function yearCommits(fullName: string, token: string, head: string,
       const commit = known.get(sha)!
       if (found.has(sha)) continue
       found.set(sha, commit)
-      if (within(commit)) for (const parent of commit.parents) if (known.has(parent) && !found.has(parent)) waiting.push(parent)
+      if (needed(commit)) for (const parent of commit.parents) if (known.has(parent) && !found.has(parent)) waiting.push(parent)
     }
     return any
   }
@@ -72,12 +74,6 @@ export async function yearCommits(fullName: string, token: string, head: string,
   let windowed = false
   let starts = [head]
   while (starts.length > 0) {
-    if (take(starts)) {
-      told(read())
-      if (read() > YEAR_COMMITS) return { complete: false, read: read(), tooMany: true, walked: walked() }
-      starts = parentsUnread()
-      continue
-    }
     // Those not read yet, the head before any, else the parents of those
     // read, no later than the newest of them (but for a clock behind): read
     // whole after it.
@@ -85,6 +81,12 @@ export async function yearCommits(fullName: string, token: string, head: string,
     const from = found.size === 0 ? Number.POSITIVE_INFINITY : Math.max(Number.NEGATIVE_INFINITY, ...[...found.values()]
       .filter(commit => commit.parents.some(sha => unread.has(sha))).map(commit => commit.committedAt ?? Number.POSITIVE_INFINITY))
     if (need > since && from < need) return { complete: true, commits: [...found.values()].filter(dated), passed: passed(), from, walked: walked() }
+    if (take(starts)) {
+      told(read())
+      if (read() > YEAR_COMMITS) return { complete: false, read: read(), tooMany: true, walked: walked() }
+      starts = parentsUnread()
+      continue
+    }
     if (queries >= YEAR_QUERIES) return { complete: false, read: read(), tooMany: false, walked: walked() }
     // The pages kept read first; once past them, the rest read at once by
     // when its commits were made (history-windows.ts windowsOn), as far back
