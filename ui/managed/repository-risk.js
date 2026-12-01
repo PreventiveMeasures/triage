@@ -313,7 +313,9 @@ export function ownerOf(repos) {
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
 // `[name, versions]`, there, beside it. Its owner left out where all share
-// `owner` (shownUsed), but in what it is named to assistive technology.
+// `owner` (shownUsed), but in what it is named to assistive technology. A
+// reference used through another (`via`, the Actions tab's), by GitHub's
+// mark, its owner left out alike.
 function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used)
@@ -322,6 +324,10 @@ function lockfileLink(used, links, alerts, chains, owner) {
       class="risk-clip risk-used-in" data-tooltip=${`${shown}\n${alertSaid(alert)}`}>${shown}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
   const link = links.get(used)
+  if (link?.via) {
+    const via = shownUsed(link.via, owner)
+    return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${via}>${via}</span></span>`
+  }
   const href = link?.href
   const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${shown}>${shown}</span>`
   if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
@@ -474,7 +480,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   _loadChoices() {
     if (this.team) return
-    return this._loadCollection('teams', 'teams', fetchTeams, data => { this._choices = data })
+    return this._loadCollection('teams', 'teams', fetchTeams, data => { this._choices = data; this._changed() })
   }
 
   willUpdate(changed) {
@@ -1531,7 +1537,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         ${this._kindToggle('Show rows', Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [label]]) => [filter, label])), filters, this._actionFilter,
           filter => { this._actionFilter = filter })}
         ${this._search(rows.length, counts[this._actionKind], 'rows', 'name')}`)}
-      ${this._table(rows, empty, html`<th>Uses</th><th>Pinned to</th><th>Findings</th><th class="risk-used-column">Used in</th>`, row => row.key, row => this._actionRow(row, owner))}
+      ${this._table(rows, empty, html`<th class="risk-half">Uses</th><th>Pinned to</th><th>Findings</th><th class="risk-half">Used in</th>`, row => row.key,
+        row => this._actionRow(row, owner))}
     </section>`
   }
 
@@ -1547,17 +1554,38 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // pulls in. Then its findings and where it is used.
   _actionRow(row, owner = null) {
     const href = row.kind === 'action' ? referenceHref(row) : null
-    // A commit cut short, as GitHub shows one; the whole key in its tooltip.
+    // A commit cut short, as GitHub shows one; the whole key in its tooltip,
+    // as an owner the app is installed on cases it (_casing).
     const ref = row.key.replace(/^[^@]*@/u, '').replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
-    const name = row.kind === 'action' ? html`<span data-tooltip=${row.key}>${row.key.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
+    const shown = this._casing()(row.key)
+    const name = row.kind === 'action' ? html`<span data-tooltip=${shown}>${shown.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
     const status = row.line?.error ? failure(row.line) : row.kind === 'action' && !row.line ? this._pending('Resolving…', 'Not resolved') : nothing
     return html`<tr>
       <td class="risk-uses"><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
         ? html`<a class="risk-name mono" href=${href} target="_blank" rel="noopener noreferrer">${name}</a>` : html`<span class="mono">${name}</span>`}</span></td>
-      <td class="mono">${pinnedTo(row.line) ?? status}</td>
+      <td class="mono risk-pinned">${pinnedTo(row.line) ?? status}</td>
       <td>${row.findings.length > 0 ? findingsCell(row.findings) : row.line && !row.line.error ? html`<span class="risk-none">None found</span>` : nothing}</td>
-      <td>${this._actionUsedIn(row.usedIn, owner, `action\0${row.key}`)}</td>
+      <td class="risk-used-half">${this._actionUsedIn(row.usedIn, owner, `action\0${row.key}`)}</td>
     </tr>`
+  }
+
+  // A reference's key as GitHub cases it where its repository, or else its
+  // owner, is one the app is installed on (_choices) or a scan read, as keys
+  // keep both in lowercase (risk/actions/uses.js usesKey):
+  // `preventivemeasures/setup@v1` as `PreventiveMeasures/setup@v1`. Another
+  // as it is. Made once until what the scan or the app lists changes.
+  _casing() {
+    return this._derived('casing', () => {
+      const names = [...this._choices?.repos ?? [], ...this._repos.values()].map(({ fullName }) => fullName).filter(name => typeof name === 'string' && name.includes('/'))
+      const repos = new Map(names.map(name => [name.toLowerCase(), name]))
+      const owners = new Map(names.map(name => name.split('/')[0]).map(owner => [owner.toLowerCase(), owner]))
+      return key => {
+        const [, owner, repo, rest] = /^([^/@\s]+)\/([^/@\s]+)(.*)$/su.exec(key) ?? []
+        if (!owner) return key
+        const known = repos.get(`${owner}/${repo}`.toLowerCase())
+        return known ? `${known}${rest}` : owners.has(owner.toLowerCase()) ? `${owners.get(owner.toLowerCase())}/${repo}${rest}` : key
+      }
+    }, true)
   }
 
   // A file's line, linked on GitHub at the commit read, or a reference naming
@@ -1565,7 +1593,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _actionUsedIn(usedIn, owner, key) {
     const links = new Map()
     const used = usedIn.map(({ repo, path, line, via }) => {
-      if (via) return `via ${via}`
+      if (via) {
+        const named = this._casing()(via)
+        links.set(`via ${named}`, { via: named })
+        return `via ${named}`
+      }
       const { fullName = String(repo), commit } = this._repos.get(repo) ?? {}
       const text = `${fullName}/${path}:${line}`
       if (commit) links.set(text, { href: `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}` })

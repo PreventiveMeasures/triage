@@ -1278,7 +1278,8 @@ function fixtureActions(): RiskFixtureLine[] {
           title: 'tj-actions/changed-files through 45.0.7 allows remote attackers to discover secrets by reading actions logs', versions: ['v45'] },
         { id: 'remote-script', severity: 'high', file: 'action.yml', line: 20 }, { id: 'hosts', severity: 'critical', tag: 'Exfiltration', services: ['webhook-site'], file: 'action.yml', line: 21 }] }),
     action('someone/deploy-action@0123456789abcdef0123456789abcdef01234567 # v2.1.0', { commit: '0123456789abcdef0123456789abcdef01234567', at: 'sha', tags: [],
-      findings: [{ id: 'imposter-commit', severity: 'critical' }, { id: 'comment-mismatch', severity: 'high', comment: 'v2.1.0', tags: [] }] }),
+      findings: [{ id: 'imposter-commit', severity: 'critical' }, { id: 'comment-mismatch', severity: 'high', comment: 'v2.1.0', tags: [] },
+        { id: 'deprecated-runtime', severity: 'low', using: 'node16', file: 'action.yml', line: 4 }] }),
   ]
 }
 

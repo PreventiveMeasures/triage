@@ -50,7 +50,7 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.match(text, /aria-pressed=false @click=\(\) => choose\(kind\)>Steps<span class="n">2<\/span>/u, 'its toggle told by its label alone, no tooltip')
   assert.deepEqual(page._metrics().filter(({ label }) => label === 'Repositories' || label.startsWith('Actions')).map(({ label, value, of, split }) => [label, value, of, split]),
     [['Repositories', 1, 1, [['workflows', 1, 1]]], ['Actions', 3, 3, undefined], ['Actions flagged', 3, undefined, undefined]], 'the workflows read told with the repositories')
-  assert.match(text, /<th>Uses<\/th><th>Pinned to<\/th><th>Findings<\/th>/u)
+  assert.match(text, /<th class="risk-half">Uses<\/th><th>Pinned to<\/th><th>Findings<\/th><th class="risk-half">Used in<\/th>/u)
   assert.match(text, /<td class="risk-uses"><span class="risk-package">[^]*?curl -fsSL https:\/\/x\/i\.sh \| bash/u, 'a step\'s command in a cell that wraps')
   assert.match(text, /<td class="risk-uses"><span class="risk-package">(?:(?!<\/td>)[^])*<a class="risk-name mono"/u, 'a reference\'s, alike')
   const rows = page._actions.rows('all')
@@ -63,7 +63,7 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.match(text, /data-tooltip=github-rate-limited|GitHub rate limit reached/u, 'one that couldn\'t be resolved says why')
   assert.match(text, /@c{7} # v4\.2\.0<\/span>/u, 'a commit cut short')
   assert.match(text, /tag → b{7} \(v1\)/u)
-  assert.match(text, /Remote script<span class="risk-in-code">in code<\/span>/u, 'a finding of its own code told so')
+  assert.match(text, /Remote script <span class="risk-in-code">in code<\/span>/u, 'a finding of its own code told so')
   assert.doesNotMatch(text, /workflow · 3 findings/u, 'the repositories\' lockfiles listed at first')
   page._files = 'workflows'
   page._filesOpen = true
@@ -160,6 +160,26 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
     'one not found, as a finding is: its tooltip what it is')
 })
 
+test('a reference of an owner the app is installed on is named as GitHub cases it, where it is used through another too, by GitHub\'s mark', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'actions', _actionFilter: 'all' })
+  for (const line of LINES) page._apply(line)
+  page._choices = { teams: [], repos: [{ repoId: 9, fullName: 'Third/Tools' }] }
+  page._changed()
+  let text = templateText(page.render())
+  assert.match(text, /<span data-tooltip=Third\/party@v1>Third\/party<span class="risk-version">@v1<\/span><\/span>/u, 'its owner as the app lists it, its repository as the key keeps it')
+  assert.match(text, /<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=Third\/party@v1>Third\/party@v1<\/span><\/span>/u,
+    'used through it, by GitHub\'s mark, cased alike')
+  assert.match(text, /<span data-tooltip=actions\/checkout@c{40} # v4\.2\.0>actions\/checkout</u, 'another owner\'s as the key keeps it')
+  const owned = page._actionUsedIn([{ via: 'org/shared@v1' }], 'org', 'k')
+  assert.match(templateText(owned), /^<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=\/shared@v1>\/shared@v1<\/span>/u,
+    'of the owner every repository scanned shares, that owner left out, as of a place')
+  page._choices = { teams: [], repos: [{ repoId: 9, fullName: 'Third/Party' }] }
+  page._changed()
+  text = templateText(page.render())
+  assert.match(text, /<span data-tooltip=Third\/Party@v1>Third\/Party<span class="risk-version">/u, 'a repository the app lists, wholly as it is cased')
+})
+
 test('a comment beside a pin its commit doesn\'t hold says the tags on it, and the branch it names without it', () => {
   const shown = finding => /data-tooltip=([^]*?) \.tooltipContent=([^]*)>Comment mismatch</u.exec(templateText(findingsCell([{ id: 'comment-mismatch', severity: 'high', ...finding }]))).slice(1)
   const [said, tip] = shown({ comment: 'v1.0.0', tags: ['v1.1.0'] })
@@ -171,7 +191,7 @@ test('a comment beside a pin its commit doesn\'t hold says the tags on it, and t
 })
 
 test('a finding\'s tooltip says what it is in a line, its code as code, and what it found beside its labels', () => {
-  const [said, tip] = /data-tooltip=([^]*?) \.tooltipContent=([^]*)>Script injection</u.exec(templateText(findingsCell([
+  const [said, tip] = /data-tooltip=([^]*?) \.tooltipContent=([^]*)>Script injection <span class="risk-in-code">/u.exec(templateText(findingsCell([
     { id: 'script-injection', severity: 'critical', expression: 'github.event.pull_request.title', file: 'action.yml', line: 12 }]))).slice(1)
   assert.equal(said, 'Script injection · Critical\nAn expression anyone can set, in a script: its value runs as code.\nExpression: ${{ github.event.pull_request.title }}\nIn: action.yml, line 12')
   assert.match(tip, /^<div class="advisory-tip"><div class="advisory-tip-head"><div class="advisory-tip-meta"><span>Script injection<\/span><\/div><span\s+class="advisory-tip-chips"><span class=advisory-tip-chip is-critical>Critical<\/span>/u,
@@ -181,4 +201,7 @@ test('a finding\'s tooltip says what it is in a line, its code as code, and what
   assert.match(described, /<div class="advisory-tip-title">Passes every secret to another owner’s reusable workflow \(<code>secrets: inherit<\/code>\)\.<\/div>/u, 'code in what it is as code')
   const [hosts] = /data-tooltip=([^]*?) \.tooltipContent=/u.exec(templateText(findingsCell([{ id: 'hosts', severity: 'critical', tag: 'Exfiltration', services: ['webhook-site'] }]))).slice(1)
   assert.match(hosts, /\nHosts: webhook\.site$/u, 'a service by its name')
+  const old = templateText(findingsCell([{ id: 'deprecated-runtime', severity: 'low', using: 'node16', file: 'action.yml', line: 4 }]))
+  assert.match(old, /data-tooltip=Old Node\.js 16 · Low\n[^\n]*\nRuns on: runs\.using: node16\nIn: action\.yml, line 4 /u, 'an old Node.js by its version, what it runs on as code')
+  assert.match(old, />Old Node\.js 16 <span class="risk-in-code">in code<\/span><\/li>/u, 'a space before where it is, as copied too')
 })
