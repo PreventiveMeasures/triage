@@ -27,7 +27,7 @@ import { openRepositoryItemDialog } from './lazy-dialogs.js'
 import { icon } from './repository-tiles.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { dialogTabs } from './header-tabs.js'
-import { verdictIcon, verdictLabels } from './npm-review-presentation.js'
+import { yoursMark, yoursSaid } from './npm-review-presentation.js'
 import { withCompare } from './compare-load.js'
 import { reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { githubUser, githubUserName, knowGithubUsers } from './github-users.js'
@@ -393,9 +393,6 @@ const prioritized = (items, of = item => item) => items.toSorted((a, b) => rank(
 // The first of `names`, and how many more there are.
 const few = (names, more = names.length - 1) => `${names[0]}${more > 0 ? ` +${more}` : ''}`
 
-// The reader's own review of a version: its verdict, and whether partial.
-const yoursSaid = ({ status, partial }) => `${verdictLabels[status]}${partial ? ', partial' : ''}`
-
 // A version's row tooltip: its name and version whole, patched tagged; where
 // it is from other than npm's registry; its patch's hash and file; its
 // review; the pull request listing it (`under`); the reviews it lacks; the
@@ -466,7 +463,7 @@ export function versionRow(pkg, review, { others = [], adders = false, elsewhere
     ${lacking.length > 0 ? html`<span class="team-deps-lacks">${few(lacking)}</span>` : nothing}
     ${inReview.length > 0 ? html`<span class="team-deps-elsewhere">${few(inReview)}</span>` : nothing}
     ${unnamed.length > 0 ? html`<span class="team-deps-also">${adders ? few(unnamed) : `+${others.length}`}</span>` : nothing}
-    ${pkg.yours ? html`<span class="team-deps-yours" role="img" aria-label=${`Your review: ${yoursSaid(pkg.yours)}`}>${verdictIcon(pkg.yours.status)}</span>` : nothing}`
+    ${pkg.yours ? yoursMark(pkg.yours) : nothing}`
   const behind = lacks.length > 0 ? ' is-behind' : ''
   return html`<li>${href ? html`<a class="team-deps-row${behind}" href=${href} target="_blank" rel="noopener noreferrer" data-tooltip=${named} .tooltipContent=${tip}>${label}</a>`
     : html`<span class="team-deps-row${behind}" data-tooltip=${named} .tooltipContent=${tip}>${label}</span>`}</li>`

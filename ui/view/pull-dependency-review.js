@@ -7,7 +7,7 @@ import { live } from 'lit/directives/live.js'
 import { loadNpmVersion } from './npm-package.js'
 import { ReviewTab } from './npm-review.js'
 import { patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-review-view.js'
-import { reviewBadge, reviewProgress, reviewTitle } from './npm-review-presentation.js'
+import { reviewBadge, reviewProgress, reviewTitle, yoursMark } from './npm-review-presentation.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { npmComparisonSource } from './npm-compare-source.js'
 import { depsCount, pullDependencies, reviewableVersions, staleReviews, subscribePullDependencies, unreachedMark, versionKey } from './pull-dependencies.js'
@@ -66,7 +66,7 @@ function packageRow(unit) {
       <span class="pull-review-package-name">${pkg.name}</span><span class="pull-review-package-version">${target
         ? `${target.name === pkg.name ? target.version : `${target.name}@${target.version}`} → ` : 'new '}${pkg.version}</span>${unit._patch
         ? html`<span class="team-deps-patched">patched</span>` : nothing}</span>${unreachedMark(pkg)}
-    ${shown ? reviewBadge(shown) : nothing}
+    ${shown?.publishedAt != null && shown.revokedAt === null ? yoursMark({ status: shown.status, partial: summary.coverage === 'partial' }) : shown ? reviewBadge(shown) : nothing}
     <npm-delta .name=${pkg.name} .version=${pkg.version} .base=${target?.version ?? '(empty)'} .baseName=${target?.name ?? pkg.name} .patch=${unit._patch}></npm-delta>
     <span class="bundle-compare-code-dir-count">${unit.status === 'ready' ? `${summary.checkedFiles}/${summary.totalFiles}` : unit.status === 'error' ? '!' : '…'}</span>`
 }
