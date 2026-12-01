@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadTeamReports, loadTeamReportsResponse, teamFindingIds, teamSourcePaths } from '../server-managed/team-reports.ts'
+import { readTeamResponse } from './_team-response.js'
 
 function fixture(pathCount, description = '') {
   const content = Buffer.from(JSON.stringify({ findings: [{ id: 'finding', description, evidence: Array.from({ length: pathCount }, (_, i) => ({ file: `src/${i}.js` })) }] }))
@@ -21,7 +22,7 @@ function fixture(pathCount, description = '') {
     get reads() { return reads },
     get snapshotReads() { return snapshotReads },
     load: team => loadTeamReports(db, store, snapshot(team)),
-    response: team => loadTeamReportsResponse(db, store, snapshot(team)),
+    response: (team, part) => loadTeamReportsResponse(db, store, snapshot(team), part),
     ids: team => teamFindingIds(db, store, 'session', team, 'report'),
     paths: team => teamSourcePaths(db, store, 'session', team, 'report'),
   }
@@ -31,7 +32,7 @@ test('warm team responses reuse encoded JSON without parsing or serializing repo
   const h = fixture(2, 'Finding €😀 and escaped "quotes"\n')
   const body = await h.response('team')
   const reports = await h.load('team')
-  assert.equal(body.toString(), JSON.stringify({ reports }))
+  assert.deepEqual(readTeamResponse(JSON.parse(body.toString())).reports, reports)
   const stringify = JSON.stringify
   t.mock.method(JSON, 'parse', () => assert.fail('warm HTTP responses must not parse reports'))
   t.mock.method(JSON, 'stringify', (value, ...args) => {
@@ -55,8 +56,9 @@ test('members whose snapshots agree share one workspace build, and other grants 
   assert.equal(reads, 1)
   const narrower = await loadTeamReportsResponse(db, store, snapshot('third', 'view', false))
   assert.equal(reads, 2)
-  assert.deepEqual(JSON.parse(narrower.toString()).reports[0].data.findings.map(f => f.id), ['own'])
-  assert.deepEqual(JSON.parse(body.toString()).reports[0].data.findings.map(f => f.id), ['own', 'dependency'])
+  const ids = sent => readTeamResponse(JSON.parse(sent.toString())).reports[0].data.findings.map(f => f.id)
+  assert.deepEqual(ids(narrower), ['own'])
+  assert.deepEqual(ids(body), ['own', 'dependency'])
 })
 
 test('object readers cannot mutate concurrent or cached team response bodies', async () => {
@@ -87,6 +89,19 @@ test('encoded report caching stays bounded by bytes as well as snapshot count', 
   const before = await large.response('large')
   assert.deepEqual(await large.response('large'), before)
   assert.equal(large.reads, 2, 'oversized bodies remain usable without being retained')
+})
+
+test('a workspace whose whole reports are too large to keep keeps its board\'s copy and trees, which open its view again reading none of its reports', async () => {
+  const large = fixture(1, 'x'.repeat(17 * 1024 * 1024))
+  const [lite, trees] = [await large.response('large', 'lite'), await large.response('large', 'trees')]
+  assert.equal(large.reads, 1)
+  assert.equal(await large.response('large', 'lite'), lite)
+  assert.equal(await large.response('large', 'trees'), trees)
+  assert.equal(large.reads, 1, 'the board\'s copy and trees kept')
+  await large.response('large')
+  await large.response('large')
+  assert.equal(large.reads, 3, 'the whole reports built again each time, as they cannot be kept')
+  assert.deepEqual(await large.response('large', 'lite'), lite, 'their builds keeping the same board\'s copy')
 })
 
 test('visibility eviction includes the incoming snapshot and permits exactly the total limit', async () => {

@@ -3,6 +3,7 @@
 // regular expressions and comments, set apart from their code, what of their
 // blanks a minifier drops, which files are scripts node runs, and each
 // offset's line.
+import { stretched } from './characters.js'
 
 // Code minified into lines shorter than NPM_LONG_LINE: outside its strings and
 // comments (`/* @__PURE__ */`), its lines average more than anyone writes and
@@ -17,20 +18,27 @@ const MINIFIED_SPACES = .01
 const REGEX = '\uE000'
 // A template's text, after its backtick or a substitution's `}`, to its end
 // or the next substitution's `${`.
-const TEMPLATE_TEXT = String.raw`(?:[^\x60\\$]|\\(?:\r\n|[\s\S])|\$(?!\{))*(?:\x60|\$\{|(?![\s\S]))`
+const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?!\{)`)}(?:\x60|\$\{|(?![\s\S]))`
+// A string, to its quote or its line's end; and a regular expression's part:
+// a character, an escape or a class, to its `]` or as far as it goes (its
+// line's end), so it ends one way.
+const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$)`
+const REGEX_PART = () => String.raw`[^/\\[\n]|\\.|\[${stretched(String.raw`[^\]\\\n]|\\.`)}(?:\]|(?![^\\\n]|\\.))`
 // JavaScript's strings, templates (to a substitution's `${`, as jsMatchAll
 // reads one) and regular expressions (the first group) and its comments, a
 // regular expression read where `context` (a lookbehind) says one starts.
 // A hashbang, the file's first line (`#!/usr/bin/env node`), a comment, after
 // a byte order mark too, which node's ES module loader drops first. A
 // string's or template's escape may be a line continuation (`\` before a line
-// break, CRLF's whole).
+// break, CRLF's whole in a string, whose LF would end it).
 // Linear on any text: a regular expression's context looked back on only
 // before a `/`, a comment's leading blanks taken only from where they start,
 // and what is left open read to where it would end, a string or a regular
 // expression its line's end, a template or a comment the text's, rather than
-// tried again from each later quote or slash.
-const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*(?:\]|(?=\\?$)))+(?:\/[a-z]*|(?=\\?$))|"(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*(?:"|$)|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*(?:'|$)|\x60${TEMPLATE_TEXT})|(?<![ \t])[ \t]*(?:\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|\/\/.*|(?<![\s\S])\uFEFF?#!.*)[ \t]*`
+// tried again from each later quote or slash; each run of their text read a
+// stretch at a time (stretched), as one loop over megabytes runs out of stack.
+const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:${REGEX_PART()})${stretched(REGEX_PART)}(?:\/[a-z]*|(?=\\?$))|${STRING('"')}|${STRING("'")}|\x60${TEMPLATE_TEXT})`
+  + String.raw`|(?<![ \t])[ \t]*(?:\/\*${stretched(String.raw`[^*]|\*(?!\/)`)}(?:\*\/|(?![\s\S]))|\/\/${stretched('.')}|(?<![\s\S])\uFEFF?#!${stretched('.')})[ \t]*`
 // A regular expression first where a value starts (after `=>`, `...`, an
 // operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a
 // quote in it (`/["']/`) starts no string; after a `)` or `}` too where it
@@ -122,8 +130,8 @@ function startsLine(text, at) {
 // last the rest whole as a string's, template's or regular expression's
 // text, so nothing node runs is hidden whichever way it reads it. Linear, as
 // the literals of a kind never overlap.
-const ANY_LITERAL = /(?<!\\)("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*(?:"|$)|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*(?:'|$)|\u0060(?:[^\u0060\\]|\\[\s\S])*(?:\u0060|(?![\s\S])))/gmu
-const REST = /([\s\S]*)/uy
+const ANY_LITERAL = new RegExp(String.raw`(?<!\\)(${STRING('"')}|${STRING("'")}|\u0060${stretched(String.raw`[^\u0060\\]|\\[\s\S]`)}(?:\u0060|(?![\s\S])))`, 'gmu')
+const REST = new RegExp(`(${stretched(String.raw`[\s\S]`)})`, 'uy')
 function* readAny(text, own, from) {
   const next = (pattern, at) => {
     if (pattern === null) return null
@@ -366,7 +374,7 @@ export function minifiedAverage(whole, { matchAll, droppable, needed }) {
 // extension), a byte order mark before it or not, as node runs one after it
 // as an ES module (in a `"type": "module"` package).
 const SCRIPT = /\.[cm]?[jt]sx?$/iu
-const NODE_HASHBANG = /^\uFEFF?#!.*\bnode\b/u
+const NODE_HASHBANG = new RegExp(String.raw`^\uFEFF?#!${stretched('.')}\bnode\b`, 'u')
 // Whether a file (its path and text) is a script, as SCRIPT and NODE_HASHBANG
 // tell, or as node runs it whatever its name (`script`, npm/files.js
 // npmLoadedScripts).

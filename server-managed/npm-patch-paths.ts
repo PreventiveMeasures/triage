@@ -1,6 +1,7 @@
 // Paths as git writes them in a diff's headers (npm-patch.ts parsePatch):
 // quoted as C writes a string where they need it, prefixed `a/` and `b/`.
 import { Buffer } from 'node:buffer'
+import { NPM_PATH_FOLDS } from '../risk/index.js'
 import { NpmPackageError } from './npm-packages.ts'
 
 const unreadable = () => new NpmPackageError(422, 'patch-unreadable')
@@ -54,4 +55,32 @@ export function namesBoth(rest: string, before: string, after: string): boolean 
   if (first === undefined || !rest.startsWith(`${first} `)) return false
   const second = rest.slice(first.length + 1)
   return unquoted(first) === `a/${before}` && unquoted(second) === `b/${after}`
+}
+
+// A path every pnpm takes as written: none of its names starts or ends in
+// whitespace, which pnpm 10 and 11 trim off a path, or is `node_modules`, in
+// which pnpm 12 may leave out a file a patch creates.
+export const isPlainPath = (path: string) => path.split('/').every(name => name === name.trim() && name.toLowerCase() !== 'node_modules')
+
+// Takes each path a patch creates or renames a file to, refusing one macOS or
+// Windows may take for another spelled otherwise (NPM_PATH_FOLDS): one of the
+// package's `paths`, a directory of one, or one taken before. So `License`
+// beside `LICENSE`, or `Lib/a.js` beside `lib/`, which pnpm versions may
+// write over the other, or into it.
+export function pathClaims(paths: Iterable<string>): (path: string) => void {
+  // By each fold, the spelling of each path and directory; '' for several.
+  const spelled = NPM_PATH_FOLDS.map(() => new Map<string, string>())
+  const take = (path: string, claim: boolean) => {
+    for (let at = path.indexOf('/'); ; at = path.indexOf('/', at + 1)) {
+      const name = at === -1 ? path : path.slice(0, at)
+      for (const [i, fold] of NPM_PATH_FOLDS.entries()) {
+        const key = fold(name), was = spelled[i]!.get(key)
+        if (claim && was !== undefined && was !== name) throw unreadable()
+        spelled[i]!.set(key, was === undefined || was === name ? name : '')
+      }
+      if (at === -1) return
+    }
+  }
+  for (const path of paths) take(path, false)
+  return path => take(path, true)
 }

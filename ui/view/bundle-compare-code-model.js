@@ -5,9 +5,9 @@
 // highlighted markup. Lines are numbered from zero, a final newline ending
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
-import { blocksHold, changeBlocks, textLines } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
 
-export { textLines }
+export { diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines }
 
 // Unchanged lines kept on each side of a change, as `diff -u` keeps them.
 export const DIFF_CONTEXT = 3
@@ -32,45 +32,6 @@ export function lineDiff(before, after, { ignoreWhitespace = false, changes = nu
   const noEol = { a: before !== '' && !before.endsWith('\n'), b: after !== '' && !after.endsWith('\n') }
   // `words` keeps the marks of each pair a render asks for.
   return { a, b, blocks, ...markedCounts(blocks, marks), noEol, words: new Map() }
-}
-
-// The lines `blocks` add and remove, those that are one of `marks` (as many
-// lines on either side) counted apart (`renamed`), their indexes `marked`.
-export function markedCounts(blocks, marks) {
-  const told = new Set((marks ?? []).map(({ a0, a1, b0, b1 }) => `${a0},${a1},${b0},${b1}`))
-  const marked = new Set()
-  let additions = 0, deletions = 0, renamed = 0
-  blocks.forEach(({ a0, a1, b0, b1 }, i) => {
-    if (told.has(`${a0},${a1},${b0},${b1}`) && a1 - a0 === b1 - b0) {
-      marked.add(i)
-      renamed += b1 - b0
-    } else {
-      additions += b1 - b0
-      deletions += a1 - a0
-    }
-  })
-  return { additions, deletions, renamed, marked }
-}
-
-// A file that changed in types alone but for what runs (type-only.js
-// typeProof), its types set aside: `before` and `after` the texts of each
-// side's lines that run (`runs`, `otherRuns`, `[from, to)` each), diffed in
-// place of the files'; `lineOf` each of their lines' line in its file, and
-// `lines` the file's count, for diffRows to show where the types stand. Null
-// where that would hide no change or leave none to show.
-export function typeFolds(before, after, { runs, otherRuns }) {
-  const side = (text, ranges) => {
-    const lineOf = [], lines = textLines(text)
-    for (const [from, to] of ranges) for (let i = from; i < Math.min(to, lines.length); i++) lineOf.push(i)
-    const run = lineOf.map(i => lines[i]), shown = new Set(lineOf)
-    // A last line with no newline after it stays so where it is shown.
-    const open = text !== '' && !text.endsWith('\n') && lineOf.at(-1) === lines.length - 1
-    return { text: run.length === 0 ? '' : `${run.join('\n')}${open ? '' : '\n'}`, lineOf, lines: lines.length, run: run.join('\n'),
-      types: lines.filter((_, i) => !shown.has(i)).join('\n') }
-  }
-  const a = side(before, runs), b = side(after, otherRuns)
-  if (a.types === b.types || a.run === b.run) return null
-  return { before: a.text, after: b.text, lineOf: { a: a.lineOf, b: b.lineOf }, lines: { a: a.lines, b: b.lines } }
 }
 
 // Rows of a diff of a file's lines that run (typeFolds), with a `types` row
@@ -132,25 +93,7 @@ export function fileLineCounts(before, after) {
 // `blocks`, found with it, pair as unchanged lines that differ.
 export const hidesWhitespace = (before, after, blocks) => !blocksHold(before, after, blocks)
 
-// The files a view hides whitespace changes in, their lines' indentation
-// alone (changeBlocks' `leading`): JS/TS, JSON, CSS, HTML/XML, PHP, shell and
-// the brace languages, where indentation means nothing outside a string or
-// text that runs over lines, which is not read (a template's, a heredoc's,
-// `<pre>`). Anything else (Python's or YAML's indentation, a Makefile's tabs)
-// shows all of it. Told by the format a stasis bundle records, else by
-// extension, or by a whole #! line known to run Node, Deno, Bun or a shell.
-const INSENSITIVE_FORMATS = new Set(['module', 'commonjs', 'module-typescript', 'commonjs-typescript', 'json', 'xml', 'php', 'shell', 'gradle', 'cmake',
-  'solidity', 'rust', 'java', 'kotlin', 'objc', 'objcpp', 'swift', 'c', 'cpp', 'c-header', 'cpp-header', 'pbxproj'])
-const INSENSITIVE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx|json5?|jsonc|css|scss|less|html?|xhtml|xml|svg|php|sh|bash|zsh|c|h|cc|cpp|cxx|hh|hpp|hxx|java|kts?|go|rs|cs|swift)$/u
-const INSENSITIVE_SCRIPTS = new Set([
-  '#!/usr/bin/env node', '#! /usr/bin/env node', '#!/usr/bin/node', '#!/usr/local/bin/node', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '#!/usr/bin/env bun',
-  '#!/bin/sh', '#! /bin/sh', '#!/bin/sh -e', '#!/usr/bin/env sh', '#!/bin/bash', '#! /bin/bash', '#!/bin/bash -e', '#!/usr/bin/env bash',
-  '#!/bin/zsh', '#!/usr/bin/env zsh', '#!/bin/dash',
-])
-export function whitespaceInsensitive(path, text = '', format = undefined) {
-  if (typeof format === 'string') return INSENSITIVE_FORMATS.has(format)
-  return INSENSITIVE.test(path.toLowerCase()) || (typeof text === 'string' && INSENSITIVE_SCRIPTS.has(text.split('\n', 1)[0]))
-}
+export { whitespaceInsensitive } from '../../common/whitespace-insensitive.js'
 
 // What hiding whitespace, indentation alone, would hide between two texts:
 // whether it hides a change (`hides`), and whether one mixes kinds of blank

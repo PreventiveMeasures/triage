@@ -10,7 +10,7 @@ import { revalidationLinks, securityLinks } from '../common/security-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { managedTeamView } from '../common/managed/team-app.js'
-import { expandFindingValues, findingValueIndex } from '../common/managed/finding-values.js'
+import { packTeamReports, unpackTeamReport } from '../common/managed/finding-values.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
@@ -36,28 +36,37 @@ const REPORT_CACHE_BYTES = 16 * 1024 * 1024
 // the board (`lite`), its reports' file trees apart, and its team's catalog
 // summary (team-app.ts).
 type EncodedWorkspace = { reports: Buffer; lite: Buffer; trees: Buffer; summary: TeamWorkspaceSummary }
+// One as kept: without its whole reports where they would not fit
+// (retainReports).
+type RetainedWorkspace = Omit<EncodedWorkspace, 'reports'> & { reports?: Buffer }
 export type TeamResponsePart = 'reports' | 'lite' | 'trees'
 // The part a team's `reports` or `trees` route asks for.
 export const teamResponsePart = (route: string, url: URL): TeamResponsePart =>
   route === 'trees' ? 'trees' : url.searchParams.get('lite') === '1' ? 'lite' : 'reports'
-const reportCaches = new WeakMap<ManagedDb, Map<string, EncodedWorkspace>>()
-const encodedBytes = ({ reports, lite, trees }: EncodedWorkspace) => reports.length + lite.length + trees.length
+const reportCaches = new WeakMap<ManagedDb, Map<string, RetainedWorkspace>>()
+const encodedBytes = ({ reports, lite, trees }: RetainedWorkspace) => (reports?.length ?? 0) + lite.length + trees.length
 // A workspace's report reads at once. Its reports' sizes are bounded together
 // before any is read, and each is held parsed till the build ends, so more at
 // once costs only the raw bytes in flight: a cold build of a team's reports
 // is so many storage round trips one after another.
 const WORKSPACE_READS_AT_ONCE = 16
+// Its whole reports, by far its largest part, are kept with the rest where
+// they fit, and left out where they do not: the board's copy and the trees,
+// which a team's view opens on, are kept all the same, so that opening it
+// again reads none of its reports, its whole reports built again apart.
 function retainReports(db: ManagedDb, key: string, encoded: EncodedWorkspace) {
-  if (encodedBytes(encoded) > REPORT_CACHE_BYTES) return
+  let kept: RetainedWorkspace = encoded
+  if (encodedBytes(kept) > REPORT_CACHE_BYTES) { const { reports: _reports, ...rest } = encoded; kept = rest }
+  if (encodedBytes(kept) > REPORT_CACHE_BYTES) return
   let cache = reportCaches.get(db)
   if (!cache) { cache = new Map(); reportCaches.set(db, cache) }
   cache.delete(key)
-  let total = encodedBytes(encoded) + [...cache.values()].reduce((sum, value) => sum + encodedBytes(value), 0)
+  let total = encodedBytes(kept) + [...cache.values()].reduce((sum, value) => sum + encodedBytes(value), 0)
   for (const [oldest, value] of cache) {
     if (total <= REPORT_CACHE_BYTES && cache.size < VISIBILITY_CACHE_MAX_SNAPSHOTS) break
     cache.delete(oldest); total -= encodedBytes(value)
   }
-  cache.set(key, encoded)
+  cache.set(key, kept)
 }
 function visibilityWeight(visible: Visibility): number {
   return [...visible.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
@@ -237,21 +246,23 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
 // `{ reports, links }` as a response sends them, `spent` bytes already
 // counted against the bound; `folded` and its `lens` where the board's copy
 // left out rows App mode does not show (common/managed/finding-detail.js).
-// Its findings' packages and repositories are sent once each, in `values`
-// (common/managed/finding-values.js).
+// The values its reports and their findings tell again and again (their
+// severity, file, model, repository and so on) are sent once each, in
+// `values`, and its findings' field names once for each shape of them, in
+// `keys` (common/managed/finding-values.js).
 function encodeReports(reports: readonly TeamReport[], links: readonly string[][], spent: number,
   { folded = false, lens = null }: { folded?: false | 'rows' | 'app'; lens?: unknown } = {}): Buffer {
   let outputBytes = spent + 14
   const parts = [Buffer.from('{"reports":[')]
-  const values = findingValueIndex()
-  for (const [index, report] of reports.entries()) {
-    const bytes = Buffer.from(JSON.stringify({ ...report, data: values.index(report.data) }))
+  const packed = packTeamReports(reports)
+  for (const [index, report] of packed.reports.entries()) {
+    const bytes = Buffer.from(JSON.stringify(report))
     outputBytes += bytes.length + 1
     if (outputBytes > MAX_REPORT_QUERY_BYTES) throw new TeamReportsError(413, 'batch-too-large')
     if (index) parts.push(Buffer.from(','))
     parts.push(bytes)
   }
-  const tail = JSON.stringify({ ...links.length > 0 ? { links } : {}, ...folded ? { folded, lens } : {}, ...values.values.length > 0 ? { values: values.values } : {} })
+  const tail = JSON.stringify({ ...links.length > 0 ? { links } : {}, ...folded ? { folded, lens } : {}, ...packed.values ? { values: packed.values } : {}, ...packed.keys ? { keys: packed.keys } : {} })
   const suffix = Buffer.from(tail === '{}' ? ']}' : `],${tail.slice(1)}`)
   if (outputBytes + suffix.length > MAX_REPORT_QUERY_BYTES) throw new TeamReportsError(413, 'batch-too-large')
   parts.push(suffix)
@@ -283,9 +294,8 @@ export async function loadTeamSummary(db: ManagedDb, store: BlobStore, snapshot:
 }
 export async function loadTeamReports(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamReport[]> {
   // Object consumers get their own copy, including when sharing a cold load.
-  const body = JSON.parse((await loadTeamReportsResponse(db, store, snapshot)).toString('utf8')) as { reports: TeamReport[]; values?: unknown[] }
-  for (const report of body.reports) expandFindingValues(report.data, body.values)
-  return body.reports
+  const body = JSON.parse((await loadTeamReportsResponse(db, store, snapshot)).toString('utf8')) as { reports: TeamReport[]; values?: unknown; keys?: unknown }
+  return body.reports.map(report => unpackTeamReport(report, body)!)
 }
 async function teamVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<Visibility> {
   // A large snapshot may deliberately remain uncached, or be evicted by

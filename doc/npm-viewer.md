@@ -85,6 +85,8 @@ A file made executable, or no longer, is a changed file too, marked +x or −x: 
 In Code, a JavaScript or TypeScript file that is not text (not UTF-8, or holding a NUL) is told as code node runs all the same, not as a binary file, though no text diff of it is shown.
 
 In Code, the pretty-print toggle is offered wherever formatting changes the diff, and on any JSON file, with its three states, as in Review.
+Where neither side is minified, formatting changes a file's diff where its printed copies' diff, as drawn (indentation set aside while **Hide whitespace** is on), changes fewer lines, or as many with fewer words and marks, a semicolon or quotes say, wherever on a line they are: a line count alone would keep a semicolon added to a line changed otherwise. Lines come first, as marks are counted a block at a time: a file a build rewrote, its diff one block, counts few marks however much in it moved.
+A printed diff draws a blank line that is the copy's layout alone (as the server tells them, see [bundles](./bundles.md#reading-a-bundle)) only where both sides have it between lines left alike, or inside a change: one that one side alone has, or beside a change, is left out, so blank lines alone change nothing. A blank line in a template, a string, JSX text or a comment is drawn as it is. Where the server finds renamed names, the copies are drawn as made.
 For JavaScript minified on both sides, lines that differ only in names the minifier renamed are drawn faint and counted apart.
 **Hide renamed names** gives the old side the new side's names; where either side reads names (`.name`, `.toString`, `.stack`), or a script's top-level names were renamed as its own (globals where it runs as a classic script), a note warns that values may change.
 The viewer draws the server's diff only where its blocks take the old side to the new one as shown.
@@ -141,8 +143,8 @@ The score is out of 100, with four levels:
 - A kept tarball is served only when it matches the sha512, and the shasum where npm lists one, named by the reader's own access-checked registry answer, which is the anonymous one for a public version; a downloaded one is held to them alike.
 - A private version's unpacked files, pretty-printed copies and rename diffs are never kept.
 - A private package's publish times and risk records never reach the database or any cache shared between instances; risk records stay in the instance's memory.
-- Compare's line counts are kept in the database for private versions too, keyed by the tarballs' integrities alone, with no name or content.
-- A public version's line counts against its base, as a team's Dependencies tab shows them, are also kept by the two versions' names for a month, so they're shown without asking npm again.
+- Compare's line counts are kept in the database for private versions too, keyed by the tarballs' integrities.
+- A version's line counts against its base, as a team's Dependencies tab shows them, are also kept by the two versions' names for a month (a patched one's with its patch's hash), so they're shown without asking npm again. A private version's are kept apart and told only with the dependencies of a repository that locks it, to those who read those.
 - A private package's name is never sent to Socket or OSV: both are asked only about packages npm answers for anonymously.
 - A private package has no provenance lookup, no Socket report and no download tier.
 - The publisher is shown by npm account, never by email.

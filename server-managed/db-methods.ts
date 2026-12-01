@@ -799,6 +799,7 @@ function prepareStatements(db: ManagedSql) {
                 SELECT MAX(e.at) AS at FROM managed_finding_triage_event e WHERE e.actor_id = u.id
                 UNION ALL SELECT MAX(a.at) AS at FROM managed_activity a WHERE a.actor_id = u.id
                 UNION ALL SELECT MAX(c.at) AS at FROM managed_finding_comment_event c WHERE c.actor_id = u.id
+                UNION ALL SELECT MAX(r.published_at) AS at FROM managed_dependency_review r WHERE r.user_id = u.id
               ) AS events) AS lastActivity
          FROM managed_user u ORDER BY u.created_at ASC, u.login ASC`,
     ),

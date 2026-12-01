@@ -34,8 +34,10 @@ A review counts where it is:
 - accepting (**Accept** or **Accept with nits**);
 - not revoked.
 
-Each reviewer counts once, and their latest review of a version decides where they stand.
+Each reviewer counts once, and their latest review of a version decides where they stand, whatever it was compared with.
+One whose latest review doesn't accept it (**Request changes** or **Reject**) passes it by none of their earlier reviews.
 A reviewer whose latest review is **Reject** holds the version as rejected, however many others accept it, until they accept it again.
+Of the reviews of one comparison, as one continued in a new review is of its original's, only the latest counts: a full review continued into a partial one passes the version no more.
 
 Where a host reads reviews from pull request comments ([`parseComments`](#parsecomments)), none of this applies: reviews published here count for nothing, and the comments and the host's `lookup` alone decide.
 
@@ -72,6 +74,8 @@ The patch is read only where:
 - the file hashes to the lockfile's hash of it, as pnpm hashes it: a sha256 in hex of its text with its CRLFs read as LFs, any other CR kept;
 - it is as git writes a diff, of no file's bytes (a binary patch), of no mode but 644 and 755, and of no file outside the package;
 - pnpm 10, 11 and 12, which each read a patch their own way, would all install what it shows. So every line is one git writes (blank lines at the end aside), each file's `diff --git` line names its sides' paths, and no rename also creates or deletes its file.
+  Its last line ends in a newline (pnpm 12 alone adds that line without one), no name in a path it names starts or ends in whitespace (pnpm 10 and 11 trim it) or is `node_modules` (pnpm 12 may leave out a file it creates there), and no hunk adds lines with none to find them by past a file's start, as `git diff -U0` writes one (pnpm 10 and 11 add them before the line it names, pnpm 12 after);
+- macOS and Windows would install what it shows: no file it creates or renames to is at a path they may take for another spelled otherwise, as `License` is for `LICENSE` or `Lib/a.js` for `lib/`, one in the package, created by the patch or deleted by it (pnpm versions may write one over the other).
 
 It is applied as pnpm applies it (the patch-package code pnpm 10 bundles): each file it deletes, creates, renames or changes, each hunk found in the file as it was, where its header says, else as many as 20 lines either side, its lines matched but for the whitespace they end in, the lines it keeps left as the file has them, and the lines it adds as the patch has them, CRs and all.
 A hunk saying a file's last line has no newline applies only where the file bears that out.
@@ -174,10 +178,18 @@ The review keeps both versions' shasums as checked, and a review written before 
 
 Publication freezes the review, its changed paths, final verdict and comment included, and the shasums it was published with.
 Its author can publish it to more eligible teams, or **Revoke** it for good, and a revoked review stays visible, labeled revoked.
+Its publication shows in [activity history](./reports.md#activity-history) and counts as its author's Last activity.
 Its page's toolbar shows its author **Copy dependency review** left of its **Published** label, where [`formatDependencyReviews`](#formatdependencyreviews) formats it a comment.
 **Continue in a new review** copies it into a new private review, and never edits the original.
 Each author has one unpublished review per comparison.
 **My reviews** (`/my/reviews`) lists one's unpublished, published and revoked reviews, and discards an unpublished one after a confirmation.
+
+## Reviewing a pull request's versions together
+
+A pull request's card on a team's **Dependencies** tab links (**Review**) to `/team/<slug>/dependencies/review/<repo id>/<number>`, for a repository that tab reaches and a reader who publishes to a counting team.
+Its tree lists the versions the card links to review pages, each by its package and what it is reviewed against, tagged **patched** where pnpm patches it; the one picked holds its changed files, shown as its review page shows them.
+Each version keeps its own draft, written as its review page writes it, so either page continues it.
+**Finalize reviews** gives each draft its own final verdict and final comment, and publishes those every file of which has a verdict, or with **Include partial** on, partial ones too; the pull request's **Copy your dependency reviews** then copies them, as its card's does.
 
 ## A team's Dependencies tab
 
@@ -187,7 +199,7 @@ Where a repository has a `dependencies` label, as Dependabot's pull requests car
 An open pull request without the label is then not listed there, whatever it adds; its tile and its popup still tell its versions' reviews.
 Its sub-tabs are:
 
-- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup.
+- **Pull requests**: those whose versions want reviews or whose review fails, each a card that opens its popup and links to [review its versions together](#reviewing-a-pull-requests-versions-together).
   One into a branch other than the default that adds no version to review is left out, unless its comments review its dependencies.
   A selector orders them newest first (the default), most recently updated first, or fewest versions to review first.
   Pull requests into a branch other than their repository's default are hidden, and their dependencies aren't read, until **All branches** is switched on; each is then read on its own, and its card names the branch it targets.
@@ -214,12 +226,17 @@ A version's tooltip names its reviewers with their avatars and names in the app.
 A patched version stands by its patch, as each patch of it is reviewed apart.
 A version you reviewed yourself, published to a team counting for the repository, ends its row with your latest verdict's icon (a green check for **Accept**), and its tooltip names it, partial ones too, whether or not your review counts there: it marks what you reviewed that still waits on others' reviews or on the host.
 A version with a review of those it needs shows how many (`1/2`), and its tooltip names the reviewers; one with none shows no count.
+Its lines, `+30 −1 (+1,234 −2)`, count each file as Compare draws it with the fewest lines added: as published, with type-only and whitespace changes hidden, or pretty-printed too (a file both versions have); those as published follow, muted, where more.
 Each list shows the versions with a review already (`1/2`, or rejected) first, and those marked **!** (see [Stasis entries](#stasis-entries)) last; on a card, the dimmed ones stay below both.
+A card offers **Copy your dependency reviews** only where they are of some version it doesn't show dimmed: of those it dims alone, they are to be posted on the pull request listing them, as on one adding only versions others list.
 Where some of a card's versions to review are marked **!**, its count says how many Stasis reaches, by Stasis's mark: `3 deps (2 ◆)`, or `1 dep (0 ◆)` for a lone one, which otherwise shows no count; where its pull request adds more than are listed, of those listed, at least that many (`205 deps (150+ ◆)`).
 
 The tab reads all its repositories in one request, and shows each one as soon as the server has read it.
 A repository whose review is off, or that the reader may read only part of, is answered at once, without asking GitHub.
 What the tab read is kept for two minutes; drawn after that, it is shown while it is read again.
+The server also keeps, for each reader, what each repository last told them in full, for a week, under its review's settings as they were.
+The tab opened with nothing read shows that at once, says how old it is (**Shown as read 3 hours ago; reading pull requests again…**), and replaces each repository's as it is read again; nothing is kept of a repository whose read fails, or tells that its review isn't in effect for the reader, and nothing kept is shown after the reader's access to a repository changes.
+A pull request's popup opened meanwhile reads its pull request again rather than show what was kept.
 While it shows and its page is seen, it asks every 30 seconds which of the versions its pull requests list (added, or locked otherwise; one listed since the tab opened that passed since too, lest its review revoked be missed) had reviews, published to a team counting for one of the team's repositories, published (to that team or to one more), or revoked, since it last asked (`POST /api/teams/:id/dependency-reviews/changed`, 2,000 versions a request, from two minutes before its first ask, as what it shows may be that old), and asks again of each pull request listing one of them, shown as it was meanwhile. Only versions it asks about are told, so it lists no other team's reviews of packages the team's pull requests don't lock. A reader's own review, published or revoked in that browser, has the tab read again at once.
 It reads a repository's open pull requests in pages of its own, 50 at a time, asking GitHub only for what its cards show and for the files and commits that tell what each one's lockfiles add.
 A page GitHub fails to answer in time is asked for again with 20, then 5, and the pages after it ask for no more than that.
@@ -228,7 +245,7 @@ Each pull request's dependencies are found by the base and head commits that the
 The list of lockfiles at the default branch's head and at the baseline commit, and each lockfile's versions by its contents, are kept in the database for a month.
 Another server instance then reads none of them from GitHub again, and after a push that changes no lockfile only the list is read again.
 A pull request's popup, and its repository's tiles, reuse what the tab read.
-The line counts on its rows come with the tab's answer, and with a pull request's own read, where they are already counted; public versions' are kept by their names and versions for a month. The rest are asked for 50 at a time.
+The line counts on its rows come with the tab's answer, and with a pull request's own read and a bundle's Overview, where they are already counted: patched versions' and those against another package's version included, and what the server kept of a repository with every count made since. Each is kept by its versions' names (and a patched one's by its patch's hash) for a month once counted, a private version's too: those who read a repository's dependencies are told the counts of what it locks, private or not, as the server reads npm with its one token whoever asks. Only the rest are asked for, 50 at a time, as their rows near the screen; counting a private version for the first time still takes a reader who may read it in the npm viewer.
 
 ## A bundle's dependencies
 
@@ -338,9 +355,15 @@ It receives `reviews`, each entry with:
 | `reviewer`, `publishedAt` | The author's login and the publication time |
 
 It is asked of each of the asker's reviews alone, wherever it is shown to its author.
-For an open pull request, it is asked of all the asker's reviews published to a team counting for its repository of the versions it adds (matched by integrity and patch; where the host has no `parseComments`, only those whole, compared with a version they replaced, or compared with another package's), with `pullRequest` as `{ repository, number }`, for its popup and its card on a team's Dependencies tab to copy.
-Reviews of versions `lookup` already passes are left out, as they want no review there, and so are those the asker's own comments on that pull request already make: one there of the version with the same verdict, whatever the asker commented of it since, or, of a version they reviewed more than once, their latest comment of it standing where their latest review of it does; where none is left, there is nothing to copy, and no button.
+For an open pull request, it is asked of the asker's reviews published to a team counting for its repository of the versions it adds (matched by integrity and patch; where the host has no `parseComments`, only those whole, compared with a version they replaced, or compared with another package's), with `pullRequest` as `{ repository, number }`, for its popup and its card on a team's Dependencies tab to copy.
+Of a version they reviewed more than once, as by **Continue in a new review**, only their latest published review is given, never the ones before it.
+Where that one is compared with a version the pull request doesn't replace (and the host has no `parseComments`), their latest that is compared with one is given instead, but only where both accept the version: after a latest review that doesn't accept it, none is.
+Reviews of versions `lookup` already passes are left out, as they want no review there, and so are those the asker's own comments on that pull request already stand on.
+That is where the latest of their comments' reviews of the version (the first of those as late, as the pull request reads them) counts as the review does: accepting it, with nits or without, as a host may read one comment's verdict for every version it tells; asking for changes; or rejecting it.
+A comment written after the review that doesn't accept the version where the review does leaves it out too, unless that comment tells the review's verdict as well.
+An older comment of the same verdict leaves it in where a later one stands elsewhere, as posting it again sets it right; where none is left, there is nothing to copy, and no button.
 It returns the text to copy, and an empty, null or undefined answer, one over a million characters, or a failure (logged) gives nothing to copy.
+The pull request's answer tells, with it, the versions it is of (`formattedVersions`), whence a team's Dependencies tab [hides its card's button](#a-teams-dependencies-tab) where it copies only versions the card dims.
 It is given only the asker's own published, unrevoked reviews, however it is asked, so another author's review never offers the button.
 
 ## Limits

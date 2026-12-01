@@ -27,7 +27,8 @@ export const reviewContext = (entry, base, patch = null) => ({ ecosystem: 'npm',
 // A review base as the route names it, `(empty)` for none.
 const targetOf = (name, spec) => name ? `${name}@${spec ?? 'latest'}` : '(empty)'
 
-export class NpmReview extends LitElement {
+// The Review tab as a mixin: pull-dependency-review.js runs one per version, headless.
+export const ReviewTab = Base => class extends Base {
   static properties = {
     entry: { attribute: false }, details: { attribute: false }, request: { attribute: false }, session: { attribute: false }, source: { attribute: false },
     _teams: { state: true }, _selectedTeams: { state: true }, _additionalTeams: { state: true },
@@ -53,8 +54,10 @@ export class NpmReview extends LitElement {
     const dialog = this.querySelector('dialog'); if (dialog && !dialog.open) dialog.showModal()
     this._rememberBase()
   }
+  // Whether it is the npm page's review, which that page's route and state follow.
+  get _routed() { return state.bundleDetailsTab === 'review' && state.selectedBundle === this.entry?.integrity }
   _rememberBase() {
-    if (state.bundleDetailsTab !== 'review' || state.selectedBundle !== this.entry?.integrity || !this._context || (!this._activeReview && this._ownPublished.length === 0 && !this._unsaved)) return
+    if (!this._routed || !this._context || (!this._activeReview && this._ownPublished.length === 0 && !this._unsaved)) return
     state.npmReview = { bundle: this.entry.integrity,
       ...(this._context.basePackage ? { reviewPackage: this._context.basePackage, reviewSpec: this._context.baseVersion } : {}),
       ...(this._patch ? { patch: this._patch } : {}), ...(this._context.basePatchHash ? { basePatch: this._context.basePatchHash } : {}), started: true, user: this.session?.id }
@@ -133,7 +136,7 @@ export class NpmReview extends LitElement {
   // A view setting changed in its diff (whitespace or type-only changes
   // hidden, pretty-printing): the URL of the review shown names it.
   _viewChanged() {
-    if (state.bundleDetailsTab !== 'review' || state.selectedBundle !== this.entry?.integrity || !this._base || !this._context) return
+    if (!this._routed || !this._base || !this._context) return
     managedHistory?.replaceRoute(this._shownRoute())
   }
   // What a base load is for: the version, `target`, both patches and the session.
@@ -191,7 +194,7 @@ export class NpmReview extends LitElement {
     this._selectedReview = null; this._continuation = null; this._editors.clear(); this._path = this._files[0] ?? null; this._panel = null; this._notice = ''
     this._resetEditor(this._path); this._saving = false
     void this._refresh(true)
-    if (state.bundleDetailsTab === 'review' && state.selectedBundle === this.entry.integrity) {
+    if (this._routed) {
       const target = targetOf(base.npm?.name, base.npm?.version)
       const location = this._location(target, true, base.npmPatch?.patch.hash ?? null)
       state.npmReview = { bundle: this.entry.integrity, ...location }
@@ -206,8 +209,7 @@ export class NpmReview extends LitElement {
       if ((await Promise.all(this._pendingSaves.map(save => save.promise))).some(review => !review)) return
     }
     if (key !== this._key) return
-    this._dismissLoading?.()
-    const dismiss = this._dismissLoading = showToast('Loading reviews…', { duration: 0 })
+    const dismiss = this._loadingShown()
     this._loading = true; this._error = null
     try {
       const { reviews, teams } = await dependencyReviews({ ...this._context, allBases: true }, null, null, this._controller.signal)
@@ -227,6 +229,10 @@ export class NpmReview extends LitElement {
       }
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
     finally { dismiss(); if (key === this._key) this._loading = false }
+  }
+  _loadingShown() {
+    this._dismissLoading?.()
+    return this._dismissLoading = showToast('Loading reviews…', { duration: 0 })
   }
   _resetEditor(file = null) { this._publishRevision = null; this._file = file; this._editorState(file) }
   _clearEditors(file = this._path) { this._editors.clear(); this._resetEditor(file) }
@@ -458,4 +464,5 @@ export class NpmReview extends LitElement {
     return renderReview(this)
   }
 }
+export class NpmReview extends ReviewTab(LitElement) {}
 customElements.define('npm-review', NpmReview)

@@ -17,7 +17,7 @@ import { MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, type TriageEntryPatch, parse
 import { acceptsReportMetadata } from './report-response.ts'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { managedReportConfirmedDefaultOffered, managedTeamView } from '../common/managed/team-app.js'
-import { findingValueIndex } from '../common/managed/finding-values.js'
+import { packTeamReports } from '../common/managed/finding-values.js'
 import { findingsRepository, readManagedReport } from '../common/managed/report-content.ts'
 import { type ManagedComment, canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -84,6 +84,7 @@ const users = [
 
 const history = [
   { id: 'history-1', kind: 'triage', actor: 'riley-reviewer', action: 'marked a finding In progress', reportId: 'fixture-report-1', report: 'managed-fixture.json', repo: 'example/managed-fixtures', finding: 'managed-fixture-1', at: 1_758_000_000_000 },
+  { id: 'history-review', kind: 'review', actor: 'riley-reviewer', action: 'published a review (Accept with nits)', reportId: '', report: '@example/http-client@2.4.0 compared with 2.3.1', repo: '', finding: '', at: 1_757_999_500_000 },
   { id: 'history-2', kind: 'visibility', actor: 'alex-security', action: 'made a report visible', reportId: 'fixture-report-3', report: 'managed-api.json', repo: 'example/managed-fixtures', finding: '', at: 1_757_999_000_000 },
   { id: 'history-3', bundleId: 'fixture-bundle-1', kind: 'upload', actor: 'alex-security', action: 'built a bundle', reportId: '', report: 'managed-fixtures.stasis', repo: 'example/managed-fixtures', finding: '', at: 1_757_998_000_000 },
   { id: 'history-4', kind: 'triage', actor: 'sam-observer', action: 'added a comment', reportId: 'fixture-report-2', report: 'managed-worker.json', repo: 'example/worker-service', finding: 'managed-fixture-2', at: 1_757_910_000_000 },
@@ -1574,9 +1575,9 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
   const view = managedTeamView(Object.assign(whole.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links: [] }))
   view.opensAsApp.forEach((opens, index) => { if (opens) whole[index]!.opensAsApp = true })
   const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, [], view) : { reports: whole, folded: false, lens: null }
-  // Its findings' packages and repositories sent once each, as the managed server sends them.
-  const values = findingValueIndex()
-  sendJson(res, 200, { reports: lite.reports.map(report => ({ ...report, data: values.index(report.data) })), ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...values.values.length > 0 ? { values: values.values } : {} })
+  // Its repeated values and field names sent once each, as the managed server sends them.
+  const packed = packTeamReports(lite.reports)
+  sendJson(res, 200, { reports: packed.reports, ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...packed.values ? { values: packed.values } : {}, ...packed.keys ? { keys: packed.keys } : {} })
 }
 
 const fixtureFeeds = new Set<ServerResponse>()

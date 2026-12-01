@@ -89,7 +89,8 @@
 //   GET  /api/bundles/<id>/validation → its last validation the reader may see, else none; POST validates it anew: its own code
 //        as GitHub has it at its commit, its dependencies as upstream's packages have them, those covering every file | 401/403/404/409/422/429/502
 //   GET  /api/bundles/<id>/download → authorized original upload | 401/404
-//   GET  /api/bundles/<id>/pretty?path=&hash= → one of its files pretty-printed, Brotli-encoded | 400/401/404/409/413/422/429
+//   GET  /api/bundles/<id>/pretty?path=&hash= → one of its files pretty-printed, `{ text, blank }` (its layout blank lines),
+//        Brotli-encoded JSON | 400/401/404/409/413/422/429
 //   GET  /api/bundles/<id>/pretty?other= → the files that changed between it and another bundle, both sides' pretty-printed,
 //        Brotli-encoded ndjson | 400/401/404/422/503
 //   GET  /api/bundles/<id>/rename-diff?path=&hash=&other=&otherPath=&otherHash= → a JavaScript file diffed with another
@@ -134,7 +135,7 @@
 //   GET  /api/npm/pretty?name=&version= → every one of its files that needs it pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
 //   GET  /api/npm/pretty?name=&version=&otherVersion= → the files that changed between it and another version, both sides'
 //        pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/pretty?name=&version=&path=&hash= → one of its files pretty-printed, Brotli-encoded | 400/401/404/409/413/422/429/502/503
+//   GET  /api/npm/pretty?name=&version=&path=&hash= → one of its files pretty-printed, as a bundle's is, Brotli-encoded JSON | 400/401/404/409/413/422/429/502/503
 //   GET  /api/npm/rename-diff?name=&version=&path=&hash=&otherVersion=&otherPath=&otherHash= → a JavaScript file diffed with
 //        another version's, both pretty-printed, renamed names hidden, whitespace changes shown and hidden | 400/401/404/409/413/422/429/502/503/504
 //   GET  /api/npm/rename-diff?name=&version=&otherVersion= → every pair of their JavaScript files the viewer diffs so,
@@ -143,7 +144,7 @@
 //        or with otherVersion (empty) of the version against no files, each added, as Review reads one with no base; and
 //        with runs=1 those in types alone but for what runs, Brotli-encoded ndjson | 400/401/404/413/429/501/502/503
 //   GET  /api/npm/delta?name=&version=&otherVersion= → the lines a version adds and removes against another, or `(empty)`, and
-//        those but for declaration files changed in types alone, where any are, and whether binary files changed
+//        those of each file as Compare draws it with the fewest (`best`), and whether binary files changed
 //        | 400/401/404/413/422/429/502/503/504
 //   GET  /api/npm/risk?name=&version=&otherVersion= → what calls for a look at a version, as risk tells it, against another where given | 400/401/404/413/429/502
 //   POST /api/auth/logout        → same-origin + CSRF, drops the session (and any view)
@@ -156,10 +157,11 @@ import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
-  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, pullDependencyStore, pullListStore, repositoryReadStore, reviewBaselineStore, riskLineStore,
-  scanReadStore, stasisDependencyStore } from './npm-kept.ts'
+  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, repositoryReadStore,
+  reviewBaselineStore, riskLineStore,
+  scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
-import { type NpmDelta, deltaKey, keptNpmDeltas, keptVersionDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
+import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
@@ -214,7 +216,6 @@ import { type Lru, lru } from './lru.ts'
 import { CALLBACK_PATH, LOGIN_PATH, OAuthError, buildLoginRedirect, cacheAvatar, ensureUserAccessToken, handleCallback } from './github-oauth.ts'
 import { clearCookie, endSession, handOverSession, readSession, runRequestPresence, sessionIds } from './session.ts'
 import { runTimed } from './request-timing.ts'
-import { isExactVersion } from '@preventive/upstream/semver.js'
 import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, runViewing, startViewSession, viewToken } from './view-as.ts'
 import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
@@ -239,7 +240,7 @@ import { canDeleteComment, parseCommentBody } from '../common/managed/comments.t
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
 import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
-import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, VERSION_KEPT_MS, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
+import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
@@ -280,6 +281,7 @@ import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { type ComparedSide, type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
+import { npmCopies } from './pretty-copies.ts'
 import { renameDiffOf, renameDiffRequest, renamedPairs } from './rename-diff.ts'
 import { runsAsked, typeOnlyFiles } from './type-only.ts'
 import { comparisonBody, emptySide, npmComparedSide, patchedVersionBody } from './comparison.ts'
@@ -455,7 +457,7 @@ async function handleHistory(res: ServerResponse, deps: ManagedHttpDeps, cookie:
   const repo = query.get('repo') ?? ''
   const actor = query.get('actor') ?? ''
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100
-    || !['all', 'triage', 'upload', 'visibility', 'access', 'repository', 'delete'].includes(kind) || search.length > 500
+    || !['all', 'triage', 'review', 'upload', 'visibility', 'access', 'repository', 'delete'].includes(kind) || search.length > 500
     || repo.length > 500 || actor.length > 500) {
     sendJson(res, 400, { error: 'bad-request' }); return
   }
@@ -2761,10 +2763,13 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
     wantedIn })
   askBuilds(deps, wanted, wantedIn, wants)
   // The comment the host formats of the reader's reviews of its versions, for
-  // its copy button, but those its comments make of theirs already.
+  // its copy button, but those its comments make of theirs already; with the
+  // versions it is of, whence a team's Dependencies hides it where it copies
+  // only those another pull request lists.
   const formatted = await formattedPull(reviewed, deps.db, user.id, told, state, { repository: fullName, number }, commented, bases)
   const intoOther = review && defaultBranch !== null && typeof answered.value.baseRef === 'string' && answered.value.baseRef !== defaultBranch
-  return { value: { number: told.number, ...dependencies, ...formatted ? { formatted } : {}, ...intoOther ? { intoOther } : {} }, kept: answered.kept && held !== null && !asked.github }
+  return { value: { number: told.number, ...dependencies, ...formatted ? { formatted: formatted.text, formattedVersions: formatted.versions } : {}, ...intoOther ? { intoOther } : {} },
+    kept: answered.kept && held !== null && !asked.github }
 }
 
 // What the stasis.config.json files repository `repoId`'s review holds to
@@ -2905,7 +2910,7 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
 // till then, with why the rest weren't (`pulls.error`; teamOpenPulls); each
 // line of
 // dependencies with the lines their versions wanting reviews change, where
-// they are counted already (`deltas`, npm-delta.ts keptNpmDeltas), told
+// they are counted already (`deltas`, npm-delta.ts countedDeltas), told
 // before the rows asking for them are drawn. Last, `{ done: true
 // }`, or, its time up, `{ done: false, unread }`, the repositories left for
 // the reader to ask for again. The team's repositories, the reader's grants
@@ -2913,7 +2918,11 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
 // once, GitHub asked nothing of them; each read with GitHub has its access
 // checked again after (readWholeRepositoryOf), and the reader's session
 // before each line, their team and grants before each telling a
-// repository's.
+// repository's. Each repository's lines, once all were told, are kept for
+// its reader (teamDependencyStore, keptTeamRepository); with `kept=1`, those
+// kept of the repositories it reads are told first, together, one line each
+// (`{ repoId, kept, branch, pulls, dependencies }`, `kept` when they were
+// read), before it is read again, for the tab to show them meanwhile.
 const TEAM_REPOSITORIES_AT_ONCE = 4
 const TEAM_DEPENDENCIES_MS = 240_000
 const TEAM_PULL_PAGES = 20
@@ -2943,7 +2952,9 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
   const every = { branch: query.get('branches') === 'all', draft: query.get('drafts') === 'all' }
   const named = query.get('repoIds')
   const only = named === null ? null : new Set(named.split(',').map(Number))
-  if (only && (only.size === 0 || only.size > 1000 || [...only].some(id => !Number.isSafeInteger(id) || id <= 0))) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if ((only && (only.size === 0 || only.size > 1000 || [...only].some(id => !Number.isSafeInteger(id) || id <= 0))) || !['1', null].includes(query.get('kept'))) {
+    sendJson(res, 400, { error: 'bad-request' }); return
+  }
   const snapshot = await teamSnapshot(deps.db, s.session.id, teamId)
   const repoIds = [...new Set(snapshot.repositories.map(repo => repo.repoId))].filter(id => !only || only.has(id))
   const grants = await repositoryGrants(deps, s.user)
@@ -2961,8 +2972,10 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if (now?.user.id !== s.user.id || !roleAtLeast(now.user.role, 'view')) stopped = true
     const telling = lines.filter(line => line.repoId !== undefined && (line['branch'] || line['dependencies'])).map(line => line.repoId!)
     if (!stopped && telling.length > 0 && !await stillReads(now!.user, telling)) stopped = true
-    // With the app's users its reviewers are, as a repository's activity is told.
-    for (const line of lines) if (stopped || !await out.write(line['branch'] || line['dependencies'] ? await withAppUsers(deps.db, line) : line)) stopped = true
+    // With the app's users its reviewers are, as a repository's activity is
+    // told, those of lines told together looked up at once.
+    const shown = stopped ? [] : await Promise.all(lines.map(line => line['branch'] || line['dependencies'] ? withAppUsers(deps.db, line) : line))
+    for (const line of shown) if (stopped || !await out.write(line)) stopped = true
     if (stopped) out.cut()
     return !stopped
   }
@@ -2982,7 +2995,8 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if ('error' in access || !setting?.enabled) answered.push({ repoId, branch: null })
     else reading.push({ access, setting })
   }
-  if (answered.length > 0 && !await send(...answered)) return
+  const kept = query.get('kept') === '1' ? await keptTeamLines(deps, reading, every) : []
+  if (answered.length + kept.length > 0 && !await send(...answered, ...kept)) return
   const done = await eachOf(reading, TEAM_REPOSITORIES_AT_ONCE, ({ access, setting }) => stopped || Date.now() > deadline ? Promise.resolve(false)
     : teamRepositoryDependencies(deps, access, setting, deadline, send, () => wholeRepositoryAccess(deps, cookie, access.repo.repoId), every))
   if (stopped) return
@@ -3021,13 +3035,65 @@ async function handleTeamReviewChanges(req: IncomingMessage, res: ServerResponse
   sendJson(res, 200, { now, versions: changed.map(({ name, version }) => [name, version]) })
 }
 
+// What a team's Dependencies keeps of a repository it told whole to a
+// reader (teamDependencyStore): its default branch's line and its pull
+// requests' dependencies told (those GitHub failed left out, as still to be
+// told); not the lines their versions change, as those counted since are
+// told when it is (keptTeamLines). By the reader and their role, the
+// repository, its review's setting, so that one set anew tells none kept
+// before, and what was asked (`every`).
+type KeptTeamRepository = { branch: object; pulls: object; dependencies: object[] }
+const TEAM_KEPT_VERSION = 1
+const teamKeptKey = (user: StoredUser, repoId: number, setting: RepoDependencyReview, every: TeamEvery) =>
+  JSON.stringify([TEAM_KEPT_VERSION, user.id, user.role, repoId, setting, every.branch, every.draft])
+const keptTeamStore = (deps: ManagedHttpDeps) => teamDependencyStore<KeptTeamRepository>(deps.db, deps.config.debug)
+
+// The lines kept of those of `reading` its reader was told whole before,
+// one a repository, in one read of the database: `kept` when its read began;
+// each with the lines its versions change counted by now (withDeltas), those
+// its rows asked for since it was kept among them.
+async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAccess; setting: RepoDependencyReview }[], every: TeamEvery): Promise<TeamDependencyLine[]> {
+  if (reading.length === 0) return []
+  const keys = reading.map(({ access, setting }) => teamKeptKey(access.user, access.repo.repoId, setting, every))
+  const hits = await keptTeamStore(deps).readMany(keys)
+  return Promise.all(reading.flatMap(({ access }, at) => {
+    const hit = hits.get(keys[at]!)
+    const value = hit?.value as Partial<KeptTeamRepository> | undefined
+    if (!hit || !plainObject(value?.branch) || !plainObject(value.pulls) || !Array.isArray(value.dependencies)) return []
+    const { branch, pulls, dependencies } = value
+    return [withDeltas(deps, [branch, ...dependencies]).then(deltas => ({ repoId: access.repo.repoId, kept: hit.at, branch, pulls, dependencies, ...deltas }))]
+  }))
+}
+
+// The repository a read told `told` of, kept as told whole (KeptTeamRepository),
+// as of when it `began`; one told no review in effect, or why it couldn't be
+// read, kept no more, lest a reader be shown what no longer reads.
+async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
+  const store = keptTeamStore(deps)
+  const head = told.find(line => line['branch'] !== undefined || line['error'] !== undefined)
+  if (!head?.['branch'] || !plainObject(head['pulls'])) { await store.remove(key); return }
+  const dependencies = told.flatMap(line => Array.isArray(line['dependencies']) ? line['dependencies'] as { error?: unknown }[] : []).filter(answer => answer.error === undefined)
+  await store.write(key, { branch: head['branch'] as object, pulls: head['pulls'], dependencies }, began)
+}
+
 // A repository's lines of its team's Dependencies, as handleTeamDependencies
-// tells them; whether all were written, none left for its time.
+// tells them; whether all were written, none left for its time. Kept for its
+// reader once all were (keepTeamRepository), what was kept before kept still
+// where they weren't.
 async function teamRepositoryDependencies(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
   send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, every: TeamEvery = DEFAULT_ONLY): Promise<boolean> {
   // The Stasis builds its answers want, asked for a batch of pull requests at a time, its default branch's with the first.
   const wants: StasisWant[] = []
-  try { return await teamRepositoryLines(deps, access, setting, deadline, send, reauthorize, wants, every) } finally { stasisReader(deps).build(wants) }
+  const began = Date.now(), told: TeamDependencyLine[] = []
+  const telling = (...lines: TeamDependencyLine[]) => {
+    told.push(...lines)
+    return send(...lines)
+  }
+  try {
+    const whole = await teamRepositoryLines(deps, access, setting, deadline, telling, reauthorize, wants, every)
+    if (whole) await keepTeamRepository(deps, teamKeptKey(access.user, access.repo.repoId, setting, every), told, began)
+    return whole
+  } finally { stasisReader(deps).build(wants) }
 }
 async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
   send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, wants: StasisWant[], every: TeamEvery): Promise<boolean> {
@@ -3143,60 +3209,9 @@ async function keptPullCommits(deps: ManagedHttpDeps, repoId: number, numbers: n
   return commits
 }
 
-// The lines the versions wanting reviews of `answers` change, as their rows
-// show them (npm-delta.js reviewBase), a patched one's none, where they are
-// counted already: of public versions alone, kept by their names
-// (npmVersionDeltaStore), else, those npm answered for in a day
-// (npmVersionStore), by their integrities, as npmDelta keys them, then kept
-// by their names too. `[name, version, base, delta]` each, none counted here,
-// nor npm asked.
-async function teamDeltas(deps: ManagedHttpDeps, answers: object[]) {
-  const asked = new Map<string, [string, string, string]>()
-  for (const answer of answers as { lockfiles?: { added?: unknown; unreviewed?: unknown }[]; review?: { required?: number; reviewedBases?: true } }[]) {
-    const required = answer.review?.required
-    if (!Number.isSafeInteger(required)) continue
-    for (const pkg of (answer.lockfiles ?? []).flatMap(dir => [...Array.isArray(dir.added) ? dir.added : [], ...Array.isArray(dir.unreviewed) ? dir.unreviewed : []]) as
-      { name?: unknown; version?: unknown; source?: unknown; was?: unknown; base?: { name?: unknown; version?: unknown }; reviews?: unknown; rejected?: unknown; baseline?: unknown
-        reviewed?: unknown; unsupported?: unknown; patch?: unknown }[]) {
-      if (pkg.source !== 'registry' || pkg.patch || typeof pkg.name !== 'string' || typeof pkg.version !== 'string' || !isExactVersion(pkg.version)) continue
-      if (pkg.unsupported || pkg.baseline || pkg.reviewed || typeof pkg.reviews !== 'number' || (pkg.reviews >= required! && !pkg.rejected)) continue
-      // Against the base the host names, where it names them; one of another package's not counted.
-      if (answer.review?.reviewedBases && pkg.base && pkg.base.name !== pkg.name) continue
-      const was = answer.review?.reviewedBases ? pkg.base?.version as string | undefined
-        : Array.isArray(pkg.was) ? pkg.was.find(prior => typeof prior === 'string' && prior !== pkg.version) as string | undefined : undefined
-      asked.set(`${pkg.name}\0${pkg.version}\0${was ?? '(empty)'}`, [pkg.name, pkg.version, was ?? '(empty)'])
-    }
-  }
-  if (asked.size === 0) return []
-  const byVersions = npmVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug)
-  const named = await keptVersionDeltas([...asked.values()].map(([name, version, base]) => versionDeltaKey(name, version, name, base)), byVersions)
-  const told = [...asked.values()].flatMap(([name, version, base]) => {
-    const delta = named.get(versionDeltaKey(name, version, name, base))
-    return delta ? [[name, version, base, delta] as const] : []
-  })
-  for (const [key, [name, version, base]] of [...asked]) if (named.has(versionDeltaKey(name, version, name, base))) asked.delete(key)
-  if (asked.size === 0) return told
-  const versions = [...asked.values()].flatMap(([name, version, base]) => [{ name, version }, ...base === '(empty)' || !isExactVersion(base) ? [] : [{ name, version: base }]])
-  const kept = await npmVersionStore(deps.db, deps.config.debug).readMany!(versions)
-  const integrity = (name: string, version: string) => {
-    const hit = kept.get(`${name}@${version}`)
-    const dist = hit && Date.now() - hit.at < VERSION_KEPT_MS ? hit.json['dist'] : null
-    return plainObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
-  }
-  const sides = [...asked.values()].flatMap(([name, version, base]) => {
-    const against = base === '(empty)' ? null : integrity(name, base), other = integrity(name, version)
-    return other && (base === '(empty)' || against) ? [{ name, version, base, key: [against, other] as [string | null, string] }] : []
-  })
-  if (sides.length === 0) return told
-  const counted = await keptNpmDeltas(sides.map(({ key }) => key), npmDeltaStore<NpmDelta>(deps.db, deps.config.debug))
-  const byIntegrity = sides.flatMap(({ name, version, base, key: [against, other] }) => {
-    const delta = counted.get(deltaKey(against, other))
-    return delta ? [[name, version, base, delta] as const] : []
-  })
-  // Kept by their names too, as those npm told of are public, for a later read past the day.
-  await Promise.all(byIntegrity.map(([name, version, base, delta]) => byVersions.write(versionDeltaKey(name, version, name, base), delta, Date.now())))
-  return [...told, ...byIntegrity]
-}
+// The lines the versions wanting reviews of `answers` change, where they are
+// counted already (npm-delta.ts countedDeltas), none counted here, nor npm asked.
+const teamDeltas = (deps: ManagedHttpDeps, answers: object[]) => countedDeltas(deps.db, answers, deps.config.debug)
 
 // The app's users `accounts` are, by their logins in lower case, of those
 // who publish reviews to a team counting for repository `repoId`.
@@ -3986,6 +4001,8 @@ async function tellOfBundle(res: ServerResponse, deps: ManagedHttpDeps, session:
 // one whose repository reviews none, and for a reader who may read only some
 // of it, as a team's Dependencies tab leaves such a one out; the bundle's
 // access checked again before it is told, and its repository not moved.
+// With the lines its versions wanting reviews change, where they are counted
+// already (`deltas`, teamDeltas).
 async function handleBundleDependencyReview(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, session: ManagedSession, id: string) {
   const record = await readableBundle(res, deps, session, id)
   if (!record) return
@@ -4015,7 +4032,8 @@ async function handleBundleDependencyReview(res: ServerResponse, deps: ManagedHt
   const read = await readWholeRepositoryOf(deps, access, (fullName, token, user) => bundleDependencyAnswer(deps, fullName, token, user, repoId, setting,
     { commit: commit!, directory: record.repoDirectory, bundled }), () => wholeRepositoryAccess(deps, cookie, repoId))
   if ('error' in read) { sendRefusal(res, read); return }
-  await tellOfBundle(res, deps, session, id, record, await withAppUsers(deps.db, read.value))
+  // With the lines its versions wanting reviews change, those counted already, as a team's Dependencies tells them.
+  await tellOfBundle(res, deps, session, id, record, await withAppUsers(deps.db, { ...read.value, ...await withDeltas(deps, [read.value]) }))
 }
 
 // A bundle's answer, as GET /api/bundles/:id/dependency-review gives it, and
@@ -5434,14 +5452,15 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
 // DELTAS_AT_ONCE at a time. Each read as GET delta reads it, with the
 // reader's access to each package, which is checked again once it is
 // counted: a private one's told only to a reader who may still read it,
-// none told to one whose session is gone. Each of two public versions,
-// unpatched, kept by their names too (npmVersionDeltaStore), for a team's
+// none told to one whose session is gone. Each kept by its versions' names
+// too, a patched one's with its patch's hash (npmVersionDeltaStore, and
+// privateVersionDeltaStore where either is private), for a team's
 // Dependencies to tell it without asking npm of them (teamDeltas).
 const MAX_ASKED_DELTAS = 50
 const DELTAS_AT_ONCE = 2
 // A version as npmDelta takes it: its integrity, and its files, loaded as
 // they are asked for and released once read.
-const deltaSide = (doc: NpmVersionDocument) => ({ integrity: doc.dist.integrity, files: async () => {
+const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity: doc.dist.integrity, copies: npm ? npmCopies(npm, doc) : null, files: async () => {
   const load = loadNpmFiles(doc)
   try { return await load.result } finally { load.release() }
 } })
@@ -5464,7 +5483,7 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
   res.once('close', () => { if (!res.writableEnded) controller.abort() })
   dropIdle(res)
   const kept = npmDeltaStore<NpmDelta>(deps.db, deps.config.debug), keptVersions = npmVersionStore(deps.db, deps.config.debug)
-  const byVersions = npmVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug)
+  const byVersions = npmVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug), privately = privateVersionDeltaStore<NpmDelta>(deps.db, deps.config.debug)
   const out = openLines(res)
   let stopped = false
   await eachOf(versions, DELTAS_AT_ONCE, async ([name, version, otherVersion, patch, otherName]) => {
@@ -5479,12 +5498,16 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       isPrivate = doc.private
       oldPrivate = old?.private === true
       const patched = patch && await (patches.get(patch.hash) ?? patches.set(patch.hash, npmPatchOf(deps, cookie, patch)).get(patch.hash)!)
-      const side = deltaSide(doc)
+      const side = deltaSide(doc, deps.npmCacheStorage)
       if (patched && 'error' in patched) line = { ...asOne, error: patched.error, status: patched.status }
       else {
-        const delta = await npmDelta(old ? deltaSide(old) : null,
-          patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept)
-        if (!patched && !doc.private && !old?.private) await byVersions.write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)'), delta, Date.now())
+        const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null,
+          patched ? { integrity: `${side.integrity} patch:${patch.hash}`, files: async () => patchedFiles(await side.files(), patched.files) } : side, kept,
+          !patched && otherName === name)
+        if (!delta.partial) {
+          await (doc.private || old?.private ? privately : byVersions).write(versionDeltaKey(doc.name, doc.version, old?.name ?? name, old?.version ?? '(empty)',
+            patch && patched ? patch.hash : null), delta, Date.now())
+        }
         line = { ...asOne, ...delta }
       }
     } catch (err) {
@@ -5642,12 +5665,12 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     }
     if (path === NPM_PROVENANCE_PATH) { await reply(doc.private, { name, version: doc.version, provenance: await provenanceOf() }); return }
     // The lines it changes against `otherVersion`, or `(empty)`, its whole
-    // package's, and those but for declaration files changed in types alone
-    // (npm-delta.ts), as a list of versions wanting reviews tells them.
+    // package's, and those of each file at its fewest (npm-delta.ts), as a
+    // list of versions wanting reviews tells them.
     if (path === NPM_DELTA_PATH) {
       const old = otherSpec === '(empty)' ? null : await otherDoc()
       dropIdle(res)
-      const delta = await npmDelta(old ? deltaSide(old) : null, deltaSide(doc), npmDeltaStore<NpmDelta>(deps.db, deps.config.debug))
+      const delta = await npmDelta(old ? deltaSide(old, deps.npmCacheStorage) : null, deltaSide(doc, deps.npmCacheStorage), npmDeltaStore<NpmDelta>(deps.db, deps.config.debug))
       await reply(doc.private || old?.private === true, { name, version: doc.version, otherVersion: old?.version ?? null, ...delta })
       return
     }
@@ -5693,7 +5716,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       if (!deps.prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
       const copy = await deps.prettyCache.npm(doc, file)
       if (!(await recheck(doc.private))) { copy.stream.destroy(); return }
-      await sendEncoded(req, res, copy, 'text/plain; charset=utf-8', prettySource(file))
+      await sendEncoded(req, res, copy, 'application/json', prettySource(file))
       return
     }
     // Against another version, the pairs of its files that changed that the
@@ -6084,7 +6107,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (part !== 'pretty') { await handleBundleCache(req, res, deps, session, id, bundleCache && (rec => bundleCache.open(rec, part as BundleCachePart))); return }
       const file = prettyRequest(url.searchParams)
       if (!file) { sendJson(res, 400, { error: 'bad-file' }); return }
-      await handleBundleCache(req, res, deps, session, id, prettyCache && (rec => prettyCache.bundle(rec, file)), 'text/plain; charset=utf-8', prettySource(file))
+      await handleBundleCache(req, res, deps, session, id, prettyCache && (rec => prettyCache.bundle(rec, file)), 'application/json', prettySource(file))
       return
     }
     if (path === BUNDLE_CREATE_PATH) {

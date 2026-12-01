@@ -7,6 +7,7 @@ import { createSession, readSession } from '../server-managed/session.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import * as reportQueryLimits from '../server-managed/report-query.ts'
 import { managedCsv, managedCsvIds } from './_managed-csv.js'
+import { readTeamResponse } from './_team-response.js'
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } = reportQueryLimits
@@ -58,7 +59,11 @@ async function setup(t, createHandler = createManagedRequestHandler) {
     await pending
     return { status: res.statusCode, headers: res.headers, body: JSON.parse(res.body) }
   }
-  return { db, users, blobs, reads, store, request, workspace: () => request({}, { role: 'view', method: 'GET', path: '/api/teams/team/reports' }) }
+  const workspace = async () => {
+    const response = await request({}, { role: 'view', method: 'GET', path: '/api/teams/team/reports' })
+    return { ...response, body: readTeamResponse(response.body) }
+  }
+  return { db, users, blobs, reads, store, request, workspace }
 }
 
 async function addReports(h, count, sizes = []) {

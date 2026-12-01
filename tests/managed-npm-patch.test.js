@@ -16,7 +16,8 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { foundPatch, isPatchOf, keptPatch, parsePatch, patchKey, patchWeight, patchedFiles, readPatch, requestedPatch, withPatchFiles } from '../server-managed/npm-patch.ts'
-import { patchStore } from '../server-managed/npm-kept.ts'
+import { npmVersionDeltaStore, patchStore } from '../server-managed/npm-kept.ts'
+import { keptVersionDeltas, versionDeltaKey } from '../server-managed/npm-delta.ts'
 import { isPatchHash } from '../common/managed/npm-packages.js'
 import { packageOf, registry } from './_managed-npm.js'
 
@@ -107,10 +108,9 @@ test('a patch is read as git writes a diff, and applied as pnpm applies it: each
   // the file has them.
   const spaced = parsePatch('diff --git a/w.js b/w.js\n--- a/w.js\n+++ b/w.js\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n')
   assert.equal(texts(patchedFiles(files({ 'w.js': 'one  \ntwo\t\nthree\n' }), spaced))['w.js'], 'one  \nTWO\nthree\n')
-  // Lines added with none it finds (git's -U0) put before the line its header
-  // names, as patch-package puts them.
-  const inserted = parsePatch('diff --git a/w.js b/w.js\n--- a/w.js\n+++ b/w.js\n@@ -2,0 +3 @@\n+new\n')
-  assert.equal(texts(patchedFiles(files({ 'w.js': 'a\nb\nc\n' }), inserted))['w.js'], 'a\nnew\nb\nc\n')
+  // Lines added with none to find them by (git's -U0) at the file's start.
+  const inserted = parsePatch('diff --git a/w.js b/w.js\n--- a/w.js\n+++ b/w.js\n@@ -0,0 +1 @@\n+new\n')
+  assert.equal(texts(patchedFiles(files({ 'w.js': 'a\nb\n' }), inserted))['w.js'], 'new\na\nb\n')
   // Its last line with no ending, as it was and as it is: only where the file
   // bears it out, as patch-package adds or drops a line for it, pnpm 11 an LF.
   const unended = parsePatch('diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n')
@@ -186,7 +186,32 @@ test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () =
     ['diff --git a/x.js b/x.js\nnew file mode 100644\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+a\n@@ -0,0 +1 @@\n+b\n', 'a creation in two hunks, the first of which alone pnpm 10 writes'],
     [`diff --git a/x.js b/x.js\nindex 1111111..2222222 100644\nindex 1111111..2222222 100644\n${sides('x.js')}`, 'a header twice'],
     [`diff --git a/x.js b/x.js\nSome header\n${sides('x.js')}`, 'a header git writes none of'],
+    [file('x.js').slice(0, -1), 'no LF after its last line, which pnpm 12 alone adds the line without'],
+    [`diff --git a/w.js b/w.js\n${sides('w.js', '@@ -2,0 +3 @@\n+new\n')}`, 'lines added past the file\'s start with none to find them by, which pnpm 10 and 11 add before the line named and pnpm 12 after'],
+    [file(' x.js'), 'a path starting with a space, which pnpm 10 and 11 trim'],
+    [file('x.js\u00A0'), 'or ending with one'],
+    [file('lib /x.js'), 'a directory ending with one'],
+    ['diff --git a/a.js b/x.js \nsimilarity index 100%\nrename from a.js\nrename to x.js \n', 'a rename to one'],
+    ['diff --git a/node_modules/q/a.js b/node_modules/q/a.js\nnew file mode 100644\n--- /dev/null\n+++ b/node_modules/q/a.js\n@@ -0,0 +1 @@\n+a\n',
+      'a file created in `node_modules`, which pnpm 12 may leave out'],
+    ['diff --git a/a.js b/Node_Modules/a.js\nsimilarity index 100%\nrename from a.js\nrename to Node_Modules/a.js\n', 'one renamed into it'],
   ]) assert.throws(() => parsePatch(patch), failure('patch-unreadable'), why)
+  // A path created, or renamed to, that macOS or Windows takes for another spelled otherwise: pnpm versions may write
+  // either over the other.
+  const tree = files({ LICENSE: 'MIT\n', 'lib/a.js': 'a\n', 'é.js': 'e\n' })
+  for (const [patch, why] of [
+    ['diff --git a/License b/License\nnew file mode 100644\n--- /dev/null\n+++ b/License\n@@ -0,0 +1 @@\n+ISC\n', '`License` beside `LICENSE`'],
+    ['diff --git a/Lib/b.js b/Lib/b.js\nnew file mode 100644\n--- /dev/null\n+++ b/Lib/b.js\n@@ -0,0 +1 @@\n+b\n', '`Lib/b.js` beside `lib/`'],
+    ['diff --git a/LICENSE b/License\nsimilarity index 100%\nrename from LICENSE\nrename to License\n', 'a rename in case alone'],
+    ['diff --git a/LICENSE b/LICENSE\ndeleted file mode 100644\n--- a/LICENSE\n+++ /dev/null\n@@ -1 +0,0 @@\n-MIT\n'
+      + 'diff --git a/License b/License\nnew file mode 100644\n--- /dev/null\n+++ b/License\n@@ -0,0 +1 @@\n+ISC\n', 'even past deleting the other'],
+    ['diff --git a/e\u0301.js b/e\u0301.js\nnew file mode 100644\n--- /dev/null\n+++ b/e\u0301.js\n@@ -0,0 +1 @@\n+e\n', '`é` decomposed beside `é`'],
+    ['diff --git a/x.js b/x.js\nnew file mode 100644\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n+x\n'
+      + 'diff --git a/X.js b/X.js\nnew file mode 100644\n--- /dev/null\n+++ b/X.js\n@@ -0,0 +1 @@\n+X\n', 'two it creates'],
+  ]) assert.throws(() => patchedFiles(tree, parsePatch(patch)), failure('patch-unreadable'), why)
+  const spelled = parsePatch('diff --git a/lib/b.js b/lib/b.js\nnew file mode 100644\n--- /dev/null\n+++ b/lib/b.js\n@@ -0,0 +1 @@\n+b\n'
+    + 'diff --git a/lib/a.js b/lib/c.js\nsimilarity index 100%\nrename from lib/a.js\nrename to lib/c.js\n')
+  assert.deepEqual(texts(patchedFiles(tree, spelled)), { LICENSE: 'MIT\n', 'lib/b.js': 'b\n', 'lib/c.js': 'a\n', 'é.js': 'e\n' }, 'as spelled')
   // A line added with no LF after it, to a file whose last line has none: patch-package (pnpm 10) and pnpm 12 drop
   // the line, pnpm 11 adds it.
   const added = parsePatch('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n')
@@ -344,6 +369,8 @@ test('a version as a patch changes it is read, compared and reviewed by one who 
   const located = { hash, repoId: 1, commit, path }
   const [delta] = (await deltas([['patched-lib', '1.0.0', '1.0.0', located]])).lines()
   assert.deepEqual([delta.patchHash, delta.additions, delta.deletions], [hash, 5, 3], 'TWO and eleven, added.js\'s two and new name.js\'s one; two, gone, old')
+  assert.equal((await keptVersionDeltas([versionDeltaKey('patched-lib', '1.0.0', 'patched-lib', '1.0.0', hash)], npmVersionDeltaStore(h.db))).get(versionDeltaKey('patched-lib', '1.0.0',
+    'patched-lib', '1.0.0', hash))?.additions, 5, 'kept by its names and its patch\'s hash, for a team\'s Dependencies to tell without asking npm')
   assert.equal((await deltas([['patched-lib', '1.0.0', '(empty)', located]])).lines()[0].additions, 15, 'whole, as patched')
   assert.deepEqual((await deltas([['patched-lib', '1.0.0', '1.0.0', located]], 'outsider')).lines()[0], { name: 'patched-lib', version: '1.0.0', otherVersion: '1.0.0', patchHash: hash,
     error: 'no-repository', status: 404 })

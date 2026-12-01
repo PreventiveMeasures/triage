@@ -16,7 +16,9 @@
 // lockfiles add (pull-dependencies.ts), and the lockfiles a commit lists and
 // each one's packages, as its dependency review reads them
 // (commit-lockfiles.ts); and the commit the code viewer keeps its
-// directories at, for as long as it does (codeHeadStore). Each store removes
+// directories at, for as long as it does (codeHeadStore); and what a team's
+// Dependencies tab was last told of each repository, by its reader, for a
+// week (teamDependencyStore). Each store removes
 // its own rows kept longer than that as it writes, at most once an hour a
 // database (pruneKept), so that rows no read will take again don't pile up.
 // The database is an optimization: a failure reads as a miss, and writes
@@ -221,6 +223,11 @@ export const npmDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptSto
 // of them, for them. Each read for VERSION_DELTA_KEPT_MS alone, pruned or not.
 export const VERSION_DELTA_KEPT_MS = 30 * 24 * 60 * 60_000
 export const npmVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/version-deltas', VERSION_DELTA_KEPT_MS, debug)
+// The same of those of which either is private, kept apart: read only with
+// the dependencies of a repository that locks the version, as anyone who
+// reads those may be told its lines (npm-delta.ts countedDeltas), npm read
+// with the server's one token whoever asks. Each read for VERSION_DELTA_KEPT_MS alone.
+export const privateVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/private-version-deltas', VERSION_DELTA_KEPT_MS, debug)
 // The versions a repository's lockfiles locked at the commit its dependencies
 // are reviewed since (pull-dependency-reviews.ts reviewBaseline), by the
 // commit, which never change: kept as its history's pages are, never stored
@@ -243,6 +250,14 @@ export const patchStore = (db: UpstreamCacheStore, debug = false): KeptStore<Kep
 // what its reader could check and the rules they were made by: kept a month
 // after they were made, as what they check never changes.
 export const bundleValidationStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'bundles/validations', HISTORY_PAGE_KEPT_MS, debug)
+// What a team's Dependencies tab (http.ts handleTeamDependencies) was last
+// told whole of a repository, by its reader, the repository, its review's
+// setting and what was asked: its default branch's line and its pull
+// requests' dependencies, sent first as kept while they are read again, then
+// replaced. Each kept TEAM_DEPENDENCIES_KEPT_MS, as one a week old still
+// shows a reader more than nothing while it is read.
+export const TEAM_DEPENDENCIES_KEPT_MS = 7 * 24 * 60 * 60_000
+export const teamDependencyStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'teams/dependencies', TEAM_DEPENDENCIES_KEPT_MS, debug)
 // What a repository's stasis.config.json has Stasis reach at a commit
 // (stasis-dependencies.ts): the versions, never the lockfile, by the
 // repository, the commit and the file's path, kept as its history's pages are.

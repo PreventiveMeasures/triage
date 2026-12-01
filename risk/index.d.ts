@@ -190,6 +190,9 @@ export function npmFileRisk(path: string, text: string | null, bytes?: number, s
 // How many levels up a package's symlinks may point: any (npm/tarball.js).
 export const NPM_SYMLINKS_ABOVE: number
 
+// The folds macOS or Windows may take two paths as one under (npm/tarball.js).
+export const NPM_PATH_FOLDS: readonly ((path: string) => string)[]
+
 // Every file a tar archive's entries hold, by package path, as npm and pnpm
 // lay them out (npm/tarball.js): each entry's name as stored past its first
 // component, whatever that is, and a file under no directory at its name, as

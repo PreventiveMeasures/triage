@@ -1,26 +1,61 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { expandFindingValues, findingValueIndex } from '../common/managed/finding-values.js'
+import { packTeamReports, unpackTeamReport } from '../common/managed/finding-values.js'
 
-test('a team\'s findings\' packages and repositories are sent once each, their findings telling their index, and read back as they were', () => {
+const read = (packed, at = 0) => unpackTeamReport(JSON.parse(JSON.stringify(packed.reports[at])), JSON.parse(JSON.stringify(packed)))
+
+test('a team\'s repeated values are sent once each by field, the most told first, and its findings as their shape and values, read back as they were', () => {
   const npm = { npm: { name: 'x' } }, repo = { github: 'own/repo', directory: 'app' }
-  const plain = { id: 'plain', file: 'src/c.js' }
+  const bundle = `sha512-${'b'.repeat(86)}==`, run = { model: 'claude', type: 'security', effort: 'high' }
+  const many = (prefix, count) => Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, file: i % 3 ? 'src/a.js' : 'src/b.js', line: i, severity: i % 4 ? 'high' : 'low', package: npm, ...run }))
   const reports = [
-    { source: 'deepview', findings: [{ id: 'a', package: npm, repo }, [{ id: 'b', package: { npm: { name: 'x' } } }, plain], { id: 'n', package: null }] },
-    { groups: [[{ id: 'c', repo: 'own/repo', package: 7 }]] },
-    { source: 'links', links: [['a', 'c']] },
+    { id: 'a', filename: 'a.json', repo, data: { source: 'deepview', ...run, bundleHashes: [bundle], findings: [
+      { id: 'f1', file: 'src/a.js', severity: 'low', package: npm, repo: { github: 'own/repo' }, ...run },
+      [{ id: 'f2', file: 'src/a.js', severity: 'high', package: { npm: { name: 'x' } }, ...run }, { id: 'f3', file: 'src/b.js', severity: 'high', line: 7, ...run }],
+      { id: 'f4', file: 'src/a.js', severity: 'high', package: null, ...run },
+      ...many('a', 12),
+    ] } },
+    { id: 'b', filename: 'b.json', repo, opensAsApp: true, data: { ...run, bundleHashes: [bundle], groups: [[{ id: 'f5', file: 'src/a.js', severity: 'high', package: 7, ...run }], many('b', 12)] } },
+    { id: 'links', filename: 'links.json', repo, data: { source: 'links', findings: [], links: [['f1', 'f5']] } },
   ]
-  const sent = JSON.parse(JSON.stringify(reports))
-  const values = findingValueIndex()
-  const indexed = sent.map(data => values.index(data))
-  assert.deepEqual(values.values, [npm, repo, 7, 'own/repo'], 'a value once, however many findings and reports tell it')
-  assert.deepEqual(indexed[0].findings, [{ id: 'a', package: 0, repo: 1 }, [{ id: 'b', package: 0 }, plain], { id: 'n', package: null }])
-  assert.deepEqual(indexed[1].groups, [[{ id: 'c', repo: 3, package: 2 }]], 'a number among them as well, so that every one sent is an index')
-  assert.strictEqual(indexed[0].findings[1][1], sent[0].findings[1][1], 'a finding without either sent as it is')
-  assert.strictEqual(indexed[2], sent[2])
-  assert.deepEqual(sent, reports, 'the reports themselves left as they are')
-  const read = JSON.parse(JSON.stringify({ reports: indexed, values: values.values }))
-  assert.deepEqual(read.reports.map(data => expandFindingValues(data, read.values)), reports)
-  const unindexed = { findings: [{ id: 'a', package: 0 }] }
-  assert.deepEqual(expandFindingValues(unindexed, undefined), { findings: [{ id: 'a', package: 0 }] }, 'one sent without values read as it is')
+  const before = structuredClone(reports)
+  const packed = packTeamReports(reports)
+  assert.deepEqual(reports, before, 'the reports themselves left as they are')
+  assert.deepEqual(packed.values.severity, ['high', 'low'], 'the most told first')
+  assert.deepEqual(packed.values.file, ['src/a.js', 'src/b.js'])
+  for (const field of ['model', 'type', 'effort']) assert.equal(packed.values[field].length, 1, `${field}: one value, told as 0`)
+  assert.deepEqual(packed.values.repo, [repo, { github: 'own/repo' }], 'a report\'s own repository pooled with its findings\'')
+  assert.deepEqual(packed.values.bundleHashes, [[bundle]], 'a bundle\'s long integrity sent once')
+  assert.ok(packed.values.package.some(value => value === 7), 'a number among a pooled field\'s values pooled as well, so that every one sent is an index')
+  assert.equal(packed.values.id, undefined, 'values told once each are left in place')
+  assert.equal(packed.values.line, undefined)
+  assert.deepEqual([packed.reports[0].repo, packed.reports[1].repo], [0, 0])
+  assert.deepEqual([packed.reports[0].data.model, packed.reports[0].data.bundleHashes], [0, 0], 'a report\'s data\'s own values pooled')
+  assert.equal(packed.reports[0].data.source, 'deepview')
+  const [first] = packed.reports[0].data.findings
+  assert.ok(Array.isArray(first) && Number.isInteger(first[0]), 'a finding sent as its shape\'s index and its values')
+  assert.deepEqual(packed.keys[first[0]], Object.keys(reports[0].data.findings[0]))
+  assert.equal(packed.keys.length, new Set(reports.flatMap(r => (r.data.findings ?? r.data.groups).flat().map(f => JSON.stringify(Object.keys(f))))).size, 'each shape once')
+  assert.deepEqual(packed.reports.map((_, index) => read(packed, index)), reports)
+})
+
+test('a team response\'s findings are read back exactly, whatever their entries hold', () => {
+  const reports = [{ id: 'a', filename: 'a.json', repo: { github: null, directory: '' }, data: { findings: [
+    [], [null, { id: 'x', file: 'f' }, 5, [{ id: 'nested' }]], 'loose', null,
+    JSON.parse('{"id":"p","__proto__":{"polluted":true},"file":"f"}'), { id: 'skipped', file: 'f', unset: undefined },
+  ] } }]
+  const packed = packTeamReports(reports)
+  const back = read(packed)
+  assert.deepEqual(back.data.findings.slice(0, 4), reports[0].data.findings.slice(0, 4), 'empty groups, and what in one is not a finding, kept')
+  assert.ok(Object.hasOwn(back.data.findings[4], '__proto__'), 'a field named `__proto__` read as an own field')
+  assert.equal(Object.getPrototypeOf(back.data.findings[4]), Object.prototype)
+  assert.equal(({}).polluted, undefined)
+  assert.deepEqual(back.data.findings[5], { id: 'skipped', file: 'f' }, 'a field holding nothing sent as JSON sends it: not at all')
+  assert.equal(unpackTeamReport(structuredClone(packed.reports[0]), { values: packed.values, keys: [] }), null, 'a finding of no shape sent unreadable')
+})
+
+test('a team response sent without values or keys is read as it is', () => {
+  const report = { id: 'a', filename: 'a.json', repo: { github: 'own/repo', directory: '' }, data: { findings: [{ id: 'a', package: 0 }] } }
+  assert.deepEqual(unpackTeamReport(structuredClone(report), {}), report)
+  assert.deepEqual(packTeamReports([]), { reports: [], values: null, keys: null })
 })

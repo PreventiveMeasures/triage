@@ -83,6 +83,7 @@ Build the UI with `pnpm build` before starting a managed or combined server.
 | `/team/:team[/{files,reports,bundles,repositories}]` | A team's findings, files, reports, bundles or repositories |
 | `/team/:team/risk` | A team's Risk, scanning its repositories as it opens (manager or admin) |
 | `/team/:team/dependencies[/:tab]` | A team's Dependencies: `versions`, `branch`, `reviews`, or none for Pull requests |
+| `/team/:team/dependencies/review/:repoId/:number` | A pull request's versions reviewed together, of a repository the team's Dependencies reach |
 | `/team/:team/report/:report[/files]` | A report's findings or files |
 | `/team/:team[/report/:report]/finding/:findingId` | A finding, in a team or a report |
 | `/team/:team/bundle/:bundle[/:tab]` | A team's bundle |

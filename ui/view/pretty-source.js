@@ -9,16 +9,15 @@
 // versions' and comparisons', for the session; a copy's line numbers are its
 // own, so the file's line links and marks stay with the file as published.
 // JSON is formatted here instead, in any bundle, and a source map listed
-// (VIEWER_KINDS), a comparison's two listings drawn only where their diff
+// (common/pretty-kinds.js), a comparison's two listings drawn only where their diff
 // reads back to the new map (comparedListingRefusal).
 import { html } from 'lit'
 import { computeFileHash } from '@preventive/report'
 import { state } from '#client/index.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { jsonPrinted, prettyJsonText } from '../../common/pretty-json.js'
-import { needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
-import { listSourcemap, sourcemapDiffRebuilds, sourcemapPrinted } from '../../common/pretty-sourcemap.js'
-import { isSourceMap } from '../../risk/files/source-map-link.js'
+import { JSON_LAYOUT_WIDTHS } from '../../common/pretty-json.js'
+import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
+import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
 import { renameDiffable } from './rename-diff.js'
@@ -38,8 +37,8 @@ export const prettyTooltip = (copy, json = false) => copy?.status === 'loading' 
 // JSON's layouts while the toggle is on: the width prettyJSON folds to, and
 // what its tooltip tells of it.
 const JSON_LAYOUTS = {
-  indented: { width: 0, tooltip: 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.' },
-  folded: { width: 120, tooltip: 'Pretty-printed, what fits on a line folded onto it. Press to show as published.' },
+  indented: { width: JSON_LAYOUT_WIDTHS.indented, tooltip: 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.' },
+  folded: { width: JSON_LAYOUT_WIDTHS.folded, tooltip: 'Pretty-printed, what fits on a line folded onto it. Press to show as published.' },
 }
 
 // Whether a toggle shows JSON's third state, folded.
@@ -69,16 +68,21 @@ const UNLISTED = "The server didn't pretty-print this file."
 // a while after (server-asks.js retrier).
 const retried = retrier()
 
+// A copy of the file shown, ready: its hash, and its layout blank lines as
+// the server told them (common/pretty-print.js layoutBlankList), else none.
+const ready = async (text, blank) => ({ status: 'ready', text, hash: await computeFileHash(text), blank: layoutBlankList(blank) ?? [] })
+
 // A copy the server sent: ready where it is of the file shown (`own`), else
 // told apart from it, or failed as the server told (`message`, `status`).
-const received = async (own, text, message, status) => own ? { status: 'ready', text, hash: await computeFileHash(text) }
+const received = (own, text, message, status, blank) => own ? ready(text, blank)
   : typeof text === 'string' ? { status: 'error', message: MISMATCH, retry: true }
   : { status: 'error', message, retry: retryable(status) }
 
 // Copies by integrity and path: `{ status: 'loading' }`, `{ status: 'ready',
-// text, hash }` (`hash` the copy's own, which a diff of it names:
-// rename-diff.js), or `{ status: 'error', message, retry }`, `retry` where
-// asking again may succeed.
+// text, hash, blank }` (`hash` the copy's own, which a diff of it names:
+// rename-diff.js; `blank` the numbers of its blank lines that are its layout
+// alone, which Compare leaves out where one side alone has them), or
+// `{ status: 'error', message, retry }`, `retry` where asking again may succeed.
 const copies = new Map()
 // Copies come or failed so far, for a view to tell its own work stale by.
 let settled = 0
@@ -100,18 +104,6 @@ const versions = new Map()
 // as the server was busy, is asked for alone (fileCopy).
 const comparisons = new Map()
 
-// The files formatted here, by kind, each by what its path names: JSON, in
-// the toggle's layout (`layouts`), and source maps, listed (pretty-sourcemap.js);
-// and what makes a file of the kind printable, past being no larger than formatted.
-const parses = text => {
-  try { JSON.parse(text); return true } catch { return false }
-}
-const VIEWER_KINDS = [
-  { printed: jsonPrinted, printable: parses, layouts: true, copy: (_details, _path, content, layout) => prettyJsonText(content, { width: JSON_LAYOUTS[layout].width }) },
-  { printed: sourcemapPrinted, printable: isSourceMap, layouts: false, copy: (_details, _path, content) => listSourcemap(content) },
-]
-const viewerKind = path => VIEWER_KINDS.find(kind => kind.printed(path)) ?? null
-
 // Files formatted here by details and path: the text each was read from,
 // whether it can be formatted, and its copy in the layout last asked for.
 const viewerFiles = new WeakMap()
@@ -120,7 +112,7 @@ function viewerFile(details, kind, path, content) {
   let files = viewerFiles.get(details)
   if (!files) viewerFiles.set(details, files = new Map())
   let file = files.get(path)
-  if (file?.content !== content) files.set(path, file = { content, printable: printableSize(content) && kind.printable(content), layout: null, copy: null })
+  if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), layout: null, copy: null })
   return file
 }
 
@@ -133,7 +125,7 @@ function viewerCopy(details, kind, path, content) {
   if (file.layout !== layout) {
     file.layout = layout
     try {
-      file.copy = { status: 'ready', text: kind.copy(details, path, content, layout) }
+      file.copy = { status: 'ready', text: kind.copy(content, layout) }
     } catch (err) {
       file.copy = { status: 'error', message: err?.message ?? String(err), retry: false }
     }
@@ -193,8 +185,8 @@ async function load(key, copy, entry, path, content, known) {
   let next
   try {
     const hash = known ?? await computeFileHash(content)
-    const { text, source } = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
-    next = source === hash && typeof text === 'string' ? { status: 'ready', text, hash: await computeFileHash(text) } : { status: 'error', message: MISMATCH, retry: true }
+    const { text, source, blank } = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
+    next = source === hash && typeof text === 'string' ? await ready(text, blank) : { status: 'error', message: MISMATCH, retry: true }
   } catch (err) {
     if (aborted(err)) {
       if (copies.get(key) === copy) {
@@ -230,10 +222,10 @@ async function loadVersion(key, version, details, { npm }) {
   const files = bundleFilesAsMap(details)
   let rest
   try {
-    await fetchPrettyNpmFiles(npm.name, npm.version, async ({ path, source, text, status, message }) => {
+    await fetchPrettyNpmFiles(npm.name, npm.version, async ({ path, source, text, blank, status, message }) => {
       const file = files.get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === await computeFileHash(file)
-      version.copies.set(path, await received(own, text, message, status))
+      version.copies.set(path, await received(own, text, message, status, blank))
       settled++
       notifyOf(version, path)
     })
@@ -300,13 +292,13 @@ async function loadComparison(key, comparison, base, other) {
   const sides = { base, other }
   let rest = null
   try {
-    const line = async ({ side, path, source, text, status, message }) => {
+    const line = async ({ side, path, source, text, blank, status, message }) => {
       // One the server couldn't make now, as it was busy, asked for alone once this ends.
       if (typeof text !== 'string' && retryable(status)) return
       const details = Object.hasOwn(sides, side) ? sides[side] : null
       const file = details && bundleFilesAsMap(details).get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === (details.fileHashes?.get(path) ?? await computeFileHash(file))
-      comparison.copies.set(`${side}\0${path}`, await received(own, text, message, status))
+      comparison.copies.set(`${side}\0${path}`, await received(own, text, message, status, blank))
       settled++
       tell(comparison.notify)
     }
@@ -357,18 +349,14 @@ export function comparedCopy(base, other, side, path, content, notify) {
   return comparison.copies.get(`${side}\0${path}`) ?? comparison.rest ?? (comparison.ended ? fileCopy(details, path, content, notify) : { status: 'loading' })
 }
 
-// Why a diff drawn of a comparison's source map, as the two sides' listings,
-// doesn't show every change between them (pretty-sourcemap.js
-// sourcemapDiffRebuilds), or null where it does: `basePath` and `path` the
-// map's on each side, `before` and `after` their texts ('' for a side with
-// none), `drawn` the diff's lines (`a`, `b`) and `blocks`; each side held to
-// the listing its copy has.
+// Why a diff of a file's two copies printed here (`drawn`: its lines `a`, `b` and `blocks`) doesn't show every
+// change between its texts (pretty-kinds.js `refusal`: a source map's listings), or null where it does.
 export function comparedListingRefusal(base, other, basePath, path, { before, after }, drawn) {
-  const side = (details, file, text) => {
-    const copy = text === '' ? { status: 'ready', text: '' } : viewerCopy(details, viewerKind(file), file, text)
-    return { text, listing: copy?.status === 'ready' ? copy.text : null }
+  const copy = (details, file, text) => {
+    const made = text === '' ? { status: 'ready', text: '' } : viewerCopy(details, viewerKind(file), file, text)
+    return made?.status === 'ready' ? made.text : null
   }
-  return sourcemapDiffRebuilds(drawn, side(base, basePath, before), side(other, path, after))
+  return viewerKind(path)?.refusal?.(drawn, [before, after], [copy(base, basePath, before), copy(other, path, after)]) ?? null
 }
 
 // The toggle pressed: on, then off, or on a JSON file's (`json`) on indented,

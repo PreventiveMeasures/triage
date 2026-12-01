@@ -16,9 +16,10 @@ import './_polyfills.js'
 import { templateText, templates } from './_lit.js'
 
 const state = { managedSession: { id: 's', role: 'triage' }, managedTeams: [{ id: 'team-1', slug: 'deps' }], teamDependenciesTab: 'pulls', teamDependenciesSort: 'fewest' }
-// The team reads asked, by the repositories each names (none: all), and the
-// pull requests or deltas asked alone.
-const asked = { teams: [], dependencies: [], deltas: [], reviews: [] }
+// The team reads asked, by the repositories each names (none: all), and
+// whether each asked for what the server kept (`kept`); and the pull
+// requests or deltas asked alone.
+const asked = { teams: [], kept: [], dependencies: [], deltas: [], reviews: [] }
 // What each ask whether reviews changed is answered, in turn.
 const reviewChanges = []
 // Each team read's signal, as asked.
@@ -75,13 +76,17 @@ const dependencies = {
 // the read's time, once, their default branch told.
 const TEAM = [7, 8, 9, 10, 11, 12, 13]
 let timeUp = new Set()
+// What the server kept of a repository, by its id, told first where asked;
+// and what the lines after them wait for, where anything is.
+const keptLines = new Map()
+let freshAfter = null
 function teamLines(repoIds) {
   const lines = [], unread = []
   for (const repoId of repoIds ?? TEAM) {
     // Repository 11 read only in part, 9 reviewing none.
     if (repoId === 11 || branches[repoId]?.review === null) lines.push({ repoId, branch: null })
     else if (branches[repoId]) {
-      lines.push({ repoId, branch: branches[repoId], pulls: pulls[repoId], ...repoId === 7 ? { deltas: [['old', '1.0.0', '(empty)', { additions: 3, deletions: 0, typeless: null }]] } : {} })
+      lines.push({ repoId, branch: branches[repoId], pulls: pulls[repoId], ...repoId === 7 ? { deltas: [['old', '1.0.0', '(empty)', { additions: 3, deletions: 0 }]] } : {} })
       if (timeUp.has(repoId)) { unread.push(repoId); continue }
       const { defaultBranch } = pulls[repoId]
       const numbers = pulls[repoId].items.filter(item => item.touchesLockfile !== false && (!defaultBranch || !item.base || item.base === defaultBranch) && !item.draft)
@@ -97,9 +102,16 @@ function teamLines(repoIds) {
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   fetchNpmDeltas(versions) { asked.deltas.push(versions); return new Promise(() => {}) },
-  async fetchTeamDependencies(teamId, onLine, { repoIds, signal }) {
+  async fetchTeamDependencies(teamId, onLine, { repoIds, kept, signal }) {
     asked.teams.push([teamId, repoIds])
+    asked.kept.push(kept === true)
     reads.push(signal)
+    for (const line of kept ? (repoIds ?? TEAM).flatMap(repoId => keptLines.has(repoId) ? [keptLines.get(repoId)] : []) : []) {
+      await setImmediate()
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      onLine(line)
+    }
+    if (kept) await freshAfter
     for (const line of teamLines(repoIds)) {
       await setImmediate()
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -126,7 +138,7 @@ mock.module('../ui/view/managed-history.js', { exports: { managedHistory: {
 } } })
 await import('../ui/view/team-dependencies.js')
 const Dependencies = customElements.get('team-dependencies')
-const { pullDependencies } = await import('../ui/view/pull-dependencies.js')
+const { heldPullDependencies, pullDependencies } = await import('../ui/view/pull-dependencies.js')
 const { npmDelta } = await import('../ui/view/npm-delta.js')
 
 const repo = (repoId, name) => ({ repoId, name, paths: [], reports: 0, bundles: 0, available: true })
@@ -146,7 +158,7 @@ const widths = text => [...text.matchAll(/<li class="?team-deps-pull( is-[a-z\d-
 
 test('the pull requests wanting reviews, fewest first, each version with its review, one unreviewed there dimmed under one reviewing it; every version apart, once; the default branches\'; and the team\'s reviews, a sub-tab each', async () => {
   const view = shown([repo(7, 'org/a'), repo(8, 'org/b'), repo(9, 'other/c'), repo(7, 'org/a')])
-  assert.match(templateText(view.render()), /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status">Reading their pull requests…<\/p>\s*<\/div>/u,
+  assert.match(templateText(view.render()), /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status">Reading pull requests…<\/p>\s*<\/div>/u,
     'said in the line above the lists, none yet to order')
   const text = await read(view)
   assert.deepEqual(tabs(text), [['Pull requests', '4', true], ['Versions', '16', false], ['Default branch', '2', false], ['Reviews', null, false]])
@@ -157,7 +169,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   assert.deepEqual(asked.dependencies, [], 'none asked again')
   assert.equal(npmDelta('old', '1.0.0', '(empty)').additions, 3, 'the lines a version changes, counted already, held as its row asks for them')
   assert.match(text, /role="alert">Only b’s 3 open pull requests\s+updated latest are checked; its others aren’t\./u)
-  assert.doesNotMatch(text, /Reading their pull requests/u)
+  assert.doesNotMatch(text, /Reading pull requests/u)
   const cards = cardsOf(text)
   assert.equal(cards.length, 4, 'one adding none wanting reviews not shown')
   assert.deepEqual(widths(text), ['column', 'column', 'column', 'column'], 'every card a column wide, however many versions it lists: two, none, twelve, none')
@@ -183,9 +195,12 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
     String.raw`<span>kay</span>\s*<span>accepts, in a#1’s comments</span></div>\s*</div>>`, 'u'),
   'its details its tooltip, formatted: its name and version whole, those present before, its review, the one listing it; the pull requests adding it, each with its review there, ' +
   'the one it is listed under marked; and who reviews it, where')
-  assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy><\/div>/u,
-    'the reader\'s reviews of its versions to copy, as the server\'s host formats them')
+  assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
+    'the reader\'s reviews of its versions to copy, as the server\'s host formats them, but its link to review them together after it')
   assert.doesNotMatch(cards.slice(1).join(''), /dependency-review-copy/u, 'none where it formats none')
+  assert.match(cards[0], /<a class="team-deps-together" href=\/team\/deps\/dependencies\/review\/8\/2 @click=[^]*?><span class="team-deps-count">2 deps<\/span><\/a><\/div>/u,
+    'how many versions it wants reviewed, a link to review them together (pull-dependency-review.js)')
+  assert.doesNotMatch(cards[0].split('</a>')[0], /team-deps-count/u, 'not told in its head too')
   assert.doesNotMatch(cards[0], /vouched/u, 'one the reviewed dependencies pass not told')
   assert.match(cards[0], /rej[^]*<npm-delta \.name=rej [^]*shared[^]*<npm-delta \.name=shared \.version=1\.0\.0 \.base=\(empty\) \.baseName=shared \.patch=><\/npm-delta>/u,
     'the lines each wanting reviews changes, a new one\'s whole; the one reviewed there already first, the one another lists after its own')
@@ -249,7 +264,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   view.pick('reviews')
   const reviews = templateText(view.render())
   assert.match(reviews, /<dependency-review-list \.session=\[object Object\] \.team=team-1><\/dependency-review-list>/u, 'those published to the team')
-  assert.doesNotMatch(reviews, /Reading their pull requests|team-deps-pull"|team-deps-bar/u)
+  assert.doesNotMatch(reviews, /Reading pull requests|team-deps-pull"|team-deps-bar/u)
   assert.equal(state.teamDependenciesTab, 'reviews', 'the sub-tab last picked, which the team\'s Dependencies tab opens again')
   assert.deepEqual(routes.splice(0), ['versions', 'branch', 'reviews'].map(dependencyTab => ['push', { view: 'workspace-dependencies', teamSlug: 'deps', dependencyTab }]),
     'each picked at its address, an entry of its own')
@@ -352,6 +367,41 @@ test('a read the server\'s time cut short asks again for the repositories it lef
   assert.deepEqual(asked.dependencies, [], 'none asked alone')
 })
 
+test('a team not held shown first as the server kept it of its last read, however old, said so, while it is read again; its pull requests asked of alone no more meanwhile, nor anything kept asked for again', async () => {
+  state.managedSession = { id: 'kept', role: 'triage' }
+  state.teamDependenciesTab = 'pulls'
+  for (const list of [asked.teams, asked.kept, asked.dependencies]) list.length = 0
+  const at = Date.now() - 3 * 60 * 60_000
+  // Repository 7 as read then: its pull request 1 alone, awaiting a build of Stasis's.
+  const awaiting = { number: 1, ...dependencies['7#1'], lockfiles: [...dependencies['7#1'].lockfiles, { paths: ['stasis.config.json'], error: 'stasis-pending' }] }
+  keptLines.set(7, { repoId: 7, kept: at, branch: branches[7], pulls: { items: [pull(1)], more: false }, dependencies: new Map([[1, awaiting]]) })
+  const { promise, resolve } = Promise.withResolvers()
+  freshAfter = promise
+  timeUp = new Set([8])
+  const view = shown([repo(7, 'org/a'), repo(8, 'org/b')])
+  const text = await read(view)
+  assert.deepEqual(asked.kept, [true], 'what the server kept asked for, none held')
+  assert.match(text, /<div class="team-deps-bar">\s*<p class="team-deps-quiet" role="status" data-tooltip=[^>]+>Shown as read 3 hours ago;\s+reading pull requests again…<\/p>/u,
+    'said so, in place of its reading')
+  assert.doesNotMatch(text, /Reading pull requests…|team-deps-building/u)
+  assert.deepEqual(cardsOf(text).map(nameOf), ['a#1'], 'its pull requests as kept')
+  assert.equal(heldPullDependencies(7, 1, true).kept, at, 'their dependencies held as kept, already old, for a popup to read afresh')
+  assert.deepEqual(asked.dependencies, [], 'none asked alone, awaiting a build or not, as the read tells it anew')
+  resolve()
+  freshAfter = null
+  const fresh = await read(view)
+  assert.doesNotMatch(fresh, /Shown as read/u)
+  assert.deepEqual(cardsOf(fresh).map(nameOf), ['b#2', 'b#6', 'a#1', 'a#9'], 'all as read anew')
+  assert.equal(heldPullDependencies(7, 1, true).kept, undefined)
+  assert.deepEqual(asked.kept, [true, false], 'the one its time left asked for again, nothing kept')
+  assert.deepEqual(asked.dependencies, [])
+  globalThis.dispatchEvent(new Event('dependency-review-changed'))
+  assert.match(templateText(view.render()), /role="status">Reading pull requests…/u)
+  assert.deepEqual(asked.kept, [true, false, false], 'nothing kept asked for once a review is set anew')
+  await read(view)
+  keptLines.clear()
+})
+
 test('a team\'s grown old shown as it was while it is read again; all read anew once a review is set anew', async t => {
   state.managedSession = { id: 'stale', role: 'triage' }
   asked.teams.length = 0
@@ -361,11 +411,11 @@ test('a team\'s grown old shown as it was while it is read again; all read anew 
   const refreshing = templateText(view.render())
   assert.deepEqual(asked.teams, [['team-1', null], ['team-1', null]], 'asked again once old')
   assert.match(refreshing, />a#1</u, 'its pull requests shown meanwhile')
-  assert.doesNotMatch(refreshing, /Reading their pull requests/u)
+  assert.doesNotMatch(refreshing, /Reading pull requests/u)
   await read(view)
   t.mock.timers.reset()
   globalThis.dispatchEvent(new Event('dependency-review-changed'))
-  assert.match(templateText(view.render()), /role="status">Reading their pull requests…/u, 'a review set anew, read anew')
+  assert.match(templateText(view.render()), /role="status">Reading pull requests…/u, 'a review set anew, read anew')
   assert.equal(asked.teams.length, 3)
   await read(view)
   assert.deepEqual(asked.dependencies, [])
@@ -429,10 +479,14 @@ test('a version several pull requests add: listed under one of those reviewing i
   pulls[14] = { items: Array.from({ length: 15 }, (_, at) => pull(at + 1)), more: false }
   Object.assign(dependencies, {
     // Reviewed alike in three: the two adding it alone leave as many reviews, the newer listing it, the other set apart; the one adding more tells it under that one.
-    '14#1': adds(wants('alike', by('ann')), wants('solo')),
+    // The reader's reviews to copy of both, the one others list and its own: copied still.
+    '14#1': { ...adds(wants('alike', by('ann')), wants('solo')), formatted: 'Reviewed alike, solo', formattedVersions: [{ name: 'alike', version: '1.0.0' }, { name: 'solo', version: '1.0.0' }] },
     // Its lockfiles lock another version wanting reviews, which no other lists.
-    '14#2': { cut: false, review: { ...three, unreviewed: 1 }, formatted: 'Reviewed alike', lockfiles: [dir({ added: [wants('alike', by('ann'))], unreviewed: [wants('before')] })] },
-    '14#3': adds(wants('alike', by('ann'))),
+    // The reader's review to copy of the one others list alone: none to copy, as it is reviewed under that one.
+    '14#2': { cut: false, review: { ...three, unreviewed: 1 }, formatted: 'Reviewed alike', formattedVersions: [{ name: 'alike', version: '1.0.0' }],
+      lockfiles: [dir({ added: [wants('alike', by('ann'))], unreviewed: [wants('before')] })] },
+    // The one listing it, the reader's review of it to copy there.
+    '14#3': { ...adds(wants('alike', by('ann'))), formatted: 'Reviewed alike', formattedVersions: [{ name: 'alike', version: '1.0.0' }] },
     // One holds a review the other lacks, which holds one too: the one lacking it red, the other as it was. The review lacked is the reader's.
     '14#4': adds(wants('part', by('ann'))),
     '14#5': adds(wants('part', by('ann', 'bo'))),
@@ -445,7 +499,8 @@ test('a version several pull requests add: listed under one of those reviewing i
     // Two hold no review of it, a third one: those holding none never red, but unreviewed, dimmed under the one holding one.
     '14#10': adds(wants('none')),
     '14#11': adds(wants('none', by('ann'))),
-    '14#12': adds(wants('none')),
+    // Its reviews to copy told, as kept before, without the versions they are of: copied still.
+    '14#12': { ...adds(wants('none')), formatted: 'Reviewed none' },
     // One holding no review of what the two above differ on: under the first of them, as none holds every review.
     '14#13': adds(wants('differ')),
     // One adding a version with a review in its comments, one published to the team not counting of it there, as compared with a version it doesn't replace;
@@ -467,7 +522,8 @@ test('a version several pull requests add: listed under one of those reviewing i
     // Reviewed alike: one lists it, the rest tell it under that one.
     assert.match(card(3), /<ul class="team-deps-versions"><li><a class="team-deps-row" href=\/npm\/alike@[^]*1\/3<\/span>\s*<span class="team-deps-also">\+2<\/span>/u,
       'listed under one of those leaving fewest reviews, the first of them')
-    assert.doesNotMatch(card(3), /is-same|team-deps-under|is-behind|team-deps-count/u, 'nor how many, as one')
+    assert.doesNotMatch(card(3), /is-same|team-deps-under|is-behind/u)
+    assert.match(card(3), /<a class="team-deps-together" [^]*?><span class="team-deps-count">1 dep<\/span><\/a>/u, 'how many in its link to review them, one too')
     assert.match(card(1), /class="team-deps-count">2 deps<[^]*<ul class="team-deps-versions"><li><a class="team-deps-row" href=\/npm\/solo@[^]*<\/ul>\s*<ul class="team-deps-versions is-same"><li><a class="team-deps-row" href=\/npm\/alike@[^]*<span class="team-deps-under">m#3<\/span>\s*<span class="team-deps-also">\+1<\/span>/u,
       'dimmed after its own under one leaving more, naming the one listing it, not besides')
     assert.match(card(1), /data-tooltip=alike@1\.0\.0 \.tooltipContent=[^]*<span class="compare-tip-label">Listed<\/span><span>under m#3<\/span>/u, 'told so in its tooltip')
@@ -498,13 +554,17 @@ test('a version several pull requests add: listed under one of those reviewing i
     const apart = apartOf(text)
     const aside = ['m#13', 'm#12', 'm#10', 'm#8', 'm#2']
     assert.deepEqual(apart.map(nameOf), aside, 'in the order picked')
-    assert.match(apart[4], /<button type="button" class="team-deps-fold" aria-expanded=false aria-label=m#2’s versions\s[^]*>m#2<[^]*>Pull 2<\/span>\s*<span class="team-deps-count is-wanted">1 other unreviewed<\/span>\s*<span class="team-deps-under">m#3<\/span>\s*<\/a><dependency-review-copy \.text=Reviewed alike /u,
-      'its head alone, naming the one listing its versions, the reader\'s reviews of them to copy still; and how many other versions its lockfiles lock want reviews, which none else lists')
+    assert.match(apart[4], /<button type="button" class="team-deps-fold" aria-expanded=false aria-label=m#2’s versions\s[^]*>m#2<[^]*>Pull 2<\/span>\s*<span class="team-deps-count is-wanted">1 other unreviewed<\/span>\s*<span class="team-deps-under">m#3<\/span>\s*<\/a>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
+      'its head alone, naming the one listing its versions; and how many other versions its lockfiles lock want reviews, which none else lists')
+    assert.doesNotMatch(apart[4], /dependency-review-copy/u, 'the reader\'s review to copy, of one the other lists alone, not offered')
+    assert.match(apart[1], /<\/a><dependency-review-copy \.text=Reviewed none /u, 'one told without the versions it copies offered still')
+    assert.match(card(1), /<\/a><dependency-review-copy \.text=Reviewed alike, solo /u, 'one copying its own too offered')
+    assert.match(card(3), /<\/a><dependency-review-copy \.text=Reviewed alike /u, 'offered by the one listing it')
     assert.match(apart[3], /<span class="team-deps-under">m#9<\/span>/u, 'one reviewed by the same reviewer, her login cased otherwise, alike')
     assert.match(apart[1] + apart[2], /<span class="team-deps-under">m#11<\/span>[^]*<span class="team-deps-under">m#11<\/span>/u, 'each holding no review under the one holding one')
     assert.match(apart[0], /<span class="team-deps-under">m#7<\/span>/u, 'one holding none of what two differ on under the first of them')
     assert.doesNotMatch(apart.join(''), /<li>|is-behind/u, 'none of their versions listed till asked for, none red')
-    assert.doesNotMatch(apart[3], /team-deps-count/u, 'nothing told of one whose lockfiles lock no others')
+    assert.doesNotMatch(apart[3].split('</a>')[0], /team-deps-count/u, 'nothing told of one whose lockfiles lock no others')
     assert.match(card(9), /<a class="team-deps-row" href=\/npm\/cased@/u)
 
     view.toggle('org/m#2:covered')
@@ -848,7 +908,7 @@ test('a card\'s own versions shown whole up to fifteen, more folded to ten; thos
   }
 })
 
-test('a card\'s count of versions to review tells how many Stasis reaches where its lockfile alone asks for some; one version told so only where its lockfile alone asks for it', async () => {
+test('a card\'s count of versions to review, in its link to review them, tells how many Stasis reaches where its lockfile alone asks for some', async () => {
   TEAM.push(18)
   branches[18] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
   pulls[18] = { items: [1, 2, 3, 4, 5].map(number => pull(number)), more: false }
@@ -865,12 +925,12 @@ test('a card\'s count of versions to review tells how many Stasis reaches where 
   Object.assign(state, { managedSession: { id: 'stasis-count', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesSort: 'newest' })
   try {
     const text = await read(shown([repo(18, 'org/s')]))
-    const head = number => cardsOf(text).find(one => nameOf(one) === `s#${number}`).split('</a>')[0]
+    const head = number => cardsOf(text).find(one => nameOf(one) === `s#${number}`).match(/<a class="team-deps-together"[^]*?<\/a>/u)[0]
     const mark = String.raw`<img class="team-deps-stasis" src="\./stasis\.svg" alt="by Stasis">`
     assert.match(head(3), new RegExp(String.raw`<span class="team-deps-count">3 deps<span class="team-deps-reach" data-tooltip=2 by Stasis, 1 only lockfile>\(2 ${mark}\)</span></span>`, 'u'))
     assert.match(head(1), new RegExp(String.raw`<span class="team-deps-count">1 dep<span class="team-deps-reach" data-tooltip=0 by Stasis, 1 only lockfile>\(0 ${mark}\)</span></span>`, 'u'),
       'one its lockfile alone asks for told so')
-    assert.doesNotMatch(head(2), /team-deps-count/u, 'one Stasis reaches not')
+    assert.match(head(2), /<span class="team-deps-count">1 dep<\/span>/u, 'one Stasis reaches, but how many')
     assert.match(head(4), /<span class="team-deps-count">2 deps<\/span>/u, 'nor any Stasis reaches all of')
     assert.match(head(5), new RegExp(String.raw`<span class="team-deps-count">5 deps<span class="team-deps-reach" data-tooltip=1 by Stasis, 1 only lockfile, 3 more not listed>\(1\+ ${mark}\)</span></span>`, 'u'),
       'of those listed alone, at least as many where some aren\'t')
@@ -972,7 +1032,7 @@ test('a pull request read alone, into another branch, holds the lines its versio
   branches[22] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
   pulls[22] = { items: [pull(1, { base: 'next' })], more: false, defaultBranch: 'main' }
   answers.set('22#1', { number: 1, cut: false, review: terms, lockfiles: [dir({ added: [wants('counted-alone')] })],
-    deltas: [['counted-alone', '1.0.0', '(empty)', { additions: 9, deletions: 0, typeless: null, binary: false }]] })
+    deltas: [['counted-alone', '1.0.0', '(empty)', { additions: 9, deletions: 0, binary: false }]] })
   Object.assign(state, { managedSession: { id: 'alone-deltas', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesAllBranches: true })
   try {
     await read(shown([repo(22, 'org/a')]))
@@ -1003,7 +1063,7 @@ test('a tab showing asks which of the versions it lists had reviews counting for
   // Drawn till its team's read, of every repository this file's tests added, is told.
   const told = async () => {
     let text = await read(view)
-    for (let round = 0; round < 20 && text.includes('Reading their pull requests'); round++) text = await read(view)
+    for (let round = 0; round < 20 && text.includes('Reading pull requests'); round++) text = await read(view)
     return text
   }
   // Those asked again, alone or several of a repository's together.

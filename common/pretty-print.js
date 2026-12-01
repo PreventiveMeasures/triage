@@ -28,3 +28,9 @@ export function prettyExtension(path) {
 export function needsPrettyPrint(path, text, read = () => npmFileReadability(path, text)) {
   return prettyExtension(path) !== null && printableSize(text) && read().category === 'minified'
 }
+
+// The numbers of a copy's blank lines that are its layout alone
+// (@preventive/compare layoutBlankLines), as the server keeps and sends them
+// with its text (server-managed/pretty-print.ts, `{ text, blank }`): `blank`
+// where it is lines' numbers in order, else null.
+export const layoutBlankList = blank => (Array.isArray(blank) && blank.every((line, i) => Number.isSafeInteger(line) && line > (blank[i - 1] ?? -1)) ? blank : null)

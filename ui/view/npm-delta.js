@@ -2,7 +2,7 @@
 // (team-dependencies.js, dialogs/repository-item-dialog.js), as the server
 // counts them (GET /api/npm/deltas): against `base` (of package `baseName`)
 // or the whole package (`(empty)`), as `patch` changes it where given: `+x
-// −y`, `(+z −w -types)` where declaration files changed in types alone, and
+// −y` at each file's fewest, `(+z −w)` as published where more, muted, and
 // `, binary` where binary files changed too. Those seeded (seedNpmDeltas) are
 // held as they come; the rest read once their rows near the viewport, those
 // asked within a frame together (ASKED_TOGETHER a request, READ_AT_ONCE
@@ -33,7 +33,7 @@ const sessionHeld = sessionKept(held, asking, { clear: () => { waiting.length = 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
 // What the server told of one, as held.
-const ready = (all, told) => ({ status: 'ready', until: Number.POSITIVE_INFINITY, ...all, typeless: lines(told.typeless), binary: told.binary === true })
+const ready = (all, told) => ({ status: 'ready', until: Number.POSITIVE_INFINITY, ...all, best: lines(told.best), binary: told.binary === true })
 const failed = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
 
 // A delta's key: its version's, its base's (another package's named before
@@ -41,7 +41,7 @@ const failed = error => ({ status: 'error', until: Date.now() + RETRY_MS, error 
 const keyOf = (name, version, base, patchHash, baseName = name) =>
   `${name}\0${version}\0${baseName === name ? '' : `${baseName}@`}${base}${patchHash ? `\0${patchHash}` : ''}`
 // A version's delta, as held, else asked: `{ status }`, 'loading', then
-// 'ready' with `additions`, `deletions`, `typeless` and `binary`, or 'error'
+// 'ready' with `additions`, `deletions`, `best` and `binary`, or 'error'
 // with its `error`. `patch` is `{ hash, repoId, commit, path }`.
 export function npmDelta(name, version, base, patch = null, baseName = name) {
   const data = sessionHeld()
@@ -61,14 +61,20 @@ export function npmDelta(name, version, base, patch = null, baseName = name) {
 }
 
 // Those told otherwise, as a team's Dependencies are, `[name, version, base,
-// delta]` each, held as those asked are, one asked meanwhile asked no more.
+// delta]` each, or, of one patched or against another package's version,
+// `[name, version, base, patchHash, baseName, delta]`, held as those asked
+// are, one asked meanwhile asked no more.
 export function seedNpmDeltas(deltas) {
   const data = sessionHeld()
-  for (const [name, version, base, told] of deltas) {
-    const all = lines(told), key = keyOf(name, version, base)
+  for (const seeded of deltas) {
+    if (!Array.isArray(seeded)) continue
+    const [name, version, base] = seeded
+    const [patchHash, baseName] = seeded.length === 6 ? [seeded[3], seeded[4]] : [null, name]
+    const all = lines(seeded.at(-1))
+    const key = keyOf(name, version, base, patchHash, baseName)
     if (!all || data.get(key)?.status === 'ready') continue
     asking.delete(key)
-    data.set(key, ready(all, told))
+    data.set(key, ready(all, seeded.at(-1)))
     changed(key)
   }
 }
@@ -129,18 +135,11 @@ function readOf(asked) {
   })
 }
 
-// The version a pull request's row is reviewed against, `{ name, version }`,
-// null for its whole package: the one the host names (`review.reviewedBases`),
-// else one it was, a patched one's the version it patches where it was that.
-export function reviewBase(pkg, review) {
-  if (review?.reviewedBases) return pkg.base ?? null
-  const was = pkg.patch && pkg.was?.includes(pkg.version) ? pkg.version : pkg.was?.find(prior => prior !== pkg.version)
-  return was ? { name: pkg.name, version: was } : null
-}
+// The version a pull request's row is reviewed against (common/managed/npm-packages.js).
+export { reviewBase } from '../../common/managed/npm-packages.js'
 
-const added = n => html`<span class="is-added">+${n.toLocaleString('en-US')}</span>`
-const deleted = n => html`<span class="is-deleted">−${n.toLocaleString('en-US')}</span>`
-const counted = (additions, deletions) => html`${added(additions)} ${deleted(deletions)}`
+const counted = ({ additions, deletions }) =>
+  html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`
 
 class NpmDeltaElement extends LitElement {
   static properties = { name: { attribute: false }, version: { attribute: false }, base: { attribute: false }, baseName: { attribute: false }, patch: { attribute: false } }
@@ -194,19 +193,16 @@ class NpmDeltaElement extends LitElement {
       return html`<span class="npm-delta is-error" data-tooltip=${entry.error} .tooltipContent=${html`<div class="compare-tip">
         <div class="compare-tip-head">Lines not counted</div><div>${entry.error}</div></div>`}>?</span>`
     }
-    // Its tooltip: what it is against, the lines added and removed, those
-    // but for type-only declaration files, and that binary files changed too.
+    const { best } = entry
+    const fewer = !!best && (best.additions !== entry.additions || best.deletions !== entry.deletions)
     const tip = html`<div class="compare-tip"><div class="compare-tip-head">Lines changed</div>
       <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${this._against() ?? 'none, the whole package'}</span>
-        <span class="compare-tip-label">Added</span>${added(entry.additions)}
-        <span class="compare-tip-label">Removed</span>${deleted(entry.deletions)}
-        ${entry.typeless ? html`<span class="compare-tip-label">Types aside</span><span>${counted(entry.typeless.additions, entry.typeless.deletions)}</span>` : nothing}</div>
-      ${entry.typeless ? html`<div class="compare-tip-note">Types aside: leaving out the declaration files changed in types alone</div>` : nothing}
+        ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(best)}</span>` : nothing}
+        <span class="compare-tip-label">Published</span><span>${counted(entry)}</span></div>
+      ${fewer ? html`<div class="compare-tip-note">To review: each file with type-only and whitespace changes hidden, or pretty-printed, where that adds fewer lines</div>` : nothing}
       ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}</div>`
-    return html`<span class="npm-delta" data-tooltip=${`Lines it adds and removes, ${against}`} .tooltipContent=${tip}>${counted(entry.additions, entry.deletions)}${entry.binary
-      ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${entry.typeless
-      ? html` <span class="npm-delta-typeless">(${counted(entry.typeless.additions, entry.typeless.deletions)}
-        -types)</span>` : nothing}</span>`
+    return html`<span class="npm-delta" data-tooltip=${`Lines it adds and removes, ${against}`} .tooltipContent=${tip}>${counted(best ?? entry)}${entry.binary
+      ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
   }
 }
 

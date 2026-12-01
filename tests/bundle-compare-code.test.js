@@ -4,6 +4,7 @@ import { keyed } from 'lit/directives/keyed.js'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { computeFileHash } from '@preventive/report'
 import { renamedDiffs } from '@preventive/compare/names.js'
+import { changeBlocks } from '../common/line-diff.js'
 import { needsPrettyPrint } from '../common/pretty-print.js'
 import { encodeMappings } from '../common/sourcemap-mappings.js'
 import { toldVersion } from './_npm-risk.js'
@@ -25,6 +26,8 @@ mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
 // copies it has, but those it leaves out (`unsent`), each comparison asked
 // for noted (`renameStreams`).
 const comparisons = [], pretty = new Map(), renameDiffs = [], renameStreams = [], unsent = new Set(), viewed = new Set()
+// Copies' layout blank lines, by `id:path`, as the server tells them; none told where unset.
+const blanks = new Map()
 // Each comparison's proofs of files changed in types alone asked for, as the
 // server proves them (type-only-proof.js: @preventive/compare's compareTrees
 // `typeOnly`), and of those in types alone but for what runs, with its lines,
@@ -65,7 +68,8 @@ async function renameAnswer(id, other, path, otherPath, hash, otherHash) {
     hash: otherFile ? `${hash}x` : hash, otherHash, prettyHash, otherPrettyHash }
 }
 mock.module('../ui/view/client-managed.js', { namedExports: {
-  fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`)) : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash })),
+  fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`))
+    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...blanks.has(`${id}:${path}`) ? { blank: blanks.get(`${id}:${path}`) } : {} })),
   fetchPrettyNpmFile() {},
   fetchPrettyNpmFiles() {},
   async fetchPrettyBundleChanges(id, other, onLine) {
@@ -77,7 +81,8 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
         const file = bundle && bundleFilesAsMap(bundle).get(path)
         if (typeof file !== 'string') continue
         const source = await computeFileHash(file)
-        await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message } : { side, path, source, text: copy })
+        await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message }
+          : { side, path, source, text: copy, ...blanks.has(named) ? { blank: blanks.get(named) } : {} })
       }
     }
   },
@@ -460,6 +465,22 @@ test('a file whose copies diff in as many lines as it is not offered pretty-prin
   assert.match(on, /class="add">\+1<\/span><span class="del">−1/u)
 })
 
+test('a file given a semicolon on a line changed otherwise is offered pretty-printed: its copies diff in as many lines, but change less', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('src/semi.js', [{ 'src/semi.js': 'export const a = 1\nexport const n = 1\n' }, { 'src/semi.js': 'export const a = 1\nexport const n = 2;\n' }])
+  element.base.managedId = 'b93'
+  element.other.managedId = 'b94'
+  pretty.set('b93:src/semi.js', 'export const a = 1;\nexport const n = 1;\n')
+  pretty.set('b94:src/semi.js', 'export const a = 1;\nexport const n = 2;\n')
+  assert.equal(await untilPrinted(element, 'src/semi.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printing takes the semicolon out of its diff')
+  state.bundleSourcePretty = 'indented'
+  const on = renderText(element.render())
+  assert.match(on, /aria-pressed=true aria-busy= aria-label="Pretty-print"/u)
+  assert.match(on, /const a = 1;/u, 'its printed copy')
+  assert.match(on, /class="add">\+1<\/span><span class="del">−1/u)
+})
+
 test('minified JSON is offered pretty-printed at once in any comparison, printed by the viewer, indented then folded', t => {
   t.after(() => { state.bundleSourcePretty = false })
   const json = v => `${JSON.stringify({ items: Array.from({ length: 60 }, (_, id) => ({ id, name: `item ${id}` })), v })}\n`
@@ -576,6 +597,82 @@ test('a minified file renamed without changes is not offered pretty-printed: the
   const drawn = renderText(element.render())
   assert.match(drawn, /Renamed without changes\./u)
   assert.doesNotMatch(drawn, /aria-label="Pretty-print"/u)
+})
+
+test('a file a build rewrote is offered pretty-printed where its copies\' diff changes fewer lines, though it counts more marks: what moved counts nothing within one block', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  // Every line rewritten, so its diff is one block, which counts the functions swapped as nothing.
+  const element = view('src/swap.js', [{ 'src/swap.js': 'const a = () =>{\n    x()\n}\nconst b = () =>{\n    y()\n}\n' }, { 'src/swap.js': 'const b = () => {\n  y();\n};\nconst a = () => {\n  x();\n};\n' }])
+  element.base.managedId = 'b99'
+  element.other.managedId = 'b100'
+  pretty.set('b99:src/swap.js', 'const a = () => {\n  x();\n};\nconst b = () => {\n  y();\n};\n')
+  pretty.set('b100:src/swap.js', 'const b = () => {\n  y();\n};\nconst a = () => {\n  x();\n};\n')
+  assert.equal(await untilPrinted(element, 'src/swap.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: 6 lines changed for 12, if 28 marks for 4')
+})
+
+test('whether printing changes a file\'s diff is told as the diff is drawn: with whitespace hidden, a file reindented and changed on one line is drawn as published', async t => {
+  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  const element = view('src/indent.js', [{ 'src/indent.js': '    a()\n    b(x)\n' }, { 'src/indent.js': '  a()\n  b(y)\n' }])
+  element.base.managedId = 'b101'
+  element.other.managedId = 'b102'
+  pretty.set('b101:src/indent.js', 'a();\nb(x);\n')
+  pretty.set('b102:src/indent.js', 'a();\nb(y);\n')
+  assert.equal(await untilPrinted(element, 'src/indent.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-label="Pretty-print"/u, 'with whitespace counted, printing takes the reindented line out')
+  element._setWhitespace(true)
+  assert.doesNotMatch(renderText(element.render()), /aria-label="Pretty-print"/u, 'hidden, the same one line changes either way')
+})
+
+test('with whitespace hidden, a file whose spaces turned to tabs is told as its diff is drawn, with them shown: offered pretty-printed', async t => {
+  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  const element = view('src/tabs.js', [{ 'src/tabs.js': '  a();\n  b(x);\n' }, { 'src/tabs.js': '\ta();\n\tb(y);\n' }])
+  element.base.managedId = 'b103'
+  element.other.managedId = 'b104'
+  pretty.set('b103:src/tabs.js', 'a();\nb(x);\n')
+  pretty.set('b104:src/tabs.js', 'a();\nb(y);\n')
+  element._setWhitespace(true)
+  assert.equal(await untilPrinted(element, 'src/tabs.js'), 'ready')
+  const drawn = renderText(element.render())
+  assert.match(drawn, /class="add">\+2<\/span><span class="del">−2/u, 'as published, every line, as spaces turned to tabs can\'t be hidden')
+  assert.match(drawn, /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printed, one line changes')
+})
+
+test('a printed diff draws no blank line one side alone has: a file alike but for them and an object\'s line breaks shows no code changes', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('src/h.js', [{ 'src/h.js': 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) })\n\n  return 1\n}\n' },
+    { 'src/h.js': 'function h() {\n  f.y("/a/b", {\n    a: true,\n    b: g(parameters)\n  })\n  return 1\n}\n' }])
+  element.base.managedId = 'b95'
+  element.other.managedId = 'b96'
+  pretty.set('b95:src/h.js', 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) });\n\n  return 1;\n}\n')
+  blanks.set('b95:src/h.js', [2])
+  pretty.set('b96:src/h.js', 'function h() {\n  f.y("/a/b", { a: true, b: g(parameters) });\n  return 1;\n}\n')
+  blanks.set('b96:src/h.js', [])
+  assert.equal(await untilPrinted(element, 'src/h.js'), 'ready')
+  assert.match(renderText(element.render()), /aria-pressed=false aria-busy= aria-label="Pretty-print"/u, 'offered: printed, its diff changes nothing')
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /No actual code changes in this file\./u)
+})
+
+test('a printed diff keeps the blank lines both sides share and those inside a change, and draws one side\'s alone nowhere', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  // Printed as a semicolon added to a() alone is printed away.
+  const element = view('src/k.js', [{ 'src/k.js': 'a()\n\nb();\nc();\n\nd();\n' }, { 'src/k.js': 'a();\n\nb();\n\nc();\ne();\n\nf();\n' }])
+  element.base.managedId = 'b97'
+  element.other.managedId = 'b98'
+  pretty.set('b97:src/k.js', 'a();\n\nb();\nc();\n\nd();\n')
+  blanks.set('b97:src/k.js', [1, 4])
+  pretty.set('b98:src/k.js', 'a();\n\nb();\n\nc();\ne();\n\nf();\n')
+  blanks.set('b98:src/k.js', [1, 3, 6])
+  assert.equal(await untilPrinted(element, 'src/k.js'), 'ready')
+  // As made, the copies' diff adds a blank line alone before c(): a block of its own.
+  assert.deepEqual(changeBlocks(pretty.get('b97:src/k.js'), pretty.get('b98:src/k.js')).length, 3)
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /aria-pressed=true aria-busy= aria-label="Pretty-print"/u)
+  const file = element._fileState('src/k.js', element._entries.get('src/k.js'))
+  assert.equal(file.before, 'a();\n\nb();\nc();\nd();\n', 'the blank line both share kept, the one beside the change gone')
+  assert.equal(file.after, 'a();\n\nb();\nc();\ne();\n\nf();\n', 'its own between lines alike gone, the one inside the change kept')
+  assert.deepEqual(file.model.blocks, [{ a0: 4, a1: 5, b0: 4, b1: 7 }], 'the change alone')
 })
 
 test('the Diff view offers pretty-printing where it changes any file\'s diff, and prints those files alone', async t => {

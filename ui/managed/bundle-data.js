@@ -81,7 +81,7 @@ export function fetchBundleAdvisories(id, teamId, scope = '', repoAdvisories = f
 export const PATCH_ERRORS = {
   'patch-not-found': 'The patch isn’t at the commit it was looked for at.',
   'patch-mismatch': 'The file at the commit the patch was read at isn’t the patch its lockfile names.',
-  'patch-unreadable': 'The patch isn’t written as git writes one, so pnpm versions may apply it differently.',
+  'patch-unreadable': 'The patch is written so that pnpm versions, or macOS and Windows, may apply it differently.',
   'patch-unsupported': 'The patch changes a file’s bytes, or gives it a mode other than 644 or 755, which isn’t reviewed here.',
   'patch-does-not-apply': 'The patch doesn’t apply to this version, though pnpm may still install part of it.',
   'patch-too-large': 'The patch is too large to read here.',
@@ -365,18 +365,23 @@ export function runBundleValidation(id, csrfToken, { signal } = {}) {
 // A team's Dependencies tab, of `repoIds` or all, in one request (GET
 // /api/teams/:id/dependencies, http.ts handleTeamDependencies): `onLine` with
 // each line as it comes, failures (`error`, `pulls.error`) said in words and
-// `dependencies` as fetchPullDependenciesOf gives them.
+// `dependencies` as fetchPullDependenciesOf gives them; with `kept`, those
+// kept of each repository from its last read first, a line each (`kept`).
 const TEAM_DEPENDENCIES_ERRORS = { 'no-team': 'This team is not available to you.', 400: 'Not a team’s repositories.' }
 const GITHUB_FAILED = 'GitHub failed to answer. Try again shortly.'
 const UNREAD_PULLS_ERRORS = { ...REPOSITORY_ISSUES_ERRORS, 'github-status-502': GITHUB_FAILED, 'github-status-504': GITHUB_FAILED, 'time-up': 'Reading them took too long.' }
 const unreadPulls = error => `Not all its open pull requests were read. ${UNREAD_PULLS_ERRORS[error] ?? `(${error})`}`
-export function fetchTeamDependencies(teamId, onLine, { repoIds = null, signal } = {}) {
-  const query = repoIds ? `?${new URLSearchParams({ repoIds: repoIds.join(',') })}` : ''
+export function fetchTeamDependencies(teamId, onLine, { repoIds = null, kept = false, signal } = {}) {
+  const params = new URLSearchParams({ ...repoIds ? { repoIds: repoIds.join(',') } : {}, ...kept ? { kept: '1' } : {} })
+  const query = params.size > 0 ? `?${params}` : ''
   return request(`/api/teams/${encodeURIComponent(teamId)}/dependencies${query}`, TEAM_DEPENDENCIES_ERRORS, async response => {
     for await (const line of sessionLines(response)) {
-      onLine(typeof line.error === 'string' ? { ...line, error: BRANCH_DEPENDENCIES_ERRORS[line.error] ?? BRANCH_DEPENDENCIES_ERRORS[line.status]
-        ?? `It couldn’t be read (${line.error}).`, code: line.error } : Array.isArray(line.dependencies) ? { ...line, dependencies: pullAnswers(line.dependencies, line.users) }
-        : typeof line.pulls?.error === 'string' ? { ...line, pulls: { ...line.pulls, error: unreadPulls(line.pulls.error) } } : line)
+      if (typeof line.error === 'string') {
+        onLine({ ...line, error: BRANCH_DEPENDENCIES_ERRORS[line.error] ?? BRANCH_DEPENDENCIES_ERRORS[line.status] ?? `It couldn’t be read (${line.error}).`, code: line.error })
+        continue
+      }
+      onLine({ ...line, ...Array.isArray(line.dependencies) ? { dependencies: pullAnswers(line.dependencies, line.users) } : {},
+        ...typeof line.pulls?.error === 'string' ? { pulls: { ...line.pulls, error: unreadPulls(line.pulls.error) } } : {} })
     }
   }, signal)
 }
@@ -473,8 +478,9 @@ const PRETTY_ERRORS = {
 }
 
 // A bundle's file pretty-printed by the server, which keeps the copy (the
-// viewer only while it is open): `{ text, source }`, `source` the hash of the
-// file formatted.
+// viewer only while it is open): `{ text, blank, source }`, `blank` the
+// numbers of its blank lines that are its layout alone, `source` the hash of
+// the file formatted.
 export function fetchPrettyBundleFile(id, path, hash, { signal } = {}) {
   return request(`/api/bundles/${encodeURIComponent(id)}/pretty?${new URLSearchParams({ path, hash })}`, PRETTY_ERRORS, prettyFile, signal)
 }
@@ -484,7 +490,8 @@ export function fetchPrettyNpmFile(name, version, path, hash, { signal } = {}) {
   return request(`/api/npm/pretty?${new URLSearchParams({ name, version, path, hash })}`, { ...NPM_ERRORS, ...PRETTY_ERRORS }, prettyFile, signal)
 }
 
-const prettyFile = async response => ({ text: await response.text(), source: response.headers.get('x-source-hash') })
+// A copy alone as the server sends one, `{ text, blank }`.
+const prettyFile = async response => ({ ...await response.json(), source: response.headers.get('x-source-hash') })
 
 // A response's lines of JSON, as the server sends them (http.ts sendLines),
 // each as it comes.
@@ -515,8 +522,9 @@ async function* sessionLines(response) {
 }
 
 // Every file of an npm version needing it, pretty-printed in one request:
-// `onLine` with each in path order, `{ path, source, text }` or `{ path,
-// source, status, message }`; resolves once all came.
+// `onLine` with each in path order, `{ path, source, text, blank }` (as a
+// copy alone has them) or `{ path, source, status, message }`; resolves once
+// all came.
 export function fetchPrettyNpmFiles(name, version, onLine, { signal } = {}) {
   return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version })}`, NPM_ERRORS, onLine, signal)
 }

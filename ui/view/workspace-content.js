@@ -8,6 +8,7 @@ import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/rol
 import { REPO_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
+import { withCompare } from './compare-load.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -25,7 +26,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     // session's or role's scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team.repos ?? [], reports, bundles, canReadRepositoryCode(session)), dependencyReview: team.dependencyReview === true,
-      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null }
+      risk: canScanTeamRisk(session) ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -128,8 +129,11 @@ export function renderWorkspaceContent(context, kind) {
   if (!context) return html`<p class="workspace-content-empty">This workspace is no longer available.</p>`
   const view = `workspace-${kind}`
   if (kind === 'dependencies' && context.scope === 'team') {
+    const pull = context.pullReview, session = context.session
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
-      ${context.dependencyReview ? html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
+      ${context.dependencyReview ? pull ? keyed(JSON.stringify([context.id, pull.repoId, pull.number, session?.id, session?.role]), withCompare(() => html`<pull-dependency-review
+          .team=${context.id} .repositories=${context.repositories} .pull=${pull} .session=${session}></pull-dependency-review>`))
+        : html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
   }
   // Its repositories' risk, as Manage's Risk scans a team's (one element a

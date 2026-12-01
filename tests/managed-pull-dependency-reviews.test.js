@@ -241,6 +241,19 @@ test('a reviewer\'s latest review tells where they stand: one rejecting a versio
   assert.deepEqual(await judged([rejects], { reviewed: { lookup: () => Promise.resolve(true) } }), { ...strip(pkg), reviewed: true }, 'nor where the reviewed dependencies pass it')
 })
 
+test('a reviewer\'s latest review of a comparison revises those before it: a full acceptance continued into a partial one passes it no more; one of another comparison stands', async () => {
+  const pkg = at('pkg', '1.0.0', { was: ['0.9.0'] })
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [bare(pkg)] }] }
+  const judged = async reviews => (await reviewedDependencies(told, { required: 1, since: null, canReview: true, reviews })).lockfiles[0].added[0]
+  const partly = (base, time) => passing(pkg, 'u1', base, { status: 'accept-with-nits', full: false, time })
+  assert.deepEqual(await judged([passing(pkg, 'u1', '0.9.0'), partly('0.9.0', 2)]), { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'accept-with-nits', false)] },
+    'the full one against 0.9.0 continued into a partial one, the latest alone counting')
+  assert.deepEqual(await judged([passing(pkg, 'u1'), partly('0.9.0', 2)]), { ...strip(pkg), reviews: 1, reviewers: [by('u1', 'accept-with-nits', true)] },
+    'the full one of it whole, another comparison, passing it still, as the latest verdict accepts it')
+  assert.deepEqual(await judged([passing(pkg, 'u1'), passing(pkg, 'u1', '0.9.0', { status: 'request-changes', time: 2 })]),
+    { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'request-changes')] }, 'one asking for changes in another comparison since holds every one before it')
+})
+
 test('a version added locked with another integrity too is judged, by each, against the versions it was, never another', async () => {
   const ms = at('ms', '2.1.3', { was: ['2.1.2'] })
   const variant = { ...bare(ms), integrity: sri('ms@2.1.3 elsewhere') }
@@ -836,9 +849,17 @@ test('where the host formats dependency reviews, a pull request tells the reader
   await publish(db, users.bob, context('ms', '2.1.3', '2.1.2'), ['one'])
   github(t, PULL)
   const ask = who => send(`/api/admin/repositories/pull-dependencies?${new URLSearchParams({ repoId: '1', number: '5', review: '1' })}`, { who })
-  assert.equal((await ask('alice')).body.formatted, 'ms@2.1.3 by alice', 'hers alone, though bob\'s passes it too')
+  const hers = (await ask('alice')).body
+  assert.equal(hers.formatted, 'ms@2.1.3 by alice', 'hers alone, though bob\'s passes it too')
+  assert.deepEqual(hers.formattedVersions, [{ name: 'ms', version: '2.1.3' }], 'with the versions it is of')
+  const { checked } = await import('../ui/view/pull-dependencies.js')
+  const read = answer => checked(JSON.parse(JSON.stringify(answer)))
+  assert.deepEqual([read(hers).formatted, read(hers).formattedVersions], [hers.formatted, [{ name: 'ms', version: '2.1.3' }]], 'as the client reads them')
+  assert.equal(Object.hasOwn(read({ ...hers, formattedVersions: [{ name: 'ms' }] }), 'formattedVersions'), false, 'none where one isn\'t a version')
+  assert.equal(Object.hasOwn(read({ ...hers, formatted: ' ' }), 'formattedVersions'), false, 'none where it copies nothing')
   assert.deepEqual(given.map(input => [input.pullRequest, input.reviews.map(review => review.reviewer)]), [[{ repository: 'org/repo', number: 5 }, ['alice']]])
-  assert.equal(Object.hasOwn((await ask('carol')).body, 'formatted'), false, 'one with no review of its versions told none')
+  const none = (await ask('carol')).body
+  assert.deepEqual([Object.hasOwn(none, 'formatted'), Object.hasOwn(none, 'formattedVersions')], [false, false], 'one with no review of its versions told none')
 })
 
 test('the reviews a pull request gives to copy leave out those the reader\'s own comments on it make already, and those of versions the host passes', async t => {
@@ -1114,6 +1135,43 @@ test('a team\'s Dependencies in one request: each repository as its own endpoint
   assert.equal((await read('/api/teams/two/dependencies')).status, 404, 'a team not hers')
 })
 
+test('a team\'s Dependencies keep what each repository told whole for its reader, told first where asked, a line each, before it is read again; none kept of another reader, nor under its review set anew, nor once it reviews nothing', async t => {
+  const { db, read } = await teamFixture(t)
+  const kept = '/api/teams/one/dependencies?kept=1'
+  const first = (await read(kept)).lines
+  assert.ok(!first.some(line => Object.hasOwn(line, 'kept')), 'none kept before it was read')
+  const shape = lines => lines.map(line => line.repoId === undefined ? 'done' : `${line.repoId}${Object.hasOwn(line, 'kept') ? ' kept' : line.dependencies ? ' dependencies' : ''}`)
+  const again = (await read(kept)).lines
+  assert.deepEqual(shape(again), ['2', '3', '1 kept', '1', '1 dependencies', 'done'], 'those read of no GitHub, then what is kept, together, then each read again')
+  const told = again[2], [, , branch, dependencies] = first
+  assert.ok(Number.isSafeInteger(told.kept) && told.kept <= Date.now(), 'when its read began')
+  assert.deepEqual(without(told), { repoId: 1, kept: told.kept, branch: branch.branch, pulls: branch.pulls, dependencies: dependencies.dependencies }, 'its lines as told, as one')
+  assert.deepEqual(Object.keys(told.users), ['alice'], 'with the app\'s users it names, as its lines are told')
+  assert.deepEqual(shape((await read()).lines), ['2', '3', '1', '1 dependencies', 'done'], 'none told unasked')
+  assert.equal((await read('/api/teams/one/dependencies?kept=0')).status, 400)
+  assert.deepEqual(shape((await read(kept, 'bob')).lines), ['2', '3', '1', '1 dependencies', 'done'], 'none of another reader\'s')
+
+  await db.setRepoDependencyReview(1, { enabled: true, required: 2, since })
+  assert.ok(!(await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'none under its review set anew')
+  assert.ok((await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'kept under it once read so')
+  t.mock.method(db, 'repoDependencyReviewState', () => Promise.resolve(null))
+  assert.deepEqual(shape((await read(kept)).lines), ['2', '3', '1 kept', '1', 'done'], 'shown till told it reviews nothing for her')
+  t.mock.restoreAll()
+  assert.ok(!(await read(kept)).lines.some(line => Object.hasOwn(line, 'kept')), 'kept no more once it told so')
+})
+
+test('what a team\'s Dependencies kept is told with the lines its versions change counted by now, those its rows asked for since it was kept among them', async t => {
+  const { db, read } = await teamFixture(t)
+  const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
+  const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  const kept = '/api/teams/one/dependencies?kept=1'
+  await read(kept)
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
+  await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now())
+  const told = (await read(kept)).lines.find(line => Object.hasOwn(line, 'kept'))
+  assert.deepEqual(told.deltas, [['kept', '1.0.0', '(empty)', delta]], 'counted after its read, told with it')
+})
+
 test('a team\'s Dependencies read a repository\'s open pull requests in pages of their own, of less each than its Pull requests tab\'s; those carrying its dependencies label alone, where it has one, by its name as it has it', async t => {
   const issues = '/api/admin/repositories/issues?repoId=1&kind=pulls&state=open'
   const pagesOf = async label => {
@@ -1257,9 +1315,10 @@ test('a team\'s Dependencies, read of what is kept, check their reader\'s team a
 
 test('a team\'s Dependencies tell with each line of dependencies the lines its versions wanting reviews change, those counted already, of public versions npm told within a day', async t => {
   const { db, read } = await teamFixture(t)
-  const delta = { additions: 2, deletions: 0, typeless: null, binary: false }
+  const { deltaKey } = await import('../server-managed/npm-delta.ts')
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
   await npmVersionStore(db).write('kept', '1.0.0', { name: 'kept', version: '1.0.0', dist: { integrity: 'sha512-kept' } })
-  await npmDeltaStore(db).write('(empty)\0sha512-kept', delta, Date.now())
+  await npmDeltaStore(db).write(deltaKey(null, 'sha512-kept'), delta, Date.now())
   const lines = (await read()).lines.filter(line => line.repoId === 1)
   assert.deepEqual(lines.map(line => line.deltas ?? null), [[['kept', '1.0.0', '(empty)', delta]], [['kept', '1.0.0', '(empty)', delta]]],
     'kept, wanting reviews on the default branch and locked before by the pull request')
@@ -1611,8 +1670,8 @@ test('a team\'s Dependencies read no draft\'s dependencies but where asked for d
 test('a team\'s Dependencies tell the lines its versions change kept by their names and versions, npm\'s documents of them gone; those told by their integrities kept so too', async t => {
   const { db, read } = await teamFixture(t)
   const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
-  const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
-  const delta = { additions: 2, deletions: 0, typeless: null, binary: false }
+  const { deltaKey, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  const delta = { additions: 2, deletions: 0, best: { additions: 2, deletions: 0 }, binary: false }
   const deltasOf = async () => (await read()).lines.filter(line => line.repoId === 1).map(line => line.deltas ?? null)
   const { VERSION_DELTA_KEPT_MS } = await import('../server-managed/npm-kept.ts')
   await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now() - VERSION_DELTA_KEPT_MS)
@@ -1623,9 +1682,9 @@ test('a team\'s Dependencies tell the lines its versions change kept by their na
 
   // Told by their integrities, npm's document kept within the day: kept by their names too, so told once that document is gone.
   const other = await teamFixture(t)
-  const counted = { additions: 3, deletions: 1, typeless: null, binary: false }
+  const counted = { additions: 3, deletions: 1, best: { additions: 3, deletions: 1 }, binary: false }
   await npmVersionStore(other.db).write('kept', '1.0.0', { name: 'kept', version: '1.0.0', dist: { integrity: 'sha512-kept-by-names' } })
-  await npmDeltaStore(other.db).write('(empty)\0sha512-kept-by-names', counted, Date.now())
+  await npmDeltaStore(other.db).write(deltaKey(null, 'sha512-kept-by-names'), counted, Date.now())
   assert.deepEqual((await other.read()).lines.filter(line => line.repoId === 1).map(line => line.deltas ?? null)[0], [['kept', '1.0.0', '(empty)', counted]])
   await other.db.deleteUpstreamCacheEntries('npm/version-documents/', Number.MAX_SAFE_INTEGER)
   assert.deepEqual((await other.read()).lines.filter(line => line.repoId === 1).map(line => line.deltas ?? null)[0], [['kept', '1.0.0', '(empty)', counted]],
@@ -1636,7 +1695,7 @@ test('a pull request\'s dependencies read alone tell the lines its versions want
   const { db, send } = await teamFixture(t)
   const { npmVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
   const { versionDeltaKey } = await import('../server-managed/npm-delta.ts')
-  const delta = { additions: 7, deletions: 1, typeless: null, binary: false }
+  const delta = { additions: 7, deletions: 1, best: { additions: 7, deletions: 1 }, binary: false }
   await npmVersionDeltaStore(db).write(versionDeltaKey('kept', '1.0.0', 'kept', '(empty)'), delta, Date.now())
   const ask = query => send(`/api/admin/repositories/pull-dependencies?${query}`, { who: 'alice' })
   const alone = (await ask('repoId=1&number=5&review=1')).body

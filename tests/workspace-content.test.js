@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { filesButtonTemplate, renderWorkspaceContent, teamHeaderTemplate, triageLoadingTemplate, workspaceContent, workspaceContentButton, workspaceTitleTemplate } from '../ui/view/workspace-content.js'
+import { mock, test } from 'node:test'
 import { templateText as text } from './_lit.js'
+
+// Compare's bundle, which draws a pull request's versions reviewed together, here at once.
+mock.module('../ui/view/compare-load.js', { namedExports: { withCompare: template => template() } })
+const { filesButtonTemplate, renderWorkspaceContent, teamHeaderTemplate, triageLoadingTemplate, workspaceContent, workspaceContentButton, workspaceTitleTemplate } =
+  await import('../ui/view/workspace-content.js')
 
 test('workspace bundle count and list share membership, including unavailable bundles', () => {
   const bundles = [{ integrity: 'one', name: 'one.stasis', size: 123, kind: 'stasis' }, { integrity: 'other', name: 'unrelated.map' }]

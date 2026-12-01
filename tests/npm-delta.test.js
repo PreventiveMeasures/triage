@@ -2,8 +2,8 @@
 // (ui/view/npm-delta.js): read once the row nears the viewport, those asked
 // within a frame asked together, fifty a request, two requests at once, each
 // once a session; those a team's Dependencies are told with held, never
-// asked; `+x −y`, and, where some declaration files changed in types alone,
-// those without them; `, binary` where binary files changed too.
+// asked; `+x −y` at their fewest, then as published, muted, where more;
+// `, binary` where binary files changed too.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
@@ -30,7 +30,7 @@ const Delta = class extends customElements.get('npm-delta') { requestUpdate() {}
 // A frame past, those asked within it asked for.
 const frame = () => new Promise(resolve => { setTimeout(resolve, 5) })
 
-test('a row\'s lines are read once it nears the viewport, those asked within a frame together, each once; told added and removed, binary where binary files changed, and -types where some changed in types alone', async () => {
+test('a row\'s lines are read once it nears the viewport, those asked within a frame together, each once; told added and removed at their fewest, binary where binary files changed, and as published where more', async () => {
   const delta = Object.assign(new Delta(), { name: 'ms', version: '2.1.3', base: '2.1.2' })
   delta._watch()
   assert.equal(templateText(delta.render()), '', 'nothing till it nears the viewport')
@@ -42,27 +42,27 @@ test('a row\'s lines are read once it nears the viewport, those asked within a f
   await frame()
   assert.deepEqual(asked, [[['ms', '2.1.3', '2.1.2'], ['a', '1.0.0', '(empty)'], ['b', '1.0.0', '(empty)']]], 'those of the frame in one request')
   const [request] = pending
-  request.tell({ name: 'ms', version: '2.1.3', otherVersion: '2.1.2', additions: 1234, deletions: 2, typeless: { additions: 30, deletions: 1 }, binary: true })
+  request.tell({ name: 'ms', version: '2.1.3', otherVersion: '2.1.2', additions: 1234, deletions: 2, best: { additions: 30, deletions: 1 }, binary: true })
   const text = templateText(delta.render())
-  assert.match(text, /data-tooltip=Lines it adds and removes, against 2\.1\.2 \.tooltipContent=<div class="compare-tip">[^]*?<\/div>><span class="is-added">\+1,234<\/span> <span class="is-deleted">−2<\/span><span class="npm-delta-binary">, binary<\/span>/u,
+  assert.match(text, /data-tooltip=Lines it adds and removes, against 2\.1\.2 \.tooltipContent=<div class="compare-tip">[^]*?<\/div>><span class="is-added">\+30<\/span> <span class="is-deleted">−1<\/span><span class="npm-delta-binary">, binary<\/span>/u,
     'each as its line comes')
   assert.match(text, new RegExp(String.raw`<div class="compare-tip-head">Lines changed</div>\s*<div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>2\.1\.2</span>\s*` +
-    String.raw`<span class="compare-tip-label">Added</span><span class="is-added">\+1,234</span>\s*<span class="compare-tip-label">Removed</span><span class="is-deleted">−2</span>\s*` +
-    String.raw`<span class="compare-tip-label">Types aside</span><span><span class="is-added">\+30</span> <span class="is-deleted">−1</span></span></div>[^]*` +
+    String.raw`<span class="compare-tip-label">To review</span><span><span class="is-added">\+30</span> <span class="is-deleted">−1</span></span>\s*` +
+    String.raw`<span class="compare-tip-label">Published</span><span><span class="is-added">\+1,234</span> <span class="is-deleted">−2</span></span></div>[^]*` +
     String.raw`<div class="compare-tip-note">Binary files changed too, which no line counts</div>`, 'u'), 'what it tells, formatted, its tooltip')
-  assert.match(text, /\(<span class="is-added">\+30<\/span> <span class="is-deleted">−1<\/span>\s+-types\)/u)
+  assert.match(text, /<span class="npm-delta-published">\(<span class="is-added">\+1,234<\/span> <span class="is-deleted">−2<\/span>\)<\/span><\/span>$/u)
   npmDelta('ms', '2.1.3', '2.1.2')
   await frame()
   assert.equal(asked.length, 1, 'held, not asked again')
 
-  request.tell({ name: 'a', version: '1.0.0', otherVersion: '(empty)', additions: 5, deletions: 0, typeless: null })
+  request.tell({ name: 'a', version: '1.0.0', otherVersion: '(empty)', additions: 5, deletions: 0 })
   request.tell({ name: 'b', version: '1.0.0', otherVersion: '(empty)', error: 'Counting its lines took too long.' })
   request.resolve()
   await setImmediate()
   const whole = Object.assign(new Delta(), { name: 'a', version: '1.0.0', base: '(empty)' })
   whole._watch()
   near.get(whole)(true)
-  assert.doesNotMatch(templateText(whole.render()), /-types/u, 'none apart where none changed in types alone')
+  assert.doesNotMatch(templateText(whole.render()), /npm-delta-published|To review/u, 'none as published where no more')
   assert.doesNotMatch(templateText(whole.render()), /binary/u, 'nor binary where none changed')
   assert.match(templateText(whole.render()), /the whole package/u)
   const failed = Object.assign(new Delta(), { name: 'b', version: '1.0.0', base: '(empty)' })
@@ -85,8 +85,8 @@ test('a row\'s lines are read once it nears the viewport, those asked within a f
 test('fifty a request, two requests at once, the rest waiting their turn; one the server told none of, or that failed, failed; those told otherwise never asked', async () => {
   asked.length = 0
   pending.length = 0
-  seedNpmDeltas([['told', '1.0.0', '(empty)', { additions: 7, deletions: 0, typeless: null }], ['bad', '1.0.0', '(empty)', { additions: -1 }]])
-  assert.deepEqual(npmDelta('told', '1.0.0', '(empty)'), { status: 'ready', until: Number.POSITIVE_INFINITY, additions: 7, deletions: 0, typeless: null, binary: false })
+  seedNpmDeltas([['told', '1.0.0', '(empty)', { additions: 7, deletions: 0 }], ['bad', '1.0.0', '(empty)', { additions: -1 }]])
+  assert.deepEqual(npmDelta('told', '1.0.0', '(empty)'), { status: 'ready', until: Number.POSITIVE_INFINITY, additions: 7, deletions: 0, best: null, binary: false })
   for (let at = 0; at < 120; at++) npmDelta(`many-${at}`, '1.0.0', '(empty)')
   await frame()
   assert.deepEqual(asked.map(versions => versions.length), [50, 50], 'two of fifty, the third waiting')
@@ -101,7 +101,7 @@ test('fifty a request, two requests at once, the rest waiting their turn; one th
   // One told with a team's while it waits its turn asked no more.
   for (let at = 0; at < 101; at++) npmDelta(`more-${at}`, '1.0.0', '(empty)')
   await frame()
-  seedNpmDeltas([['more-100', '1.0.0', '(empty)', { additions: 1, deletions: 1, typeless: null }]])
+  seedNpmDeltas([['more-100', '1.0.0', '(empty)', { additions: 1, deletions: 1 }]])
   pending[2].resolve()
   await setImmediate()
   pending[3].resolve()
@@ -111,6 +111,19 @@ test('fifty a request, two requests at once, the rest waiting their turn; one th
   state.managedSession = { id: 'other', role: 'triage' }
   assert.equal(npmDelta('told', '1.0.0', '(empty)').status, 'loading')
   state.managedSession = { id: 's', role: 'triage' }
+})
+
+test('those told patched, or against another package\'s version, held as their rows ask for them, none asked; one an older server tells so skipped', async () => {
+  asked.length = 0
+  const hash = 'a'.repeat(64), patch = { hash, repoId: 1, commit: 'f'.repeat(40), path: 'patches/p.patch' }
+  seedNpmDeltas([['p', '2.0.0', '2.0.0', hash, 'p', { additions: 3, deletions: 1 }], ['forked', '2.0.0', '1.0.0', null, 'upstream', { additions: 4, deletions: 0 }]])
+  assert.equal(npmDelta('p', '2.0.0', '2.0.0', patch).additions, 3, 'by its patch')
+  assert.equal(npmDelta('forked', '2.0.0', '1.0.0', null, 'upstream').additions, 4, 'against the other package\'s version')
+  assert.equal(npmDelta('p', '2.0.0', '2.0.0').status, 'loading', 'the same version unpatched not told so')
+  await frame()
+  assert.deepEqual(asked.flat().map(([name]) => name), ['p'], 'only that one asked')
+  pending.at(-1).resolve()
+  await setImmediate()
 })
 
 test('its element is a box wherever it is styled, as its viewport\'s observer sees nothing of one with none', () => {
@@ -135,9 +148,9 @@ test('a delta read draws again its own rows alone, those near the viewport, each
   await frame()
   const request = pending.at(-1)
   assert.deepEqual(request.versions, [['one', '1.0.0', '(empty)'], ['other', '1.0.0', '(empty)']])
-  request.tell({ name: 'one', version: '1.0.0', otherVersion: '(empty)', additions: 1, deletions: 0, typeless: null })
+  request.tell({ name: 'one', version: '1.0.0', otherVersion: '(empty)', additions: 1, deletions: 0 })
   assert.deepEqual(drawn, ['one'], 'its own row, not another\'s, nor one not yet near')
-  request.tell({ name: 'other', version: '1.0.0', otherVersion: '(empty)', additions: 2, deletions: 0, typeless: null })
+  request.tell({ name: 'other', version: '1.0.0', otherVersion: '(empty)', additions: 2, deletions: 0 })
   request.resolve()
   await setImmediate()
   for (const element of [one, other, far]) element._unwatch()
@@ -151,8 +164,8 @@ test('a patched version\'s lines are asked with where its patch is, held apart f
   npmDelta('pat', '1.0.0', '1.0.0')
   await frame()
   assert.deepEqual(asked, [[['pat', '1.0.0', '1.0.0', patch], ['pat', '1.0.0', '1.0.0']]])
-  pending[0].tell({ name: 'pat', version: '1.0.0', otherVersion: '1.0.0', patchHash: patch.hash, additions: 3, deletions: 1, typeless: null })
-  pending[0].tell({ name: 'pat', version: '1.0.0', otherVersion: '1.0.0', additions: 0, deletions: 0, typeless: null })
+  pending[0].tell({ name: 'pat', version: '1.0.0', otherVersion: '1.0.0', patchHash: patch.hash, additions: 3, deletions: 1 })
+  pending[0].tell({ name: 'pat', version: '1.0.0', otherVersion: '1.0.0', additions: 0, deletions: 0 })
   assert.deepEqual([npmDelta('pat', '1.0.0', '1.0.0', patch).additions, npmDelta('pat', '1.0.0', '1.0.0').additions], [3, 0])
   pending[0].resolve()
 })
@@ -169,9 +182,9 @@ test('a version\'s lines against another package\'s version, as the host may nam
   npmDelta('@fork/ms', '3.0.0', '2.1.3', patch, 'ms')
   await frame()
   assert.deepEqual(asked, [[['@fork/ms', '3.0.0', '2.1.3', null, 'ms'], ['@fork/ms', '3.0.0', '2.1.3'], ['@fork/ms', '3.0.0', '2.1.3', patch, 'ms']]])
-  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', otherName: 'ms', additions: 7, deletions: 2, typeless: null })
-  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', additions: 1, deletions: 1, typeless: null })
-  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', otherName: 'ms', patchHash: patch.hash, additions: 9, deletions: 2, typeless: null })
+  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', otherName: 'ms', additions: 7, deletions: 2 })
+  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', additions: 1, deletions: 1 })
+  pending[0].tell({ name: '@fork/ms', version: '3.0.0', otherVersion: '2.1.3', otherName: 'ms', patchHash: patch.hash, additions: 9, deletions: 2 })
   assert.deepEqual([npmDelta('@fork/ms', '3.0.0', '2.1.3', null, 'ms').additions, npmDelta('@fork/ms', '3.0.0', '2.1.3').additions,
     npmDelta('@fork/ms', '3.0.0', '2.1.3', patch, 'ms').additions], [7, 1, 9])
   const text = templateText(forked.render())

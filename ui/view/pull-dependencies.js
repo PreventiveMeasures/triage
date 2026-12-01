@@ -11,6 +11,7 @@
 // its lockfiles lock wanting reviews, and what fails it. While Stasis still
 // builds a stasis.config.json its review holds to (`stasis-pending`), its
 // answer is held a short while (PENDING_MS), then asked again.
+import { html, nothing } from 'lit'
 import { fetchPullDependencies, fetchPullDependenciesOf } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
 import { seedNpmDeltas } from './npm-delta.js'
@@ -90,12 +91,20 @@ const checkedReviewers = list => Array.isArray(list) ? list.flatMap(one => typeo
   ? [{ login: one.login, status: one.status, ...one.passes === true ? { passes: true } : {}, ...one.comment === true ? { comment: true } : {} }] : []) : []
 const versionsOf = list => Array.isArray(list) ? list.flatMap(checkedVersion) : []
 
+// The versions the reader's reviews to copy are of (`formattedVersions`),
+// each by its name, version and patch, where the server tells them; none
+// where one isn't a version.
+const formattedOf = list => Array.isArray(list) && list.every(one => typeof one?.name === 'string' && typeof one.version === 'string'
+  && (one.patch === undefined || typeof one.patch?.hash === 'string'))
+  ? { formattedVersions: list.map(({ name, version, patch }) => ({ name, version, ...patch ? { patch: { hash: patch.hash } } : {} })) } : {}
+
 // A server's answer checked: its directories by their lockfiles' paths with
 // their versions (checkedVersion), the commit its lockfiles were read at
 // (`head`), its review's terms where told (counts across its directories,
 // reviewed dependencies and bases, comment reviews, the lockfiles it holds
-// to), the reader's reviews formatted to copy, whether it is into another
-// branch than the default, and whether Stasis still builds one (`pending`).
+// to), the reader's reviews formatted to copy and the versions they are of
+// (formattedOf), whether it is into another branch than the default, and
+// whether Stasis still builds one (`pending`).
 export function checked(answer) {
   if (!Array.isArray(answer?.lockfiles)) throw new TypeError('The server answered with no lockfiles.')
   const lockfiles = answer.lockfiles.filter(dir => Array.isArray(dir?.paths) && (Array.isArray(dir.added) || typeof dir.error === 'string')).map(dir => dir.error ? dir
@@ -104,7 +113,8 @@ export function checked(answer) {
       moreLocked: count(dir.moreLocked) ?? 0 })
   const review = answer.review
   return { lockfiles, cut: answer.cut === true, pending: lockfiles.some(isPending), ...typeof answer.head === 'string' && /^[\da-f]{40}$/u.test(answer.head) ? { head: answer.head } : {},
-    ...typeof answer.formatted === 'string' && answer.formatted.trim() !== '' ? { formatted: answer.formatted } : {}, ...answer.intoOther === true ? { intoOther: true } : {},
+    ...typeof answer.formatted === 'string' && answer.formatted.trim() !== '' ? { formatted: answer.formatted, ...formattedOf(answer.formattedVersions) } : {},
+    ...answer.intoOther === true ? { intoOther: true } : {},
     ...count(review?.required) > 0 ? { review: { required: review.required,
     since: typeof review.since === 'string' ? review.since : null, canReview: review.canReview === true,
     ...fieldsOf(review, ['toReview', 'unreviewed', 'unsupported'], value => count(value) !== null),
@@ -207,11 +217,22 @@ function answered(told, entry) {
 }
 
 // A repository's pull requests' answers told together (`answers`, by number,
-// each an answer or an error), held as those asked are; one waiting its turn asked no more.
-export function seedPullDependencies(repoId, answers, review = false) {
+// each an answer or an error), held as those asked are; one waiting its turn
+// asked no more. Those `kept` from a read at that time (team-dependencies.js),
+// the read telling them again behind, held already old, marked so (`kept`),
+// where none is held, read or reading: shown while read again by any other asking
+// for them, and asked of no sooner for awaiting a build.
+export function seedPullDependencies(repoId, answers, review = false, { kept = null } = {}) {
   const data = sessionHeld()
   for (const [number, told] of answers) {
     const key = `${repoId}\0${number}\0${review}`
+    if (kept !== null) {
+      if (data.has(key) || told instanceof Error) continue
+      const next = answered(told, null)
+      if (next?.status === 'ready') data.set(key, { ...next, until: 0, kept })
+      changed({ repoId, number })
+      continue
+    }
     const job = queued.get(key)
     if (job) {
       const list = job.background ? behind : waiting
@@ -307,6 +328,36 @@ export function reviewOf(pkg, review) {
   if (pkg.reviews == null) return null
   return pkg.reviews >= review.required && !pkg.rejected ? 'passed' : 'wanted'
 }
+
+// The versions an answer adds that its reader may review: npm's, wanting reviews, a patched one's patch file known.
+export const reviewableVersions = answer => answer.review?.canReview ? addedVersions(answer).versions.filter(pkg => pkg.source === 'registry' && pkg.version
+  && reviewOf(pkg, answer.review) === 'wanted' && (!pkg.patch || Boolean(pkg.patch.path && answer.head))) : []
+
+// The versions an answer lists wanting reviews, and how many it wants in
+// all, some past those listed (`untold`).
+export function wantedOf(answer) {
+  const told = addedVersions(answer).versions.filter(pkg => reviewOf(pkg, answer.review) === 'wanted')
+  const toReview = Math.max(answer.review.toReview ?? told.length, told.length)
+  return { told, toReview, untold: toReview - told.length }
+}
+
+// How many versions an answer wants reviewed, where more than one or
+// `always`; and where only a lockfile asks for some (`!`), how many Stasis
+// reaches, at least, where it lists only some.
+const STASIS_MARK = html`<img class="team-deps-stasis" src="./stasis.svg" alt="by Stasis">`
+export function depsCount(answer, always = false) {
+  const { told, toReview, untold: past } = wantedOf(answer), alone = told.filter(pkg => pkg.unreached).length
+  if (!always && toReview < 2 && alone === 0) return nothing
+  const n = value => value.toLocaleString('en-US'), reached = toReview - past - alone
+  const said = `${n(reached)} by Stasis, ${n(alone)} only lockfile${past > 0 ? `, ${n(past)} more not listed` : ''}`
+  return html`<span class="team-deps-count">${n(toReview)} ${toReview === 1 ? 'dep' : 'deps'}${alone > 0
+    ? html`<span class="team-deps-reach" data-tooltip=${said}>(${n(reached)}${past > 0 ? '+' : ''} ${STASIS_MARK})</span>`
+    : nothing}</span>`
+}
+
+// What a version only its lockfile asks for says of that, and its mark.
+export const UNREACHED_SAID = 'only lockfile, not stasis.config.json'
+export const unreachedMark = pkg => pkg.unreached ? html`<span class="team-deps-unreached" role="img" aria-label=${`Needed by ${UNREACHED_SAID}`}>!</span>` : nothing
 
 // Whether `pkg` passes by its pull request's comments alone (`byComments`),
 // which its reviewed dependencies take in only once merged.

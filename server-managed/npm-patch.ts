@@ -31,7 +31,7 @@ import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, npmFileText, pathOrder } from './npm-packages.ts'
-import { gitPath, namesBoth, sidePath, unquoted } from './npm-patch-paths.ts'
+import { gitPath, isPlainPath, namesBoth, pathClaims, sidePath, unquoted } from './npm-patch-paths.ts'
 import { type GithubAsked, type PullDependencies, lockfileFormat, repositoryFile } from './pull-dependencies.ts'
 import { eachOf } from './queue.ts'
 
@@ -98,6 +98,9 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
   if (!range) throw unreadable()
   let news = Number(range[4] ?? 1), olds = Number(range[2] ?? 1)
   const hunk: PatchHunk = { at: Math.max(Number(range[1]), 1) - 1, length: olds, parts: [] }
+  // Lines added with none to find them by, past the file's start (git's -U0): pnpm 10 and 11 add them
+  // before the line named, pnpm 12 after it.
+  if (olds === 0 && Number(range[1]) > 0) throw unreadable()
   while (olds > 0 || news > 0) {
     // A line its count reads past those read isn't one.
     if (at >= end) throw unreadable()
@@ -131,6 +134,8 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
 // also creates or deletes, and a `new mode` line without its `old mode`
 // (pnpm 12 alone reads one). Throws for one it can't read, or of bytes.
 export function parsePatch(patch: string): PatchedFile[] {
+  // One whose last line has no LF: pnpm 12 alone adds that line without one.
+  if (patch !== '' && !patch.endsWith('\n')) throw unreadable()
   const lines = patch.split('\n')
   // The lines read: those but the empty one past the patch's last ending.
   const end = lines.length - (patch.endsWith('\n') ? 1 : 0)
@@ -168,7 +173,7 @@ export function parsePatch(patch: string): PatchedFile[] {
     const rest = head.slice('diff --git '.length)
     const path = sides ? (created ? sides[1] : sides[0]) : gitPath(rest)
     const after = to ?? path, before = from ?? path
-    if (before == null || after == null || ![before, after].every(isPatchPath) || !namesBoth(rest, before, after)
+    if (before == null || after == null || ![before, after].every(name => isPatchPath(name) && isPlainPath(name)) || !namesBoth(rest, before, after)
       || (sides && (sides[0] !== (created ? null : before) || sides[1] !== (deleted ? null : after)))) throw unreadable()
     const hunks: PatchHunk[] = []
     while (lines[at]?.startsWith('@@ ')) {
@@ -256,11 +261,14 @@ function applied(text: string, hunks: PatchHunk[]): string {
 // its tarball's are read; a file it changes the text of must be text. One it
 // creates holds its first hunk's first lines, in place of any there, as
 // patch-package writes it. A file keeps its mode but where the patch says
-// otherwise. A symlink, which pnpm never installs, is none to patch.
+// otherwise. A symlink, which pnpm never installs, is none to patch. A path
+// it creates or renames to is one macOS and Windows take as written (pathClaims).
 export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): NpmPackageFile[] {
   const byPath = new Map(files.map(file => [file.path, file]))
   const encoder = new TextEncoder()
+  let claim: ((path: string) => void) | undefined
   for (const file of patch) {
+    if (file.created || file.from !== undefined) (claim ??= pathClaims(files.map(each => each.path)))(file.path)
     if (file.created) {
       const first = file.hunks[0]?.parts[0]
       byPath.set(file.path, { path: file.path, bytes: encoder.encode(first ? `${first.lines.join('\n')}${first.unended ? '' : '\n'}` : ''),

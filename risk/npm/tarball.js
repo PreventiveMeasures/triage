@@ -42,7 +42,7 @@ const encoder = new TextEncoder()
 // either case and macOS normalized too, are one under some fold: NFC, lower,
 // upper, or lower then upper case, as JavaScript has no full case folding
 // (`ß` upper is `SS`, and `ẞ` lower is `ß`), then NFC again.
-const FOLDS = [path => path.normalize().toLowerCase().normalize(), path => path.normalize().toUpperCase().normalize(),
+export const NPM_PATH_FOLDS = [path => path.normalize().toLowerCase().normalize(), path => path.normalize().toUpperCase().normalize(),
   path => path.normalize().toLowerCase().toUpperCase().normalize()]
 
 // Lays `file` at `path` in `tree`, each name a file or a directory's Map, so
@@ -76,13 +76,13 @@ function laidAt(tree, path, file, refuse) {
 // under `package/` there); and a file where another lies within it, as in a
 // directory (npm keeps the file, pnpm the directory). Unless `foldPaths` is
 // false, as for a repository's directory, so too where paths are one on macOS
-// or Windows (FOLDS), as `a.js` and `A.js` are; the same file at both is read
+// or Windows (NPM_PATH_FOLDS), as `a.js` and `A.js` are; the same file at both is read
 // at both. Directories and devices hold no bytes of their own.
 // Past `maxFiles` files or `maxBytes` bytes, `package-too-large`.
 // `refuse(code)` throws.
 export function npmTarLayout(entries, { maxFiles, maxBytes, foldPaths = true }, refuse) {
   const files = new Map()
-  // The paths laid out as a tree (laidAt), and again as folded (FOLDS).
+  // The paths laid out as a tree (laidAt), and again as folded (NPM_PATH_FOLDS).
   const root = new Map()
   const folded = new Map()
   // Each file by its name in the archive, which a hard link names.
@@ -95,7 +95,7 @@ export function npmTarLayout(entries, { maxFiles, maxBytes, foldPaths = true }, 
     named.set(name, file)
     const path = npmTarPath(storedName) || name
     if (laidAt(root, path, file, refuse) !== undefined) continue
-    if (foldPaths) for (const fold of FOLDS) laidAt(folded, fold(path), file, refuse)
+    if (foldPaths) for (const fold of NPM_PATH_FOLDS) laidAt(folded, fold(path), file, refuse)
     files.set(path, file)
     total += file.bytes.length
     if (files.size > maxFiles || total > maxBytes) refuse('package-too-large')

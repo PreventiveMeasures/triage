@@ -195,7 +195,7 @@ const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</spa
 function packageCell({ name, source, dev }, version, path, devSaid) {
   const named = html`${name}${version ? html`<span class="risk-version">@${version}</span>` : nothing}`
   return html`<span class="risk-package">${icon(assessable(source) ? NPM_ICON_SVG : BUNDLE_ICON_SVG)}${path
-    ? html`<a class="risk-name" href=${path}>${named}</a>` : html`<span>${named}</span>`}${dev ? devTag(devSaid) : nothing}</span>`
+    ? html`<a class="risk-name risk-package-name" href=${path}>${named}</a>` : html`<span class="risk-package-name">${named}</span>`}${dev ? devTag(devSaid) : nothing}</span>`
 }
 
 // A risk line of findings, or of a copy differing from npm's; not a failure.

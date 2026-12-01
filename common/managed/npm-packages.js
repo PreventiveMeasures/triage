@@ -49,3 +49,15 @@ export function normalizeNpmScope(value) {
   const scope = trimmed.startsWith('@') ? trimmed : `@${trimmed}`
   return scope.length <= 214 && SCOPE.test(scope) ? scope : null
 }
+
+// The version a pull request's, default branch's or bundle's version wanting
+// reviews is reviewed against, `{ name, version }`, null for its whole
+// package: the one the host names (`review.reviewedBases`), else one it was,
+// a patched one's the version it patches where it was that. Its rows count
+// its lines against it (ui/view/npm-delta.js), and the server tells those
+// counted already with it (http.ts teamDeltas).
+export function reviewBase(pkg, review) {
+  if (review?.reviewedBases) return pkg.base ?? null
+  const was = pkg.patch && pkg.was?.includes(pkg.version) ? pkg.version : pkg.was?.find(prior => prior !== pkg.version)
+  return was ? { name: pkg.name, version: was } : null
+}

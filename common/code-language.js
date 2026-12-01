@@ -13,7 +13,7 @@ const EXT_TO_LANG = {
   sol: 'solidity',
   php: 'php', phtml: 'php',
   rs: 'rust',
-  rb: 'ruby',
+  rb: 'ruby', podspec: 'ruby',
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
   swift: 'swift',
