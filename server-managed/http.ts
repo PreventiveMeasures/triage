@@ -218,7 +218,7 @@ import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
-import { keptWalk } from './pulse-walk.ts'
+import { type KeptWalk, keptWalk } from './pulse-walk.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
 import { type Lru, lru } from './lru.ts'
 import { CALLBACK_PATH, LOGIN_PATH, OAuthError, buildLoginRedirect, cacheAvatar, ensureUserAccessToken, handleCallback } from './github-oauth.ts'
@@ -3459,12 +3459,14 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const last = () => lastPulseYear(deps, repoId, first)
   const sha = head.sha
   // What walks of its year found, from this head or one before, gone on from
-  // (pulse-walk.ts keptWalk): a walk cut short not begun again, a head moved
-  // on read only as far as what is new.
-  const walk = keptWalk(pulseWalkStore<string>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`)
+  // (pulse-walk.ts keptWalk), as the pages of its history every tab reads
+  // hold them: a walk cut short not begun again, a head moved on read only as
+  // far as what is new.
+  const walk = keptWalk(pulseWalkStore<KeptWalk>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`,
+    historyPages(deps, repoId, true))
   const walkTo = async (back: number, progressed: (read: number) => void = () => {}) => {
     const known = await walk.read()
-    const year = await yearCommits(fullName, token, sha, first, historyPages(deps, repoId, true), globalThis.fetch, back, progressed, known)
+    const year = await yearCommits(fullName, token, sha, first, walk.pages, globalThis.fetch, back, progressed, known)
     await walk.write(known, year.walked, first)
     return year
   }

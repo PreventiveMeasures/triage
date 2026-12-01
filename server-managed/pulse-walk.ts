@@ -1,9 +1,7 @@
 // The default branch's year as the Pulse reads it from its commits
 // (repository-pulse.ts): walked from its head as the Commits tab reads and
-// keeps its pages (yearCommits), and what a walk found kept, gzipped, for
-// the next to go on from (keptWalk).
-import { gunzipBytes, gzipText } from '../common/gzip.js'
-import { decodeUtf8 } from '../common/utf8.js'
+// keeps its pages (yearCommits), and what a walk found kept as those pages,
+// for the next to go on from (keptWalk).
 import { windowsOn } from './history-windows.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { type HistoryCommit, type HistoryPages, historyFrom } from './repository-history.ts'
@@ -114,31 +112,53 @@ function onEdge(commits: HistoryCommit[], within: (commit: HistoryCommit) => boo
 }
 
 // What walks of a repository's year found (yearCommits `walked`), kept in
-// `store` by `key`, gzipped: read as a walk begins, for it to go on from
-// (`known`), and kept as one ends with what it found, those before the year
-// read (`since`, and YEAR_SKEW_MS more) let go; none kept past WALK_BYTES,
-// nor unpacked past WALK_TEXT_BYTES.
-const WALK_BYTES = 16 * 1024 * 1024
-const WALK_TEXT_BYTES = 128 * 1024 * 1024
+// `store` by `key`, not as its commits but as the pages of its history that
+// hold them (`tops`), every tab's, read as any reads them (`pages`), and only
+// those none holds as they are (`extra`, read in windows of time and kept as
+// no page): read as a walk begins, for it to go on from (`known`), and kept
+// as one ends with what it found, those before the year read (`since`, and
+// YEAR_SKEW_MS more) let go; none kept past WALK_BYTES. A walk reads and
+// keeps its pages through the `pages` it gives, each told as it is.
+export type KeptWalk = { tops: string[]; extra: HistoryCommit[] }
+const WALK_BYTES = 8 * 1024 * 1024
 const walkedCommit = (commit: Partial<HistoryCommit> | null) => typeof commit?.sha === 'string' && Array.isArray(commit.parents) && Array.isArray(commit.named)
   && commit.additions != null
-export function keptWalk(store: KeptStore<string>, key: string) {
+export function keptWalk(store: KeptStore<KeptWalk>, key: string, pages: HistoryPages) {
+  // The pages read or kept, by their tops, each its commits' ids.
+  const held = new Map<string, string[]>()
+  const told = (read: Map<string, HistoryCommit[]>) => {
+    for (const [top, commits] of read) held.set(top, commits.map(commit => commit.sha))
+    return read
+  }
+  const walking: HistoryPages = {
+    read: async tops => told(await pages.read(tops)),
+    ...pages.readFirst ? { readFirst: async (first: string[], then: string[]) => {
+      const read = await pages.readFirst!(first, then)
+      told(read.pages)
+      return read
+    } } : {},
+    write: (top, commits) => {
+      told(new Map([[top, commits]]))
+      return pages.write(top, commits)
+    },
+  }
   return {
+    pages: walking,
     async read(): Promise<Map<string, HistoryCommit>> {
-      const packed = (await store.read(key))?.value
-      if (typeof packed !== 'string') return new Map()
-      try {
-        const commits = JSON.parse(decodeUtf8(await gunzipBytes(Buffer.from(packed, 'base64'), { maxBytes: WALK_TEXT_BYTES }))) as unknown
-        return new Map(Array.isArray(commits) ? (commits as HistoryCommit[]).filter(walkedCommit).map(commit => [commit.sha, commit]) : [])
-      } catch { return new Map() }
+      const walk = (await store.read(key))?.value
+      if (!Array.isArray(walk?.tops) || !Array.isArray(walk.extra)) return new Map()
+      const read = await walking.read(walk.tops.filter(top => typeof top === 'string'))
+      return new Map([...walk.extra.filter(walkedCommit), ...[...read.values()].flat()].map(commit => [commit.sha, commit]))
     },
     async write(known: ReadonlyMap<string, HistoryCommit>, walked: HistoryCommit[], since: number) {
       if (walked.every(commit => known.has(commit.sha))) return
       const all = new Map(known)
       for (const commit of walked) all.set(commit.sha, commit)
-      const commits = onEdge([...all.values()], commit => commit.committedAt === null || commit.committedAt >= since - YEAR_SKEW_MS)
-      const packed = Buffer.from(await gzipText(JSON.stringify(commits))).toString('base64')
-      if (packed.length <= WALK_BYTES) await store.write(key, packed, Date.now())
+      const commits = new Set(onEdge([...all.values()], commit => commit.committedAt === null || commit.committedAt >= since - YEAR_SKEW_MS).map(commit => commit.sha))
+      const tops = [...held].filter(([, shas]) => shas.some(sha => commits.has(sha))).map(([top]) => top)
+      const covered = new Set(tops.flatMap(top => held.get(top)!))
+      const walk = { tops, extra: [...commits].filter(sha => !covered.has(sha)).map(sha => all.get(sha)!) }
+      if (JSON.stringify(walk).length <= WALK_BYTES) await store.write(key, walk, Date.now())
     },
   }
 }

@@ -5,9 +5,10 @@ import { namedAccounts } from '../common/managed/github-logins.ts'
 import { COAUTHORS_READ } from '../server-managed/commit-coauthors.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { historyPageStore, issueListStore, pullListStore, repositoryReadStore } from '../server-managed/npm-kept.ts'
+import { historyPageStore, issueListStore, pullListStore, pulseWalkStore, repositoryReadStore } from '../server-managed/npm-kept.ts'
 import { AGENTS_READ_VERSION } from '../server-managed/repository-agents.ts'
 import { historyFrom } from '../server-managed/repository-history.ts'
+import { keptWalk } from '../server-managed/pulse-walk.ts'
 import { PULSE_YEAR_VERSION, StatsPending, YEAR_COMMITS, commitStats, periodStats, pulseSince, repositoryActivity, repositoryLines, repositoryStats, withLines, yearCommits }
   from '../server-managed/repository-pulse.ts'
 import { createSession } from '../server-managed/session.ts'
@@ -200,6 +201,27 @@ test('what a walk found gone on from, no page kept: one cut short read on where 
   commits.splice(0, 4, { ...newer[0], parents: { nodes: [{ oid: shaOf(1) }] } })
   const rewritten = await yearCommits('org/repo', 'token', newer[0].oid, now - 600 * DAY, pages(), globalThis.fetch, now - 600 * DAY, () => {}, known)
   assert.deepEqual([rewritten.complete, rewritten.commits.length, rewritten.commits.some(commit => commit.sha === shaOf(0))], [true, 601, false])
+})
+
+test('a walk is kept as the history pages holding its commits, shared with every tab, those no page holds alone as they are; a page let go, its commits not kept', async () => {
+  const now = Date.UTC(2026, 9, 15, 12)
+  const commit = (at, more = {}) => ({ sha: shaOf(at), parents: [shaOf(at + 1)], subject: '', named: [], authorName: null, authorLogin: null, committedAt: now - at * HOUR,
+    additions: 1, deletions: 0, ...more })
+  const kept = memoryPages()
+  const rows = new Map()
+  const store = { read: key => Promise.resolve(rows.get(key) ?? null), write: (key, value, at) => { rows.set(key, { at, value }); return Promise.resolve() } }
+  const walk = keptWalk(store, 'walk', kept)
+  // Two pages read through it, and a commit read as no page.
+  await walk.pages.write(shaOf(0), [0, 1, 2].map(at => commit(at)))
+  await walk.pages.write(shaOf(3), [3, 4].map(at => commit(at)))
+  const walked = [0, 1, 2, 3, 4, 5].map(at => commit(at))
+  await walk.write(new Map(), walked, now - 30 * DAY)
+  assert.deepEqual(rows.get('walk').value, { tops: [shaOf(0), shaOf(3)], extra: [walked[5]] }, 'its pages by their tops, the one none holds as it is')
+  const read = await keptWalk(store, 'walk', kept).read()
+  assert.deepEqual([...read.keys()].toSorted(), walked.map(each => each.sha).toSorted())
+  // A page let go: its commits not kept apart.
+  kept.kept.delete(shaOf(3))
+  assert.deepEqual([...(await keptWalk(store, 'walk', kept).read()).keys()].toSorted(), [0, 1, 2, 5].map(shaOf).toSorted())
 })
 
 test('a walk of a year past YEAR_COMMITS kept, a shorter period takes of it only as far back as it needs: whole, not too many', async t => {
@@ -904,12 +926,12 @@ test('the pulse counts the year from the default branch\'s commits as Commits ke
   assert.deepEqual([month.body.stats.periodPunch, 'punches' in month.body.stats], [true, false])
 })
 
-test('a head moved on, its year read anew, what was walked before gone on from, its pages kept or not, the year last counted answered meanwhile; read on behind the answer, on serverless a part an answer', async t => {
+test('a head moved on, its year read anew, what was walked before gone on from as the pages every tab keeps hold it, where its own fall otherwise; read on behind the answer, on serverless a part an answer', async t => {
   for (const serverless of [true, false]) {
     t.mock.restoreAll()
     const request = await fixture(t, { serverless })
     const all = chain(1300, Date.now())
-    const commits = all.slice(600)
+    const commits = all.slice(650)
     // Read a page at a time, as many as five a part.
     const asked = github(t, { commits, windows: false })
     const total = body => body.stats.weeks.reduce((sum, week) => sum + week.commits, 0)
@@ -917,19 +939,21 @@ test('a head moved on, its year read anew, what was walked before gone on from, 
     // what a month reads on a Sunday (its weeks and as many before, 49 days and
     // that Sunday's hours), all counted whatever day it is.
     await request({ repoId: '1', weeks: '52' })
-    assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 700)
-    // The pages kept let go: what the walk found alone gone on from.
-    await request.db.deleteUpstreamCacheEntries('repository/history/', Number.MAX_SAFE_INTEGER)
-    commits.unshift(...all.slice(0, 600))
+    assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 650)
+    // 650 on: its pages from the new head fall fifty commits from those kept.
+    commits.unshift(...all.slice(0, 650))
     await repositoryReadStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
     const before = graphQueries(asked)
     const moved = await request({ repoId: '1', weeks: '52' })
     if (serverless) {
-      assert.deepEqual([moved.body.reading, total(moved.body)], [500, 700], 'five pages read, the year as it was')
+      assert.deepEqual([moved.body.reading, total(moved.body)], [500, 650], 'five pages read, the year as it was')
       const counted = await request({ repoId: '1', weeks: '52' })
       assert.deepEqual([counted.body.reading, total(counted.body)], [null, 1300], 'on from the five')
     } else assert.deepEqual([moved.body.reading, total(moved.body)], [null, 1300], 'read on behind the answer')
-    assert.equal(graphQueries(asked) - before, 6, 'what is new alone, six pages, none of what was walked before read again')
+    assert.equal(graphQueries(asked) - before, 7, 'what is new alone, seven pages, none of what was walked before read again')
+    // Kept as the pages holding it, none of its commits again.
+    const walk = (await pulseWalkStore(request.db).read(`1\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`)).value
+    assert.deepEqual([walk.tops.length >= 13, walk.extra], [true, []], 'thirteen pages or more, every commit in one')
   }
 })
 
