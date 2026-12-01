@@ -19,6 +19,7 @@ import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
 import { ManagedTeamSections, SectionExpansion, filterManagedTeams, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
+import { teamIcon } from './team-icon.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
 import { applyLinkedFilters } from './filters.js'
@@ -201,7 +202,7 @@ function teamsSectionTemplate() {
       return html`
       <li class=${`file-item team-item${teamIsCurrent(t) ? ' current' : ''}`} data-team-id=${t.id}>
         <div class="workspace-heading">
-          <button type="button" class="file-name" @click=${() => void switchToManagedTeam(t)}>${TEAM_ICON}<span class="file-label">${t.name}</span></button>
+          <button type="button" class="file-name" @click=${() => void switchToManagedTeam(t)}>${teamIcon(t, TEAM_ICON)}<span class="file-label">${t.name}</span></button>
           ${state.managed?.allowShare && ['admin', 'manage'].includes(state.managedSession?.role) ? html`<button type="button" class="workspace-share" aria-label=${`Share ${t.name} publicly`} @click=${() => void openManagedShareDialog(t)}>${WORKSPACE_SHARE_ICON}</button>` : nothing}
         </div>
         ${compact ? sectionsMetaTemplate(true, findings, reportCount, bundles.length, showReports, showBundles) : nothing}
@@ -231,13 +232,14 @@ function sectionsMetaTemplate(team, findings, reports, bundles, showReports, sho
 // The collapsed sidebar shows teams (managed) or workspaces alone: each as its
 // icon over two letters, opening it as its row does, and current while anything
 // of it is open.
+// `icon` is each item's icon, of the item.
 function renderRail(label, items, icon, isCurrent, open) {
   const rail = root.querySelector('#sidebar-rail')
   rail.setAttribute('aria-label', label)
   litRender(repeat(items, (item) => item.id, (item) => {
     const current = isCurrent(item)
     return html`<li><button type="button" class=${current ? 'rail-item current' : 'rail-item'} aria-label=${item.name} aria-current=${current ? 'true' : nothing}
-    data-tooltip=${item.name} @click=${() => open(item)}>${icon}<span aria-hidden="true">${railLetters(item.name)}</span></button></li>`
+    data-tooltip=${item.name} @click=${() => open(item)}>${icon(item)}<span aria-hidden="true">${railLetters(item.name)}</span></button></li>`
   }), rail)
 }
 
@@ -385,7 +387,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
     renderLandingWorkspaces([])
     if (!root) return
     litRender(html`${teamsSectionTemplate()}`, fileList)
-    renderRail('Teams', sortManagedTeams(state.managedTeams), TEAM_ICON, (t) => teamIsCurrent(t) || (t.reports ?? []).some(r => teamReportIsCurrent(t, r))
+    renderRail('Teams', sortManagedTeams(state.managedTeams), (t) => teamIcon(t, TEAM_ICON), (t) => teamIsCurrent(t) || (t.reports ?? []).some(r => teamReportIsCurrent(t, r))
       || (t.bundles ?? []).some(b => teamBundleIsCurrent(t, b)), (t) => void switchToManagedTeam(t))
     for (const selector of [...VIEW_BUTTONS.map(([kind]) => `sidebar-view-button[kind="${kind}"]`), '#storage-status']) setHidden(selector, true)
     renderSyncStatus()
@@ -463,7 +465,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   </li>` : null}
     ${repeat(unfiledBundles, (b) => b.integrity, (b) => bundleItemTemplate(b))}
   `, fileList)
-  renderRail('Workspaces', workspaces, WORKSPACE_ICON, (w) => workspaceIsCurrent(w) || w.reports.some(r => reportRowIsCurrent(r, w.id))
+  renderRail('Workspaces', workspaces, () => WORKSPACE_ICON, (w) => workspaceIsCurrent(w) || w.reports.some(r => reportRowIsCurrent(r, w.id))
     || w.bundles.some(integrity => bundleRowIsCurrent(integrity, w.id)), (w) => openWorkspace(w.id))
   // The Packages / Repositories buttons highlight themselves from state, but
   // their counts live in module Maps no observer sees: pushed here, and 0

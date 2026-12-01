@@ -88,8 +88,12 @@ function bundleCommitInfo(info) {
       authorLogin: text(details.authorLogin), authoredAt: time(details.authoredAt), committedAt: time(details.committedAt) } : null }
 }
 
-// GET /api/teams → the signed-in user's teams, each with its repos and the reports and bundles
-// attached to them ([{ id, slug, name, repos: [{ repoId, fullName, path }], reports: [{ id, slug, filename, analyzer, repoFullName, repoDirectory }],
+// A team's icon, the GitHub organization whose avatar it shows ({ id, login }),
+// else null.
+const teamIcon = icon => Number.isSafeInteger(icon?.id) && icon.id > 0 && typeof icon.login === 'string' ? { id: icon.id, login: icon.login } : null
+
+// GET /api/teams → the signed-in user's teams, each with its icon where one is chosen, its repos and the reports and bundles
+// attached to them ([{ id, slug, name, icon?: { id, login }, repos: [{ repoId, fullName, path }], reports: [{ id, slug, filename, analyzer, repoFullName, repoDirectory }],
 // bundles: [{ id, slug, integrity, filename, byteSize, repoId, repoDirectory, repoFullName, commitInfo }] }]), or [] when
 // unauthenticated. A failed background refresh keeps the provided fallback.
 // Kept on `state.managedTeams` and shown in the
@@ -105,9 +109,8 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
   return teams
     .filter((t) => t != null && typeof t.id === 'string' && typeof t.name === 'string')
     .map((t) => ({
-      id: t.id,
-      slug: t.slug,
-      name: t.name,
+      id: t.id, slug: t.slug, name: t.name,
+      ...(!share && teamIcon(t.icon) ? { icon: teamIcon(t.icon) } : {}),
       ...(!share && t.dependencyReview === true ? { dependencyReview: true } : {}),
       ...(t.permissions ? { permissions: { dependencies: t.permissions.dependencies === true, security: t.permissions.security === true } } : {}),
       ...(typeof t.cacheKey === 'string' ? { cacheKey: t.cacheKey } : {}),

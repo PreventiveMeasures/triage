@@ -204,6 +204,20 @@
   & svg { width: 20px; height: 20px; }
 }
 
+/* A team's organization avatar (team-icon.js) fills its tile, over the
+   default icon, which shows only where the avatar fails to load. */
+.managed-team-icon .team-avatar-frame {
+  position: relative; display: grid; place-items: center;
+  width: 100%; height: 100%;
+
+  & > .team-avatar {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover; border-radius: var(--ui-radius, 7px);
+  }
+  &:has(> .team-avatar:not([hidden])) > :not(.team-avatar) { visibility: hidden; }
+}
+
 .managed-team-copy {
   display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: .25rem;
   min-width: 8rem;

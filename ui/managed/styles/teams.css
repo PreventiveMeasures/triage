@@ -55,17 +55,81 @@
   border-bottom: 1px solid var(--border);
   background: rgb(from var(--text) r g b / .025);
 }
+/* The team's icon, which opens its icon picker. */
 .team-icon {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0 -.175rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius, 5px);
+  color: var(--muted);
+  background: transparent;
+}
+.team-icon:hover,
+.team-icon[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--surface-active);
+}
+.team-icon svg,
+.icon-choice-image svg {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+/* An organization's avatar (team-icon.js) over the default icon, which
+   shows only where the avatar fails to load. */
+.team-avatar-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.team-avatar {
+  position: absolute;
+  inset: -.15rem;
+  width: calc(100% + .3rem);
+  height: calc(100% + .3rem);
+  object-fit: cover;
+  border-radius: var(--ui-radius, 4px);
+}
+.team-avatar-frame:has(> .team-avatar:not([hidden])) > :not(.team-avatar) {
+  visibility: hidden;
+}
+.icon-picker {
+  padding: .6rem .85rem .2rem;
+  border-bottom: 1px solid var(--border);
+}
+.icon-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.icon-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .3rem .55rem .3rem .35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 5px);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+}
+.icon-choice:hover:not(:disabled) {
+  background: var(--surface-active);
+}
+.icon-choice[aria-pressed='true'] {
+  background: rgb(from var(--accent) r g b / .07);
+  border-color: rgb(from var(--accent) r g b / .45);
+}
+.icon-choice-image {
+  display: grid;
+  place-items: center;
   width: 1.25rem;
   height: 1.25rem;
   color: var(--muted);
-}
-.team-icon svg {
-  width: 1.05rem;
-  height: 1.05rem;
 }
 .team-name {
   margin: 0;
