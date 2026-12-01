@@ -131,7 +131,8 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
       { id: 'held-exfiltration', severity: 'critical', files: [{ path: 'lib/send.js', services: ['webhook-site'] }], count: 1 },
       { id: 'too-new', severity: 'high' }] },
     { type: 'risk', name: 'old', version: '2.0.0', published: null, severity: 'critical', score: 70, findings: [
-      { id: 'deprecated', severity: 'critical', message: 'Use new instead' }, { id: 'popularity', severity: 'high' }] },
+      { id: 'deprecated', severity: 'critical', message: 'Use new instead' }, { id: 'popularity', severity: 'high' },
+      { id: 'publisher', severity: 'critical', was: 'sindresorhus', now: 'mallory', wasStanding: 'known', nowStanding: 'new' }] },
   ]) page._apply(line)
   const items = name => templateText(page._findings(page._packages.get([...page._packages.keys()].find(key => key.startsWith(`${name}@`))))).split('<li ').slice(1)
   const [runs, scripts, hosts, recent] = items('evil')
@@ -141,7 +142,10 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
   assert.match(scripts, /<span class="advisory-tip-label"><code>postinstall<\/code><\/span><span><code>node setup\.js<\/code><\/span>/u, 'a script and its command as code')
   assert.match(hosts, /data-tooltip=Exfiltration host · Critical\n[^\n]*\nlib\/send\.js: webhook\.site /u, 'a service by its name')
   assert.match(recent, /data-tooltip=Too new · High\nPublished too recently to trust yet\.\nPublished: Nov 28, 2026 /u, 'when, as the scan told it')
-  const [deprecated, unpopular] = items('old')
+  const [deprecated, unpopular, publisher] = items('old')
+  assert.match(publisher, /data-tooltip=Publisher changed · Critical\n[^\n]*\nBefore: ~sindresorhus, publishes a top package\nNow: ~mallory, new to the package /u)
+  assert.match(publisher, /<span class=npm-compare-account is-known>~sindresorhus<\/span>, publishes a top package[^]*<span class=npm-compare-account is-unknown>~mallory<\/span>, new to the package/u,
+    'each account in its standing\'s color, as the package\'s page tints it')
   assert.match(deprecated, /data-tooltip=Deprecated · Critical\nnpm marks this version deprecated\.\nnpm says: Use new instead /u)
   assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
 })

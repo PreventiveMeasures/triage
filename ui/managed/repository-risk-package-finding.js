@@ -12,7 +12,8 @@ import { OBFUSCATED_COUNTED } from '../../risk/files/readability.js'
 import { EXFILTRATION } from '../../risk/files/hosts.js'
 import { RUNS_CODE } from '../../risk/files/runs-code.js'
 import { formatBytes } from '../scan/metrics.js'
-import { code, findingTip, lines } from './repository-risk-finding.js'
+import { html } from 'lit'
+import { code, findingTip, lines, styled } from './repository-risk-finding.js'
 
 // What each finding is, code in backticks.
 const ABOUT = {
@@ -39,6 +40,11 @@ const ABOUT = {
 }
 
 const STANDING = { known: 'publishes a top package', maintainer: 'a maintainer', new: 'new to the package', unknown: 'unknown' }
+// An npm account in its standing's color, as the package's page tints one
+// (npm-overview.js publisherBadge): green known, yellow a maintainer, else
+// orange.
+const ACCOUNT_TINTS = { known: 'is-known', maintainer: 'is-maintainer' }
+const account = (name, standing) => styled(html`<span class=${`npm-compare-account ${ACCOUNT_TINTS[standing] ?? 'is-unknown'}`}>~${name}</span>`, `~${name}`)
 const named = (map, keys) => (keys ?? []).map(key => map.get(key)?.name ?? key).join(', ')
 
 // A file's row: its path, and what it holds.
@@ -62,7 +68,8 @@ function rowsOf(finding, row) {
   if (id === 'malware') return [...row.malware?.size ? [['Advisories', lines([...row.malware].map(code))]] : []]
   if (id === 'deprecated') return finding.message ? [['npm says', finding.message]] : []
   if (id === 'publisher' && finding.now) {
-    return [['Before', [code(`~${finding.was}`), `, ${STANDING[finding.wasStanding] ?? 'unknown'}`]], ['Now', [code(`~${finding.now}`), `, ${STANDING[finding.nowStanding] ?? 'unknown'}`]]]
+    return [['Before', [account(finding.was, finding.wasStanding), `, ${STANDING[finding.wasStanding] ?? 'unknown'}`]],
+      ['Now', [account(finding.now, finding.nowStanding), `, ${STANDING[finding.nowStanding] ?? 'unknown'}`]]]
   }
   if (id === 'too-new' && row.risk?.published) return [['Published', new Date(row.risk.published).toLocaleDateString('en', { dateStyle: 'medium' })]]
   if (id === 'popularity' && 'tier' in finding) return [['Downloads', finding.tier === null ? 'Fewer than npm’s top packages' : `npm’s top ${finding.tier.toLocaleString('en')}`]]

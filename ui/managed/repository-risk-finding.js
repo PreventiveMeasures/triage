@@ -11,14 +11,16 @@ import { tipHead } from './repository-risk-advisory.js'
 const SEVERITY_SAID = { critical: 'Critical', high: 'High', moderate: 'Moderate', low: 'Low', notice: 'Notice' }
 const CHIP_LEVELS = new Set(['critical', 'high', 'moderate'])
 
-// A row's value: text, code (`code`), parts of either side by side (an
-// array), or lines of any of these (`lines`), a line each.
+// A row's value: text, code (`code`), markup with its text (`styled`), parts
+// of any of these side by side (an array), or lines of them (`lines`), a
+// line each.
 export const code = text => ({ code: String(text) })
+export const styled = (markup, text) => ({ markup, text })
 export const lines = items => ({ lines: items })
 
 const markupOf = value => value?.lines ? value.lines.map(line => html`<div class="advisory-tip-line">${markupOf(line)}</div>`)
-  : Array.isArray(value) ? value.map(markupOf) : value?.code === undefined ? value : html`<code>${value.code}</code>`
-const textOf = value => value?.lines ? value.lines.map(textOf).join(', ') : Array.isArray(value) ? value.map(textOf).join('') : value?.code ?? value
+  : Array.isArray(value) ? value.map(markupOf) : value?.markup ?? (value?.code === undefined ? value : html`<code>${value.code}</code>`)
+const textOf = value => value?.lines ? value.lines.map(textOf).join(', ') : Array.isArray(value) ? value.map(textOf).join('') : value?.text ?? value?.code ?? value
 
 // Text with code in backticks, as markup, or as text without them.
 const described = text => text.split(/`([^`]*)`/u).map((part, at) => at % 2 === 1 ? html`<code>${part}</code>` : part)
