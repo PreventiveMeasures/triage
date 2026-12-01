@@ -222,16 +222,23 @@
 .managed-team-repositories,
 .managed-team-links { position: relative; z-index: 1; }
 
+/* Under its name, as text; hovered, a button, its padding and border there
+   all along, its margins taking them back, so nothing moves. */
 .managed-team-repositories {
   display: inline-flex; align-items: center; gap: .35rem;
-  max-width: 100%;
-  color: var(--muted); font-size: .75rem;
+  max-width: calc(100% + .75rem + 2px);
+  margin: calc(-.1875rem - 1px) calc(-.375rem - 1px);
+  padding: .1875rem .375rem;
+  color: var(--muted);
+  border: 1px solid transparent; border-radius: var(--ui-radius, 6px);
+  font-size: .75rem;
   text-decoration: none; cursor: default;
+  transition: background .12s, border-color .12s, color .12s;
 
   & svg { width: 12px; height: 12px; flex-shrink: 0; }
   & span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &:is(a):hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+  &:is(a):hover { color: var(--text); background: var(--surface-active); border-color: var(--muted); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
 /* Its other links, a tab of the team each: its lists, counting theirs, then
