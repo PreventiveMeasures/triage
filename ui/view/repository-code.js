@@ -181,7 +181,7 @@ function showOpening(opening) {
 // fails, or a navigation since has left both.
 export function repositoryCodePending(entry) {
   const pending = state.repositoryCodePending
-  return pending && pending.integrity === entry?.integrity && pending.generation === currentViewGeneration() ? pending.repository : null
+  return pending && pending.integrity === entry?.integrity && pending.generation === currentViewGeneration() ? { ...pending.repository, tab: pending.tab } : null
 }
 
 // Failures a directory's subdirectories get past: too large to read whole,
@@ -209,15 +209,64 @@ async function sizeAt(opening) {
   try {
     const listed = await fetchRepositoryContents(opening.repoId, routeRef(opening), '', { signal: currentViewSignal(), commitOnly: true })
     if (state.repositoryCodeOpening === opening && COMMIT.test(listed?.commit ?? '')) {
+      claimCodeLoad(opening.repoId, routeRef(opening), opening.path, listed.commit.toLowerCase())
       state.repositoryCodeOpening = { ...opening, commit: listed.commit.toLowerCase() }
       render({ animate: false })
     }
   } catch {}
 }
 
-// Opens the directory a failed opening names on another tab, as its tabs
-// do, those of a directory too large to open its History alone can show.
+// Opens the directory an opening names on another tab, as its tabs do while
+// it opens, or where it failed (those of a directory too large to open its
+// Activity alone can show).
 export const openRepositoryCodeTab = (opening, bundleTab) => openDirectory(opening, opening.path, bundleTab, opening.ref ?? '')
+
+// The directory's code being read (fetchRepositoryCode), one at a time,
+// whichever of its tabs asked: the routes after it of the same directory at
+// the same revision (`ref`, or the commit it turned out to be) take it as it
+// is, read or still reading, its tabs switched meanwhile (an Activity view
+// shown at once, reading none of its files); given up once a navigation
+// leaves it, none of its routes asking for it, or another's is read.
+let codeLoad = null
+const isLoad = (load, repoId, ref, path) => load?.repoId === repoId && load.path === path && (load.ref === ref || (load.commit !== null && load.commit === ref))
+function keepCodeLoad(load) {
+  load.generation = currentViewGeneration()
+  currentViewSignal().addEventListener('abort', () => {
+    // The navigation after it begins before it is let go.
+    setTimeout(() => {
+      if (codeLoad !== load || load.generation === currentViewGeneration()) return
+      load.controller.abort()
+      codeLoad = null
+    }, 0)
+  }, { once: true })
+}
+function loadCode(repoId, ref, path) {
+  if (isLoad(codeLoad, repoId, ref, path)) {
+    keepCodeLoad(codeLoad)
+    return codeLoad.read
+  }
+  codeLoad?.controller.abort()
+  const controller = new AbortController()
+  const load = { repoId, ref, path, commit: COMMIT.test(ref) ? ref : null, controller, read: fetchRepositoryCode(repoId, ref, path, { signal: controller.signal }) }
+  codeLoad = load
+  keepCodeLoad(load)
+  load.read.then(data => {
+    if (COMMIT.test(data?.commit ?? '')) load.commit = data.commit.toLowerCase()
+    return null
+  }, () => {
+    if (codeLoad === load) codeLoad = null
+    return null
+  })
+  return load.read
+}
+// A route of the directory being read, on a tab reading none of its files,
+// keeping it read for its others; and the commit its revision turned out to
+// be, where one of its tabs learns it first.
+function claimCodeLoad(repoId, ref, path, commit = null) {
+  if (!isLoad(codeLoad, repoId, ref, path)) return
+  if (commit) codeLoad.commit ??= commit
+  keepCodeLoad(codeLoad)
+}
 
 // Open a `repository-code` route: the directory replaces the bundle shown,
 // its header showing (or the one shown kept) while it opens. Answers the
@@ -247,8 +296,11 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   // there or not, as its history lists the commits that touched it.
   const fileless = !entry && REPOSITORY_FILELESS_TABS.has(tab)
   // Its view's first read asked for as its bundle loads, before the commit
-  // it opens at is read.
-  if (fileless) prefetchActivityView(repoId, tab)
+  // it opens at is read; its code still read for its other tabs.
+  if (fileless) {
+    prefetchActivityView(repoId, tab)
+    claimCodeLoad(repoId, routeRef(route), path)
+  }
   const revision = route.revision === undefined ? commit ? revisionNamed(repoId, commit) : route.ref ? null : { kind: 'branch', name: null } : route.revision
   const known = entry ? null : browsableRepositories().value?.find(item => item.repoId === repoId)?.fullName
   const opening = { repoId, commit, ref: route.ref ?? null, path, tab, repo: route.repo ?? known ?? null, revision, error: null }
@@ -276,6 +328,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     }
     // Named so for its other tabs too, as one picked on Commits is.
     if (revision) revisionNames.set(`${repoId}\0${at}`, revision)
+    claimCodeLoad(repoId, routeRef(route), path, at)
     showOpening({ ...opening, commit: at, ref: null, historyOnly: true })
     renderSidebar()
     return routeAt(at)
@@ -286,7 +339,8 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     // otherwise the one shown stays, dimmed, the header naming the one
     // opening (repositoryCodePending).
     const sizing = tab === 'treemap'
-    const pending = shown && !sizing ? { integrity: shown.integrity, generation: currentViewGeneration(), repository: { repoId, repo: opening.repo, commit, path, revision } } : null
+    const pending = shown && !sizing ? { integrity: shown.integrity, generation: currentViewGeneration(), tab,
+      repository: { repoId, repo: opening.repo, commit, ref: opening.ref, path, revision } } : null
     if (pending) {
       state.repositoryCodePending = pending
       render({ animate: false })
@@ -299,10 +353,12 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     managedHistory?.showing(route)
     let data
     try {
-      data = await fetchRepositoryCode(repoId, routeRef(route), path, { signal: currentViewSignal() })
+      data = await loadCode(repoId, routeRef(route), path)
       if (data?.repoId !== repoId || (commit && data.commit !== commit) || data.path !== path || !COMMIT.test(data.commit ?? '')) throw new Error('The server answered with another directory.')
     } catch (err) {
       if (err?.name === 'AbortError' || !isCurrent()) return false
+      // Its answer refused, read again where it is asked for again.
+      if (isLoad(codeLoad, repoId, routeRef(route), path)) codeLoad = null
       // One too large names the commit it was read at, its route then naming
       // it, as History reads it.
       const failedAt = !commit && err?.code === 'directory-too-large' && COMMIT.test(err.commit ?? '') ? err.commit.toLowerCase() : commit
@@ -318,6 +374,8 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
       }
     }
     if (!isCurrent() || !isManagedUiMode()) return false
+    // Opened, shown as its own from now on.
+    if (isLoad(codeLoad, repoId, routeRef(route), path)) codeLoad = null
     if (revision) revisionNames.set(`${repoId}\0${data.commit}`, revision)
     entry = repositoryCodeEntry(data, revision)
     details = repositoryCodeDetails(entry, data)

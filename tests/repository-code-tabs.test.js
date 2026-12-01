@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 
 // A repository's directory, its files open, on the tabs reading none of them.
 mock.module('../ui/view/render.js', { exports: { render() {} } })
@@ -17,9 +17,13 @@ mock.module('../ui/view/repository-compare.js', { exports: { repositoryCompareSo
 // The Activity views' first reads asked for as their bundle loads.
 const prefetches = []
 mock.module('../ui/view/activity-load.js', { exports: { withRepositoryActivity: template => template(), prefetchActivityView(...args) { prefetches.push(args) } } })
+// The tabs a directory opening was opened on, and the one opening in place
+// of the one shown, where one is.
+const tabsOpened = []
+let pending = null
 mock.module('../ui/view/repository-code.js', { exports: {
-  browsableRepositories: () => ({ status: 'ready', value: [] }), openRepositoryCodeTab() {}, repositoryCodeListing: () => '', repositoryCodeName: ({ repo }) => repo,
-  repositoryCodePending: () => null, repositoryCodeRoute: () => null, repositoryFullName: ({ repo }) => repo, repositoryRefs: () => ({ status: 'loading' }), navigateToRepositoryCode() {}, shownRevision: () => ({}),
+  browsableRepositories: () => ({ status: 'ready', value: [] }), openRepositoryCodeTab(...args) { tabsOpened.push(args) }, repositoryCodeListing: () => '', repositoryCodeName: ({ repo }) => repo,
+  repositoryCodePending: () => pending, repositoryCodeRoute: () => null, repositoryFullName: ({ repo }) => repo, repositoryRefs: () => ({ status: 'loading' }), navigateToRepositoryCode() {}, shownRevision: () => ({}),
 } })
 const { state } = await import('../client/state.ts')
 const { renderBundlesList, renderRepositoryCodeOpening } = await import('../ui/view/render-bundle.js')
@@ -88,3 +92,25 @@ test('a directory too large to open, or opening, draws its Treemap from its file
     assert.doesNotMatch(text, /<repository-treemap/u, shown.tab)
   }
 })
+
+test('while a directory opens, each of its tabs opens it on that tab, none disabled; one opening in place of the one shown names its own tab, its tabs opening it', () => {
+  // A tab's button, by its label, and its click.
+  const tabOf = (value, label) => templates(value).find(part => part.strings.join('').includes('role="tab"') && part.values.includes(label))
+  const click = (value, label) => tabOf(value, label).values.find(each => typeof each === 'function')()
+  const opening = { repoId: 7, repo: 'org/repo', commit: null, ref: null, path: '', tab: 'code', revision: null, error: null }
+  const shown = renderRepositoryCodeOpening(opening)
+  assert.doesNotMatch(templateText(shown), /role="tab"[^>]*\?disabled=true/u, 'none disabled')
+  click(shown, 'Search')
+  click(shown, 'Activity')
+  assert.deepEqual(tabsOpened.splice(0).map(([at, tab]) => [at, tab]), [[opening, 'search'], [opening, 'pulse']])
+  // In place of the one shown: its own tab named, its tabs opening it.
+  pending = { repoId: 7, repo: 'org/repo', commit: null, ref: 'heads/develop', path: '', revision: { kind: 'branch', name: 'develop' }, tab: 'search' }
+  state.bundleDetailsTab = 'code'
+  const list = renderBundlesList([entry])
+  assert.match(templateText(tabOf(list, 'Search')), /aria-selected=true/u)
+  assert.match(templateText(tabOf(list, 'Code')), /aria-selected=false/u)
+  click(list, 'Compare')
+  assert.deepEqual(tabsOpened.splice(0), [[pending, 'compare']])
+  pending = null
+})
+

@@ -13,6 +13,7 @@ It opens the default branch's head, and the route then names that commit, so a l
 The header picks the repository (among those the reader may browse), the revision (a branch, a tag or a commit) and the directory.
 It also links the commit's tree on GitHub, and each file links to itself on GitHub at that commit.
 Switching revision keeps the directory and the tab.
+The tabs work while a directory's files are still loading: Activity's views show at once, since they read no files, and the files keep loading behind them, so going back to Code, Search, Compare or the Treemap picks up the same download instead of starting again.
 Issues, Pull requests, Agents and Pulse cover the whole repository, so they show no revision or directory.
 
 ## Who can see what
