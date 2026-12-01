@@ -22,16 +22,20 @@ const loadingTeams = { ...pending, session, sessionPending: false, teamsPending:
 const team = { id: 'active', name: 'Active team', reports: ['report'] }
 const managedText = () => renderText(managedSlot.value)
 // Each team card as it reads: its name, the line under it (GitHub's mark as
-// `github`, a repository's as `repo`), and its links, each `<label> <count>` or a page's name; each
-// line and link after `→ <its URL>` where it links one.
-const cards = () => managedText().split('<div class="managed-team-card">').slice(1).map(card => {
+// `github`, a repository's as `repo`), its main button, and its other links,
+// a column of them each, each `<label> <count>` or a page's name; each line,
+// button and link after `→ <its URL>` where it links one.
+const linkText = ([, href, label, count]) => `${label}${count ? ` ${count}` : ''}${href ? ` → ${href}` : ''}`
+const cards = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
   const repositories = /<(a|span) class="managed-team-repositories"(?: href=(\S+))?[^>]*>([\s\S]*?)<\/\1>/u.exec(card)
-  return { name: /data-managed-team=[^>]*>([^<]*)<\/button>/u.exec(card)[1],
-    repositories: repositories ? `${repositories[3].replace(/<svg[\s\S]*?<\/svg>/u, svg => svg.includes('M8 0C3.58') ? 'github ' : 'repo ').replaceAll(/<[^>]*>/gu, '')}${repositories[2] ? ` → ${repositories[2]}` : ''}` : null,
-    links: [...card.matchAll(/<(?:a|span) class="managed-team-link"(?: href=(\S+))?[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?<\/(?:a|span)>/gu)]
-      .map(([, href, label, count]) => `${label}${count ? ` ${count}` : ''}${href ? ` → ${href}` : ''}`) }
+  return { name: /<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1],
+    repositories: repositories ? `${repositories[3].replace(/<svg[\s\S]*?<\/svg>/u, svg => svg.includes('M8 0C3.58') ? 'github ' : 'repo ').replaceAll(/<[^>]*>/gu, '')}${
+      repositories[2] ? ` → ${repositories[2]}` : ''}` : null,
+    findings: linkText(/<(?:a|button(?: type="button")?) class="managed-team-findings"(?: href=(\S+))?[^>]*><span>(Findings)<\/span>(?: <span class="n">([^<]*)<\/span>)?/u.exec(card)),
+    stacks: card.split('<div class="managed-team-stack">').slice(1).map(stack => [...stack.split('</div>')[0]
+      .matchAll(/<(?:a|span) class="managed-team-link"(?: href=(\S+))?[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?<\/(?:a|span)>/gu)].map(linkText)) }
 })
-const linksOf = name => cards().find(card => card.name === name)?.links
+const cardOf = name => cards().find(card => card.name === name)
 
 beforeEach(t => {
   const previous = globalThis.document
@@ -151,7 +155,7 @@ test('managed landing omits empty teams and handles all-empty accounts', () => {
   assert.match(managedText(), /Active team/u)
   assert.match(managedText(), /Bundle team/u)
   // A card has what it counts: a repository, but not a links document alone.
-  assert.deepEqual(cards().find(card => card.name === 'Repository team'), { name: 'Repository team', repositories: 'github o/a → /repo/1', links: [] })
+  assert.deepEqual(cardOf('Repository team'), { name: 'Repository team', repositories: 'github o/a → /repo/1', findings: 'Findings', stacks: [] })
   assert.doesNotMatch(managedText(), /Links team/u)
   assert.doesNotMatch(managedText(), /Empty team/u)
   updateManagedLanding({ serverMode: 'managed', session, teams: [empty] })
@@ -168,12 +172,12 @@ test('managed landing cards count the findings the server classified, and the re
     { id: 'unknown', name: 'Unknown team', reports: ['a', 'b', 'c'] },
     { id: 'bundles', name: 'Bundle team', reports: [], bundles: ['b'], repos },
   ] })
-  assert.deepEqual(cards().map(({ name, repositories, links }) => [name, repositories, links]), [
-    ['Unknown team', null, ['Reports 3']],
-    ['App team', 'repo 2 repositories', ['Findings 1,234', 'Reports 2', 'Bundles 1']],
-    ['One finding', 'github o/b → /repo/2', ['Findings 1', 'Reports 1']],
-    ['Plain team', null, ['Findings 0', 'Reports 1', 'Bundles 2']],
-    ['Bundle team', 'repo 2 repositories', ['Bundles 1']],
+  assert.deepEqual(cards().map(({ name, repositories, findings, stacks }) => [name, repositories, findings, stacks]), [
+    ['Unknown team', null, 'Findings', [['Reports 3']]],
+    ['App team', 'repo 2 repositories', 'Findings 1,234', [['Reports 2', 'Bundles 1']]],
+    ['One finding', 'github o/b → /repo/2', 'Findings 1', [['Reports 1']]],
+    ['Plain team', null, 'Findings 0', [['Reports 1', 'Bundles 2']]],
+    ['Bundle team', 'repo 2 repositories', 'Findings', [['Bundles 1']]],
   ], 'an unknown count shows none, nor does a links document count as a report')
 })
 
@@ -210,7 +214,7 @@ test('managed landing lists teams by their reports, then repositories, else in t
   assert.deepEqual(cards().map(card => card.name), ['Many reports', 'Few reports, wide', 'Few reports', 'Links and one report', 'Repositories alone', 'Bundles alone'])
 })
 
-test('managed landing links a team\'s tabs, Dependencies where the reader reviews them and Risk where they scan a team with repositories', () => {
+test('managed landing links a team\'s tabs, its findings the main one, Dependencies where the reader reviews them and Risk where they scan a team with repositories', () => {
   const repos = [{ repoId: 7, fullName: 'o/app', path: null }]
   const teams = [
     { id: 'reviewed', slug: 'reviewed', name: 'Reviewed', reports: [{ id: 'r', slug: 'r' }], bundles: [{ id: 'b', slug: 'b' }], repos, dependencyReview: true,
@@ -220,21 +224,22 @@ test('managed landing links a team\'s tabs, Dependencies where the reader review
   ]
   for (const role of ['view', 'triage']) {
     updateManagedLanding({ serverMode: 'managed', session: { role }, teams })
-    assert.deepEqual(linksOf('Reviewed'), ['Findings 5 → /team/reviewed', 'Reports 1 → /team/reviewed/reports', 'Bundles 1 → /team/reviewed/bundles',
-      'Dependencies → /team/reviewed/dependencies'], `${role}: no Risk`)
-    assert.deepEqual(linksOf('Plain'), ['Reports 1 → /team/plain/reports'], `${role}: no Dependencies unreviewed`)
+    assert.equal(cardOf('Reviewed').findings, 'Findings 5 → /team/reviewed')
+    assert.deepEqual(cardOf('Reviewed').stacks, [['Reports 1 → /team/reviewed/reports', 'Bundles 1 → /team/reviewed/bundles'],
+      ['Dependencies → /team/reviewed/dependencies']], `${role}: no Risk`)
+    assert.deepEqual(cardOf('Plain').stacks, [['Reports 1 → /team/plain/reports']], `${role}: no Dependencies unreviewed`)
   }
   for (const role of ['manage', 'admin']) {
     updateManagedLanding({ serverMode: 'managed', session: { role }, teams })
-    assert.deepEqual(linksOf('Reviewed').slice(-2), ['Dependencies → /team/reviewed/dependencies', 'Risk → /team/reviewed/risk'], role)
-    assert.deepEqual(linksOf('Plain').at(-1), 'Risk → /team/plain/risk', role)
-    assert.deepEqual(linksOf('No repositories'), ['Reports 1 → /team/no-repos/reports', 'Dependencies → /team/no-repos/dependencies'],
+    assert.deepEqual(cardOf('Reviewed').stacks[1], ['Dependencies → /team/reviewed/dependencies', 'Risk → /team/reviewed/risk'], `${role}: stacked`)
+    assert.deepEqual(cardOf('Plain').stacks, [['Reports 1 → /team/plain/reports'], ['Risk → /team/plain/risk']], role)
+    assert.deepEqual(cardOf('No repositories').stacks, [['Reports 1 → /team/no-repos/reports'], ['Dependencies → /team/no-repos/dependencies']],
       `${role}: no repositories to scan, no Risk`)
   }
   updateManagedLanding({ serverMode: 'managed', session: { role: 'admin', publicShare: true }, teams })
-  assert.ok(!linksOf('Plain').some(link => link.startsWith('Risk')), 'a public link scans no risk')
-  // A link is one of its own beside the team's button, never inside it.
-  assert.doesNotMatch(managedText(), /<button[^>]*data-managed-team=[^>]*>(?:(?!<\/button>)[\s\S])*<a /u)
+  assert.deepEqual(cardOf('Plain').stacks, [['Reports 1 → /team/plain/reports']], 'a public link scans no risk')
+  // Every link is one of its own, never inside another.
+  assert.doesNotMatch(managedText(), /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /u)
 })
 
 test('workspace quick links omit empty workspaces and retain bundle-only workspaces', () => {

@@ -41,21 +41,18 @@ function teamPageHref(team, teams, page) {
   return path ? publicSharePath(path) : null
 }
 
-// A card's links, each a tab of its team's page, as its header shows them
-// (workspace-content.js teamTabShown): its Findings, Reports and Bundles,
-// counting theirs, where it has any (its findings where its catalog counts
-// them); then its Dependencies, where its reader reviews them in it, and its
-// Risk, where they scan it and it has repositories to.
+// A card's other links, each a tab of its team's page, as its header shows
+// them (workspace-content.js teamTabShown): its lists, Reports and Bundles,
+// counting theirs, where it has any; and its tools, Dependencies, where its
+// reader reviews them in it, and Risk, where they scan it and it has
+// repositories to.
 function teamLinks(team, session) {
-  const findings = managedTeamFindings(team.app)
   const { reports, bundles, repositories } = managedTeamCounts(team)
-  return [
-    ...findings == null ? [] : [{ page: 'findings', label: 'Findings', count: findings }],
-    ...reports ? [{ page: 'reports', label: 'Reports', count: reports }] : [],
-    ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles }] : [],
-    ...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
-    ...repositories && canScanTeamRisk(session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : [],
-  ]
+  return {
+    lists: [...reports ? [{ page: 'reports', label: 'Reports', count: reports }] : [], ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles }] : []],
+    tools: [...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
+      ...repositories && canScanTeamRisk(session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : []],
+  }
 }
 
 // A link opens its tab (ingest.js, in place on a plain click); one whose URL
@@ -68,18 +65,31 @@ function teamLinkTemplate(team, teams, link) {
     : html`<span class="managed-team-link">${content}</span>`
 }
 
-// A team's card: its name, a button opening its findings from anywhere on
-// the card but its links, over the repositories it covers, then its links.
+// A card's main button: its team's findings, counted where its catalog counts
+// them, opened from anywhere on the card but its other links.
+function teamFindingsTemplate(team, teams) {
+  const findings = managedTeamFindings(team.app)
+  const content = html`<span>Findings</span>${findings == null ? nothing : html` <span class="n">${findings.toLocaleString()}</span>`}<svg
+    width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
+  const href = teamPageHref(team, teams, 'findings')
+  return href ? html`<a class="managed-team-findings" href=${href} draggable="false" data-team-page="findings" data-managed-team-id=${team.id}>${content}</a>`
+    : html`<button type="button" class="managed-team-findings" data-managed-team=${team.id}>${content}</button>`
+}
+
+// A team's card: its name, over the repositories it covers; its lists and
+// its tools, each a column of the two where it has both; then its findings,
+// its main button.
 function teamCardTemplate(team, teams, session) {
-  const links = teamLinks(team, session)
-  return html`<div class="managed-team-card">
+  const { lists, tools } = teamLinks(team, session)
+  const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => teamLinkTemplate(team, teams, link))}</div>` : nothing
+  return html`<div class="managed-team-card" role="group" aria-label=${team.name}>
     <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
     <div class="managed-team-copy">
-      <button type="button" class="managed-team-button" data-managed-team=${team.id}>${team.name}</button>
+      <strong class="managed-team-name">${team.name}</strong>
       ${teamRepositoriesTemplate(team, teams, session)}
     </div>
-    ${links.length > 0 ? html`<div class="managed-team-links" role="group" aria-label=${team.name}>${links.map(link => teamLinkTemplate(team, teams, link))}</div>` : nothing}
-    <svg class="managed-team-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+    ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
+    ${teamFindingsTemplate(team, teams)}
   </div>`
 }
 
