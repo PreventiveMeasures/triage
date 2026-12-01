@@ -299,6 +299,8 @@
     "common/github-issue-labels.js",
     "common/github-issue-labels.d.ts",
     "common/gzip.js",
+    "common/npm-token.d.ts",
+    "common/npm-token.js",
     "common/pretty-json.js",
     "common/pretty-kinds.js",
     "common/pretty-print.d.ts",

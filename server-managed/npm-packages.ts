@@ -2,8 +2,9 @@
 // registry's tarball, for the Overview and Code tabs the bundle view shows.
 //
 // Anyone with workspace access may read a public package. A private one also
-// needs NPM_TOKEN on the server, and a reader with access to it: an admin or
-// manager, or a member of a visible team listing its scope (team-npm-scopes.ts).
+// needs an npm token for its scope on the server (npm-token.js), and a reader
+// with access to it: an admin or manager, or a member of a visible team
+// listing its scope (team-npm-scopes.ts).
 // For everyone else, a version is public only when the registry answers for
 // it without credentials, asked on every request and never from a cache:
 // upstream's caches, which bundle builds fill using the token, hold no
@@ -17,6 +18,7 @@ import { resolve } from 'node:path'
 import { ArchiveError, type Entry, unpack } from '@preventive/archive/tar.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName, isNpmPackageSpec, npmPackageScope } from '../common/managed/npm-packages.js'
+import { npmTokenFor } from '../common/npm-token.js'
 import { NPM_SYMLINKS_ABOVE, npmTarLayout } from '../risk/index.js'
 import type { Role } from '../common/managed/roles.ts'
 import { npmManifest, npmVersionFields, plainObject, stringRecord } from './npm-manifest.ts'
@@ -62,13 +64,11 @@ export function canReadPrivateNpm(reader: NpmReader, name: string): boolean {
 export const npmScopesCount = (role: Role, names: readonly string[]): boolean =>
   role !== 'admin' && role !== 'manage' && names.some(name => npmPackageScope(name) !== null)
 
-export const npmToken = () => process.env['NPM_TOKEN'] || null
-
 // Whether a read of `name` that npm answers none anonymously is asked again
 // with the server's token: by a reader with private access (`privileged`),
 // where there is a token and the package is scoped, as npm's private packages
 // always are. Else the anonymous answer is the reader's.
-export const npmTokenReads = (name: string, privileged: boolean): boolean => privileged && npmToken() !== null && npmPackageScope(name) !== null
+export const npmTokenReads = (name: string, privileged: boolean): boolean => privileged && npmPackageScope(name) !== null && npmTokenFor(name) !== null
 
 function registryUrl(name: string, spec?: string): string {
   return `${NPM_REGISTRY}/${name}${spec === undefined ? '' : `/${encodeURIComponent(spec)}`}`
@@ -215,7 +215,7 @@ async function readDocument(name: string, url: string, privileged: boolean,
   const open = anonymous ? whole ? await sharedWholeDocument(name, url, options) : await registryDocument(url, { ...options, token: null }) : null
   if (open) return { json: open, private: false }
   if (!npmTokenReads(name, privileged)) return null
-  const json = await registryDocument(url, { ...options, token: npmToken() })
+  const json = await registryDocument(url, { ...options, token: npmTokenFor(name) })
   return json ? { json, private: true } : null
 }
 

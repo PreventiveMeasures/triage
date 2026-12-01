@@ -22,8 +22,8 @@
 //   days, `{ start, end, days }`, or `{ none: true }` where npm counts none.
 //
 // The package assessed is asked for as upstream asks, with the npm token the
-// environment has for a scoped one (PREVENTIVE_MEASURES_NPM_TOKEN,
-// STASIS_NPM_TOKEN or NPM_TOKEN), so a private one can be read; its
+// environment has for a scoped one (npm-token.js npmTokenFor), so a private
+// one can be read; its
 // dependencies' public facts and downloads with none. A caller may ask for
 // packages' documents (`packument`) and versions' tarballs (`tarball`)
 // itself, as the managed server does, within the bounds it holds every read
@@ -36,6 +36,7 @@
 import { advisories } from '@preventive/upstream/advisories.js'
 import { getTarball } from '@preventive/upstream/npm.js'
 import { compareVersions, satisfies, validRange } from '@preventive/upstream/semver.js'
+import { npmTokenFor } from '../../common/npm-token.js'
 import { npmVersionManifest } from './manifest.js'
 import { npmAlias } from './specs.js'
 import { npmPlaceholder } from './malware.js'
@@ -76,8 +77,6 @@ const plainObject = value => Boolean(value) && typeof value === 'object' && !Arr
 
 // A scoped name in a downloads API path, its slash escaped.
 const encoded = name => name.replace('/', '%2f')
-const token = () => typeof process === 'undefined' ? null
-  : ['PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN', 'NPM_TOKEN'].map(key => process.env[key]).find(Boolean) ?? null
 
 // A value kept under `type` and `key`, else `ask`ed and kept; one `fresh`
 // says is stale asked again.
@@ -129,7 +128,7 @@ async function askNpm(url, headers, limit, what, { signal }) {
 // caller's (`packument`) where it gives one, else risk's own.
 function packageDocument(name, context, authorized) {
   if (context.packument) return context.packument(name, { authorized, signal: context.signal })
-  const secret = authorized && name.startsWith('@') ? token() : null
+  const secret = authorized && name.startsWith('@') ? npmTokenFor(name) : null
   return askNpm(`${REGISTRY}/${name}`, secret ? { authorization: `Bearer ${secret}` } : {}, PACKUMENT_BYTES, name, context)
 }
 

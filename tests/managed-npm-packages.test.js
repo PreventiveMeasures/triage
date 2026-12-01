@@ -542,6 +542,29 @@ test('a reader\'s team scopes are read only where they count: a scoped package r
   assert.equal(await readsOf('@acme/secret', 'triage'), 2, 'a private one: again before it is answered')
 })
 
+test('a private package is read with its scope\'s own token, else PREVENTIVE_MEASURES_NPM_TOKEN before NPM_TOKEN', async t => {
+  const h = await setup(t)
+  for (const name of ['ACME_NPM_TOKEN', 'NPM_TOKEN_OTHER', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN']) {
+    const previous = process.env[name]
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous })
+    delete process.env[name]
+  }
+  withToken(t)
+  withToken(t, 'acme-token', 'ACME_NPM_TOKEN')
+  withToken(t, 'other-token', 'NPM_TOKEN_OTHER')
+  const pkgs = [{ ...packageOf('@acme/secret', '2.0.0', { 'index.js': 'acme' }), private: 'acme-token' },
+    { ...packageOf('@other/secret', '1.0.0', { 'index.js': 'other' }), private: 'other-token' },
+    { ...packageOf('@third/secret', '1.0.0', { 'index.js': 'third' }), private: 'pm-token' }]
+  const calls = registry(t, pkgs)
+  for (const [name, version] of [['@acme/secret', '2.0.0'], ['@other/secret', '1.0.0']]) {
+    assert.equal((await h.send(packagePath(name, version), 'admin')).status, 200, name)
+  }
+  assert.ok(calls.some(call => call.url.endsWith('/@acme/secret/-/secret-2.0.0.tgz') && call.auth === 'Bearer acme-token'), 'its tarball with the scope\'s token too')
+  assert.equal((await h.send(packagePath('@third/secret', '1.0.0'), 'admin')).status, 404, 'NPM_TOKEN reads none of it')
+  withToken(t, 'pm-token', 'PREVENTIVE_MEASURES_NPM_TOKEN')
+  assert.equal((await h.send(packagePath('@third/secret', '1.0.0'), 'admin')).status, 200, 'PREVENTIVE_MEASURES_NPM_TOKEN before it')
+})
+
 test('without a token, private packages stay closed to every role', async t => {
   const h = await setup(t)
   delete process.env['NPM_TOKEN']

@@ -21,7 +21,7 @@ import { npmAccountStanding } from '../risk/npm/release.js'
 import { npmCombinedFindings } from '../risk/npm/combined.js'
 import { npmHeldFindings } from '../risk/npm/held.js'
 import { npmAssessmentOf } from '../risk/npm/assess.js'
-import { npmPublicFacts } from '../risk/npm/registry.js'
+import { npmPackageReleases, npmPublicFacts } from '../risk/npm/registry.js'
 import { npmSettledDownloads } from '../risk/npm/downloads.js'
 import { npmRiskScore } from '../risk/npm/score.js'
 import { jsMatchAll } from '../risk/files/script.js'
@@ -1515,4 +1515,19 @@ test('a version document read for what risk reads of it', () => {
     dependencies: { a: '1' }, devDependencies: { b: '1' }, dist: { attestations: { provenance: {} } } }),
   { deprecated: 'use another', publisher: known, knownAccounts: [known], dependencies: { a: '1' }, provenance: true, installScripts: { postinstall: 'node x.js' } })
   assert.deepEqual(npmVersionManifest({ _npmUser: { name: 'GitHub Actions', trustedPublisher: { id: 'github' } } }), { trustedPublisher: 'GitHub Actions' })
+})
+
+test('risk reads a scoped package with its scope\'s own npm token, else the general ones, and an unscoped one with none', async t => {
+  const names = ['ACME_NPM_TOKEN', 'NPM_TOKEN_OTHER', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN', 'NPM_TOKEN']
+  const before = Object.fromEntries(names.map(name => [name, process.env[name]]))
+  t.after(() => { for (const name of names) { if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name] } })
+  Object.assign(process.env, { ACME_NPM_TOKEN: 'acme', NPM_TOKEN_OTHER: 'other', PREVENTIVE_MEASURES_NPM_TOKEN: 'pm', NPM_TOKEN: 'plain' })
+  delete process.env.STASIS_NPM_TOKEN
+  const asked = new Map()
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    asked.set(decodeURIComponent(new URL(url).pathname.slice(1)), new Headers(init?.headers).get('authorization'))
+    return Promise.resolve(Response.json({ versions: { '1.0.0': {} }, time: { '1.0.0': '2026-01-01T00:00:00.000Z' } }))
+  })
+  for (const name of ['@acme/x', '@other/x', '@third/x', 'plain']) await npmPackageReleases(name, {})
+  assert.deepEqual(Object.fromEntries(asked), { '@acme/x': 'Bearer acme', '@other/x': 'Bearer other', '@third/x': 'Bearer pm', plain: null })
 })

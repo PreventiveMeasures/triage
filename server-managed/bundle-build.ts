@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir, totalmem } from 'node:os'
 import { join, posix } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { isNpmTokenName } from '../common/npm-token.js'
 import { BUNDLE_BUILD_TIMEOUT_MS, type BundleBuildLeaseStore } from './bundle-build-leases.ts'
 import { type BundleBuildDiagnostic, type BundleBuildStage, bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
 import type { BundleBuildConditions } from './db-methods.ts'
@@ -124,8 +125,7 @@ interface BuiltBundle { bytes: Buffer; directory: string; filename: string }
 interface BuildRequest {
   input: BundleBuildInput; github: string; token: string | null; maxBytes: number; scopes: (string | null)[]
   // Upstream's disk cache for what a build fetches (setCacheDir), or null for
-  // none, as on Vercel. Resolved here: the worker's env holds the npm tokens
-  // and VERCEL_ENV alone (workerEnv).
+  // none, as on Vercel. Resolved here, as the worker's env is workerEnv's.
   cacheDir: string | null
 }
 // A version a Stasis lockfile holds, as the worker tells it in place of a
@@ -203,21 +203,11 @@ export async function withBundleBuildLease<T>(db: BundleBuildLeaseStore, userId:
   }
 }
 
-// The names of the npm tokens upstream reads, as it reads them: NPM_TOKEN, and
-// *_NPM_TOKEN, a scope's own (ACME_CORP_NPM_TOKEN for @acme-corp/x, its name
-// uppercased, `.` and `-` as `_`) and PREVENTIVE_MEASURES_NPM_TOKEN or
-// STASIS_NPM_TOKEN for any scope; and NPM_TOKEN_*, which a later one may read.
-const NPM_TOKEN_NAME = /^(?:NPM_TOKEN(?:_[A-Z\d_]+)?|[A-Z\d_]+_NPM_TOKEN)$/u
-
-// The env a build's worker is given, of the server's `env`: each npm token set,
-// as upstream reads it for a scoped package, which npm answers with 404 when
-// private and asked without one; and VERCEL_ENV, set or not as here, by which
-// Stasis parses without oxc-parser's raw transfer on Vercel, whose functions
-// can't reserve its 6 GiB buffer. Nothing else passes.
+// The npm tokens, for private scoped packages, and VERCEL_ENV, by which Stasis
+// skips oxc-parser's raw transfer on Vercel; no other credential.
 export function workerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const passed = Object.entries(env).filter((entry): entry is [string, string] => NPM_TOKEN_NAME.test(entry[0]) && Boolean(entry[1]))
-  const vercelEnv = env['VERCEL_ENV']
-  return Object.fromEntries([...passed, ...vercelEnv === undefined ? [] : [['VERCEL_ENV', vercelEnv] as [string, string]]])
+  const passed = Object.entries(env).filter((entry): entry is [string, string] => isNpmTokenName(entry[0]) && Boolean(entry[1]))
+  return Object.fromEntries(env['VERCEL_ENV'] === undefined ? passed : [...passed, ['VERCEL_ENV', env['VERCEL_ENV']]])
 }
 
 // Parsing repositories and compressing bundles stays off the HTTP event loop.
