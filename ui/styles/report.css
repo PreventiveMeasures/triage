@@ -392,7 +392,19 @@
   & > .status-bar { flex: 0 1 auto; min-width: 3rem; margin-left: 2.5rem; }
   & > .bundles-slide-tabs { margin-left: auto; }
 }
-.team-slide-tab { display: inline-flex; align-items: center; gap: .35rem; }
+/* A team's tab, its icon before its name: its name .75rem, not a tab's
+   .72rem, its line (at 1.5) .03rem × 1.5 taller, which its padding gives
+   back, half above and half below, so its bar is no taller. As a tab
+   (.bundles-tab), past that rule, which follows. */
+.bundles-tab.team-slide-tab {
+  --tab-padding-block: calc(.35rem - .03rem * 1.5 / 2);
+
+  display: inline-flex; align-items: center; gap: .35rem;
+  padding-block: var(--tab-padding-block);
+  font-size: .75rem;
+
+  & svg { width: 13px; height: 13px; flex-shrink: 0; }
+}
 
 .bundles-scan-button { flex-shrink: 0; }
 .bundles-scan-button[hidden] { display: none; }
