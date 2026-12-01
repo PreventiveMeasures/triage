@@ -170,7 +170,7 @@ Closing the page, going back or forward to another scope's page, leaving the res
 
 What a scan told of each repository once it read it whole is kept for the reader who scanned it, for a week, but its Dependabot alerts.
 A scan shows that first, as soon as it starts: the packages, their risks as kept, the advisories, the Stasis configurations and the workflows, with **Shown as scanned 3 hours ago; reading 12 repositories again…** until it has read each one again, which replaces what was kept of it.
-What was kept of a repository is shown while the reader may still scan its scope and it is still in it; its GitHub access is checked again as the scan reads it, and a repository that fails then, or that GitHub has archived, is no longer shown or kept.
+What was kept of a repository is shown only while the reader may still scan its scope, it is still in it, and their own GitHub access to it is checked first, as browsing checks it (a check kept for 5 minutes, so the scan's own read asks none again); a repository that fails that check shows nothing kept, and one that fails as the scan reads it, or that GitHub has archived, is no longer shown or kept.
 A repository renamed, or a team whose directories in it changed, has nothing kept shown until it is read again.
 Its progress counts only what this scan read.
 On Vercel, a request stops after 270 seconds and the page continues it at once, for up to 100 parts.

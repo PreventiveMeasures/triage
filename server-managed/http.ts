@@ -3801,6 +3801,11 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // for the build again (handleRepositoryRiskStasis), the scan only looks.
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
     kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
+    // As opening it checks (the reader's own GitHub access, kept a while
+    // as browsing keeps it, for the read after to ask none again), not archived.
+    async readable(repo) {
+      try { return !(await browser.reader(repo)).archived } catch { return false }
+    },
     // References resolved with the admin's token, and each one's advisories
     // asked as a bundle's `github` package's are (bundle-advisories.ts), one
     // `internal` of its repository alone, each bounded on its own.

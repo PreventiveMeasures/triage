@@ -105,8 +105,11 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   stasisBuilt?(build: StasisBuild): Promise<StasisRead>
   // What a scan told whole of each repository, for its reader
   // (repository-risk-kept.ts): kept as each is told whole, and no longer
-  // where one fails or is archived; told first where asked (`keptFirst`).
+  // where one fails or is archived; told first where asked (`keptFirst`),
+  // of those it says its reader may read now, as opening one checks
+  // (`readable`), not archived: none without it.
   kept?: KeptRepositories
+  readable?(repo: R): Promise<boolean>
 }
 
 
@@ -407,8 +410,10 @@ async function readRepositories(scan: Scan) {
   // The first read meanwhile, which tells nothing till its turn: what is
   // kept of those not told already, first, where asked.
   for (let ahead = 0; ahead < Math.min(READ_AHEAD, repos.length); ahead++) void read(ahead)
-  if (scan.keptFirst && scan.source.kept) {
-    await tellKept(scan.source.kept, repos.filter(repo => !scan.told.has(repo.repoId)), { signal: scan.signal, tell: line => { scan.lines.add(line) }, reseed: told => { reseed(scan, told) } })
+  const { kept, readable } = scan.source
+  if (scan.keptFirst && kept && readable) {
+    await tellKept(kept, repos.filter(repo => !scan.told.has(repo.repoId)), { signal: scan.signal, readable, tell: line => { scan.lines.add(line) },
+      reseed: told => { reseed(scan, told) } })
   }
   for (const [at, repo] of repos.entries()) {
     if (scan.signal.aborted) return

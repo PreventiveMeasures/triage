@@ -9,6 +9,7 @@ import { decodeUtf8 } from '../common/utf8.js'
 import type { LockedPackage } from './locked-packages.ts'
 import type { KeptStore } from './npm-kept.ts'
 import type { ActionRef } from './repository-actions.ts'
+import { inTurns } from './queue.ts'
 import { stasisVersions } from './repository-risk-read.ts'
 import type { RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
 
@@ -64,21 +65,29 @@ export function keptRepositories(store: KeptStore<string>, user: { id: string; r
   }
 }
 
-// What a scan does with what is kept of a repository told first: tells each
-// line, and is given again (`reseed`) the versions its Stasis builds made
-// install, its lockfiles' packages and the references its Actions make.
-interface Telling { signal: AbortSignal; tell(line: KeptLine): void; reseed(told: { stasis: string[]; packages: LockedPackage[][]; refs: ActionRef[] }): void }
+// What a scan does with what is kept of a repository told first: asks
+// whether its reader may read it now (`readable`), as opening it asks
+// GitHub; tells each line; and is given again (`reseed`) the versions its
+// Stasis builds made install, its lockfiles' packages and the references
+// its Actions make.
+interface Telling { signal: AbortSignal; readable(repo: RepositoryRiskRepo): Promise<boolean>; tell(line: KeptLine): void
+  reseed(told: { stasis: string[]; packages: LockedPackage[][]; refs: ActionRef[] }): void }
 
-// What is kept of `repos` told by `to`, READ_AT_ONCE read at a time, each
-// that has the name it had then, every line marked when it was read (`kept`).
+// What is kept of `repos` told by `to`, READ_AT_ONCE read at a time, of
+// each that has the name it had then and its reader may read now, asked
+// READABLE_AT_ONCE at a time, every line marked when it was read (`kept`):
+// none of one whose access is withdrawn since, though their app role is not.
 const READ_AT_ONCE = 20
+const READABLE_AT_ONCE = 6
 export async function tellKept(kept: KeptRepositories, repos: RepositoryRiskRepo[], to: Telling) {
+  const asking = inTurns(READABLE_AT_ONCE)
   for (let from = 0; from < repos.length && !to.signal.aborted; from += READ_AT_ONCE) {
     const some = repos.slice(from, from + READ_AT_ONCE)
     const read = await kept.read(some)
-    for (const repo of some) {
+    const told = some.map(repo => read.get(repo.repoId)?.value.name === repo.fullName && asking(() => to.readable(repo).catch(() => false)))
+    for (const [at, repo] of some.entries()) {
       const hit = read.get(repo.repoId)
-      if (!hit || hit.value.name !== repo.fullName || to.signal.aborted) continue
+      if (!hit || !await told[at] || to.signal.aborted) continue
       const { lines, refs } = hit.value
       for (const line of lines) to.tell({ ...line, kept: hit.at })
       to.reseed({ stasis: stasisVersions(lines.find(line => line.type === 'stasis') ?? null), refs,

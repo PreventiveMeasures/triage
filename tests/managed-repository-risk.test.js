@@ -1401,7 +1401,8 @@ test('what a scan told whole of a repository, but its Dependabot alerts, is kept
 
   // Asked to: what is kept first, each line marked, the risks kept of its packages before it is opened again.
   let opening
-  const gated = Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks })
+  const readable = () => Promise.resolve(true)
+  const gated = Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks, readable })
   const open = gated.open
   gated.open = async which => { await new Promise(resolve => { opening = resolve }); return open(which) }
   const lines = []
@@ -1415,9 +1416,11 @@ test('what a scan told whole of a repository, but its Dependabot alerts, is kept
   assert.deepEqual(lines.slice(6).filter(line => line.type !== 'risk').map(line => line.type), ['repo', 'lockfile', 'advisories', 'dependabot', 'done'], 'then read anew')
   assert.ok(lines.slice(6).every(line => line.kept === undefined))
 
-  // None of a repository renamed since, nor of another reader.
-  const shown = async (repos, keeping) => (await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), { kept: keeping, risks }),
-    new AbortController().signal, riskCaches(), { kept: true }))).filter(line => line.kept !== undefined).length
+  // None of a repository renamed since, nor of another reader, nor of one its reader may no longer read on GitHub, though they keep their role.
+  const shown = async (repos, keeping, may = readable) => (await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)),
+    { kept: keeping, risks, readable: may }), new AbortController().signal, riskCaches(), { kept: true }))).filter(line => line.kept !== undefined).length
+  assert.equal(await shown({ 1: repo }, alice, () => Promise.resolve(false)), 0, 'its access withdrawn')
+  assert.equal(await shown({ 1: repo }, alice, () => Promise.reject(new Error('GitHub unreachable'))), 0, 'its access not known')
   assert.equal(await shown({ 1: { ...repo, fullName: 'org/renamed' } }, alice), 0, 'renamed')
   assert.equal(await shown({ 1: repo }, keptRepositories(store, { id: 'bob', role: 'manage' })), 0, 'another reader\'s')
   // One failing as it is read again kept no more.
