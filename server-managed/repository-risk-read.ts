@@ -15,7 +15,8 @@
 import { createHash } from 'node:crypto'
 import type { LockfileFormat, RepoLockfile } from '@preventive/upstream/github.js'
 import type { AlertsRead } from './dependabot-access.ts'
-import type { DependabotAlert } from './dependabot-alerts.ts'
+import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
+import { npmMalwareAdvisory } from '../risk/index.js'
 import { type LockedPackage, isTestFixture, lockedPackages, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
@@ -257,4 +258,31 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
   const actions = await acting
   const stasis = await reaching
   return reading.signal.aborted ? null : { commit: opened.commit, lockfiles, dependabot, actions, stasis, recheck: () => opened.recheck() }
+}
+
+// A Dependabot alert as a scan tells it: with the versions of its package
+// the lockfile it is of locks that it covers, none where it is of none read
+// (a package.json, bun's lockfile), and whether it is of malware, by the rule
+// upstream tells an advisory's by (risk's npmMalwareAdvisory).
+export type DependabotAlertRow = DependabotAlert & { versions: string[]; malware: boolean }
+
+type DependabotLine = Extract<RepositoryRiskLine, { type: 'dependabot' }>
+
+// A repository's Dependabot alerts' line, each alert with the versions the
+// lockfile it is of locks that it covers (`lockfiles`, a repository read's),
+// or why they couldn't be had.
+export function dependabotLine(repo: number, read: DependabotRead, lockfiles: RepositoryRead['lockfiles']): DependabotLine {
+  if ('error' in read) return { type: 'dependabot', repo, ...read }
+  const locked = new Map(lockfiles.flatMap(({ line }) => 'packages' in line ? [[line.path, line.packages] as const] : []))
+  return { type: 'dependabot', repo, alerts: read.alerts.map(alert => ({ ...alert, versions: alertVersions(alert, locked.get(alert.manifest)),
+    malware: npmMalwareAdvisory({ id: alert.ghsa, aliases: alert.aliases, cwe: alert.cwe, title: alert.title }) })) }
+}
+
+// A repository's alerts checked again just before they are told, as access to
+// the repository is (DependabotRead `recheck`): why not, where the user's
+// access to them is withdrawn since they were read.
+export async function rechecked(read: DependabotRead): Promise<DependabotRead> {
+  if (!('alerts' in read) || !read.recheck) return read
+  try { await read.recheck() } catch (error) { return failureOf(error, 'checking access to its Dependabot alerts again') }
+  return read
 }

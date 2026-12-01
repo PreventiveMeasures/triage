@@ -167,6 +167,12 @@ A manager can scan only a team they belong to that isn't hidden, and only from t
 For a team, it reads only the lockfiles in the team's directories and the directories above them, since a workspace's root lockfile installs their packages too.
 It reads with the reader's own GitHub access through the same gates as browsing, and checks them again before it shows each repository.
 Closing the page, going back or forward to another scope's page, leaving the response idle for 5 minutes, or the reader losing the access that let them scan, stops the scan.
+
+What a scan told of each repository once it read it whole is kept for the reader who scanned it, for a week, but its Dependabot alerts.
+A scan shows that first, as soon as it starts: the packages, their risks as kept, the advisories, the Stasis configurations and the workflows, with **Shown as scanned 3 hours ago; reading 12 repositories again…** until it has read each one again, which replaces what was kept of it.
+What was kept of a repository is shown while the reader may still scan its scope and it is still in it; its GitHub access is checked again as the scan reads it, and a repository that fails then, or that GitHub has archived, is no longer shown or kept.
+A repository renamed, or a team whose directories in it changed, has nothing kept shown until it is read again.
+Its progress counts only what this scan read.
 On Vercel, a request stops after 270 seconds and the page continues it at once, for up to 100 parts.
 npm's downloads API answers about 40 lookups a minute, so a large scan goes at npm's pace.
 
@@ -218,7 +224,7 @@ Malware and a mirror's copy that differs from npm's show in it too, as in every 
 - GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
 - GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
-Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked.
+Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
 Dependabot alerts are never kept.
 

@@ -1193,6 +1193,8 @@ test('repository risk is answered to admins, as lines, and to a team\'s managers
   }
   assert.equal((await ask({ signedIn: false })).status, 401)
   assert.equal((await ask({ method: 'POST' })).status, 405)
+  assert.equal((await ask({ query: '?kept=1' })).text, answer.text, 'what is kept asked for: none of none')
+  assert.equal((await ask({ query: '?kept=yes' })).status, 400)
   const manager = await server(t, 'manage')
   assert.equal((await manager()).status, 403)
   const now = Date.now()
@@ -1378,4 +1380,49 @@ test('a risk line keeps of each finding what its tooltip says, bounded: the firs
     { id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasStanding: 'known', nowStanding: 'unknown' })
   assert.deepEqual(toldFinding({ id: 'malware', severity: 'critical', takenDown: true, advisories: [{ id: 'GHSA-x' }] }), { id: 'malware', severity: 'critical', takenDown: true },
     'malware\'s advisories the scan\'s own')
+})
+
+test('what a scan told whole of a repository, but its Dependabot alerts, is kept for its reader; a scan asked to tells it first, marked when it was read, its packages looked up at once, then reads each anew; one renamed, of another reader, or failing since, none', async () => {
+  const { keptRepositories } = await import('../server-managed/repository-risk-kept.ts')
+  const store = lineStore()
+  store.remove = key => { store.rows.delete(key); return Promise.resolve() }
+  const alice = keptRepositories(store, { id: 'alice', role: 'manage' })
+  const repo = { ...onePnpmRepo[1], dependabot: [alertOf(1, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml')] }
+  const advisories = { 'is-number': [{ id: 'GHSA-is-number', severity: 'high', title: 'ReDoS', versions: ['7.0.0'] }] }
+  const risks = lineStore()
+  const first = await Array.fromAsync(scan(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks })))
+  const told = first.filter(line => ['repo', 'lockfile', 'advisories'].includes(line.type))
+  const [[, { at, value }]] = [...store.rows]
+  assert.equal(typeof value, 'string', 'kept compressed')
+  const kept = await alice.read([{ repoId: 1, fullName: 'org/one' }])
+  assert.deepEqual(kept.get(1).value.lines, told, 'its lines as told')
+  assert.ok(!kept.get(1).value.lines.some(line => line.type === 'dependabot'), 'never its Dependabot alerts')
+  assert.equal(kept.get(1).at, at)
+
+  // Asked to: what is kept first, each line marked, the risks kept of its packages before it is opened again.
+  let opening
+  const gated = Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks })
+  const open = gated.open
+  gated.open = async which => { await new Promise(resolve => { opening = resolve }); return open(which) }
+  const lines = []
+  const reading = (async () => { for await (const line of repositoryRiskLines(gated, new AbortController().signal, riskCaches(), { kept: true })) lines.push(line) })()
+  while (!lines.some(line => line.type === 'risk')) await setImmediate()
+  assert.deepEqual(lines.map(line => line.type), ['repos', 'repo', 'lockfile', 'advisories', 'risk', 'risk'], 'told before GitHub is asked anything')
+  assert.ok(lines.slice(1, 4).every(line => line.kept === at), 'each marked when it was read')
+  assert.ok(lines.slice(4).every(line => line.kept === undefined), 'its packages\' risks as a scan tells them')
+  opening()
+  await reading
+  assert.deepEqual(lines.slice(6).filter(line => line.type !== 'risk').map(line => line.type), ['repo', 'lockfile', 'advisories', 'dependabot', 'done'], 'then read anew')
+  assert.ok(lines.slice(6).every(line => line.kept === undefined))
+
+  // None of a repository renamed since, nor of another reader.
+  const shown = async (repos, keeping) => (await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), { kept: keeping, risks }),
+    new AbortController().signal, riskCaches(), { kept: true }))).filter(line => line.kept !== undefined).length
+  assert.equal(await shown({ 1: { ...repo, fullName: 'org/renamed' } }, alice), 0, 'renamed')
+  assert.equal(await shown({ 1: repo }, keptRepositories(store, { id: 'bob', role: 'manage' })), 0, 'another reader\'s')
+  // One failing as it is read again kept no more.
+  await Array.fromAsync(scan(Object.assign(sourceOf({ 1: { ...repo, revoked: true } }, () => Promise.resolve(noneFound)), { kept: alice, risks })))
+  assert.equal((await alice.read([{ repoId: 1, fullName: 'org/one' }])).size, 0, 'its access gone, forgotten')
+  assert.equal(await shown({ 1: repo }, alice), 0)
+  assert.equal(await shown({ 1: repo }, alice), 3, 'kept again once read whole')
 })

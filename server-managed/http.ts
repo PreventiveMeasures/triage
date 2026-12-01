@@ -163,7 +163,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, repositoryReadStore,
-  reviewBaselineStore, riskLineStore,
+  reviewBaselineStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
@@ -214,6 +214,7 @@ import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
+import { keptRepositories } from './repository-risk-kept.ts'
 import { lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
@@ -3731,8 +3732,13 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // looked at again as the scan goes on. Read by an admin, or by a
 // manager of the team it names (readRiskSession), each alike, with their
 // own access. The reader leaving, losing what let them read it or the
-// server shutting down stops it.
+// server shutting down stops it. What it tells whole of each repository,
+// but its Dependabot alerts, is kept for its reader (keptRepositories); with
+// `kept=1`, as a scan's first part asks, what is kept of its repositories,
+// those it reads as the reader may now, is told first, each line marked when
+// it was read (`kept`), before each is read again.
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
   if (!s) return
   const repos = await riskRepositories(deps.db, query)
@@ -3787,6 +3793,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // repository, as its dependency review's reader has it: the page asks
     // for the build again (handleRepositoryRiskStasis), the scan only looks.
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
+    kept: keptRepositories<(typeof repos)[number]>(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
     // References resolved with the admin's token, and each one's advisories
     // asked as a bundle's `github` package's are (bundle-advisories.ts), one
     // `internal` of its repository alone, each bounded on its own.
@@ -3838,7 +3845,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       if (audited.status !== 200) throw new NpmPackageError(502, audited.body.error)
       return audited.body
     },
-  }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null })
+  }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
   await sendLines(res, lines, async () => {
     if (deps.isShuttingDown()) return false

@@ -295,6 +295,39 @@ test('a scan whose parts go on finding nothing more stops, rather than asking ag
   assert.equal(page._packages.get('debug@4.4.0\0').risk.stale.assessedAt, 1, 'what was told kept')
 })
 
+test('a scan\'s first part asks for what the server kept of the last, shown at once and said when it was scanned, till each repository is read anew; its progress of those read anew alone', async t => {
+  const at = Date.now() - 3 * 60 * 60_000
+  const keptLines = [{ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [] }]
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'running', _tab: 'packages', _filter: 'all' })
+  for (const told of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, ...keptLines.map(line => ({ ...line, kept: at }))]) page._apply(told)
+  let text = templateText(page.render())
+  assert.match(text, /<p class="msg" role="status" data-tooltip=[^>]+>Shown as scanned 3 hours ago; reading 1 repository again…<\/p>/u)
+  assert.match(text, /debug<span class="risk-version">@4\.4\.0/u, 'its packages shown')
+  assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [0, 0, 0], 'none read anew yet')
+  for (const line of keptLines) page._apply(line)
+  text = templateText(page.render())
+  assert.doesNotMatch(text, /Shown as scanned/u, 'read anew')
+  assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [1, 1, 3])
+  page._state = 'stopped'
+  page._apply({ ...keptLines[0], id: 2, kept: at })
+  assert.match(templateText(page.render()), />Shown as scanned 3 hours ago; 1 repository not read again\.<\/p>/u, 'stopped before it was')
+
+  const asked = []
+  t.mock.method(globalThis, 'fetch', url => {
+    asked.push(new URL(String(url), 'http://localhost'))
+    const part = asked.length === 1 ? [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...keptLines.map(line => ({ ...line, kept: at })), ...keptLines, { type: 'continue' }]
+      : [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: null, score: 0, findings: [] }, { type: 'done' }]
+    return Promise.resolve(new Response(part.map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
+  })
+  const scanning = new (customElements.get('managed-admin-repo-risk'))()
+  await scanning.start()
+  assert.deepEqual(asked.map(url => url.searchParams.get('kept')), ['1', null], 'by the first part alone')
+  assert.equal(scanning._state, 'done')
+})
+
 // The server answering a scan's parts, one a request, as ndjson; how many
 // were asked.
 function partsServed(t, parts) {
@@ -546,7 +579,10 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
   assert.ok(text.includes(link) && text.includes(`href=https://github.com/org/one/blob/${'c'.repeat(40)}/package-lock.json`), 'each linked')
   page._apply({ type: 'repo', id: 1, commit: 'c'.repeat(40), lockfiles: lockfiles.map(path => ({ path, format: path.endsWith('.yaml') ? 'pnpm' : 'npm' })) })
   page._apply({ type: 'lockfile', repo: 1, path: 'docs/package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] })
-  assert.match(templateText(page.render()), /<details class="risk-used-all"><summary>3 lockfiles<\/summary>\s*<ul class="risk-used-lines">/u, 'three, collapsed')
+  assert.match(templateText(page.render()), /<details class="risk-used-all" \?open=false @toggle=.*?><summary>3 lockfiles<\/summary><\/details>/u,
+    'three, collapsed, their lines not drawn till opened')
+  page._fold(`package\0left-pad@1.3.0\0`).toggle(true)
+  assert.match(templateText(page.render()), /<details class="risk-used-all" \?open=true @toggle=.*?><summary>3 lockfiles<\/summary><ul class="risk-used-lines"><li>/u, 'opened, drawn')
 })
 
 test('where every repository scanned is of one owner, Used in names each place without it, as `/repo/path`; of more than one, whole', () => {
@@ -559,6 +595,8 @@ test('where every repository scanned is of one owner, Used in names each place w
   assert.equal(shownUsed('acme/web/package-lock.json', null), 'acme/web/package-lock.json')
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'packages', _filter: 'all', _filesOpen: true })
+  // Each Used in list drawn, as though opened.
+  page._fold = () => ({ open: true, toggle() {} })
   const read = repos => [{ type: 'repos', repos }, ...repos.flatMap(({ id }) => [{ type: 'repo', id, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: id, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] }])]
   const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=([^>]+)>([^<]+)</gu)].map(([, tooltip, place]) => [tooltip, place])
@@ -626,6 +664,8 @@ const lockfileOf = (repo, path, packages, format = 'npm') => [{ type: 'repo', id
 
 test('a Dependabot alert of an advisory npm tells links where it is used to the alert, adding where npm didn\'t tell it, the rest to their lockfiles', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
+  // Each Used in list drawn, as though opened.
+  page._fold = () => ({ open: true, toggle() {} })
   page._state = 'done'
   page._tab = 'packages'
   page._filter = 'all'
@@ -1108,6 +1148,8 @@ test('builds still to be made are asked for again, as at the commit read, what t
 test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside (or else above) the config that builds it, and needing it beyond devDependencies', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _filter: 'all', _tab: 'packages' })
+  // Each Used in list drawn, as though opened.
+  page._fold = () => ({ open: true, toggle() {} })
   const ms = (dev = false) => [{ name: 'ms', version: '2.0.0', source: 'registry', ...dev && { dev } }]
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] },
