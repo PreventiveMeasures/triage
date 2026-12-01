@@ -199,11 +199,13 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
   }
   return {
     // A build made of `input`, read as its branch's head at `headAt`: the
-    // last there, but where that is one read as the head later, or it.
+    // last there, but where that is one read as the head later; it again, as
+    // read later, for one read as the head between to be made after it and
+    // not move it back.
     async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number) {
       if (!branch) return
       const key = lastKeyOf(repoId, branch, config), was = await lastOf(key)
-      if (was.commit === commit || was.headAt > headAt) return
+      if (was.headAt > headAt || was.commit === commit && was.headAt === headAt) return
       await store.write(key, { commit, headAt }, Date.now())
       hold(key, commit, headAt)
     },

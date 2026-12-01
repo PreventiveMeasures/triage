@@ -103,13 +103,17 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
   assert.deepEqual(await other.last(1, 'release', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
   assert.equal(other.builds.length, 0)
-  const write = one.store.write
-  let writes = 0
-  one.store.write = (...args) => { writes++; return write(...args) }
+  // Another read as the head meanwhile, being built, then it again, as the branch is reset: it still, once the other is made.
+  const between = 'f'.repeat(40)
+  other.build([want(between, { branch: 'release', headAt: Date.now() })])
+  await tick()
+  await new Promise(resolve => { setTimeout(resolve, 2) })
   await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
-  assert.equal(writes, 0, 'not written again while held so')
+  other.builds.shift().resolve([dep('ms', '2.1.6')])
+  await other.settled()
+  assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, base, 'read as the head again since')
   await other.atTip({ repoId: 1, commit: head, config, branch: 'release' })
-  assert.deepEqual([writes, (await other.last(1, 'release', config)).commit], [1, head], 'another commit read at its head since: written')
+  assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, head, 'another commit read at its head since')
   // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
   const building = reader()
   building.build([want(head)])
