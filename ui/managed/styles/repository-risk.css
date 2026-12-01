@@ -207,7 +207,8 @@ a:hover { text-decoration: underline; }
   list-style: none;
 }
 .risk-used-all .risk-used-lines { margin-top: .25rem; }
-/* Lockfiles, a line a repository: its name, then its lockfiles, wrapping. */
+/* Lockfiles, a line a repository: its name, after GitHub's mark, then its
+   lockfiles, wrapping. */
 .risk-repos { margin: 0; padding: 0; list-style: none; font-size: .8rem; }
 .risk-repos > li {
   display: grid;
@@ -218,6 +219,9 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--border);
 }
 .risk-repo-name { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* Its mark inline, so that the name is cut short as before and keeps its
+   baseline, which its lockfiles' line up with; about centred on its text. */
+.risk-repo-name .risk-icon { display: inline-block; margin-right: .4rem; vertical-align: -.2em; }
 .risk-lockfiles {
   display: flex;
   flex-wrap: wrap;
