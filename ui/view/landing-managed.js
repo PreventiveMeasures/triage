@@ -5,33 +5,20 @@ import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SV
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
-import { managedTeamCounts, managedTeamFindings, managedTeamRiskShown, sortManagedTeams } from './managed-sidebar.js'
+import { managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from './managed-sidebar.js'
 
 let pendingLanding = null
 
-// The line under a card's team name, a link: the one repository the team
-// covers, by name beside GitHub's mark, to its code where the reader may read
-// it, at the directory the team links it by where it links one (as its
-// Repositories tab opens it); several, by how many beside a repository's
-// mark, to that tab, as is one whose code the reader may not read.
-function teamRepositoriesTemplate(team, teams, session) {
-  const repositories = new Map()
-  for (const { repoId, fullName, path } of team.repos ?? []) {
-    repositories.set(repoId, { repoId, fullName, paths: [...repositories.get(repoId)?.paths ?? [], ...path ? [path] : []] })
-  }
-  if (repositories.size === 0) return nothing
-  const [only] = repositories.size === 1 ? repositories.values() : []
-  const path = only?.paths.length === 1 ? only.paths[0] : ''
-  const code = only && canReadRepositoryCode(session) ? managedRoutePath({ view: 'repository-code', repoId: only.repoId, commit: null, path }) : null
-  const content = html`${appMarkup(only ? GITHUB_ICON_SVG : REPO_ICON_SVG)}<span>${only ? only.fullName : `${repositories.size.toLocaleString()} repositories`}</span>`
-  if (code) {
-    return html`<a class="managed-team-repositories" href=${code} draggable="false" data-repository-id=${only.repoId} data-repository-name=${only.fullName}
-      data-repository-path=${path}>${content}</a>`
-  }
-  const href = teamPageHref(team, teams, 'repositories')
-  return href ? html`<a class="managed-team-repositories" href=${href} draggable="false" data-team-page="repositories" data-managed-team-id=${team.id}>${content}</a>`
-    : html`<span class="managed-team-repositories">${content}</span>`
-}
+// A card's link to `href`, whose route a plain click opens in place
+// (ingest.js), `repo` naming its repository for its header while it opens;
+// where the catalog can't name its URL, the same content, no link.
+const cardLink = (className, href, content, repo = nothing) => href
+  ? html`<a class=${className} href=${href} draggable="false" data-team-card-link data-repository-name=${repo}>${content}</a>`
+  : html`<span class=${className}>${content}</span>`
+
+const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
+
+const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
 
 // A team's page, by its URL, where the catalog's slugs name it; a public
 // link's token kept in its fragment, as navigation keeps it.
@@ -41,47 +28,40 @@ function teamPageHref(team, teams, page) {
   return path ? publicSharePath(path) : null
 }
 
-// A card's other links, each a tab of its team's page, as its header shows
-// them (workspace-content.js teamTabShown): its lists, Reports and Bundles,
-// counting theirs, where it has any; and its tools, Dependencies, where its
-// reader reviews them in it, and Risk, where it shows (managedTeamRiskShown).
+// The line under a card's team name, a link: the one repository the team
+// covers, by name beside GitHub's mark, to its code where the reader may read
+// it, as its Repositories tab opens it; several, by how many beside a
+// repository's mark, to that tab, as is one whose code the reader may not read.
+function teamRepositoriesTemplate(team, teams, session) {
+  const repositories = managedTeamRepositories(team)
+  if (repositories.length === 0) return nothing
+  const only = repositories.length === 1 ? repositories[0] : null
+  const content = html`${appMarkup(only ? GITHUB_ICON_SVG : REPO_ICON_SVG)}<span>${only ? only.name : `${repositories.length.toLocaleString()} repositories`}</span>`
+  const code = only && canReadRepositoryCode(session) ? managedRoutePath({ view: 'repository-code', repoId: only.repoId, commit: null, path: only.codePath }) : null
+  return code ? cardLink('managed-team-repositories', code, content, only.name) : cardLink('managed-team-repositories', teamPageHref(team, teams, 'repositories'), content)
+}
+
+// A card's other links, each a tab of its team's page where its header shows
+// it (managedTeamTabShown): its lists, Reports and Bundles, counting theirs,
+// where it has any; and its tools, Dependencies and Risk.
 function teamLinks(team, session) {
   const { reports, bundles } = managedTeamCounts(team)
   return {
-    lists: [...reports ? [{ page: 'reports', label: 'Reports', count: reports, icon: REPORT_ICON_SVG }] : [],
-      ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles, icon: BUNDLE_ICON_SVG }] : []],
-    tools: [...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
-      ...managedTeamRiskShown(team, session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : []],
+    lists: [{ page: 'reports', label: 'Reports', count: reports, icon: REPORT_ICON_SVG }, { page: 'bundles', label: 'Bundles', count: bundles, icon: BUNDLE_ICON_SVG }]
+      .filter(link => link.count > 0),
+    tools: [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }, { page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }]
+      .filter(link => managedTeamTabShown(team, session, link.page)),
   }
 }
 
-// A link opens its tab (ingest.js, in place on a plain click); one whose URL
-// the catalog can't name only counts.
-function teamLinkTemplate(team, teams, link) {
-  const content = html`${link.icon ? appMarkup(link.icon) : nothing}<span>${link.label}</span>${link.count == null ? nothing
-    : html` <span class="n">${link.count.toLocaleString()}</span>`}`
-  const href = teamPageHref(team, teams, link.page)
-  return href ? html`<a class="managed-team-link" href=${href} draggable="false" data-team-page=${link.page} data-managed-team-id=${team.id}>${content}</a>`
-    : html`<span class="managed-team-link">${content}</span>`
-}
-
-// A card's main button: its team's findings, counted where its catalog counts
-// them, opened from anywhere on the card but its other links.
-function teamFindingsTemplate(team, teams) {
-  const findings = managedTeamFindings(team.app)
-  const content = html`<span>Findings</span>${findings == null ? nothing : html` <span class="n">${findings.toLocaleString()}</span>`}<svg
-    width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
-  const href = teamPageHref(team, teams, 'findings')
-  return href ? html`<a class="managed-team-findings" href=${href} draggable="false" data-team-page="findings" data-managed-team-id=${team.id}>${content}</a>`
-    : html`<button type="button" class="managed-team-findings" data-managed-team=${team.id}>${content}</button>`
-}
-
 // A team's card: its name, over the repositories it covers; its lists and
-// its tools, each a column of the two where it has both; then its findings,
-// its main button.
+// its tools, each a column of the two where it has both; then its main
+// button, its findings, counted where its catalog counts them, opened from
+// anywhere on the card but its other links.
 function teamCardTemplate(team, teams, session) {
   const { lists, tools } = teamLinks(team, session)
-  const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => teamLinkTemplate(team, teams, link))}</div>` : nothing
+  const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
+    teamPageHref(team, teams, link.page), html`${appMarkup(link.icon)}<span>${link.label}</span>${countPill(link.count)}`))}</div>` : nothing
   return html`<div class="managed-team-card" role="group" aria-label=${team.name}>
     <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
     <div class="managed-team-copy">
@@ -89,7 +69,7 @@ function teamCardTemplate(team, teams, session) {
       ${teamRepositoriesTemplate(team, teams, session)}
     </div>
     ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
-    ${teamFindingsTemplate(team, teams)}
+    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${CHEVRON}`)}
   </div>`
 }
 

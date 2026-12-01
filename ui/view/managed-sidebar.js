@@ -25,18 +25,32 @@ export function managedTeamCounts(team) {
     repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
 }
 
-// Whether a team's Risk shows, as its page's tab and on its landing card:
-// where its reader scans its risk (canScanTeamRisk), and it has repositories
-// for that to scan.
-export function managedTeamRiskShown(team, session) {
-  return canScanTeamRisk(session) && (team?.repos ?? []).length > 0
+// A team's repositories, one by each it links (`repos`, its links by name
+// and path), with the paths it is linked by, none where it is linked whole,
+// and where its code opens: at its one path, else at its root.
+export function managedTeamRepositories(team) {
+  const repositories = new Map()
+  for (const { repoId, fullName, path } of team.repos ?? []) {
+    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [] }
+    if (path) repository.paths.push(path)
+    repositories.set(repoId, repository)
+  }
+  return [...repositories.values()].map(repository => ({ ...repository, codePath: repository.paths.length === 1 ? repository.paths[0] : '' }))
+}
+
+// Whether a team's page shows its tab `tab`, as its header and its landing
+// card do: its Dependencies where its reader reviews them in it; its Risk
+// where they scan its risk (canScanTeamRisk) and it has repositories for
+// that to scan; any other always.
+export function managedTeamTabShown(team, session, tab) {
+  return tab === 'dependencies' ? team.dependencyReview === true : tab === 'risk' ? canScanTeamRisk(session) && (team.repos ?? []).length > 0 : true
 }
 
 // Teams as the sidebar and the landing list them: most reports first, then
 // most repositories (a team of repositories alone, with no reports yet), and
 // otherwise in the catalog's order.
 export function sortManagedTeams(teams) {
-  return (Array.isArray(teams) ? teams : []).map(team => ({ team, counts: managedTeamCounts(team) }))
+  return (teams ?? []).map(team => ({ team, counts: managedTeamCounts(team) }))
     .toSorted((a, b) => b.counts.reports - a.counts.reports || b.counts.repositories - a.counts.repositories).map(({ team }) => team)
 }
 

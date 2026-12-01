@@ -11,6 +11,7 @@ mock.module('../client/index.js', { namedExports: {
 } })
 const { updateManagedLanding } = await import('../ui/view/landing-managed.js')
 const { renderLandingWorkspaces } = await import('../ui/view/landing-workspaces.js')
+const { GITHUB_ICON_SVG, REPO_ICON_SVG } = await import('../ui/view/icons.js')
 
 const managedSlot = {}, workspaceSlot = {}
 const landing = {
@@ -25,15 +26,17 @@ const managedText = () => renderText(managedSlot.value)
 // `github`, a repository's as `repo`), its main button, and its other links,
 // a column of them each, each `<label> <count>` or a page's name; each line,
 // button and link after `→ <its URL>` where it links one.
-const linkText = ([, href, label, count]) => `${label}${count ? ` ${count}` : ''}${href ? ` → ${href}` : ''}`
+const said = (text, href) => `${text}${href ? ` → ${href}` : ''}`
+const counted = (label, count) => `${label}${count ? ` ${count}` : ''}`
 const cards = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
-  const repositories = /<(a|span) class="managed-team-repositories"(?: href=(\S+))?[^>]*>([\s\S]*?)<\/\1>/u.exec(card)
+  const repositories = /<(?:a|span) class=managed-team-repositories(?: href=(\S+))?[^>]*>(<svg[\s\S]*?<\/svg>)<span>([^<]*)<\/span>/u.exec(card)
+  const findings = /<(?:a|span) class=managed-team-findings(?: href=(\S+))?[^>]*><span>Findings<\/span>(?: <span class="n">([^<]*)<\/span>)?/u.exec(card)
   return { name: /<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1],
-    repositories: repositories ? `${repositories[3].replace(/<svg[\s\S]*?<\/svg>/u, svg => svg.includes('M8 0C3.58') ? 'github ' : 'repo ').replaceAll(/<[^>]*>/gu, '')}${
-      repositories[2] ? ` → ${repositories[2]}` : ''}` : null,
-    findings: linkText(/<(?:a|button(?: type="button")?) class="managed-team-findings"(?: href=(\S+))?[^>]*><span>(Findings)<\/span>(?: <span class="n">([^<]*)<\/span>)?/u.exec(card)),
+    repositories: repositories && said(`${{ [GITHUB_ICON_SVG]: 'github', [REPO_ICON_SVG]: 'repo' }[repositories[2]]} ${repositories[3]}`, repositories[1]),
+    findings: said(counted('Findings', findings[2]), findings[1]),
     stacks: card.split('<div class="managed-team-stack">').slice(1).map(stack => [...stack.split('</div>')[0]
-      .matchAll(/<(?:a|span) class="managed-team-link"(?: href=(\S+))?[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?<\/(?:a|span)>/gu)].map(linkText)) }
+      .matchAll(/<(?:a|span) class=managed-team-link(?: href=(\S+))?[^>]*><svg[\s\S]*?<\/svg><span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?/gu)]
+      .map(([, href, label, count]) => said(counted(label, count), href))) }
 })
 const cardOf = name => cards().find(card => card.name === name)
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRiskShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -42,15 +42,28 @@ test('managed teams list by their reports, links documents aside, then their rep
   assert.deepEqual(sortManagedTeams(null), [])
 })
 
-test('a team\'s Risk shows to its managers and admins, signed in, where it has repositories to scan', () => {
+test('a team\'s Risk shows to its managers and admins, signed in, where it has repositories to scan; its Dependencies where they are reviewed in it', () => {
   const linked = { id: 'a', repos: [{ repoId: 1, fullName: 'o/a', path: 'x' }] }
   for (const role of ['admin', 'manage']) {
-    assert.equal(managedTeamRiskShown(linked, { role }), true, role)
-    assert.equal(managedTeamRiskShown({ id: 'a', repos: [] }, { role }), false, `${role}: no repositories`)
-    assert.equal(managedTeamRiskShown({ id: 'a' }, { role }), false, `${role}: none listed`)
-    assert.equal(managedTeamRiskShown(linked, { role, publicShare: true }), false, `${role}: a public link`)
+    assert.equal(managedTeamTabShown(linked, { role }, 'risk'), true, role)
+    assert.equal(managedTeamTabShown({ id: 'a', repos: [] }, { role }, 'risk'), false, `${role}: no repositories`)
+    assert.equal(managedTeamTabShown({ id: 'a' }, { role }, 'risk'), false, `${role}: none listed`)
+    assert.equal(managedTeamTabShown(linked, { role, publicShare: true }, 'risk'), false, `${role}: a public link`)
   }
-  for (const session of [{ role: 'triage' }, { role: 'view' }, { role: 'none' }, null]) assert.equal(managedTeamRiskShown(linked, session), false, JSON.stringify(session))
+  for (const session of [{ role: 'triage' }, { role: 'view' }, { role: 'none' }, null]) assert.equal(managedTeamTabShown(linked, session, 'risk'), false, JSON.stringify(session))
+  assert.equal(managedTeamTabShown({ ...linked, dependencyReview: true }, { role: 'view' }, 'dependencies'), true)
+  assert.equal(managedTeamTabShown(linked, { role: 'admin' }, 'dependencies'), false, 'not reviewed in it')
+  for (const tab of ['findings', 'reports', 'bundles', 'repositories']) assert.equal(managedTeamTabShown({ id: 'a' }, null, tab), true, tab)
+})
+
+test('a team\'s repositories, each once with the paths it is linked by, open their code at their one path, else at their root', () => {
+  const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
+  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), repo(2), repo(1, 'y'), repo(3, 'z')] }), [
+    { repoId: 1, name: 'o/1', paths: ['x', 'y'], codePath: '' },
+    { repoId: 2, name: 'o/2', paths: [], codePath: '' },
+    { repoId: 3, name: 'o/3', paths: ['z'], codePath: 'z' },
+  ])
+  assert.deepEqual(managedTeamRepositories({}), [])
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {
