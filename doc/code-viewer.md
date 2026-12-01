@@ -111,7 +111,7 @@ Each side picks a branch, a tag or a commit, and **Swap** exchanges them.
 ## Activity
 
 **Activity** shows what happens around the code, in six views, each with its own route: `commits`, `issues`, `pulls`, `agents`, `pulse` and `replay`.
-It opens on the view last shown, or on Commits.
+It opens on the view last shown, or on Pulse.
 A view's pick other than its default is part of the route too, as in `pulse/year`, and switching views, directories or repositories keeps each view's last pick.
 None of these views reads the directory's files, so they work where the directory is too large to open.
 
@@ -223,10 +223,11 @@ Month is the default, and the others are at `pulse/week`, `pulse/quarter` and `p
 - **When commits are made**: commits by weekday and hour, in each author's own time zone.
 
 Merge commits are left out.
-While the year's commits are still being read, the tab shows its progress and offers **Read on** if it stalls.
+While the year's commits are still being read, the tab shows its progress and keeps asking until they are, more slowly while nothing new arrives; there is nothing to press.
+The server reads on by itself, and a read cut short picks up where it stopped: what each read found is kept, so a branch that has moved on reads only its new commits.
 A year of more than 10,000 commits is counted from GitHub's weekly statistics instead, so a week or a month then shows no lines and a day's contributors are its week's.
 GitHub counts no lines at all for a repository of 10,000 commits or more.
-While GitHub is still computing them, the tab says so and offers **Ask again**.
+While GitHub is still computing them, the tab says so and asks again until they are ready.
 
 ## Replay
 

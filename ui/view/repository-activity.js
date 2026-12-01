@@ -28,10 +28,10 @@ export const ACTIVITY_VIEWS = [
 ]
 export const ACTIVITY_TABS = new Set(ACTIVITY_VIEWS.map(([tab]) => tab))
 
-let lastShown = 'commits'
+let lastShown = 'pulse'
 
 // The view Activity opens on: `tab` where it is one, else the one last shown,
-// Commits until one is.
+// Pulse until one is.
 export function activityTab(tab) {
   if (ACTIVITY_TABS.has(tab)) lastShown = tab
   return lastShown

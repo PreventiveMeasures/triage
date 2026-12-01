@@ -32,7 +32,9 @@ beforeEach(() => {
     bundleDetails: { integrity: entry.integrity, json: { sources: {} }, repository: entry.repository }, bundleSourceFile: null, triage: new Map() })
 })
 
-test('a directory open shows its commits, issues, pull requests, agents, pulse and replay in managed mode as one Activity tab, opening on the view last shown, a bundle\'s Issues tab not standing in', () => {
+test('a directory open shows its commits, issues, pull requests, agents, pulse and replay in managed mode as one Activity tab, opening on the view last shown, Pulse till one is, a bundle\'s Issues tab not standing in', () => {
+  state.bundleDetailsTab = 'code'
+  assert.match(templateText(renderBundlesList([entry])), /data-bundle-tab="pulse" aria-selected=false [^>]*>Activity</u, 'Pulse, none shown yet')
   for (const tab of ['commits', 'issues', 'pulls', 'pulse', 'replay', 'agents']) {
     state.bundleDetailsTab = tab
     const text = templateText(renderBundlesList([entry]))

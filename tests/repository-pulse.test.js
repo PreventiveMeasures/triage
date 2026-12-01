@@ -654,7 +654,7 @@ test('another period is shown at once from the year read, its pull requests and 
   assert.equal(requests.length, 2, 'the month kept')
 })
 
-test('a year not read whole yet: the rest shown, how many commits are read, asked again a second apart while each answer reads more', async t => {
+test('a year not read whole yet: the rest shown, how many commits are read, asked again a second apart while each answer reads more, more slowly while none does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let read = 500
   answer = () => Promise.resolve(pulse({ stats: null, reading: read }))
@@ -673,28 +673,37 @@ test('a year not read whole yet: the rest shown, how many commits are read, aske
   }
   assert.equal(requests.length, 9)
   assert.match(templateText(view.render()), /4,500 so far/u)
-  // Then none more, five times, and it is left to the reader.
-  for (let stalled = 0; stalled < 6; stalled++) {
-    t.mock.timers.tick(1000)
+  // Then none more: asked again twice as long apart each time, or failing.
+  for (const wait of [1000, 2000, 4000]) {
+    t.mock.timers.tick(wait)
     await setImmediate()
   }
-  assert.equal(requests.length, 14, 'five answers reading no more')
-  text = templateText(view.render())
-  assert.match(text, /4,500 of this repository’s commits read so far\. <button type="button" class="history-link" @click=\(\) => this\.askAgain\(\)>Read on</u)
-  answer = () => Promise.resolve(pulse())
-  view.askAgain()
-  t.mock.timers.tick(0)
+  assert.equal(requests.length, 12)
+  answer = () => Promise.reject(new Error('Bad gateway'))
+  t.mock.timers.tick(8000)
   await setImmediate()
-  assert.equal(requests.length, 15)
+  t.mock.timers.tick(15_999)
+  await setImmediate()
+  assert.equal(requests.length, 13, 'failing, asked again more slowly still')
+  text = templateText(view.render())
+  assert.match(text, /role="status">Reading this repository’s commits… 4,500 so far/u, 'still said so')
+  assert.doesNotMatch(text, /<button[^>]*>(?:Read on|Ask again)</u, 'nothing to press')
+  answer = () => Promise.resolve(pulse())
+  t.mock.timers.tick(1)
+  await setImmediate()
+  assert.equal(requests.length, 14)
   assert.match(templateText(view.render()), /class=pulse-column/u)
+  t.mock.timers.tick(60_000)
+  assert.equal(requests.length, 14, 'read whole, not asked again')
 })
 
-test('a year the server reads on behind its answers, however long a page of it takes: asked again a second apart, as many as sixty times in a row', async t => {
+test('a year the server reads on behind its answers, however long a page of it takes: asked again a second apart', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500, behind: true }))
   const view = shown()
   view.render()
   await setImmediate()
+  view.render()
   // No more read, ten answers on: still asked again, the server reading on.
   for (let at = 0; at < 10; at++) {
     t.mock.timers.tick(1000)
@@ -711,17 +720,26 @@ test('a year the server reads on behind its answers, however long a page of it t
   assert.equal(requests.length, 12, 'not asked again')
 })
 
-test('a year the server reads on behind its answers no further, sixty times in a row, is left to the reader', async t => {
+test('a year read no further for ten minutes is asked again no more till the pulse is drawn again, then as before', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
-  answer = () => Promise.resolve(pulse({ stats: null, reading: 500, behind: true }))
+  answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
   const view = shown()
   view.render()
   await setImmediate()
-  for (let at = 0; at < 70; at++) {
+  view.render()
+  for (let at = 0; at < 11 * 60; at++) {
     t.mock.timers.tick(1000)
     await setImmediate()
   }
-  assert.equal(requests.length, 1 + 60 + 5, 'sixty in a row, then five more reading no more')
+  const asked = requests.length
+  assert.ok(asked > 10 && asked < 40, 'more slowly, up to half a minute apart')
+  t.mock.timers.tick(10 * 60_000)
+  await setImmediate()
+  assert.equal(requests.length, asked, 'none since')
+  view.render()
+  t.mock.timers.tick(1000)
+  await setImmediate()
+  assert.equal(requests.length, asked + 1, 'drawn again, asked again')
 })
 
 test('the year read so far, so said: of the last year; a shorter period\'s, read only as far back as it needs, not', async t => {
@@ -794,7 +812,7 @@ test('the pull requests merged in the year read a few pages an answer: how many 
   assert.equal(requests.length, 3, 'read whole, not asked again')
 })
 
-test('a year GitHub\'s statistics count, while GitHub computes them, or its lines: asked again a while apart, a dozen times, then left to the reader', async t => {
+test('a year GitHub\'s statistics count, while GitHub computes them, or its lines: asked again a while apart, more slowly while it still does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, pending: true }))
   const view = shown()
@@ -802,17 +820,17 @@ test('a year GitHub\'s statistics count, while GitHub computes them, or its line
   await setImmediate()
   assert.match(templateText(view.render()), /role="status">GitHub is still counting this repository’s commits…/u)
   answer = () => Promise.resolve(pulse({ stats: stats({ lines: null, weeks: year().map(week => ({ ...week, additions: null, deletions: null })) }), pending: true }))
-  for (let tries = 0; tries < 12; tries++) {
-    t.mock.timers.tick(5000)
+  view.render()
+  for (const wait of [5000, 10_000, 20_000, 30_000, 30_000]) {
+    t.mock.timers.tick(wait)
     await setImmediate()
   }
-  assert.equal(requests.length, 13, 'asked a dozen times again')
-  t.mock.timers.tick(60_000)
-  assert.equal(requests.length, 13, 'no more')
+  assert.equal(requests.length, 6, 'five seconds apart, twice as long each time it still counts, up to half a minute')
   const text = templateText(view.render())
   assert.match(text, /class=pulse-column/u, 'the commits counted shown')
   assert.match(text, /Lines<\/span>\s*<span class="pulse-tile-value">–<\/span>\s*<span class="pulse-tile-note">Counting…/u)
-  assert.match(text, /GitHub hasn’t counted lines added and removed yet\. <button[^]*?>Ask again</u)
+  assert.match(text, /<p class="pulse-note" role="status">GitHub is still counting lines added and removed…<\/p>/u)
+  assert.doesNotMatch(text, /Ask again/u)
   assert.doesNotMatch(text, /pulse-rank-lines/u, 'no contributor\'s lines')
 })
 

@@ -4,8 +4,8 @@
 // remove, those an agent made or co-authored, who made them and when in the
 // week, counted from its commits as the Commits tab reads and keeps them
 // (repository-history.ts historyFrom), so that only those not kept yet are
-// read of GitHub, a few queries an answer, the client asking again for the
-// rest; a year past YEAR_COMMITS is counted by GitHub's statistics instead,
+// read of GitHub, a few queries a part, each going on from what the last
+// walked (pulse-walk.ts); a year past YEAR_COMMITS is counted by GitHub's statistics instead,
 // which GitHub computes when first asked and again once the default branch
 // moves, answering 202 till they are (told pending, StatsPending, for the
 // client to ask again). And, since
@@ -19,9 +19,10 @@ import { githubGraphql } from './github-graphql.ts'
 import { githubJson, repoApi, shareGithubRead } from './github-requests.ts'
 import { SHA, count, timeOf } from './github-values.ts'
 import { coauthorsOf } from './commit-coauthors.ts'
-import { windowsOn } from './history-windows.ts'
-import { type HistoryCommit, type HistoryPages, historyFrom } from './repository-history.ts'
+import type { HistoryCommit } from './repository-history.ts'
 import { issueState, itemOf, pullState } from './repository-issues.ts'
+
+export { YEAR_COMMITS, yearCommits } from './pulse-walk.ts'
 
 export const PULSE_WEEKS = [1, 4, 13, 52]
 // What a year counted from its commits holds, its version: kept years of
@@ -36,18 +37,6 @@ export const LISTED = 10
 // updated, GitHub sorting by no merge or close: as many as this are read, and
 // the latest merged or closed of them listed.
 const SEARCHED = 50
-// A year of more commits than this is counted by GitHub's statistics: read a
-// page at a time, it would take a hundred queries. Of those not kept, as
-// many queries are made an answer as YEAR_QUERIES, each reading on from as
-// many commits as YEAR_STARTS.
-export const YEAR_COMMITS = 10_000
-const YEAR_QUERIES = 5
-const YEAR_STARTS = 10
-// Commits are read on from as far as this before the year, a commit's clock
-// not always later than its parents': one dated before the year may have a
-// parent dated in it.
-const YEAR_SKEW_MS = 30 * DAY_MS
-
 // GitHub still computing a statistic.
 export class StatsPending extends Error {
   constructor() { super('github-stats-pending') }
@@ -91,11 +80,6 @@ interface PulseLines { weeks: [number, number, number][]; contributors: { login:
 // The days (`from`, `to`, both days, UTC; `to` none, on) and the authors (GitHub
 // logins, any of them) a period's pull requests and issues are narrowed to.
 export interface PulseNarrowing { from: number; to: number | null; authors: string[] }
-// The year's commits read so far: all of them, or as far back as asked
-// (`commits`, `from`), else how many (`read`), and whether past
-// YEAR_COMMITS (`tooMany`).
-type YearCommits = { complete: true; commits: HistoryCommit[]; passed: HistoryCommit[]; from: number | null } | { complete: false; read: number; tooMany: boolean }
-
 const emptyPunch = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0))
 
 // One statistic: its rows once GitHub has computed it, 'pending' while it
@@ -195,58 +179,6 @@ export async function defaultHead(fullName: string, token: string, fetchImpl: ty
   if (!data?.repository) throw new GithubApiError(404, 'github-not-found')
   const oid = data.repository.defaultBranchRef?.target?.oid
   return typeof oid === 'string' && SHA.test(oid) ? oid : null
-}
-
-// The commits from `head` made since `since`, as the Commits tab reads and
-// keeps them (`pages`, historyFrom): on from the parents of those since (or
-// as much as YEAR_SKEW_MS before), not yet listed, YEAR_STARTS at a time,
-// till none is left; the pages kept read
-// of the store, those not of GitHub, as many queries of them as
-// YEAR_QUERIES, the rest left for the next to ask (`complete` false, how
-// many are `read`); more than YEAR_COMMITS, too many (`tooMany`). Read
-// whole, those it was read on past besides (`passed`): undated, or dated
-// before it, a clock behind, the branch's commits since beneath them. Read
-// no further than `need` asks, those since it read whole (`complete`, `from`
-// the newest of those read whose parents are not, every commit after it
-// read; null, the year read whole). How many are read so far `told` as they
-// are.
-export async function yearCommits(fullName: string, token: string, head: string, since: number, pages: HistoryPages,
-  fetchImpl: typeof fetch = globalThis.fetch, need = since, told: (read: number) => void = () => {}): Promise<YearCommits> {
-  const found = new Map<string, HistoryCommit>()
-  const tried = new Set<string>()
-  const within = (commit: HistoryCommit) => commit.committedAt === null || commit.committedAt >= since - YEAR_SKEW_MS
-  const dated = (commit: HistoryCommit) => commit.committedAt !== null && commit.committedAt >= since
-  const read = () => [...found.values()].filter(dated).length
-  const passed = () => [...found.values()].filter(commit => !dated(commit) && within(commit))
-  let queries = 0
-  let windowed = false
-  let starts = [head]
-  while (starts.length > 0) {
-    // Those not read yet, the head before any, else the parents of those
-    // read, no later than the newest of them (but for a clock behind): read
-    // whole after it.
-    const unread = new Set(starts)
-    const from = found.size === 0 ? Number.POSITIVE_INFINITY : Math.max(Number.NEGATIVE_INFINITY, ...[...found.values()]
-      .filter(commit => commit.parents.some(sha => unread.has(sha))).map(commit => commit.committedAt ?? Number.POSITIVE_INFINITY))
-    if (need > since && from < need) return { complete: true, commits: [...found.values()].filter(dated), passed: passed(), from }
-    if (queries >= YEAR_QUERIES) return { complete: false, read: read(), tooMany: false }
-    // The pages kept read first; once past them, the rest read at once by
-    // when its commits were made (history-windows.ts windowsOn), as far back
-    // as it needs, the year's as far as its commits are followed.
-    const next: Awaited<ReturnType<typeof windowsOn>> | null = windowed || found.size === 0 ? null
-      : await windowsOn(fullName, token, head, starts, found, need > since ? need : since - YEAR_SKEW_MS, from, pages, fetchImpl, queries)
-    windowed ||= next?.windowed === true
-    queries += next?.queries ?? 0
-    const batch = (next?.batch ?? starts).slice(0, YEAR_STARTS)
-    for (const sha of batch) tried.add(sha)
-    const got = batch.length > 0 ? await historyFrom(fullName, token, batch, pages, fetchImpl) : { commits: [], read: 0 }
-    if (got.read > 0) queries++
-    for (const commit of got.commits) if (!found.has(commit.sha)) found.set(commit.sha, commit)
-    told(read())
-    if (read() > YEAR_COMMITS) return { complete: false, read: read(), tooMany: true }
-    starts = [...new Set([...found.values()].filter(within).flatMap(commit => commit.parents))].filter(sha => !found.has(sha) && !tried.has(sha))
-  }
-  return { complete: true, commits: [...found.values()].filter(dated), passed: passed(), from: null }
 }
 
 // Whether an author is a GitHub App's bot: by its login (`<app>[bot]`, as a
