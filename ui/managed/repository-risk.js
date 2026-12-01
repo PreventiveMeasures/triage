@@ -312,8 +312,7 @@ const failedText = (head, failures) => [head, ...failedGroups(failures).map(grou
   group.slice(0, FAILED_SHOWN).map(failedAt).join(', ')}${group.length > FAILED_SHOWN ? ` and ${formatCount.format(group.length - FAILED_SHOWN)} more` : ''}`)].join('\n')
 const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failedGroups(failures).map(group => html`<div class="risk-failed">
   <div class="risk-failed-why">${group[0].why}${group[0].detail ? html`<span class="risk-failed-detail"> ${group[0].detail}</span>` : nothing}</div>
-  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(({ repo, path }) => html`<li class="risk-failed-where"><span class="risk-failed-icon" aria-hidden="true">${
-    appMarkup(GITHUB_ICON_SVG)}</span><span>${repo}</span>${path ? html`<code>${path}</code>` : nothing}</li>`)}${group.length > FAILED_SHOWN
+  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(({ repo, path }) => html`<li class="risk-place">${placeLine(path ? `${repo}/${path}` : repo)}</li>`)}${group.length > FAILED_SHOWN
     ? html`<li class="risk-failed-more">and ${formatCount.format(group.length - FAILED_SHOWN)} more</li>` : nothing}</ul></div>`)}</div>`
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
@@ -327,6 +326,23 @@ export function ownerOf(repos) {
   return owners.size === 1 ? [...owners][0] : null
 }
 
+// A place as a cell shows it (`shown`: cut short where it doesn't fit, its
+// owner left out where all share it, shownUsed), its tooltip it wholly
+// (`full`, as GitHub cases it) by its mark, GitHub's or, for an alert,
+// Dependabot's, its repository then its path as code, and what is `said`
+// of it beneath: shown whenever its owner is left out, else only while it
+// is cut short, as it then tells nothing more.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null) {
+  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said)
+  return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+    : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+}
+const placeLine = (full, mark = GITHUB_ICON_SVG) => {
+  const [, repo = full, path = ''] = /^([^/]+\/[^/]+)\/(.+)$/su.exec(full) ?? []
+  return html`<span class="risk-place-icon" aria-hidden="true">${appMarkup(mark)}</span><span>${repo}${path ? html`/<code>${path}</code>` : nothing}</span>`
+}
+const placeTip = (full, mark, said) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? html`<div class="risk-place-said">${said}</div>` : nothing}</div>`
+
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
 // `[name, versions]`, there, beside it. Its owner left out where all share
@@ -337,16 +353,13 @@ function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used)
   if (alert && isHttpUrl(alert.url)) {
-    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}<span
-      class="risk-clip risk-used-in" data-tooltip=${`${shown}\n${alertSaid(alert)}`}>${shown}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
+    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
+      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alert))}${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
   const link = links.get(used)
-  if (link?.via) {
-    const via = shownUsed(link.via, owner)
-    return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${via}>${via}</span></span>`
-  }
+  if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
   const href = link?.href
-  const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${shown}>${shown}</span>`
+  const path = placeIn(shown, used)
   if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
     const [name, versions] = chains(used)
     return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
