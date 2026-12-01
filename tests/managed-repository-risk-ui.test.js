@@ -1,7 +1,7 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, riskOf, scoreOf } from '../ui/managed/repository-risk.js'
+import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, ownerOf, riskOf, scoreOf, shownUsed } from '../ui/managed/repository-risk.js'
 import { advisoryId, advisoryParts, shownIds } from '../ui/managed/repository-risk-advisory.js'
 import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
 import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
@@ -521,6 +521,30 @@ test('a lockfile a package or advisory is used in links to it on GitHub, at the 
   assert.match(templateText(page.render()), /<details class="risk-used-all"><summary>3 lockfiles<\/summary>\s*<ul class="risk-used-lines">/u, 'three, collapsed')
 })
 
+test('where every repository scanned is of one owner, Used in names each place without it, as `/repo/path`; of more than one, whole', () => {
+  assert.equal(ownerOf([{ fullName: 'Acme/web' }, { fullName: 'acme/api' }]), 'acme', 'owners matched as GitHub matches them')
+  assert.equal(ownerOf([{ fullName: 'acme/web' }, { fullName: 'other/lib' }]), null)
+  assert.equal(ownerOf([]), null)
+  assert.equal(shownUsed('Acme/web/package-lock.json', 'acme'), '/web/package-lock.json')
+  assert.equal(shownUsed('acme-labs/web/package-lock.json', 'acme'), 'acme-labs/web/package-lock.json', 'another owner its name begins')
+  assert.equal(shownUsed('via ./local-action', 'acme'), 'via ./local-action')
+  assert.equal(shownUsed('acme/web/package-lock.json', null), 'acme/web/package-lock.json')
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'packages', _filter: 'all', _filesOpen: true })
+  const read = repos => [{ type: 'repos', repos }, ...repos.flatMap(({ id }) => [{ type: 'repo', id, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: id, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] }])]
+  const shown = () => [...templateText(page.render()).matchAll(/class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=([^>]+)>([^<]+)</gu)].map(([, tooltip, place]) => [tooltip, place])
+  for (const line of read([{ id: 1, fullName: 'acme/web' }, { id: 2, fullName: 'acme/api' }])) page._apply(line)
+  assert.deepEqual(shown(), [['/web/package-lock.json', '/web/package-lock.json'], ['/api/package-lock.json', '/api/package-lock.json']], 'without the owner, its tooltip alike')
+  const text = templateText(page.render())
+  assert.ok(text.includes('aria-label=What depends on left-pad in acme/web/package-lock.json'), 'named whole to assistive technology')
+  assert.ok(text.includes(`href=https://github.com/acme/web/blob/${'a'.repeat(40)}/package-lock.json`), 'linked as before')
+  assert.deepEqual([...text.matchAll(/class="risk-repo-name[^>]*><span class="risk-icon"[^]*?<\/span>([^<]+)</gu)].map(([, name]) => name), ['acme/web', 'acme/api'],
+    'the files read name each repository whole, after GitHub\'s mark')
+  for (const line of read([{ id: 1, fullName: 'acme/web' }, { id: 2, fullName: 'acme/api' }, { id: 3, fullName: 'other/lib' }])) page._apply(line)
+  assert.deepEqual(shown().map(([, place]) => place), ['acme/web/package-lock.json', 'acme/api/package-lock.json', 'other/lib/package-lock.json'], 'of two owners, whole')
+})
+
 test('the packages\' filter is a toggle of those it has any of, but All and the one chosen, each saying how many; none where All alone is left', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'running'
@@ -592,8 +616,9 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   const text = templateText(page.render())
   assert.ok(text.includes(`href=https://github.com/org/a/blob/${'a'.repeat(40)}/package-lock.json`), 'A to its lockfile')
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
-  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4>org\/b\/package-lock\.json/u, 'B to its alert')
-  assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7>/u, 'C to its alert')
+  // Each repository of one owner: where each is used named without it.
+  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=\/b\/package-lock\.json\nDependabot alert #4>\/b\/package-lock\.json/u, 'B to its alert')
+  assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=\/c\/bun\.lock\nDependabot alert #7>/u, 'C to its alert')
   assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?data-tooltip=[^]*?\nAffected: <4\.17\.21\nVersions: 4\.17\.20\n/u, 'npm\'s range alone, in its advisory\'s tooltip, not GitHub\'s beside it')
   assert.doesNotMatch(text, /<th>Affected<\/th>/u, 'no column of its own')
   page._tab = 'packages'
@@ -696,7 +721,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>org\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
+  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
     'struck, linked to its alert')
   assert.doesNotMatch(text, /<summary>2 lockfiles/u, 'two, a line each')
   assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
@@ -830,9 +855,10 @@ test('the files a scan reads are hidden behind an arrow ending its progress, a b
   page._filesOpen = true
   assert.match(filesToggle(page), /aria-expanded=true aria-controls=risk-files/u)
   assert.match(filesShown(page), /<h2>Lockfiles<span class="n">2<\/span><\/h2>/u, 'shown, counted, with no workflows to tab to')
-  assert.match(filesShown(page), new RegExp(`href=https://github.com/org/one/tree/${'a'.repeat(40)}[^>]*>org/one</a>`, 'u'), 'a repository linked at the commit read')
+  assert.match(filesShown(page), new RegExp(`href=https://github.com/org/one/tree/${'a'.repeat(40)}[^>]*><span class="risk-icon" aria-hidden="true">[^]*?</span>org/one</a>`, 'u'),
+    'a repository linked at the commit read, after GitHub\'s mark, its owner named though all share it')
   assert.match(filesShown(page), new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/package-lock\\.json[^>]*>package-lock\\.json</a>`, 'u'), 'a lockfile too')
-  assert.match(filesShown(page), /<span class="risk-repo-name"[^>]*>org\/two<\/span>/u, 'one not read, unlinked')
+  assert.match(filesShown(page), /<span class="risk-repo-name"[^>]*><span class="risk-icon" aria-hidden="true">[^]*?<\/span>org\/two<\/span>/u, 'one not read, unlinked')
 })
 
 test('the files shown are all repositories\', or those with what couldn\'t be read where there are some, on each tab', () => {
@@ -840,7 +866,7 @@ test('the files shown are all repositories\', or those with what couldn\'t be re
   page._state = 'done'
   page._filesOpen = true
   for (const line of filesRead) page._apply(line)
-  const repos = () => [...filesShown(page).matchAll(/class="risk-repo-name[^>]*>([^<]+)</gu)].map(([, name]) => name)
+  const repos = () => [...filesShown(page).matchAll(/class="risk-repo-name[^>]*><span class="risk-icon"[^]*?<\/span>([^<]+)</gu)].map(([, name]) => name)
   const toggle = () => {
     const group = /aria-label=Show repositories>([^]*?)<\/div>/u.exec(filesShown(page))?.[1]
     return group == null ? null : [...group.matchAll(/>([^<>]+)<span class="n">(\d+)<\/span><\/button>/gu)].map(([, label, n]) => `${label} ${n}`).join(' ')
@@ -919,7 +945,7 @@ test('the advisories of the actions the workflows use listed with npm\'s: apart,
   assert.match(text, new RegExp(String.raw`<a class="risk-name mono" href=https://github\.com/tj-actions/changed-files target="_blank"\s+rel="noopener noreferrer">tj-actions/changed-files</a></span></td>\s*` +
     String.raw`<td class="mono risk-versions"><span class="risk-pin">aaaaaaa \(v45\.0\.0, v45\)</span>, <span class="risk-pin">ccccccc</span></td>`, 'u'),
     'its repository on GitHub as the Actions tab names it, each commit cut short with its tags, kept on a line')
-  assert.match(text, /org\/one\/\.github\/workflows\/ci\.yml:5[^]*?org\/one\/\.github\/workflows\/ci\.yml:6/u, 'where each is used')
+  assert.match(text, />\/one\/\.github\/workflows\/ci\.yml:5<[^]*?>\/one\/\.github\/workflows\/ci\.yml:6</u, 'where each is used, without the owner all share')
 })
 
 test('the results open on the advisories, packages and the Actions tab\'s rows flagged alone, none flagged said so', () => {
@@ -1000,7 +1026,7 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   page._files = 'stasis'
   const shown = filesShown(page)
   assert.match(shown, />Stasis<span class="n">3<\/span>/u, 'counted')
-  assert.deepEqual([...shown.matchAll(/class="risk-repo-name[^>]*>([^<]+)</gu)].map(([, name]) => name), ['org/one'], 'the repositories with some alone')
+  assert.deepEqual([...shown.matchAll(/class="risk-repo-name[^>]*><span class="risk-icon"[^]*?<\/span>([^<]+)</gu)].map(([, name]) => name), ['org/one'], 'the repositories with some alone')
   assert.match(shown, new RegExp(`href=https://github.com/org/one/blob/${'a'.repeat(40)}/stasis\\.config\\.json[^>]*>stasis\\.config\\.json</a><span class="risk-lockfile-meta">2 packages`, 'u'))
   assert.match(shown, />apps\/web\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-pending">Building…<\/span>/u)
   assert.match(shown, />tools\/stasis\.config\.json<\/a><span class="risk-lockfile-meta"><span class="risk-error" data-tooltip=commit-not-own>Stasis build failed/u)

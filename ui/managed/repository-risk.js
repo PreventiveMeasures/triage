@@ -274,18 +274,31 @@ function openChains(used, { repoId, commit, path, format }, name, versions) {
   void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.page === page })
 }
 
+// Where every repository scanned is of one owner (`owner`, ownerOf), a place
+// `owner/repo/path` as `/repo/path`; any other as it is.
+export const shownUsed = (used, owner) => owner && used.toLowerCase().startsWith(`${owner}/`) ? used.slice(owner.length) : used
+
+// The owner every repository shares, lowercase as GitHub matches owners; null
+// where they are of more than one, or none are listed.
+export function ownerOf(repos) {
+  const owners = new Set([...repos].map(repo => repo.fullName.split('/')[0].toLowerCase()))
+  return owners.size === 1 ? [...owners][0] : null
+}
+
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
-// `[name, versions]`, there, beside it.
-function lockfileLink(used, links, alerts, chains) {
+// `[name, versions]`, there, beside it. Its owner left out where all share
+// `owner` (shownUsed), but in what it is named to assistive technology.
+function lockfileLink(used, links, alerts, chains, owner) {
+  const shown = shownUsed(used, owner)
   const alert = alerts?.get(used)
   if (alert && isHttpUrl(alert.url)) {
     return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}<span
-      class="risk-clip risk-used-in" data-tooltip=${`${used}\n${alertSaid(alert)}`}>${used}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
+      class="risk-clip risk-used-in" data-tooltip=${`${shown}\n${alertSaid(alert)}`}>${shown}</span>${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
   }
   const link = links.get(used)
   const href = link?.href
-  const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${used}>${used}</span>`
+  const path = html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${shown}>${shown}</span>`
   if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
     const [name, versions] = chains(used)
     return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
@@ -295,11 +308,12 @@ function lockfileLink(used, links, alerts, chains) {
   return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}${EXTERNAL_LINK_ICON}</a>` : path
 }
 
-// Its one lockfile, or how many (`noun`), opening into each.
-function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', chains = null) {
+// Its one lockfile, or how many (`noun`), opening into each; `owner`, where
+// every repository scanned shares one, left out of each (ownerOf).
+function usedInCell(lockfiles, links, alerts, noun = 'lockfiles', chains = null, owner = null) {
   const used = [...lockfiles]
-  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains)
-  const lines = used.map(each => html`<li>${lockfileLink(each, links, alerts, chains)}</li>`)
+  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains, owner)
+  const lines = used.map(each => html`<li>${lockfileLink(each, links, alerts, chains, owner)}</li>`)
   // Two a line each; more collapsed, how many said.
   if (used.length === 2) return html`<ul class="risk-used-lines">${lines}</ul>`
   const dismissed = used.filter(each => alerts?.get(each)?.dismissed).length
@@ -1193,7 +1207,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // (format, packages), or, on their tabs, its stasis.config.json files
   // (versions their builds install) or its workflows and own actions
   // (findings), or why there are none, each linked on GitHub at the commit
-  // read. Drawn only while shown, as there may be hundreds.
+  // read, each repository's name, whole, after GitHub's mark. Drawn only
+  // while shown, as there may be hundreds.
   _lockfiles() {
     if (!this._filesOpen) return nothing
     const { lockfiles, workflows } = this._filesTold()
@@ -1213,7 +1228,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       </div>
       <ul class="risk-repos">${repeat(shown, repo => repo.id, repo => html`<li>
         ${repo.commit ? html`<a class="risk-repo-name risk-name" href=${githubHref(repo.fullName, repo.commit, '', 'tree')} target="_blank" rel="noopener noreferrer"
-          data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</a>` : html`<span class="risk-repo-name" data-tooltip-truncated data-tooltip=${repo.fullName}>${repo.fullName}</span>`}
+          data-tooltip-truncated data-tooltip=${repo.fullName}>${icon(GITHUB_ICON_SVG)}${repo.fullName}</a>`
+          : html`<span class="risk-repo-name" data-tooltip-truncated data-tooltip=${repo.fullName}>${icon(GITHUB_ICON_SVG)}${repo.fullName}</span>`}
         ${this._repoStatus(repo, tab) ?? html`<ul class="risk-lockfiles">${tab === 'workflows' ? this._workflowItems(repo) : tab === 'stasis' ? this._stasisItems(repo)
           : [...repo.lockfiles.values()].map(lockfile => html`<li>
           ${this._fileLink(repo, lockfile.path)}<span class="risk-lockfile-meta">${lockfile.format} · ${this._lockfileStatus(lockfile)}</span>
@@ -1290,7 +1306,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const all = [...this._packages.values()]
     const kind = this._packageKindShown(), kinds = withStasis(KINDS, this._hasStasis()), reach = this._stasisReach()
     const counts = Object.fromEntries(Object.keys(kinds).map(each => [each, all.filter(row => ofKind(row, each, reach)).length]))
-    const links = this._lockfileLinks()
+    const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
@@ -1299,18 +1315,18 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         ${this._search(rows.length, counts[kind], 'packages')}`)}
       ${kind === 'stasis' ? this._stasisNote() : nothing}
       ${this._table(rows, this._filter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
-        packageKey, row => this._packageRow(row, links, sourced, shownUsedIn(row, kind, reach)), 'Search or filter to see others.')}
+        packageKey, row => this._packageRow(row, links, sourced, shownUsedIn(row, kind, reach), owner), 'Search or filter to see others.')}
     </section>`
   }
 
-  _packageRow(row, links, sourced, usedIn = row.usedIn) {
+  _packageRow(row, links, sourced, usedIn = row.usedIn, owner = null) {
     const path = assessable(row.source) ? managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: row.version }) : null
     return html`<tr class=${row.risk?.stale ? 'is-stale' : ''}>
       <td>${packageCell(row, row.version, path, DEV_SAID)}</td>
       <td>${this._score(row)}</td>
       <td>${this._findings(row)}</td>
       ${sourced ? html`<td><span data-tooltip=${row.from ?? nothing}>${SOURCE_LABELS[row.source] ?? row.source}${row.source === 'mirror' && row.from ? ` (${new URL(row.from).host})` : ''}</span></td>` : nothing}
-      <td>${usedInCell(usedIn, links, undefined, 'lockfiles', () => [row.name, row.version ? [row.version] : []])}</td>
+      <td>${usedInCell(usedIn, links, undefined, 'lockfiles', () => [row.name, row.version ? [row.version] : []], owner)}</td>
     </tr>`
   }
 
@@ -1343,7 +1359,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   _advisoryTable() {
     const kinds = this._advisoryKinds()
-    const links = this._lockfileLinks()
+    const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
     const rows = this._advisoryRows(kinds)
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []]
       .filter(lockfile => lockfile.advisoriesError).map(lockfile => `${repo.fullName}/${lockfile.path}`))
@@ -1359,7 +1375,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._dependabotStatus()}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links))}
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner))}
     </section>`
   }
 
@@ -1368,6 +1384,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const kindRows = this._actions.rows(this._actionKind)
     const filters = Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [, shown]]) => [filter, kindRows.filter(shown).length]))
     const rows = this._actions.rows(this._actionKind, this._query).filter(ACTION_FILTERS[this._actionFilter][1])
+    const owner = ownerOf(this._repos.values())
     const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
       : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
@@ -1375,7 +1392,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         ${this._kindToggle('Show rows', Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [label]]) => [filter, label])), filters, this._actionFilter,
           filter => { this._actionFilter = filter })}
         ${this._search(rows.length, counts[this._actionKind], 'rows', 'name')}`)}
-      ${this._table(rows, empty, html`<th>Uses</th><th>Pinned to</th><th>Findings</th><th class="risk-used-column">Used in</th>`, row => row.key, row => this._actionRow(row))}
+      ${this._table(rows, empty, html`<th>Uses</th><th>Pinned to</th><th>Findings</th><th class="risk-used-column">Used in</th>`, row => row.key, row => this._actionRow(row, owner))}
     </section>`
   }
 
@@ -1389,7 +1406,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // A reference, linked on GitHub, and what it is pinned to; or what a step
   // pulls in. Then its findings and where it is used.
-  _actionRow(row) {
+  _actionRow(row, owner = null) {
     const href = row.kind === 'action' ? referenceHref(row) : null
     // A commit cut short, as GitHub shows one; the whole key in its tooltip.
     const ref = row.key.replace(/^[^@]*@/u, '').replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
@@ -1400,12 +1417,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         ? html`<a class="risk-name mono" href=${href} target="_blank" rel="noopener noreferrer">${name}</a>` : html`<span class="mono">${name}</span>`}</span></td>
       <td class="mono">${pinnedTo(row.line) ?? status}</td>
       <td>${row.findings.length > 0 ? findingsCell(row.findings) : row.line && !row.line.error ? html`<span class="risk-none">None found</span>` : nothing}</td>
-      <td>${this._actionUsedIn(row.usedIn)}</td>
+      <td>${this._actionUsedIn(row.usedIn, owner)}</td>
     </tr>`
   }
 
   // A file's line, linked on GitHub at the commit read, or a reference naming it.
-  _actionUsedIn(usedIn) {
+  _actionUsedIn(usedIn, owner = null) {
     const links = new Map()
     const used = usedIn.map(({ repo, path, line, via }) => {
       if (via) return `via ${via}`
@@ -1414,13 +1431,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (commit) links.set(text, { href: `${githubHref(fullName, commit, path)}${line ? `#L${line}` : ''}` })
       return text
     })
-    return usedInCell(used, links, undefined, 'places')
+    return usedInCell(used, links, undefined, 'places', null, owner)
   }
 
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
   // line, and the workflows' lines using it.
-  _advisoryRow(row, links) {
+  _advisoryRow(row, links, owner = null) {
     const action = row.kind === 'action', versions = [...row.versions]
     const severity = row.malware ? 'critical' : row.severity
     return html`<tr>
@@ -1432,7 +1449,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
       <td class="mono">${advisoryId({ ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source })}</td>
       <td><span class="risk-clip" data-tooltip-truncated data-tooltip=${row.title ?? nothing}>${row.title ?? ''}</span></td>
-      <td>${action ? this._actionUsedIn(row.usedIn) : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]])}</td>
+      <td>${action ? this._actionUsedIn(row.usedIn, owner) : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]], owner)}</td>
     </tr>`
   }
 
