@@ -69,6 +69,20 @@ Admins and managers are not limited by these two permissions.
 In a team with dependency review enabled, its managers, its triagers with **Dependencies**, and admins review dependencies (see [dependency review](../doc/dependency-review.md)).
 The full read rules for reports and blocked accounts are in [accounts](../doc/accounts.md).
 
+# Team icons
+
+A team shows the default icon until an admin picks another: select the team's icon in **Manage → Teams**.
+The choices are **No icon**, which resets it to the default, and the GitHub organizations that own the team's repositories.
+Repositories owned by a user account offer no icon.
+The server asks GitHub who owns each repository when the choices open and again when one is chosen, and names any owner it could not check.
+A repository renamed or transferred since it was connected offers its current owner.
+
+The chosen organization's avatar shows wherever the team does: the sidebar, the home page and **Manage → Teams**.
+The server fetches the avatar when it is chosen, so choosing it again picks up a changed avatar.
+It is served only to admins and the team's members, and public links show the default icon.
+The icon is kept by the organization's GitHub ID, so it survives a rename, and stays when the team's repositories change.
+Choosing or resetting an icon is recorded in the access history.
+
 # Account approval
 
 GitHub sign-in establishes identity, and new accounts get the `none` (No access) role.

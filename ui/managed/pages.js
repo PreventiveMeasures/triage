@@ -18,7 +18,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { adminIcon, openAdminPage } from './navigation.js'
 import { ManagedLocalImport } from './local-import.js'
 import { fetchBundleOrigin } from './bundle-data.js'
-import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchTeams, fetchUsers, postTeam, removeRepository, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, uploadBundle, uploadReport } from './admin-api.js'
+import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, uploadBundle, uploadReport } from './admin-api.js'
 import { uploadFiles, uploadLocalFile } from './file-uploads.js'
 import { viewAs } from '../../client/managed/session.js'
 import localImportStyles from './styles/local-import.css'
@@ -31,6 +31,7 @@ import reportsStyles from './styles/reports.css'
 import bundlesStyles from './styles/bundles.css'
 import locationStyles from './styles/location.css'
 import teamsStyles from './styles/teams.css'
+import teamAvatarStyles from '../styles/team-avatar.css'
 import { loadScanPage } from '../view/scan-load.js'
 import './create-bundle.js'
 import '../view/mode-switch.js'
@@ -39,6 +40,7 @@ import { managedRoutePath } from '../../common/managed/routes.js'
 import { managedReportSources } from '../scan/report-source.js'
 import { fetchScanModels } from '../view/scan-models.js'
 import { repositoryChoices } from '../view/repository-options.js'
+import { teamIcon } from '../view/team-icon.js'
 import '../view/repository-selector.js'
 import '../view/user-selector.js'
 import './repository-aliases.js'
@@ -1365,17 +1367,34 @@ customElements.define('managed-admin-scans', ManagedAdminScans)
 
 const withoutKey = (map, key) => new Map([...map].filter(([id]) => id !== key))
 
+// A team's default icon.
+const TEAM_GLYPH = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13v-1c0-2 1.8-3.5 4.5-3.5s4.5 1.5 4.5 3.5v1M11 2.5a2.5 2.5 0 0 1 0 5M12 9c1.7.5 2.5 1.5 2.5 3v1"/></svg>`
+
+// Whether `team` shows `icon`, an organization or null (the default).
+const showsIcon = (team, icon) => (team.icon?.id ?? null) === (icon?.id ?? null)
+
+// What the icon picker tells under its choices: where they come from, and
+// the owners GitHub couldn't be asked about.
+function iconPickerHint(team, { organizations, unchecked }) {
+  const from = organizations.length > 0 ? 'Organizations that own this team’s repositories.'
+    : team.repos.length === 0 ? 'Link a repository owned by an organization to use its avatar.'
+      : unchecked.length === 0 ? 'None of this team’s repositories belong to an organization.' : ''
+  return [from, unchecked.length > 0 ? `Couldn’t check ${unchecked.join(', ')} on GitHub.` : ''].filter(Boolean).join(' ')
+}
+
 // Teams: their repositories (each with an optional path) and members (each
 // with the dependencies and security permissions, both off by default).
 class ManagedAdminTeams extends ManagedPage {
   static view = 'manage-teams'
-  static properties = { _busy: { state: true }, _renamingId: { state: true }, _repoChoices: { state: true }, _memberChoices: { state: true } }
-  static styles = [unsafeCSS(teamsStyles), unsafeCSS(commonStyles)]
+  static properties = { _busy: { state: true }, _renamingId: { state: true }, _repoChoices: { state: true }, _memberChoices: { state: true }, _iconPicker: { state: true } }
+  static styles = [unsafeCSS(teamsStyles), unsafeCSS(teamAvatarStyles), unsafeCSS(commonStyles)]
   static collection = ['teams', 'teams', fetchTeams]
 
   constructor() {
     super()
-    Object.assign(this, { _busy: false, _renamingId: null, _repoChoices: new Map(), _memberChoices: new Map() })
+    // _iconPicker: the team whose icon is being chosen, { teamId, choices, error },
+    // `choices` null till they are read.
+    Object.assign(this, { _busy: false, _renamingId: null, _repoChoices: new Map(), _memberChoices: new Map(), _iconPicker: null })
   }
 
   // Run a mutation then reload; surfaces failures on the page. A team's
@@ -1426,7 +1445,8 @@ class ManagedAdminTeams extends ManagedPage {
   _team(team) {
     return html`<section class="team" aria-label=${team.name}>
       <div class="team-head">
-        <span class="team-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13v-1c0-2 1.8-3.5 4.5-3.5s4.5 1.5 4.5 3.5v1M11 2.5a2.5 2.5 0 0 1 0 5M12 9c1.7.5 2.5 1.5 2.5 3v1"/></svg></span>
+        <button type="button" class="team-icon" aria-label=${`Change icon of ${team.name}`} title="Change icon"
+          aria-expanded=${String(this._iconPicker?.teamId === team.id)} @click=${() => void this._toggleIconPicker(team)}>${teamIcon(team, TEAM_GLYPH)}</button>
         ${this._renamingId === team.id
           ? html`<input class="rename-input" type="text" .value=${team.name} maxlength="100"
               aria-label="Team name"
@@ -1442,6 +1462,7 @@ class ManagedAdminTeams extends ManagedPage {
               <button class="icon-btn danger" aria-label=${`Delete ${team.name}`} ?disabled=${this._busy} @click=${() => this._deleteTeam(team)}>${ADMIN_DELETE_ICON}</button>
             </span>`}
       </div>
+      ${this._iconChoices(team)}
       <div class="team-body">
       ${[['Repositories', team.repos, 'No repositories linked.', r => this._repoRow(team, r), this._addRepoRow(team)],
         ['Members', team.members, 'No members.', m => this._memberRow(team, m), this._addMemberRow(team)]].map(([title, items, none, row, add]) => html`<div class="sub">
@@ -1452,6 +1473,43 @@ class ManagedAdminTeams extends ManagedPage {
       `)}${this._npmScopes(team)}
       </div>
     </section>`
+  }
+
+  // Open the icon picker of `team`, reading its choices, or close it.
+  async _toggleIconPicker(team) {
+    if (this._iconPicker?.teamId === team.id) { this._iconPicker = null; return }
+    const picker = { teamId: team.id, choices: null, error: null }
+    this._iconPicker = picker
+    try {
+      const choices = await fetchTeamIcons(team.id)
+      if (this._iconPicker === picker) this._iconPicker = { ...picker, choices }
+    } catch (err) {
+      if (this._iconPicker === picker) this._iconPicker = { ...picker, error: String(err?.message ?? err) }
+    }
+  }
+
+  // The icons `team` may show: none, and the avatars of the organizations
+  // owning its repositories; its icon too where its organization owns none
+  // of them now, chosen while it did.
+  _iconChoices(team) {
+    const picker = this._iconPicker
+    if (picker?.teamId !== team.id) return nothing
+    const organizations = picker.choices?.organizations ?? []
+    const shown = team.icon && !organizations.some(organization => organization.id === team.icon.id) ? [team.icon, ...organizations] : organizations
+    const choice = (icon, label) => html`<button type="button" class="icon-choice" aria-pressed=${String(showsIcon(team, icon))}
+      ?disabled=${this._busy} @click=${() => this._chooseIcon(team, icon)}><span class="icon-choice-image">${teamIcon({ icon }, TEAM_GLYPH)}</span><span class="ln">${label}</span></button>`
+    return html`<div class="icon-picker" role="group" aria-label=${`Icon of ${team.name}`}>
+      <div class="icon-choices">${choice(null, 'No icon')}${shown.map(icon => choice(icon, icon.login))}</div>
+      ${picker.error ? errorMessage(`Couldn’t load organizations: ${picker.error}`)
+        : picker.choices == null ? html`<p class="muted ui-hint" role="status">Loading organizations…</p>`
+          : html`<p class="muted ui-hint">${iconPickerHint(team, picker.choices)}</p>`}
+    </div>`
+  }
+
+  // Show `icon` (an organization, or null for the default) as the team's.
+  _chooseIcon(team, icon) {
+    if (showsIcon(team, icon)) { this._iconPicker = null; return }
+    void this._post('/set-icon', { teamId: team.id, organization: icon?.login ?? null }, () => { this._iconPicker = null })
   }
 
   // Scopes whose private packages members open in the npm viewer, as admins

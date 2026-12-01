@@ -23,7 +23,8 @@
 //   POST /api/reports/<id>/triage → write triage entries: admin, or ≥triage role + membership | 401/403/404
 //   GET  /api/reports/<id>/triage/history?finding=<fid> → one visible finding's triage trail, newest first | 400/401/404
 //   GET  /api/avatar/<id>[?own]  → cached avatar bytes by user id, of the account chosen on their profile (`own`: the
-//        sign-in account's), or by linked account id; `app-<id>` or `user-<id>`, an agent's GitHub App's or account's (GITHUB_AGENTS) | 401/404
+//        sign-in account's), or by linked account id; `app-<id>` or `user-<id>`, an agent's GitHub App's or account's (GITHUB_AGENTS);
+//        `org-<id>`, a GitHub organization's a team shows as its icon, for an admin or a member of that team (team-icons.ts) | 401/404
 //   GET  /api/admin/users        → admin-only user list | 401/403
 //   GET  /api/admin/history      → paginated activity (admin), team content activity (manage) | 401/403
 //   POST /api/admin/set-role     → admin sets another user's role | 401/403/404
@@ -116,6 +117,10 @@
 //   POST /api/admin/teams/{set,remove}-member → admin links/unlinks a user (+perms) | 401/403/404
 //   POST /api/admin/teams/set-dependency-review → admin toggles dependency review publication for a team | 400/401/403/404
 //   POST /api/admin/teams/set-npm-scopes → admin replaces a team's npm scopes | 400/401/403/404
+//   GET  /api/admin/teams/icons?teamId= → admin: the GitHub organizations owning a team's repositories, its icon's choices,
+//        and the owners GitHub could not be asked about | 400/401/403/404
+//   POST /api/admin/teams/set-icon → admin sets a team's icon to one of those organizations ({ teamId, organization: login }),
+//        or the default icon (organization null) | 400/401/403/404/502
 //   GET/POST /api/npm/reviews → read private/team reviews; save, publish, revoke or continue a set; a patched version's
 //        (patchHash) changed with where its patch is (patchRepoId, patchCommit, patchPath) | 400/401/403/404/409/422
 //   POST /api/npm/reviews/discard → author discards an unpublished review and its file rows | 400/401/403/409
@@ -176,12 +181,12 @@ import { contentAccess } from './content-access.ts'
 import type { BundleStore } from './bundle-store.ts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
-import type { AvatarStore, CachedAvatar } from './avatar-store.ts'
+import { type AvatarStore, type CachedAvatar, type GithubAvatar, githubAvatarKey, githubAvatarUrl } from './avatar-store.ts'
 import type { BlobStore, OpenedBlob } from './blob-store.ts'
 import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundleHashes } from './bundle.ts'
 import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
 import type { ManagedConfig } from './config.ts'
-import type { BundleBuildConditions, BundleProvenance, BundleReuse, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo, StoredUser, TriageEventRow } from './db.ts'
+import type { AdminTeam, BundleBuildConditions, BundleProvenance, BundleReuse, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo, StoredUser, TriageEventRow } from './db.ts'
 import type { OriginGate } from '../server-common/origin.ts'
 import { isRole, roleAtLeast } from '../common/managed/roles.ts'
 import { VISIBILITY_PERMISSIONS, parseTeamUserPermissions } from '../common/managed/permissions.ts'
@@ -201,6 +206,7 @@ import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
 import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
 import { SHA, timeOf } from './github-values.ts'
+import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.ts'
 import { createClient } from '@preventive/upstream/github.js'
@@ -344,6 +350,8 @@ const TEAM_REMOVE_REPO_PATH = '/api/admin/teams/remove-repo'
 const TEAM_SET_MEMBER_PATH = '/api/admin/teams/set-member'
 const TEAM_REMOVE_MEMBER_PATH = '/api/admin/teams/remove-member'
 const TEAM_SET_NPM_SCOPES_PATH = '/api/admin/teams/set-npm-scopes'
+const TEAM_ICONS_PATH = '/api/admin/teams/icons'
+const TEAM_SET_ICON_PATH = '/api/admin/teams/set-icon'
 const NPM_PACKAGE_PATH = '/api/npm/package'
 const NPM_VERSIONS_PATH = '/api/npm/versions'
 const NPM_DOWNLOAD_PATH = '/api/npm/download'
@@ -561,9 +569,8 @@ function sendAvatar(req: IncomingMessage, res: ServerResponse, avatar: CachedAva
 
 // The avatars `/api/avatar/app-<id>` and `/api/avatar/user-<id>` serve, these
 // alone: those the app draws agents by (GITHUB_AGENTS), on the Agents tab and
-// wherever their work shows. Each is fetched from GitHub once and
-// kept, under a key no user's, a v4 UUID, can be: an app's, `…-0000-<id>`,
-// an account's, `…-0001-<id>`.
+// wherever their work shows. Each is fetched from GitHub once and kept
+// (githubAvatarKey).
 const AGENT_AVATARS: ReadonlySet<string> = new Set(Object.values(GITHUB_AGENTS).flatMap(agent => 'avatar' in agent ? [agent.avatar] : []))
 const AGENT_AVATAR = /^(app|user)-([1-9]\d{0,11})$/u
 // An agent's mark is a public GitHub image that never changes with anyone's
@@ -571,16 +578,23 @@ const AGENT_AVATAR = /^(app|user)-([1-9]\d{0,11})$/u
 // for it alone.
 const AGENT_AVATAR_CACHE = 'private, max-age=86400'
 
-async function serveAgentAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, avatar: string): Promise<void> {
-  const [, kind, id] = AGENT_AVATAR.exec(avatar)!
-  const key = `00000000-0000-0000-000${kind === 'app' ? 0 : 1}-${id!.padStart(12, '0')}`
-  // Read once where it is kept; read again only past fetching it.
-  const kept = await avatarStore.get(key)
-  if (kept != null) { sendAvatar(req, res, kept, AGENT_AVATAR_CACHE); return }
-  await cacheAvatar(avatarStore, key, `https://avatars.githubusercontent.com/${kind === 'app' ? 'in' : 'u'}/${id}`, globalThis.fetch)
-    .catch((err) => { console.warn('managed: agent avatar caching failed:', err) })
-  await serveAvatar(req, res, avatarStore, key, key, AGENT_AVATAR_CACHE)
+// Keep the avatar GitHub serves of account `id` now, replacing what was
+// kept; a failure is told the operator, never thrown.
+function keepGithubAvatar(avatarStore: AvatarStore, kind: GithubAvatar, id: number | string): Promise<void> {
+  return cacheAvatar(avatarStore, githubAvatarKey(kind, id), githubAvatarUrl(kind, id), globalThis.fetch)
+    .catch((err) => { console.warn(`managed: ${kind} ${id} avatar caching failed:`, err) })
 }
+
+// Account `id`'s avatar, as kept, else fetched from GitHub and kept then.
+async function serveGithubAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, kind: GithubAvatar, id: number | string, cacheControl: string): Promise<void> {
+  const key = githubAvatarKey(kind, id)
+  sendAvatar(req, res, await avatarStore.get(key) ?? await keepGithubAvatar(avatarStore, kind, id).then(() => avatarStore.get(key)), cacheControl)
+}
+
+// What the generic path serves: a user's id, or a linked account's, each a v4
+// UUID (randomUUID); never a GitHub account's kept avatar, served by its own
+// path alone, an organization's to those whose team shows it.
+const USER_AVATAR = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 
 const MAX_JSON_BODY_BYTES = 4096
 
@@ -5171,6 +5185,58 @@ async function handleSetTeamNpmScopes(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, scopes: (await deps.db.listTeamNpmScopes())[teamId] ?? [] })
 }
 
+// Team `team`'s repositories, each once, as GitHub is asked of them for its icon.
+async function teamIconRepos(deps: ManagedHttpDeps, team: AdminTeam): Promise<SelectedRepo[]> {
+  const linked = new Set(team.repos.map(link => link.repoId))
+  return (await deps.db.listAllRepos()).filter(repo => linked.has(repo.repoId))
+}
+
+// GET /api/admin/teams/icons?teamId= — what team `teamId` may show as its
+// icon: the GitHub organizations owning its repositories, as GitHub tells them
+// now (`organizations`, each { id, login }), and the owners GitHub could not
+// be asked about (`unchecked`). Admin, read-only.
+async function handleTeamIcons(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string | null): Promise<void> {
+  const s = await readAdminSession(res, deps, cookie, { handed: true })
+  if (s == null) return
+  if (!teamId || teamId.length > 100) { sendJson(res, 400, { error: 'bad-request' }); return }
+  const team = (await deps.db.listTeams()).find(row => row.id === teamId)
+  if (team == null) { sendJson(res, 404, { error: 'no-team' }); return }
+  sendJson(res, 200, await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch))
+}
+
+// POST /api/admin/teams/set-icon — a team's icon. Body { teamId, organization }:
+// the login of a GitHub organization owning one of its repositories, as GitHub
+// tells it now, its avatar fetched again; or null for the default icon.
+// 400 not-team-organization where none of its repositories is that
+// organization's; 502 github-unavailable where GitHub could not tell of one.
+async function handleSetTeamIcon(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
+  const s = await adminMutation(req, res, deps, cookie, { handed: true })
+  if (s == null) return
+  const body = await readBodyFields(req, res)
+  if (!body) return
+  const { teamId, organization } = body
+  if (typeof teamId !== 'string' || (organization !== null && !isOrganizationLogin(organization))) { sendJson(res, 400, { error: 'bad-request' }); return }
+  const team = (await deps.db.listTeams()).find(row => row.id === teamId)
+  if (team == null) { sendJson(res, 404, { error: 'no-team' }); return }
+  let icon = null
+  if (organization !== null) {
+    const choices = await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch)
+    icon = choices.organizations.find(choice => choice.login.toLowerCase() === organization.toLowerCase()) ?? null
+    if (icon == null) {
+      if (choices.unchecked.length > 0) sendJson(res, 502, { error: 'github-unavailable' })
+      else sendJson(res, 400, { error: 'not-team-organization' })
+      return
+    }
+    await keepGithubAvatar(deps.avatarStore, 'user', icon.id)
+  }
+  if (await readAdminSession(res, deps, cookie) == null) return
+  if (!(await deps.db.setTeamIcon(teamId, icon, Date.now()))) { sendJson(res, 404, { error: 'no-team' }); return }
+  if (team.icon?.id !== icon?.id) {
+    await activity(deps, s.user, 'access', icon ? `set team ${team.name}'s icon to ${icon.login}` : `reset team ${team.name}'s icon`)
+  }
+  sendJson(res, 200, { ok: true, icon })
+}
+
 // Who reads npm packages now: a session with workspace access, its role and,
 // where they count for any of `names` it is asked about (npmScopesCount), the
 // npm scopes of its visible teams, else none: none are read for an unscoped
@@ -5983,7 +6049,16 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (path.startsWith(AVATAR_PREFIX)) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const id = path.slice(AVATAR_PREFIX.length)
-      if (AGENT_AVATARS.has(id) && AGENT_AVATAR.test(id)) { await serveAgentAvatar(req, res, avatarStore, id); return }
+      const agent = AGENT_AVATARS.has(id) ? AGENT_AVATAR.exec(id) : null
+      if (agent) { await serveGithubAvatar(req, res, avatarStore, agent[1] as GithubAvatar, agent[2]!, AGENT_AVATAR_CACHE); return }
+      // A team's icon (team-icons.ts): any organization's for an admin, who
+      // chooses them; one a team of theirs shows for anyone else.
+      const organization = Number(ORGANIZATION_AVATAR.exec(id)?.[1])
+      const user = workspaceSession!.user
+      if (organization && (user.role === 'admin' || await db.userCanReadTeamIcon(user.id, organization))) {
+        await serveGithubAvatar(req, res, avatarStore, 'user', organization, USER_AVATAR_CACHE); return
+      }
+      if (!USER_AVATAR.test(id)) { sendJson(res, 404, { error: 'no-avatar' }); return }
       await serveAvatar(req, res, avatarStore, id, url.searchParams.has('own') ? id : await db.getAvatarKey(id))
       return
     }
@@ -6238,6 +6313,14 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (path === TEAM_SET_NPM_SCOPES_PATH) {
       if (method !== 'POST') { send405(res, 'POST'); return }
       await handleSetTeamNpmScopes(req, res, deps, cookie); return
+    }
+    if (path === TEAM_ICONS_PATH) {
+      if (method !== 'GET') { send405(res, 'GET'); return }
+      await handleTeamIcons(res, deps, cookie, url.searchParams.get('teamId')); return
+    }
+    if (path === TEAM_SET_ICON_PATH) {
+      if (method !== 'POST') { send405(res, 'POST'); return }
+      await handleSetTeamIcon(req, res, deps, cookie); return
     }
     if (path === '/api/npm/reviews/latest') {
       if (method !== 'GET') { send405(res, 'GET'); return }

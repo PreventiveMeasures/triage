@@ -272,6 +272,67 @@ const teamFixtures = [
   },
 ]
 
+// The GitHub accounts owning the fixture repositories, as GitHub tells them,
+// and the icon each team shows (an organization's), in memory.
+const fixtureOwners = new Map([
+  ['example', { id: 70001, login: 'example', type: 'Organization' }],
+  ['acme', { id: 70002, login: 'acme', type: 'Organization' }],
+  ['tools', { id: 70003, login: 'tools', type: 'User' }],
+])
+const teamIcons = new Map<string, { id: number; login: string }>()
+const teamIconOf = (teamId: string) => {
+  const icon = teamIcons.get(teamId)
+  return icon ? { icon } : {}
+}
+
+// A team's icon choices: the organizations owning its repositories, as the
+// managed server tells them (http.ts handleTeamIcons).
+function teamIconChoices(team: (typeof teamFixtures)[number]) {
+  const owners = new Set(team.repoLinks.map(link => repoById(link.repoId)?.fullName.split('/')[0]?.toLowerCase() ?? ''))
+  const organizations = [...owners].flatMap(owner => {
+    const account = fixtureOwners.get(owner)
+    return account?.type === 'Organization' ? [{ id: account.id, login: account.login }] : []
+  })
+  return { organizations, unchecked: [] }
+}
+
+// The icon picker's reads and choices (admin only, as handleAdmin checks).
+async function serveTeamIconFixture(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<boolean> {
+  if (url.pathname === '/api/admin/teams/icons') {
+    if (method !== 'GET') { send405(res); return true }
+    const team = teamFixtures.find(candidate => candidate.id === url.searchParams.get('teamId'))
+    sendJson(res, team ? 200 : 404, team ? teamIconChoices(team) : { error: 'no-team' })
+    return true
+  }
+  if (url.pathname !== '/api/admin/teams/set-icon') return false
+  if (method !== 'POST') { send405(res); return true }
+  const body = await readJson(req) as { teamId?: string; organization?: string | null }
+  const team = teamFixtures.find(candidate => candidate.id === body.teamId)
+  if (!team) { sendJson(res, 404, { error: 'no-team' }); return true }
+  const icon = body.organization == null ? null
+    : teamIconChoices(team).organizations.find(organization => organization.login.toLowerCase() === body.organization!.toLowerCase())
+  if (icon === undefined) { sendJson(res, 400, { error: 'not-team-organization' }); return true }
+  if (icon) teamIcons.set(team.id, icon)
+  else teamIcons.delete(team.id)
+  for (const client of fixtureFeeds) client.write(teamsEvent())
+  sendJson(res, 200, { ok: true, icon })
+  return true
+}
+
+// An organization's avatar, a team's icon (`/api/avatar/org-<id>`): its
+// initial on a square, no CDN needed.
+function organizationAvatarFixture(url: URL, method: string, res: ServerResponse): boolean {
+  const id = method === 'GET' ? /^\/api\/avatar\/org-(\d{1,12})$/u.exec(url.pathname)?.[1] : undefined
+  if (id === undefined) return false
+  const account = [...fixtureOwners.values()].find(owner => owner.id === Number(id) && owner.type === 'Organization')
+  if (!account) { sendJson(res, 404, { error: 'no-avatar' }); return true }
+  const color = ['#7a5cc2', '#2f8f83'][account.id % 2]
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="${color}"/><text x="16" y="21.5" text-anchor="middle" font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="white">${account.login[0]!.toUpperCase()}</text></svg>`
+  res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' })
+  res.end(svg)
+  return true
+}
+
 // Whether a team's repository link reaches `item`: of its repository, within
 // its path, or of no directory there.
 function linkReaches(link: { repoId: number; path: string }, item: { repoId: number | null; repoDirectory?: string }): boolean {
@@ -345,6 +406,7 @@ const currentTeams = () => teamFixtures.map((team) => ({
   id: team.id,
   slug: team.slug,
   name: team.name,
+  ...teamIconOf(team.id),
   permissions: { dependencies: true, security: true },
   repos: team.repoLinks.map(link => ({ ...linkedRepo(link), path: link.path || null })),
   reports: teamReportRefs(team),
@@ -356,6 +418,7 @@ function adminTeams() {
     id: team.id,
     slug: team.slug,
     name: team.name,
+    ...teamIconOf(team.id),
     repos: team.repoLinks.map((link) => ({ ...linkedRepo(link), path: link.path })),
     members: team.memberIds.map((id) => {
       const user = userById(id)
@@ -1368,6 +1431,7 @@ async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: 
     return
   }
   if (url.pathname === '/api/admin/reports/set-opening' && method === 'POST') { await setFixtureOpening(req, res); return }
+  if (await serveTeamIconFixture(req, url, method, res)) return
   if (serveReportLocation(url, res) || serveRiskFixture(url, method, res) || serveRiskStasisFixture(url, method, res)) return
   if (url.pathname.startsWith('/api/admin/reports/')) {
     if (method !== 'GET') { send405(res); return }
@@ -1634,7 +1698,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return
   }
   if (url.pathname.startsWith('/api/auth/profile')) { void handleProfile(req, res, method, url.pathname).catch(() => sendJson(res, 400, { error: 'bad-request' })); return }
-  if (serveFixtureFeed(url.pathname, res) || serveBundleDependencyReview(url.pathname, res) || serveBundleValidation(url.pathname, method, res) || serveTeamReports(url, res) || serveNpmFixture(req, url, method, res) || appAvatarFixture(url, method, res)) return
+  if (serveFixtureFeed(url.pathname, res) || serveBundleDependencyReview(url.pathname, res) || serveBundleValidation(url.pathname, method, res) || serveTeamReports(url, res) || serveNpmFixture(req, url, method, res) || appAvatarFixture(url, method, res)
+    || organizationAvatarFixture(url, method, res)) return
   if (url.pathname === '/api/reports/query') {
     if (method !== 'POST') { send405(res); return }
     void handleReportQuery(req, res).catch(failingWith(res, 400, 'bad-body'))

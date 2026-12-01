@@ -446,6 +446,8 @@ sidebar-view-button[hidden] { display: none !important; }
 }
 
 .file-item.team-item .team-icon { flex-shrink: 0; color: var(--muted); }
+/* A team's organization avatar (team-avatar.css), a little past its 13px icon. */
+.team-avatar-frame { --team-avatar-bleed: 1px; }
 /* Managed bundle links: the indented report row, borderless. */
 .file-item.team-bundle-item > .file-name { border: 0; }
 

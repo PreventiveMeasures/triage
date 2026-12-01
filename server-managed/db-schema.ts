@@ -27,6 +27,9 @@ export const inUserTeamScope = (user: string, row: string) => `EXISTS (SELECT 1 
   JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
   WHERE tu.user_id = ${user} AND tr.repo_id = ${row}.repo_id AND ${withinTeamPath(`${row}.repo_directory`)})`
 
+// A team's icon (team-icons.ts), added to databases created before it.
+export const TEAM_ICON_COLUMNS = [['icon_github_id', 'INTEGER'], ['icon_login', 'TEXT']] as const
+
 // A report's opening (report-opening.ts), added to databases created before it.
 export const REPORT_OPENING_COLUMNS = [['confirmed_offered', 'INTEGER'], ['confirmed_default', 'INTEGER NOT NULL DEFAULT 0']] as const
 
@@ -224,7 +227,10 @@ CREATE INDEX IF NOT EXISTS finding_triage_event_finding_idx ON managed_finding_t
 CREATE INDEX IF NOT EXISTS finding_triage_event_actor_at_idx ON managed_finding_triage_event(actor_id, at);
 
 -- Teams group users + repos for access scoping. Hidden teams grant no access;
--- the two link tables below carry the many-many relations.
+-- the two link tables below carry the many-many relations. icon_github_id is
+-- the GitHub organization whose avatar the team shows (team-icons.ts), one
+-- owning a repository of the team when it was chosen; icon_login its login
+-- then, for display. Both NULL for the default icon.
 CREATE TABLE IF NOT EXISTS managed_team (
   id          TEXT PRIMARY KEY,
   slug        TEXT NOT NULL,
@@ -232,7 +238,9 @@ CREATE TABLE IF NOT EXISTS managed_team (
   hidden      INTEGER NOT NULL DEFAULT 0,
   dependency_review INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL
+  updated_at  INTEGER NOT NULL,
+  icon_github_id INTEGER,
+  icon_login  TEXT
 ) STRICT;
 
 -- Team <-> repo, many-many, with an OPTIONAL path (a subpath of the repo the

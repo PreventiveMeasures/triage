@@ -327,12 +327,21 @@ export interface TeamMember extends TeamUserPermissions {
   login: string
 }
 
-// A team with its links inlined, for the "Manage teams" page.
+// The GitHub organization whose avatar a team shows (team-icons.ts): its
+// numeric id, and its login as it was when chosen.
+export interface TeamIcon {
+  id: number
+  login: string
+}
+
+// A team with its links inlined, for the "Manage teams" page. `icon` only
+// where one is chosen.
 export interface AdminTeam {
   id: string
   slug: string
   name: string
   hidden: boolean
+  icon?: TeamIcon
   repos: TeamRepoLink[]
   members: TeamMember[]
 }
@@ -377,6 +386,8 @@ export interface UserTeam {
   id: string
   slug: string
   name: string
+  // Only where one is chosen.
+  icon?: TeamIcon
   dependencyReview?: boolean
   permissions: TeamUserPermissions
   cacheKey?: string
@@ -555,7 +566,11 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // Hiding preserves links but disables all grants and workspace access.
   setTeamHidden(id: string, hidden: boolean, now: number): Promise<boolean>
   deleteTeam(id: string): Promise<boolean>
-  getTeam(id: string): Promise<{ id: string; slug: string; name: string; hidden: boolean } | null>
+  getTeam(id: string): Promise<{ id: string; slug: string; name: string; hidden: boolean; icon?: TeamIcon } | null>
+  // Set the team's icon, or reset it to the default (null); false iff there is no such team.
+  setTeamIcon(id: string, icon: TeamIcon | null, now: number): Promise<boolean>
+  // Whether a non-hidden team of `userId` shows organization `githubId`'s avatar.
+  userCanReadTeamIcon(userId: string, githubId: number): Promise<boolean>
   listTeams(): Promise<AdminTeam[]>
   listUserOptions(): Promise<UserOption[]>
   // Current grants for manager content reads, writes, and repository pickers.
@@ -611,7 +626,7 @@ const BUNDLE_IN_TEAM_PATH_SQL = withinTeamPath('b.repo_directory')
 // `dependencyReview` where the user reviews dependencies in the team
 // (dependency-reviews.ts reviewsIn): one that reviews them, and a member
 // who manages, or triages and may see its dependencies; an admin in any.
-const USER_TEAMS_SQL = (user: string) => `SELECT t.id AS id, t.slug AS slug, t.name AS name,
+const USER_TEAMS_SQL = (user: string) => `SELECT t.id AS id, t.slug AS slug, t.name AS name, t.icon_github_id AS iconId, t.icon_login AS iconLogin,
     CASE WHEN t.dependency_review = 1 AND (u.role IN ('admin', 'manage') OR (u.role = 'triage' AND tu.view_dependencies = 1))
       THEN 1 ELSE 0 END AS dependencyReview,
     tu.view_dependencies AS dependencies, tu.view_security AS security
@@ -656,7 +671,7 @@ const BUNDLE_RENAMED_SQL = `(:rename = 1 AND (provenance = 'upload' OR (:provena
 
 // The rows a user's team catalog is built of (USER_TEAMS_SQL and the rest).
 type UserTeamRows = {
-  teams: { id: string; slug: string; name: string; dependencyReview: number; dependencies: number; security: number }[]
+  teams: { id: string; slug: string; name: string; iconId: number | null; iconLogin: string | null; dependencyReview: number; dependencies: number; security: number }[]
   scopes: { teamId: string; repoId: number; path: string; fullName: string }[]
   reports: {
     teamId: string; id: string; slug: string; filename: string; analyzer: string | null; sha256: string; bundleId: string | null; repoId: number
@@ -677,6 +692,10 @@ function reportCatalogKey(r: CatalogReportRow, role: string, links: string): str
   ])).digest('base64url')
 }
 
+// A team row's icon, as a team carries it: none where none is chosen.
+const teamIcon = (row: { iconId: number | null; iconLogin: string | null }): { icon?: TeamIcon } =>
+  row.iconId == null ? {} : { icon: { id: Number(row.iconId), login: row.iconLogin ?? '' } }
+
 // A user's team catalog from its rows, `links` the link reports' revision.
 function userTeams(teams: UserTeamRows['teams'], scopes: UserTeamRows['scopes'], links: string, reports: UserTeamRows['reports'], bundles: UserTeamRows['bundles']): UserTeam[] {
   const reportsByTeam = Map.groupBy(reports, r => r.teamId)
@@ -685,6 +704,7 @@ function userTeams(teams: UserTeamRows['teams'], scopes: UserTeamRows['scopes'],
     const teamScopes = scopes.filter(scope => scope.teamId === t.id)
     return {
       id: t.id, slug: t.slug, name: t.name,
+      ...teamIcon(t),
       ...(t.dependencyReview === 1 ? { dependencyReview: true } : {}),
       permissions: { dependencies: t.dependencies === 1, security: t.security === 1 },
       cacheKey: createHash('sha256').update(JSON.stringify([t.dependencies, t.security, links, teamScopes])).digest('base64url'),
@@ -1112,11 +1132,14 @@ function prepareStatements(db: ManagedSql) {
       SELECT id, CASE WHEN EXISTS (SELECT 1 FROM managed_team WHERE slug = candidate.slug) THEN id ELSE slug END,
              ?, ?, ? FROM candidate`),
     deleteTeamStmt: db.prepare(`DELETE FROM managed_team WHERE id = ?`),
-    selectTeamStmt: db.prepare(`SELECT id, slug, name, hidden FROM managed_team WHERE id = ?`),
+    selectTeamStmt: db.prepare(`SELECT id, slug, name, hidden, icon_github_id AS iconId, icon_login AS iconLogin FROM managed_team WHERE id = ?`),
     selectTeamByNameStmt: db.prepare(`SELECT id FROM managed_team WHERE name = ?`),
     renameTeamStmt: db.prepare(`UPDATE managed_team SET name = ?, updated_at = ? WHERE id = ?`),
     setTeamHiddenStmt: db.prepare(`UPDATE managed_team SET hidden = ?, updated_at = ? WHERE id = ?`),
-    selectTeamsStmt: db.prepare(`SELECT id, slug, name, hidden FROM managed_team ORDER BY name ASC`),
+    setTeamIconStmt: db.prepare(`UPDATE managed_team SET icon_github_id = ?, icon_login = ?, updated_at = ? WHERE id = ?`),
+    selectUserTeamIconStmt: db.prepare(`SELECT 1 AS shown FROM managed_team_user tu JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
+      WHERE tu.user_id = ? AND t.icon_github_id = ? LIMIT 1`),
+    selectTeamsStmt: db.prepare(`SELECT id, slug, name, hidden, icon_github_id AS iconId, icon_login AS iconLogin FROM managed_team ORDER BY name ASC`),
     selectTeamsForUserStmt: db.prepare(`${USER_TEAMS_SQL('?')} ORDER BY t.name ASC, t.id ASC`),
     selectUserTeamScopesStmt: db.prepare(`${USER_TEAM_SCOPES_SQL('?')} ORDER BY tr.team_id, tr.repo_id, tr.path`),
     selectUserTeamReportsStmt: db.prepare(`${USER_TEAM_REPORTS_SQL('?')} ORDER BY r.uploaded_at DESC, r.filename ASC, r.id ASC`),
@@ -1132,7 +1155,7 @@ function prepareStatements(db: ManagedSql) {
           WHERE s.id = ? AND s.expires_at > ?
        )
        SELECT v.id AS id, v.role AS role, v.catalog AS catalog, v.annotations AS annotations,
-              (SELECT json_group_array(json_object('id', x.id, 'slug', x.slug, 'name', x.name, 'dependencyReview', x.dependencyReview,
+              (SELECT json_group_array(json_object('id', x.id, 'slug', x.slug, 'name', x.name, 'iconId', x.iconId, 'iconLogin', x.iconLogin, 'dependencyReview', x.dependencyReview,
                         'dependencies', x.dependencies, 'security', x.security) ORDER BY x.name ASC, x.id ASC)
                  FROM (${USER_TEAMS_SQL('v.id')}) AS x) AS teams,
               (SELECT json_group_array(json_object('teamId', x.teamId, 'repoId', x.repoId, 'path', x.path, 'fullName', x.fullName)
@@ -1649,7 +1672,7 @@ function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
   }
 }
 
-type TeamRow = { id: string; slug: string; name: string; hidden: number }
+type TeamRow = { id: string; slug: string; name: string; hidden: number; iconId: number | null; iconLogin: string | null }
 type TeamRepoRow = { teamId: string; repoId: number; fullName: string; path: string | null }
 type TeamMemberRow = { teamId: string; userId: string; login: string; viewDependencies: number; viewSecurity: number }
 
@@ -1658,7 +1681,7 @@ type TeamMemberRow = { teamId: string; userId: string; login: string; viewDepend
 // workspace has.
 function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql) {
   const {
-    insertTeamStmt, selectTeamByNameStmt, renameTeamStmt, setTeamHiddenStmt, deleteTeamStmt, selectTeamStmt,
+    insertTeamStmt, selectTeamByNameStmt, renameTeamStmt, setTeamHiddenStmt, setTeamIconStmt, selectUserTeamIconStmt, deleteTeamStmt, selectTeamStmt,
     selectUserRepoScopesStmt, selectTeamsStmt, selectTeamsForUserStmt, selectUserTeamReportsStmt, selectUserTeamBundlesStmt, selectReportReadableStmt,
     selectReportPermsStmt, selectUserOptionsStmt, selectTeamReposStmt, selectTeamMembersStmt,
     upsertTeamRepoStmt, deleteTeamRepoStmt, deleteTeamRepoPathStmt, upsertTeamMemberStmt, deleteTeamMemberStmt,
@@ -1681,9 +1704,15 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
     async setTeamHidden(id: string, hidden: boolean, now: number): Promise<boolean> {
       return anyChanged(await setTeamHiddenStmt.run(hidden ? 1 : 0, now, id))
     },
-    async getTeam(id: string): Promise<{ id: string; slug: string; name: string; hidden: boolean } | null> {
+    async setTeamIcon(id: string, icon: TeamIcon | null, now: number): Promise<boolean> {
+      return anyChanged(await setTeamIconStmt.run(icon?.id ?? null, icon?.login ?? null, now, id))
+    },
+    async userCanReadTeamIcon(userId: string, githubId: number): Promise<boolean> {
+      return (await selectUserTeamIconStmt.get(userId, githubId)) != null
+    },
+    async getTeam(id: string): Promise<{ id: string; slug: string; name: string; hidden: boolean; icon?: TeamIcon } | null> {
       const row = (await selectTeamStmt.get(id)) as TeamRow | undefined
-      return row == null ? null : { id: row.id, slug: row.slug, name: row.name, hidden: row.hidden === 1 }
+      return row == null ? null : { id: row.id, slug: row.slug, name: row.name, hidden: row.hidden === 1, ...teamIcon(row) }
     },
     async listUserOptions(): Promise<UserOption[]> {
       return ((await selectUserOptionsStmt.all()) as UserOption[]).map((u) => ({ id: u.id, login: u.login, name: u.name, role: u.role }))
@@ -1732,6 +1761,7 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
       return teams.map((t) => ({
         id: t.id, slug: t.slug, name: t.name,
         hidden: t.hidden === 1,
+        ...teamIcon(t),
         repos: (reposByTeam.get(t.id) ?? []).map(r => ({ repoId: r.repoId, fullName: r.fullName, path: r.path })),
         members: (membersByTeam.get(t.id) ?? []).map(m => ({ userId: m.userId, login: m.login,
           dependencies: m.viewDependencies === 1, security: m.viewSecurity === 1 })),

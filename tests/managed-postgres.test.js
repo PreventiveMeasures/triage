@@ -2,6 +2,7 @@ import { checkLinkReports } from './_managed-link-reports.js'
 import { checkRepositoryAliases, checkRepositoryRenames } from './_managed-repository-aliases.js'
 import { checkManagedIssueFixes } from './_managed-issue-fixes.js'
 import { checkHiddenTeams } from './_managed-hidden-teams.js'
+import { checkTeamIcons } from './_managed-team-icons.js'
 import { checkReviewActivity } from './_managed-review-activity.js'
 import { checkViewSessions } from './_managed-view-sessions.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
@@ -163,6 +164,30 @@ test('Postgres migrates existing teams as visible and preserves hidden teams acr
   const reopened = await openPostgresManagedDb(connect)
   t.after(() => reopened.close())
   assert.equal((await reopened.getTeam('team')).hidden, true)
+})
+
+test('team icons on Postgres', async t => {
+  const { db } = await database(t)
+  await checkTeamIcons(db)
+})
+
+test('Postgres adds team icons to existing teams as none chosen, as a BIGINT that holds a GitHub id', async t => {
+  const { db, connect } = await database(t)
+  await db.createTeam('team', 'Team', 1)
+  const legacy = await connect()
+  try { await legacy.query('ALTER TABLE managed_team DROP COLUMN icon_github_id, DROP COLUMN icon_login; DELETE FROM managed_schema_version WHERE version = 39;') }
+  finally { await legacy.release() }
+  await db.close()
+  const upgraded = await openPostgresManagedDb(connect)
+  t.after(() => upgraded.close())
+  const read = await connect()
+  try {
+    const { rows } = await read.query(`SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'managed_team' AND column_name LIKE 'icon_%' ORDER BY column_name`)
+    assert.deepEqual(rows.map(row => [row.column_name, row.data_type]), [['icon_github_id', 'bigint'], ['icon_login', 'text']])
+  } finally { await read.release() }
+  assert.equal('icon' in await upgraded.getTeam('team'), false)
+  assert.equal(await upgraded.setTeamIcon('team', { id: 3_000_000_001, login: 'Acme' }, 2), true)
+  assert.deepEqual((await upgraded.getTeam('team')).icon, { id: 3_000_000_001, login: 'Acme' })
 })
 
 test('Postgres bundle provenance labels builds and keeps them from upload renames', async t => {

@@ -6,6 +6,7 @@ import { getPublicShare, publicSharePath } from '../../client/managed/public-sha
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
 import { managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from './managed-sidebar.js'
+import { teamIcon } from './team-icon.js'
 
 let pendingLanding = null
 
@@ -63,7 +64,7 @@ function teamCardTemplate(team, teams, session) {
   const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
     teamPageHref(team, teams, link.page), html`${appMarkup(link.icon)}<span>${link.label}</span>${countPill(link.count)}`))}</div>` : nothing
   return html`<div class="managed-team-card" role="group" aria-label=${team.name}>
-    <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
+    <span class="managed-team-icon" aria-hidden="true">${teamIcon(team, appMarkup(WORKSPACE_ICON_SVG))}</span>
     <div class="managed-team-copy">
       <strong class="managed-team-name">${team.name}</strong>
       ${teamRepositoriesTemplate(team, teams, session)}
