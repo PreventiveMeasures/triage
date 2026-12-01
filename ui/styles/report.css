@@ -406,6 +406,24 @@
   & svg { width: 13px; height: 13px; flex-shrink: 0; }
 }
 
+/* Too narrow for its tabs and their icons beside its name, a team's bar
+   shows the tabs by name alone, about as wide as they were before they had
+   icons, rather than setting them under its name sooner: below 50rem, or
+   64rem beside its findings' 200px bar (.status-bar, and its 2.5rem). A
+   size container for that, but in WCO, where the bar takes its width from
+   what it holds. */
+/* stylelint-disable-next-line media-feature-name-value-no-unknown */
+@media not all and (display-mode: window-controls-overlay) {
+  .team-slide-bar { container: team-bar / inline-size; }
+  .team-slide-bar:has(> .status-bar) { container-name: team-bar-status; }
+}
+@container team-bar (width < 50rem) {
+  .team-slide-tab svg { display: none; }
+}
+@container team-bar-status (width < 64rem) {
+  .team-slide-tab svg { display: none; }
+}
+
 .bundles-scan-button { flex-shrink: 0; }
 .bundles-scan-button[hidden] { display: none; }
 
