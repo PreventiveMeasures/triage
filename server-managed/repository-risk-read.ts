@@ -55,16 +55,20 @@ export type RepositoryArchived = Extract<RepositoryRiskLine, { type: 'repo'; arc
 // (`dependencies`), that its build is still to be made (`pending`), or why it
 // failed.
 // `lockfiles`, those its `lockfiles` names, from the repository's root,
-// where it names some: those its builds install from (namedLockfiles).
-export type StasisConfigRow = { path: string; lockfiles?: string[] } & ({ dependencies: StasisDependency[] } | { pending: true } | RiskFailure)
+// where it names some: those its builds install from (namedLockfiles). One
+// still to be made with what the last built of it on its branch installs
+// meanwhile (`dependencies`, of `lastBuilt`, its commit), where one was.
+export type StasisConfigRow = { path: string; lockfiles?: string[] } & ({ dependencies: StasisDependency[] } | { pending: true }
+  | { pending: true; dependencies: StasisDependency[]; lastBuilt: string } | RiskFailure)
 // A repository's stasis.config.json files, those of its `paths` alone, each
 // what Stasis reaches of it, or why they couldn't be listed.
 export type StasisConfigsRead = { configs: StasisConfigRow[] } | RiskFailure
 
 // A version, as Stasis tells those it installs, whatever its integrity.
 export const versionKey = ({ name, version }: { name: string; version: string }) => `${name}@${version}`
-// The versions a repository's Stasis builds made install (versionKey); none
-// of those still to be made, which aren't waited for.
+// The versions a repository's Stasis builds made install (versionKey): of
+// those still to be made, which aren't waited for, what the last built on
+// its branch installs, where one was.
 export const stasisVersions = (read: StasisConfigsRead | null): string[] => [...new Set(read && 'configs' in read
   ? read.configs.flatMap(config => 'dependencies' in config ? config.dependencies.map(versionKey) : []) : [])]
 // The paths of a repository's stasis.config.json files whose builds are still
@@ -74,7 +78,8 @@ export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read
 // A config's row of its read: a failed build told by its code (`detail`).
 export function stasisConfigRow(path: string, read: StasisRead): StasisConfigRow {
   if (read.status === 'ready') return { path, dependencies: read.dependencies }
-  return read.status === 'pending' ? { path, pending: true } : { path, error: 'stasis-failed', detail: read.error }
+  if (read.status === 'pending') return read.last ? { path, pending: true, dependencies: read.last.dependencies, lastBuilt: read.last.commit } : { path, pending: true }
+  return { path, error: 'stasis-failed', detail: read.error }
 }
 
 // A repository opened at its default branch's head (`commit`): its lockfiles,

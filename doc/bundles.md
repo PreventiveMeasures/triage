@@ -211,7 +211,11 @@ A failed build counts as a file that couldn't be read.
 A build takes minutes and the scan doesn't wait for it: the page asks for builds still to be made every 30 seconds while it is open, as a dependency review's page does, and a build no page asks for again is given up after 2 minutes.
 A build is made with the admin's own GitHub token, after any a dependency review asked for.
 
+While a configuration's build at the commit read is still to be made, the scan uses the last build made of it on that branch, where there is one: its line says `Building…` with how many packages that build installs and its commit, and the Stasis metric still counts it as to be made.
+A dependency review never does: it holds to the build of its own commit.
+
 The packages and advisories then have a **Stasis** kind before Prod and Dev: the versions a build installs.
+The kind picked on Advisories or Packages is kept when switching between them, except where the other has no such kind (Actions on Packages); until one is picked, Advisories shows Prod and Packages All.
 Malware and a mirror's copy that differs from npm's show in it too, as in every kind.
 
 ### What it sends upstream

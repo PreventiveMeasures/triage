@@ -9,7 +9,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
 import { TOLD_ROWS, toldFinding } from '../server-managed/repository-risk-assess.ts'
-import { namedLockfiles } from '../server-managed/repository-risk-read.ts'
+import { namedLockfiles, stasisBuilding, stasisConfigRow, stasisVersions } from '../server-managed/repository-risk-read.ts'
 import { queue } from '../server-managed/queue.ts'
 import { readyingDownloads } from '../server-managed/scan-downloads.ts'
 import { isTestFixture, lockedPackages, yarnManifests } from '../server-managed/locked-packages.ts'
@@ -1425,4 +1425,13 @@ test('what a scan told whole of a repository, but its Dependabot alerts, is kept
   assert.equal((await alice.read([{ repoId: 1, fullName: 'org/one' }])).size, 0, 'its access gone, forgotten')
   assert.equal(await shown({ 1: repo }, alice), 0)
   assert.equal(await shown({ 1: repo }, alice), 3, 'kept again once read whole')
+})
+
+test('a stasis.config.json whose build at the commit read is still to be made tells what the last built of it on its branch installs meanwhile, its commit with it, the build still watched', () => {
+  const last = { commit: 'b'.repeat(40), dependencies: [{ name: 'ms', version: '2.1.3' }] }, path = 'apps/web/stasis.config.json'
+  const row = stasisConfigRow(path, { status: 'pending', last })
+  assert.deepEqual(row, { path, pending: true, dependencies: last.dependencies, lastBuilt: last.commit })
+  assert.deepEqual(stasisConfigRow(path, { status: 'pending' }), { path, pending: true }, 'none built before: nothing meanwhile')
+  const read = { configs: [row] }
+  assert.deepEqual([stasisVersions(read), stasisBuilding(read)], [['ms@2.1.3'], [path]], 'its versions Stasis\'s meanwhile, its build still watched')
 })

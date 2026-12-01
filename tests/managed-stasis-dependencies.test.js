@@ -51,7 +51,8 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   one.builds.shift().resolve(dependencies)
   await one.settled()
   assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies })
-  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[key(head), dependencies]], 'its versions, nothing else of the lockfile built')
+  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[key(head), dependencies], [`1\0${STASIS_DEPENDENCIES_READ}\0last\0release\0${config}`, { commit: head }]],
+    'its versions, nothing else of the lockfile built; and the commit it is of, as its branch\'s last built')
   // Another instance, cold: kept beyond the one that built it; what is kept that isn't one, built again.
   const other = reader({ store: one.store })
   assert.deepEqual(await other.read(1, head, config), { status: 'ready', dependencies })
@@ -60,6 +61,32 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   assert.equal(other.builds.length, 0, 'built by none again')
   one.store.kept.set(key(base), { at: Date.now(), value: [{ name: 'x', version: '1.0.0', patch: 1 }] })
   assert.deepEqual(await other.read(1, base, config), pending)
+})
+
+test('the last built of a stasis.config.json on a branch is told, for a risk scan to show while a later commit\'s is still to be made; none of another branch or file, nor of a build told no branch', async () => {
+  const one = reader()
+  assert.equal(await one.last(1, 'main', config), null, 'none built')
+  one.build([want(base)])
+  await tick()
+  one.builds.shift().resolve([dep('ms', '2.1.2')])
+  await one.settled()
+  assert.equal(await one.last(1, 'main', config), null, 'a build told no branch')
+  // Built again, told its branch this time.
+  one.store.kept.delete(key(base))
+  one.build([want(base, { branch: 'main' })])
+  await tick()
+  one.builds.shift().resolve([dep('ms', '2.1.3')])
+  await one.settled()
+  assert.deepEqual(await one.last(1, 'main', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
+  assert.equal(await one.last(1, 'release', config), null, 'another branch\'s')
+  assert.equal(await one.last(1, 'main', 'other/stasis.config.json'), null, 'another file\'s')
+  assert.equal(await one.last(2, 'main', config), null, 'another repository\'s')
+  one.build([want(head, { branch: 'main' })])
+  await tick()
+  one.builds.shift().resolve([dep('ms', '2.1.4')])
+  await one.settled()
+  assert.equal((await one.last(1, 'main', config)).commit, head, 'the one built last')
+  assert.equal((await reader({ store: one.store }).last(1, 'main', config)).commit, head, 'kept beyond the instance')
 })
 
 test('those asked for while one is built wait, and follow it at once: the one of highest priority first, then the one asked for last, each with its latest asker\'s token and branch', async () => {

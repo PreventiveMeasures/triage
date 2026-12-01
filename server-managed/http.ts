@@ -3638,7 +3638,9 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
   reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, priority: 0 }])
-  return read
+  // Meanwhile, what the last built of it on its branch reached, where one was.
+  const last = branch ? await reader.last(repo.repoId, branch, config) : null
+  return last && last.commit !== commit ? { status: 'pending', last } : read
 }
 
 // GET /api/admin/repositories/risk/stasis?repoId=&commit=&path=…: what

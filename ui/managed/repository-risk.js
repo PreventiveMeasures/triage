@@ -191,8 +191,10 @@ const STASIS_POLL_MS = 30_000
 const STASIS_ASKED = 50
 // A stasis.config.json as a scan tells it (repository-risk-read.ts
 // StasisConfigRow): the versions its build installs (`dependencies`, null
-// till told), or that the build is still to be made, or why it failed.
-const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, pending: config.pending === true,
+// till told), or that the build is still to be made, with what the last
+// built of it on its branch installs meanwhile where one was (`dependencies`
+// of `lastBuilt`, its commit), or why it failed.
+const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, pending: config.pending === true, lastBuilt: config.lastBuilt ?? null,
   error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null })
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
@@ -384,7 +386,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true }, _packageKind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true } }
@@ -392,8 +394,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   constructor() {
     super()
-    // _state: idle, running, stopped or done. _kind: the advisories' KINDS,
-    // _packageKind the packages', _actionKind the Actions tab's, and
+    // _state: idle, running, stopped or done. _kind: the KINDS of advisories
+    // and packages alike, as picked on either, each tab's own (_kindShown,
+    // _packageKindShown) till one is, or where it has no such kind;
+    // _actionKind the Actions tab's, and
     // _actionFilter its ACTION_FILTERS. _tab:
     // advisories, packages or actions; _files: FILE_TABS' tab shown, hidden
     // till _filesOpen, of all repositories or of those with what couldn't be
@@ -405,7 +409,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // team's Risk tab: its scope alone, scanned once it shows. Its host
     // wires its tooltips there (`installTooltips`, as revision-select.js
     // takes them), which this bundle can't: render.js wires Manage's.
-    Object.assign(this, { selection: null, team: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: 'production', _packageKind: 'all', _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    Object.assign(this, { selection: null, team: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -875,8 +879,16 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Whether a scan told of stasis.config.json files; the package and
   // advisory kinds shown, Stasis's given up where it didn't.
   _hasStasis() { return [...this._repos.values()].some(repo => repo.stasis && (repo.stasis.error || repo.stasis.configs.size > 0)) }
-  _packageKindShown() { return this._packageKind === 'stasis' && !this._hasStasis() ? 'all' : this._packageKind }
-  _kindShown() { return this._kind === 'stasis' && !this._hasStasis() ? 'production' : this._kind }
+  // The kind picked on either tab, where the tab has it, else its own: All
+  // of packages, which have no Actions, and Prod of advisories.
+  _packageKindShown() {
+    const kind = this._kind ?? 'all'
+    return Object.hasOwn(withStasis(KINDS, this._hasStasis()), kind) ? kind : 'all'
+  }
+  _kindShown() {
+    const kind = this._kind ?? 'production'
+    return Object.hasOwn(withStasis(ADVISORY_KINDS, this._hasStasis()), kind) ? kind : 'production'
+  }
 
   // Each stasis.config.json told, with its repository.
   _stasisConfigs() { return [...this._repos.values()].flatMap(repo => [...repo.stasis?.configs.values() ?? []].map(config => ({ repo, config }))) }
@@ -910,7 +922,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // a repository's couldn't be listed.
   _stasisCounts() {
     const configs = this._stasisConfigs().map(({ config }) => config)
-    return { total: configs.length, built: configs.filter(config => config.dependencies).length, pending: configs.filter(config => config.pending).length,
+    return { total: configs.length, built: configs.filter(config => config.dependencies && !config.pending).length, pending: configs.filter(config => config.pending).length,
       failed: configs.filter(config => config.error).length + [...this._repos.values()].filter(repo => repo.stasis?.error).length }
   }
 
@@ -926,7 +938,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const why = [...this._repos.values()].flatMap(repo => repo.stasis?.error ? [`${repo.fullName}: ${errorText(repo.stasis.error)}`]
       : [...repo.stasis?.configs.values() ?? []].filter(config => config.error).map(config => `${repo.fullName}/${config.path}: ${errorText(config.error)}${config.detail ? ` (${config.detail})` : ''}`))
     return html`<p class="risk-stasis" role="status"><span class="risk-icon" aria-hidden="true"><img src="./stasis.svg" alt=""></span>
-      ${pending > 0 ? html`<span>Stasis is still building ${plural(pending, 'project')}.</span>
+      ${pending > 0 ? html`<span>Stasis is still building ${plural(pending, 'project')}${this._stasisConfigs().some(({ config }) => config.pending && config.dependencies)
+        ? '; the last builds made of them are shown meanwhile' : ''}.</span>
         <span class="risk-builds" role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${made}><span
           style=${styleMap({ width: `${total ? made / total * 100 : 0}%` })}></span></span><span class="risk-builds-n">${formatCount.format(made)}/${formatCount.format(total)}</span>` : nothing}
       ${failed > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${why.join('\n')}>${plural(failed, 'build')} failed</span>` : nothing}
@@ -1365,7 +1378,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (!stasis) return nothing
     if (stasis.error) return html`<li><span class="mono">stasis.config.json</span><span class="risk-lockfile-meta">${failure(stasis)}</span></li>`
     return [...stasis.configs.values()].map(config => html`<li>${this._fileLink(repo, config.path)}<span class="risk-lockfile-meta">${config.error ? failure(config)
-      : config.pending ? html`<span class="risk-pending">Building…</span>` : `${formatCount.format(config.dependencies.length)} packages`}</span></li>`)
+      : config.pending ? html`<span class="risk-pending">Building…</span>${config.dependencies ? html` · <span data-tooltip=${`As built at ${config.lastBuilt}, the last made on its branch, till this commit’s is`}>${
+        plural(config.dependencies.length, 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>` : nothing}`
+      : `${formatCount.format(config.dependencies.length)} packages`}</span></li>`)
   }
 
   // Whether a repository, or a file of it on `tab` (FILE_TABS), couldn't be
@@ -1405,7 +1420,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
-      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => { this._packageKind = each })}
+      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => { this._kind = each })}
         ${this._filterToggle(kind, () => all.filter(row => ofKind(row, kind, reach)))}
         ${this._search(rows.length, counts[kind], 'packages')}`)}
       ${kind === 'stasis' ? this._stasisNote() : nothing}
