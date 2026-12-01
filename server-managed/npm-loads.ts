@@ -7,10 +7,11 @@ import { Buffer } from 'node:buffer'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CompressionError, decompress } from '@preventive/archive/compression.js'
+import { npmTokenFor } from '../common/npm-token.js'
 import { encodeBrotli } from './brotli.ts'
 import { keptBriefly } from './kept-briefly.ts'
 import { MAX_NPM_PACKAGE_BYTES, MAX_NPM_PACKAGE_FILES, NPM_REGISTRY, NpmPackageError, type NpmPackageFile, type NpmVersionDocument, type TarReading,
-  askUpstream, npmExecutablePaths, npmFileRows, npmPublishTime, npmToken, readNpmTar } from './npm-packages.ts'
+  askUpstream, npmExecutablePaths, npmFileRows, npmPublishTime, readNpmTar } from './npm-packages.ts'
 import { keepFile, readKeptFile, upstreamCachePath } from './upstream-cache.ts'
 
 // The tar stream a package's files may come in, headers and padding included.
@@ -142,10 +143,9 @@ function npmCachePath(hash: string): string | null {
   return join(root, '_cacache', 'content-v2', 'sha512', hex.slice(0, 2), hex.slice(2, 4), hex.slice(4))
 }
 
-// The version's tarball from the registry, at the package's own path: with
-// the token only for a private version, and its size bounded as it arrives.
-async function downloadTarball(url: string, isPrivate: boolean): Promise<Buffer> {
-  const token = isPrivate ? npmToken() : null
+// The version's tarball from the registry, at the package's own path, its
+// size bounded as it arrives.
+async function downloadTarball(url: string, token: string | null): Promise<Buffer> {
   const bytes = await askUpstream(url, { headers: token ? { authorization: `Bearer ${token}` } : {}, limit: MAX_TAR_BYTES, ms: TARBALL_TIMEOUT_MS, absent: [401, 403, 404] })
     .catch((err: unknown) => { throw err instanceof NpmPackageError && err.message === 'upstream-too-large' ? new NpmPackageError(413, 'package-too-large') : err })
   if (bytes === null) throw new NpmPackageError(404, 'package-not-found')
@@ -169,7 +169,7 @@ async function readTarball(doc: NpmVersionDocument): Promise<Uint8Array> {
       if (bytes && await hashedAs(bytes, expected, shasum)) return bytes
     }
   }
-  const bytes = await downloadTarball(url, doc.private)
+  const bytes = await downloadTarball(url, doc.private ? npmTokenFor(doc.name) : null)
   if (!await hashedAs(bytes, expected, shasum)) throw new NpmPackageError(502, 'upstream-invalid')
   if (kept !== null) await keepFile(kept, bytes)
   return bytes

@@ -2,7 +2,7 @@
 
 The npm package viewer opens any published npm package version to read and review: its facts, files, code, risk, and changes against another version.
 Public packages are open to every workspace reader.
-Private packages need the server's `NPM_TOKEN` and a team that lists their scope.
+Private packages need a server [npm token](#npm-tokens) for their scope and a team that lists it.
 A private package's name never reaches Socket or OSV, and [Privacy](#privacy) lists all that is ever kept of it.
 
 ## Opening a package
@@ -123,11 +123,20 @@ The score is out of 100, with four levels:
 
 - Anyone with workspace access can read public packages.
 - A version is public only when npm's registry answers for it without credentials.
-- A private package needs the server's `NPM_TOKEN` (the one bundle builds use) and a reader who is an admin, a manager, or a member of a visible team that lists the package's scope.
+- A private package needs a server npm token for its scope (the one bundle builds use) and a reader who is an admin, a manager, or a member of a visible team that lists the package's scope.
 - Admins set a team's scopes in **Manage → Teams → npm scopes**.
 - Scopes are lowercase, with `@` added when typed without one.
 - Scope changes are recorded in the activity history, and a team's scopes are removed with it.
 - Readers with private access try the registry anonymously first, and retry a scoped package with the token.
+
+### npm tokens
+
+A scoped package `@acme-corp/x` is read with the first of these the server has set:
+
+1. Its scope's own: `ACME_CORP_NPM_TOKEN`, then `NPM_TOKEN_ACME_CORP` (the scope uppercased, `.` and `-` as `_`).
+2. `PREVENTIVE_MEASURES_NPM_TOKEN`, `STASIS_NPM_TOKEN`, `NPM_TOKEN`, for every scope, as `@preventive/upstream` reads them; neither of the first two is ever a scope's own.
+
+The viewer, risk and bundle builds pick a token the same way.
 - Access is checked on every request, and again after the registry answers; a reader who lost private access meanwhile gets 404.
 - Streamed pretty-printed files recheck access before each file and stop when it is lost; a comparison rechecks once it is worked out.
 - Line counts asked for many versions at once get the same checks as one, each version on its own.
@@ -138,7 +147,7 @@ The score is out of 100, with four levels:
 
 ## Privacy
 
-- Registry documents are kept only as npm answered them anonymously; none read with `NPM_TOKEN` is kept.
+- Registry documents are kept only as npm answered them anonymously; none read with a token is kept.
 - Tarballs, including those bundle builds and private reads fetch with the token, can be kept in upstream's tarball cache on disk (off Vercel).
 - A kept tarball is served only when it matches the sha512, and the shasum where npm lists one, named by the reader's own access-checked registry answer, which is the anonymous one for a public version; a downloaded one is held to them alike.
 - A private version's unpacked files, pretty-printed copies and rename diffs are never kept.
@@ -155,7 +164,7 @@ The score is out of 100, with four levels:
 
 | Service | Asked for | Credentials |
 | --- | --- | --- |
-| npm registry | Version documents, version lists, tarballs, provenance statements, and audit advisories for every version | None; `NPM_TOKEN` only as the private-access retry above |
+| npm registry | Version documents, version lists, tarballs, provenance statements, and audit advisories for every version | None; an npm token only as the private-access retry above |
 | npm downloads API | Daily downloads over the last year | None |
 | GitHub | Repository figures, tags at the publish commit, and repository advisories, for public repositories only | The reader's own token where they have one; tags are not asked for without one |
 | OSV | Advisories and malicious-package records the registry lacks | None; public packages only |

@@ -60,7 +60,8 @@ export function registry(t, packages) {
     if (url === ADVISORIES) return Promise.resolve(Response.json({}))
     if (url === OSV) return Promise.resolve(osvNone(init))
     for (const { doc, tgz, private: secret, versions, time: times = {} } of packages) {
-      if (secret && auth !== `Bearer ${process.env['NPM_TOKEN']}`) continue
+      // A private one is read with NPM_TOKEN, or with the token it names.
+      if (secret && auth !== `Bearer ${typeof secret === 'string' ? secret : process.env['NPM_TOKEN']}`) continue
       if (url === `${REGISTRY}/${doc.name}/${encodeURIComponent(doc.version)}` || url === `${REGISTRY}/${doc.name}/latest`) return Promise.resolve(Response.json(doc))
       if (url === `${REGISTRY}/${doc.name}`) {
         const listed = versions ?? [doc.version]
@@ -76,9 +77,9 @@ export function registry(t, packages) {
   return calls
 }
 
-// The server's npm token, for a test.
-export function withToken(t, token = 'server-token') {
-  const previous = process.env['NPM_TOKEN']
-  process.env['NPM_TOKEN'] = token
-  t.after(() => { if (previous === undefined) delete process.env['NPM_TOKEN']; else process.env['NPM_TOKEN'] = previous })
+// A server npm token, for a test.
+export function withToken(t, token = 'server-token', name = 'NPM_TOKEN') {
+  const previous = process.env[name]
+  process.env[name] = token
+  t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous })
 }

@@ -147,7 +147,7 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   // Upstream's disk cache keeps the npm tarballs and version documents, and
   // the repo's tree, in `cacheDir`; without one (Vercel), what it downloads
   // of npm is kept in `instanceDir` (cacheOf), where one is given. This fresh
-  // worker inherits no application credentials but NPM_TOKEN.
+  // worker inherits no application credentials but the npm tokens (workerEnv).
   setCacheDir(cacheDir ?? false)
   progress('build')
   // Entries stasis.config.json lists are built from its directory, where
