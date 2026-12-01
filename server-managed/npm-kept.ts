@@ -167,7 +167,7 @@ export const githubTagStore = <T>(db: UpstreamCacheStore, debug = false): KeptSt
 const HISTORY_PAGE_KEPT_MS = 30 * 24 * 60 * 60_000
 export const historyPageStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/history', HISTORY_PAGE_KEPT_MS, debug)
 // What the Pulse's walks of a repository's year found (pulse-walk.ts
-// keptWalk), gzipped, kept as its history's pages are.
+// keptWalk), as the history pages holding it, kept as those pages are.
 export const pulseWalkStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/pulse-walk', HISTORY_PAGE_KEPT_MS, debug)
 // The pull requests squashed into a repository's commits, by the commit
 // (repository-squashes.ts squashedPulls): kept as its history's pages are.
