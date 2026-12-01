@@ -317,7 +317,7 @@ test('a scan whose parts go on finding nothing more stops, rather than asking ag
   assert.equal(page._packages.get('debug@4.4.0\0').risk.stale.assessedAt, 1, 'what was told kept')
 })
 
-test('a scan\'s first part asks for what the server kept of the last, shown at once and said when it was scanned, till each repository is read anew; its progress of those read anew alone', async t => {
+test('a scan\'s first part asks for what the server kept of the last, shown at once, no line saying when it was scanned shifting the page, till each repository is read anew; its progress of those read anew alone', async t => {
   const at = Date.now() - 3 * 60 * 60_000
   const keptLines = [{ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'debug', version: '4.4.0', source: 'registry' }] },
@@ -326,7 +326,7 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   Object.assign(page, { _state: 'running', _tab: 'packages', _filter: 'all' })
   for (const told of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, ...keptLines.map(line => ({ ...line, kept: at }))]) page._apply(told)
   let text = templateText(page.render())
-  assert.match(text, /<p class="msg" role="status" data-tooltip=[^>]+>Shown as scanned 3 hours ago; reading 1 repository again…<\/p>/u)
+  assert.doesNotMatch(text, /Shown as scanned|ago;/u, 'no line saying when')
   assert.match(text, /debug<span class="risk-version">@4\.4\.0/u, 'its packages shown')
   assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [0, 0, 0], 'none read anew yet')
   for (const line of keptLines) page._apply(line)
@@ -335,7 +335,7 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   assert.deepEqual([page._counts().reposRead, page._counts().lockfilesRead, page._told()], [1, 1, 3])
   page._state = 'stopped'
   page._apply({ ...keptLines[0], id: 2, kept: at })
-  assert.match(templateText(page.render()), />Shown as scanned 3 hours ago; 1 repository not read again\.<\/p>/u, 'stopped before it was')
+  assert.doesNotMatch(templateText(page.render()), /Shown as scanned/u, 'stopped before it was, none either')
 
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {

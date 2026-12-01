@@ -1184,7 +1184,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <h1 class="sr-only">Repository risk</h1>`}
       ${team ? nothing : this._scopeBar()}
       ${this._progress()}
-      ${this._keptNote()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}
         ${this._packages.size === 0 && this._actions.files.size === 0 ? nothing
@@ -1319,16 +1318,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
           style=${styleMap({ width: `${some / scale * 100}%` })}></span>`)}</span>
       </span>`
     })}</div>${this._scanControl()}${this._filesToggle()}</div>`
-  }
-
-  // While repositories are shown as the server kept them, when the oldest of
-  // them was read, and how many are still to be read anew.
-  _keptNote() {
-    const kept = this._derived('kept', () => [...this._repos.values()].flatMap(repo => repo.kept === null ? [] : [repo.kept]), true)
-    if (kept.length === 0) return nothing
-    const at = Math.min(...kept), count = plural(kept.length, 'repository', 'repositories')
-    return html`<p class="msg" role="status" data-tooltip=${`As scanned ${new Date(at).toLocaleString('en-US')}`}>Shown as scanned ${ago(at)}; ${this._state === 'running'
-      ? `reading ${count} again…` : `${count} not read again.`}</p>`
   }
 
   _pending(running, otherwise) {
