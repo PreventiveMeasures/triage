@@ -55,6 +55,12 @@ export function keptTeamTab(state, team) {
   return state.currentManagedTeam != null && state.currentManagedTeam !== team.id && kind && managedTeamTabShown(team, state.managedSession, kind) ? kind : null
 }
 
+// The bundle a team's report is of (its `bundleId`), as the team's catalog
+// lists it; null where it names none of the team's.
+export function managedReportBundle(team, report) {
+  return report.bundleId == null ? null : team.bundles?.find(bundle => bundle.id === report.bundleId) ?? null
+}
+
 // Teams as the sidebar and the landing list them: most reports first, then
 // most repositories (a team of repositories alone, with no reports yet), and
 // otherwise in the catalog's order.

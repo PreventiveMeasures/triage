@@ -93,7 +93,7 @@ function bundleCommitInfo(info) {
 const teamIcon = icon => Number.isSafeInteger(icon?.id) && icon.id > 0 && typeof icon.login === 'string' ? { id: icon.id, login: icon.login } : null
 
 // GET /api/teams → the signed-in user's teams, each with its icon where one is chosen, its repos and the reports and bundles
-// attached to them ([{ id, slug, name, icon?: { id, login }, repos: [{ repoId, fullName, path }], reports: [{ id, slug, filename, analyzer, repoFullName, repoDirectory }],
+// attached to them ([{ id, slug, name, icon?: { id, login }, repos: [{ repoId, fullName, path }], reports: [{ id, slug, filename, analyzer, repoFullName, repoDirectory, findings?, bundleId? }],
 // bundles: [{ id, slug, integrity, filename, byteSize, repoId, repoDirectory, repoFullName, commitInfo }] }]), or [] when
 // unauthenticated. A failed background refresh keeps the provided fallback.
 // Kept on `state.managedTeams` and shown in the
@@ -122,8 +122,8 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
           .filter((r) => r != null && typeof r.id === 'string' && typeof r.filename === 'string')
           .map((r) => ({ id: r.id, slug: r.slug, filename: r.filename, visible: r.visible !== false,
             ...(r.analyzer === null || typeof r.analyzer === 'string' ? { analyzer: r.analyzer } : {}),
-            repoFullName: typeof r.repoFullName === 'string' ? r.repoFullName : '',
-            repoDirectory: typeof r.repoDirectory === 'string' ? r.repoDirectory : '',
+            repoFullName: typeof r.repoFullName === 'string' ? r.repoFullName : '', repoDirectory: typeof r.repoDirectory === 'string' ? r.repoDirectory : '',
+            ...(Number.isSafeInteger(r.findings) && r.findings >= 0 ? { findings: r.findings } : {}), ...(typeof r.bundleId === 'string' ? { bundleId: r.bundleId } : {}),
             ...(typeof r.cacheKey === 'string' ? { cacheKey: r.cacheKey } : {}),
           }))
         : [],

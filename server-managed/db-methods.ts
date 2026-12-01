@@ -368,6 +368,8 @@ export interface UserTeamReport {
   repoFullName: string | null
   repoDirectory: string
   cacheKey: string
+  // The bundle it is linked to, where that is one of the team's.
+  bundleId?: string
 }
 export interface UserTeamBundle {
   visible: boolean
@@ -702,6 +704,8 @@ function userTeams(teams: UserTeamRows['teams'], scopes: UserTeamRows['scopes'],
   const bundlesByTeam = Map.groupBy(bundles, b => b.teamId)
   return teams.map((t) => {
     const teamScopes = scopes.filter(scope => scope.teamId === t.id)
+    // A report's bundle, named where it is one of the team's own.
+    const teamBundles = new Set((bundlesByTeam.get(t.id) ?? []).map(b => b.id))
     return {
       id: t.id, slug: t.slug, name: t.name,
       ...teamIcon(t),
@@ -711,7 +715,8 @@ function userTeams(teams: UserTeamRows['teams'], scopes: UserTeamRows['scopes'],
       repos: teamScopes.map(scope => ({ repoId: scope.repoId, fullName: scope.fullName, path: scope.path || null }))
         .toSorted((a, b) => a.fullName.localeCompare(b.fullName) || (a.path ?? '').localeCompare(b.path ?? '')),
       reports: (reportsByTeam.get(t.id) ?? []).map(r => ({ id: r.id, slug: r.slug, filename: r.filename, visible: r.visible === 1,
-        analyzer: r.analyzer, repoFullName: r.repoFullName, repoDirectory: r.repoDirectory, cacheKey: reportCatalogKey(r, r.role, links) })),
+        analyzer: r.analyzer, repoFullName: r.repoFullName, repoDirectory: r.repoDirectory, cacheKey: reportCatalogKey(r, r.role, links),
+        ...r.bundleId !== null && teamBundles.has(r.bundleId) ? { bundleId: r.bundleId } : {} })),
       bundles: (bundlesByTeam.get(t.id) ?? []).map(b => ({ id: b.id, slug: b.slug, integrity: b.integrity, filename: b.filename, visible: b.visible === 1,
         kind: b.kind, byteSize: b.byteSize, repoId: b.repoId, repoDirectory: b.repoDirectory, repoFullName: b.repoFullName, provenance: b.provenance })),
     }

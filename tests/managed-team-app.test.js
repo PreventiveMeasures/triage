@@ -89,11 +89,11 @@ async function fixture(t) {
     reads.push(id)
     return Promise.resolve(store.failing ? null : blobs.get(id) ?? null)
   } }
-  async function seed(id, directory, body, visible = true) {
+  async function seed(id, directory, body, visible = true, bundleId = null) {
     const bytes = Buffer.from(JSON.stringify(body))
     blobs.set(id, bytes)
     await db.insertReport({ id, filename: `${id}.json`, analyzer: null, contentType: 'application/json', repoId: 1, repoDirectory: directory, visible,
-      byteSize: bytes.length, sha256: bytes.toString('base64'), uploadedBy: sessions.admin.userId, bundleId: null, bundleIntegrity: null }, Date.now())
+      byteSize: bytes.length, sha256: bytes.toString('base64'), uploadedBy: sessions.admin.userId, bundleId, bundleIntegrity: bundleId }, Date.now())
   }
   for (const team of ['app', 'mixed', 'code', 'empty']) {
     await db.createTeam(team, team, Date.now())
@@ -253,4 +253,24 @@ test('the client keeps only well-formed App classifications from the catalog', a
   assert.deepEqual(kept.slice(0, 6), [{ appMode: true, appFindings: 3 }, { appMode: false }, { appMode: false, appReports: 0, findings: 4 }, { appMode: false, appReports: 2 },
     { appMode: false }, { appMode: false }], 'malformed counts are dropped, leaving the team expanded')
   assert.ok(kept.slice(6).every(value => value === undefined), 'malformed or missing classifications leave the team expanded')
+})
+
+test('the team catalog counts each published report\'s findings, and names its bundle where that is one of its team\'s', async t => {
+  const h = await fixture(t)
+  for (const [id, directory] of [['code-bundle', 'code'], ['app-bundle', 'app']]) {
+    await h.db.insertBundle({ id, integrity: id, filename: `${id}.stasis`, kind: 'stasis', byteSize: 12, repoId: 1, repoDirectory: directory, uploadedBy: null }, Date.now())
+  }
+  await h.seed('code-linked', 'code', { findings: [source('U'), source('V'), source('W')] }, true, 'code-bundle')
+  await h.seed('code-foreign', 'code', { findings: [] }, true, 'app-bundle')
+  await h.seed('code-hidden', 'code', { findings: [source('X')] }, false)
+  // An admin in the team, who sees its hidden reports too.
+  await h.db.setTeamMember('code', h.sessions.admin.userId, { dependencies: true, security: true })
+  const { status, body } = await h.request('/api/teams', { login: 'admin' })
+  assert.equal(status, 200)
+  const reports = Object.fromEntries(body.teams.flatMap(team => team.reports.map(entry => [entry.id, [entry.findings, entry.bundleId]])))
+  assert.deepEqual(reports, {
+    'code-source': [1, undefined], 'code-linked': [3, 'code-bundle'], 'code-foreign': [0, undefined], 'code-hidden': [undefined, undefined],
+  }, "a bundle another team's names none; a report not published counts none")
+  const { body: reader } = await h.request('/api/teams')
+  assert.deepEqual(reader.teams.find(team => team.id === 'app').reports.map(entry => [entry.id, entry.findings]), [['app-report', 2]])
 })

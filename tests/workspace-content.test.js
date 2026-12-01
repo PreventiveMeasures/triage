@@ -43,60 +43,84 @@ test('team bundle lists follow only their current catalog and preserve hidden st
   assert.equal(workspaceContent(state, []), null)
 })
 
-// A list's rows as they read, a cell a column: each row's cells by their
-// class (`workspace-content-` aside), and what each holds, its icons named.
-function rowCells(list) {
-  const named = svg => Object.entries(icons).find(([, icon]) => icon === svg)?.[0].replace(/_ICON_SVG$/u, '') ?? 'svg'
-  return list.split('<li').slice(1).map(row => Object.fromEntries([...row.matchAll(/<span class="workspace-content-(\w+)"[^>]*>([\s\S]*?)<\/span>\s*(?=<span class="workspace-content-|<\/button>)/gu)]
-    .map(([, cell, content]) => [cell, content.replaceAll(/<svg[\s\S]*?<\/svg>/gu, svg => `[${named(svg)}] `).replace(/<img src="\.\/stasis\.svg"[^>]*>/u, '[stasis] ')
-      .replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()])))
+// The span of class `workspace-content-${name}` in `html`, to its own end tag.
+function spanOf(html, name) {
+  const start = html.indexOf(`<span class="workspace-content-${name}"`)
+  if (start < 0) return null
+  let depth = 0
+  for (const tag of html.slice(start).matchAll(/<(\/?)span\b[^>]*>/gu)) {
+    depth += tag[1] ? -1 : 1
+    if (depth === 0) return html.slice(start, start + tag.index + tag[0].length)
+  }
+  return null
 }
 
-test("a team's reports list a line each: its producer's mark, its name and Hidden, its repository by GitHub's mark, its producer", () => {
-  const reports = [{ id: 'a', filename: 'api.json', analyzer: 'claude-security', repoFullName: 'o/r', repoDirectory: 'packages/api', visible: false },
-    { id: 'b', filename: 'web.json', analyzer: null, repoFullName: 'o/web', repoDirectory: '' }, { id: 'c', filename: 'links.json', analyzer: 'links' }]
-  const context = workspaceContent({ currentWorkspace: 'managed-team:t', currentManagedTeam: 't', managedTeams: [{ id: 't', name: 'T', reports }] }, [])
+// A list's rows as they read: each row's cells by their class
+// (`workspace-content-` aside), what each holds as its text reads, its icons
+// named; a cell a row has not, none.
+const CELLS = ['icon', 'name', 'repo', 'commit', 'tag', 'date', 'findings', 'producer', 'size', 'counts', 'stats', 'arrow']
+function rowCells(list) {
+  const named = svg => Object.entries(icons).find(([, icon]) => icon === svg)?.[0].replace(/_ICON_SVG$/u, '') ?? 'svg'
+  const read = html => html.replaceAll(/<svg[\s\S]*?<\/svg>/gu, svg => `[${named(svg)}] `).replace(/<img src="\.\/stasis\.svg"[^>]*>/u, '[stasis] ')
+    .replaceAll('</span><span>', ' ').replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()
+  return list.split('<li').slice(1).map(row => Object.fromEntries(CELLS.flatMap(name => {
+    const html = spanOf(row, name)
+    return html === null ? [] : [[name, read(html)]]
+  })))
+}
+
+test("a team's reports list a row each: its producer's mark, its name and Hidden over its repository and commit, its findings, its producer", () => {
+  const commit = { sha: '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345', github: 'https://github.com/o/r', tags: ['v2.4.0'],
+    details: { subject: 'Release', authorName: null, authorLogin: 'alex', authoredAt: null, committedAt: Date.UTC(new Date().getUTCFullYear(), 2, 14, 12) } }
+  const bundles = [{ id: 'bundle', slug: 'bundle', filename: 'app.stasis', kind: 'stasis', repoId: 1, repoFullName: 'o/r', repoDirectory: '', summary: { commit: commit.sha }, commitInfo: commit }]
+  const reports = [{ id: 'a', filename: 'api.json', analyzer: 'claude-security', repoFullName: 'o/r', repoDirectory: 'packages/api', visible: false, findings: 37 },
+    { id: 'b', filename: 'web.json', analyzer: null, repoFullName: 'o/web', repoDirectory: '', findings: 1, bundleId: 'bundle' },
+    { id: 'c', filename: 'links.json', analyzer: 'links' }, { id: 'd', filename: 'other.json', analyzer: null, repoFullName: 'o/r', repoDirectory: '', bundleId: 'gone' }]
+  const context = workspaceContent({ currentWorkspace: 'managed-team:t', currentManagedTeam: 't', managedTeams: [{ id: 't', name: 'T', reports, bundles }] }, [])
   const list = templateText(renderWorkspaceContent(context, 'reports'))
   assert.match(list, /<ul class=workspace-content-list is-reports>/u)
-  const [hidden, shown, ...rest] = rowCells(list)
-  assert.deepEqual(rest, [], 'a links document lists as no report')
+  const rows = rowCells(list)
+  assert.equal(rows.length, 3, 'a links document lists as no report')
   assert.match(list, /<span class="workspace-content-icon"><svg class="file-icon brand-claude/u, "a Claude Security report by Claude's mark")
-  assert.deepEqual(hidden, { icon: '[svg]', name: 'api.json Hidden', repo: '[GITHUB] o/r/packages/api', producer: 'Claude Security', arrow: '→' })
+  assert.deepEqual(rows[0], { icon: '[svg]', name: 'api.json Hidden', repo: '[GITHUB] o/r/packages/api', findings: '37 findings', producer: 'Claude Security', arrow: '→' })
+  assert.deepEqual(rows[1], { icon: '[svg]', name: 'web.json', repo: '[GITHUB] o/web', commit: '[COMMIT] 3f9c2a1', tag: '[TAG] v2.4.0',
+    date: new Date(commit.details.committedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), findings: '1 finding', producer: 'DeepView', arrow: '→' },
+    "its commit, its bundle's, as its team lists that")
+  assert.deepEqual(rows[2], { icon: '[svg]', name: 'other.json', repo: '[GITHUB] o/r', findings: '', producer: 'DeepView', arrow: '→' },
+    'a bundle its team lists not, no commit; a count unknown, none')
+  // Its repository and commit under its name, on the name's line's own label.
+  const label = spanOf(list.split('<li')[2], 'label')
+  for (const name of ['name', 'repo', 'commit', 'tag', 'date']) assert.ok(label.includes(`workspace-content-${name}`), name)
   assert.match(list, /<span class="workspace-content-visibility">Hidden<\/span>/u)
-  assert.match(list, /data-workspace-report=b[^>]*>\s*<span class="workspace-content-icon"><svg class="file-icon brand-deepview/u)
-  assert.deepEqual(shown, { icon: '[svg]', name: 'web.json', repo: '[GITHUB] o/web', producer: 'DeepView', arrow: '→' }, "the analyzer's own, DeepView's")
 })
 
-test("a team's bundles list a line each, a column a fact: its kind's mark, its name, its repository, its commit, tag and date, its size, files and lines", () => {
+test("a team's bundles list a row each: its kind's mark, its name over its repository and commit, its size, its files over its lines", () => {
   const time = Date.UTC(new Date().getUTCFullYear(), 2, 14, 12)
   const commit = { sha: '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345', github: 'https://github.com/o/r', tags: ['v2.4.0', 'latest'],
     details: { subject: 'Release', authorName: null, authorLogin: 'alex', authoredAt: time - 1000, committedAt: time } }
   const bundles = [
-    { id: 's', slug: 's', filename: 'app.stasis', kind: 'stasis', byteSize: 4827136, repoId: 1, repoFullName: 'o/r', repoDirectory: '',
+    { id: 's', slug: 's', filename: 'app-2.4.0.stasis.tgz', kind: 'stasis', byteSize: 4827136, repoId: 1, repoFullName: 'o/r', repoDirectory: '',
       summary: { files: 1204, lines: 98231, commit: commit.sha }, commitInfo: commit },
     { id: 'm', slug: 'm', filename: 'maps.zip', kind: 'sourcemap', byteSize: 512000, repoId: 1, repoFullName: 'o/r', repoDirectory: 'web', visible: false,
-      summary: null, commitInfo: null },
+      summary: { files: 1, lines: null }, commitInfo: null },
+    { id: 'c', slug: 'c', filename: 'web.stasis.code.br', kind: 'stasis', byteSize: 10, repoId: 1, repoFullName: 'o/r', repoDirectory: '' },
+    { id: 'p', slug: 'p', filename: 'plain.stasis', kind: 'stasis', byteSize: 10, repoId: 1, repoFullName: 'o/r', repoDirectory: '' },
   ]
   const context = workspaceContent({ currentWorkspace: 'managed-team:t', currentManagedTeam: 't', managedTeams: [{ id: 't', name: 'T', bundles }] }, [])
   const list = templateText(renderWorkspaceContent(context, 'bundles'))
   assert.match(list, /<ul class=workspace-content-list is-bundles>/u)
-  const [stasis, maps] = rowCells(list)
-  assert.deepEqual(stasis, { icon: '[stasis] Stasis', name: 'app.stasis', repo: '[GITHUB] o/r', commit: '[COMMIT] 3f9c2a1', tag: '[TAG] v2.4.0',
-    date: new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), size: '4.6 MiB', files: '1,204 files', lines: '98,231 LoC', arrow: '→' },
+  const [stasis, maps, code, plain] = rowCells(list)
+  assert.deepEqual(stasis, { icon: '[stasis] Stasis', name: 'app-2.4.0.stasis.tgz', repo: '[GITHUB] o/r', commit: '[COMMIT] 3f9c2a1', tag: '[TAG] v2.4.0',
+    date: new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), size: '4.6 MiB', counts: '1,204 files 98,231 LoC', arrow: '→' },
     'Stasis by its mark, named for a screen reader; its first tag')
-  assert.deepEqual(maps, { icon: '[BUNDLE] Sourcemap', name: 'maps.zip Hidden', repo: '[GITHUB] o/r/web', commit: '', tag: '', date: '', size: '500.0 KiB',
-    files: '', lines: '', arrow: '→' }, 'what its catalog does not know, each column empty')
-})
-
-test("a workspace's reports name their producers as the sidebar does: by the kind read of each, guessed from its name only where none was", () => {
-  // As client/counts.js getKind answers: a producer, `null` for a report
-  // read and naming none (the analyzer's own), `undefined` for one unread.
-  const kinds = { 'read.md': null, 'unread.md': undefined, 'codex.json': 'codex-security', 'plain.json': null }
-  const context = workspaceContent({ currentWorkspace: 'w', bundles: [], storedFiles: Object.keys(kinds) },
-    [{ id: 'w', name: 'App', reports: Object.keys(kinds) }], name => kinds[name])
-  assert.deepEqual(rowCells(templateText(renderWorkspaceContent(context, 'reports'))).map(row => [row.name, row.producer]), [
-    ['read.md', 'DeepView'], ['unread.md', 'Claude Security'], ['codex.json', 'Codex Security'], ['plain.json', 'DeepView'],
-  ])
+  assert.deepEqual(maps, { icon: '[BUNDLE] Sourcemap', name: 'maps.zip Hidden', repo: '[GITHUB] o/r/web', size: '500.0 KiB', counts: '1 file', arrow: '→' },
+    'no commit known, none; a count unknown, none')
+  // A Stasis archive's suffix muted, of either kind; no other.
+  assert.match(list, /app-2\.4\.0<span class="workspace-content-suffix">\.stasis\.tgz<\/span>/u)
+  assert.match(list, /web<span class="workspace-content-suffix">\.stasis\.code\.br<\/span>/u)
+  assert.equal(code.name, 'web.stasis.code.br')
+  assert.equal(plain.name, 'plain.stasis')
+  assert.doesNotMatch(list, /plain<span class="workspace-content-suffix">/u)
 })
 
 test('workspace titles navigate from Files and bundle lists but are plain text in findings', () => {

@@ -242,3 +242,13 @@ test('team probes preserve hidden and visible flags for report and bundle names'
   assert.deepEqual(team.reports.map(item => item.visible), [false, true])
   assert.deepEqual(team.bundles.map(item => item.visible), [false, true])
 })
+
+test('team probes keep a report\'s findings count and team bundle where the catalog tells them well formed', async t => {
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams: [{ ...teams[0], reports: [
+    { id: 'counted', filename: 'a.json', findings: 37, bundleId: 'b1' }, { id: 'none', filename: 'b.json', findings: 0 },
+    { id: 'odd', filename: 'c.json', findings: -1, bundleId: 7 }, { id: 'plain', filename: 'd.json', findings: 1.5 },
+  ] }] })))
+  const [team] = await probeTeams()
+  assert.deepEqual(team.reports.map(({ id, findings, bundleId }) => [id, findings, bundleId]),
+    [['counted', 37, 'b1'], ['none', 0, undefined], ['odd', undefined, undefined], ['plain', undefined, undefined]])
+})

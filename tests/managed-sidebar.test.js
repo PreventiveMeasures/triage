@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, keptTeamTab, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, keptTeamTab, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -81,6 +81,14 @@ test('switching teams keeps the tab shown where the other team\'s page shows it 
   for (const view of ['findings', 'files', 'bundles', 'npm', 'home']) assert.equal(keptTeamTab(from(view), plain), null, `${view}: its findings`)
   assert.equal(keptTeamTab({ ...from('workspace-reports'), currentManagedTeam: null }, plain), null, 'no team shown')
   assert.equal(keptTeamTab(from('workspace-reports'), { ...plain, id: 'shown' }), null, 'the team shown itself: its findings, as before')
+})
+
+test('a team report\'s bundle is the one of the team\'s it names, or none', () => {
+  const team = { id: 't', bundles: [{ id: 'b1' }, { id: 'b2' }] }
+  assert.equal(managedReportBundle(team, { id: 'r', bundleId: 'b2' }), team.bundles[1])
+  assert.equal(managedReportBundle(team, { id: 'r', bundleId: 'gone' }), null, 'one the team lists not')
+  assert.equal(managedReportBundle(team, { id: 'r' }), null)
+  assert.equal(managedReportBundle({ id: 't' }, { id: 'r', bundleId: 'b1' }), null)
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {
