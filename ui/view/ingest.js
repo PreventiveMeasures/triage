@@ -1235,6 +1235,22 @@ dropZone.addEventListener('click', (e) => {
   const managedPage = e.target.closest('[data-managed-page]')
   if (managedPage) { void navigateToAdminPage(managedPage.dataset.managedPage); return }
   if (e.target.closest('[data-managed-login]')) { void managedLogin(state.managed?.loginPath); return }
+  // A team card's link, to a tab of its team or its one repository's code,
+  // opened here; a modified click opens it as the browser would, in another
+  // tab or window.
+  const link = e.target.closest('a[data-team-page], a[data-repository-id]')
+  if (link) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    const { teamPage: page, managedTeamId, repositoryId, repositoryName: repo, repositoryPath: path } = link.dataset
+    if (repositoryId) {
+      document.dispatchEvent(new CustomEvent('managed-repository-code-open', { detail: { repoId: Number(repositoryId), repo, path } }))
+      return
+    }
+    const selected = state.managedTeams.find((candidate) => candidate.id === managedTeamId)
+    if (selected) void (page === 'findings' ? switchToManagedTeam(selected) : switchToWorkspaceContent(selected.id, page, page === 'dependencies' ? { tab: 'pulls' } : {}))
+    return
+  }
   const team = e.target.closest('[data-managed-team]')
   if (team) {
     const selected = state.managedTeams.find((candidate) => candidate.id === team.dataset.managedTeam)

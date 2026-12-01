@@ -17,7 +17,7 @@ import { openNpmRoute } from './npm-package.js'
 import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-code.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
-import { ManagedTeamSections, SectionExpansion, filterManagedTeams, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings } from './managed-sidebar.js'
+import { ManagedTeamSections, SectionExpansion, filterManagedTeams, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
@@ -188,7 +188,7 @@ const WORKSPACE_SHARE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11
 // The signed-in user's teams (managed mode). Opening a team combines its
 // reports in a workspace view; repository-owned bundles list alongside.
 function teamsSectionTemplate() {
-  const teams = filterManagedTeams(state.managedTeams, searchQuery)
+  const teams = filterManagedTeams(sortManagedTeams(state.managedTeams), searchQuery)
   if (teams.length === 0) return nothing
   return html`
     ${groupHeaderTemplate('Teams')}
@@ -385,7 +385,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
     renderLandingWorkspaces([])
     if (!root) return
     litRender(html`${teamsSectionTemplate()}`, fileList)
-    renderRail('Teams', state.managedTeams ?? [], TEAM_ICON, (t) => teamIsCurrent(t) || (t.reports ?? []).some(r => teamReportIsCurrent(t, r))
+    renderRail('Teams', sortManagedTeams(state.managedTeams), TEAM_ICON, (t) => teamIsCurrent(t) || (t.reports ?? []).some(r => teamReportIsCurrent(t, r))
       || (t.bundles ?? []).some(b => teamBundleIsCurrent(t, b)), (t) => void switchToManagedTeam(t))
     for (const selector of [...VIEW_BUTTONS.map(([kind]) => `sidebar-view-button[kind="${kind}"]`), '#storage-status']) setHidden(selector, true)
     renderSyncStatus()

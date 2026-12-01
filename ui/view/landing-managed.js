@@ -1,26 +1,86 @@
 import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { BUNDLE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
-import { getPublicShare } from '../../client/managed/public-share.js'
-import { managedTeamFindings } from './managed-sidebar.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
+import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
+import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
+import { managedTeamCounts, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 
 let pendingLanding = null
 
-// What a team's header counts (workspace-content.js): its reports (links
-// documents aside), bundles and repositories. A team with any has a card,
-// which counts them, after its findings where its catalog counts them.
-function teamCounts(team) {
-  return { reports: team.reports.filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
-    repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
+// The line under a card's team name, a link: the one repository the team
+// covers, by name beside GitHub's mark, to its code where the reader may read
+// it, at the directory the team links it by where it links one (as its
+// Repositories tab opens it); several, by how many beside a repository's
+// mark, to that tab, as is one whose code the reader may not read.
+function teamRepositoriesTemplate(team, teams, session) {
+  const repositories = new Map()
+  for (const { repoId, fullName, path } of team.repos ?? []) {
+    repositories.set(repoId, { repoId, fullName, paths: [...repositories.get(repoId)?.paths ?? [], ...path ? [path] : []] })
+  }
+  if (repositories.size === 0) return nothing
+  const [only] = repositories.size === 1 ? repositories.values() : []
+  const path = only?.paths.length === 1 ? only.paths[0] : ''
+  const code = only && canReadRepositoryCode(session) ? managedRoutePath({ view: 'repository-code', repoId: only.repoId, commit: null, path }) : null
+  const content = html`${appMarkup(only ? GITHUB_ICON_SVG : REPO_ICON_SVG)}<span>${only ? only.fullName : `${repositories.size.toLocaleString()} repositories`}</span>`
+  if (code) {
+    return html`<a class="managed-team-repositories" href=${code} draggable="false" data-repository-id=${only.repoId} data-repository-name=${only.fullName}
+      data-repository-path=${path}>${content}</a>`
+  }
+  const href = teamPageHref(team, teams, 'repositories')
+  return href ? html`<a class="managed-team-repositories" href=${href} draggable="false" data-team-page="repositories" data-managed-team-id=${team.id}>${content}</a>`
+    : html`<span class="managed-team-repositories">${content}</span>`
 }
 
-function teamStats(team) {
-  const count = (n, noun, nouns = `${noun}s`) => `${n.toLocaleString()} ${n === 1 ? noun : nouns}`
+// A team's page, by its URL, where the catalog's slugs name it; a public
+// link's token kept in its fragment, as navigation keeps it.
+function teamPageHref(team, teams, page) {
+  const path = managedRoutePath(managedRouteForIds(page === 'findings' ? { view: 'findings', teamId: team.id, reportId: null }
+    : { view: `workspace-${page}`, teamId: team.id }, teams))
+  return path ? publicSharePath(path) : null
+}
+
+// A card's links, each a tab of its team's page, as its header shows them
+// (workspace-content.js teamTabShown): its Findings, Reports and Bundles,
+// counting theirs, where it has any (its findings where its catalog counts
+// them); then its Dependencies, where its reader reviews them in it, and its
+// Risk, where they scan it and it has repositories to.
+function teamLinks(team, session) {
   const findings = managedTeamFindings(team.app)
-  const { reports, bundles, repositories } = teamCounts(team)
-  return [findings == null ? null : count(findings, 'finding'), reports ? count(reports, 'report') : null,
-    bundles ? count(bundles, 'bundle') : null, repositories ? count(repositories, 'repository', 'repositories') : null].filter(Boolean).join(' · ')
+  const { reports, bundles, repositories } = managedTeamCounts(team)
+  return [
+    ...findings == null ? [] : [{ page: 'findings', label: 'Findings', count: findings }],
+    ...reports ? [{ page: 'reports', label: 'Reports', count: reports }] : [],
+    ...bundles ? [{ page: 'bundles', label: 'Bundles', count: bundles }] : [],
+    ...team.dependencyReview === true ? [{ page: 'dependencies', label: 'Dependencies', icon: DEPENDENCIES_ICON_SVG }] : [],
+    ...repositories && canScanTeamRisk(session) ? [{ page: 'risk', label: 'Risk', icon: RISK_ICON_SVG }] : [],
+  ]
+}
+
+// A link opens its tab (ingest.js, in place on a plain click); one whose URL
+// the catalog can't name only counts.
+function teamLinkTemplate(team, teams, link) {
+  const content = html`${link.icon ? appMarkup(link.icon) : nothing}<span>${link.label}</span>${link.count == null ? nothing
+    : html` <span class="n">${link.count.toLocaleString()}</span>`}`
+  const href = teamPageHref(team, teams, link.page)
+  return href ? html`<a class="managed-team-link" href=${href} draggable="false" data-team-page=${link.page} data-managed-team-id=${team.id}>${content}</a>`
+    : html`<span class="managed-team-link">${content}</span>`
+}
+
+// A team's card: its name, a button opening its findings from anywhere on
+// the card but its links, over the repositories it covers, then its links.
+function teamCardTemplate(team, teams, session) {
+  const links = teamLinks(team, session)
+  return html`<div class="managed-team-card">
+    <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
+    <div class="managed-team-copy">
+      <button type="button" class="managed-team-button" data-managed-team=${team.id}>${team.name}</button>
+      ${teamRepositoriesTemplate(team, teams, session)}
+    </div>
+    ${links.length > 0 ? html`<div class="managed-team-links" role="group" aria-label=${team.name}>${links.map(link => teamLinkTemplate(team, teams, link))}</div>` : nothing}
+    <svg class="managed-team-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+  </div>`
 }
 
 export function updateManagedLanding(options) {
@@ -49,7 +109,7 @@ export function updateManagedLanding(options) {
   if (localCopy) localCopy.textContent = serverMode === 'local' ? 'Review locally in your browser.' : 'Review locally in your browser. Sync across devices when you need it.'
   if (!managed || deferLanding) { render(nothing, slot); return }
   const canManage = session?.role === 'admin' || session?.role === 'manage'
-  const nonemptyTeams = teams.filter(team => Object.values(teamCounts(team)).some(Boolean))
+  const nonemptyTeams = sortManagedTeams(teams).filter(team => Object.values(managedTeamCounts(team)).some(Boolean))
   render(session == null && getPublicShare() ? html`<section class="managed-login"><h1>Public link unavailable</h1><p>This link is invalid, has been revoked, or public sharing is disabled.</p></section>`
   : session == null ? html`
     <section class="managed-login">
@@ -77,16 +137,7 @@ export function updateManagedLanding(options) {
     </div>
     ${nonemptyTeams.length > 0 ? html`
       <nav class="managed-team-list" aria-label="Teams">
-        ${repeat(nonemptyTeams, (team) => team.id, (team) => html`
-          <button type="button" class="managed-team-button" data-managed-team=${team.id}>
-            <span class="managed-team-icon" aria-hidden="true">${appMarkup(WORKSPACE_ICON_SVG)}</span>
-            <span class="managed-team-copy">
-              <strong>${team.name}</strong>
-              <span>${teamStats(team)}</span>
-            </span>
-            <svg class="managed-team-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
-          </button>
-        `)}
+        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session))}
       </nav>
     ` : html`<p class="managed-landing-empty">No team reports are available yet.</p>`}
     <nav class="managed-content-links" aria-label="Content and activity">

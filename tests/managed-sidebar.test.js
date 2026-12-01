@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, managedTeamCollapses, managedTeamFindings } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, managedTeamCollapses, managedTeamCounts, managedTeamFindings, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -23,6 +23,23 @@ test('managed sidebar filters loaded filenames case-insensitively and keeps thei
   assert.equal(result[1].team, teams[1], 'a shared bundle retains the clicked team')
   assert.equal(result[0].reports[0], teams[0].reports[0])
   assert.equal(result[0].bundles[0], shared)
+})
+
+test('managed teams list by their reports, links documents aside, then their repositories, else in the catalog order', () => {
+  const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
+  const catalog = Object.freeze([
+    Object.freeze({ id: 'none', name: 'None' }),
+    Object.freeze({ id: 'one', name: 'One', reports: [{ id: 'r' }], repos: [repo(1)] }),
+    Object.freeze({ id: 'paths', name: 'Paths', reports: [], repos: [repo(1, 'x'), repo(1, 'y'), repo(2)] }),
+    Object.freeze({ id: 'links', name: 'Links', reports: [{ id: 'l', analyzer: 'links' }, { id: 'm', analyzer: 'links' }], repos: [repo(1)] }),
+    Object.freeze({ id: 'two', name: 'Two', reports: [{ id: 'r' }, { id: 's' }] }),
+    Object.freeze({ id: 'one-wide', name: 'One, wide', reports: [{ id: 'r' }, { id: 'l', analyzer: 'links' }], repos: [repo(1), repo(2), repo(3)] }),
+    Object.freeze({ id: 'one-again', name: 'One again', reports: [{ id: 'r' }], repos: [repo(4)] }),
+  ])
+  assert.deepEqual(managedTeamCounts(catalog[2]), { reports: 0, bundles: 0, repositories: 2 }, 'a repository linked by two paths counts once')
+  assert.deepEqual(sortManagedTeams(catalog).map(team => team.id), ['two', 'one-wide', 'one', 'one-again', 'paths', 'links', 'none'])
+  assert.equal(sortManagedTeams(catalog)[0], catalog[4], 'the catalog\'s own teams, in a new order')
+  assert.deepEqual(sortManagedTeams(null), [])
 })
 
 test('managed search matches team names and hides unrelated children like local search', () => {

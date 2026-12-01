@@ -21,6 +21,17 @@ const session = { role: 'view' }
 const loadingTeams = { ...pending, session, sessionPending: false, teamsPending: true }
 const team = { id: 'active', name: 'Active team', reports: ['report'] }
 const managedText = () => renderText(managedSlot.value)
+// Each team card as it reads: its name, the line under it (GitHub's mark as
+// `github`, a repository's as `repo`), and its links, each `<label> <count>` or a page's name; each
+// line and link after `→ <its URL>` where it links one.
+const cards = () => managedText().split('<div class="managed-team-card">').slice(1).map(card => {
+  const repositories = /<(a|span) class="managed-team-repositories"(?: href=(\S+))?[^>]*>([\s\S]*?)<\/\1>/u.exec(card)
+  return { name: /data-managed-team=[^>]*>([^<]*)<\/button>/u.exec(card)[1],
+    repositories: repositories ? `${repositories[3].replace(/<svg[\s\S]*?<\/svg>/u, svg => svg.includes('M8 0C3.58') ? 'github ' : 'repo ').replaceAll(/<[^>]*>/gu, '')}${repositories[2] ? ` → ${repositories[2]}` : ''}` : null,
+    links: [...card.matchAll(/<(?:a|span) class="managed-team-link"(?: href=(\S+))?[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?<\/(?:a|span)>/gu)]
+      .map(([, href, label, count]) => `${label}${count ? ` ${count}` : ''}${href ? ` → ${href}` : ''}`) }
+})
+const linksOf = name => cards().find(card => card.name === name)?.links
 
 beforeEach(t => {
   const previous = globalThis.document
@@ -140,7 +151,7 @@ test('managed landing omits empty teams and handles all-empty accounts', () => {
   assert.match(managedText(), /Active team/u)
   assert.match(managedText(), /Bundle team/u)
   // A card has what it counts: a repository, but not a links document alone.
-  assert.match(managedText(), /Repository team<\/strong>\s*<span>1 repository<\/span>/u)
+  assert.deepEqual(cards().find(card => card.name === 'Repository team'), { name: 'Repository team', repositories: 'github o/a → /repo/1', links: [] })
   assert.doesNotMatch(managedText(), /Links team/u)
   assert.doesNotMatch(managedText(), /Empty team/u)
   updateManagedLanding({ serverMode: 'managed', session, teams: [empty] })
@@ -148,7 +159,7 @@ test('managed landing omits empty teams and handles all-empty accounts', () => {
   assert.match(managedText(), /No team reports are available yet/u)
 })
 
-test('managed landing rows count the findings the server classified, and the reports, bundles and repositories a team has', () => {
+test('managed landing cards count the findings the server classified, and the reports and bundles a team has, its repositories under its name', () => {
   const repos = [{ repoId: 1, fullName: 'o/a', path: 'x' }, { repoId: 1, fullName: 'o/a', path: 'y' }, { repoId: 2, fullName: 'o/b', path: null }]
   updateManagedLanding({ serverMode: 'managed', session, teams: [
     { id: 'app', name: 'App team', reports: ['a', 'b'], bundles: ['b'], repos, app: { appMode: true, appFindings: 1234 } },
@@ -157,12 +168,73 @@ test('managed landing rows count the findings the server classified, and the rep
     { id: 'unknown', name: 'Unknown team', reports: ['a', 'b', 'c'] },
     { id: 'bundles', name: 'Bundle team', reports: [], bundles: ['b'], repos },
   ] })
-  const text = managedText()
-  assert.match(text, /App team<\/strong>\s*<span>1,234 findings · 2 reports · 1 bundle · 2 repositories<\/span>/u)
-  assert.match(text, /One finding<\/strong>\s*<span>1 finding · 1 report · 1 repository<\/span>/u, 'a links document is no report')
-  assert.match(text, /Plain team<\/strong>\s*<span>0 findings · 1 report · 2 bundles<\/span>/u)
-  assert.match(text, /Unknown team<\/strong>\s*<span>3 reports<\/span>/u, 'an unknown count shows none')
-  assert.match(text, /Bundle team<\/strong>\s*<span>1 bundle · 2 repositories<\/span>/u)
+  assert.deepEqual(cards().map(({ name, repositories, links }) => [name, repositories, links]), [
+    ['Unknown team', null, ['Reports 3']],
+    ['App team', 'repo 2 repositories', ['Findings 1,234', 'Reports 2', 'Bundles 1']],
+    ['One finding', 'github o/b → /repo/2', ['Findings 1', 'Reports 1']],
+    ['Plain team', null, ['Findings 0', 'Reports 1', 'Bundles 2']],
+    ['Bundle team', 'repo 2 repositories', ['Bundles 1']],
+  ], 'an unknown count shows none, nor does a links document count as a report')
+})
+
+test('managed landing links a team\'s one repository to its code, at the directory it is linked by, and counts several, linking its Repositories', () => {
+  const repo = (repoId, fullName, path = null) => ({ repoId, fullName, path })
+  const teams = [
+    { id: 'paths', slug: 'paths', name: 'Paths', reports: ['a', 'b', 'c', 'd'], repos: [repo(1, 'o/mono', 'x'), repo(1, 'o/mono', 'y')] },
+    { id: 'directory', slug: 'directory', name: 'Directory', reports: ['a', 'b', 'c'], repos: [repo(2, 'o/svc', 'services/worker')] },
+    { id: 'wide', slug: 'wide', name: 'Wide', reports: ['a', 'b'], repos: Array.from({ length: 20 }, (_, i) => repo(i + 10, `o/r${i}`)) },
+    { id: 'unlinked', slug: 'unlinked', name: 'Unlinked', reports: [{ id: 'a', repoFullName: 'o/web' }], bundles: [{ id: 'c', repoFullName: 'o/api' }] },
+  ]
+  updateManagedLanding({ serverMode: 'managed', session, teams })
+  assert.deepEqual(cards().map(({ name, repositories }) => [name, repositories]), [
+    ['Paths', 'github o/mono → /repo/1'],
+    ['Directory', 'github o/svc → /repo/2?path=services/worker'],
+    ['Wide', 'repo 20 repositories → /team/wide/repositories'],
+    ['Unlinked', null],
+  ])
+  assert.doesNotMatch(managedText(), /o\/r1\b|data-tooltip/u, 'no repository list, nor any tooltip')
+  updateManagedLanding({ serverMode: 'managed', session: { role: 'view', publicShare: true }, teams })
+  assert.equal(cards()[0].repositories, 'github o/mono → /team/paths/repositories', 'a public link reads no code: its Repositories tab instead')
+})
+
+test('managed landing lists teams by their reports, then repositories, else in the catalog order', () => {
+  const repos = n => Array.from({ length: n }, (_, i) => ({ repoId: i + 1, fullName: `o/${i}`, path: null }))
+  updateManagedLanding({ serverMode: 'managed', session, teams: [
+    { id: 'bundles', name: 'Bundles alone', reports: [], bundles: ['b'] },
+    { id: 'few', name: 'Few reports', reports: ['a'], repos: repos(1) },
+    { id: 'repos', name: 'Repositories alone', reports: [], repos: repos(3) },
+    { id: 'many', name: 'Many reports', reports: ['a', 'b', 'c'] },
+    { id: 'few-wide', name: 'Few reports, wide', reports: ['a'], repos: repos(2) },
+    { id: 'links', name: 'Links and one report', reports: ['a', { id: 'l', analyzer: 'links' }, { id: 'm', analyzer: 'links' }] },
+  ] })
+  assert.deepEqual(cards().map(card => card.name), ['Many reports', 'Few reports, wide', 'Few reports', 'Links and one report', 'Repositories alone', 'Bundles alone'])
+})
+
+test('managed landing links a team\'s tabs, Dependencies where the reader reviews them and Risk where they scan a team with repositories', () => {
+  const repos = [{ repoId: 7, fullName: 'o/app', path: null }]
+  const teams = [
+    { id: 'reviewed', slug: 'reviewed', name: 'Reviewed', reports: [{ id: 'r', slug: 'r' }], bundles: [{ id: 'b', slug: 'b' }], repos, dependencyReview: true,
+      app: { appMode: true, appFindings: 5 } },
+    { id: 'plain', slug: 'plain', name: 'Plain', reports: [{ id: 'q', slug: 'q' }], repos },
+    { id: 'no-repos', slug: 'no-repos', name: 'No repositories', reports: [{ id: 's', slug: 's' }], dependencyReview: true },
+  ]
+  for (const role of ['view', 'triage']) {
+    updateManagedLanding({ serverMode: 'managed', session: { role }, teams })
+    assert.deepEqual(linksOf('Reviewed'), ['Findings 5 → /team/reviewed', 'Reports 1 → /team/reviewed/reports', 'Bundles 1 → /team/reviewed/bundles',
+      'Dependencies → /team/reviewed/dependencies'], `${role}: no Risk`)
+    assert.deepEqual(linksOf('Plain'), ['Reports 1 → /team/plain/reports'], `${role}: no Dependencies unreviewed`)
+  }
+  for (const role of ['manage', 'admin']) {
+    updateManagedLanding({ serverMode: 'managed', session: { role }, teams })
+    assert.deepEqual(linksOf('Reviewed').slice(-2), ['Dependencies → /team/reviewed/dependencies', 'Risk → /team/reviewed/risk'], role)
+    assert.deepEqual(linksOf('Plain').at(-1), 'Risk → /team/plain/risk', role)
+    assert.deepEqual(linksOf('No repositories'), ['Reports 1 → /team/no-repos/reports', 'Dependencies → /team/no-repos/dependencies'],
+      `${role}: no repositories to scan, no Risk`)
+  }
+  updateManagedLanding({ serverMode: 'managed', session: { role: 'admin', publicShare: true }, teams })
+  assert.ok(!linksOf('Plain').some(link => link.startsWith('Risk')), 'a public link scans no risk')
+  // A link is one of its own beside the team's button, never inside it.
+  assert.doesNotMatch(managedText(), /<button[^>]*data-managed-team=[^>]*>(?:(?!<\/button>)[\s\S])*<a /u)
 })
 
 test('workspace quick links omit empty workspaces and retain bundle-only workspaces', () => {

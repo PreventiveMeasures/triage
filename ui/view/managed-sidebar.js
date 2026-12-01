@@ -16,6 +16,22 @@ export function managedBundleStats(bundle) {
   return parts.join(' · ')
 }
 
+// What a team holds, as its landing card counts it: its reports (links
+// documents aside), bundles, and repositories, each once however many paths
+// link it.
+export function managedTeamCounts(team) {
+  return { reports: (team.reports ?? []).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
+    repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
+}
+
+// Teams as the sidebar and the landing list them: most reports first, then
+// most repositories (a team of repositories alone, with no reports yet), and
+// otherwise in the catalog's order.
+export function sortManagedTeams(teams) {
+  return (Array.isArray(teams) ? teams : []).map(team => ({ team, counts: managedTeamCounts(team) }))
+    .toSorted((a, b) => b.counts.reports - a.counts.reports || b.counts.repositories - a.counts.repositories).map(({ team }) => team)
+}
+
 // Filter only the loaded catalogue. Keep the original team for click handlers
 // so opening a team still loads all of its reports, not just the search results.
 export function filterManagedTeams(teams, query = '') {

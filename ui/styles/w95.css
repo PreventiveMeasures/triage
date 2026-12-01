@@ -250,7 +250,7 @@
       .drop-prompt-action, .local-scan-button, .bundles-download-btn, .toolbar-export-btn, .analyzer-btn,
       .npm-review-button:not(.npm-review-text-button), .history-more > button, .replay-status > button,
       .replay-play, .file-chip:is(button), .files-toggle-btn, .revalidation-detail, .revalidation-upstream, .revalidation-conflicts,
-      .search-negate-btn, .managed-team-button, .landing-workspace, .managed-landing-actions button) {
+      .search-negate-btn, .managed-team-card, .managed-team-link, .landing-workspace, .managed-landing-actions button) {
       min-height: 23px;
       border: 0;
       background: var(--w95-face); color: #000;
@@ -266,6 +266,9 @@
         box-shadow: var(--w95-pressed);
       }
     }
+    /* A team card is a raised button, as are its links: one pressed sinks
+       alone. */
+    & .managed-team-card:active:has(.managed-team-link:active):not(:disabled) { box-shadow: var(--w95-raised); }
     /* The default button: a black ring inside its bevel. */
     & :is(.drop-prompt-action, .npm-review-primary) {
       box-shadow: var(--w95-default);
@@ -273,7 +276,7 @@
       &:active:not(:disabled) { box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px var(--w95-shadow); }
     }
     /* Counts read as plain numbers, not bubbles. */
-    & :is(.sev-chip, .triage-state-btn, .team-slide-tab, .history-modes, .kanban-column-header) .n,
+    & :is(.sev-chip, .triage-state-btn, .team-slide-tab, .history-modes, .kanban-column-header, .managed-team-link) .n,
     & :is(triage-filter, .kanban-column-header) .count {
       margin: 0; padding: 0; min-width: 0;
       background: none;
