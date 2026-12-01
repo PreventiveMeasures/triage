@@ -145,3 +145,19 @@ test('a Swift string a bundle resolves links to its source; an interpolated one 
   assert.match(html, /data-bundle-source-link="ios\/Resources\/config.json"><span class="token string">"Resources\/config.json"<\/span><\/button>/u)
   assert.equal(html.match(/data-bundle-source-link=/gu).length, 1)
 })
+
+test('files YAML by name alone highlight and wear its icon, wherever they sit and however cased', () => {
+  for (const path of ['ios/Podfile.lock', 'app/pubspec.lock', '.clang-format', 'native/.clang-tidy', '.clangd', '.yamllint', '.gemrc', 'CITATION.cff', 'docs/citation.CFF', 'IOS/PODFILE.LOCK']) {
+    assert.equal(langForPath(path), 'yaml', path)
+    assert.equal(sourceFileType(path), 'yaml', path)
+  }
+  for (const path of ['ios/Podfile', 'Podfile.lock.bak', 'my.clang-format', '.clang-format/README', 'pubspec.lock/x', 'clang-format', 'Gemfile.lock']) {
+    assert.notEqual(langForPath(path), 'yaml', path)
+  }
+  assert.equal(langForPath('.clang-format', 'json'), 'json', 'a recorded format still wins')
+  const html = highlight('BasedOnStyle: Google\nIndentWidth: 2 # spaces\n', langForPath('.clang-format'))
+  assert.match(html, /class="token key atrule">BasedOnStyle<\/span>/u)
+  assert.match(html, /class="token number">2<\/span>/u)
+  assert.match(html, /class="token comment"># spaces<\/span>/u)
+  assert.match(highlight('PODFILE CHECKSUM: 0a1b\n\nCOCOAPODS: 1.16.2\n', langForPath('ios/Podfile.lock')), /class="token key atrule">COCOAPODS<\/span>/u)
+})

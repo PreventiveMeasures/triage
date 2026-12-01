@@ -25,6 +25,18 @@ const EXT_TO_LANG = {
   hpp: 'cpp', hh: 'cpp', hxx: 'cpp', 'h++': 'cpp', h: 'cpp',
   c: 'c',
   m: 'objectivec', mm: 'objectivec',
+  // The Citation File Format is YAML, as GitHub reads a CITATION.cff.
+  cff: 'yaml',
+}
+
+// Files YAML by name alone, which no YAML extension tells: CocoaPods' and
+// Dart's locks, clang's and yamllint's configs, RubyGems'. Lowercased, as
+// the extensions are.
+const NAME_TO_LANG = {
+  __proto__: null,
+  'podfile.lock': 'yaml', 'pubspec.lock': 'yaml',
+  '.clang-format': 'yaml', '.clang-tidy': 'yaml', '.clangd': 'yaml',
+  '.yamllint': 'yaml', '.gemrc': 'yaml',
 }
 
 // Stasis records loader formats as well as language names. Resolve those to
@@ -58,6 +70,8 @@ export function langForPath(path, format, content) {
   // Only the filename can contribute an extension. A dotted directory such
   // as `.abc/edf` is a path segment, not an extension on `edf`.
   const basename = path.slice(path.lastIndexOf('/') + 1)
+  const named = NAME_TO_LANG[basename.toLowerCase()]
+  if (named) return named
   const dot = basename.lastIndexOf('.')
   if (dot <= 0) return null
   const ext = basename.slice(dot + 1).toLowerCase()

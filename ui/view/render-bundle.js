@@ -548,7 +548,7 @@ function _topSeverityOf(findings) {
 // source-text.js): text nodes of at most TEXT_NODE_MAX, one line still where
 // it spans several, and a line over LONG_LINE wrapped whether the viewer
 // wraps lines or not, in a block of its own (see `.bundle-source-long-line`).
-// Highlighted sources, 1 MiB at most, have no line that long. Control
+// Highlighted sources, 1.5 MiB at most, have no line that long. Control
 // characters show as boxes (control-chars.js). Kept for the next render of
 // the same file: looking for them takes a while over a large one.
 let _plainSource = { content: '', parts: '' }

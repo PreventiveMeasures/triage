@@ -14,11 +14,11 @@ function loadPrism() {
   return (loadPromise ??= import(path))
 }
 
-// Sources over 1 MiB stay plain text. Prism tokenizes on the main thread,
+// Sources over 1.5 MiB stay plain text. Prism tokenizes on the main thread,
 // at about a second per MiB, into markup several times the source's size,
 // so a large file would freeze the viewer that opens it. The length bounds
 // the byte count from below, so only a source near the limit is encoded.
-const HIGHLIGHT_MAX_BYTES = 1024 * 1024
+const HIGHLIGHT_MAX_BYTES = 1.5 * 1024 * 1024
 export function highlightable(code) {
   return code.length <= HIGHLIGHT_MAX_BYTES && utf8ByteLength(code) <= HIGHLIGHT_MAX_BYTES
 }
