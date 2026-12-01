@@ -266,6 +266,8 @@ test('the progress counts packages only devDependencies need apart from the rest
   const text = templateText(page.render())
   assert.match(text, /<div class="risk-scan"><span class="risk-state" role="status" data-state=running>Scanning<\/span><button type="button" class="risk-scan-action" @click=[^]*?>Stop<\/button><\/div>/u,
     'the state and what stops the scan, as one')
+  page._parts = 3
+  assert.match(templateText(page.render()), /data-state=running>Scanning<\/span>/u, 'which of the server\'s parts it is in not said')
   assert.match(text, /data-tooltip=3\/3 lockfiles\. [^]*?Repositories<\/span>\s*<span class="risk-metric-value">1<span class="risk-metric-of"><span class="risk-metric-slash">\/<\/span>1<\/span><span class="sr-only"> 3\/3 lockfiles\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-read/u, 'the lockfiles read told with the repositories')
   assert.match(text, /data-tooltip=2\/3 prod, 0\/1 dev\. \.tooltipContent=<div class="tooltip-counts"><span class="tooltip-count">2<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>3<\/span><\/span><span>prod<\/span><span class="tooltip-count">0<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>1<\/span><\/span><span>dev<\/span><\/div>>/u)
   assert.match(text, /<span class="risk-metric-label">Flagged<\/span>\s*<span class="risk-metric-value">2<span class="sr-only"> 2 prod\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-prod[^<]*<\/span><\/span>/u)

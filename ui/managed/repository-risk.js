@@ -1296,12 +1296,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // The scan's state and what changes it, as one, at the progress line's
   // end beside the arrow showing its details: its state by a dot of its
-  // color (Scanning, Stopped, Done; none before a first scan), said to
-  // screen readers as it changes, then, a rule apart, what stops a scan
-  // running or starts one.
+  // color (Scanning, Stopped, Done; none before a first scan; not which of
+  // the server's parts a scan is in, which tells nothing), said to screen
+  // readers as it changes, then, a rule apart, what stops a scan running or
+  // starts one.
   _scanControl() {
-    const state = this._state === 'idle' ? null : this._state === 'running' && this._parts > 1 ? `Scanning · part ${formatCount.format(this._parts)}`
-      : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
+    const state = this._state === 'idle' ? null : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
     const action = this._state === 'running' ? html`<button type="button" class="risk-scan-action" @click=${() => this.stop()}>Stop</button>`
       : html`<button type="button" class=${state ? 'risk-scan-action' : 'risk-scan-action is-start'} ?disabled=${this._scope !== 'all' && !this._target}
         @click=${() => { void this.start() }}>${state ? 'Scan again' : 'Start scan'}</button>`
