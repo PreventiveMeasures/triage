@@ -129,7 +129,7 @@ Clicking a line opens that commit.
 - Repositories with more than 5,000 branches leave the rest out, and the tab says so.
 
 Each page of history is read from GitHub once and kept, five branches or starting points to a query.
-A query GitHub stops at its ten-second limit is retried in halves, down to one, and each page is kept as its query answers, so a read that fails still leaves less for the next.
+A query GitHub stops at its ten-second limit is retried in halves, down to one page, then that page shorter (50, 20, 5 and 1 commits, since their lines are what GitHub takes long on), and each page is kept as its query answers, so a read that fails still leaves less for the next.
 
 A commit shows its author, then its co-authors from its `Co-authored-by:` trailers, then any agents its message marks (see [Agents](#agents)).
 The server reads each commit message for these and keeps only who it names (their names, addresses and accounts) and the marks agents left in it, never the message.

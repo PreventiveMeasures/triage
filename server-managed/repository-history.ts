@@ -200,7 +200,7 @@ export const commitsQuery = (count: number, alias: string, fields: string) => `q
 export const commitIds = (shas: string[]) => Object.fromEntries(shas.map((sha, at) => [`o${at}`, sha]))
 
 // The latest commits of each tip, by its id, `b<n>` the `n`th's.
-const historiesQuery = (count: number) => `${commitsQuery(count, 'b', `history(first: ${ALL_DEPTH}) { pageInfo { hasNextPage } nodes { ...historyCommit } }`)}
+const historiesQuery = (count: number, depth = ALL_DEPTH) => `${commitsQuery(count, 'b', `history(first: ${depth}) { pageInfo { hasNextPage } nodes { ...historyCommit } }`)}
 ${COMMIT_FRAGMENT}`
 
 export type GraphCommit = { oid?: unknown; message?: unknown; committedDate?: unknown; additions?: unknown; deletions?: unknown
@@ -261,7 +261,8 @@ async function readPages(fullName: string, token: string | null, tops: string[],
   }
   const [owner, name] = fullName.split('/') as [string, string]
   await inBatches(tops, PAGES_PER_QUERY, PAGES_PARALLEL, async batch => {
-    const data = await githubGraphql(historiesQuery(batch.length), { owner, name, ...commitIds(batch) }, token, fetchImpl) as Histories
+    const ask = async (depth: number) => await githubGraphql(historiesQuery(batch.length, depth), { owner, name, ...commitIds(batch) }, token, fetchImpl) as Histories
+    const data = batch.length === 1 ? await shorter(ask) : await ask(ALL_DEPTH)
     const nodes = batch.map((_, at) => data?.repository?.[`b${at}`]?.history?.nodes ?? [])
     await linkNoreplyUsers(nodes.flat().flatMap(commitActors), token, fetchImpl)
     await Promise.all(batch.map((top, at) => got(top, nodes[at]!.flatMap(node => graphCommit(node) ?? []))))
@@ -372,6 +373,21 @@ const chunked = <T>(items: T[], size: number) => Array.from({ length: Math.ceil(
 // GitHub stopping a query past its time: in its answer's errors, or as a 502
 // or 504 of its own.
 const SLOW = new Set(['github-timeout', 'github-status-502', 'github-status-504'])
+// A page asked for (`ask`, as deep as it is asked) ALL_DEPTH deep, else,
+// GitHub stopping it past its time though asked alone (inBatches), as deep as
+// each of SHORTER_PAGES in turn: its commits' lines are what GitHub takes
+// long on, as a commit changing many large files makes it. A page read
+// shorter is kept so, those beneath it read on from its last as any are.
+const SHORTER_PAGES = [50, 20, 5, 1]
+async function shorter<T>(ask: (depth: number) => Promise<T>, depths = [ALL_DEPTH, ...SHORTER_PAGES]): Promise<T> {
+  try {
+    return await ask(depths[0]!)
+  } catch (err) {
+    if (depths.length === 1 || !(err instanceof GithubApiError && SLOW.has(err.message))) throw err
+    return await shorter(ask, depths.slice(1))
+  }
+}
+
 // `run` for `items` in batches of `size`, as many at once as `parallel`; a
 // batch GitHub stops past its time run again in halves, down to one alone,
 // so that one too slow to read fails alone, the others read. The halves

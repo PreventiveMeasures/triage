@@ -447,13 +447,41 @@ test('histories are read five tips a query, one GitHub stops past its time read 
   const asked = github(t, { graphql })
   const pagesAsked = () => historyQueries(asked).filter(entry => 'o0' in entry.body.variables).map(entry => Object.keys(entry.body.variables).filter(key => /^o\d+$/u.test(key)).length)
   assert.deepEqual((await request({ repoId: '1', all: 'true' })).body, { error: 'github-timeout' })
-  assert.deepEqual(pagesAsked(), [5, 5, 2, 3, 2, 2, 1], 'the slow one\'s five, then three, then it alone')
+  assert.deepEqual(pagesAsked(), [5, 5, 2, 3, 2, 2, 1, 1, 1, 1, 1], 'the slow one\'s five, then three, then it alone, then it shorter, four times')
+  assert.deepEqual(historyQueries(asked).filter(entry => 'o0' in entry.body.variables).slice(-5).map(entry => /history\(first: (\d+)\)/u.exec(entry.body.query)[1]),
+    ['100', '50', '20', '5', '1'], 'a hundred commits, then fifty, twenty, five and one')
   stopping = false
   const { status, body } = await request({ repoId: '1', all: 'true' })
   assert.equal(status, 200)
   assert.equal(body.commits.length, tips.length)
   const again = historyQueries(asked).filter(entry => 'o0' in entry.body.variables).slice(pagesAsked().length - 1)
   assert.deepEqual(again.map(entry => entry.body.variables), [{ owner: 'org', name: 'repo', o0: slow }], 'only the one not read before')
+})
+
+test('a page GitHub stops past its time though asked alone is read shorter, and kept so, the history read on beneath it', async t => {
+  t.mock.method(console, 'warn', () => {})
+  // A chain of thirty, each a parent of the one before, GitHub stopping a
+  // read of more than twenty of them from the head.
+  const shas = Array.from({ length: 30 }, (_, index) => (index + 1).toString(16).padStart(40, '0'))
+  const node = at => ({ oid: shas[at], message: `Work ${at}`, committedDate: new Date(Date.UTC(2026, 9, 1) - at * 60_000).toISOString(), additions: 1, deletions: 0,
+    author: null, parents: { nodes: at + 1 < shas.length ? [{ oid: shas[at + 1] }] : [] } })
+  const graphql = ({ query, variables }) => {
+    if (/pullRequest|PullRequests|refs\//u.test(query)) return { data: { repository: {} } }
+    const asked = Object.entries(variables).filter(([key]) => /^o\d+$/u.test(key))
+    const depth = Number(/history\(first: (\d+)\)/u.exec(query)?.[1])
+    if (asked.some(([, oid]) => oid === shas[0]) && depth > 20) return { errors: [{ message: 'Something went wrong while executing your query. This may be the result of a timeout.' }] }
+    return { data: { repository: Object.fromEntries(asked.map(([key, oid]) => {
+      const from = shas.indexOf(oid)
+      return [`b${key.slice(1)}`, { history: { pageInfo: { hasNextPage: false }, nodes: shas.slice(from, from + depth).map((_, at) => node(from + at)) } }]
+    })) } }
+  }
+  const pages = { kept: new Map() }
+  const read = await historyFrom('org/repo', 'token', [shas[0]], { read: tops => Promise.resolve(new Map(tops.flatMap(top => pages.kept.has(top) ? [[top, pages.kept.get(top)]] : []))),
+    write: (top, commits) => { pages.kept.set(top, commits); return Promise.resolve() } }, (input, options) => Promise.resolve(Response.json(graphql(JSON.parse(options.body)))))
+  assert.deepEqual([read.commits.length, read.more, pages.kept.get(shas[0]).length], [20, true, 20], 'twenty read, kept so, the rest beneath')
+  const beneath = await historyFrom('org/repo', 'token', [read.commits.at(-1).parents[0]], { read: () => Promise.resolve(new Map()), write: () => Promise.resolve() },
+    (input, options) => Promise.resolve(Response.json(graphql(JSON.parse(options.body)))))
+  assert.deepEqual(beneath.commits.map(commit => commit.sha), shas.slice(20), 'read on from its last as any are')
 })
 
 test('batches halved where GitHub stops them wait their turn with the rest, as many run at once as given, and as many halved as that twice over', async () => {
