@@ -3632,17 +3632,17 @@ async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: num
 // commit; none is waited for. One with no token to build it with fails, as
 // a review refuses it (readWholeRepositoryOf).
 async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullName: string }, token: string | null, commit: string, branch: string,
-  config: string, atHead = false): Promise<RiskStasisRead> {
+  config: string, headAt?: number): Promise<RiskStasisRead> {
   const reader = stasisReader(deps)
   const read = await reader.read(repo.repoId, commit, config)
-  // Read just now as its branch's head (`atHead`), as a scan reads it, not
-  // as its page asks of what the scan read: built already, as a dependency
-  // review may have it, the last built there; else the last once made.
-  const head = atHead && branch !== ''
-  if (read.status === 'ready' && head) trackBehind(deps, reader.atTip({ repoId: repo.repoId, commit, config, branch }).catch(() => {}))
+  // Read as its branch's head at `headAt`, as a scan reads it, not as its
+  // page asks of what the scan read: built already, as a dependency review
+  // may have it, the last built there; else the last once made.
+  const head = headAt !== undefined && branch !== ''
+  if (read.status === 'ready' && head) trackBehind(deps, reader.atTip({ repoId: repo.repoId, commit, config, branch }, headAt).catch(() => {}))
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
-  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, ...head ? { headAt: Date.now() } : {}, priority: 0 }])
+  reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, ...head ? { headAt } : {}, priority: 0 }])
   // Meanwhile, what the last built of it at its branch's head reached, where one was.
   const last = branch ? await reader.last(repo.repoId, branch, config) : null
   return last && last.commit !== commit ? { status: 'pending', last } : read
@@ -3779,6 +3779,9 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       // One GitHub has archived is read no further, as nothing installs from it anew.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
+      // When it was read as its default branch's head, for the last Stasis
+      // build there to be kept as of then, however long the reads after take.
+      const headAt = Date.now()
       const token = reader.readToken()
       const client = createClient({ token })
       return {
@@ -3793,7 +3796,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         // Its files as its tree lists them at the commit, kept by it, as its
         // dependency review's settings read them (handleRepositoryLockfiles).
         files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
-        stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, true),
+        stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, headAt),
       }
     },
     // What Stasis has made of a build still to be made as the scan read its

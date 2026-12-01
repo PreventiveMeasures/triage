@@ -102,7 +102,7 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal((await reader({ store: one.store }).last(1, 'main', config)).commit, head, 'read as the head before it')
   // One built already, read at the head of a branch as a risk scan reads it: the last there, built of none again.
   const other = reader({ store: one.store })
-  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
+  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' }, Date.now())
   assert.deepEqual(await other.last(1, 'release', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
   assert.equal(other.builds.length, 0)
   // Another read as the head meanwhile, being built, then it again, as the branch is reset: it still, once the other is made.
@@ -110,11 +110,11 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   other.build([want(between, { branch: 'release', headAt: Date.now() })])
   await tick()
   await new Promise(resolve => { setTimeout(resolve, 2) })
-  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })
+  await other.atTip({ repoId: 1, commit: base, config, branch: 'release' }, Date.now())
   other.builds.shift().resolve([dep('ms', '2.1.6')])
   await other.settled()
   assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, base, 'read as the head again since')
-  await other.atTip({ repoId: 1, commit: head, config, branch: 'release' })
+  await other.atTip({ repoId: 1, commit: head, config, branch: 'release' }, Date.now())
   assert.equal((await reader({ store: one.store }).last(1, 'release', config)).commit, head, 'another commit read at its head since')
   // One read as the head before that, built on an instance holding what it read of the store before: not moved back either.
   const stale = reader({ store: one.store })
@@ -123,13 +123,17 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   await pause()
   const before = Date.now()
   await pause()
-  await other.atTip({ repoId: 1, commit: later, config, branch: 'release' })
+  await other.atTip({ repoId: 1, commit: later, config, branch: 'release' }, Date.now())
   stale.store.kept.delete(key(base))
   stale.build([want(base, { branch: 'release', headAt: before })])
   await tick()
   stale.builds.shift().resolve([dep('ms', '2.1.7')])
   await stale.settled()
-  assert.equal(one.store.kept.get([...one.store.kept.keys()].find(at => at.includes('\0last\0release\0'))).value.commit, later, 'kept as of when read as the head')
+  const lastKept = () => one.store.kept.get([...one.store.kept.keys()].find(at => at.includes('\0last\0release\0'))).value.commit
+  assert.equal(lastKept(), later, 'kept as of when read as the head')
+  // One built already, read at the head by a scan before that, told after: not moved back either.
+  await reader({ store: one.store }).atTip({ repoId: 1, commit: head, config, branch: 'release' }, before)
+  assert.equal(lastKept(), later, 'read at its head before')
   // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
   const building = reader()
   building.build([want(head)])

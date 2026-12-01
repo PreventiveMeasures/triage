@@ -67,9 +67,9 @@ export interface StasisDependencyReader {
   // last built of at the head of `branch` (StasisWant `headAt`); null where
   // none was.
   last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null>
-  // One built already, read at the head of `branch` just now (as a risk scan
-  // reads it): the last built there, as one built so is.
-  atTip(input: LockfileInput & { branch: string }): Promise<void>
+  // One built already, read at the head of `branch` at `headAt` (as a risk
+  // scan reads it): the last built there, as one built so is.
+  atTip(input: LockfileInput & { branch: string }, headAt: number): Promise<void>
 }
 interface ReaderOptions {
   store: KeptStore<unknown>
@@ -180,7 +180,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
     },
     last: lasts.last,
-    atTip: input => lasts.keep(input, Date.now()),
+    atTip: lasts.keep,
   }
 }
 
