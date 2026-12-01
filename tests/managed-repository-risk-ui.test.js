@@ -150,6 +150,23 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
   assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
 })
 
+test('an advisory\'s title tells in its tooltip all its id\'s does, however wide it shows', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'ms', version: '2.0.0', source: 'registry' }] },
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ id: 'GHSA-w9mr-4mfr-499f', name: 'ms', title: 'Vercel ms Inefficient Regular Expression Complexity',
+      severity: 'moderate', url: 'https://github.com/advisories/GHSA-w9mr-4mfr-499f', aliases: ['CVE-2017-20162'], versions: ['2.0.0'], malware: false }] },
+  ]) page._apply(line)
+  const text = templateText(page.render())
+  const [, said, tip] = /<td><span class="risk-clip" data-tooltip=([^]*?) \.tooltipContent=([^]*?)>Vercel ms Inefficient Regular Expression Complexity<\/span><\/td>/u.exec(text) ?? []
+  assert.match(said ?? '', /^CVE-2017-20162 · Moderate\nVercel ms Inefficient Regular Expression Complexity\nVersions: 2\.0\.0\nAlso: GHSA-w9mr-4mfr-499f/u, 'its id\'s, as text')
+  assert.match(tip, /^<div class="advisory-tip">[^]*?<span>CVE-2017-20162<\/span>[^]*?<div class="advisory-tip-title">Vercel ms/u, 'and as markup, not only where cut short')
+  assert.doesNotMatch(text, /data-tooltip-truncated data-tooltip=Vercel/u)
+})
+
 test('packages only devDependencies need, in every lockfile that locks them, are tagged dev and listed by their risk among the rest; their advisories toggled apart, malware\'s shown either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
@@ -247,7 +264,8 @@ test('the progress counts packages only devDependencies need apart from the rest
   // Drawn: each metric, its label and count, the slash a little apart, its split said to a screen reader, and its bar a segment each of those
   // there are; its tooltip a line each part, the count aligned, and its notes.
   const text = templateText(page.render())
-  assert.match(text, /<span class="risk-state" role="status" data-state=running>Scanning<\/span><button type="button" class="btn"/u, 'the state beside what stops the scan')
+  assert.match(text, /<div class="risk-scan"><span class="risk-state" role="status" data-state=running>Scanning<\/span><button type="button" class="risk-scan-action" @click=[^]*?>Stop<\/button><\/div>/u,
+    'the state and what stops the scan, as one')
   assert.match(text, /data-tooltip=3\/3 lockfiles\. [^]*?Repositories<\/span>\s*<span class="risk-metric-value">1<span class="risk-metric-of"><span class="risk-metric-slash">\/<\/span>1<\/span><span class="sr-only"> 3\/3 lockfiles\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-read/u, 'the lockfiles read told with the repositories')
   assert.match(text, /data-tooltip=2\/3 prod, 0\/1 dev\. \.tooltipContent=<div class="tooltip-counts"><span class="tooltip-count">2<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>3<\/span><\/span><span>prod<\/span><span class="tooltip-count">0<span class="tooltip-count-of"><span class="tooltip-slash">\/<\/span>1<\/span><\/span><span>dev<\/span><\/div>>/u)
   assert.match(text, /<span class="risk-metric-label">Flagged<\/span>\s*<span class="risk-metric-value">2<span class="sr-only"> 2 prod\.<\/span><\/span>\s*<span class="risk-bar" aria-hidden="true"><span class=risk-bar-prod[^<]*<\/span><\/span>/u)
@@ -765,16 +783,17 @@ test('Dependabot alerts that couldn\'t be had are said small beside the advisori
   page._apply(advised('package-lock.json', [lodashAdvisory]))
   page._apply({ type: 'dependabot', repo: 1, error: 'dependabot-forbidden' })
   const status = () => /<p class="risk-dependabot" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))?.[1].replaceAll(/>\s+</gu, '> <') ?? null
-  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=org\/a: No access to Dependabot alerts>alerts unavailable for org\/a: No access to Dependabot alerts<\/span>/u)
+  assert.match(status(), /<span>Dependabot<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/a<\/span>[^]*?<div class="risk-failed-why">No access to Dependabot alerts<\/div>[^]*?<\/div>>alerts unavailable for org\/a<\/span>/u,
+    'its repository by GitHub\'s mark, why beneath, in its tooltip alone')
   assert.match(templateText(page.render()), />GHSA-35jh-r3h4-6jhm<svg class="external-link-icon"/u, 'npm\'s advisories shown')
   for (const line of lockfileOf(2, 'package-lock.json', [locked('lodash', '4.17.20')])) page._apply(line)
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 4, 'package-lock.json', ['4.17.20'])] })
   page._apply({ type: 'dependabot', repo: 3, error: 'github-rate-limited' })
-  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=org\/a: No access to Dependabot alerts\norg\/c: GitHub rate limit reached>unavailable for 2 repositories<\/span>/u)
+  assert.match(status(), /data-tooltip=org\/b: 1 open alert>1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=Dependabot alerts unavailable\norg\/a: No access to Dependabot alerts\norg\/c: GitHub rate limit reached\s+\.tooltipContent=[^]*?<\/div>>unavailable for 2 repositories<\/span>/u)
   // A later part that couldn't have them again keeps those told, saying why.
   page._apply({ type: 'dependabot', repo: 2, error: 'github-unreachable', detail: 'TimeoutError, after 20.0s' })
   assert.deepEqual([...page._advisoryRows()[0].alerts.keys()], ['org/b/package-lock.json'])
-  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^>]*org\/b: GitHub unreachable \(TimeoutError, after 20\.0s\)[^>]*>unavailable for 3 repositories</u)
+  assert.match(status(), />1 open alert of 1 repository<\/span> <span class="risk-dependabot-failed" data-tooltip=[^]*?org\/b: GitHub unreachable \(TimeoutError, after 20\.0s\)[^]*?<\/div>>unavailable for 3 repositories</u)
   // Its access withdrawn in a later part: its alert forgotten, where npm didn't tell it.
   page._apply({ type: 'repo', id: 2, error: 'no-repository' })
   assert.deepEqual([...page._advisoryRows()[0].usedIn], ['org/a/package-lock.json'])
@@ -1146,7 +1165,7 @@ test('a scan\'s stasis.config.json files are on a tab of their own before its lo
   assert.match(filesToggle(page), /aria-label=Progress details, 1 file couldn’t be read/u)
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.match(/<p class="risk-stasis" role="status">([^]*?)<\/p>/u.exec(templateText(page.render()))[1],
-    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=org\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)>1 build failed<\/span>/u,
+    /building 1 project\.[^]*?aria-valuenow=2>[^]*?2\/3<\/span>[^]*?<span class="risk-dependabot-failed" data-tooltip=Stasis builds failed\norg\/one\/tools\/stasis\.config\.json: Stasis build failed \(commit-not-own\)\s+\.tooltipContent=<div class="risk-failed-tip">[^]*?<span>org\/one<\/span><code>tools\/stasis\.config\.json<\/code><\/div>\s*<div class="risk-failed-why">Stasis build failed<span class="risk-failed-detail"> commit-not-own<\/span><\/div>[^]*?<\/div>>1 build failed<\/span>/u,
     'a failed one made, which and why in its tooltip')
   page._files = 'lockfiles'
   assert.doesNotMatch(filesShown(page), /aria-label=Show repositories/u, 'its lockfiles all read')
@@ -1244,8 +1263,7 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page.updated(new Map([['installTooltips', null]]))
   assert.deepEqual(installed, [page.renderRoot], 'its tooltips wired by its host, as this bundle can\'t')
   const shown = templateText(page.render())
-  assert.match(shown, /<button type="button" class=btn\s/u, 'its action plain, as its other controls are')
-  assert.match(shown, /^<div class=wrap team-risk>\s*<div class="page-intro"><p class="intro">Risks in the team’s repositories’ npm dependencies and GitHub Actions\.<\/p>/u, 'no navigation, nor a heading of its own')
+  assert.match(shown, /^<div class=wrap team-risk>\s*<div class="risk-progress-line">/u, 'no navigation, nor a heading of its own, nor a line saying what the page is')
   assert.doesNotMatch(shown, /risk-scope-bar|What to scan|Which team/u)
   // Not till it shows; then once, as it does.
   page.updated(new Map())
@@ -1364,7 +1382,12 @@ test('the progress is one line from idle on, Manage\'s and a team\'s alike: the 
     assert.ok(line() && filesToggle(page), `${team}: the arrow ending the same line`)
   }
   const manage = new (customElements.get('managed-admin-repo-risk'))()
-  assert.match(templateText(manage.render()), /<button type="button" class=btn primary\s/u, 'Manage\'s action primary still')
+  assert.match(templateText(manage.render()), /Not scanned yet\.[^]*?<\/p><\/div><div class="risk-scan"><button type="button" class=risk-scan-action is-start \?disabled=false[^]*?>Start scan<\/button><\/div><\/div>/u,
+    'idle, what starts a scan at the line\'s end, the accent\'s, no state told')
+  manage._state = 'done'
+  manage._apply(filesRead[0])
+  assert.match(templateText(manage.render()), /<div class="risk-scan"><span class="risk-state" role="status" data-state=done>Done<\/span><button type="button" class=risk-scan-action \?disabled=false[^]*?>Scan again<\/button><\/div><button type="button" class="risk-files-toggle"/u,
+    'done, its state and what scans again by the arrow')
 })
 
 test('a repository GitHub has archived is left out, what an earlier part told of it forgotten, and kept out as later parts list it again; how many said', () => {
