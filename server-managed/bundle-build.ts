@@ -124,8 +124,8 @@ interface BuiltBundle { bytes: Buffer; directory: string; filename: string }
 interface BuildRequest {
   input: BundleBuildInput; github: string; token: string | null; maxBytes: number; scopes: (string | null)[]
   // Upstream's disk cache for what a build fetches (setCacheDir), or null for
-  // none, as on Vercel. Resolved here: the worker's env holds NPM_TOKEN and
-  // VERCEL_ENV alone.
+  // none, as on Vercel. Resolved here: the worker's env holds the npm tokens
+  // and VERCEL_ENV alone (workerEnv).
   cacheDir: string | null
 }
 // A version a Stasis lockfile holds, as the worker tells it in place of a
@@ -203,6 +203,23 @@ export async function withBundleBuildLease<T>(db: BundleBuildLeaseStore, userId:
   }
 }
 
+// The names of the npm tokens upstream reads, as it reads them: NPM_TOKEN, and
+// *_NPM_TOKEN, a scope's own (ACME_CORP_NPM_TOKEN for @acme-corp/x, its name
+// uppercased, `.` and `-` as `_`) and PREVENTIVE_MEASURES_NPM_TOKEN or
+// STASIS_NPM_TOKEN for any scope.
+const NPM_TOKEN_NAME = /^(?:[A-Z\d_]+_)?NPM_TOKEN$/u
+
+// The env a build's worker is given, of the server's `env`: each npm token set,
+// as upstream reads it for a scoped package, which npm answers with 404 when
+// private and asked without one; and VERCEL_ENV, set or not as here, by which
+// Stasis parses without oxc-parser's raw transfer on Vercel, whose functions
+// can't reserve its 6 GiB buffer. Nothing else passes.
+export function workerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const passed = Object.entries(env).filter((entry): entry is [string, string] => NPM_TOKEN_NAME.test(entry[0]) && Boolean(entry[1]))
+  const vercelEnv = env['VERCEL_ENV']
+  return Object.fromEntries([...passed, ...vercelEnv === undefined ? [] : [['VERCEL_ENV', vercelEnv] as [string, string]]])
+}
+
 // Parsing repositories and compressing bundles stays off the HTTP event loop.
 // Cap concurrent builds, terminate disconnected/timed-out work, and share no
 // credentials or mutable Stasis state between requests.
@@ -269,15 +286,8 @@ async function runBuild<M, T>(owner: string, request: { token: string | null }, 
   try {
     workerUrl = new URL('./bundle-build-worker.js', import.meta.url)
     log('started')
-    // Upstream reads NPM_TOKEN from the env for scoped packages, which npm
-    // answers with 404 when private and asked without it. Stasis reads
-    // VERCEL_ENV, set or not as here, to parse without oxc-parser's raw
-    // transfer on Vercel, whose functions can't reserve its 6 GiB buffer.
-    // Nothing else passes.
-    const npmToken = process.env['NPM_TOKEN'], vercelEnv = process.env['VERCEL_ENV']
-    const env = { ...(npmToken ? { NPM_TOKEN: npmToken } : {}), ...(vercelEnv === undefined ? {} : { VERCEL_ENV: vercelEnv }) }
     worker = new Worker(workerUrl, {
-      workerData: { ...request, type: 'managed-bundle-build' }, env, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: heapLimitMib },
+      workerData: { ...request, type: 'managed-bundle-build' }, env: workerEnv(), execArgv: [], resourceLimits: { maxOldGenerationSizeMb: heapLimitMib },
     })
     const running = worker
     return await new Promise((resolve, reject) => {

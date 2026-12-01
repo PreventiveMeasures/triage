@@ -23,7 +23,7 @@ class Worker extends EventEmitter {
   terminate() { this.emit('exit', 1); return Promise.resolve(1) }
 }
 mock.module('node:worker_threads', { namedExports: { Worker } })
-const { BundleBuildError, buildHeapLimitMib, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild } = await import('../server-managed/bundle-build.ts')
+const { BundleBuildError, buildHeapLimitMib, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, workerEnv } = await import('../server-managed/bundle-build.ts')
 const token = 'private-test-credential'
 const input = parseBundleBuild({ repoId: 12, commit: 'a'.repeat(40), entries: ['src/index.js'], conditions: { preset: 'node', conditions: ['node'] } })
 const request = { input, github: 'org/repo', token, maxBytes: 1_000_000, scopes: [null] }
@@ -39,24 +39,30 @@ function capture(t) {
   return records
 }
 
-test('the worker env holds NPM_TOKEN and VERCEL_ENV alone, each when set', async t => {
-  const vercelEnv = process.env.VERCEL_ENV
-  t.after(() => {
-    delete process.env.NPM_TOKEN; delete process.env.TRIAGE_TEST_SECRET
-    if (vercelEnv === undefined) delete process.env.VERCEL_ENV
-    else process.env.VERCEL_ENV = vercelEnv
-  })
-  process.env.TRIAGE_TEST_SECRET = 'not for the worker'
+test('the worker env holds the npm tokens upstream reads and VERCEL_ENV alone, each when set', async t => {
+  const names = ['NPM_TOKEN', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN', 'ACME_CORP_NPM_TOKEN', 'EMPTY_NPM_TOKEN', 'acme_npm_token', 'NPM_TOKEN_OLD',
+    'MY_NPM_TOKENS', 'GITHUB_TOKEN', 'TRIAGE_TEST_SECRET', 'VERCEL_ENV']
+  const before = Object.fromEntries(names.map(name => [name, process.env[name]]))
   const set = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value }
+  t.after(() => { for (const name of names) set(name, before[name]) })
+  for (const name of names) set(name, undefined)
+  const build = async () => {
+    Worker.start = worker => queueMicrotask(() => worker.emit('message', { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }))
+    await buildRepositoryBundle('user', request, new AbortController().signal)
+    return Worker.env
+  }
+  assert.deepEqual(await build(), {}, 'none set, none passed')
+  // A scope's own (@acme-corp/x's), the two any scope's, NPM_TOKEN; not one
+  // empty, nor a name upstream reads none by, nor another credential.
+  const tokens = { NPM_TOKEN: 'npm_plain', PREVENTIVE_MEASURES_NPM_TOKEN: 'npm_preventive', STASIS_NPM_TOKEN: 'npm_stasis', ACME_CORP_NPM_TOKEN: 'npm_acme' }
+  for (const [name, value] of Object.entries({ ...tokens, EMPTY_NPM_TOKEN: '', acme_npm_token: 'npm_lower', NPM_TOKEN_OLD: 'npm_old', MY_NPM_TOKENS: 'npm_many',
+    GITHUB_TOKEN: 'ghp_secret', TRIAGE_TEST_SECRET: 'not for the worker' })) set(name, value)
+  assert.deepEqual(await build(), tokens)
+  assert.deepEqual(workerEnv({ ...tokens, PATH: '/bin' }), tokens, 'of the env given')
   // Stasis takes VERCEL_ENV as set even when empty, so an empty one passes.
-  for (const npmToken of [undefined, 'npm_testToken']) {
-    for (const vercel of [undefined, 'production', '']) {
-      set('NPM_TOKEN', npmToken)
-      set('VERCEL_ENV', vercel)
-      Worker.start = worker => queueMicrotask(() => worker.emit('message', { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }))
-      await buildRepositoryBundle('user', request, new AbortController().signal)
-      assert.deepEqual(Worker.env, { ...(npmToken === undefined ? {} : { NPM_TOKEN: npmToken }), ...(vercel === undefined ? {} : { VERCEL_ENV: vercel }) })
-    }
+  for (const vercel of ['production', '']) {
+    set('VERCEL_ENV', vercel)
+    assert.deepEqual(await build(), { ...tokens, VERCEL_ENV: vercel })
   }
 })
 
