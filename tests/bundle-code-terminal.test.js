@@ -31,7 +31,7 @@ mock.module('../ui/view/render.js', { exports: { render: () => onRender() } })
 mock.module('../ui/view/dom.js', { exports: { report: null } })
 mock.module('../ui/view/scan-navigation.js', { exports: { canScanBundle: () => false, openScan() {} } })
 mock.module('../ui/view/ingest.js', { exports: { bundleKind: () => null } })
-mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installShadowTooltipListener() {}, showTooltip() {} } })
+mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installPageTooltips() {}, installShadowTooltipListener() {}, showTooltip() {} } })
 mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'),
   openAdvisoryDetailsDialog() {}, openNpmCompareAdvisoriesDialog() {}, openWhyDialog() {} } })
 mock.module('../ui/view/prism-highlight.js', { exports: { langForPath: () => null, langForTag: () => null, highlight: () => Promise.resolve(null) } })

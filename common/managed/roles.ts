@@ -39,3 +39,10 @@ export function canReadRepositoryCode(session: { role: Role; publicShare?: boole
 export function canScanTeamRisk(session: { role: Role; publicShare?: boolean } | null | undefined): boolean {
   return session != null && !session.publicShare && roleAtLeast(session.role, 'manage')
 }
+
+// Who scans one repository's risk, on its Risk tab: admins alone, as the
+// server scans one repository for them alone (server-managed/http.ts
+// mayReadRisk), signed in. A public link scans none.
+export function canScanRepositoryRisk(session: { role: Role; publicShare?: boolean } | null | undefined): boolean {
+  return session != null && !session.publicShare && session.role === 'admin'
+}

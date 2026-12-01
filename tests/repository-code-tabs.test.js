@@ -8,7 +8,7 @@ mock.module('../ui/view/render.js', { exports: { render() {} } })
 mock.module('../ui/view/dom.js', { exports: { report: null } })
 mock.module('../ui/view/scan-navigation.js', { exports: { canScanBundle: () => false, openScan() {} } })
 mock.module('../ui/view/ingest.js', { exports: { bundleKind: () => null } })
-mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installShadowTooltipListener() {}, showTooltip() {} } })
+mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installPageTooltips() {}, installShadowTooltipListener() {}, showTooltip() {} } })
 mock.module('../ui/view/dialogs/advisory-details-dialog.js', { exports: { openAdvisoryDetailsDialog() {} } })
 mock.module('../ui/view/dialogs/npm-compare-advisories-dialog.js', { exports: { openNpmCompareAdvisoriesDialog() {} } })
 mock.module('../ui/view/dialogs/why-dialog.js', { exports: { openWhyDialog() {} } })
@@ -50,6 +50,24 @@ test('a directory open shows its commits, issues, pull requests, agents, pulse a
   // Another tab open, Activity opens on the view last shown.
   state.bundleDetailsTab = 'code'
   assert.match(templateText(renderBundlesList([entry])), /data-bundle-tab="agents" aria-selected=false [^>]*>Activity</u)
+})
+
+test('a directory open shows an admin its repository\'s Risk, a tab after Activity, scanning the repository; no one else', t => {
+  t.after(() => { state.managedSession = null })
+  for (const role of ['manage', 'view']) {
+    state.managedSession = { role }
+    state.bundleDetailsTab = 'code'
+    assert.doesNotMatch(templateText(renderBundlesList([entry])), />Risk</u, role)
+  }
+  state.managedSession = { role: 'admin' }
+  state.bundleDetailsTab = 'code'
+  assert.match(templateText(renderBundlesList([entry])), />Activity<[^]*?data-bundle-tab="risk" aria-selected=false [^>]*>Risk</u)
+  state.bundleDetailsTab = 'risk'
+  const text = templateText(renderBundlesList([entry]))
+  assert.match(text, /data-bundle-tab="risk" aria-selected=true [^>]*>Risk</u)
+  assert.match(text, /<managed-admin-repo-risk class="repository-risk" \.repo=7\s/u, 'the repository\'s risk, scanned alone')
+  state.managedSession = { role: 'admin', publicShare: true }
+  assert.match(templateText(renderBundlesList([entry])), /Only admins scan a repository’s risk\./u, 'its route, opened where it may not show, said so')
 })
 
 test('an Activity view drawn, as the strip\'s tab switches to it, asks for its first read as its bundle loads; Code none', () => {

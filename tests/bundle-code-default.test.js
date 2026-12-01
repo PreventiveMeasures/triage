@@ -17,7 +17,7 @@ mock.module('../ui/view/render.js', { exports: { render() {} } })
 mock.module('../ui/view/dom.js', { exports: { report: null } })
 mock.module('../ui/view/scan-navigation.js', { exports: { canScanBundle: () => false, openScan() {} } })
 mock.module('../ui/view/ingest.js', { exports: { bundleKind: () => null } })
-mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installShadowTooltipListener() {}, showTooltip() {} } })
+mock.module('../ui/view/tooltip.js', { exports: { hideTooltip() {}, installPageTooltips() {}, installShadowTooltipListener() {}, showTooltip() {} } })
 // Dialogs have separate tests; keep their browser-only dependencies out of source selection.
 mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'),
   openAdvisoryDetailsDialog() {}, openNpmCompareAdvisoriesDialog() {}, openWhyDialog() {} } })

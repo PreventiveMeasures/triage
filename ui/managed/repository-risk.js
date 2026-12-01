@@ -102,8 +102,9 @@ const errorText = code => ERRORS[code] ?? code
 const failure = ({ error, detail }) => html`<span class="risk-error" data-tooltip=${detail ?? nothing}>${errorText(error)}</span>`
 const START_ERRORS = { 401: 'Sign in again to scan repositories.', 403: 'Only admins can scan repositories.',
   404: 'That team or repository is no longer connected. Choose again.' }
-// A team's Risk tab's, which has no scope to choose again.
+// A team's Risk tab's, and a repository's, which have no scope to choose again.
 const TEAM_START_ERRORS = { ...START_ERRORS, 403: 'Only the team’s managers and admins can scan its risk.', 404: 'This team is no longer listed.' }
+const REPO_START_ERRORS = { ...START_ERRORS, 403: 'Only admins can scan a repository’s risk.', 404: 'This repository is no longer connected.' }
 // The scope `page` scans, where a team's Risk tab names its team (`team`),
 // as the reads of what its scan found name it too (openChains, _pollStasis).
 const teamOf = page => page?.team ? { team: page.team } : {}
@@ -434,7 +435,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true } }
@@ -457,7 +458,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // team's Risk tab: its scope alone, scanned once it shows. Its host
     // wires its tooltips there (`installTooltips`, as revision-select.js
     // takes them), which this bundle can't: render.js wires Manage's.
-    Object.assign(this, { selection: null, team: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -501,15 +502,15 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (!risks) this._steady.clear()
   }
 
-  // The scopes to choose among, but on a team's Risk tab, which has none to
-  // choose. Not until its first update: a `team` set before the page
-  // upgraded is its own again only then.
+  // The scopes to choose among, but on a team's or a repository's Risk tab,
+  // which has none to choose. Not until its first update: a `team` or
+  // `repo` set before the page upgraded is its own again only then.
   _load() {
     if (this.hasUpdated) return this._loadChoices()
   }
 
   _loadChoices() {
-    if (this.team) return
+    if (this.team || this.repo) return
     return this._loadCollection('teams', 'teams', fetchTeams, data => { this._choices = data; this._changed() })
   }
 
@@ -517,20 +518,29 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (!this.hasUpdated) void this._loadChoices()
     if (this.team) {
       if (changed.has('team')) this._followTeam()
+    } else if (this.repo) {
+      if (changed.has('repo')) this._followRepo()
     } else if (changed.has('selection') || changed.has('_choices') && this._awaiting) this._follow()
   }
 
-  // A team's Risk tab scans as it shows, and again once shown for another
-  // team, not where its scan was stopped.
+  // A team's or a repository's Risk tab scans as it shows, and again once
+  // shown for another, not where its scan was stopped.
   updated(changed) {
     if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
-    if (this.team && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
+    if ((this.team || this.repo) && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
   }
 
   // A team's Risk tab's team: another stops the scan, as leaving it does.
   _followTeam() {
     if (this._state === 'running' && this._target !== this.team) this.stop()
     this._choose('team', this.team)
+  }
+
+  // A repository's Risk tab's repository (its id), alike.
+  _followRepo() {
+    const target = String(this.repo)
+    if (this._state === 'running' && this._target !== target) this.stop()
+    this._choose('repo', target)
   }
 
   // The scope the route names, a team to choose where it names none: a team
@@ -635,7 +645,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
           if (line.type === 'done' || line.type === 'continue') ended = line.type
           this._apply(line)
           this._draw()
-        }, this.team ? TEAM_START_ERRORS : START_ERRORS)
+        }, this.team ? TEAM_START_ERRORS : this.repo ? REPO_START_ERRORS : START_ERRORS)
         if (ended === null) throw new Error('The scan ended before it finished. Try again.')
         idle = this._told() > told ? 0 : idle + 1
         if (ended === 'continue' && idle >= MAX_IDLE_PARTS) throw new Error(`Stopped: the last ${formatCount.format(MAX_IDLE_PARTS)} parts found nothing more. Scan again to try once more.`)
@@ -1200,11 +1210,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   render() {
-    // A team's Risk tab sits under its team's header, its tabs beside Risk.
-    const team = Boolean(this.team)
-    return html`<div class=${team ? 'wrap team-risk' : 'wrap'}>${team ? nothing : html`${this._nav()}
+    // A team's Risk tab sits under its team's header, its tabs beside Risk;
+    // a repository's under its own, beside its Code and the rest.
+    const embedded = Boolean(this.team || this.repo)
+    return html`<div class=${embedded ? 'wrap is-embedded' : 'wrap'}>${embedded ? nothing : html`${this._nav()}
       <h1 class="sr-only">Repository risk</h1>`}
-      ${team ? nothing : this._scopeBar()}
+      ${embedded ? nothing : this._scopeBar()}
       ${this._progress()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}

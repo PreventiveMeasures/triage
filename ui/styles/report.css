@@ -1805,6 +1805,10 @@ team-dependencies,
 }
 .workspace-content-view:has(> .team-risk) > :not(.team-risk) { flex: none; }
 .workspace-content-view > .team-risk { flex: 1; min-height: 0; padding: 0; }
+/* A repository's risk (render-bundle.js), as Manage's Risk scans one
+   repository, in the body of its tab: filling it, its results scrolling
+   within it, a little in from the body's edges. */
+.bundles-slide-body > .repository-risk { flex: 1; min-height: 0; padding: .85rem 1rem 0; }
 .team-deps > .dlg-tabs { flex: none; }
 .team-deps-tab-n {
   padding: 0 .4rem; border-radius: 999px; background: color-mix(in srgb, currentcolor 14%, transparent);

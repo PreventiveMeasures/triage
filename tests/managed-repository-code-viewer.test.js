@@ -434,6 +434,19 @@ test('Issues, Pull requests, Agents, Pulse and Replay, reading none of the direc
   assert.equal(parseManagedRoute(new URL(`https://triage.test/repo/7/${commit}/issues/2`)), null, 'only Code names a file')
 })
 
+test('Risk, reading none of the directory\'s files, opens alone at a route of its own, asking for no Activity view\'s read', async () => {
+  prefetches.length = 0
+  const route = { view: 'repository-code', repoId: 7, commit, path: '', bundleTab: 'risk' }
+  assert.equal(managedRoutePath(route), `/repo/7/${commit}/risk`)
+  assert.deepEqual(parseManagedRoute(new URL(managedRoutePath(route), 'https://triage.test')), route)
+  assert.equal(parseManagedRoute(new URL(`https://triage.test/repo/7/${commit}/risk/all`)), null, 'no sub-tab')
+  requests.length = 0
+  assert.deepEqual(await openRepositoryCodeRoute(route, () => true, () => {}), route)
+  assert.deepEqual(requests, [], 'no files read')
+  assert.deepEqual([state.repositoryCodeOpening.tab, state.repositoryCodeOpening.historyOnly], ['risk', true])
+  assert.deepEqual(prefetches, [], 'no Activity view\'s read asked for')
+})
+
 test('an Activity view\'s route opening asks for its first read as its bundle loads, before the commit it opens at is read, in the sub-tab it names; Code\'s none', async () => {
   prefetches.length = 0
   const at = (tab, subtab = null) => ({ view: 'repository-code', repoId: 7, commit, path: '', bundleTab: tab, ...subtab ? { subtab } : {} })

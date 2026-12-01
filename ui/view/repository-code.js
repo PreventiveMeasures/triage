@@ -16,7 +16,7 @@ import { COMMIT_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { managedHistory } from './managed-history.js'
 import { render } from './render.js'
-import { activitySubtabField, showActivitySubtab } from './repository-activity.js'
+import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
 import { prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
 import { shallowestNamed } from './bundle-source-tree.js'
@@ -296,9 +296,10 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   // there or not, as its history lists the commits that touched it.
   const fileless = !entry && REPOSITORY_FILELESS_TABS.has(tab)
   // Its view's first read asked for as its bundle loads, before the commit
-  // it opens at is read; its code still read for its other tabs.
+  // it opens at is read, an Activity view's (not Risk's, which reads its
+  // own); its code still read for its other tabs.
   if (fileless) {
-    prefetchActivityView(repoId, tab)
+    if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab)
     claimCodeLoad(repoId, routeRef(route), path)
   }
   const revision = route.revision === undefined ? commit ? revisionNamed(repoId, commit) : route.ref ? null : { kind: 'branch', name: null } : route.revision

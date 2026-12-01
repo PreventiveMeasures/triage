@@ -166,8 +166,8 @@ function parseNpmRoute(path, hash, search) {
 }
 
 // The code viewer: a directory of a repository at a commit, on its Code,
-// Search, Treemap, Compare, Commits, Issues, Pull requests, Agents, Pulse
-// or Replay tab, `/repo/<repo id>/<commit>[/<tab>…][?path=<directory>]`,
+// Search, Treemap, Compare, Commits, Issues, Pull requests, Agents, Pulse,
+// Replay or Risk tab, `/repo/<repo id>/<commit>[/<tab>…][?path=<directory>]`,
 // the repository's root where it names no directory. Code, the tab a bare
 // link opens, names its file by number and its lines in the fragment, as a
 // bundle's Code does: `/code/<file>#L4`. Compare names the commit compared
@@ -178,10 +178,11 @@ function parseNpmRoute(path, hash, search) {
 // branch's head, or on the revision a route held in memory names (`ref`),
 // and its route then names the commit it opened. Links from before it moved
 // name it under `/manage/code/`, and open the same.
-export const REPOSITORY_CODE_TABS = new Set(['code', 'search', 'treemap', 'compare', 'commits', 'issues', 'pulls', 'agents', 'pulse', 'replay'])
+export const REPOSITORY_CODE_TABS = new Set(['code', 'search', 'treemap', 'compare', 'commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
 // The tabs reading none of the directory's files, which a directory at a
-// commit shows alone.
-export const REPOSITORY_FILELESS_TABS = new Set(['commits', 'issues', 'pulls', 'agents', 'pulse', 'replay'])
+// commit shows alone: its Activity views, and its Risk, which scans the
+// repository as its default branch has it.
+export const REPOSITORY_FILELESS_TABS = new Set(['commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
 // The Activity views' sub-tabs past their first: Issues' and Pull requests'
 // closed ones (open, the first), Pulse's periods (a month, the first),
 // Replay's commits played (the last 300, the first), and one agent's
@@ -219,7 +220,7 @@ function repositoryCodePath(route) {
 }
 
 function parseRepositoryCodeRoute(url) {
-  const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay)(?:\/([^/]+)(?:\/([a-z]+))?)?)?)?$/u
+  const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay|risk)(?:\/([^/]+)(?:\/([a-z]+))?)?)?)?$/u
     .exec(url.pathname.replace(/\/$/u, ''))
   if (!match) return undefined
   const repoId = Number(match[1])

@@ -8,6 +8,7 @@ import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
+import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 
 test('a package’s malware is told from npm’s registry or a mirror alike, but where its integrity differs from npm’s', () => {
   const malware = new Set(['GHSA-2v46-p5h4-248w'])
@@ -1263,6 +1264,46 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
     'a package alike')
 })
 
+test('a repository\'s Risk tab is an admin\'s alone, as the server scans one repository for an admin alone; a public link\'s none', () => {
+  assert.deepEqual(['admin', 'manage', 'triage', 'view'].map(role => canScanRepositoryRisk({ role })), [true, false, false, false])
+  assert.equal(canScanRepositoryRisk({ role: 'admin', publicShare: true }), false)
+  assert.equal(canScanRepositoryRisk(null), false)
+})
+
+test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; saying so where it may not', async t => {
+  const asked = []
+  let status = 200
+  t.mock.method(globalThis, 'fetch', url => {
+    asked.push(new URL(String(url), 'https://triage.test'))
+    if (status !== 200) return Promise.resolve(Response.json({ error: 'forbidden' }, { status }))
+    return Promise.resolve(new Response([{ type: 'repos', repos: [{ id: 7, fullName: 'org/one' }] }, { type: 'done' }].map(line => JSON.stringify(line)).join('\n') + '\n',
+      { headers: { 'content-type': 'application/x-ndjson' } }))
+  })
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page.repo = 7
+  told(page, 'repo', 'selection')
+  assert.deepEqual([page._scope, page._target, page._state], ['repo', '7', 'idle'], 'its route\'s selection, none, ignored')
+  const shown = templateText(page.render())
+  assert.match(shown, /^<div class=wrap is-embedded>\s*<div class="risk-progress-line">/u, 'no navigation, nor a heading of its own')
+  assert.doesNotMatch(shown, /risk-scope-bar|What to scan|Which team/u)
+  let connected = true
+  Object.defineProperty(page, 'isConnected', { get: () => connected })
+  t.after(() => { connected = false; page._stopAsking() })
+  page.updated(new Map())
+  await Promise.resolve()
+  while (page._state === 'running') await new Promise(resolve => { setTimeout(resolve, 1) })
+  assert.equal(page._state, 'done')
+  assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('repo'), url.searchParams.has('team')]), [['/api/admin/repositories/risk', '7', false]], 'its own, its teams never read')
+  // Another repository: scanned afresh; one it may not scan, said so.
+  status = 403
+  page.repo = 8
+  told(page, 'repo')
+  assert.deepEqual([page._scope, page._target, page._state], ['repo', '8', 'idle'])
+  await page.start()
+  assert.equal(page._error, 'Only admins can scan a repository’s risk.')
+  connected = false
+})
+
 test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; another team stops the scan and scans afresh', async t => {
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
@@ -1279,7 +1320,7 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page.updated(new Map([['installTooltips', null]]))
   assert.deepEqual(installed, [page.renderRoot], 'its tooltips wired by its host, as this bundle can\'t')
   const shown = templateText(page.render())
-  assert.match(shown, /^<div class=wrap team-risk>\s*<div class="risk-progress-line">/u, 'no navigation, nor a heading of its own, nor a line saying what the page is')
+  assert.match(shown, /^<div class=wrap is-embedded>\s*<div class="risk-progress-line">/u, 'no navigation, nor a heading of its own, nor a line saying what the page is')
   assert.doesNotMatch(shown, /risk-scope-bar|What to scan|Which team/u)
   // Not till it shows; then once, as it does.
   page.updated(new Map())
