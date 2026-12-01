@@ -17,7 +17,7 @@ import { openNpmRoute } from './npm-package.js'
 import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-code.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
-import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
+import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { teamIcon } from './team-icon.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
@@ -268,11 +268,17 @@ function teamBundleIsCurrent(team, bundle) {
 // file-row delegate ignores it: its own @click renders the report from the
 // server, through the same guarded load and triage gate a merged team view
 // takes, without caching it to OPFS.
+// A team report's row: its tooltip names its repository, and the commit of
+// the bundle it is of where its team lists that (managedReportBundle), as a
+// bundle row's does.
 function teamReportTemplate(team, r) {
   const name = displayName(r.filename)
   const current = teamReportIsCurrent(team, r)
+  const bundle = managedReportBundle(team, r)
   return html`<li class=${`file-item indented team-report-item${r.visible === false ? ' content-hidden' : ''}${current ? ' current' : ''}`}>
-    <button type="button" class="file-name" aria-label=${r.visible === false ? `${name} (hidden from teams)` : nothing} data-tooltip=${name} data-tooltip-repo=${managedRepositoryPath(r) || nothing} data-tooltip-placement="right-start" @click=${() => void switchToManagedTeam(team, r.id)}>
+    <button type="button" class="file-name" aria-label=${r.visible === false ? `${name} (hidden from teams)` : nothing} data-tooltip=${name} data-tooltip-repo=${managedRepositoryPath(r) || nothing}
+      data-tooltip-commit=${bundle?.summary?.commit || nothing} data-tooltip-commit-info=${bundle ? bundleCommitTooltip(bundle.commitInfo, bundle.summary?.commit, bundle.repoFullName) ?? nothing : nothing}
+      data-tooltip-placement="right-start" @click=${() => void switchToManagedTeam(team, r.id)}>
       ${appMarkup(FILE_ICONS[reportGroup(r.filename, r.analyzer)])}<span class="file-label">${name}</span>
     </button>
   </li>`
@@ -745,7 +751,7 @@ async function onSidebarClick(e) {
 const SIDEBAR_TOOLTIP_OPTIONS = {
   placement: 'right',
   gate: (node) => {
-    if (node.dataset.tooltipRepo || node.dataset.tooltipBundle) return true
+    if (node.dataset.tooltipRepo || node.dataset.tooltipBundle || node.dataset.tooltipCommit) return true
     const label = node.querySelector('.file-label')
     if (!label) return true
     if ((node.dataset.tooltip ?? '') !== label.textContent) return true

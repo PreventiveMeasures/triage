@@ -26,7 +26,9 @@ import { teamAppSummaryKey } from './team-app-summaries.ts'
 import { eachOf } from './queue.ts'
 
 export type { TeamAppMetadata }
-export interface TeamWorkspaceSummary { app: TeamAppMetadata; empty: readonly string[] }
+// Its App classification, the reports a restricted reader finds nothing in,
+// and how many findings each report shows its reader (`findings`, by its ID).
+export interface TeamWorkspaceSummary { app: TeamAppMetadata; empty: readonly string[]; findings?: Readonly<Record<string, number>> }
 const NO_APP: TeamWorkspaceSummary = { app: { appMode: false }, empty: [] }
 
 const CACHE_MAX_ENTRIES = 4096
@@ -79,7 +81,9 @@ async function storedSummaries(db: ManagedDb, keys: readonly string[]): Promise<
 function readSummary(text: string): TeamWorkspaceSummary | null {
   try {
     const summary = JSON.parse(text) as TeamWorkspaceSummary
-    return typeof summary?.app?.appMode === 'boolean' && Array.isArray(summary.empty) && summary.empty.every(id => typeof id === 'string') ? summary : null
+    const counts = summary?.findings
+    return typeof summary?.app?.appMode === 'boolean' && Array.isArray(summary.empty) && summary.empty.every(id => typeof id === 'string')
+      && (counts === undefined || typeof counts === 'object' && counts !== null && Object.values(counts).every(n => Number.isSafeInteger(n) && n >= 0)) ? summary : null
   } catch { return null }
 }
 
@@ -128,10 +132,12 @@ async function classify(db: ManagedDb, store: BlobStore, key: string, team: User
 }
 
 // The catalog's view of a classified team: its App classification, and its
-// reports without the ones its restricted reader would find empty.
-export function withWorkspaceSummary<T extends { reports: readonly { id: string }[] }>(team: T, summary: TeamWorkspaceSummary | null | undefined) {
-  const empty = new Set(summary?.empty)
-  return { ...team, app: summary?.app ?? null, reports: team.reports.filter(report => !empty.has(report.id)) }
+// reports without the ones its restricted reader would find empty, each with
+// how many findings it shows them where the summary counts them.
+export function withWorkspaceSummary<R extends { id: string }, T extends { reports: readonly R[] }>(team: T, summary: TeamWorkspaceSummary | null | undefined) {
+  const counts = summary?.findings ?? {}, empty = new Set(summary?.empty)
+  return { ...team, app: summary?.app ?? null, reports: team.reports.filter(report => !empty.has(report.id))
+    .map(report => Object.hasOwn(counts, report.id) ? { ...report, findings: counts[report.id] } : report) }
 }
 
 // Classify a user's catalog, keyed by teamAppKey. `known` carries results from

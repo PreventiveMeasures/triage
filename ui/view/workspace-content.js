@@ -3,7 +3,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
-import { managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
+import { managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, GITHUB_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
   TAG_ICON_SVG } from './icons.js'
@@ -20,7 +20,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     const team = state.managedTeams.find(t => t.id === state.currentManagedTeam)
     if (!team) return null
     const reports = (team.reports ?? []).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
-      group: reportGroup(report.filename, report.analyzer), hidden: report.visible === false, available: true }))
+      group: reportGroup(report.filename, report.analyzer), bundle: managedReportBundle(team, report), hidden: report.visible === false, available: true }))
     const bundles = (team.bundles ?? []).map(bundle => ({
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
     }))
@@ -134,30 +134,39 @@ const listDate = time => {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
 }
 
-// What a bundle's catalog knows of it beyond its name, a cell a column, so
-// each lines up row to row (report.css): the commit it is of, by its short
-// hash, the commit's first tag and its date; and its size, files and lines.
-function bundleCellsTemplate(item) {
-  const hash = bundleCommitHash(item.commitInfo?.sha ?? item.summary?.commit)
-  const [tag] = hash ? item.commitInfo?.tags ?? [] : [], time = item.commitInfo?.details?.committedAt ?? item.commitInfo?.details?.authoredAt
-  const count = (n, noun) => Number.isFinite(n) ? `${n.toLocaleString()} ${noun}` : nothing
-  return html`<span class="workspace-content-commit">${hash ? html`${appMarkup(COMMIT_ICON_SVG)}<code>${hash.slice(0, 7)}</code>` : nothing}</span>
-    <span class="workspace-content-tag">${tag ? html`${appMarkup(TAG_ICON_SVG)}<span>${tag}</span>` : nothing}</span>
-    <span class="workspace-content-date">${hash && time != null ? listDate(time) : nothing}</span>
-    <span class="workspace-content-size">${Number.isFinite(item.size) ? formatBytes(item.size) : nothing}</span>
-    <span class="workspace-content-files">${count(item.summary?.files, 'files')}</span>
-    <span class="workspace-content-lines">${count(item.summary?.lines, 'LoC')}</span>`
+// The commit a bundle is of, where its catalog knows it, as a row tells it
+// under its name: its short hash, its first tag and its date.
+function commitTemplate(bundle) {
+  const hash = bundleCommitHash(bundle?.commitInfo?.sha ?? bundle?.summary?.commit)
+  if (!hash) return nothing
+  const [tag] = bundle.commitInfo?.tags ?? [], time = bundle.commitInfo?.details?.committedAt ?? bundle.commitInfo?.details?.authoredAt
+  return html`<span class="workspace-content-commit">${appMarkup(COMMIT_ICON_SVG)}<code>${hash.slice(0, 7)}</code></span>${
+    tag ? html`<span class="workspace-content-tag">${appMarkup(TAG_ICON_SVG)}<span>${tag}</span></span>` : nothing}${
+    time == null ? nothing : html`<span class="workspace-content-date">${listDate(time)}</span>`}`
 }
+
+// A bundle's name, its Stasis archive's suffix muted (`.stasis.code.br`,
+// `.stasis.tgz`): what it is of reads first.
+const STASIS_SUFFIX = /\.stasis\.(?:code\.br|tgz)$/u
+function bundleNameTemplate(name) {
+  const suffix = STASIS_SUFFIX.exec(name)?.[0]
+  return suffix ? html`${name.slice(0, -suffix.length)}<span class="workspace-content-suffix">${suffix}</span>` : name
+}
+
+const counted = (n, noun, nouns = `${noun}s`) => Number.isFinite(n) ? `${n.toLocaleString()} ${n === 1 ? noun : nouns}` : nothing
 
 // A report's or a bundle's row, in its list's columns (report.css): what
 // made it, by its mark (a report's producer; a bundle's kind, Stasis by its
-// own, named for a screen reader); its name, and Hidden where it is; the
-// repository it is of, by GitHub's mark, and its directory there; then what
-// else its catalog knows: a report's producer, by name; a bundle's commit,
-// size, files and lines (bundleCellsTemplate). One not here says so.
+// own, named for a screen reader); its name, and Hidden where it is, and
+// under it the repository it is of, by GitHub's mark, and its directory
+// there, and its commit (a report's, its bundle's, where its team lists
+// that); then a report's findings and producer, or a bundle's size, and its
+// files and its lines, each in its place whether known or not, so either
+// stays in its column. One not here says so.
 function contentRowTemplate(kind, item) {
   const report = kind === 'reports'
   const repo = item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : null
+  const commit = commitTemplate(report ? item.bundle : item)
   return html`<li class=${item.hidden ? 'workspace-content-hidden' : ''}>
     <button type="button" class="workspace-content-row"
       data-workspace-report=${report ? item.managedId ?? item.name : nothing}
@@ -165,10 +174,17 @@ function contentRowTemplate(kind, item) {
       <span class="workspace-content-icon">${report ? appMarkup(FILE_ICONS[item.group] ?? FILE_ICONS.default)
         : item.kind === 'stasis' ? STASIS_MARK : appMarkup(BUNDLE_ICON_SVG)}${BUNDLE_KINDS[item.kind] && !report
         ? html`<span class="sr-only">${BUNDLE_KINDS[item.kind]}</span>` : nothing}</span>
-      <span class="workspace-content-name">${report ? displayName(item.name) : item.name}${item.hidden
-        ? html` <span class="workspace-content-visibility">Hidden</span>` : nothing}</span>
-      <span class="workspace-content-repo">${repo ? html`${appMarkup(GITHUB_ICON_SVG)}<span>${repo}</span>` : nothing}</span>
-      ${item.available ? report ? html`<span class="workspace-content-producer">${PRODUCER_LABELS[item.group] ?? nothing}</span>` : bundleCellsTemplate(item)
+      <span class="workspace-content-label">
+        <span class="workspace-content-name">${report ? displayName(item.name) : bundleNameTemplate(item.name)}${item.hidden
+          ? html` <span class="workspace-content-visibility">Hidden</span>` : nothing}</span>
+        ${repo || commit !== nothing ? html`<span class="workspace-content-meta">${repo
+          ? html`<span class="workspace-content-repo">${appMarkup(GITHUB_ICON_SVG)}<span>${repo}</span></span>` : nothing}${commit}</span>` : nothing}
+      </span>
+      ${item.available ? report ? html`<span class="workspace-content-findings">${counted(item.findings, 'finding')}</span>
+          <span class="workspace-content-producer">${PRODUCER_LABELS[item.group] ?? nothing}</span>`
+        : html`<span class="workspace-content-size">${Number.isFinite(item.size) ? formatBytes(item.size) : nothing}</span>
+          <span class="workspace-content-counts"><span>${counted(item.summary?.files, 'file')}</span><span>${
+            Number.isFinite(item.summary?.lines) ? `${item.summary.lines.toLocaleString()} LoC` : nothing}</span></span>`
         : html`<span class="workspace-content-stats">Not available locally</span>`}
       <span class="workspace-content-arrow" aria-hidden="true">${item.available ? '→' : nothing}</span>
     </button>

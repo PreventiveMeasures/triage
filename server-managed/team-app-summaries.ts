@@ -30,7 +30,8 @@ export interface TeamAppSummaryStore {
 // is raised, is worked out again.
 // 2: a report that opens as an App view on its own holds its team off it with
 // none of its findings (common/managed/team-app.js).
-const SUMMARY_VERSION = 2
+// 3: how many findings each report shows (team-reports.ts).
+const SUMMARY_VERSION = 3
 const DEPLOYMENT = process.env['VERCEL_DEPLOYMENT_ID'] ?? null
 
 export const teamAppSummaryKey = (key: string): string => createHash('sha256').update(JSON.stringify([SUMMARY_VERSION, DEPLOYMENT, key])).digest('base64url')
