@@ -331,10 +331,12 @@ export function ownerOf(repos) {
 // owner left out where all share it, shownUsed), its tooltip it wholly
 // (`full`, as GitHub cases it) by its mark, GitHub's or, for an alert,
 // Dependabot's, its repository then its path as code, and what is `said`
-// of it beneath: shown whenever its owner is left out, else only while it
-// is cut short, as it then tells nothing more.
-function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null) {
-  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said)
+// of it beneath, or, by a mark of its own (`saidMark`, Dependabot's for an
+// alert of a lockfile the scan read too), on a line of its own: shown
+// whenever its owner is left out or something is said of it, else only
+// while it is cut short, as it then tells nothing more.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null) {
+  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said, saidMark)
   return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
     : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
 }
@@ -342,32 +344,39 @@ const placeLine = (full, mark = GITHUB_ICON_SVG) => {
   const [, repo = full, path = ''] = /^([^/]+\/[^/]+)\/(.+)$/su.exec(full) ?? []
   return html`<span class="risk-place-icon" aria-hidden="true">${appMarkup(mark)}</span><span>${repo}${path ? html`/<code>${path}</code>` : nothing}</span>`
 }
-const placeTip = (full, mark, said) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? html`<div class="risk-place-said">${said}</div>` : nothing}</div>`
+const saidLine = (said, saidMark) => saidMark ? html`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">${appMarkup(saidMark)}</span><span>${said}</span></div>`
+  : html`<div class="risk-place-said">${said}</div>`
+const placeTip = (full, mark, said, saidMark) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? saidLine(said, saidMark) : nothing}</div>`
 
 // A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
 // lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
-// `[name, versions]`, there, beside it. Its owner left out where all share
+// `[name, versions]`, there, its link beside it: the alert's where
+// Dependabot alerts of it too, by Dependabot's mark, its tooltip naming the
+// lockfile by GitHub's and the alert by Dependabot's, a line each; an alert
+// of a lockfile the scan read no such of links to the alert alone. Its owner left out where all share
 // `owner` (shownUsed), but in what it is named to assistive technology. A
 // reference used through another (`via`, the Actions tab's), by GitHub's
 // mark, its owner left out alike.
 function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
-  const alert = alerts?.get(used)
-  if (alert && isHttpUrl(alert.url)) {
-    return html`<a class=${alert.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alert.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
-      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alert))}${alert.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing}${EXTERNAL_LINK_ICON}</a>`
-  }
+  const alert = alerts?.get(used), alerted = alert && isHttpUrl(alert.url) ? alert : null
   const link = links.get(used)
+  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
+  const dismissed = alerted?.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing
+  if (alerted && !chainable) {
+    return html`<a class=${alerted.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
+      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
+  }
   if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
   const href = link?.href
-  const path = placeIn(shown, used)
-  if (chains && ['npm', 'pnpm', 'yarn'].includes(link?.format)) {
+  if (chainable) {
     const [name, versions] = chains(used)
-    return html`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
-      @click=${() => openChains(used, link, name, versions)}>${icon(GITHUB_ICON_SVG)}${path}</button><a class="risk-used-external" href=${href} target="_blank"
-      rel="noopener noreferrer" aria-label=${`${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG) : placeIn(shown, used)
+    return html`<span class="risk-used${alerted?.dismissed ? ' is-dismissed' : ''}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${path}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertSaid(alerted)}, on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
   }
-  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${path}${EXTERNAL_LINK_ICON}</a>` : path
+  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
 }
 
 // Its one lockfile, or how many (`noun`), opening into each; `owner`, where

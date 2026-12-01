@@ -731,8 +731,12 @@ test('a Dependabot alert of an advisory npm tells links where it is used to the 
   assert.ok(text.includes(`href=https://github.com/org/a/blob/${'a'.repeat(40)}/package-lock.json`), 'A to its lockfile')
   assert.doesNotMatch(text, /org\/b\/blob\//u, 'B not to its lockfile')
   // Each repository of one owner: where each is used named without it.
-  assert.match(text, /href=https:\/\/github\.com\/org\/b\/security\/dependabot\/4 [^]*?data-tooltip=org\/b\/package-lock\.json\nDependabot alert #4\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/b\/package-lock\.json/u,
-    'B to its alert, its tooltip naming it whole')
+  // B's lockfile read, as Dependabot alerts of it: what depends on it opened, its alert linked beside it.
+  assert.match(text, new RegExp(String.raw`<span class="risk-used"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=What depends on lodash in org/b/package-lock\.json\s+@click=[^]*?` +
+    String.raw`data-tooltip=org/b/package-lock\.json\nDependabot alert #4\s+\.tooltipContent=<div class="risk-place-tip"><div class="risk-place"><span class="risk-place-icon" aria-hidden="true">[^<]*</span><span>org/b/<code>package-lock\.json</code></span></div>` +
+    String.raw`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">[^<]*</span><span>Dependabot alert #4</span></div></div>>/b/package-lock\.json</span></button>` +
+    String.raw`<a class="risk-used-external" href=https://github\.com/org/b/security/dependabot/4 target="_blank"\s+rel="noopener noreferrer" aria-label=Dependabot alert #4, on GitHub>`, 'u'),
+    'B opening what depends on it, its alert an arrow beside it, its tooltip the lockfile and the alert a line each')
   assert.match(text, /href=https:\/\/github\.com\/org\/c\/security\/dependabot\/7 [^]*?data-tooltip=org\/c\/bun\.lock\nDependabot alert #7\s+\.tooltipContent=[^]*?<\/div><\/div>>\/c\/bun\.lock</u, 'C to its alert')
   assert.match(text, /<td class="mono risk-versions">4\.17\.20<\/td>[^]*?data-tooltip=[^]*?\nAffected: <4\.17\.21\nVersions: 4\.17\.20\n/u, 'npm\'s range alone, in its advisory\'s tooltip, not GitHub\'s beside it')
   assert.doesNotMatch(text, /<th>Affected<\/th>/u, 'no column of its own')
@@ -847,11 +851,11 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
     ['GHSA-35jh-r3h4-6jhm', ['org/a/package-lock.json', 'org/b/package-lock.json'], [[5, false], [1, true]]],
   ], 'two advisories, each paired with its dismissed alert, open ones taken first')
   const text = templateText(page.render())
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><svg class="external-link-icon"[^]*?<\/a>/u,
-    'struck, linked to its alert')
+  assert.match(text, /<span class="risk-used is-dismissed"><button type="button" class="risk-name risk-used-why" [^]*?data-tooltip=org\/a\/package-lock\.json\nDependabot alert #2, auto-dismissed by a rule\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<\/div><\/div>>\/a\/package-lock\.json<\/span><span class="sr-only"> \(dismissed\)<\/span><\/button><a class="risk-used-external" href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 /u,
+    'struck, opening what depends on it, its alert linked beside it')
   assert.doesNotMatch(text, /<summary>2 lockfiles/u, 'two, a line each')
-  assert.match(text, /<a class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
-  assert.match(text, /<a class=risk-name risk-used href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')
+  assert.match(text, /<span class="risk-used is-dismissed"><button [^]*?<a class="risk-used-external" href=https:\/\/github\.com\/org\/a\/security\/dependabot\/1 /u)
+  assert.match(text, /<span class="risk-used"><button [^]*?<a class="risk-used-external" href=https:\/\/github\.com\/org\/b\/security\/dependabot\/5 /u, 'the open one not struck')
   assert.match(text, /<p class="risk-dependabot" role="status">[^]*?data-tooltip=org\/a: 0 open and 2 dismissed alerts\norg\/b: 1 open alert>1 open and 2 dismissed alerts of 2 repositories<\/span>/u)
 })
 
