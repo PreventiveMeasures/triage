@@ -62,7 +62,7 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   assert.deepEqual(await other.read(1, base, config), pending)
 })
 
-test('the last built of a stasis.config.json at a branch\'s head is told, for a risk scan to show while a later commit\'s is still to be made; none of another branch or file, nor of a build told no branch or not of its head', async () => {
+test('the last built of a stasis.config.json at a branch\'s head is told, for a risk scan to show while a later commit\'s is still to be made, that read as the head last whichever was built last; none of another branch or file, nor of a build told no branch or not of its head', async () => {
   const one = reader()
   assert.equal(await one.last(1, 'main', config), null, 'none built')
   one.build([want(base)])
@@ -72,7 +72,7 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(await one.last(1, 'main', config), null, 'a build told no branch')
   // Built again, of its branch's head this time.
   one.store.kept.delete(key(base))
-  one.build([want(base, { branch: 'main', tip: true })])
+  one.build([want(base, { branch: 'main', headAt: 1 })])
   await tick()
   one.builds.shift().resolve([dep('ms', '2.1.3')])
   await one.settled()
@@ -80,7 +80,7 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(await one.last(1, 'release', config), null, 'another branch\'s')
   assert.equal(await one.last(1, 'main', 'other/stasis.config.json'), null, 'another file\'s')
   assert.equal(await one.last(2, 'main', config), null, 'another repository\'s')
-  one.build([want(head, { branch: 'main', tip: true })])
+  one.build([want(head, { branch: 'main', headAt: 2 })])
   await tick()
   one.builds.shift().resolve([dep('ms', '2.1.4')])
   await one.settled()
@@ -92,6 +92,12 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   one.builds.shift().resolve([dep('ms', '2.1.0')])
   await one.settled()
   assert.equal((await reader({ store: one.store }).last(1, 'main', config)).commit, head, 'not moved back')
+  // One read as the head before the last was, built after it: not moved back either.
+  one.build([want('e'.repeat(40), { branch: 'main', headAt: 1 })])
+  await tick()
+  one.builds.shift().resolve([dep('ms', '2.1.1')])
+  await one.settled()
+  assert.equal((await reader({ store: one.store }).last(1, 'main', config)).commit, head, 'read as the head before it')
   // One built already, read at the head of a branch as a risk scan reads it: the last there, built of none again.
   const other = reader({ store: one.store })
   await other.atTip({ repoId: 1, commit: base, config, branch: 'release' })

@@ -12,9 +12,11 @@
 // while the first of them began a minute ago or less, else as one is asked
 // for again, as its page asks. A failed one is held in this instance, then
 // built again as asked. The commit of the last one built of each file at
-// the head of a branch, as a risk scan asks for one (`tip`), is kept too, for
-// it to tell what it reached while one of a later commit is still to be
-// built (last): kept in this instance a short while (LAST_HELD_MS).
+// the head of a branch, as a risk scan reads one (`headAt`, when it read it
+// so), is kept too, for it to tell what it reached while one of a later
+// commit is still to be built (last): one read as the head later alone
+// replaces it, whenever each is built; held in this instance a short while
+// (LAST_HELD_MS).
 import { BundleBuildError, type LockfileInput, type StasisDependency } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
@@ -51,9 +53,9 @@ export type StasisRead = { status: 'ready'; dependencies: StasisDependency[] } |
 export interface StasisBuilt { commit: string; dependencies: StasisDependency[] }
 // A build an answer asks for: of the stasis.config.json at `config` of
 // `repo` at `commit`, with `token`, its asker's, told the `branch` the commit
-// is of, where its asker knows it, and its priority; `tip` where the commit
-// is that branch's head as its asker read it (last).
-export interface StasisWant { repo: { repoId: number; fullName: string }; token: string; commit: string; config: string; branch?: string; priority: number; tip?: true }
+// is of, where its asker knows it, and its priority; `headAt` where its
+// asker read the commit as that branch's head, when (last).
+export interface StasisWant { repo: { repoId: number; fullName: string }; token: string; commit: string; config: string; branch?: string; priority: number; headAt?: number }
 
 export interface StasisDependencyReader {
   // What the stasis.config.json at `config` of repository `repoId` reaches at
@@ -62,11 +64,11 @@ export interface StasisDependencyReader {
   // Those of `wants` not known built behind the answer asking for them.
   build(wants: StasisWant[]): void
   // What the stasis.config.json at `config` reached at the commit it was
-  // last built of at the head of `branch` (StasisWant `tip`); null where
+  // last built of at the head of `branch` (StasisWant `headAt`); null where
   // none was.
   last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null>
-  // One built already, read at the head of `branch` (as a risk scan reads
-  // it): the last built there, as one built so is.
+  // One built already, read at the head of `branch` just now (as a risk scan
+  // reads it): the last built there, as one built so is.
   atTip(input: LockfileInput & { branch: string }): Promise<void>
 }
 interface ReaderOptions {
@@ -78,7 +80,7 @@ interface ReaderOptions {
   stopping(): boolean
 }
 
-type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; tip: boolean }
+type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; headAt: number | null }
 const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
 // Where the commit it was last built of at a branch's head is kept, and how
 // long what is kept there is held in an instance, none too.
@@ -120,7 +122,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       const dependencies = await build(job.input, job.github, job.token, stop.signal)
       await store.write(job.key, dependencies, Date.now())
       hold(job.key, { status: 'ready', dependencies })
-      if (job.tip) await lasts.keep(job.input)
+      if (job.headAt !== null) await lasts.keep(job.input, job.headAt)
     } catch (err) {
       if (stop.signal.aborted) return
       const refused = err instanceof BundleBuildError
@@ -155,47 +157,50 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
   return {
     read,
     build(wants) {
-      for (const { repo, token, commit, config, branch, priority, tip } of wants) {
+      for (const { repo, token, commit, config, branch, priority, headAt } of wants) {
         const key = keyOf(repo.repoId, commit, config)
         if (key === building) continue
-        // Asked for again: last in line, at the higher of its priorities, with its latest asker's token and branch.
-        const had = waiting.get(key)
+        // Asked for again: last in line, at the higher of its priorities, with
+        // its latest asker's token and branch, and its latest read as its branch's head.
+        const had = waiting.get(key), headAts = [headAt, had?.headAt].filter(at => typeof at === 'number')
         waiting.delete(key)
         waiting.set(key, { key, input: { repoId: repo.repoId, commit, config, ...branch === undefined ? had?.input.branch === undefined ? {} : { branch: had.input.branch } : { branch } },
-          github: repo.fullName, token, priority: Math.max(priority, had?.priority ?? priority), asked: Date.now(), tip: tip === true || had?.tip === true })
+          github: repo.fullName, token, priority: Math.max(priority, had?.priority ?? priority), asked: Date.now(),
+          headAt: headAts.length > 0 ? Math.max(...headAts) : null })
         if (waiting.size > MAX_WAITING) waiting.delete(waiting.keys().next().value!)
       }
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
     },
     last: lasts.last,
-    atTip: lasts.keep,
+    atTip: input => lasts.keep(input, Date.now()),
   }
 }
 
-// The commit each file was last built of at a branch's head, kept in `store`
-// and held here LAST_HELD_MS, what is told none too, and what that build
-// reached, as `read` tells it.
+// The commit each file was last built of at a branch's head, and when it was
+// read as the head (`headAt`), kept in `store` and held here LAST_HELD_MS,
+// what is told none too; and what that build reached, as `read` tells it.
+type LastBuilt = { commit: string | null; headAt: number; until: number }
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
-  const held: Lru<{ commit: string | null; until: number }> = lru(10_000)
+  const held: Lru<LastBuilt> = lru(10_000)
+  const hold = (key: string, commit: string | null, headAt: number) => { held.set(key, { commit, headAt, until: Date.now() + LAST_HELD_MS }); return held.get(key)! }
+  const lastOf = async (key: string): Promise<LastBuilt> => {
+    const at = held.get(key)
+    if (at && Date.now() < at.until) return at
+    const told = (await store.read(key))?.value
+    return plainObject(told) && typeof told['commit'] === 'string' ? hold(key, told['commit'], typeof told['headAt'] === 'number' ? told['headAt'] : 0) : hold(key, null, 0)
+  }
   return {
-    // A build made of `input`, at its branch's head: written but where held
-    // as that one already.
-    async keep({ repoId, commit, config, branch }: LockfileInput) {
+    // A build made of `input`, read as its branch's head at `headAt`: the
+    // last there, but where that is one read as the head later, or it.
+    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number) {
       if (!branch) return
-      const key = lastKeyOf(repoId, branch, config), was = held.get(key)
-      if (was?.commit === commit && Date.now() < was.until) return
-      await store.write(key, { commit }, Date.now())
-      held.set(key, { commit, until: Date.now() + LAST_HELD_MS })
+      const key = lastKeyOf(repoId, branch, config), was = await lastOf(key)
+      if (was.commit === commit || was.headAt > headAt) return
+      await store.write(key, { commit, headAt }, Date.now())
+      hold(key, commit, headAt)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
-      const key = lastKeyOf(repoId, branch, config)
-      let at = held.get(key)
-      if (!at || Date.now() >= at.until) {
-        const told = (await store.read(key))?.value
-        at = { commit: plainObject(told) && typeof told['commit'] === 'string' ? told['commit'] : null, until: Date.now() + LAST_HELD_MS }
-        held.set(key, at)
-      }
-      const { commit } = at
+      const { commit } = await lastOf(lastKeyOf(repoId, branch, config))
       if (commit === null) return null
       const built = await read(repoId, commit, config)
       return built.status === 'ready' ? { commit, dependencies: built.dependencies } : null
