@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { withAppUsers } from '../server-managed/github-users.ts'
+import { appUsersOf, withAppUsers, withLineUsers } from '../server-managed/github-users.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { agentOperated, githubAgent } from '../common/managed/github-agents.ts'
 import { namedAccounts } from '../common/managed/github-logins.ts'
@@ -58,6 +58,22 @@ test('an account agents work as is told by its id where GitHub gives it, whateve
   assert.deepEqual([['ChristopherTuring', 188797125], ['christopherturing', null], ['renamed', 188797125], ['ChristopherTuring', 7], ['ada', null], [null, null]]
     .map(([login, id]) => agentOperated(login, id)), [true, true, true, false, false, false])
   assert.equal(githubAgent('ChristopherTuring', 188797125), null, 'what else it does its person\'s')
+})
+
+test('logins named under keys of their own, a Dependabot alert\'s dismisser, are the app\'s users and agents alike, by login alone, each once', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const octo = await db.upsertUser({ githubUserId: 2, login: 'octo', name: 'Octo', avatarUrl: null }, 1)
+  await db.setUserRole(octo, 'view')
+  assert.deepEqual(await appUsersOf(db, ['octo', 'octo', 'stranger', 'dependabot[bot]']), { octo: { id: octo, login: 'octo', name: 'Octo' }, 'dependabot[bot]': { agent: 'dependabot' } })
+  assert.deepEqual(await appUsersOf(db, []), {}, 'none asked of none')
+  // A stream of lines, each naming some, as it is sent.
+  async function* lines() { yield { type: 'repos' }; yield { type: 'dependabot', alerts: [{ dismissed: { by: 'octo' } }, {}] } }
+  const sent = []
+  const dismissers = line => line.alerts?.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) ?? []
+  for await (const told of withLineUsers(db, lines(), dismissers)) sent.push(told)
+  assert.deepEqual(sent, [{ type: 'repos' }, { type: 'dependabot', alerts: [{ dismissed: { by: 'octo' } }, {}], users: { octo: { id: octo, login: 'octo', name: 'Octo' } } }],
+    'a line naming none as it was')
 })
 
 test('a login an answer names beside more than one account, one GitHub named by it once and one it names by it now, is no one\'s', async t => {

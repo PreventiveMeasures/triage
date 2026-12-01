@@ -4892,6 +4892,14 @@ a.npm-compare-publisher {
 .risk-place code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
 .risk-place-tip { display: flex; flex-direction: column; gap: .15rem; max-width: 28rem; }
 .risk-place-said { padding-left: calc(12px + .35rem); }
+/* A Dependabot alert in a place's tooltip (repository-risk.js alertTip): its
+   number; its dismissal on a line of its own, pale, who dismissed it by
+   their avatar and name where the app knows them; what they said, quoted. */
+.risk-alert { display: flex; flex-direction: column; gap: .15rem; }
+.risk-alert-dismissed { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; color: var(--muted); }
+.risk-alert-dismissed > * + *::before { margin-right: .4rem; color: var(--muted); content: '·'; }
+.risk-alert-by { display: inline-flex; align-items: center; color: var(--text); }
+.risk-alert-comment { color: var(--muted); font-style: italic; }
 /* What the Risk page couldn't have, in a note's tooltip (repository-risk.js
    failedTip): its head as an advisory's, then by why, its detail pale, the
    places beneath (.risk-place); how many more after them, pale. */

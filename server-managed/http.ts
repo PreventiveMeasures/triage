@@ -213,7 +213,7 @@ import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
-import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
+import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
@@ -236,7 +236,7 @@ import { IssueError, MAX_ISSUE_BODY_BYTES, createGithubIssue, parseIssueContext,
 import { ISSUE_LOGIN_PATH, isIssueOAuthCallback, issueLoginRedirect, issueOAuthCallback } from './github-issue-oauth.ts'
 import { LINK_LOGIN_PATH, isLinkOAuthCallback, linkLoginRedirect, linkOAuthCallback } from './github-link-oauth.ts'
 import type { ProfileChoice } from './github-links.ts'
-import { withAppUsers } from './github-users.ts'
+import { withAppUsers, withLineUsers } from './github-users.ts'
 import { isBlobId } from './object-storage.ts'
 import { attachmentDisposition, openLines, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
 import { triageWireEntry } from './triage-response.ts'
@@ -3770,6 +3770,10 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // own access. The reader leaving, losing what let them read it or the
 // server shutting down stops it. With `kept=1`, as a scan's first part asks,
 // what is kept of its last for the reader is told first (keptRepositories).
+// Who dismissed a scan's Dependabot line's alerts, by login, for the page
+// to name them as the app does (withLineUsers).
+const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' && 'alerts' in line ? line.alerts.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) : []
+
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
@@ -3886,7 +3890,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
-  await sendLines(res, lines, async () => {
+  await sendLines(res, withLineUsers(deps.db, lines, dismissersOf), async () => {
     if (deps.isShuttingDown()) return false
     if (Date.now() - checked < REPO_RISK_RECHECK_MS) return true
     const current = await readSession(deps.config, deps.db, cookie, Date.now())

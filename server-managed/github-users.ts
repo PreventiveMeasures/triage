@@ -18,6 +18,29 @@ export interface AppAgentUser { agent: GithubAgentId }
 // `answer` with the app's users and agents its accounts are (`users`, by
 // login), as a new object: what was kept of it, every reader's, is left as
 // it was. A login it names by more than one account is no one's.
+// The app's users and agents `logins` are, by login, as withAppUsers tells
+// those an answer names, for one naming accounts by login alone under keys
+// of its own (a Dependabot alert's dismisser, repository-risk.ts).
+export async function appUsersOf(db: ManagedDb, logins: Iterable<string>): Promise<Record<string, AppUser | AppAgentUser>> {
+  const accounts: { login: string; githubId: null }[] = [], agents: Record<string, AppAgentUser> = {}
+  for (const login of new Set(logins)) {
+    const agent = githubAgent(login, null)
+    if (agent) agents[login] = { agent }
+    else accounts.push({ login, githubId: null })
+  }
+  return { ...accounts.length > 0 ? await db.listUsersByAccount(accounts) : {}, ...agents }
+}
+
+// `lines` as each is sent, each naming logins (`loginsOf`) with the app's
+// users and agents they are (`users`, appUsersOf), never kept with it: a
+// scan's Dependabot lines and their alerts' dismissers.
+export async function* withLineUsers<T extends object>(db: ManagedDb, lines: AsyncIterable<T>, loginsOf: (line: T) => string[]): AsyncGenerator<T | (T & { users: Record<string, AppUser | AppAgentUser> })> {
+  for await (const line of lines) {
+    const logins = loginsOf(line)
+    yield logins.length > 0 ? { ...line, users: await appUsersOf(db, logins) } : line
+  }
+}
+
 export async function withAppUsers<T extends object>(db: ManagedDb, answer: T): Promise<T & { users: Record<string, AppUser | AppAgentUser> }> {
   const agents: Record<string, AppAgentUser> = {}
   const accounts = [...namedAccounts(answer)].flatMap(([login, githubId]) => {

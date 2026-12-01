@@ -36,6 +36,7 @@ import { advisoryId, advisoryTooltip, shownIds, tipHead } from './repository-ris
 import { findingTip } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
+import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
 import commonStyles from './styles/common.css'
@@ -265,13 +266,26 @@ const DISMISSED_REASONS = {
   tolerable_risk: 'Risk is tolerable to this project',
 }
 
-// A Dependabot alert's number, and its dismissal: why, by whom, when, and
-// what they said.
-export function alertSaid({ number, dismissed }) {
-  if (!dismissed) return `Dependabot alert #${number}`
-  const why = dismissed.auto ? 'auto-dismissed by a rule' : `dismissed${DISMISSED_REASONS[dismissed.reason] ? `: ${DISMISSED_REASONS[dismissed.reason]}` : ''}`
-  const who = [dismissed.by ? `by @${dismissed.by}` : '', dismissed.at?.slice(0, 10) ?? ''].filter(Boolean).join(', ')
-  return [`Dependabot alert #${number}, ${why}${who ? ` (${who})` : ''}`, ...dismissed.comment ? [`“${dismissed.comment}”`] : []].join('\n')
+// A Dependabot alert's number; then, a line of its own, its dismissal: how,
+// by whom, as the app names their GitHub account (github-users.js, its user
+// or agent, else `@login`), and when; and what they said, quoted.
+const alertName = ({ number }) => `Dependabot alert #${number}`
+const dismissedHow = dismissed => dismissed.auto ? 'Auto-dismissed by a rule' : `Dismissed${DISMISSED_REASONS[dismissed.reason] ? `: ${DISMISSED_REASONS[dismissed.reason]}` : ''}`
+const dismisser = login => githubUserName(login) === login ? `@${login}` : githubUserName(login)
+export function alertSaid(alert) {
+  const { dismissed } = alert
+  if (!dismissed) return alertName(alert)
+  const who = [dismissed.by ? `by ${dismisser(dismissed.by)}` : '', dismissed.at?.slice(0, 10) ?? ''].filter(Boolean).join(', ')
+  return [alertName(alert), `${dismissedHow(dismissed)}${who ? ` (${who})` : ''}`, ...dismissed.comment ? [`“${dismissed.comment}”`] : []].join('\n')
+}
+// Alike, for a tooltip: who dismissed it by their avatar and name where the
+// app knows them (githubUser).
+const alertTip = alert => {
+  const { dismissed } = alert
+  if (!dismissed) return alertName(alert)
+  return html`<span class="risk-alert"><span>${alertName(alert)}</span><span class="risk-alert-dismissed"><span>${dismissedHow(dismissed)}</span>${dismissed.by
+    ? html`<span class="risk-alert-by">${githubUser(dismissed.by, `@${dismissed.by}`)}</span>` : nothing}${dismissed.at ? html`<span>${dismissed.at.slice(0, 10)}</span>` : nothing}</span>${
+    dismissed.comment ? html`<span class="risk-alert-comment">“${dismissed.comment}”</span>` : nothing}</span>`
 }
 
 // A lockfile (`used`: a repository's name and path), linked to its
@@ -335,8 +349,8 @@ export function ownerOf(repos) {
 // alert of a lockfile the scan read too), on a line of its own: shown
 // whenever its owner is left out or something is said of it, else only
 // while it is cut short, as it then tells nothing more.
-function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null) {
-  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, said, saidMark)
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null, saidTip = said) {
+  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, saidTip, saidMark)
   return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
     : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
 }
@@ -365,16 +379,16 @@ function lockfileLink(used, links, alerts, chains, owner) {
   const dismissed = alerted?.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing
   if (alerted && !chainable) {
     return html`<a class=${alerted.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
-      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
+      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted), null, alertTip(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
   }
   if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
   const href = link?.href
   if (chainable) {
     const [name, versions] = chains(used)
-    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG) : placeIn(shown, used)
+    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG, alertTip(alerted)) : placeIn(shown, used)
     return html`<span class="risk-used${alerted?.dismissed ? ' is-dismissed' : ''}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
       @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${path}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
-      rel="noopener noreferrer" aria-label=${alerted ? `${alertSaid(alerted)}, on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
   }
   return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
 }
@@ -793,6 +807,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     } else if (line.type === 'advisories') {
       this._applyAdvisories(line)
     } else if (line.type === 'dependabot') {
+      // Who dismissed its alerts, as the app knows their GitHub accounts.
+      if (line.users) knowGithubUsers({ users: line.users })
       this._applyDependabot(line)
     } else if (line.type === 'stasis') {
       const repo = this._repos.get(line.repo)
