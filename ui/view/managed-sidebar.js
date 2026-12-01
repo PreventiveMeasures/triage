@@ -46,6 +46,15 @@ export function managedTeamTabShown(team, session, tab) {
   return tab === 'dependencies' ? team.dependencyReview === true : tab === 'risk' ? canScanTeamRisk(session) && (team.repos ?? []).length > 0 : true
 }
 
+// The tab of a team's page a switch to `team` keeps from the team shown: its
+// Reports, Bundles, Repositories, Dependencies or Risk, where `team`'s page
+// shows it too (managedTeamTabShown); else none, for its Findings (Files
+// among them), as for the team shown itself or a page no team's.
+export function keptTeamTab(state, team) {
+  const kind = /^workspace-(\w+)$/u.exec(state.currentView ?? '')?.[1]
+  return state.currentManagedTeam != null && state.currentManagedTeam !== team.id && kind && managedTeamTabShown(team, state.managedSession, kind) ? kind : null
+}
+
 // Teams as the sidebar and the landing list them: most reports first, then
 // most repositories (a team of repositories alone, with no reports yet), and
 // otherwise in the catalog's order.
