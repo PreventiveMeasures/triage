@@ -37,11 +37,8 @@
 // waited for, its page asking for it again (GET
 // /api/admin/repositories/risk/stasis), or why it failed. A repository GitHub
 // has archived is told so as it is opened, and read no further: nothing
-// installs from it anew. What a scan told whole of a repository is kept for
-// its reader (the source's `kept`), all but its Dependabot alerts, which are
-// never kept; a scan asked to (`kept`) tells first what is kept of its
-// repositories, each line marked when it was read (`kept`), its packages
-// looked up and assessed at once, before any is read again and told anew.
+// installs from it anew. What a scan told of each repository is kept for its
+// reader and, where asked, told first (repository-risk-kept.ts).
 import type { LockfileFormat } from '@preventive/upstream/github.js'
 import type { ActionsSource, Severity } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../common/managed/npm-packages.js'
@@ -103,11 +100,8 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   // read, as known now, asking GitHub nothing, nor for a build, as its page
   // asks for them; none watched without it.
   stasisBuilt?(build: StasisBuild): Promise<StasisRead>
-  // What a scan told whole of each repository, for its reader
-  // (repository-risk-kept.ts): kept as each is told whole, and no longer
-  // where one fails or is archived; told first where asked (`keptFirst`),
-  // of those it says its reader may read now, as opening one checks
-  // (`readable`), not archived: none without it.
+  // What a scan told of each repository, for its reader, told first where
+  // asked, of those its reader may read now (`readable`; none without it).
   kept?: KeptRepositories
   readable?(repo: R): Promise<boolean>
 }
@@ -177,9 +171,7 @@ interface Scan {
   told: Map<number, ToldRepository>
   actions: ReturnType<typeof resolvingActions> | null
   audits: ReturnType<typeof inTurns>
-  // Whether what is kept of its repositories is told first (`keptFirst`);
-  // and what it keeps of them, or no longer, under way, waited for before
-  // it ends or its part does, not before it tells the next.
+  // Whether what is kept is told first; its writes under way, waited for as it or its part ends.
   keptFirst: boolean
   keeping: Promise<unknown>[]
 }
@@ -355,10 +347,8 @@ function tellActions(scan: Scan, repo: RepositoryRiskRepo, read: WorkflowsRead, 
 }
 
 // A repository told before, as kept or by a part before, given to the scan
-// again, GitHub asked nothing: the versions its Stasis builds made install,
-// before the rest, those still to be made watched (`building`), its
-// lockfiles' packages to look up and assess, and its Actions' references to
-// resolve.
+// again, GitHub asked nothing: its Stasis versions and builds to watch, its
+// packages to assess and its Actions' references to resolve.
 function reseed(scan: Scan, { stasis, building = [], packages, refs }: { stasis: readonly string[]; building?: StasisBuild[]; packages: LockedPackage[][]; refs: ActionRef[] }) {
   reach(scan, stasis)
   scan.reach.building(building)
@@ -395,8 +385,8 @@ async function readRepositories(scan: Scan) {
   // Those still listed: one no longer is read again should it be once more.
   const listed = new Set(repos.map(repo => repo.repoId))
   // Those within SCAN_READ_KEPT_MS, as their lockfiles are kept that long.
-  const progressRead = await scan.source.progress?.read()
-  const progress = progressRead && Date.now() - progressRead.at < SCAN_READ_KEPT_MS ? progressRead.value.repos : []
+  const kept = await scan.source.progress?.read()
+  const progress = kept && Date.now() - kept.at < SCAN_READ_KEPT_MS ? kept.value.repos : []
   for (const told of progress) if (listed.has(told.id)) scan.told.set(told.id, told)
   const reads: Promise<Audited | null>[] = []
   const read = (at: number) => {
@@ -410,9 +400,9 @@ async function readRepositories(scan: Scan) {
   // The first read meanwhile, which tells nothing till its turn: what is
   // kept of those not told already, first, where asked.
   for (let ahead = 0; ahead < Math.min(READ_AHEAD, repos.length); ahead++) void read(ahead)
-  const { kept, readable } = scan.source
-  if (scan.keptFirst && kept && readable) {
-    await tellKept(kept, repos.filter(repo => !scan.told.has(repo.repoId)), { signal: scan.signal, readable, tell: line => { scan.lines.add(line) },
+  const { kept: keptRepos, readable } = scan.source
+  if (scan.keptFirst && keptRepos && readable) {
+    await tellKept(keptRepos, repos.filter(repo => !scan.told.has(repo.repoId)), { signal: scan.signal, readable, tell: line => { scan.lines.add(line) },
       reseed: told => { reseed(scan, told) } })
   }
   for (const [at, repo] of repos.entries()) {
@@ -475,8 +465,7 @@ async function runScan(scan: Scan, fail: (error: unknown) => void, everyMs: numb
 // under way given up on, its last line `continue`, for its reader to ask
 // again: those it assessed are kept, and told at once then, and the
 // repositories it told whole kept as its source's `progress`. With `kept`,
-// what is kept of its repositories for its reader is told first (tellKept),
-// what it keeps of them waited for before it ends, or its part does.
+// what is kept for its reader is told first (tellKept).
 export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source: RepositoryRiskSource<R>, signal: AbortSignal, caches = shared,
   { partMs = null, stasisEveryMs = STASIS_AGAIN_MS, kept = false }: { partMs?: number | null; stasisEveryMs?: number; kept?: boolean } = {}): AsyncGenerator<RepositoryRiskLine> {
   const part = new AbortController(), stopped = new AbortController()

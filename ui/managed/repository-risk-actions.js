@@ -135,7 +135,7 @@ export class ActionsState {
   // How much is told, for a scan to see whether a part went further: of what
   // the server kept (`kept`), only what is told anew.
   told() {
-    const anew = lines => [...lines].filter(line => line.kept === undefined).length
+    const anew = told => [...told].filter(line => line.kept === undefined).length
     return anew(this.listed.values()) + this.rows('actions').filter(row => row.line).length + [...this.files.values()].reduce((sum, files) => sum + anew(files.values()), 0)
   }
 

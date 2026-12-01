@@ -1,9 +1,6 @@
-// What a repository risk scan (repository-risk.ts) told whole of each
-// repository, kept for its reader, for a scan to tell first as it opens,
-// before it reads each again: all its lines but its Dependabot alerts, which
-// are never kept, gzipped (riskKeptStore), by the reader and their role, the
-// repository and a team's directories in it; one failing, or archived, kept
-// no more.
+// What a repository risk scan (repository-risk.ts) told of each repository,
+// but its Dependabot alerts, kept gzipped for its reader (riskKeptStore), for
+// a scan to tell first as it opens; one failing, or archived, kept no more.
 import { gunzipBytes, gzipText } from '../common/gzip.js'
 import { decodeUtf8 } from '../common/utf8.js'
 import type { LockedPackage } from './locked-packages.ts'
@@ -13,10 +10,7 @@ import { inTurns } from './queue.ts'
 import { stasisVersions } from './repository-risk-read.ts'
 import type { RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
 
-// What a scan told of a repository whole, but its Dependabot alerts: its name
-// then, its lines (its own, its lockfiles', their advisories', its Stasis
-// configs' and its workflows'), and the references its Actions make, to
-// resolve.
+// What a scan told of a repository: its name then, its lines, and its Actions' references.
 export interface KeptRepository { name: string; lines: RepositoryRiskLine[]; refs: ActionRef[] }
 // A line of what was kept of a repository, told first, as of when it was read.
 export type KeptLine = RepositoryRiskLine & { kept: number }
@@ -65,18 +59,13 @@ export function keptRepositories(store: KeptStore<string>, user: { id: string; r
   }
 }
 
-// What a scan does with what is kept of a repository told first: asks
-// whether its reader may read it now (`readable`), as opening it asks
-// GitHub; tells each line; and is given again (`reseed`) the versions its
-// Stasis builds made install, its lockfiles' packages and the references
-// its Actions make.
+// Whether its reader may read a repository now, as opening it asks GitHub;
+// each line to tell; and what the scan is given again (repository-risk.ts reseed).
 interface Telling { signal: AbortSignal; readable(repo: RepositoryRiskRepo): Promise<boolean>; tell(line: KeptLine): void
   reseed(told: { stasis: string[]; packages: LockedPackage[][]; refs: ActionRef[] }): void }
 
-// What is kept of `repos` told by `to`, READ_AT_ONCE read at a time, of
-// each that has the name it had then and its reader may read now, asked
-// READABLE_AT_ONCE at a time, every line marked when it was read (`kept`):
-// none of one whose access is withdrawn since, though their app role is not.
+// What is kept of `repos` told, each line marked when it was read (`kept`),
+// of each with the name it had then that its reader may still read.
 const READ_AT_ONCE = 20
 const READABLE_AT_ONCE = 6
 export async function tellKept(kept: KeptRepositories, repos: RepositoryRiskRepo[], to: Telling) {

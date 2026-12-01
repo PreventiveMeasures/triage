@@ -75,9 +75,7 @@ export const stasisVersions = (read: StasisConfigsRead | null): string[] => [...
 // to be made.
 export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read && 'configs' in read ? read.configs.flatMap(config => 'pending' in config ? [config.path] : []) : []
 
-// What a scan reads of a config (http.ts riskStasis): as its dependency
-// review's reader has it, a build still to be made with the last built at
-// its branch's head (`last`, of an earlier commit), where one was.
+// A config's read, a build still to be made with the last built at its branch's head (`last`), where one was.
 export type RiskStasisRead = StasisRead | { status: 'pending'; last: StasisBuilt }
 
 // A config's row of its read: a failed build told by its code (`detail`).

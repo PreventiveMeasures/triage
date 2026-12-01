@@ -3739,11 +3739,8 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // looked at again as the scan goes on. Read by an admin, or by a
 // manager of the team it names (readRiskSession), each alike, with their
 // own access. The reader leaving, losing what let them read it or the
-// server shutting down stops it. What it tells whole of each repository,
-// but its Dependabot alerts, is kept for its reader (keptRepositories); with
-// `kept=1`, as a scan's first part asks, what is kept of its repositories,
-// those it reads as the reader may now, is told first, each line marked when
-// it was read (`kept`), before each is read again.
+// server shutting down stops it. With `kept=1`, as a scan's first part asks,
+// what is kept of its last for the reader is told first (keptRepositories).
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
@@ -3779,8 +3776,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       // One GitHub has archived is read no further, as nothing installs from it anew.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
-      // When it was read as its default branch's head, for the last Stasis
-      // build there to be kept as of then, however long the reads after take.
+      // When its branch's head was read, for the last Stasis build there (riskStasis).
       const headAt = Date.now()
       const token = reader.readToken()
       const client = createClient({ token })
@@ -3804,8 +3800,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // for the build again (handleRepositoryRiskStasis), the scan only looks.
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
     kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
-    // As opening it checks (the reader's own GitHub access, kept a while
-    // as browsing keeps it, for the read after to ask none again), not archived.
+    // As opening it checks the reader's GitHub access (kept a while, for the read after), not archived.
     async readable(repo) {
       try { return !(await browser.reader(repo)).archived } catch { return false }
     },

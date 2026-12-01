@@ -15,8 +15,7 @@
 // the head of a branch, as a risk scan reads one (`headAt`, when it read it
 // so), is kept too, for it to tell what it reached while one of a later
 // commit is still to be built (last): one read as the head later alone
-// replaces it, whenever each is built; held in this instance a short while
-// (LAST_HELD_MS).
+// replaces it, whenever each is built.
 import { BundleBuildError, type LockfileInput, type StasisDependency } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
@@ -85,10 +84,8 @@ type Head = { branch: string; at: number }
 type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
 const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
 const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
-// Where the commit it was last built of at a branch's head is kept, and how
-// long what is kept there is held in an instance, none too.
+// Where the commit it was last built of at a branch's head is kept.
 const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
-const LAST_HELD_MS = 30_000
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
   && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch'])) ? value as StasisDependency[] : null
@@ -186,34 +183,16 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 
 // The commit each file was last built of at a branch's head, kept in `store`
 // as of when it was read as the head (`headAt`), which keeps none read so
-// before what it has, whichever instance kept that, and held here
-// LAST_HELD_MS, what is told none too; and what that build reached, as `read`
-// tells it.
-type LastBuilt = { commit: string | null; headAt: number; until: number }
+// before what it has, whichever instance kept that; and what that build
+// reached, as `read` tells it.
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
-  const held: Lru<LastBuilt> = lru(10_000)
-  const hold = (key: string, commit: string | null, headAt: number) => { held.set(key, { commit, headAt, until: Date.now() + LAST_HELD_MS }); return held.get(key)! }
-  const lastOf = async (key: string): Promise<LastBuilt> => {
-    const at = held.get(key)
-    if (at && Date.now() < at.until) return at
-    const told = await store.read(key)
-    return plainObject(told?.value) && typeof told.value['commit'] === 'string' ? hold(key, told.value['commit'], told.at) : hold(key, null, 0)
-  }
   return {
-    // A build made of `input`, read as its branch's head at `headAt`: the
-    // last there, but where that is one read as the head later; it again, as
-    // read later, for one read as the head between to be made after it and
-    // not move it back.
     async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number) {
-      if (!branch) return
-      const key = lastKeyOf(repoId, branch, config), was = await lastOf(key)
-      if (was.headAt > headAt || was.commit === commit && was.headAt === headAt) return
-      await store.write(key, { commit }, headAt)
-      hold(key, commit, headAt)
+      if (branch) await store.write(lastKeyOf(repoId, branch, config), commit, headAt)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
-      const { commit } = await lastOf(lastKeyOf(repoId, branch, config))
-      if (commit === null) return null
+      const commit = (await store.read(lastKeyOf(repoId, branch, config)))?.value
+      if (typeof commit !== 'string') return null
       const built = await read(repoId, commit, config)
       return built.status === 'ready' ? { commit, dependencies: built.dependencies } : null
     },
