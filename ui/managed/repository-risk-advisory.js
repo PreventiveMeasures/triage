@@ -85,11 +85,15 @@ const advisoryText = ({ meta, chips, title, rows, source }) => [[...meta, ...chi
   ...rows.map(([label, value]) => `${label}: ${Array.isArray(value) ? value.join(label === 'Affected' ? ' || ' : ', ') : value}`), source && `Source: ${source.said}`]
   .filter(Boolean).join('\n')
 
-// Its tooltip: its line of what it is, small and pale, its chips each in
-// its level's color at the line's end; its title, as text; then its rows, a
+// A tooltip's head, an advisory's and a finding's (repository-risk-finding.js)
+// alike: its line of what it is (`meta`), small and pale, its chips each in
+// its level's color at the line's end.
+export const tipHead = (meta, chips) => html`<div class="advisory-tip-head"><div class="advisory-tip-meta">${meta.map(part => html`<span>${part}</span>`)}</div><span
+  class="advisory-tip-chips">${chips.map(({ level, said }) => html`<span class=${`advisory-tip-chip is-${level}`}>${said}</span>`)}</span></div>`
+
+// Its tooltip: its head (tipHead); its title, as text; then its rows, a
 // list's a line each, and its source by its icon.
-const advisoryTip = ({ meta, chips, title, rows, source }) => html`<div class="advisory-tip"><div class="advisory-tip-head"><div class="advisory-tip-meta">${meta.map(part => html`<span>${part}</span>`)}</div><span
-  class="advisory-tip-chips">${chips.map(({ level, said }) => html`<span class=${`advisory-tip-chip is-${level}`}>${said}</span>`)}</span></div>
+const advisoryTip = ({ meta, chips, title, rows, source }) => html`<div class="advisory-tip">${tipHead(meta, chips)}
   ${title ? html`<div class="advisory-tip-title">${title}</div>` : nothing}
   ${rows.length > 0 || source ? html`<div class="advisory-tip-rows">${rows.map(([label, value]) => Array.isArray(value)
     ? html`<span class="advisory-tip-label">${label}</span><div>${value.map(line => html`<div class="advisory-tip-line">${line}</div>`)}</div>`

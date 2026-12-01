@@ -46,7 +46,7 @@ import type { KeptStore } from './npm-kept.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
-import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, assessPackage, failureOf } from './repository-risk-assess.ts'
+import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
 import { type AdvisoryRow, type Audit, type AuditSource, auditLockfiles } from './repository-risk-audit.ts'
 import { type DependabotRead, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type StasisConfigsRead, readRepository, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
@@ -115,7 +115,7 @@ export type RepositoryRiskLine =
   | ({ type: 'repo'; id: number } & ({ commit: string; lockfiles: { path: string; format: LockfileFormat }[] } | RiskFailure | { archived: true }))
   | ({ type: 'lockfile'; repo: number; path: string; format: LockfileFormat } & ({ packages: LockedPackage[] } | RiskFailure))
   | ({ type: 'risk'; name: string; version: string; integrity?: string; stale?: { assessedAt: number } }
-    & ({ published: string | null; severity: Severity | null; score: number; findings: { id: string; severity: Severity; takenDown?: true }[] } | RiskFailure))
+    & ({ published: string | null; severity: Severity | null; score: number; findings: ToldFinding[] } | RiskFailure))
   | ({ type: 'advisories'; repo: number; path: string } & ({ advisories: AdvisoryRow[] } | RiskFailure))
   | ({ type: 'dependabot'; repo: number } & ({ alerts: DependabotAlertRow[] } | RiskFailure))
   | ({ type: 'stasis'; repo: number } & StasisConfigsRead)

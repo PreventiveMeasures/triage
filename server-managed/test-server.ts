@@ -1289,6 +1289,13 @@ function fixtureWorkflows(repo: number, owner: string, locked: string[]): RiskFi
     [{ path: 'package-lock.json', names: new Set(locked) }]).lines as unknown as RiskFixtureLine[]
 }
 
+// event-stream's findings, each with what a scan keeps of it for its
+// tooltip (repository-risk-assess.ts toldFinding).
+const EVENT_STREAM_FINDINGS: [string, string, object][] = [['held-exfiltration', 'critical', { files: [{ path: 'lib/flatmap.js', services: ['webhook-site'] }], count: 1 }],
+  ['held-runs-code', 'high', { files: [{ path: 'lib/flatmap.js', kinds: ['function', 'child-process'] }, { path: 'index.js', kinds: ['eval'] }], count: 7 }],
+  ['held-install-scripts', 'high', { scripts: [['postinstall', 'node ./scripts/setup.js']], count: 1 }],
+  ['held-obfuscated', 'high', { files: [{ path: 'lib/flatmap.js', names: 312, loop: true }], count: 1 }]]
+
 // A scan of the connected repositories' npm lockfiles (repository-risk.ts),
 // or a team's (`team`) or one's (`repo`), its lines a little apart as the
 // server's come, and stopped with its reader.
@@ -1313,8 +1320,8 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     more: Record<string, unknown> = {}) => ({
     number, url: `https://github.com/${repo}/security/dependabot/${number}`, manifest, name, ghsa, aliases: [], title, severity, range, cwe: [], versions, malware: false, ...more,
   })
-  const risk = (name: string, version: string, findings: [string, string][]) => ({ type: 'risk', name, version, published: '2024-05-01T00:00:00.000Z',
-    severity: findings[0]?.[1] ?? null, findings: findings.map(([id, severity]) => ({ id, severity })) })
+  const risk = (name: string, version: string, findings: [string, string, object?][]) => ({ type: 'risk', name, version, published: '2024-05-01T00:00:00.000Z',
+    severity: findings[0]?.[1] ?? null, findings: findings.map(([id, severity, found]) => ({ id, severity, ...found })) })
   const lines: RiskFixtureLine[] = [
     { type: 'repos', repos: selected.filter(repo => scanned.has(repo.id)).map(repo => ({ id: repo.id, fullName: repo.fullName })) },
     { type: 'repo', id: first!.id, commit, lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'docs/bun.lock', format: 'bun' }] },
@@ -1353,7 +1360,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
     risk('minimist', '0.0.8', []),
     risk('path-to-regexp', '0.1.12', []),
     { type: 'risk', name: 'minimist', version: '1.2.5', error: 'upstream-unavailable', detail: 'npm couldn\'t be asked for minimist\'s downloads: The operation was aborted due to timeout' },
-    risk('left-pad', '1.3.0', [['deprecated', 'critical'], ['popularity', 'high']]),
+    risk('left-pad', '1.3.0', [['deprecated', 'critical', { message: 'Use String.prototype.padStart()' }], ['popularity', 'high', { tier: 31_000 }]]),
     { type: 'repo', id: second!.id, commit, lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }] },
     { type: 'lockfile', repo: second!.id, path: 'pnpm-lock.yaml', format: 'pnpm', packages: [
       { name: 'lodash', version: '4.17.21', source: 'registry' }, { ...chalk, source: 'mirror', from: 'https://npm.example.com/api/npm/remote/chalk/-/chalk-5.3.0.tgz' },
@@ -1363,7 +1370,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       advisory('lodash', 'GHSA-xxjr-mmjv-4gpg', 'Lodash has Prototype Pollution Vulnerability in `_.unset` and `_.omit`', 'moderate', ['CWE-1321'], '>=4.0.0 <=4.17.22', ['4.17.21']),
     ] },
     { type: 'dependabot', repo: second!.id, error: 'dependabot-forbidden' },
-    risk('event-stream', '3.3.6', [['held-runs-code', 'high'], ['held-obfuscated', 'high']]),
+    risk('event-stream', '3.3.6', EVENT_STREAM_FINDINGS),
     ...rest.map(repo => (repo.archived ? { type: 'repo', id: repo.id, archived: true } : { type: 'repo', id: repo.id, error: 'no-repository' })),
     { type: 'risk', ...chalk, error: 'integrity-mismatch' },
     ...fixtureActions(),

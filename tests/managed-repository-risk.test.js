@@ -8,6 +8,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
+import { TOLD_ROWS, toldFinding } from '../server-managed/repository-risk-assess.ts'
 import { namedLockfiles } from '../server-managed/repository-risk-read.ts'
 import { queue } from '../server-managed/queue.ts'
 import { readyingDownloads } from '../server-managed/scan-downloads.ts'
@@ -324,7 +325,7 @@ test('a scan tells each repository’s lockfiles and packages, and each registry
   assert.deepEqual(risksOf(lines), [
     { type: 'risk', name: 'is-number', version: '7.0.0', error: 'package-not-found' },
     { type: 'risk', name: 'left-pad', version: '1.3.0', published: '2020-01-01T00:00:00.000Z', severity: 'critical', score: 60,
-      findings: [{ id: 'deprecated', severity: 'critical' }, { id: 'popularity', severity: 'high' }] },
+      findings: [{ id: 'deprecated', severity: 'critical', message: 'use padStart' }, { id: 'popularity', severity: 'high', tier: 30000 }] },
     { type: 'risk', name: 'mirrored', version: '2.0.0', integrity: sri('mirrored'), published: '2020-01-01T00:00:00.000Z', severity: null, score: 0, findings: [] },
   ])
 })
@@ -1359,4 +1360,22 @@ test('a scan leaves out a connected repository GitHub has archived since, asking
   assert.deepEqual(answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line)),
     [{ type: 'repos', repos: [{ id: 1, fullName: 'org/repo' }] }, { type: 'repo', id: 1, archived: true }, { type: 'done' }])
   assert.deepEqual([...new Set(asked.filter(path => path.startsWith('/repos/') || path.startsWith('/repositories/')))], ['/repos/org/repo'], 'its metadata alone')
+})
+
+test('a risk line keeps of each finding what its tooltip says, bounded: the first of its files, scripts, dependencies or hosts, how many there are, its texts cut', () => {
+  const files = Array.from({ length: TOLD_ROWS + 2 }, (_, at) => ({ path: `lib/${at}.js`, found: { 'child-process': [3, 9], eval: [12] }, added: { eval: [12] } }))
+  assert.deepEqual(toldFinding({ id: 'held-runs-code', severity: 'high', files }),
+    { id: 'held-runs-code', severity: 'high', files: files.slice(0, TOLD_ROWS).map(({ path }) => ({ path, kinds: ['child-process', 'eval'] })), count: TOLD_ROWS + 2 }, 'its kinds, not their lines')
+  assert.deepEqual(toldFinding({ id: 'held-exfiltration', severity: 'critical', files: [{ path: 'a.js', found: { 'webhook-site': [1] } }] }).files, [{ path: 'a.js', services: ['webhook-site'] }])
+  assert.deepEqual(toldFinding({ id: 'held-obfuscated', severity: 'high', files: [{ path: 'a.js', found: { names: 40, loop: true } }] }).files, [{ path: 'a.js', names: 40, loop: true }])
+  assert.deepEqual(toldFinding({ id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', 'x'.repeat(400)]], flagged: ['postinstall'] }),
+    { id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', `${'x'.repeat(299)}…`]], count: 1 }, 'a command cut')
+  assert.deepEqual(toldFinding({ id: 'held-unused-deps', severity: 'high', dependencies: [{ name: 'left-pad', range: '^1.0.0', created: false, tier: 5 }] }).dependencies, [{ name: 'left-pad', spec: '^1.0.0' }])
+  assert.deepEqual(toldFinding({ id: 'new-hosts', severity: 'high', hosts: [{ host: 'evil.example', places: [{ path: 'a.js', line: 4 }, { path: 'b.js', line: 1 }] }] }).hosts,
+    [{ host: 'evil.example', path: 'a.js', line: 4 }], 'where first')
+  assert.deepEqual(toldFinding({ id: 'popularity', severity: 'critical', tier: Infinity }), { id: 'popularity', severity: 'critical', tier: null }, 'past the last tier')
+  assert.deepEqual(toldFinding({ id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasKnown: true, nowKnown: false }),
+    { id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasStanding: 'known', nowStanding: 'unknown' })
+  assert.deepEqual(toldFinding({ id: 'malware', severity: 'critical', takenDown: true, advisories: [{ id: 'GHSA-x' }] }), { id: 'malware', severity: 'critical', takenDown: true },
+    'malware\'s advisories the scan\'s own')
 })

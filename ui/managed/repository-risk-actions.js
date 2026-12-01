@@ -4,44 +4,46 @@
 import { html, nothing } from 'lit'
 import { SEVERITIES } from '../../risk/files/stamps.js'
 import { encodePath } from '../view/bundle-origin-links.js'
+import { EXFILTRATION } from '../../risk/files/hosts.js'
 import { advisoryId } from './repository-risk-advisory.js'
+import { code, findingTip, lines } from './repository-risk-finding.js'
 
-// Each finding's label and what it says.
+// Each finding's label and what it is, code in backticks.
 const ACTION_FINDINGS = {
-  'unpinned': ['Unpinned', 'By a tag or a branch, which its repository’s owner can point anywhere, not a full commit sha.'],
-  'short-sha': ['Short sha', 'A short sha, which GitHub reads as a branch or tag named so too.'],
-  'unpinned-image': ['Image by tag', 'An image by a tag, which its publisher can move, not a digest.'],
-  'fetched-package': ['Fetched package', 'A package fetched and run as it resolves now, past what a lockfile locks.'],
-  'unlocked-install': ['Unlocked install', 'An install that resolves anew where package.json and the lockfile disagree; npm ci holds to the lockfile.'],
-  'remote-script': ['Remote script', 'A script fetched and run as it is fetched.'],
-  'clone': ['Clone', 'A repository cloned at whatever its branch has.'],
-  'hosts': ['Host', 'A service malicious code sends what it takes to, or fetches what it runs from.'],
-  'script-injection': ['Script injection', 'An expression anyone can write, in a script: what it holds runs as the script’s own code.'],
-  'pwn-request': ['Runs a fork’s code', 'Checks out a pull request’s own code where the workflow runs with the base repository’s secrets.'],
-  'untrusted-artifact': ['Untrusted artifact', 'Takes another run’s artifacts, which a fork’s pull request writes, where the workflow runs with secrets.'],
-  'secrets-inherited': ['Inherits secrets', 'Another owner’s reusable workflow handed every secret.'],
-  'invalid-uses': ['Invalid', 'A uses: GitHub can’t read.'],
-  'deprecated-runtime': ['Old Node.js', 'A Node.js GitHub no longer runs actions on.'],
-  'repo-missing': ['Repository missing', 'No such repository on GitHub: anyone who takes its owner’s name can publish one.'],
-  'repo-moved': ['Repository moved', 'Renamed or transferred: GitHub redirects the old name until someone takes it.'],
+  'unpinned': ['Unpinned', 'A tag or branch, which can be moved. Pin a full commit SHA.'],
+  'short-sha': ['Short SHA', 'A short SHA, which a branch or tag of the same name would shadow.'],
+  'unpinned-image': ['Image by tag', 'An image tag, which its publisher can move. Pin a digest (`@sha256:…`).'],
+  'fetched-package': ['Fetched package', 'Fetched and run at whatever version resolves now, outside any lockfile.'],
+  'unlocked-install': ['Unlocked install', 'Resolves anew where `package.json` and the lockfile disagree; `npm ci` keeps to the lockfile.'],
+  'remote-script': ['Remote script', 'A script downloaded and run as is.'],
+  'clone': ['Clone', 'A repository cloned at whatever its branch has now.'],
+  'hosts': ['Host', 'A service malicious code sends what it takes to, or fetches payloads from.'],
+  'script-injection': ['Script injection', 'An expression anyone can set, in a script: its value runs as code.'],
+  'pwn-request': ['Runs a fork’s code', 'Checks out a pull request’s code in a workflow with the base repository’s secrets.'],
+  'untrusted-artifact': ['Untrusted artifact', 'Downloads another run’s artifacts, which a fork’s pull request can write, in a workflow with secrets.'],
+  'secrets-inherited': ['Inherits secrets', 'Passes every secret to another owner’s reusable workflow (`secrets: inherit`).'],
+  'invalid-uses': ['Invalid', 'A `uses:` GitHub can’t read.'],
+  'deprecated-runtime': ['Old Node.js', 'A Node.js version GitHub no longer runs actions on.'],
+  'repo-missing': ['Repository missing', 'No such repository: whoever registers its owner’s name can publish one.'],
+  'repo-moved': ['Repository moved', 'Renamed or transferred; GitHub redirects the old name until someone claims it.'],
   'repo-fork': ['Fork', 'A fork of another repository.'],
   'repo-archived': ['Archived', 'Archived by its owner.'],
   'branch-ref': ['Branch', 'A branch, which moves with every push.'],
-  'ambiguous-ref': ['Tag and branch', 'A tag and a branch of the same name.'],
-  'ref-missing': ['Ref missing', 'Neither a tag nor a branch: GitHub runs whichever is pushed first.'],
-  'not-version': ['Not a version', 'A tag that is no version.'],
-  'tag-off-release': ['Tag off release', 'A major or minor tag on a commit no release of its line is on, as a tag moved by whoever took the repository is.'],
-  'tag-off-branch': ['Tag off branch', 'The tag’s commit is on none of its branches, as a release’s built files may be.'],
+  'ambiguous-ref': ['Tag and branch', 'A tag and a branch share this name.'],
+  'ref-missing': ['Ref missing', 'Neither a tag nor a branch: whichever is pushed first runs.'],
+  'not-version': ['Not a version', 'A tag that isn’t a version.'],
+  'tag-off-release': ['Tag off release', 'A major or minor tag on a commit no release of its line is on, as a moved tag would be.'],
+  'tag-off-branch': ['Tag off branch', 'The tag’s commit is on no branch, as a release’s built files may be.'],
   'outdated': ['Outdated', 'An older major version than the latest release.'],
-  'imposter-commit': ['Imposter commit', 'In the history of none of the repository’s branches and releases: GitHub serves a fork’s commit under the name of the repository it forked.'],
-  'unverified-commit': ['Unverified commit', 'In the history of none of the branches and releases looked at; it has more.'],
+  'imposter-commit': ['Imposter commit', 'On no branch or release of the repository: GitHub serves a fork’s commit under its parent’s name.'],
+  'unverified-commit': ['Unverified commit', 'On none of the branches and releases checked; the repository has more.'],
   'commit-missing': ['Commit missing', 'GitHub has no such commit.'],
-  'untagged-commit': ['Untagged commit', 'A commit no tag names: no release.'],
-  'comment-mismatch': ['Comment mismatch', 'The version or branch the comment beside it names isn’t this commit’s.'],
-  'action-missing': ['No action.yml', 'No action.yml where it names, at the commit.'],
+  'untagged-commit': ['Untagged commit', 'No tag names this commit: it is no release.'],
+  'comment-mismatch': ['Comment mismatch', 'The version or branch its comment names isn’t this commit.'],
+  'action-missing': ['No action.yml', 'No `action.yml` where it points, at the commit.'],
   'unreadable': ['Unreadable', 'Its file couldn’t be read as GitHub reads it.'],
   'advisory': ['Advisory'],
-  'advisories-unavailable': ['Advisories unavailable', 'Its advisories couldn’t be had: asked again by the next scan.'],
+  'advisories-unavailable': ['Advisories unavailable', 'Its advisories couldn’t be fetched; the next scan asks again.'],
 }
 // The Actions tab's rows shown: all, the references resolved, or what steps fetch.
 export const ACTION_KINDS = { all: 'All', actions: 'Actions', steps: 'Steps' }
@@ -55,23 +57,36 @@ function findingLabel(finding) {
   return ACTION_FINDINGS[finding.id]?.[0] ?? finding.id
 }
 
-function findingDetail(finding) {
-  const parts = []
-  if (finding.id === 'fetched-package') parts.push(stepName(finding), ...finding.localFirst ? [finding.locked ? (finding.installed ? '' : 'locked, but run before any install') : 'no lockfile here locks it'] : [])
-  if (finding.services) parts.push(finding.services.join(', '))
-  if (finding.expression) parts.push(`\${{ ${finding.expression} }}`)
-  if (finding.to) parts.push(`now ${finding.to}`)
-  if (finding.parent) parts.push(`of ${finding.parent}`)
-  if (finding.latest) parts.push(`latest ${finding.latest}`)
-  if (finding.release) parts.push(`its line’s latest release is ${finding.release}`)
-  if (finding.comment) {
-    const tags = finding.tags?.length ? `tags here: ${finding.tags.join(', ')}` : 'no tag is on it'
-    parts.push(`# ${finding.comment}, ${finding.branch ? `not in the history of branch ${finding.branch}; ${tags}` : tags}`)
+// What hosts a script names are, by their tag (risk/files/hosts.js
+// HOST_TAGS), as a package's files' are (repository-risk-package-finding.js).
+const HOSTS_ABOUT = { 'Exfiltration': 'Names a host that catches whatever is sent to it.', 'IP lookup': 'Looks up the machine’s public IP address.' }
+
+// What a finding found, as rows of its tooltip (repository-risk-finding.js):
+// what a step fetches and whether a lockfile here holds it, the services a
+// script names, the expression a script takes, where a repository went and
+// what it forked, the latest version and release, what a comment names and
+// the tags here, an image, and the file and line in a reference's own code.
+function findingRows(finding) {
+  const rows = []
+  if (finding.id === 'fetched-package') {
+    rows.push(['Runs', code(stepName(finding))])
+    if (finding.localFirst && !(finding.locked && finding.installed)) rows.push(['Lockfile', finding.locked ? 'Locks it, but it runs before any install' : 'None here locks it'])
   }
-  if (finding.image) parts.push(finding.image)
-  if (finding.file) parts.push(`in ${finding.file}${finding.line ? `, line ${finding.line}` : ''}`)
-  if (finding.detail) parts.push(finding.detail)
-  return [ACTION_FINDINGS[finding.id]?.[1], ...parts.filter(Boolean)].filter(Boolean).join('\n')
+  if (finding.services) rows.push(['Hosts', lines(finding.services.map(service => code(EXFILTRATION.get(service)?.name ?? service)))])
+  if (finding.expression) rows.push(['Expression', code(`\${{ ${finding.expression} }}`)])
+  if (finding.to) rows.push(['Now', code(finding.to)])
+  if (finding.parent) rows.push(['Fork of', code(finding.parent)])
+  if (finding.latest) rows.push(['Latest', code(finding.latest)])
+  if (finding.release) rows.push(['Line’s release', code(finding.release)])
+  if (finding.comment) {
+    rows.push(['Comment', code(`# ${finding.comment}`)])
+    if (finding.branch) rows.push(['Branch', [code(finding.branch), ' doesn’t hold it']])
+    rows.push(['Tags here', finding.tags?.length ? lines(finding.tags.map(code)) : 'None'])
+  }
+  if (finding.image) rows.push(['Image', code(finding.image)])
+  if (finding.file) rows.push(['In', [code(finding.file), finding.line ? `, line ${finding.line}` : '']])
+  if (finding.detail) rows.push(['Error', finding.detail])
+  return rows
 }
 
 // What a step's finding is about, naming its row.
@@ -194,8 +209,15 @@ export function pinnedTo(line) {
 export function findingsCell(findings) {
   return html`<ul class="risk-findings">${findings.map(finding => finding.id === 'advisory'
     ? html`<li class=${`risk-${finding.severity}`}>${advisoryId({ ...finding, id: finding.advisory })}</li>`
-    : html`<li class=${`risk-${finding.severity}`} data-tooltip=${findingDetail(finding) || nothing}>${findingLabel(finding)}${finding.file
-      ? html`<span class="risk-in-code">in code</span>` : nothing}</li>`)}</ul>`
+    : findingItem(finding))}</ul>`
+}
+
+// A finding's tag, its tooltip what it is and what it found (findingRows).
+function findingItem(finding) {
+  const about = (finding.id === 'hosts' && HOSTS_ABOUT[finding.tag]) || ACTION_FINDINGS[finding.id]?.[1]
+  const { text, tip } = findingTip({ label: findingLabel(finding), severity: finding.severity, about, rows: findingRows(finding) })
+  return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${findingLabel(finding)}${finding.file
+    ? html`<span class="risk-in-code">in code</span>` : nothing}</li>`
 }
 
 export function referenceHref({ uses, line }) {
