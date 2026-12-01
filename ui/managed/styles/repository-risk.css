@@ -256,14 +256,21 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .risk-used-in { max-width: 14rem; }
 .risk-pending, .risk-none { color: var(--muted); }
-/* What a row uses, an action's reference or a step's command: as wide as it
-   is, to 14rem, past which it wraps, where it may (a space, a hyphen), else
-   within a word (a URL), so that one long one doesn't widen the table past
-   its room; as wide, too, where the table is narrowed, as no other column's
-   width (Used in's) takes its from it; its icon by its first line. */
+/* The Actions tab's Uses and Used in share alike the width Pinned to and
+   Findings leave. What a row uses, an action's reference or a step's
+   command, wraps in its half, where it may (a space, a hyphen), else within
+   a word (a URL), its icon centered on its first line; where it is used is
+   cut short in its, its tooltip telling it whole, no path widening its
+   column (a cell's max-width of 0, which its share overrides). These, and
+   what it is pinned to, are read, not selected: the arrow over them, as over
+   a link (common.css), code (.mono) and all. */
+.risk-half { width: 50%; }
+td.risk-used-half { max-width: 0; }
+.risk-used-half :is(.risk-clip, .risk-used-in) { max-width: none; }
 .risk-uses { white-space: normal; overflow-wrap: anywhere; }
-.risk-uses .risk-package { width: max-content; max-width: 14rem; align-items: flex-start; }
-.risk-uses .risk-icon { margin-top: .15em; }
+.risk-uses .risk-package { align-items: flex-start; }
+.risk-uses .risk-icon { margin-top: calc((1lh - 14px) / 2); }
+:is(td.risk-uses, td.risk-pinned, td.risk-used-half), :is(td.risk-uses, td.risk-used-half) .mono { cursor: default; }
 /* What Dependabot told, small, beneath the advisories' controls: its mark,
    how many alerts of how many repositories, and, of the high color, of how
    many they couldn't be had; and Stasis's builds, alike, beneath Stasis's
@@ -408,4 +415,5 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-scope-bar select { min-width: 14rem; }
 .risk-scope-bar repository-selector { flex: 0 1 20rem; min-width: 14rem; }
 .risk-tabs { width: fit-content; margin-bottom: .5rem; }
-.risk-in-code { margin-left: .3em; color: var(--muted); font-size: .9em; }
+/* `in code` after a finding's label, a space apart, as copied too. */
+.risk-in-code { color: var(--muted); font-size: .9em; }

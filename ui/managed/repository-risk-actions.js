@@ -50,10 +50,15 @@ export const ACTION_KINDS = { all: 'All', actions: 'Actions', steps: 'Steps' }
 
 export const severityRank = severity => SEVERITIES.includes(severity) ? SEVERITIES.indexOf(severity) : SEVERITIES.length
 const worst = findings => findings.reduce((best, { severity }) => severityRank(severity) < severityRank(best) ? severity : best, null)
-// A host's by its tag, an advisory's by its id (`GHSA-…`).
+// The Node.js version an action runs on (`runs.using`, `node16`), as a
+// number; null for another.
+const nodeOf = using => /^node(\d+)$/u.exec(using ?? '')?.[1] ?? null
+// A host's by its tag, an advisory's by its id (`GHSA-…`), an old Node.js by
+// its version (`Old Node.js 16`).
 function findingLabel(finding) {
   if (finding.id === 'hosts') return finding.tag === 'IP lookup' ? finding.tag : `${finding.tag ?? ''} host`.trimStart()
   if (finding.id === 'advisory') return finding.advisory
+  if (finding.id === 'deprecated-runtime') return nodeOf(finding.using) ? `Old Node.js ${nodeOf(finding.using)}` : ACTION_FINDINGS[finding.id][0]
   return ACTION_FINDINGS[finding.id]?.[0] ?? finding.id
 }
 
@@ -84,6 +89,7 @@ function findingRows(finding) {
     rows.push(['Tags here', finding.tags?.length ? lines(finding.tags.map(code)) : 'None'])
   }
   if (finding.image) rows.push(['Image', code(finding.image)])
+  if (finding.using) rows.push(['Runs on', code(`runs.using: ${finding.using}`)])
   if (finding.file) rows.push(['In', [code(finding.file), finding.line ? `, line ${finding.line}` : '']])
   if (finding.detail) rows.push(['Error', finding.detail])
   return rows
@@ -220,7 +226,7 @@ function findingItem(finding) {
   const about = (finding.id === 'hosts' && HOSTS_ABOUT[finding.tag]) || ACTION_FINDINGS[finding.id]?.[1]
   const { text, tip } = findingTip({ label: findingLabel(finding), severity: finding.severity, about, rows: findingRows(finding) })
   return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${findingLabel(finding)}${finding.file
-    ? html`<span class="risk-in-code">in code</span>` : nothing}</li>`
+    ? html` <span class="risk-in-code">in code</span>` : nothing}</li>`
 }
 
 export function referenceHref({ uses, line }) {
