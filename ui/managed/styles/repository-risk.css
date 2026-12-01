@@ -171,17 +171,20 @@ a:hover { text-decoration: underline; }
 .risk-icon { display: inline-flex; flex: none; color: var(--muted); }
 .risk-icon svg { display: block; width: 14px; height: 14px; }
 /* A package: its icon, its name, and its version, muted, the dev tag after
-   them, its name and version wrapping past about 32 characters (26ch of the
-   text's font), a scoped one's as `@opentelemetry/instrumentation-cassandra-driver`;
+   them, its name wrapping past about 32 characters (26ch of the text's
+   font), a scoped one's as `@opentelemetry/instrumentation-cassandra-driver`;
    and a lockfile it is used in, a link to it on GitHub cut short after
    GitHub's mark, of the link's color on hover. */
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }
-/* As wide as it is, to 26ch, past which it wraps, where it may (a hyphen),
-   else within a word: so wide, too, where the table is narrowed, as no
-   other column's width (Used in's) takes its from it. */
-.risk-package-name { width: max-content; max-width: 26ch; white-space: normal; overflow-wrap: break-word; }
+/* Its name, as wide as it is, to 26ch, past which it wraps, where it may (a
+   hyphen), else within a word; its version, where the Packages tab tells it
+   beside it, right after it, the 26ch widened by as many characters as it is
+   (`--version`), as the Advisories tab tells its versions apart; the dev tag
+   after them. As wide, too, where the table is narrowed, as no other
+   column's width (Used in's) takes its from it. */
+.risk-package-name { width: max-content; max-width: calc(26ch + var(--version, 0ch)); white-space: normal; overflow-wrap: break-word; }
 .risk-used .risk-clip { min-width: 0; }
 /* A lockfile's name opens, as a link reads, what depends on the row's package
    there; its link on GitHub beside it is an arrow, as each leaving is. */
@@ -253,12 +256,14 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .risk-used-in { max-width: 14rem; }
 .risk-pending, .risk-none { color: var(--muted); }
-/* A step's command wraps, within a word where it must (a URL), so that one
-   long command doesn't widen the table past its room; no narrower than a
-   short one, its icon by its first line. */
-.risk-step { min-width: 20rem; white-space: normal; overflow-wrap: anywhere; }
-.risk-step .risk-package { align-items: flex-start; }
-.risk-step .risk-icon { margin-top: .15em; }
+/* What a row uses, an action's reference or a step's command: as wide as it
+   is, to 14rem, past which it wraps, where it may (a space, a hyphen), else
+   within a word (a URL), so that one long one doesn't widen the table past
+   its room; as wide, too, where the table is narrowed, as no other column's
+   width (Used in's) takes its from it; its icon by its first line. */
+.risk-uses { white-space: normal; overflow-wrap: anywhere; }
+.risk-uses .risk-package { width: max-content; max-width: 14rem; align-items: flex-start; }
+.risk-uses .risk-icon { margin-top: .15em; }
 /* What Dependabot told, small, beneath the advisories' controls: its mark,
    how many alerts of how many repositories, and, of the high color, of how
    many they couldn't be had; and Stasis's builds, alike, beneath Stasis's
@@ -305,13 +310,15 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-score.risk-low { color: var(--muted); background: none; font-weight: 400; }
 /* A risk told as kept and since gone stale (a scan assesses it again once
    those with none kept are): dimmed, and said so; and a package only
-   devDependencies need, tagged alike. */
+   devDependencies need, tagged alike. Tags, as a row's findings are, not
+   text to select, so the arrow over them, not the text cursor. */
 .is-stale .risk-score, .is-stale .risk-findings { opacity: .55; }
 .risk-stale, .risk-dev {
   margin-left: .35rem;
   padding: 0 .35rem;
   border: 1px solid var(--border);
   border-radius: 999px;
+  cursor: default;
   color: var(--muted);
   font-size: .7rem;
 }
@@ -323,6 +330,7 @@ td { padding-block: .35rem; vertical-align: top; }
   gap: .25rem .75rem;
   margin: 0;
   padding: 0;
+  cursor: default;
   list-style: none;
 }
 .risk-findings li { color: var(--sev); white-space: nowrap; }

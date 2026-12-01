@@ -191,11 +191,15 @@ const stasisConfigOf = config => ({ path: config.path, dependencies: config.depe
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
 
 // npm's mark (a package's for git, tarball or file sources), its name linked
-// to npm's viewer at `path`, its version muted, and its dev tag.
+// to npm's viewer at `path`, its version muted, and its dev tag. Its version,
+// where it is told beside it, widening it by as many characters as it is
+// (`--version`), as the width its name wraps past counts its name's alone.
 function packageCell({ name, source, dev }, version, path, devSaid) {
   const named = html`${name}${version ? html`<span class="risk-version">@${version}</span>` : nothing}`
+  const wide = styleMap(version ? { '--version': `${version.length + 1}ch` } : {})
   return html`<span class="risk-package">${icon(assessable(source) ? NPM_ICON_SVG : BUNDLE_ICON_SVG)}${path
-    ? html`<a class="risk-name risk-package-name" href=${path}>${named}</a>` : html`<span class="risk-package-name">${named}</span>`}${dev ? devTag(devSaid) : nothing}</span>`
+    ? html`<a class="risk-name risk-package-name" style=${wide} href=${path}>${named}</a>` : html`<span class="risk-package-name" style=${wide}>${named}</span>`}${dev
+    ? devTag(devSaid) : nothing}</span>`
 }
 
 // A risk line of findings, or of a copy differing from npm's; not a failure.
@@ -1417,7 +1421,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const name = row.kind === 'action' ? html`<span data-tooltip=${row.key}>${row.key.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
     const status = row.line?.error ? failure(row.line) : row.kind === 'action' && !row.line ? this._pending('Resolving…', 'Not resolved') : nothing
     return html`<tr>
-      <td class=${row.kind === 'step' ? 'risk-step' : nothing}><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
+      <td class="risk-uses"><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
         ? html`<a class="risk-name mono" href=${href} target="_blank" rel="noopener noreferrer">${name}</a>` : html`<span class="mono">${name}</span>`}</span></td>
       <td class="mono">${pinnedTo(row.line) ?? status}</td>
       <td>${row.findings.length > 0 ? findingsCell(row.findings) : row.line && !row.line.error ? html`<span class="risk-none">None found</span>` : nothing}</td>

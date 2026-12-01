@@ -51,8 +51,8 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.deepEqual(page._metrics().filter(({ label }) => label === 'Repositories' || label.startsWith('Actions')).map(({ label, value, of, split }) => [label, value, of, split]),
     [['Repositories', 1, 1, [['workflows', 1, 1]]], ['Actions', 3, 3, undefined], ['Actions flagged', 3, undefined, undefined]], 'the workflows read told with the repositories')
   assert.match(text, /<th>Uses<\/th><th>Pinned to<\/th><th>Findings<\/th>/u)
-  assert.match(text, /<td class=risk-step><span class="risk-package">[^]*?curl -fsSL https:\/\/x\/i\.sh \| bash/u, 'a step\'s command in a cell that wraps')
-  assert.doesNotMatch(text, /<td class=risk-step><span class="risk-package">(?:(?!<\/td>)[^])*<a class="risk-name mono"/u, 'a reference\'s not')
+  assert.match(text, /<td class="risk-uses"><span class="risk-package">[^]*?curl -fsSL https:\/\/x\/i\.sh \| bash/u, 'a step\'s command in a cell that wraps')
+  assert.match(text, /<td class="risk-uses"><span class="risk-package">(?:(?!<\/td>)[^])*<a class="risk-name mono"/u, 'a reference\'s, alike')
   const rows = page._actions.rows('all')
   assert.deepEqual(rows.map(row => row.name ?? row.key), ['third/party@v1', 'curl -fsSL https://x/i.sh | bash', 'npx left-pad', 'deep/dep@main', `actions/checkout@${SHA('c')} # v4.2.0`])
   const party = rows[0]
