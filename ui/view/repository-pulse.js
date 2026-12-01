@@ -20,15 +20,15 @@ import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeek
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
 import { KEEP_MS, RETRY_MS, keptRead, modeButtons, number, readingBody, sessionKept, shownElements } from './activity-reads.js'
 
-// The year's commits not all read yet: asked again this long apart, as long
-// as each answer reads more, else as many times as READING_STALLS. GitHub
-// computing its statistics (of a year too large to read): asked again this
-// long apart, this many times. Then left to the reader to ask again.
+// The year's commits not all read yet: asked again this long apart; GitHub
+// computing its statistics (of a year too large to read): this long. Each
+// answer reading no more, or failing, waits twice as long as the last, up
+// to MAX_WAIT_MS; none read further for STALLED_MS, asked again as the pulse
+// is next drawn.
 const READING_MS = 1_000
-const READING_STALLS = 5
-const BEHIND_TRIES = 60
 const PENDING_MS = 5_000
-const PENDING_TRIES = 12
+const MAX_WAIT_MS = 30_000
+const STALLED_MS = 10 * 60_000
 const DAY_MS = 86_400_000
 const WEEK_MS = 7 * DAY_MS
 // The day `at` is in (UTC), and none counted on each day of a week.
@@ -125,48 +125,54 @@ function keep(repoId, entry) {
 // How far the year is read: its commits, or the pull requests updated in
 // it (those merged in it among them), read so far; null, read whole.
 const progress = answer => answer.reading ?? answer.pulls
-// How long after an answer to ask again, and how many times: while the year
-// is read, while GitHub computes its statistics; null, not again.
-const waitFor = answer => progress(answer) === null ? answer.pending ? [PENDING_MS, PENDING_TRIES] : null : [READING_MS, READING_STALLS]
+// How long after an answer to ask again: while the year is read, while
+// GitHub computes its statistics; null, not again. Longer after each of
+// `stalls` answers in a row reading no more.
+const waitFor = (answer, stalls = 0) => {
+  const wait = progress(answer) === null ? answer.pending ? PENDING_MS : null : READING_MS
+  return wait === null ? null : Math.min(MAX_WAIT_MS, wait * 2 ** stalls)
+}
 
 // The pulse of repository `repoId` over `weeks` weeks, as held, else read
 // (held-read.js): 'loading', then 'ready' with its `answer`, or 'error'. One
 // whose year is not read whole yet, or whose statistics GitHub is still
-// computing, is asked again (askAgain).
+// computing, is asked again till it is (askAgain).
 function pulseRead(repoId, weeks) {
   const key = `${repoId}\0${weeks}`
-  return keptRead(sessionReads(), key, () => fetchRepositoryPulse(repoId, weeks).then(checked), {
-    ready: answer => ({ answer, tries: 0, asking: false }),
-    settled: entry => {
-      keep(repoId, entry)
-      if (waitFor(entry.answer)) askAgain(key, entry, repoId, weeks, waitFor(entry.answer)[0])
-    },
+  const read = keptRead(sessionReads(), key, () => fetchRepositoryPulse(repoId, weeks).then(checked), {
+    ready: answer => ({ answer, stalls: 0, asking: false, moved: Date.now() }),
+    settled: entry => { keep(repoId, entry) },
     message: 'The repository’s pulse could not be read.', repaint,
   })
+  if (read.status === 'ready' && !read.asking && waitFor(read.answer) !== null) askAgain(key, read, repoId, weeks, waitFor(read.answer))
+  return read
 }
 
-// The year, or GitHub's statistics, asked for again `wait` later, as often
-// as waitFor says, counted afresh each time more of it is read or the server
-// still reads it behind its answer (`behind`, BEHIND_TRIES times in a row at
-// most, however long a page takes).
+// The year, or GitHub's statistics, asked for again `wait` later, as long as
+// waitFor says: more slowly after each answer reading no more, or failing,
+// afresh as soon as one reads more or the server still reads it behind its
+// answer (`behind`, however long a page takes); none read further for
+// STALLED_MS, not till the pulse is drawn again (pulseRead).
 function askAgain(key, entry, repoId, weeks, wait) {
   entry.asking = true
   setTimeout(() => {
     if (sessionReads().get(key) !== entry) return
+    if (Date.now() - entry.moved >= STALLED_MS) { entry.asking = false; entry.moved = Date.now(); return }
     fetchRepositoryPulse(repoId, weeks).then(checked).then(answer => {
       if (sessionReads().get(key) !== entry) return null
-      entry.behind = answer.behind ? (entry.behind ?? 0) + 1 : 0
-      const further = (progress(answer) !== null && progress(entry.answer) !== null && progress(answer) > progress(entry.answer))
-        || (entry.behind > 0 && entry.behind <= BEHIND_TRIES)
+      const further = answer.behind || (progress(answer) !== null && progress(entry.answer) !== null && progress(answer) > progress(entry.answer))
       entry.answer = answer
       entry.until = Date.now() + KEEP_MS
-      entry.tries = further ? 0 : entry.tries + 1
-      const next = waitFor(answer)
-      if (next && entry.tries < next[1]) askAgain(key, entry, repoId, weeks, next[0])
-      else entry.asking = false
+      entry.stalls = further ? 0 : entry.stalls + 1
+      if (further) entry.moved = Date.now()
+      const next = waitFor(answer, entry.stalls)
+      if (next === null) entry.asking = false
+      else askAgain(key, entry, repoId, weeks, next)
       return null
     }, () => {
-      entry.asking = false
+      if (sessionReads().get(key) !== entry) return null
+      entry.stalls++
+      askAgain(key, entry, repoId, weeks, waitFor(entry.answer, entry.stalls) ?? Math.min(MAX_WAIT_MS, READING_MS * 2 ** entry.stalls))
       return null
     }).finally(repaint)
   }, wait)
@@ -388,20 +394,13 @@ const versus = (count, previous, before) => previous === null || count === null 
   : `${count > previous ? '↑' : '↓'}${previous > 0 ? ` ${Math.max(1, Math.round(Math.abs(count - previous) / previous * 100))}%` : ''} from ${number(previous)} ${before}`
 // `part` of `whole`, in whole percents: none and all alone 0 and 100.
 const share = (part, whole) => part === 0 ? 0 : part === whole ? 100 : Math.min(99, Math.max(1, Math.round(part / whole * 100)))
-// What a year being read, or counted by GitHub, says while it is asked again
-// and after, and its button: its commits, or pull requests, read so far;
-// `latest`, the year shown meanwhile as it was before.
-function waitingTexts(answer, latest = false) {
-  const [what, shown] = latest ? ['latest ', ': the year shown is as it was before.'] : ['', '.']
-  const year = answer.weeks === 52 ? ' of the last year' : ''
-  if (answer.reading !== null) {
-    return [`Reading this repository’s ${what}commits… ${number(answer.reading)}${year} so far`,
-      `${number(answer.reading)} of this repository’s commits${year} read so far${shown}`, 'Read on']
-  }
-  return answer.pulls === null
-    ? [`GitHub is still counting this repository’s ${what}commits…`, `GitHub hasn’t counted this repository’s ${what}commits yet.`, 'Ask again']
-    : [`Reading this repository’s pull requests… ${number(answer.pulls)} so far`,
-      `${number(answer.pulls)} of this repository’s pull requests read so far${shown}`, 'Read on']
+// What a year being read, or counted by GitHub, says while it is asked
+// again: its commits, or pull requests, read so far; `latest`, the year
+// shown meanwhile as it was before.
+function waitingText(answer, latest = false) {
+  const what = latest ? 'latest ' : ''
+  if (answer.reading !== null) return `Reading this repository’s ${what}commits… ${number(answer.reading)}${answer.weeks === 52 ? ' of the last year' : ''} so far`
+  return answer.pulls === null ? `GitHub is still counting this repository’s ${what}commits…` : `Reading this repository’s pull requests… ${number(answer.pulls)} so far`
 }
 // A share beside the one the same days a period earlier gave.
 const versusShare = (now, then, before) => now === then ? `Same as ${before}` : `${now > then ? '↑' : '↓'} from ${then}% ${before}`
@@ -475,17 +474,6 @@ class RepositoryPulse extends Shown {
 
   // The shown period's year, or statistics, asked for anew, as many times
   // again.
-  askAgain() {
-    const { repoId } = this.repository
-    const weeks = pulseWeeks()
-    const key = `${repoId}\0${weeks}`
-    const entry = sessionReads().get(key)
-    if (entry?.status !== 'ready' || entry.asking) return
-    entry.tries = 0
-    askAgain(key, entry, repoId, weeks, 0)
-    repaint()
-  }
-
   render() {
     if (!this.repository) return nothing
     const { repoId } = this.repository
@@ -507,7 +495,7 @@ class RepositoryPulse extends Shown {
     const updating = shown?.answer.stats && (progress(shown.answer) !== null || shown.answer.pending)
     return html`<div class="history-bar">
         ${activityPicker('pulse')}${modeButtons('Period', PERIODS, weeks, period => () => this.pick(period))}${shown ? html`<span class="pulse-range">${rangeName(shown.answer.since, now)}</span>` : nothing}
-        ${updating ? html`<span class="pulse-updating" role="status">${this.renderWaiting(shown, waitingTexts(shown.answer, true))}</span>` : nothing}
+        ${updating ? html`<span class="pulse-updating" role="status">${waitingText(shown.answer, true)}</span>` : nothing}
       </div>
       ${shown ? html`<div class=${`pulse-scroll${faded ? ' is-reading' : ''}`} aria-busy=${String(entry.status !== 'ready')}>${this.renderPulse(shown, now)}</div>`
         : readingBody(entry, 'Reading the repository’s pulse…', () => { sessionReads().delete(`${repoId}\0${weeks}`); repaint() })}`
@@ -539,7 +527,7 @@ class RepositoryPulse extends Shown {
       </section>
       <div class=${`pulse-grid${lists.length > 2 ? ' is-lists' : ''}`}>
         ${answer.stats ? html`${this.renderActivity(entry, now)}${this.renderContributors(answer, now)}`
-          : html`<div class="pulse-pending pulse-wide" role="status">${this.renderWaiting(entry, waitingTexts(answer))}</div>`}
+          : html`<div class="pulse-pending pulse-wide" role="status">${waitingText(answer)}</div>`}
         ${lists}
         ${answer.stats ? this.renderPunch(answer.stats) : nothing}
       </div>`
@@ -560,10 +548,6 @@ class RepositoryPulse extends Shown {
 
   // What a pulse waits for: while it is asked again, `asking`; after, `left`,
   // and a button asking again (`again`).
-  renderWaiting(entry, [asking, left, again]) {
-    return entry.asking ? asking : html`${left} <button type="button" class="history-link" @click=${() => this.askAgain()}>${again}</button>`
-  }
-
   renderTile(label, value, note, detail, more = nothing) {
     return html`<div class="pulse-tile">
       <span class="pulse-tile-label">${label}</span>
@@ -653,7 +637,7 @@ class RepositoryPulse extends Shown {
               <span class="pulse-half is-below">${bar(' is-removed', item.deletions / lines.top)}${figure(item, `−${compact(item.deletions)}`)}</span>`))}</div>
           </div>` : stats.lines === false ? html`<p class="pulse-note">GitHub doesn’t count lines added and removed in a repository of 10,000 commits or more.</p>`
           : stats.lines === true ? html`<p class="pulse-note">GitHub counts this repository’s lines a week, not a day: the quarter and the year show them.</p>`
-          : html`<p class="pulse-note" role="status">${this.renderWaiting(entry, ['GitHub is still counting lines added and removed…', 'GitHub hasn’t counted lines added and removed yet.', 'Ask again'])}</p>`}
+          : html`<p class="pulse-note" role="status">GitHub is still counting lines added and removed…</p>`}
         <div class=${`pulse-axis${written ? ' is-each' : ''}`} aria-hidden="true">${columns.map((item, index) => html`<span
           class=${item.future ? 'is-future' : item.day && item.from === today ? 'is-today' : ''}>${columnLabel(columns, index, answer.weeks)}</span>`)}</div>
         ${at === null ? nothing : this.renderTip(answer, columns, at, now, apart, !person)}

@@ -162,7 +162,7 @@ import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
-  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, repositoryReadStore,
+  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
   reviewBaselineStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
@@ -218,6 +218,7 @@ import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
+import { keptWalk } from './pulse-walk.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
 import { type Lru, lru } from './lru.ts'
 import { CALLBACK_PATH, LOGIN_PATH, OAuthError, buildLoginRedirect, cacheAvatar, ensureUserAccessToken, handleCallback } from './github-oauth.ts'
@@ -3324,10 +3325,14 @@ async function handleRepositoryPulse(res: ServerResponse, deps: ManagedHttpDeps,
 // counted), the year read on behind it (`behind`, for the client to ask
 // again till it is, however long a page of it takes to read); those
 // asking meanwhile, by the database, the repository and the period, waiting
-// on that read, not one of their own, unless it began PULSE_YEAR_HELD_MS ago
-// or longer.
+// on that read, not one of their own, unless its last part began
+// PULSE_YEAR_HELD_MS ago or longer. Off serverless, read on part after part
+// behind its answers till the year is read whole, as long as each part reads
+// more, as many as PULSE_YEAR_PARTS; on serverless, a part an answer, each
+// going on from the last (keptWalk).
 const PULSE_YEAR_WAIT_MS = 1500
 const PULSE_YEAR_HELD_MS = 60_000
+const PULSE_YEAR_PARTS = 200
 type PulseYear = Awaited<ReturnType<typeof pulseCommits>>
 type PulseYearRead = { reading: Promise<PulseYear>; progress: { commits: number }; began: number }
 const pulseYearReads = new WeakMap<ManagedDb, Map<string, PulseYearRead>>()
@@ -3338,7 +3343,20 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   const held = reads.get(key)
   if (held && Date.now() - held.began < PULSE_YEAR_HELD_MS) return held
   const progress = { commits: 0 }
-  const year = { reading: pulseCommits(deps, repoId, fullName, token, weeks, progress), progress, began: Date.now() }
+  // How far a part read: its commits, else the pull requests merged; null, whole.
+  const reached = (part: PulseYear) => part.reading ?? part.pulls
+  const readOn = async () => {
+    let part = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
+    for (let parts = 1; !deps.config.serverless && reached(part) !== null && parts < PULSE_YEAR_PARTS; parts++) {
+      year.began = Date.now()
+      const next = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
+      const further = reached(next) === null || reached(next)! > reached(part)! || (part.reading === null) !== (next.reading === null)
+      part = next
+      if (!further) break
+    }
+    return part
+  }
+  const year: PulseYearRead = { reading: readOn(), progress, began: Date.now() }
   reads.set(key, year)
   const settled = year.reading.catch((err: unknown) => { console.warn('managed: pulse year read failed:', err) })
     .finally(() => { if (reads.get(key) === year) reads.delete(key) })
@@ -3440,6 +3458,16 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const mergesKey = pulseMergesKey(repoId)
   const last = () => lastPulseYear(deps, repoId, first)
   const sha = head.sha
+  // What walks of its year found, from this head or one before, gone on from
+  // (pulse-walk.ts keptWalk): a walk cut short not begun again, a head moved
+  // on read only as far as what is new.
+  const walk = keptWalk(pulseWalkStore<string>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`)
+  const walkTo = async (back: number, progressed: (read: number) => void = () => {}) => {
+    const known = await walk.read()
+    const year = await yearCommits(fullName, token, sha, first, historyPages(deps, repoId, true), globalThis.fetch, back, progressed, known)
+    await walk.write(known, year.walked, first)
+    return year
+  }
   // What tells whose the year's commits are, kept as read: the agents' pull
   // requests merged (agentMerges), as the pull requests kept tell, read as
   // far back as `whole` (keptPulls), and the commits that release the
@@ -3484,7 +3512,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       const read = await attribution(whole)
       const same = kept && sameMerges(read, kept) && read.releases!.join() === (kept.releases ?? []).join() && readTo(kept) <= readTo(read)
       if (readTo(read) >= whole || same) return read
-      const year = await yearCommits(fullName, token, sha, first, historyPages(deps, repoId, true), globalThis.fetch, whole)
+      const year = await walkTo(whole)
       if (year.complete) recounted.stats = await count(year, read, whole)
       return read
     }, () => true, false, stampOf(deps, repoId, fullName, token, today())).catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err) })
@@ -3508,8 +3536,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   // period's count takes its place.
   if (!tooMany && held && 'tooMany' in held) await store.write(tooManyKey, { within: first }, Date.now())
   if (need > tooManyWithin) {
-    const [year, read] = await Promise.all([yearCommits(fullName, token, sha, first, historyPages(deps, repoId, true), globalThis.fetch, need,
-      commits => { progress.commits = commits }), attribution(need)])
+    const [year, read] = await Promise.all([walkTo(need, commits => { progress.commits = commits }), attribution(need)])
     await store.write(mergesKey, read, Date.now())
     if (year.complete) {
       if (readTo(read) >= need) return { stats: await last(), reading: null, pulls: read.next?.read ?? 0, pending: false, kept: false }

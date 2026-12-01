@@ -205,6 +205,7 @@
     "server-managed/repository-squashes.ts",
     "server-managed/repository-issues.ts",
     "server-managed/repository-pulse.ts",
+    "server-managed/pulse-walk.ts",
     "server-managed/repository-pulls.ts",
     "server-managed/listed-activity.ts",
     "server-managed/repository-stamp.ts",

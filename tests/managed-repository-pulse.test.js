@@ -176,9 +176,44 @@ test('windows of time GitHub fails to read, the year read a page at a time: a fe
   const asked = github(t, { commits: chain(1200, now, DAY), windows: false })
   const kept = pages()
   const first = await yearCommits('org/repo', 'token', shaOf(0), now - 900 * DAY, kept)
-  assert.deepEqual([first, graphQueries(asked), windowPages(asked) > 0], [{ complete: false, read: 500, tooMany: false }, 5, true], 'two pages, the windows tried, three more')
+  assert.deepEqual([first.complete, first.read, first.tooMany, graphQueries(asked), windowPages(asked) > 0], [false, 500, false, 5, true], 'two pages, the windows tried, three more')
   const rest = await yearCommits('org/repo', 'token', shaOf(0), now - 900 * DAY, kept)
   assert.deepEqual([rest.complete, rest.commits.length], [true, 901])
+})
+
+test('what a walk found gone on from, no page kept: one cut short read on where it stopped; one from a head moved on, only what is new; one from a rewritten branch, none it no longer reaches', async t => {
+  const now = Date.UTC(2026, 9, 15, 12)
+  const commits = chain(700, now, DAY)
+  const asked = github(t, { commits, windows: false })
+  const first = await yearCommits('org/repo', 'token', shaOf(0), now - 600 * DAY, pages())
+  assert.deepEqual([first.complete, first.read, first.walked.length, graphQueries(asked)], [false, 500, 500, 5])
+  const rest = await yearCommits('org/repo', 'token', shaOf(0), now - 600 * DAY, pages(), globalThis.fetch, now - 600 * DAY, () => {}, new Map(first.walked.map(commit => [commit.sha, commit])))
+  assert.deepEqual([rest.complete, rest.commits.length, graphQueries(asked)], [true, 601, 7], 'two pages on from the five')
+  // Three commits on top, a page read from them, the rest as walked.
+  const known = new Map(rest.walked.map(commit => [commit.sha, commit]))
+  const newer = Array.from({ length: 3 }, (_, at) => ({ ...commits[0], oid: `f${shaOf(at).slice(1)}`, committedDate: new Date(now + (3 - at) * HOUR).toISOString(),
+    parents: { nodes: [{ oid: at < 2 ? `f${shaOf(at + 1).slice(1)}` : shaOf(0) }] } }))
+  commits.unshift(...newer)
+  const moved = await yearCommits('org/repo', 'token', newer[0].oid, now - 600 * DAY, pages(), globalThis.fetch, now - 600 * DAY, () => {}, known)
+  assert.deepEqual([moved.complete, moved.commits.length, graphQueries(asked)], [true, 604, 8])
+  // Rewritten: a commit beneath its new head none of those walked.
+  commits.splice(0, 4, { ...newer[0], parents: { nodes: [{ oid: shaOf(1) }] } })
+  const rewritten = await yearCommits('org/repo', 'token', newer[0].oid, now - 600 * DAY, pages(), globalThis.fetch, now - 600 * DAY, () => {}, known)
+  assert.deepEqual([rewritten.complete, rewritten.commits.length, rewritten.commits.some(commit => commit.sha === shaOf(0))], [true, 601, false])
+})
+
+test('a walk of a year past YEAR_COMMITS kept, a shorter period takes of it only as far back as it needs: whole, not too many', async t => {
+  const now = Date.UTC(2026, 9, 15, 12)
+  const asked = github(t, { commits: [] })
+  // 36 minutes apart, forty a day, all within the year.
+  const known = new Map(Array.from({ length: YEAR_COMMITS + 100 }, (_, at) => [shaOf(at), { sha: shaOf(at), parents: [shaOf(at + 1)], subject: '', authorName: null,
+    authorLogin: null, committedAt: now - at * 36 * 60_000, additions: 0, deletions: 0, authoredAt: null, authorZone: null }]))
+  const since = now - 300 * DAY
+  const year = await yearCommits('org/repo', 'token', shaOf(0), since, pages(), globalThis.fetch, since, () => {}, known)
+  assert.deepEqual([year.complete, year.tooMany], [false, true], 'the year too many')
+  const weeks = await yearCommits('org/repo', 'token', shaOf(0), since, pages(), globalThis.fetch, now - 14 * DAY, () => {}, known)
+  assert.deepEqual([weeks.complete, weeks.tooMany, weeks.commits.length, graphQueries(asked)], [true, undefined, 562, 0],
+    'two weeks of forty a day, and the one beneath where it stops, none asked of GitHub')
 })
 
 test('a commit dated before the year whose parent is dated in it, its clock behind, is read on from all the same', async t => {
@@ -582,12 +617,18 @@ test('a year counts the commits merged from an agent\'s pull request with agents
   const pulls = [{ updatedAt: now, mergedAt: now, headRefName: 'codex/fix', mergeCommit: { oid: commits[3].oid } },
     ...Array.from({ length: 600 }, (_, at) => ({ updatedAt: now, mergedAt: '2020-01-01T00:00:00Z', headRefName: 'codex/old', mergeCommit: { oid: shaOf(at + 10_000) } }))]
   github(t, { commits, graphql: mergedPulls(pulls) })
-  const first = await request({ repoId: '1' })
+  const counted = body => [body.stats.weeks.reduce((sum, week) => sum + week.commits, 0), body.stats.weeks.flatMap(week => week.agentDays).reduce((sum, count) => sum + count, 0)]
+  // Read on behind the answer, part after part, till all are read.
+  const whole = await request({ repoId: '1' })
+  assert.deepEqual([whole.body.pulls, ...counted(whole.body)], [null, 50, 1])
+  // On serverless, a part an answer.
+  t.mock.restoreAll()
+  const parts = await fixture(t, { serverless: true })
+  github(t, { commits, graphql: mergedPulls(pulls) })
+  const first = await parts({ repoId: '1' })
   assert.deepEqual([first.body.stats, first.body.reading, first.body.pulls], [null, null, 500])
-  const second = await request({ repoId: '1' })
-  assert.equal(second.body.pulls, null)
-  assert.deepEqual([second.body.stats.weeks.reduce((sum, week) => sum + week.commits, 0), second.body.stats.weeks.flatMap(week => week.agentDays).reduce((sum, count) => sum + count, 0)],
-    [50, 1])
+  const second = await parts({ repoId: '1' })
+  assert.deepEqual([second.body.pulls, ...counted(second.body)], [null, 50, 1])
 })
 
 test('the pull requests kept as the Agents tab read them are the Pulse\'s: fresh, none read again, those merged telling whose its year\'s commits are', async t => {
@@ -816,7 +857,7 @@ test('the pull requests and issues of a period are searched by the day, and over
     reason: 'not-planned' })
 })
 
-async function fixture(t, { role = 'admin', tokens = userTokens } = {}) {
+async function fixture(t, { role = 'admin', tokens = userTokens, serverless = false } = {}) {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const session = await createSession(config, db, { githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, Date.now())
@@ -828,7 +869,7 @@ async function fixture(t, { role = 'admin', tokens = userTokens } = {}) {
   await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
   // What is read behind an answer, kept to be waited for.
   const tracked = []
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track(work) { tracked.push(work) } })
+  const handler = createManagedRequestHandler({ config: { ...config, serverless }, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track(work) { tracked.push(work) } })
   const request = async (query, { method = 'GET', path = 'pulse' } = {}) => {
     const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
     await handler({ method, url: `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
@@ -863,24 +904,33 @@ test('the pulse counts the year from the default branch\'s commits as Commits ke
   assert.deepEqual([month.body.stats.periodPunch, 'punches' in month.body.stats], [true, false])
 })
 
-test('a head moved on, its year read anew, the year last counted answered meanwhile', async t => {
-  const request = await fixture(t)
-  const all = chain(1300, Date.now())
-  const commits = all.slice(600)
-  // Read a page at a time, as many as five an answer.
-  github(t, { commits, windows: false })
-  const total = body => body.stats.weeks.reduce((sum, week) => sum + week.commits, 0)
-  // The year asked, not a month: its commits, as far as 54 days back, past
-  // what a month reads on a Sunday (its weeks and as many before, 49 days and
-  // that Sunday's hours), all counted whatever day it is.
-  await request({ repoId: '1', weeks: '52' })
-  assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 700)
-  commits.unshift(...all.slice(0, 600))
-  await repositoryReadStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
-  const moved = await request({ repoId: '1', weeks: '52' })
-  assert.deepEqual([moved.body.reading, total(moved.body)], [500, 700], 'five pages read, the year as it was')
-  const counted = await request({ repoId: '1', weeks: '52' })
-  assert.deepEqual([counted.body.reading, total(counted.body)], [null, 1300])
+test('a head moved on, its year read anew, what was walked before gone on from, its pages kept or not, the year last counted answered meanwhile; read on behind the answer, on serverless a part an answer', async t => {
+  for (const serverless of [true, false]) {
+    t.mock.restoreAll()
+    const request = await fixture(t, { serverless })
+    const all = chain(1300, Date.now())
+    const commits = all.slice(600)
+    // Read a page at a time, as many as five a part.
+    const asked = github(t, { commits, windows: false })
+    const total = body => body.stats.weeks.reduce((sum, week) => sum + week.commits, 0)
+    // The year asked, not a month: its commits, as far as 54 days back, past
+    // what a month reads on a Sunday (its weeks and as many before, 49 days and
+    // that Sunday's hours), all counted whatever day it is.
+    await request({ repoId: '1', weeks: '52' })
+    assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 700)
+    // The pages kept let go: what the walk found alone gone on from.
+    await request.db.deleteUpstreamCacheEntries('repository/history/', Number.MAX_SAFE_INTEGER)
+    commits.unshift(...all.slice(0, 600))
+    await repositoryReadStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
+    const before = graphQueries(asked)
+    const moved = await request({ repoId: '1', weeks: '52' })
+    if (serverless) {
+      assert.deepEqual([moved.body.reading, total(moved.body)], [500, 700], 'five pages read, the year as it was')
+      const counted = await request({ repoId: '1', weeks: '52' })
+      assert.deepEqual([counted.body.reading, total(counted.body)], [null, 1300], 'on from the five')
+    } else assert.deepEqual([moved.body.reading, total(moved.body)], [null, 1300], 'read on behind the answer')
+    assert.equal(graphQueries(asked) - before, 6, 'what is new alone, six pages, none of what was walked before read again')
+  }
 })
 
 test('a month counted once its weeks and as many before are read, the rest of the year read only as a longer period asks, so said', async t => {
