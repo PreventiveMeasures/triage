@@ -9,6 +9,7 @@ import { loadManagedBundle } from './client-managed.js'
 import { managedBundleRoute, managedCodeLocation } from './managed-bundle-navigation.js'
 import { managedHistory } from './managed-history.js'
 import { choose } from 'lit/directives/choose.js'
+import { keyed } from 'lit/directives/keyed.js'
 import { classMap } from 'lit/directives/class-map.js'
 import { guard } from 'lit/directives/guard.js'
 import { live } from 'lit/directives/live.js'
@@ -36,6 +37,7 @@ import { navigateToNpm, npmDependenciesColumn, npmOverviewExtras, npmOverviewMet
 import { NPM_LICENSE_FILE } from './npm-entries.js'
 import { NPM_TABS, REPOSITORY_CODE_TABS, REPOSITORY_FILELESS_TABS } from '../../common/managed/routes.js'
 import { activityTab } from './repository-activity.js'
+import { canScanRepositoryRisk } from '../../common/managed/roles.ts'
 import { browsableRepositories, openRepositoryCodeTab, repositoryCodeListing, repositoryCodeName, repositoryCodePending, repositoryCodeRoute, repositoryFullName,
   repositoryRefs } from './repository-code.js'
 import './repository-treemap.js'
@@ -74,7 +76,7 @@ import { computeTransitiveCounts } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
 import { graph2 } from './graph/state.js'
 import { loadedGraphMod } from './graph-attach.js'
-import { hideTooltip, showTooltip } from './tooltip.js'
+import { hideTooltip, installPageTooltips, showTooltip } from './tooltip.js'
 import { ensureBundleAdvisories, renderBundleAdvisoriesTab, showAdvisoriesTab } from './render-bundle-advisories.js'
 import { bundleDependencyReviewFact } from './bundle-dependency-review.js'
 import { bundleValidationFact } from './bundle-validation.js'
@@ -1609,14 +1611,24 @@ const npmTabs = () => [['treemap', 'Treemap'], ['code', 'Code'], ['search', 'Sea
   ['overview', 'Overview']]
 
 // The tabs a repository's directory shows (repository-code.js), `tab` the
-// one open: its Activity one, opening on the view of it last shown.
-const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['search', 'Search'], ['compare', 'Compare'], [activityTab(tab), 'Activity']]
+// one open: its Activity one, opening on the view of it last shown; and,
+// for an admin, its Risk (canScanRepositoryRisk).
+const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['search', 'Search'], ['compare', 'Compare'], [activityTab(tab), 'Activity'],
+  ...canScanRepositoryRisk(state.managedSession) ? [['risk', 'Risk']] : []]
 
 // The body of a tab of a repository's directory reading none of its files
 // (REPOSITORY_FILELESS_TABS): its Commits, Issues, Pull requests, Agents,
 // Pulse or Replay, once their bundle is here (activity-load.js), the view's
-// first read asked for meanwhile, however the view came to show.
+// first read asked for meanwhile, however the view came to show; or its
+// Risk, as Manage's Risk scans one repository (repository-risk.js), the
+// scan started as it shows, an element a repository; its tooltips wired as
+// a team's Risk tab's are (workspace-content.js).
 function repositoryFilelessTab(repository, tab) {
+  if (tab === 'risk') {
+    return canScanRepositoryRisk(state.managedSession) ? keyed(repository.repoId, html`<managed-admin-repo-risk class="repository-risk" .repo=${repository.repoId}
+      .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)
+      : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
+  }
   prefetchActivityView(repository.repoId, tab)
   return withRepositoryActivity(() => tab === 'commits' ? html`<repository-history .repository=${repository} .repo=${repositoryFullName(repository)}
     .refs=${repositoryRefs(repository.repoId)}></repository-history>`
@@ -1775,7 +1787,7 @@ export function renderBundlesList(bundles) {
           ['treemap', () => html`<bundle-treemap .details=${details}></bundle-treemap>`],
           ['code', () => renderBundleCodeView(details, entry)],
           ['search', () => renderBundleSearchView(details, entry)],
-          ...['commits', 'pulls', 'agents', 'pulse', 'replay'].map((key) => [key, () => repositoryFilelessTab(entry.repository, key)]),
+          ...['commits', 'pulls', 'agents', 'pulse', 'replay', 'risk'].map((key) => [key, () => repositoryFilelessTab(entry.repository, key)]),
           ['review', () => withCompare(() => html`<npm-review .entry=${entry} .details=${details} .request=${state.npmReview} .session=${state.managedSession}
             .source=${npmComparisonSource(entry)}></npm-review>`)],
           ['compare', () => withCompare(() => html`<bundle-compare .details=${details} .integrity=${entry.integrity} .request=${state.bundleCompare}

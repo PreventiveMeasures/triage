@@ -18,7 +18,7 @@ mock.module('../ui/view/scan-navigation.js', { namedExports: { canScanBundle: ()
 // Compare's own bundle is loaded in the browser; render its tabs' elements here.
 mock.module('../ui/view/compare-load.js', { exports: { withCompare: template => template() } })
 mock.module('../ui/view/ingest.js', { namedExports: { bundleKind: name => name.endsWith('.br') ? 'stasis' : null } })
-mock.module('../ui/view/tooltip.js', { namedExports: { hideTooltip() {}, installShadowTooltipListener() {}, showTooltip() {} } })
+mock.module('../ui/view/tooltip.js', { namedExports: { hideTooltip() {}, installPageTooltips() {}, installShadowTooltipListener() {}, showTooltip() {} } })
 // Dialogs have separate rendering tests; capture why requests without browser-only dependencies.
 const openedWhy = []
 mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'),
