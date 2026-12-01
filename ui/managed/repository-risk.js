@@ -32,7 +32,7 @@ import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
-import { advisoryId, shownIds } from './repository-risk-advisory.js'
+import { advisoryId, advisoryTooltip, shownIds, tipHead } from './repository-risk-advisory.js'
 import { findingTip } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
@@ -298,6 +298,14 @@ function openChains(used, { repoId, commit, path, format }, name, versions) {
   })
   void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.shown === shown })
 }
+
+// What couldn't be had, `head` it, in a note's tooltip, as text and as
+// markup: each where, its repository by GitHub's mark and its file (`path`)
+// as code, then why, its `detail` after it, pale.
+const failedText = (head, failures) => [head, ...failures.map(({ repo, path, why, detail }) => `${repo}${path ? `/${path}` : ''}: ${why}${detail ? ` (${detail})` : ''}`)].join('\n')
+const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failures.map(({ repo, path, why, detail }) => html`<div class="risk-failed">
+  <div class="risk-failed-where"><span class="risk-failed-icon" aria-hidden="true">${appMarkup(GITHUB_ICON_SVG)}</span><span>${repo}</span>${path ? html`<code>${path}</code>` : nothing}</div>
+  <div class="risk-failed-why">${why}${detail ? html`<span class="risk-failed-detail"> ${detail}</span>` : nothing}</div></div>`)}</div>`
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
 // `owner/repo/path` as `/repo/path`; any other as it is.
@@ -958,13 +966,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const { total, pending, meanwhile, failed } = this._stasisCounts()
     if (pending === 0 && failed === 0) return nothing
     const made = total - pending
-    const why = [...this._repos.values()].flatMap(repo => repo.stasis?.error ? [`${repo.fullName}: ${errorText(repo.stasis.error)}`]
-      : [...repo.stasis?.configs.values() ?? []].filter(config => config.error).map(config => `${repo.fullName}/${config.path}: ${errorText(config.error)}${config.detail ? ` (${config.detail})` : ''}`))
+    const why = [...this._repos.values()].flatMap(repo => repo.stasis?.error ? [{ repo: repo.fullName, why: errorText(repo.stasis.error), detail: repo.stasis.detail }]
+      : [...repo.stasis?.configs.values() ?? []].filter(config => config.error).map(config => ({ repo: repo.fullName, path: config.path, why: errorText(config.error), detail: config.detail })))
     return html`<p class="risk-stasis" role="status"><span class="risk-icon" aria-hidden="true"><img src="./stasis.svg" alt=""></span>
       ${pending > 0 ? html`<span>Stasis is still building ${plural(pending, 'project')}${meanwhile > 0 ? '; the last builds made of them are shown meanwhile' : ''}.</span>
         <span class="risk-builds" role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${made}><span
           style=${styleMap({ width: `${total ? made / total * 100 : 0}%` })}></span></span><span class="risk-builds-n">${formatCount.format(made)}/${formatCount.format(total)}</span>` : nothing}
-      ${failed > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${why.join('\n')}>${plural(failed, 'build')} failed</span>` : nothing}
+      ${failed > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${failedText('Stasis builds failed', why)} .tooltipContent=${failedTip('Stasis builds failed', why)}>${
+        plural(failed, 'build')} failed</span>` : nothing}
     </p>`
   }
 
@@ -1173,12 +1182,6 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const team = Boolean(this.team)
     return html`<div class=${team ? 'wrap team-risk' : 'wrap'}>${team ? nothing : html`${this._nav()}
       <h1 class="sr-only">Repository risk</h1>`}
-      <div class="page-intro"><p class="intro">${team ? 'Risks in the team’s repositories’ npm dependencies and GitHub Actions.'
-        : 'Risks in each repository’s npm dependencies and GitHub Actions.'}</p>
-        ${this._stateBadge()}${this._state === 'running' ? html`<button type="button" class="btn" @click=${() => this.stop()}>Stop</button>`
-          : html`<button type="button" class=${team ? 'btn' : 'btn primary'} ?disabled=${this._scope !== 'all' && !this._target}
-            @click=${() => { void this.start() }}>${this._state === 'idle' ? 'Start scan' : 'Scan again'}</button>`}
-      </div>
       ${team ? nothing : this._scopeBar()}
       ${this._progress()}
       ${this._keptNote()}
@@ -1283,17 +1286,25 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       { label: 'Actions flagged', value: flagged, bar: [], tone: flagged > 0 ? 'high' : null }]
   }
 
-  _stateBadge() {
-    if (this._state === 'idle') return nothing
-    const state = this._state === 'running' && this._parts > 1 ? `Scanning · part ${formatCount.format(this._parts)}` : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
-    return html`<span class="risk-state" role="status" data-state=${this._state}>${state}</span>`
+  // The scan's state and what changes it, as one, at the progress line's
+  // end beside the arrow showing its details: its state by a dot of its
+  // color (Scanning, Stopped, Done; none before a first scan), said to
+  // screen readers as it changes, then, a rule apart, what stops a scan
+  // running or starts one.
+  _scanControl() {
+    const state = this._state === 'idle' ? null : this._state === 'running' && this._parts > 1 ? `Scanning · part ${formatCount.format(this._parts)}`
+      : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
+    const action = this._state === 'running' ? html`<button type="button" class="risk-scan-action" @click=${() => this.stop()}>Stop</button>`
+      : html`<button type="button" class=${state ? 'risk-scan-action' : 'risk-scan-action is-start'} ?disabled=${this._scope !== 'all' && !this._target}
+        @click=${() => { void this.start() }}>${state ? 'Scan again' : 'Start scan'}</button>`
+    return html`<div class="risk-scan">${state ? html`<span class="risk-state" role="status" data-state=${this._state}>${state}</span>` : nothing}${action}</div>`
   }
 
   // Each metric with its bar and tooltip, its text said to screen readers
   // too, as the bar is hidden from them and the tooltip shows on hover.
   _progress() {
     // In the line the metrics will take, as tall, so that nothing beneath moves as a scan starts.
-    if (this._state === 'idle') return html`<div class="risk-progress-line"><div class="risk-progress" role="status"><p class="risk-progress-idle">Not scanned yet. A scan reads each repository from GitHub and assesses each npm package it locks, which can take a while; a scan again within the hour is quicker.</p></div></div>`
+    if (this._state === 'idle') return html`<div class="risk-progress-line"><div class="risk-progress" role="status"><p class="risk-progress-idle">Not scanned yet. A scan reads each repository from GitHub and assesses each npm package it locks, which can take a while; a scan again within the hour is quicker.</p></div>${this._scanControl()}</div>`
     const count = value => formatCount.format(value)
     const said = ({ split = [], note = [] }) => [split.length > 0 ? `${split.map(([kind, value, total]) => `${count(value)}${total === undefined ? '' : `/${count(total)}`} ${kind}`).join(', ')}.` : '', ...note].filter(Boolean).join(' ')
     const tip = ({ split = [], note = [] }) => html`${split.length > 0 ? html`<div class="tooltip-counts">${split.map(([kind, value, total]) => html`<span class="tooltip-count">${count(value)}${
@@ -1307,7 +1318,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         <span class="risk-bar" aria-hidden="true">${bar.filter(([, some]) => some > 0).map(([kind, some]) => html`<span class=${`risk-bar-${kind}`}
           style=${styleMap({ width: `${some / scale * 100}%` })}></span>`)}</span>
       </span>`
-    })}</div>${this._filesToggle()}</div>`
+    })}</div>${this._scanControl()}${this._filesToggle()}</div>`
   }
 
   // While repositories are shown as the server kept them, when the oldest of
@@ -1516,8 +1527,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._hasStasis()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
-      ${kind === 'stasis' ? this._stasisNote() : nothing}
-      ${this._dependabotStatus()}
+      ${this._notes(kind === 'stasis' ? this._stasisNote() : nothing, this._dependabotStatus())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
         row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner))}
@@ -1612,6 +1622,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advisoryRow(row, links, owner = null) {
     const action = row.kind === 'action', versions = [...row.versions]
     const severity = row.malware ? 'critical' : row.severity
+    // Its title's tooltip its id's, wholly (advisoryTooltip).
+    const advisory = { ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source }, tooltip = advisoryTooltip(advisory)
     return html`<tr>
       <td>${action ? html`<span class="risk-package">${icon(GITHUB_ICON_SVG)}<a class="risk-name mono" href=${`https://github.com/${row.name}`} target="_blank"
         rel="noopener noreferrer">${row.name}</a></span>`
@@ -1619,15 +1631,23 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <td class="mono risk-versions">${action ? versions.map((pin, at) => html`${at === 0 ? '' : ', '}<span class="risk-pin">${pin}</span>`) : versions.join(', ')}</td>
       <td>${row.malware ? html`<span class="risk-chip risk-critical">Malware</span>`
         : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
-      <td class="mono">${advisoryId({ ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source })}</td>
-      <td><span class="risk-clip" data-tooltip-truncated data-tooltip=${row.title ?? nothing}>${row.title ?? ''}</span></td>
+      <td class="mono">${advisoryId(advisory)}</td>
+      <td><span class="risk-clip" data-tooltip=${tooltip.text} .tooltipContent=${tooltip.tip}>${row.title ?? ''}</span></td>
       <td>${action ? this._actionUsedIn(row.usedIn, owner, `advisory\0${row.id}\0${row.name}`)
         : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]], owner, this._folds, `advisory\0${row.id}\0${row.name}`)}</td>
     </tr>`
   }
 
+  // Notes told above a table, Stasis's builds and Dependabot's alerts, on
+  // one line, each as it wraps; nothing where none are.
+  _notes(...notes) {
+    const told = notes.filter(note => note !== nothing)
+    return told.length === 0 ? nothing : html`<div class="risk-notes">${told}</div>`
+  }
+
   // How many alerts (open, dismissed) of how many repositories, and whose
-  // couldn't be had, why in its tooltip; nothing where none told any.
+  // couldn't be had, why in its tooltip alone, short as the line is that it
+  // shares with Stasis's (_notes); nothing where none told any.
   _dependabotStatus() {
     const repos = [...this._repos.values()].filter(repo => repo.dependabot)
     if (repos.length === 0) return nothing
@@ -1640,10 +1660,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       return dismissed === 0 ? count(open, 'open alert')
         : `${formatCount.format(open)} open and ${formatCount.format(dismissed)} dismissed ${alerts.length === 1 ? 'alert' : 'alerts'}`
     }
-    const why = failed.map(({ fullName, dependabot: { error, detail } }) => `${fullName}: ${errorText(error)}${detail ? ` (${detail})` : ''}`).join('\n')
+    const why = failed.map(({ fullName, dependabot: { error, detail } }) => ({ repo: fullName, why: errorText(error), detail }))
     return html`<p class="risk-dependabot" role="status">${icon(DEPENDABOT_ICON_SVG)}<span>Dependabot</span>
       ${had.length > 0 ? html`<span data-tooltip=${had.map(repo => `${repo.fullName}: ${said(repo.dependabot.alerts)}`).join('\n')}>${said(had.flatMap(repo => repo.dependabot.alerts))} of ${count(had.length, 'repository', 'repositories')}</span>` : nothing}
-      ${failed.length > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${why}>${had.length > 0 ? 'unavailable for ' : 'alerts unavailable for '}${failed.length === 1 ? failed[0].fullName : count(failed.length, 'repository', 'repositories')}${failed.length === 1 ? html`: ${errorText(failed[0].dependabot.error)}` : nothing}</span>` : nothing}
+      ${failed.length > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${failedText('Dependabot alerts unavailable', why)}
+        .tooltipContent=${failedTip('Dependabot alerts unavailable', why)}>${had.length > 0 ? 'unavailable for ' : 'alerts unavailable for '}${failed.length === 1 ? failed[0].fullName : count(failed.length, 'repository', 'repositories')}</span>` : nothing}
     </p>`
   }
 }

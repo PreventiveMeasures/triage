@@ -100,6 +100,13 @@ const advisoryTip = ({ meta, chips, title, rows, source }) => html`<div class="a
     : html`<span class="advisory-tip-label">${label}</span><span>${value}</span>`)}${source ? html`<span class="advisory-tip-label">Source</span><span
       class="advisory-tip-source">${source.icon ? html`<span class="advisory-tip-source-icon" aria-hidden="true">${source.icon}</span>` : nothing}${source.said}</span>` : nothing}</div>` : nothing}</div>`
 
+// Its tooltip as named (shownIds, the first unless told), as text
+// (`text`) and as markup (`tip`), for what else of it shows one: its title.
+export function advisoryTooltip(advisory, named = shownIds(advisory)[0]) {
+  const parts = advisoryParts(advisory, named)
+  return { text: advisoryText(parts), tip: advisoryTip(parts) }
+}
+
 // Its ids as it is named (shownIds), a line each: each linking to its
 // record where that is a web page, a CVE's on GitHub (cveHref), each's
 // tooltip its parts as so named (advisoryParts).

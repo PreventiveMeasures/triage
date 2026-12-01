@@ -17,10 +17,6 @@
    takes the team's page, as its other tabs do, its controls as wide as the
    results beneath them. */
 .wrap.team-risk { --page-width: 100cqw; }
-/* Nor is there room above its action, which Manage's intro lets overhang its
-   row (common.css .page-intro > .btn): the team's header is just above, and
-   the page's scroller would clip it. The row takes its height instead. */
-.wrap.team-risk .page-intro > .btn { margin-block: 0; }
 /* The scan's progress: a metric each, wrapping where they don't fit, then
    the arrow showing its details at the line's end. */
 .risk-progress {
@@ -77,25 +73,43 @@
 .risk-files-toggle[aria-expanded=true] .risk-files-chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .risk-files-chevron { transition: none; } }
 .risk-progress-idle { margin: 0; }
-/* The scan's state, a label, not text to select; its padding and border in
-   the space around the intro's text, as the action beside it has them
-   (common.css .page-intro > .btn), so that the row keeps the text's height
-   as a scan starts and the pill appears. */
+/* The scan's state and what changes it, as one pill by the arrow ending the
+   progress line (_scanControl), no taller than the metrics beside it: its
+   state, a label, not text to select, by a dot of its color; then, a rule
+   apart, its action. Before a first scan, its action alone, in the
+   accent's colors, as Manage's primary actions are (common.css
+   .btn.primary). */
+.risk-scan {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  height: 1.75rem;
+  margin-left: auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  font-size: .8rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.risk-scan:has(.is-start) { border-color: var(--accent); }
+.risk-scan + .risk-files-toggle { margin-left: -.75rem; }
 .risk-state {
   display: inline-flex;
   align-items: center;
   gap: .4rem;
-  margin-block: calc(-.15rem - 1px);
-  margin-left: auto;
-  padding: .15rem .6rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  padding: 0 .65rem;
   color: var(--text);
-  font-weight: 500;
-  white-space: nowrap;
+  cursor: default;
   user-select: none;
   -webkit-user-select: none;
 }
+.risk-scan-action { padding: 0 .75rem; border: 0; background: transparent; color: var(--text); font: inherit; }
+.risk-state + .risk-scan-action { border-left: 1px solid var(--border); }
+.risk-scan-action:hover:not(:disabled) { background: var(--surface-active); }
+.risk-scan-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.risk-scan-action.is-start { background: var(--accent); color: var(--bg); }
+.risk-scan-action.is-start:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 .risk-state::before {
   width: .5rem;
   height: .5rem;
@@ -261,16 +275,17 @@ td { padding-block: .35rem; vertical-align: top; }
    command, wraps in its half, where it may (a space, a hyphen), else within
    a word (a URL), its icon centered on its first line; where it is used is
    cut short in its, its tooltip telling it whole, no path widening its
-   column (a cell's max-width of 0, which its share overrides). These, and
-   what it is pinned to, are read, not selected: the arrow over them, as over
-   a link (common.css), code (.mono) and all. */
+   column (a cell's max-width of 0, which its share overrides). */
 .risk-half { width: 50%; }
 td.risk-used-half { max-width: 0; }
 .risk-used-half :is(.risk-clip, .risk-used-in) { max-width: none; }
 .risk-uses { white-space: normal; overflow-wrap: anywhere; }
 .risk-uses .risk-package { align-items: flex-start; }
 .risk-uses .risk-icon { margin-top: calc((1lh - 14px) / 2); }
-:is(td.risk-uses, td.risk-pinned, td.risk-used-half), :is(td.risk-uses, td.risk-used-half) .mono { cursor: default; }
+/* The tables' rows are read, not selected: the arrow over them, as over a
+   link (common.css), their code (.mono, which common.css gives the text
+   cursor) and the space between alike. */
+table, table :is(.mono, code) { cursor: default; }
 /* What Dependabot told, small, beneath the advisories' controls: its mark,
    how many alerts of how many repositories, and, of the high color, of how
    many they couldn't be had; and Stasis's builds, alike, beneath Stasis's
@@ -284,6 +299,13 @@ td.risk-used-half { max-width: 0; }
   color: var(--muted);
   font-size: .75rem;
 }
+/* Stasis's and Dependabot's notes on one line, a little apart, however
+   narrow: Stasis's as wide as it is, short as it is, Dependabot's taking
+   the rest, wrapping within it where it must. */
+.risk-notes { display: flex; align-items: flex-start; gap: 1.5rem; margin: .25rem 0 .5rem; }
+.risk-notes > :is(.risk-dependabot, .risk-stasis) { margin: 0; }
+.risk-notes > .risk-stasis { flex: none; }
+.risk-notes > .risk-dependabot { flex: 0 1 auto; min-width: 0; }
 /* What couldn't be had, Dependabot's alerts or Stasis's builds, its tooltip
    saying why: a note, not text to select, so the arrow over it. */
 .risk-dependabot-failed { cursor: default; color: var(--high); }

@@ -4867,12 +4867,26 @@ a.npm-compare-publisher {
 .advisory-tip-label { color: var(--muted); }
 /* Its source by its icon (npm's, GitHub's, OSV's, Dependabot's), of the
    text's size, as an advisory's row shows it (.bundle-advisory-source):
-   centered on the text, which alone gives the row its baseline, its label's
-   lined up with it. */
+   centered on the text's capitals, as an icon by a word reads, not on its
+   line, which runs lower: set on the text's baseline, then lowered by its
+   half less half a capital's height. The text alone gives the row its
+   baseline, its label's lined up with it. */
 .advisory-tip-source { display: inline-flex; align-items: baseline; gap: .35rem; }
-.advisory-tip-source-icon { display: inline-flex; flex: none; align-self: center; }
+.advisory-tip-source-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
 .advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
 .advisory-tip-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* What the Risk page couldn't have, in a note's tooltip (repository-risk.js
+   failedTip): its head as an advisory's, then each, where by GitHub's mark,
+   centered on the text's capitals as an advisory's source is, its
+   repository and its file as code; then why, beneath, its detail pale. */
+.risk-failed-tip { display: flex; flex-direction: column; gap: .45rem; min-width: 12rem; max-width: 28rem; }
+.risk-failed { display: flex; flex-direction: column; gap: .1rem; }
+.risk-failed-where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; overflow-wrap: anywhere; }
+.risk-failed-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
+.risk-failed-icon svg { display: block; width: 12px; height: 12px; }
+.risk-failed-where code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
+.risk-failed-why { padding-left: calc(12px + .35rem); font-size: .75rem; }
+.risk-failed-detail { color: var(--muted); }
 /* A finding's tooltip (repository-risk-finding.js), laid out as an
    advisory's: its code, in what it is and in its rows, monospace, and in
    what it is tinted apart from the words around it; a note under its rows,
