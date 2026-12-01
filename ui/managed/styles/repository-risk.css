@@ -289,9 +289,12 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-builds-n { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .risk-builds > span { transition: none; } }
 .risk-error { color: var(--critical); }
+/* A severity's chip and a risk score's: labels, not text to select, so the
+   arrow over them, not the text cursor. */
 .risk-chip, .risk-score {
   display: inline-block;
   border-radius: 999px;
+  cursor: default;
   font-weight: 600;
   color: var(--sev);
   background: color-mix(in srgb, var(--sev) 14%, transparent);
@@ -325,12 +328,13 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-findings li { color: var(--sev); white-space: nowrap; }
 /* An advisory's id, linking to it, in its severity's color, as the
    Advisories tab and a reference's findings show it alike; one its source
-   rates none in the text's. */
+   rates none in the text's. Never underlined, a link's hover (`a:hover`)
+   included: its link icon brightening says it is one. */
 .risk-advisory {
   color: var(--sev, currentcolor);
   text-decoration: none;
 
-  &:hover { text-decoration: underline; }
+  &:hover { text-decoration: none; }
   & .external-link-icon { margin-left: .2em; vertical-align: -.05em; opacity: .6; }
   &:hover .external-link-icon { opacity: 1; }
 }

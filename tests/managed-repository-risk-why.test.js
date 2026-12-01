@@ -5,6 +5,7 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mock, test } from 'node:test'
+import { autorun } from '@rray/frontend/state-management'
 
 const dialogs = await import('../ui/view/lazy-dialogs.js')
 const opened = []
@@ -32,6 +33,15 @@ function scanned() {
     { type: 'advisories', repo: 7, path: 'package-lock.json', advisories: [{ id: 'GHSA-ms', name: 'ms', title: 'ReDoS', severity: 'low', url: null, versions: ['2.0.0'], malware: false }] },
   ]) page._apply(line)
   return page
+}
+
+// Whether the dialog `props` opened is current as it reads it, in a reaction,
+// as well as outside one.
+function currentOf(props) {
+  let current = null
+  autorun(() => { current = props.isCurrent() })()
+  assert.equal(props.isCurrent(), current, 'in a reaction as outside one')
+  return current
 }
 
 // The click the Used in button binds, in a row.
@@ -66,9 +76,9 @@ test('what depends on it is read at the commit scanned, in a dialog that closes 
   const graph = await props.load
   assert.deepEqual(asked, [`/api/admin/repositories/risk/lockfile?repoId=7&commit=${COMMIT}&path=package-lock.json`])
   assert.deepEqual([graph.targets, [...graph.nodes.keys()].toSorted()], [['node_modules/ms'], ['link:.', 'node_modules/debug', 'node_modules/ms']], 'through debug')
-  assert.equal(props.isCurrent(), true)
+  assert.equal(currentOf(props), true, 'the first opened, too, as a reaction tells it')
   page.disconnectedCallback()
-  assert.equal(props.isCurrent(), false)
+  assert.equal(currentOf(props), false, 'once a reaction has read the page, too')
   click()
   await assert.rejects(opened[1].load, { message: 'GitHub has it no longer.' })
 })

@@ -255,23 +255,27 @@ export function alertSaid({ number, dismissed }) {
 // A lockfile (`used`: a repository's name and path), linked to its
 // Dependabot alert (`alerts`, struck through where dismissed), else to
 // GitHub (`links`, _lockfileLinks).
-// The page shown, for the dialog it opens to close once it isn't: an
-// observable, as isCurrent is (app-dialog.js), as no local client state may
-// be in a Manage page's bundle.
-const showing = store({ page: null })
+// The page shown (`page`), and a token of its being shown (`shown`), for the
+// dialog it opens to close once it isn't: an observable, as isCurrent is
+// (app-dialog.js), as no local client state may be in a Manage page's
+// bundle. The dialog compares the token, not the page: the observable hands
+// back an object it holds wrapped where a reaction reads it, as the dialog's
+// does, but as it is, the first time, where none does, as a click does, so
+// the page would differ from itself, and the dialog close as it opened.
+const showing = store({ page: null, shown: null })
 
 // What depends on `name` at `versions` (any where none) in a lockfile a scan
 // read (its link, _lockfileLinks), read again at its commit as the lockfile
 // viewer reads one, pnpm's env packages too, as the scan reads them, in the
 // bundles' dependency chains dialog.
 function openChains(used, { repoId, commit, path, format }, name, versions) {
-  const page = showing.page
+  const { page, shown } = showing
   const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path, ...teamOf(page) })}`, { 'github-not-found': 'GitHub has it no longer.' },
     response => response.json()).then(async ({ text, manifest }) => {
     const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
     return lockfileWhy(await readLockfile(format, text, { manifest, env: true }), { name, versions })
   })
-  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.page === page })
+  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.shown === shown })
 }
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
@@ -493,13 +497,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   connectedCallback() {
     super.connectedCallback()
-    showing.page = this
+    Object.assign(showing, { page: this, shown: this._shown = Symbol('shown') })
   }
 
   disconnectedCallback() {
     this.stop()
     this._stopAsking()
-    if (showing.page === this) showing.page = null
+    if (showing.shown === this._shown) Object.assign(showing, { page: null, shown: null })
     super.disconnectedCallback()
   }
 
