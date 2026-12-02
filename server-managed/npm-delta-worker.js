@@ -124,11 +124,12 @@ async function drawn(file, { ws, types, layout, renames }) {
   const folds = proof && once(file, 'folds', () => typeFolds(file.before, file.after, proof))
   const printing = layout && await once(file, `printing\0${layout}\0${ws}`, () => printingOf(file, layout, ws))
   if (folds) {
-    // As _fileState folds it: by its copies' own lines that run, none apart its types alone changed.
-    const printed = printing?.runs && once(file, `printed folds\0${layout}`, () => typeFolds(...printing.copies, printing.runs))
+    // As _fileState folds it: by its copies' own lines that run where they kept them, none apart its types alone
+    // changed, drawn as printed where their types read alike; else as published.
+    const printed = printing?.runs ? once(file, `printed folds\0${layout}`, () => typeFolds(...printing.copies, printing.runs)) : undefined
     if (printed === false) return NONE
-    const shown = printed || folds
-    return diffed(file, printed ? `printed folds\0${layout}` : 'folds', shown.before, shown.after, ws)
+    if (printed) return diffed(file, `printed folds\0${layout}`, printed.before, printed.after, ws)
+    if (printed === undefined) return diffed(file, 'folds', folds.before, folds.after, ws)
   }
   if (!printing) return diffed(file, 'texts', file.before, file.after, ws)
   if (file.generated) {

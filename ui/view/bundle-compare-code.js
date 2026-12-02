@@ -1035,11 +1035,12 @@ export class BundleCompareCode extends LitElement {
     // Its printed copies drawn where the toggle is on and printing changes its diff.
     const printing = textual && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
     const printed = state.bundleSourcePretty && printing?.applies ? printing.copies : null
-    // Folded, its copies by their own lines that run, as the server printed them: none apart, its types alone changed.
-    const printedFolds = proven && prefs.ignoreTypes && printed?.status === 'ready' && printed.runs
-      ? remembered(this._printedFolds, path, [...printed.made, printed.runs.runs, printed.runs.otherRuns], () => typeFolds(...printed.made, printed.runs)) : null
+    // Folded, its copies by their own lines that run, where the server kept them: none apart, its types alone
+    // changed; null, their types alike, drawn as printed.
+    const byPrinted = !!proven && prefs.ignoreTypes && printed?.status === 'ready' && !!printed.runs
+    const printedFolds = byPrinted ? remembered(this._printedFolds, path, [...printed.made, printed.runs.runs, printed.runs.otherRuns], () => typeFolds(...printed.made, printed.runs)) : null
     if (printedFolds === false) return hidden(printing, printed)
-    const folds = printedFolds || proven
+    const folds = byPrinted ? printedFolds : proven
     const folded = !!folds && prefs.ignoreTypes
     // Folded by its lines that run as published, it is drawn as published.
     const pretty = folded && !printedFolds ? null : printed
@@ -1117,7 +1118,7 @@ export class BundleCompareCode extends LitElement {
     if (this._sought?.path === path) this._soughtSettling = pretty?.status === 'loading' || (prefs.ignoreRenames && (changes?.status === 'loading' || changes?.status === 'error'))
     // Folded, its whole texts, whose lines its folds pick.
     return this._noteDrawn(path, { ...folded ? { before: folds.whole.a, after: folds.whole.b } : { before: shown, after }, textual, large, printing, pretty, key, generated, renamed, warned, hiding, changes, model,
-      whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
+      whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!proven, typesFolded: folded })
   }
 
   // Whether a file's indentation may mean something on either side, its whitespace changes shown whatever the setting.
