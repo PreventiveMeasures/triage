@@ -3,7 +3,8 @@
 // stasisConfigs): what the build worker tells of the lockfile it builds
 // (bundle-build-worker.js buildStasisLockfile), kept by the repository, the
 // commit and the file's path, which never change, in this instance and in
-// the database, the versions alone. A build takes minutes, so none is waited
+// the database, the versions alone (the files of each kept apart, filesKeyOf).
+// A build takes minutes, so none is waited
 // for: one not kept is told as pending (read), and its answer asks for it
 // once its review is known (build), with a priority: how many versions the
 // lockfiles beside it add that want reviews (wantingBeside). Those asked for
@@ -16,7 +17,7 @@
 // so), is kept too, for it to tell what it reached while one of a later
 // commit is still to be built (last): one read as the head later alone
 // replaces it, whenever each is built.
-import { BundleBuildError, type LockfileInput, type StasisDependency } from './bundle-build.ts'
+import { BundleBuildError, type LockfileInput, type StasisDependency, type StasisReached } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
 import type { LockedPackage } from './locked-packages.ts'
@@ -73,7 +74,7 @@ export interface StasisDependencyReader {
 interface ReaderOptions {
   store: KeptStore<unknown>
   // Builds one, as the deployment's builds are admitted (http.ts stasisReader).
-  build(input: LockfileInput, github: string, token: string, signal: AbortSignal): Promise<StasisDependency[]>
+  build(input: LockfileInput, github: string, token: string, signal: AbortSignal): Promise<StasisReached[]>
   // Work going on behind an answer, handed to its owner (http.ts trackBehind).
   behind(work: Promise<unknown>): void
   stopping(): boolean
@@ -84,6 +85,10 @@ type Head = { branch: string; at: number }
 type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
 const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
 const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
+// Where its versions are kept with the files of each the build reaches
+// (StasisReached), in the database alone, apart from them as none of their
+// reads need them; none of those built before they were kept.
+export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
 // Where the commit it was last built of at a branch's head is kept.
 const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
@@ -119,8 +124,12 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
     const watching = setInterval(() => { if (stopping()) stop.abort() }, STOPPING_EVERY_MS)
     watching.unref()
     try {
-      const dependencies = await build(job.input, job.github, job.token, stop.signal)
-      await store.write(job.key, dependencies, Date.now())
+      const reached = await build(job.input, job.github, job.token, stop.signal)
+      const at = Date.now()
+      const dependencies = reached.map(({ files: _files, ...one }) => one)
+      // Its files first: where its versions are kept, so are they.
+      await store.write(filesKeyOf(job.input.repoId, job.input.commit, job.input.config), reached, at)
+      await store.write(job.key, dependencies, at)
       hold(job.key, { status: 'ready', dependencies })
       if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at)
     } catch (err) {

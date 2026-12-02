@@ -205,20 +205,27 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
 // The npm package versions a Stasis lockfile holds code of (an evidence
 // file, by Stasis's audit rule), each once as it was installed: with its
 // tarball's integrity and, patched, pnpm's hash of its patch (a sha256 in
-// hex, as pnpm's lockfile names it), where the lockfile attests them. One
-// installed from a directory, the repository's own code, is none of them;
-// one whose record tells it malformed fails the build (isDirectoryPackage).
+// hex, as pnpm's lockfile names it), where the lockfile attests them; and
+// the `files` of it the build reaches, by their paths in the package, each
+// with the integrity the lockfile gives it, those of every copy installed
+// together. One installed from a directory, the repository's own code, is
+// none of them; one whose record tells it malformed fails the build
+// (isDirectoryPackage).
 export function lockfileDependencies(lockfile) {
   const found = new Map()
+  const byPath = ([a], [b]) => a < b ? -1 : 1
   for (const [dir, info] of lockfile.modules) {
     const { name, version } = info
     if (dir === '.' || isDirectoryPackage(info) || dependencyEcosystem(dir, info.ecosystem) !== 'npm' || typeof name !== 'string' || !name || typeof version !== 'string' || !version) continue
     if (!Object.keys(info.files).some(file => isEvidenceFile(name, version, file, 'npm'))) continue
     const patch = typeof info.patch?.integrity === 'string' ? integrityHex(info.patch.integrity) : undefined
-    const one = { name, version, ...(typeof info.integrity === 'string' && { integrity: info.integrity }), ...(patch && { patch }) }
-    found.set(`${name}\0${version}\0${one.integrity ?? ''}\0${patch ?? ''}`, one)
+    const integrity = typeof info.integrity === 'string' ? info.integrity : undefined
+    const key = `${name}\0${version}\0${integrity ?? ''}\0${patch ?? ''}`
+    // No prototype: a package's file may be named __proto__.
+    if (!found.has(key)) found.set(key, { name, version, ...(integrity && { integrity }), ...(patch && { patch }), files: Object.create(null) })
+    Object.assign(found.get(key).files, info.files)
   }
-  return [...found].toSorted(([a], [b]) => a < b ? -1 : 1).map(([, one]) => one)
+  return [...found].toSorted(byPath).map(([, one]) => ({ ...one, files: Object.fromEntries(Object.entries(one.files).toSorted(byPath)) }))
 }
 
 // The npm tarballs and version documents a build downloads, kept as files in

@@ -121,7 +121,8 @@ Under **Only those selected**, the settings also list the `stasis.config.json` f
 A selected one holds the review to the npm versions its entries reach: what ships, without the devDependencies and unused packages a lockfile also locks.
 It can't be named under **All but those selected** (`400`).
 
-What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does; nothing of the repository runs, and only the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
+What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does; nothing of the repository runs, and of the lockfile it builds the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
+Apart from them, each version is also kept with the files of it the build reaches, each by its path in the package and the integrity Stasis gives it (a sha512 of its bytes as installed, a patch applied); the repository's own code is not. Nothing reads these yet, and only builds made since they were kept have them; what an answer tells and a risk scan lists is the versions alone.
 Each version is then reviewed as the lockfiles in that directory or above it lock it at the commit, the nearest that locks it as it was installed first, so a [patched version](#patched-versions) is reviewed as patched.
 A version none of them locks can't be reviewed (**can't review**).
 

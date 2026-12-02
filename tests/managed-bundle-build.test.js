@@ -502,6 +502,8 @@ test('real Stasis leaves out the packages stasis.config.json’s excludeModules 
 
 // A package as npm's registry serves it, of one module.
 const moduleOf = (name, version) => packageOf(name, version, { 'package.json': JSON.stringify({ name, version, type: 'module', main: 'index.js' }), 'index.js': `export const ${name} = () => {}\n` })
+// A file's integrity, as a Stasis lockfile records it.
+const sha512 = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const lockfileOf = (project, config = 'stasis.config.json', ...more) => buildStasisLockfile({ input: { repoId: 1, commit, config }, github: 'org/repo', token: null },
   projectClient(project), ...more)
 
@@ -515,8 +517,8 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
     'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) }
   const notes = [], stages = []
   const built = await lockfileOf(project, 'stasis.config.json', stage => stages.push(stage), (event, details) => notes.push([event, details.project ?? details.tree]))
-  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity }],
-    'the one its entry imports, with the integrity it was installed by; one the lockfile locks that nothing reaches, not')
+  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, files: { 'index.js': sha512('export const tool = () => {}\n') } }],
+    'the one its entry imports, with the integrity it was installed by and the file of it reached with its own; one the lockfile locks that nothing reaches, not')
   assert.deepEqual(stages, ['build', 'lockfile'], 'nothing serialized or compressed')
   assert.deepEqual(notes, [['project', ''], ['download', 'repo']])
   assert.deepEqual(await lockfileOf(under('app', project), 'app/stasis.config.json'), built, 'in a directory of its own')
@@ -526,7 +528,7 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
   assert.equal(await codeOf(lockfileOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) })), 'build-failed', 'a lockfile is a JS build’s alone')
 })
 
-test('real Stasis’s lockfile tells a version pnpm patches with its patch’s hash, as pnpm’s lockfile names it', async t => {
+test('real Stasis’s lockfile tells a version pnpm patches with its patch’s hash, as pnpm’s lockfile names it, and its files’ integrities as patched', async t => {
   const tool = moduleOf('tool', '1.0.0')
   registry(t, [tool])
   const patch = 'diff --git a/index.js b/index.js\nindex 1111111..2222222 100644\n--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-export const tool = () => {}\n+export const tool = () => 1\n'
@@ -538,7 +540,8 @@ test('real Stasis’s lockfile tells a version pnpm patches with its patch’s h
   const project = under('app', { 'package.json': JSON.stringify(app), 'index.js': 'import { tool } from "tool"\ntool()\n', 'pnpm-lock.yaml': lock,
     'pnpm-workspace.yaml': 'patchedDependencies:\n  tool@1.0.0: patches/tool@1.0.0.patch\n', 'patches/tool@1.0.0.patch': patch,
     'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) })
-  assert.deepEqual(await lockfileOf(project, 'app/stasis.config.json'), [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, patch: hash }])
+  assert.deepEqual(await lockfileOf(project, 'app/stasis.config.json'), [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, patch: hash,
+    files: { 'index.js': sha512('export const tool = () => 1\n') } }])
 })
 
 // How many bytes the files in `dir` hold.
@@ -589,15 +592,16 @@ test('a lockfile’s build keeps what it downloads of npm in its instance’s di
   assert.deepEqual(await readdir(dir), [], 'or once its disk is nearly full')
 })
 
-test('a Stasis lockfile’s dependencies are its npm versions with an evidence file, each once as installed', () => {
+test('a Stasis lockfile’s dependencies are its npm versions with an evidence file, each once as installed, with the files of it reached and their integrities', () => {
   const integrity = `sha512-${'A'.repeat(86)}==`
   const patch = `sha256-${Buffer.from('ab'.repeat(32), 'hex').toString('base64')}`
   const modules = new Map([
     ['.', { name: 'app', version: '1.0.0', files: { 'index.js': 'x' } }],
     ['packages/lib', { name: 'lib', version: '1.0.0', files: { 'index.js': 'x' } }],
-    ['node_modules/b', { name: 'b', version: '2.0.0', integrity, patch: { integrity: patch, file: 'patches/b.patch' }, files: { 'index.js': 'x' } }],
-    ['node_modules/a', { name: 'a', version: '1.0.0', integrity, files: { 'lib/index.js': 'x', 'package.json': 'x' } }],
-    ['node_modules/c/node_modules/a', { name: 'a', version: '1.0.0', integrity, files: { 'lib/other.js': 'x' } }],
+    ['node_modules/b', { name: 'b', version: '2.0.0', integrity, patch: { integrity: patch, file: 'patches/b.patch' },
+      files: JSON.parse('{ "index.js": "sha512-b", "__proto__": "sha512-proto" }') }],
+    ['node_modules/a', { name: 'a', version: '1.0.0', integrity, files: { 'package.json': 'sha512-manifest', 'lib/index.js': 'sha512-index' } }],
+    ['node_modules/c/node_modules/a', { name: 'a', version: '1.0.0', integrity, files: { 'lib/other.js': 'sha512-other' } }],
     ['node_modules/manifest-only', { name: 'manifest-only', version: '1.0.0', integrity, files: { 'package.json': 'x' } }],
     ['node_modules/git', { name: 'git', version: '1.0.0', repo: { github: 'org/git', commit: 'c'.repeat(40) }, files: { 'index.js': 'x' } }],
     ['node_modules/nameless', { files: { 'index.js': 'x' } }],
@@ -605,8 +609,15 @@ test('a Stasis lockfile’s dependencies are its npm versions with an evidence f
     ['node_modules/.pnpm/vendored@file+vendor+lib/node_modules/vendored', { name: 'vendored', version: '1.0.0', ecosystem: 'npm:directory', directory: 'vendor/lib',
       files: { 'index.js': 'x' } }],
   ])
-  assert.deepEqual(lockfileDependencies({ modules }), [{ name: 'a', version: '1.0.0', integrity }, { name: 'b', version: '2.0.0', integrity, patch: 'ab'.repeat(32) },
+  const found = lockfileDependencies({ modules })
+  assert.deepEqual(found.map(({ files: _files, ...one }) => one), [{ name: 'a', version: '1.0.0', integrity }, { name: 'b', version: '2.0.0', integrity, patch: 'ab'.repeat(32) },
     { name: 'git', version: '1.0.0' }], 'the project’s own, one installed from its directory, a package of its manifest alone and another ecosystem’s left out; one from git with no integrity')
+  assert.deepEqual(found.map(one => Object.entries(one.files)), [
+    [['lib/index.js', 'sha512-index'], ['lib/other.js', 'sha512-other'], ['package.json', 'sha512-manifest']],
+    [['__proto__', 'sha512-proto'], ['index.js', 'sha512-b']],
+    [['index.js', 'x']],
+  ], 'each copy’s files together, by path; one named __proto__ a file like any other')
+  assert.equal(Object.getPrototypeOf(found[1].files), Object.prototype)
   const directory = { name: 'vendored', version: '1.0.0', ecosystem: 'npm:directory', directory: 'vendor/lib', files: { 'index.js': 'x' } }
   for (const malformed of [{ ...directory, integrity }, { ...directory, directory: undefined }, { ...directory, directory: '' }]) {
     assert.throws(() => lockfileDependencies({ modules: new Map([['node_modules/vendored', malformed]]) }), { code: 'directory-package-malformed' },
