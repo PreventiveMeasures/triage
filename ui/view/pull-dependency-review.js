@@ -23,6 +23,8 @@ import './mode-switch.js'
 // Versions read at once, each with the one it is against, as the server loads few at once (npm-loads.ts).
 const LOADS_AT_ONCE = 2
 const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
+// Versions by name, those only a lockfile asks for (`unreached`, marked !) last, as the Dependencies tab lists them.
+const unitOrder = (a, b) => Number(a.unreached === true) - Number(b.unreached === true) || a.name.localeCompare(b.name)
 
 class PackageReview extends ReviewTab(class {}) {
   constructor(page, pkg, { review, repoId, head }) {
@@ -115,9 +117,11 @@ export class PullDependencyReview extends LitElement {
     this._answer = pull && this._repository ? pullDependencies(pull.repoId, pull.number, true) : null
     if (this._answer?.status !== 'ready' || !this._answer.review?.canReview) return
     // Versions listed once stay, though their reviews pass since.
-    for (const pkg of reviewableVersions(this._answer).toSorted((a, b) => a.name.localeCompare(b.name))) {
+    const size = this._units.size
+    for (const pkg of reviewableVersions(this._answer)) {
       if (!this._units.has(versionKey(pkg))) this._units.set(versionKey(pkg), new PackageReview(this, pkg, { review: this._answer.review, repoId: pull.repoId, head: this._answer.head }))
     }
+    if (this._units.size > size) this._units = new Map([...this._units].toSorted(([, a], [, b]) => unitOrder(a.pkg, b.pkg)))
     if (!this._units.has(this._selected)) this._selected = this._units.keys().next().value ?? null
     this._loadNext()
   }
