@@ -232,6 +232,66 @@ button.repo-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+/* The teams a connected repository is in (pages.js _teams), within the row's
+   height, in a column past the longest name of a repository in one
+   (_alignTeams), at most nearly half the row: one as a label of its icon and
+   name, as the sidebar's row; more each by its icon over two letters, as the
+   collapsed sidebar's rail. */
+.repo-copy:has(> .repo-teams) > .repo-name {
+  flex: none;
+  width: var(--repo-team-column, auto);
+  max-width: 45%;
+}
+.repo-teams {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  margin-left: 1rem;
+  overflow: hidden;
+}
+.repo-team {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+  padding: .15rem .45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 4px);
+  color: var(--text);
+  font-size: .72rem;
+  line-height: 1;
+}
+.repo-team .team-icon {
+  flex: none;
+  color: var(--muted);
+}
+.repo-team-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.repo-team.compact {
+  display: grid;
+  justify-items: center;
+  gap: .15rem;
+  width: 26px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  flex: none;
+  font-size: .58rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* An organization's avatar, a little past its 13px icon, as the sidebar's. */
+.repo-team .team-avatar-frame {
+  --team-avatar-bleed: 1px;
+}
 .btn.connect-app { min-height: 1.9rem; padding: .3rem .6rem; font-size: .72rem; }
 .repo-icon {
   width: 1.15rem;
@@ -624,6 +684,17 @@ a.btn {
   .repo-meta {
     margin-left: 0;
   }
+  /* Its teams beside both its lines, not a third: a column at the row's end. */
+  .repo-copy:has(> .repo-teams) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    align-items: center;
+    column-gap: .6rem;
+  }
+  .repo-copy > .repo-name { grid-area: 1 / 1; }
+  .repo-copy:has(> .repo-teams) > .repo-name { width: auto; max-width: 100%; }
+  .repo-copy > .repo-meta { grid-area: 2 / 1; }
+  .repo-copy > .repo-teams { grid-area: 1 / 2 / 3; max-width: 25cqi; margin-left: 0; }
 }
 
 /* Keep removal controls in place as attached data arrives or fails to load. */

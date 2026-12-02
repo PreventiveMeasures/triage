@@ -959,11 +959,16 @@ async function handleListRepositories(req: IncomingMessage, res: ServerResponse,
   if (scope === 'connected') {
     const reviews = await deps.db.listRepoDependencyReviews()
     const reviewTeams = await deps.db.listRepoReviewTeams()
+    // The teams each repository is in, whole or by a directory, by name and
+    // with their icons, as the sidebar shows them: but a hidden one, which grants nothing.
+    const teams = Map.groupBy((await deps.db.listTeams()).filter(team => !team.hidden)
+      .flatMap(({ id, name, icon, repos }) => [...new Set(repos.map(link => link.repoId))].map(repoId => ({ repoId, team: { id, name, ...icon ? { icon } : {} } }))), entry => entry.repoId)
     repositories = allRows.map((r) => ({
       id: r.repoId, fullName: r.fullName, private: r.private, htmlUrl: r.htmlUrl,
       installed: r.installationId != null, selected: r.active, active: r.active,
       dependencyReview: reviews.get(r.repoId) ?? { enabled: false, required: 1, since: null, lockfiles: EVERY_LOCKFILE },
       reviewTeams: reviewTeams.get(r.repoId) ?? [],
+      teams: (teams.get(r.repoId) ?? []).map(entry => entry.team),
     }))
   } else {
     const showAll = scope === 'installed' && url.searchParams.get('showAll') === 'true'

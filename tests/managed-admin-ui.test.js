@@ -61,6 +61,24 @@ test('managed bundle rows label server builds, which search can find', (t) => {
   assert.deepEqual(row.mock.calls.map(call => call.arguments[0].id), ['b'])
 })
 
+test('a connected repository\'s row shows its team by icon and name, or its teams each by icon and two letters, told in its description', () => {
+  const page = createPage(Repositories)
+  const team = (id, name) => ({ id, name })
+  const row = teams => templateText(page._row({ ...repo, installed: true, private: true, teams }, 'repo'))
+  assert.doesNotMatch(row([]), /repo-teams/u, 'none, nothing')
+  const one = row([team('a', 'Security fixtures')])
+  assert.match(one, /aria-describedby=repo-teams-7 [^]*id=repo-teams-7>Team: Security fixtures</u)
+  assert.match(one, /class="repo-name">repo<\/span><span class="repo-teams">[^]*class="repo-team-name"[^>]*>Security fixtures<\/span>[^]*<span class="repo-meta">Private · GitHub App</u,
+    'after its name, before where it is read from')
+  assert.doesNotMatch(one, /compact/u)
+  const two = row([team('a', 'Platform review'), team('b', 'Security fixtures')])
+  assert.match(two, />Teams: Platform review, Security fixtures</u)
+  assert.deepEqual([...two.matchAll(/class="repo-team compact"[^>]*data-tooltip=([^>]+)>[^]*?<span>(\w+)<\/span>/gu)].map(([, name, letters]) => [name, letters]),
+    [['Platform review', 'PR'], ['Security fixtures', 'SF']])
+  page._scope = 'installed'
+  assert.doesNotMatch(row([team('a', 'Security fixtures')]), /repo-teams/u, 'a repository to add is in none')
+})
+
 test('repository removal requires valid impact and confirmation, including after a failed load', async (t) => {
   const page = createPage(Repositories)
   let response = new Response('unavailable', { status: 503 })

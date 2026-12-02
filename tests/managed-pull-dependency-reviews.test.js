@@ -636,6 +636,7 @@ test('an admin sets a repository\'s review: whether it is enabled, how many revi
   assert.deepEqual((await send(path, { body: setting })).body, { ok: true, dependencyReview: { enabled: true, required: 3, since, lockfiles: { mode: 'exclude', paths: [] } } })
   const listed = (await send('/api/admin/repositories?scope=connected')).body.repositories[0]
   assert.deepEqual([listed.dependencyReview, listed.reviewTeams], [{ enabled: true, required: 3, since, lockfiles: { mode: 'exclude', paths: [] } }, [{ id: 'one', name: 'one' }]], 'with the teams whose reviews count')
+  assert.deepEqual(listed.teams, [{ id: 'off', name: 'off' }, { id: 'one', name: 'one' }], 'and the teams it is in, by name, but a hidden one')
   const only = { mode: 'include', paths: ['web/package-lock.json', 'apps/', 'apps/'] }
   assert.deepEqual((await send(path, { body: { ...setting, lockfiles: only } })).body.dependencyReview.lockfiles, { mode: 'include', paths: ['apps/', 'web/package-lock.json'] },
     'each once, in order')

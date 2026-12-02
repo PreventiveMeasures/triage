@@ -1418,6 +1418,9 @@ const ADMIN_LISTINGS = new Map<string, (url: URL) => unknown>([
         ? repo.selected
         : scope === 'installed' ? repo.installed : (!repo.private && !repo.installed))
       .toSorted((a, b) => a.fullName.localeCompare(b.fullName))
+      // The teams a connected one is in, as the server lists them (http.ts handleListRepositories).
+      .map(repo => scope === 'connected' ? { ...repo, teams: teamFixtures.filter(team => team.repoLinks.some(link => link.repoId === repo.id))
+        .toSorted((a, b) => a.name.localeCompare(b.name)).map(team => ({ id: team.id, name: team.name, ...teamIconOf(team.id) })) } : repo)
     return { repositories: filtered, connectedCount: connectedRepos().length, total: filtered.length, tokenMissing: false,
       installUrl: 'https://github.com/apps/managed-fixtures/installations/new' }
   }],
