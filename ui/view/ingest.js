@@ -167,7 +167,7 @@ function showEmptyMainPane() {
   report.classList.remove('active')
   replaceReport()
   dropZone.classList.remove('hidden')
-  document.title = 'DeepView'
+  document.title = 'Triage'
 }
 
 // The two shapes an absent file takes: OPFS `NotFoundError`, or the
