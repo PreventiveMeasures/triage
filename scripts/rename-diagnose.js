@@ -5,11 +5,11 @@
 //   node scripts/rename-diagnose.js <name> <old version> <new version>
 //   node scripts/rename-diagnose.js <name>@<old> <name>@<new>
 import { parseArgs } from 'node:util'
+import { getMeta, getTarball } from '@preventive/upstream/npm.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { npmComparedSide } from '../server-managed/comparison.ts'
 import { readTarballFiles } from '../server-managed/npm-loads.ts'
-import { NPM_REGISTRY } from '../server-managed/npm-packages.ts'
 
 const compare = import.meta.resolve('@preventive/compare/pretty.js')
 const { MAX_SCORE, PUNCTUATION, similarity, spanCounts } = await import(new URL('./src/similarity.js', compare).href)
@@ -29,12 +29,8 @@ const MINIMUM = MAX_SCORE / 2, RENAME_LIMIT = 250, STRICTER = MINIMUM + (MAX_SCO
 const FAMILY = /\.(?:[cm]?[jt]sx?|css|scss|sass|less)$/u
 
 async function versionFiles(name, version) {
-  const doc = await fetch(`${NPM_REGISTRY}/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`)
-  if (!doc.ok) throw new Error(`${name}@${version}: the registry answered ${doc.status}`)
-  const { dist } = await doc.json()
-  const tarball = await fetch(dist.tarball)
-  if (!tarball.ok) throw new Error(`${name}@${version}: its tarball answered ${tarball.status}`)
-  return { integrity: dist.integrity, files: await readTarballFiles(new Uint8Array(await tarball.arrayBuffer())) }
+  const { dist } = await getMeta(name, version)
+  return { integrity: dist.integrity, files: await readTarballFiles(await getTarball(name, version, dist)) }
 }
 
 const [old, fresh] = await Promise.all(specs.map(([name, version]) => versionFiles(name, version)))
