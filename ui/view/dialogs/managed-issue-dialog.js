@@ -32,11 +32,11 @@ class ManagedIssueDialog extends AppDialog {
   static properties = { teamId: { attribute: false }, context: { attribute: false }, session: { attribute: false },
     formUrl: { attribute: false }, title: { state: true }, body: { state: true }, prepared: { state: true },
     busy: { state: true }, creating: { state: true }, message: { state: true }, uncertain: { state: true }, createdUrl: { state: true },
-    createdIssue: { state: true }, detailsUnavailable: { state: true }, sections: { state: true } }
+    createdIssue: { state: true }, detailsUnavailable: { state: true }, sections: { state: true }, uncheckedLabels: { state: true } }
   constructor() {
     super(); this.title = ''; this.body = ''; this.prepared = null; this.busy = false
     this.creating = false; this.message = ''; this.uncertain = false; this.createdUrl = ''; this.createdIssue = null; this.detailsUnavailable = false
-    this.sections = []; this.footer = null; this.draftEdited = false
+    this.sections = []; this.footer = null; this.draftEdited = false; this.uncheckedLabels = new Set()
   }
   beforeOpen() {
     if (this.finding) Object.assign(this, createIssueDraft(this.finding, { ...this.draftOptions, allSections: true }))
@@ -44,13 +44,26 @@ class ManagedIssueDialog extends AppDialog {
   }
   editBody(body) { this.draftEdited = true; Object.assign(this, editIssueDraft(this, body)) }
   toggleSection(id, selected) { this.draftEdited = true; Object.assign(this, toggleIssueDraftSection(this, id, selected)) }
+  // The proposed labels left checked; those unchecked are kept by name, so a
+  // check's labels after it (once authorized, say) keep the reader's choice.
+  chosenLabels() { return (this.prepared?.labels ?? []).filter(label => !this.uncheckedLabels.has(label)) }
+  toggleLabel(label, checked) {
+    const unchecked = new Set(this.uncheckedLabels)
+    if (checked) unchecked.delete(label)
+    else unchecked.add(label)
+    this.uncheckedLabels = unchecked
+  }
   current() {
     return !this._settled && this.isCurrent()
   }
   fallbackUrl() {
     const url = new URL(this.formUrl)
     url.searchParams.set('title', this.title); url.searchParams.set('body', this.body)
-    if (this.prepared?.labels) url.searchParams.set('labels', this.prepared.labels.join(','))
+    if (this.prepared?.labels) {
+      const labels = this.chosenLabels()
+      if (labels.length > 0) url.searchParams.set('labels', labels.join(','))
+      else url.searchParams.delete('labels')
+    }
     return url.href
   }
   async check(redirect = false) {
@@ -81,7 +94,7 @@ class ManagedIssueDialog extends AppDialog {
     if (!this.current()) { this.message = ERRORS['workspace-changed']; this.prepared = null; return }
     this.busy = true; this.creating = true; this.message = ''
     try {
-      const result = await requestGithubIssue(this.teamId, this.context, this.session.csrfToken, { title: this.title, body: this.body })
+      const result = await requestGithubIssue(this.teamId, this.context, this.session.csrfToken, { title: this.title, body: this.body, labels: this.chosenLabels() })
       if (!this.current()) return
       if (result.mode === 'existing') { this.onCreated?.(result.url); window.location.assign(result.url) }
       else if (result.url) { this.createdUrl = result.url; this.createdIssue = result.issue; this.detailsUnavailable = result.detailsUnavailable === true; this.onCreated?.(result.url) }
@@ -128,7 +141,11 @@ class ManagedIssueDialog extends AppDialog {
         <p id="description-help" class="nwd-note description-help ui-hint">${this.sections.length > 0 ? 'Add or remove sections above. Your edits are kept when toggling them.' : 'Edit the description before creating the issue.'}</p>
         <textarea id="issue-description" class="nwd-input" maxlength="65536" .value=${this.body}
           aria-describedby="description-help" ?disabled=${editingDisabled} @input=${event => this.editBody(event.target.value)}></textarea>
-        ${prepared?.labels?.length ? html`<p class="nwd-note">Labels: ${prepared.labels.join(', ')}</p>` : nothing}
+        ${prepared?.labels?.length ? html`<div class="issue-label-choices" role="group" aria-labelledby="issue-labels-heading">
+          <span id="issue-labels-heading">Labels</span>
+          ${prepared.labels.map(label => html`<label><input type="checkbox" .checked=${!this.uncheckedLabels.has(label)}
+            ?disabled=${editingDisabled} @change=${event => this.toggleLabel(label, event.target.checked)}>${label}</label>`)}
+        </div>` : nothing}
         ${prepared?.mode === 'permissions' ? html`<p>Ask a repository owner to approve the app’s Issues read and write permission.
           ${prepared.authorizationPath ? html`<a href=${prepared.authorizationPath} target="_blank" rel="noopener">Review repository permissions</a>` : nothing}</p>` : nothing}
         ${prepared?.mode === 'authorize' ? html`<p><a href=${prepared.authorizationPath} target="_blank" rel="noopener">Authorize GitHub</a>, then check authorization here.</p>` : nothing}
