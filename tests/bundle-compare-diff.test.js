@@ -694,7 +694,7 @@ describe('Code view model', () => {
     assert.deepEqual(diffRows(changedModel, new Map(), { split: true }).map(row).filter(([kind]) => kind === 'types'), [['types', { from: 0, to: 1 }, { from: 0, to: 2 }], ['types', { from: 3, to: 4 }, null]],
       'as split tells them')
     assert.equal(typeFolds('import a\ntype A = 1\n', 'import a\nimport b\ntype A = 1\n', { runs: [[0, 1]], otherRuns: [[0, 2]] }), null, 'none where its types are as they were')
-    assert.equal(typeFolds('import a\ntype A = 1\n', 'import a\ntype A = 2\n', { runs: [[0, 1]], otherRuns: [[0, 1]] }), null, 'nor where what runs is')
+    assert.equal(typeFolds('import a\ntype A = 1\n', 'import a\ntype A = 2\n', { runs: [[0, 1]], otherRuns: [[0, 1]] }), false, 'nor where what runs is, which it tells apart: its types alone changed')
     assert.equal(typeFolds('export * from "a"\n', 'export * from "a"\nexport * from "b"\n', { runs: [[0, 1]], otherRuns: [[0, 2]] }), null, 'nor where it holds no types')
   })
 

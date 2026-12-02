@@ -17,7 +17,7 @@ import { state } from '#client/index.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { copiesFold, offersFold } from '../../common/pretty-json.js'
 import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
-import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
+import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize, runRangeList } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
 import { renameDiffable } from './rename-diff.js'
@@ -71,11 +71,12 @@ const retried = retrier()
 
 // A copy of the file shown, ready: its hash, and its layout blank lines as
 // the server told them (common/pretty-print.js layoutBlankList), else none.
-const ready = async (text, blank) => ({ status: 'ready', text, hash: await computeFileHash(text), blank: layoutBlankList(blank) ?? [] })
+const ready = async (text, blank, runs) => ({ status: 'ready', text, hash: await computeFileHash(text), blank: layoutBlankList(blank) ?? [],
+  ...runRangeList(runs) ? { runs } : {} })
 
 // A copy the server sent: ready where it is of the file shown (`own`), else
 // told apart from it, or failed as the server told (`message`, `status`).
-const received = (own, text, message, status, blank) => own ? ready(text, blank)
+const received = (own, text, message, status, blank, runs) => own ? ready(text, blank, runs)
   : typeof text === 'string' ? { status: 'error', message: MISMATCH, retry: true }
   : { status: 'error', message, retry: retryable(status) }
 
@@ -212,8 +213,8 @@ async function load(key, copy, entry, path, content, known) {
   let next
   try {
     const hash = known ?? await computeFileHash(content)
-    const { text, source, blank } = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
-    next = source === hash && typeof text === 'string' ? await ready(text, blank) : { status: 'error', message: MISMATCH, retry: true }
+    const { text, source, blank, runs } = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
+    next = source === hash && typeof text === 'string' ? await ready(text, blank, runs) : { status: 'error', message: MISMATCH, retry: true }
   } catch (err) {
     if (aborted(err)) {
       if (copies.get(key) === copy) {
@@ -249,10 +250,10 @@ async function loadVersion(key, version, details, { npm }) {
   const files = bundleFilesAsMap(details)
   let rest
   try {
-    await fetchPrettyNpmFiles(npm.name, npm.version, async ({ path, source, text, blank, status, message }) => {
+    await fetchPrettyNpmFiles(npm.name, npm.version, async ({ path, source, text, blank, runs, status, message }) => {
       const file = files.get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === await computeFileHash(file)
-      version.copies.set(path, await received(own, text, message, status, blank))
+      version.copies.set(path, await received(own, text, message, status, blank, runs))
       settled++
       notifyOf(version, path)
     })
@@ -319,13 +320,13 @@ async function loadComparison(key, comparison, base, other) {
   const sides = { base, other }
   let rest = null
   try {
-    const line = async ({ side, path, source, text, blank, status, message }) => {
+    const line = async ({ side, path, source, text, blank, runs, status, message }) => {
       // One the server couldn't make now, as it was busy, asked for alone once this ends.
       if (typeof text !== 'string' && retryable(status)) return
       const details = Object.hasOwn(sides, side) ? sides[side] : null
       const file = details && bundleFilesAsMap(details).get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === (details.fileHashes?.get(path) ?? await computeFileHash(file))
-      comparison.copies.set(`${side}\0${path}`, await received(own, text, message, status, blank))
+      comparison.copies.set(`${side}\0${path}`, await received(own, text, message, status, blank, runs))
       settled++
       tell(comparison.notify)
     }

@@ -28,6 +28,8 @@ mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
 const comparisons = [], pretty = new Map(), renameDiffs = [], renameStreams = [], unsent = new Set(), viewed = new Set()
 // Copies' layout blank lines, by `id:path`, as the server tells them; none told where unset.
 const blanks = new Map()
+// A declaration file's copy's lines that run, by `id:path`, as the server keeps them with it; none told where unset.
+const copyRuns = new Map()
 // Each comparison's proofs of files changed in types alone asked for, as the
 // server proves them (type-only-proof.js: @preventive/compare's compareTrees
 // `typeOnly`), and of those in types alone but for what runs, with its lines,
@@ -69,7 +71,8 @@ async function renameAnswer(id, other, path, otherPath, hash, otherHash) {
 }
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`))
-    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...blanks.has(`${id}:${path}`) ? { blank: blanks.get(`${id}:${path}`) } : {} })),
+    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...blanks.has(`${id}:${path}`) ? { blank: blanks.get(`${id}:${path}`) } : {},
+      ...copyRuns.has(`${id}:${path}`) ? { runs: copyRuns.get(`${id}:${path}`) } : {} })),
   fetchPrettyNpmFile() {},
   fetchPrettyNpmFiles() {},
   async fetchPrettyBundleChanges(id, other, onLine) {
@@ -82,7 +85,7 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
         if (typeof file !== 'string') continue
         const source = await computeFileHash(file)
         await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message }
-          : { side, path, source, text: copy, ...blanks.has(named) ? { blank: blanks.get(named) } : {} })
+          : { side, path, source, text: copy, ...blanks.has(named) ? { blank: blanks.get(named) } : {}, ...copyRuns.has(named) ? { runs: copyRuns.get(named) } : {} })
       }
     }
   },
@@ -3180,6 +3183,34 @@ test('a declaration file that changed in types alone but for what runs shows, it
   assert.doesNotMatch(index, /Only types here/u, 'nothing set aside where its types are as they were')
   assert.match(index, /class=diff-row add role="row"[^]*?<span class="diff-num">2<\/span><span class="diff-sign">\+<\/span><span class=diff-code>export \* from '\.\/b';/u, 'its diff drawn whole')
   assert.doesNotMatch(index, /accessible-label=Hide type-only changes/u, 'and not offered for it')
+})
+
+test('a declaration file pretty-printed folds by its printed copies\' lines that run, as the server kept them: hidden where those read alike', async t => {
+  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false; prefs.layout = 'split' })
+  prefs.layout = 'unified'
+  const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n" },
+    { 'types/x.d.ts': 'declare const x: { a: number };\nexport default x;\n', 'types/y.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const y: B\nexport default y;\n" }]
+  const element = view('types/x.d.ts', files)
+  element.base.managedId = 'b105'
+  element.other.managedId = 'b106'
+  for (const [named, text, runs] of [['b105:types/x.d.ts', 'declare const x: { a: string };\nexport default x;\n', [[1, 2]]],
+    ['b106:types/x.d.ts', 'declare const x: { a: number };\nexport default x;\n', [[1, 2]]],
+    ['b105:types/y.d.ts', "import { a } from 'a';\ndeclare const y: A;\nexport default y;\n", [[0, 1], [2, 3]]],
+    ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]]]) {
+    pretty.set(named, text)
+    copyRuns.set(named, runs)
+  }
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/x.d.ts'), 'ready')
+  element._setTypes(true)
+  assert.match(renderText(element.render()), /export default x<mark class="diff-word">;<\/mark>/u, 'as published, its semicolon told apart')
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
+  element.path = 'types/y.d.ts'
+  const rows = markup => [...markup.matchAll(/<div class="diff-row diff-types" role="row">\s*<span>([^<]*)<\/span>|<div class=(?:"|)diff-row ([^"]*?)(?:"|) role="row"[^]*?<span class="diff-num">(\d*)<\/span><span class="diff-num">(\d*)<\/span><span class="diff-sign">.<\/span><span class=(?:"|)diff-code[^>]*>([^<]*)<\/span>/gu)]
+    .map(([, types, kind, old, number, code]) => (types ? ['types', types] : [kind.trim(), number || old, code]))
+  assert.deepEqual(rows(renderText(element.render())), [['ctx', '1', "import { a } from 'a';"], ['add', '2', "import { b } from 'b';"], ['types', 'Only types here · line 3'], ['ctx', '4', 'export default y;']],
+    'else folded by its printed lines that run, numbered as printed')
 })
 
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {

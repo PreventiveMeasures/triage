@@ -103,7 +103,7 @@ function enumsOf(program) {
 // it leaves is kept; what it reads starts past a byte order mark, and so do
 // the offsets in its tree. An enum, which stripping blanks, is told among them
 // all the same (enumsOf), so that no fold sets one aside as types alone.
-function runLines(text) {
+export function runLines(text) {
   const shift = text.startsWith('\uFEFF') ? 1 : 0
   const body = text.slice(shift)
   const code = stripTypeScriptTypes(body, { mode: 'strip' })

@@ -206,6 +206,8 @@ const drawnCode = new WeakMap()
 // A file's types set aside (typeFolds), by the server's proof of what runs in
 // it (typeProof): null where that hides no change.
 const foldsKept = new WeakMap()
+// A side with no file runs nothing.
+const NO_RUNS = Object.freeze([])
 const foldsOf = (runs, { before, after }) => remembered(foldsKept, runs, [before, after], () => typeFolds(before, after, runs))
 
 // A line's number in its file, where its types are set aside too.
@@ -363,10 +365,11 @@ export class BundleCompareCode extends LitElement {
     this._countModels = new Map()
     this._drawnCounts = new Map()
     this._drawnTotals = new Map()
-    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _folds,
-    // _large, and printed copies as drawn (_drawn).
+    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _folds, _large,
+    // printed copies as drawn (_drawn), and folded by their lines that run (_fileState).
     this._spaced = new Map()
     this._shared = new Map()
+    this._printedFolds = new Map()
     this._shorter = new Map()
     this._folding = new Map()
     this._larges = new Map()
@@ -387,7 +390,7 @@ export class BundleCompareCode extends LitElement {
     const pair = `${this.base?.integrity}|${this.other?.integrity}`
     if (pair !== this._pair || changed.has('files')) {
       this._pair = pair
-      for (const kept of [this._models, this._spaced, this._shared, this._shorter, this._folding, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
+      for (const kept of [this._models, this._spaced, this._shared, this._printedFolds, this._shorter, this._folding, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
     }
     if (['files', 'resolutions', 'base', 'other'].some(name => changed.has(name))) {
       this._entries = comparisonEntries(this.base, this.other, this.files, this.resolutions ?? [])
@@ -1020,17 +1023,23 @@ export class BundleCompareCode extends LitElement {
     const textual = typeof contents.before === 'string' && typeof contents.after === 'string'
     const proof = textual ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : undefined
     const types = proof === true
-    if (types && prefs.ignoreTypes) {
+    const hidden = () => {
       const model = { a: [], b: [], blocks: [], additions: 0, deletions: 0, renamed: 0, marked: new Set(), noEol: { a: false, b: false }, words: new Map() }
       if (counting) return { pretty: null, hiding: false, model, spacesHidden: false, typesHidden: true }
       return this._noteDrawn(path, { ...contents, textual, large: false, printing: null, pretty: null, key: null, generated: false, renamed: false, warned: [], hiding: false, changes: null,
-        model, whitespace: null, spacesHidden: false, types, typesHidden: true })
+        model, whitespace: null, spacesHidden: false, types: true, typesHidden: true })
     }
-    const folds = proof && proof !== true ? foldsOf(proof, contents) : null
-    const folded = !!folds && prefs.ignoreTypes
+    if (types && prefs.ignoreTypes) return hidden()
+    const proven = proof && proof !== true ? foldsOf(proof, contents) : null
     // Its printed copies drawn where the toggle is on and printing changes its diff.
-    const printing = textual && !folded && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
+    const printing = textual && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
     const pretty = state.bundleSourcePretty && printing?.applies ? printing.copies : null
+    // Folded, its copies by their own lines that run, as the server printed them: none apart, its types alone changed.
+    const printedFolds = proven && prefs.ignoreTypes && pretty?.status === 'ready' && pretty.runs
+      ? remembered(this._printedFolds, path, [...pretty.made, ...pretty.runs], () => typeFolds(...pretty.made, { runs: pretty.runs[0], otherRuns: pretty.runs[1] })) : null
+    if (printedFolds === false) return hidden()
+    const folds = printedFolds || proven
+    const folded = !!folds && prefs.ignoreTypes
     const { before, after } = folded ? folds : pretty?.status === 'ready' ? pretty : contents
     // Renamed names are found by the server in its printed copies, once those
     // came (rename-diff.js): the lines differing in them alone marked, or hidden.
@@ -1058,7 +1067,7 @@ export class BundleCompareCode extends LitElement {
       // Hide renamed names is offered where it hides any, and while it is on
       // in any file it is for, to be turned off.
       const renamed = ready && changes.reason === null ? changes.marks.length > 0 || (prefs.ignoreRenames && changes.before !== before) : prefs.ignoreRenames && generated
-      const key = `${modelKey(path, pretty?.status === 'ready', { ...prefs, ignoreWhitespace, ignoreRenames: hiding, markRenames: marked })}${folded ? '\0types' : ''}`
+      const key = `${modelKey(path, pretty?.status === 'ready', { ...prefs, ignoreWhitespace, ignoreRenames: hiding, markRenames: marked })}${folded ? (printedFolds ? '\0printed types' : '\0types') : ''}`
       // The old side as the server diffed it, given the new side's names, where they are hidden.
       const shown = hiding ? changes.before : before
       // Hiding whitespace too, the renamed old side is diffed here, its indentation set aside.
@@ -1144,7 +1153,8 @@ export class BundleCompareCode extends LitElement {
     const both = sides.map(([side, , file, text]) => (text === '' ? { status: 'ready', text } : comparedCopy(this.base, this.other, side, file, text, this._repaint)))
     const copies = this._unrebuilt.get(`${basePath}\0${path}`)
       ?? both.find(copy => copy.status === 'error') ?? both.find(copy => copy.status === 'loading') ?? both.find(copy => copy.status === 'off')
-      ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash) }
+      ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash), made: both.map(copy => copy.text),
+        runs: both.every(copy => copy.text === '' || copy.runs) ? both.map(copy => copy.runs ?? NO_RUNS) : null }
     const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, entry, contents, copies)
     const folds = folding && json && state.bundleSourcePretty === 'indented' && copies.status === 'ready' && this._folds(path, entry, contents, sides)
     return { copies, json, folds, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }

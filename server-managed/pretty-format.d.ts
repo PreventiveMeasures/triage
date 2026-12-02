@@ -1,3 +1,3 @@
 export const PRETTY_VERSION: number
-export interface PrettyCopy { text: string; blank: number[] }
-export function prettyFormat(text: string, extension: string): Promise<PrettyCopy | { error: 'unsupported' | 'unformattable' | 'pretty-mismatch' }>
+export interface PrettyCopy { text: string; blank: number[]; runs?: [number, number][] }
+export function prettyFormat(text: string, extension: string, path?: string): Promise<PrettyCopy | { error: 'unsupported' | 'unformattable' | 'pretty-mismatch' }>

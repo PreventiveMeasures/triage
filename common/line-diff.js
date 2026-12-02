@@ -92,7 +92,8 @@ export function withSharedBlankLines(before, after, blankBefore, blankAfter) {
 // side's lines that run (`runs`, `otherRuns`, `[from, to)` each), diffed in
 // place of the files'; `lineOf` each of their lines' line in its file, and
 // `lines` the file's count, for diffRows to show where the types stand. Null
-// where that would hide no change or leave none to show.
+// where that would hide no change; false where what runs reads alike on both
+// sides, its types alone changed.
 export function typeFolds(before, after, { runs, otherRuns }) {
   const side = (text, ranges) => {
     const lineOf = [], lines = textLines(text)
@@ -104,7 +105,8 @@ export function typeFolds(before, after, { runs, otherRuns }) {
       types: lines.filter((_, i) => !shown.has(i)).join('\n') }
   }
   const a = side(before, runs), b = side(after, otherRuns)
-  if (a.types === b.types || a.run === b.run) return null
+  if (a.types === b.types) return null
+  if (a.run === b.run) return false
   return { before: a.text, after: b.text, lineOf: { a: a.lineOf, b: b.lineOf }, lines: { a: a.lines, b: b.lines } }
 }
 
