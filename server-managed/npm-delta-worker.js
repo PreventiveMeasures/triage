@@ -8,7 +8,7 @@ import { renamedDiff } from '@preventive/compare/names.js'
 import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
-import { blocksHold, changeBlocks, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
+import { blocksHold, changeBlocks, copiesRuns, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
 import { comparisonFolds, offersFold } from '../common/pretty-json.js'
 import { viewerKind, viewerPrintable } from '../common/pretty-kinds.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
@@ -51,7 +51,7 @@ async function copyOf(at, path, text, layout) {
     if (kind) return viewerPrintable(kind, text) ? { text: kind.copy(text, layout), blank: [] } : null
     if (!prints || prettyExtension(path) === null || !printableSize(text)) return null
     const known = kept.get(`${at}\0${path}`)
-    const copy = known ?? await prettyFormat(text, prettyExtension(path))
+    const copy = known ?? await prettyFormat(text, prettyExtension(path), path)
     if ('error' in copy) return null
     if (!known) made.push([at, path, copy])
     return copy
@@ -71,8 +71,8 @@ async function printingOf(file, layout, ws) {
   const copy = ([at, path, text]) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
   const a = await copy(sides[0]), b = a && await copy(sides[1])
   if (!a || !b) return null
-  const shown = file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank)
-  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0], copies: [a.text, b.text] }
+  const shown = { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), copies: [a.text, b.text], runs: copiesRuns(a, b) }
+  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0] }
   if (isLargeDiff(file.before, file.after) || isLargeDiff(shown.before, shown.after)) return null
   const mode = ws && 'leading', now = diffSize(shown.before, shown.after, mode), was = diffSize(file.before, file.after, mode)
   return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks) ? shown : null
@@ -122,8 +122,15 @@ async function drawn(file, { ws, types, layout, renames }) {
   const proof = types ? (file.stamped || once(file, 'runs', () => typeOnlyRuns(file.from, file.to))) : null
   if (proof === true) return NONE
   const folds = proof && once(file, 'folds', () => typeFolds(file.before, file.after, proof))
-  if (folds) return diffed(file, 'folds', folds.before, folds.after, ws)
   const printing = layout && await once(file, `printing\0${layout}\0${ws}`, () => printingOf(file, layout, ws))
+  if (folds) {
+    // As _fileState folds it: by its copies' own lines that run where they kept them, none apart its types alone
+    // changed, drawn as printed where their types read alike; else as published.
+    const printed = printing?.runs ? once(file, `printed folds\0${layout}`, () => typeFolds(...printing.copies, printing.runs)) : undefined
+    if (printed === false) return NONE
+    if (printed) return diffed(file, `printed folds\0${layout}`, printed.before, printed.after, ws)
+    if (printed === undefined) return diffed(file, 'folds', folds.before, folds.after, ws)
+  }
   if (!printing) return diffed(file, 'texts', file.before, file.after, ws)
   if (file.generated) {
     const diff = await once(file, `renamed\0${layout}`, () => renamedDiff(printing.before, printing.after,

@@ -16,7 +16,7 @@ import { computeFileHash } from '@preventive/report'
 import { FILE_HASH, computeBundleFileHashes } from '../common/bundle-metadata.js'
 import { bundleCompareFiles, bundleCompareSideScopes } from '../common/bundle-compare-inputs.js'
 import { bundlePackageDirs, bundleSourcesAsMap } from '../common/bundle-sources.js'
-import { MAX_PRETTY_BYTES, layoutBlankList, needsPrettyPrint, prettyExtension } from '../common/pretty-print.js'
+import { MAX_PRETTY_BYTES, layoutBlankList, needsPrettyPrint, prettyExtension, runRangeList } from '../common/pretty-print.js'
 import { type OpenedBlob, readBytes } from './blob-store.ts'
 import { type BundleCacheStorage, readSizedBundleDetails } from './bundle-cache.ts'
 import type { BundleStore } from './bundle-store.ts'
@@ -27,7 +27,7 @@ import { keptBriefly } from './kept-briefly.ts'
 import { loadNpmFiles } from './npm-loads.ts'
 import { type NpmVersionDocument, npmFileText, pathOrder } from './npm-packages.ts'
 import { inTurns } from './queue.ts'
-import { PRETTY_VERSION, type PrettyCopy, prettyFormat } from './pretty-format.js'
+import { PRETTY_VERSION, type PrettyCopy, copyName, prettyFormat } from './pretty-format.js'
 
 // Formats running at once per process, each holding its file's syntax tree,
 // and those waiting their turn past them (a version's files are formatted one
@@ -58,8 +58,9 @@ export interface PrettyRequest { path: string; hash: string; extension: string }
 
 // One of a version's files pretty-printed (npmAll), named by `source`, the
 // hash of the file it was formatted from: its copy's text and layout blank
-// lines (prettyCopy), or why it has none, as a PrettyError tells it.
-export type PrettyLine = { path: string; source: string; text: string; blank: number[] } | { path: string; source: string; error: string; status: number }
+// lines, and a declaration file's its lines that run (prettyCopy), or why it
+// has none, as a PrettyError tells it.
+export type PrettyLine = ({ path: string; source: string } & PrettyCopy) | { path: string; source: string; error: string; status: number }
 
 // Which of a comparison's two its files are of: the bundle or version asked
 // about, or the `other`.
@@ -91,26 +92,27 @@ export function prettyRequest(params: URLSearchParams): PrettyRequest | null {
   return extension !== null && FILE_HASH.test(hash) ? { path, hash, extension } : null
 }
 
-// A copy's name: its file's hash in hex, with the extension it was parsed by.
-export const prettyFile = ({ hash, extension }: PrettyRequest) =>
-  `pretty-v${PRETTY_VERSION}/${Buffer.from(hash.slice('sha512-'.length), 'base64').toString('hex')}.${extension}.br`
+// A copy's name: its file's hash in hex, with the extension it was parsed by,
+// or a declaration file's name (copyName).
+export const prettyFile = ({ path, hash, extension }: PrettyRequest) =>
+  `pretty-v${PRETTY_VERSION}/${Buffer.from(hash.slice('sha512-'.length), 'base64').toString('hex')}.${copyName(path, extension)}.br`
 
 let activeFormats = 0
 const waitingFormats: Array<() => void> = []
 
 // The text formatted, where @preventive/compare's checks find formatting
-// changed only its layout, its copy `{ text, blank }` (its layout blank
-// lines' numbers) as JSON, Brotli-encoded:
+// changed only its layout, its copy `{ text, blank, runs? }` (its layout blank
+// lines' numbers, and a declaration file's lines that run) as JSON, Brotli-encoded:
 // refused as `unsupported` where it has no check for the kind of file,
 // `unformattable` or `pretty-mismatch`. Its blank lines are read in the
 // same turn, as they parse and check the copy again.
-export async function prettyBody(text: string, extension: string): Promise<Buffer> {
+export async function prettyBody(text: string, extension: string, path = ''): Promise<Buffer> {
   if (Buffer.byteLength(text) > MAX_PRETTY_BYTES) throw new PrettyError(413, 'file-too-large')
   if (activeFormats < MAX_ACTIVE_FORMATS) activeFormats++
   else if (waitingFormats.length >= MAX_WAITING_FORMATS) throw new PrettyError(429, 'pretty-busy')
   else await new Promise<void>(resolve => { waitingFormats.push(resolve) })
   let result
-  try { result = await prettyFormat(text, extension) }
+  try { result = await prettyFormat(text, extension, path) }
   finally {
     const next = waitingFormats.shift()
     if (next) next()
@@ -142,10 +144,10 @@ const decompress = promisify(brotliDecompress)
 // A pretty-printed copy's text and layout blank lines, from its Brotli-encoded
 // bytes (prettyBody).
 export async function prettyCopy(copy: OpenedBlob): Promise<PrettyCopy> {
-  const { text, blank } = JSON.parse((await decompress(await readBytes(copy))).toString()) as { text: unknown; blank: unknown }
-  const numbers = layoutBlankList(blank)
+  const { text, blank, runs } = JSON.parse((await decompress(await readBytes(copy))).toString()) as { text: unknown; blank: unknown; runs: unknown }
+  const numbers = layoutBlankList(blank), ranges = runRangeList(runs)
   if (typeof text !== 'string' || !numbers) throw new Error('managed: a kept pretty-printed copy is not one')
-  return { text, blank: numbers }
+  return { text, blank: numbers, ...ranges ? { runs: ranges } : {} }
 }
 
 // A pretty-printed copy's text alone, as a rename diff reads it.
@@ -344,7 +346,7 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
   function bundleCopy(record: ManagedBundle, request: PrettyRequest, read: () => Promise<string>): Promise<Buffer> {
     const file = prettyFile(request)
     return shared(`bundle ${record.id} ${file}`, async () => {
-      const body = await prettyBody(await read(), request.extension)
+      const body = await prettyBody(await read(), request.extension, request.path)
       // As for its metadata (bundle-cache.ts): a bundle deleted meanwhile
       // keeps no copy, nor does one deleted while it was written.
       if (!await db.getBundle(record.id)) throw new PrettyError(404, 'no-bundle')
@@ -369,7 +371,7 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
   async function npmMade(doc: NpmVersionDocument, request: PrettyRequest, read: () => Promise<string>): Promise<OpenedBlob> {
     const file = prettyFile(request)
     return opened(await shared(doc.private ? `npm ${doc.dist.integrity} ${file}` : `npm ${file}`, async () => {
-      const body = await prettyBody(await read(), request.extension)
+      const body = await prettyBody(await read(), request.extension, request.path)
       if (!doc.private) await keep(() => npm.put(file, body))
       return body
     }))
