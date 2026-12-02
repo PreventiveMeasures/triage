@@ -103,7 +103,7 @@ function enumsOf(program) {
 // it leaves is kept; what it reads starts past a byte order mark, and so do
 // the offsets in its tree. An enum, which stripping blanks, is told among them
 // all the same (enumsOf), so that no fold sets one aside as types alone.
-export function runLines(text) {
+function runLines(text) {
   const shift = text.startsWith('\uFEFF') ? 1 : 0
   const body = text.slice(shift)
   const code = stripTypeScriptTypes(body, { mode: 'strip' })
@@ -146,6 +146,21 @@ const moved = (one, other) => [...one.leading].some(comment => !other.leading.ha
 // hold types alone but for what runs, and no directive steers on one side
 // alone unseen (`moved`); else false, and where the proof throws, as no
 // check should. Asked of a pair not stamped, which always runs some.
+// A declaration file's lines that run, as the proof tells them, but for its own
+// map comment; null for any other file.
+export function declarationRuns(path, text) {
+  return DECLARATION.test(path) ? runLines(withoutOwnMap({ path, text }).text).lines : null
+}
+
+// What a file's lines that run depend on besides its text: a declaration
+// file's name, which its own map comment names, or '' where it is no plain
+// name (withoutOwnMap); null for any other file.
+export function runsName(path) {
+  if (!DECLARATION.test(path)) return null
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  return PLAIN_NAME.test(name) ? name : ''
+}
+
 export function typeOnlyRuns(...pair) {
   const [from, to] = pair.map(withoutOwnMap)
   const sides = [from, to].filter(file => file !== null)

@@ -15,7 +15,7 @@ import { createBundleCache } from '../server-managed/bundle-cache.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createDiskObjectStorage } from '../server-managed/object-storage-disk.ts'
-import { compared, createPrettyCache, opened as openedBody, prettyBody, prettyCopy, stalePrettyRemover } from '../server-managed/pretty-print.ts'
+import { compared, createPrettyCache, opened as openedBody, prettyBody, prettyCopy, prettyFile, stalePrettyRemover } from '../server-managed/pretty-print.ts'
 import { renameDiffOf } from '../server-managed/rename-diff.ts'
 import { createSession } from '../server-managed/session.ts'
 import { MAX_PRETTY_BYTES, prettyExtension } from '../common/pretty-print.js'
@@ -164,6 +164,13 @@ test('a declaration file\'s copy keeps its lines that run, as the type-only proo
   assert.deepEqual(bodyOf(body), { text: "import { a } from 'a';\ndeclare const x: A;\nexport default x;\n", blank: [], runs: [[0, 1], [2, 3]] })
   assert.deepEqual(await prettyCopy(openedBody(body)), bodyOf(body), 'read back as kept')
   assert.equal(bodyOf(await prettyBody(text, 'ts', 'src/x.ts')).runs, undefined, 'none kept for other code')
+  const mapped = `${text}//# sourceMappingURL=x.d.ts.map\n`
+  assert.deepEqual(bodyOf(await prettyBody(mapped, 'ts', 'types/x.d.ts')).runs, [[0, 1], [2, 3]], 'its own map comment among its types')
+  assert.deepEqual(bodyOf(await prettyBody(mapped, 'ts', 'types/y.d.ts')).runs, [[0, 1], [2, 4]], 'another file\'s not')
+  const copy = path => prettyFile({ path, hash: fileHash(text), extension: 'ts' })
+  assert.notEqual(copy('src/x.ts'), copy('types/x.d.ts'), 'kept apart from the same text that is no declaration')
+  assert.notEqual(copy('types/x.d.ts'), copy('types/y.d.ts'), 'and by its name, which its own map comment names')
+  assert.equal(copy('esm/x.d.ts'), copy('cjs/x.d.ts'), 'shared where named alike')
 })
 
 test('an object pretty-prints by its width alone, not kept over lines where the file breaks one after its `{`', async () => {

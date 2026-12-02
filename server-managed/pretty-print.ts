@@ -27,7 +27,7 @@ import { keptBriefly } from './kept-briefly.ts'
 import { loadNpmFiles } from './npm-loads.ts'
 import { type NpmVersionDocument, npmFileText, pathOrder } from './npm-packages.ts'
 import { inTurns } from './queue.ts'
-import { PRETTY_VERSION, type PrettyCopy, prettyFormat } from './pretty-format.js'
+import { PRETTY_VERSION, type PrettyCopy, copyName, prettyFormat } from './pretty-format.js'
 
 // Formats running at once per process, each holding its file's syntax tree,
 // and those waiting their turn past them (a version's files are formatted one
@@ -92,9 +92,10 @@ export function prettyRequest(params: URLSearchParams): PrettyRequest | null {
   return extension !== null && FILE_HASH.test(hash) ? { path, hash, extension } : null
 }
 
-// A copy's name: its file's hash in hex, with the extension it was parsed by.
-export const prettyFile = ({ hash, extension }: PrettyRequest) =>
-  `pretty-v${PRETTY_VERSION}/${Buffer.from(hash.slice('sha512-'.length), 'base64').toString('hex')}.${extension}.br`
+// A copy's name: its file's hash in hex, with the extension it was parsed by,
+// or a declaration file's name (copyName).
+export const prettyFile = ({ path, hash, extension }: PrettyRequest) =>
+  `pretty-v${PRETTY_VERSION}/${Buffer.from(hash.slice('sha512-'.length), 'base64').toString('hex')}.${copyName(path, extension)}.br`
 
 let activeFormats = 0
 const waitingFormats: Array<() => void> = []
