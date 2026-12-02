@@ -3219,7 +3219,9 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   element._setTypes(true)
   assert.match(renderText(element.render()), /export default x<mark class="diff-word">;<\/mark>/u, 'as published, its semicolon told apart')
   state.bundleSourcePretty = 'indented'
-  assert.match(renderText(element.render()), /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
+  const hidden = renderText(element.render())
+  assert.match(hidden, /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
+  assert.match(hidden, /aria-label="Pretty-print"/u, 'its toggle kept, to draw it as published')
   element.path = 'types/v.d.ts'
   assert.match(await paintUntil(element, markup => /Only types changed in this file\./u.test(markup)), /Only types changed in this file\./u,
     'and where its copies read alike, printing leaving none apart')

@@ -1023,10 +1023,11 @@ export class BundleCompareCode extends LitElement {
     const textual = typeof contents.before === 'string' && typeof contents.after === 'string'
     const proof = textual ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : undefined
     const types = proof === true
-    const hidden = () => {
+    // Hidden as published, or as printed (`printing`, `pretty`), its toggle kept to turn printing off.
+    const hidden = (printing = null, pretty = null) => {
       const model = { a: [], b: [], blocks: [], additions: 0, deletions: 0, renamed: 0, marked: new Set(), noEol: { a: false, b: false }, words: new Map() }
-      if (counting) return { pretty: null, hiding: false, model, spacesHidden: false, typesHidden: true }
-      return this._noteDrawn(path, { ...contents, textual, large: false, printing: null, pretty: null, key: null, generated: false, renamed: false, warned: [], hiding: false, changes: null,
+      if (counting) return { pretty, hiding: false, model, spacesHidden: false, typesHidden: true }
+      return this._noteDrawn(path, { ...contents, textual, large: false, printing, pretty, key: null, generated: false, renamed: false, warned: [], hiding: false, changes: null,
         model, whitespace: null, spacesHidden: false, types: true, typesHidden: true })
     }
     if (types && prefs.ignoreTypes) return hidden()
@@ -1037,7 +1038,7 @@ export class BundleCompareCode extends LitElement {
     // Folded, its copies by their own lines that run, as the server printed them: none apart, its types alone changed.
     const printedFolds = proven && prefs.ignoreTypes && printed?.status === 'ready' && printed.runs
       ? remembered(this._printedFolds, path, [...printed.made, printed.runs.runs, printed.runs.otherRuns], () => typeFolds(...printed.made, printed.runs)) : null
-    if (printedFolds === false) return hidden()
+    if (printedFolds === false) return hidden(printing, printed)
     const folds = printedFolds || proven
     const folded = !!folds && prefs.ignoreTypes
     // Folded by its lines that run as published, it is drawn as published.
