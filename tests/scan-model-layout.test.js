@@ -119,6 +119,8 @@ describe('default scan models', () => {
     assert.deepEqual(defaultScanModels('openrouter'), defaults)
     assert.ok(defaults.models.some(model => model.id === 'qwen/qwen4-max'))
     assert.equal(modelName('qwen/qwen4-max'), 'Qwen4 Max')
+    assert.ok(defaults.models.some(model => model.id === 'z-ai/glm-5.4'))
+    assert.equal(modelName('z-ai/glm-5.4'), 'GLM 5.4')
     assert.ok(defaults.models.some(model => model.id === 'deepseek/deepseek-v4-pro'))
     assert.ok(defaults.models.some(model => model.id === 'mistralai/mistral-large-4-0'))
     assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-carbon'))

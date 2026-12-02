@@ -10,6 +10,7 @@ const MODEL_NAMES = new Map([
   ['anthropic/claude-opus-5', 'Claude Opus 5'],
   ['anthropic/claude-sonnet-5', 'Claude Sonnet 5'],
   ['moonshotai/kimi-k3', 'Kimi K3'],
+  ['z-ai/glm-5.4', 'GLM 5.4'],
   ['z-ai/glm-5.3', 'GLM 5.3'],
   ['qwen/qwen3.8-max', 'Qwen3.8 Max'],
   ['qwen/qwen4-max', 'Qwen4 Max'],

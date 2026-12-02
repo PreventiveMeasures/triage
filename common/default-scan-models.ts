@@ -21,6 +21,7 @@ export function defaultScanModels(provider: string | null = null) {
     'google/gemini-4-hydrogen',
     'google/gemma-4-31b-it',
     'x-ai/grok-4.7',
+    'z-ai/glm-5.4',
     'z-ai/glm-5.3',
     'qwen/qwen4-max',
     'deepseek/deepseek-v4.1-flash',
