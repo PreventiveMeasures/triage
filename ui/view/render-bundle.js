@@ -465,10 +465,12 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   </div>`
 }
 
-// Highlighted sources, by integrity, path and whether pretty-printed: their
-// HTML, or null where prism has no language for one or failed. The files
-// opened last, BUNDLE_HIGHLIGHTS_KEPT of them, so reopening one is instant; a
-// viewer shows one at a time, and each is several times its source's size.
+// Highlighted sources, by integrity, path and whether pretty-printed: the
+// text colored and its HTML, or null where prism has no language for it or
+// failed, drawn only over that text, as a JSON file's copies indented and
+// folded share a key. The files opened last, BUNDLE_HIGHLIGHTS_KEPT of them,
+// so reopening one is instant; a viewer shows one at a time, and each is
+// several times its source's size.
 const BUNDLE_HIGHLIGHTS_KEPT = 16
 const _bundleHighlightCache = new Map()
 const _bundleHighlightPending = new Set()
@@ -596,22 +598,27 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
   const digits = String(lineCount).length
   const lang = langForPath(path, details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined, content)
   const cacheKey = `${details?.integrity ?? ''}\0${path}${pretty ? '\0pretty' : ''}`
-  // Highlighted in the background on first sight, rendered again once done.
-  if (lang && !_bundleHighlightCache.has(cacheKey) && !_bundleHighlightPending.has(cacheKey)) {
+  const kept = _bundleHighlightCache.get(cacheKey)
+  const colored = kept?.content === content
+  // Highlighted in the background on first sight of this text, rendered
+  // again once done; one highlighted meanwhile of another text under its
+  // key, as the toggle went on, is highlighted again as it lands.
+  if (lang && !colored && !_bundleHighlightPending.has(cacheKey)) {
     _bundleHighlightPending.add(cacheKey)
     ;(async () => {
       const highlightedHtml = await prismHighlight(content, lang, bundleSourceLinkResolver(details, path))
-      _bundleHighlightCache.set(cacheKey, typeof highlightedHtml === 'string' ? controlMarkup(highlightedHtml) : null)
+      _bundleHighlightCache.delete(cacheKey)
+      _bundleHighlightCache.set(cacheKey, { content, html: typeof highlightedHtml === 'string' ? controlMarkup(highlightedHtml) : null })
       if (_bundleHighlightCache.size > BUNDLE_HIGHLIGHTS_KEPT) _bundleHighlightCache.delete(_bundleHighlightCache.keys().next().value)
       _bundleHighlightPending.delete(cacheKey)
       if (shownSource(path)) render()
     })()
   }
-  const highlighted = _bundleHighlightCache.get(cacheKey)
+  const highlighted = colored ? kept.html : null
   // Read again last, as the files opened last are kept.
-  if (_bundleHighlightCache.has(cacheKey)) {
+  if (colored) {
     _bundleHighlightCache.delete(cacheKey)
-    _bundleHighlightCache.set(cacheKey, highlighted)
+    _bundleHighlightCache.set(cacheKey, kept)
   }
   // The gutter is drawn again only where anything a row shows changed
   // (`guard`), each line's dot told by its severity and findings: a large
