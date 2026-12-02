@@ -150,8 +150,6 @@ export const ReviewTab = Base => class extends Base {
     if (!this._routed || !this._base || !this._context) return
     managedHistory?.replaceRoute(this._shownRoute())
   }
-  // A version a base is, as read for it (loadNpmVersion).
-  _readVersion(name, spec) { return loadNpmVersion(name, spec) }
   // What a base load is for: the version, `target`, both patches and the session.
   _baseKeyOf(target) { return JSON.stringify([this.entry.integrity, target, this._patch, this._basePatch, this.session?.id, this.session?.role]) }
   // Pending requests and saves given up, for a new base or context.
@@ -172,7 +170,7 @@ export const ReviewTab = Base => class extends Base {
       if (this._baseKey !== key) return
       if (latest) [target, this._basePatch] = [targetOf(latest.basePackage, latest.baseVersion), latest.basePatchHash ?? null]
       const parsed = target === '(empty)' ? null : parseNpmPackageInput(target)
-      const loaded = parsed ? await this._readVersion(parsed.name, parsed.spec ?? 'latest') : null
+      const loaded = parsed ? await loadNpmVersion(parsed.name, parsed.spec ?? 'latest') : null
       const base = loaded && this._basePatch ? { ...await loadPatchedNpmVersion(loaded.entry, { hash: this._basePatch }, { signal }), npm: loaded.details.npm }
         : loaded?.details ?? EMPTY_REVIEW_BASE
       const reviewed = await other
@@ -398,25 +396,29 @@ export const ReviewTab = Base => class extends Base {
       }
     }
   }
-  async _change(change) {
-    if (this._blocked || this._pendingSaves.length > 0 || this._loading || !this._writable) return null
-    if (change.action === 'continue') return this._continue(change.reviewId, change.revision)
+  // Whether a change may be asked now: none while another is saved or the reviews are read.
+  get _askable() { return !this._blocked && this._pendingSaves.length === 0 && !this._loading && this._writable }
+  // A change asked (`ask()`'s `{ context, change }`, as dependencyReviews
+  // takes them; null for none), its review told to `apply`: that review, else
+  // null, why said (`_error`).
+  async _ask(ask, apply) {
+    if (!this._askable) return null
     const key = this._key
     this._saving = true; this._error = null
     try {
-      if (change.action === 'publish' && change.finalStatus && this._continuation) {
-        const continued = await this._persistContinuation()
-        if (!continued) return null
-        change = { ...change, reviewId: continued.id, revision: continued.revision }
-      }
-      const subject = this._reviews.find(review => review.id === change.reviewId) ?? this._context
-      const { review } = await dependencyReviews(this._asked(subject), change, this.session.csrfToken, this._controller.signal)
+      const asked = await ask()
+      if (!asked || key !== this._key) return null
+      const { review } = await dependencyReviews(asked.context, asked.change, this.session.csrfToken, this._controller.signal)
       if (key !== this._key) return null
-      if (change.action === 'publish' && change.finalStatus) this._published({ review })
-      else { this._putReview(review); this._rememberBase() }
+      apply(review)
       return review
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message; return null }
     finally { if (key === this._key) this._saving = false }
+  }
+  _change(change) {
+    if (change.action === 'continue') return Promise.resolve(this._askable ? this._continue(change.reviewId, change.revision) : null)
+    const subject = this._reviews.find(review => review.id === change.reviewId) ?? this._context
+    return this._ask(() => ({ context: this._asked(subject), change }), review => { this._putReview(review); this._rememberBase() })
   }
   _saveFile(file) {
     if (!this._canEdit || this._saving || this._loading) return null
@@ -457,27 +459,21 @@ export const ReviewTab = Base => class extends Base {
       this._publishRevision = review.revision; this._panel = 'publish'
     } finally { this._finalizing = false }
   }
-  _publish() {
-    if (!this._canPublish) return
-    return this._change({ action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
-      finalStatus: this._finalStatus, finalComment: this._finalComment })
-  }
-  // The publication _publish asks for, as several are asked at once
-  // (pull-dependency-review.js): `{ context, change }` as dependencyReviews
-  // takes them, a continuation saved first as a draft of its own; null where
-  // none may be asked. Its answer told to _published.
+  _publish() { return this._ask(() => this._publication(), review => this._published({ review })) }
+  // The publication the publish panel asks for, as one alone or several
+  // together ask it (pull-dependency-review.js): `{ context, change }` as
+  // dependencyReviews takes them, a continuation saved first as a draft of
+  // its own; null where none may be asked.
   async _publication() {
     if (!this._canPublish) return null
-    let { id: reviewId } = this._activeReview, revision = this._publishRevision
-    const { _finalStatus: finalStatus, _finalComment: finalComment } = this
-    const teamIds = [...this._selectedTeams]
-    if (finalStatus && this._continuation) {
+    let change = { action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
+      finalStatus: this._finalStatus, finalComment: this._finalComment }
+    if (change.finalStatus && this._continuation) {
       const continued = await this._persistContinuation()
       if (!continued) return null
-      ;({ id: reviewId, revision } = continued)
+      change = { ...change, reviewId: continued.id, revision: continued.revision }
     }
-    const subject = this._reviews.find(review => review.id === reviewId) ?? this._context
-    return { context: this._asked(subject), change: { action: 'publish', reviewId, revision, teamIds, finalStatus, finalComment } }
+    return { context: this._asked(this._reviews.find(review => review.id === change.reviewId) ?? this._context), change }
   }
   // A publication answered, `{ review }`, or `{ error }`: whether it was
   // published, shown so where it is of the versions shown.

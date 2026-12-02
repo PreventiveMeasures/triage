@@ -15,11 +15,12 @@ import { reviewBase } from './npm-delta.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { NEXT_ICON } from './lit-icons.js'
-import { publishDependencyReviews } from './client-managed.js'
+import { prefetchNpmPackage, publishDependencyReviews } from './client-managed.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
 
-const LOADS_AT_ONCE = 4
+// Versions read at once, each with the one it is against: as many reads as the server loads at once (npm-loads.ts).
+const LOADS_AT_ONCE = 2
 const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 
 class PackageReview extends ReviewTab(class {}) {
@@ -46,16 +47,10 @@ class PackageReview extends ReviewTab(class {}) {
       ...this.target ? { reviewPackage: this.target.name, reviewSpec: this.target.version } : {}, ...this._patch ? { patch: this._patch } : {} }
   }
   dispose() { this._controller.abort(); this._cancelSaves(); this._key = this._baseKey = null }
-  // Its base read while it is (`_ahead`), for _loadBase to take.
-  _readVersion(name, spec) {
-    const ahead = this._ahead
-    this._ahead = null
-    return ahead?.name === name && ahead.spec === spec ? ahead.read : loadNpmVersion(name, spec)
-  }
   async load() {
     this._started = true; this._baseError = null; this._baseKey = null
-    this._ahead = this.target ? { name: this.target.name, spec: this.target.version, read: loadNpmVersion(this.target.name, this.target.version) } : null
-    this._ahead?.read.catch(() => {})
+    // Its base read meanwhile, for _loadBase to take.
+    if (this.target) void prefetchNpmPackage(this.target.name, this.target.version)
     try {
       ({ entry: this.entry, details: this.details } = await loadNpmVersion(this.pkg.name, this.pkg.version))
       await this._loadBase(this.target ? `${this.target.name}@${this.target.version}` : '(empty)')
@@ -140,10 +135,9 @@ export class PullDependencyReview extends LitElement {
     this._selectedTeams = teams
     for (const unit of this._units.values()) unit._selectedTeams = teams
   }
-  // Each draft's saved and its final verdict asked for, all at once.
   async _beginPublish() {
     if (this._blocked) return
-    await Promise.all(this._drafts.map(unit => unit._beginPublish()))
+    for (const unit of this._drafts) await unit._beginPublish()
     const teams = this._drafts[0]?._teams
     if (!teams) return
     this._pickTeams(this._selectedTeams ?? new Set(teams.length === 1 ? [teams[0].id] : []))
@@ -157,14 +151,18 @@ export class PullDependencyReview extends LitElement {
   // Those publishable published in one request (POST /api/npm/reviews/publish),
   // each told its own answer.
   async _publishAll() {
-    const units = this._drafts.filter(unit => this._publishable(unit))
+    const units = this._drafts.filter(unit => this._publishable(unit) && unit._askable)
     if (this._publishing || units.length === 0) return
     this._publishing = true
     let published = 0
     try {
-      const asked = (await Promise.all(units.map(async unit => ({ unit, key: unit._key, publication: await unit._publication() })))).filter(one => one.publication)
-      const signal = this._controller.signal
-      const results = asked.length > 0 ? await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, signal) : []
+      // Each one's continuation saved first, one at a time, as each loads both its versions.
+      const asked = []
+      for (const unit of units) {
+        const publication = await unit._publication()
+        if (publication) asked.push({ unit, key: unit._key, publication })
+      }
+      const results = asked.length > 0 ? await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal) : []
       for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(results[at])) published++
     } catch (error) {
       if (error.name === 'AbortError') return

@@ -60,6 +60,7 @@ export function probeSession(...args) { return call('probeSession', args) }
 export function probeTeams(...args) { return call('probeTeams', args) }
 export function fetchManagedBundleCatalog(...args) { return call('fetchManagedBundleCatalog', args) }
 export function fetchNpmPackage(...args) { return call('fetchNpmPackage', args) }
+export function prefetchNpmPackage(...args) { return call('prefetchNpmPackage', args) }
 export function fetchRepositoryCode(...args) { return call('fetchRepositoryCode', args) }
 export function fetchBrowsableRepositories(...args) { return call('fetchBrowsableRepositories', args) }
 export function fetchRepositoryRefs(...args) { return call('fetchRepositoryRefs', args) }

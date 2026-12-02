@@ -30,6 +30,8 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {}, fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {},
   fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {}, fetchPullDependencies() {}, fetchPullDependenciesOf() {},
   dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) }, discardDependencyReview() {}, latestDependencyReview() {},
+  // Versions read ahead, as a review's base is.
+  prefetchNpmPackage: (name, version) => { versionsRead.push(`ahead ${name}@${version}`) },
   // Drafts published together, one request: each noted as one alone would be.
   publishDependencyReviews: (publications, csrfToken) => {
     batches.push(publications)
@@ -219,22 +221,20 @@ test('drafts published together, one refused: the others published, it a draft s
   assert.equal(element._panel, 'publish', 'left open for the one refused')
 })
 
-test('each version is read with its base at once, the base read once; four versions at once; each one\'s files checked worked out once for its review and files', async () => {
-  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: ['a', 'b', 'c', 'd', 'e'].map(name => ({ name, version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 })) }] })
+test('each version is read with its base read ahead at once, two at a time; each one\'s files checked worked out once for its review and files', async () => {
+  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: ['a', 'b', 'c'].map(name => ({ name, version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 })) }] })
   stored = []
   versionsRead.length = 0
   versionsHeld = Promise.withResolvers()
   const element = page()
   element.willUpdate()
   await settle()
-  assert.deepEqual(versionsRead, ['a@1.0.0', 'a@2.0.0', 'b@1.0.0', 'b@2.0.0', 'c@1.0.0', 'c@2.0.0', 'd@1.0.0', 'd@2.0.0'], 'four of them, each with its base, none waiting on another')
+  assert.deepEqual(versionsRead, ['ahead a@1.0.0', 'a@2.0.0', 'ahead b@1.0.0', 'b@2.0.0'], 'two of them, each base asked for as the version is')
   versionsHeld.resolve()
   versionsHeld = null
   const units = await loaded(element)
-  assert.equal(versionsRead.filter(read => read === 'a@1.0.0').length, 1, 'its base read once')
-  assert.equal(versionsRead.length, 10)
+  assert.deepEqual(versionsRead.filter(read => read.startsWith('a@')), ['a@2.0.0', 'a@1.0.0'], 'its base read as read ahead, after it')
   assert.equal(units.a._summary, units.a._summary, 'the same, worked out once')
   await units.a._setFileStatus('index.js', 'accept')
   assert.equal(units.a._summary.checkedFiles, 1, 'worked out again for the review saved')
 })
-

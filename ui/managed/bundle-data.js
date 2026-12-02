@@ -435,6 +435,9 @@ export function fetchRepositoryPulseItems(repoId, weeks, { from, to = null, auth
 export function fetchNpmPackage(name, version, { signal, patch = null } = {}) {
   return requestNpm('package', { name, version, ...patchParams(patch) }, signal)
 }
+// A version read ahead of the fetchNpmPackage that takes it, as a review
+// reads the one it is against while it reads the one reviewed.
+export const prefetchNpmPackage = (name, version) => { prefetch(`/api/npm/package?${new URLSearchParams({ name, version })}`) }
 
 export function fetchNpmVersions(name, { signal } = {}) {
   return requestNpm('versions', { name }, signal)
