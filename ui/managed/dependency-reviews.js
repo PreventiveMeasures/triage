@@ -50,3 +50,18 @@ export function dependencyReviews(context, change, csrfToken, signal) {
   const params = new URLSearchParams(Object.entries(context).filter(([, value]) => value !== null))
   return requestReview(change ? '' : `?${params}`, signal, `${change ? 'save' : 'load'} reviews`, change && { ...context, ...change }, csrfToken)
 }
+// Drafts published together (POST /api/npm/reviews/publish), each `{ context,
+// change }` as dependencyReviews takes one, as many a request as the server
+// takes: each one's `{ review }`, or `{ error }`, why not, in their order.
+const PUBLISHED_AT_ONCE = 200
+export async function publishDependencyReviews(publications, csrfToken, signal) {
+  const results = []
+  for (let from = 0; from < publications.length; from += PUBLISHED_AT_ONCE) {
+    const reviews = publications.slice(from, from + PUBLISHED_AT_ONCE).map(({ context, change }) => ({ ...context, ...change }))
+    const answer = await requestReview('/publish', signal, 'publish reviews', { reviews }, csrfToken)
+    for (const result of answer.results) {
+      results.push(result.review ? { review: result.review } : { error: ERRORS[result.error] ?? `Could not publish the review (${result.status}).` })
+    }
+  }
+  return results
+}

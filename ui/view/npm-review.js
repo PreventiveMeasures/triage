@@ -16,6 +16,9 @@ import { reviewView } from './bundle-compare-prefs.js'
 import './bundle-selector.js'
 import './mode-switch.js'
 
+// A review's entries where none is shown, the same each time (`_summary`).
+const NO_ENTRIES = Object.freeze([])
+
 export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
 export const EMPTY_REVIEW_BASE = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
 // A review's context: its version, as `patch` changes it where given,
@@ -81,7 +84,15 @@ export const ReviewTab = Base => class extends Base {
   get _unsaved() { return this._pendingSaves.length > 0 || this._dirtyFiles.length > 0 }
   get _draftStarted() { return this._canEdit && (this._unsaved || this._activeReview && !this._continuation
     || this._continuation && this._publishRevision != null && !this._unchangedContinuation) }
-  get _summary() { return summarizeReview(this._shownReview?.entries ?? [], this._files, this._nonTextFiles) }
+  // Worked out once for the review shown and the files compared, as a page of
+  // many versions asks for each one's often (pull-dependency-review.js).
+  get _summary() {
+    const entries = this._shownReview?.entries ?? NO_ENTRIES, held = this._summaryHeld
+    if (held?.entries === entries && held.files === this._files && held.nonText === this._nonTextFiles) return held.summary
+    const summary = summarizeReview(entries, this._files, this._nonTextFiles)
+    this._summaryHeld = { entries, files: this._files, nonText: this._nonTextFiles, summary }
+    return summary
+  }
   get _securityLimit() { return this.source?.reviewVerdictLimit?.(this.entry, this._base) ?? 'accept' }
   get _allowedVerdicts() {
     const entries = new Map((this._shownReview?.entries ?? []).map(entry => [entry.file, entry]))
@@ -139,6 +150,8 @@ export const ReviewTab = Base => class extends Base {
     if (!this._routed || !this._base || !this._context) return
     managedHistory?.replaceRoute(this._shownRoute())
   }
+  // A version a base is, as read for it (loadNpmVersion).
+  _readVersion(name, spec) { return loadNpmVersion(name, spec) }
   // What a base load is for: the version, `target`, both patches and the session.
   _baseKeyOf(target) { return JSON.stringify([this.entry.integrity, target, this._patch, this._basePatch, this.session?.id, this.session?.role]) }
   // Pending requests and saves given up, for a new base or context.
@@ -159,7 +172,7 @@ export const ReviewTab = Base => class extends Base {
       if (this._baseKey !== key) return
       if (latest) [target, this._basePatch] = [targetOf(latest.basePackage, latest.baseVersion), latest.basePatchHash ?? null]
       const parsed = target === '(empty)' ? null : parseNpmPackageInput(target)
-      const loaded = parsed ? await loadNpmVersion(parsed.name, parsed.spec ?? 'latest') : null
+      const loaded = parsed ? await this._readVersion(parsed.name, parsed.spec ?? 'latest') : null
       const base = loaded && this._basePatch ? { ...await loadPatchedNpmVersion(loaded.entry, { hash: this._basePatch }, { signal }), npm: loaded.details.npm }
         : loaded?.details ?? EMPTY_REVIEW_BASE
       const reviewed = await other
@@ -399,12 +412,8 @@ export const ReviewTab = Base => class extends Base {
       const subject = this._reviews.find(review => review.id === change.reviewId) ?? this._context
       const { review } = await dependencyReviews(this._asked(subject), change, this.session.csrfToken, this._controller.signal)
       if (key !== this._key) return null
-      this._putReview(review)
-      if (change.action === 'publish' && change.finalStatus && sameReviewContext(review, this._context)) {
-        this._selectedReview = review.id; this._panel = null
-        this._editors.clear(); this._notice = 'Published. Verdicts and notes are now frozen.'
-      }
-      this._rememberBase()
+      if (change.action === 'publish' && change.finalStatus) this._published({ review })
+      else { this._putReview(review); this._rememberBase() }
       return review
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message; return null }
     finally { if (key === this._key) this._saving = false }
@@ -452,6 +461,35 @@ export const ReviewTab = Base => class extends Base {
     if (!this._canPublish) return
     return this._change({ action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
       finalStatus: this._finalStatus, finalComment: this._finalComment })
+  }
+  // The publication _publish asks for, as several are asked at once
+  // (pull-dependency-review.js): `{ context, change }` as dependencyReviews
+  // takes them, a continuation saved first as a draft of its own; null where
+  // none may be asked. Its answer told to _published.
+  async _publication() {
+    if (!this._canPublish) return null
+    let { id: reviewId } = this._activeReview, revision = this._publishRevision
+    const { _finalStatus: finalStatus, _finalComment: finalComment } = this
+    const teamIds = [...this._selectedTeams]
+    if (finalStatus && this._continuation) {
+      const continued = await this._persistContinuation()
+      if (!continued) return null
+      ;({ id: reviewId, revision } = continued)
+    }
+    const subject = this._reviews.find(review => review.id === reviewId) ?? this._context
+    return { context: this._asked(subject), change: { action: 'publish', reviewId, revision, teamIds, finalStatus, finalComment } }
+  }
+  // A publication answered, `{ review }`, or `{ error }`: whether it was
+  // published, shown so where it is of the versions shown.
+  _published({ review, error }) {
+    if (error) { this._error = error; return false }
+    this._putReview(review)
+    if (sameReviewContext(review, this._context)) {
+      this._selectedReview = review.id; this._panel = null
+      this._editors.clear(); this._notice = 'Published. Verdicts and notes are now frozen.'
+    }
+    this._rememberBase()
+    return true
   }
   render() {
     if (!this.entry?.npm || !this.details) return nothing

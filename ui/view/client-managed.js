@@ -180,4 +180,5 @@ export function dependencyReviews(...args) { return call('dependencyReviews', ar
 export function myDependencyReviews(...args) { return call('myDependencyReviews', args) }
 export function teamDependencyReviews(...args) { return call('teamDependencyReviews', args) }
 export function discardDependencyReview(...args) { return call('discardDependencyReview', args) }
+export function publishDependencyReviews(...args) { return call('publishDependencyReviews', args) }
 export function latestDependencyReview(...args) { return call('latestDependencyReview', args) }

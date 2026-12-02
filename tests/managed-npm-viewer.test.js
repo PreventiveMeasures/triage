@@ -512,3 +512,28 @@ test('an entry point the server found binary wears no license icon, whatever its
   assert.deepEqual(icons([['LICENSE', 4, null, 'sha512-x'], ['index.d.ts', 1, 'x']]), ['generic', 'ts'])
   assert.deepEqual(icons([['LICENSE', 3, 'MIT'], ['index.d.ts', 1, 'x']]), ['license', 'ts'], 'the same name as text')
 })
+
+test('a version asked for again while it is read, private or not, is read once between them; one that may be given up reads its own; another session reads it anew', async () => {
+  const held = Promise.withResolvers()
+  answer = (name, version) => held.promise.then(() => ({ ...data, private: true, name, version }))
+  const [one, two] = [loadNpmVersion('@scope/private', '1.0.0'), loadNpmVersion('@scope/private', '1.0.0')]
+  const given = loadNpmVersion('@scope/private', '1.0.0', { signal: new AbortController().signal })
+  assert.equal(requests.length, 2, 'one between them, one of its own')
+  held.resolve()
+  assert.equal((await one).entry.integrity, (await two).entry.integrity)
+  await given
+  // Read, a private one not kept: read again when next asked.
+  answer = (name, version) => Promise.resolve({ ...data, private: true, name, version })
+  await loadNpmVersion('@scope/private', '1.0.0')
+  assert.equal(requests.length, 3)
+  // Asked meanwhile in another session: read anew.
+  const later = Promise.withResolvers()
+  answer = (name, version) => later.promise.then(() => ({ ...data, private: true, name, version }))
+  const before = loadNpmVersion('@scope/private', '1.0.0')
+  state.managedSession = { id: 'another', role: 'view' }
+  const after = loadNpmVersion('@scope/private', '1.0.0')
+  later.resolve()
+  await Promise.all([before, after])
+  assert.equal(requests.length, 5)
+})
+

@@ -15,10 +15,11 @@ import { reviewBase } from './npm-delta.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { NEXT_ICON } from './lit-icons.js'
+import { publishDependencyReviews } from './client-managed.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
 
-const LOADS_AT_ONCE = 2
+const LOADS_AT_ONCE = 4
 const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 
 class PackageReview extends ReviewTab(class {}) {
@@ -45,8 +46,16 @@ class PackageReview extends ReviewTab(class {}) {
       ...this.target ? { reviewPackage: this.target.name, reviewSpec: this.target.version } : {}, ...this._patch ? { patch: this._patch } : {} }
   }
   dispose() { this._controller.abort(); this._cancelSaves(); this._key = this._baseKey = null }
+  // Its base read while it is (`_ahead`), for _loadBase to take.
+  _readVersion(name, spec) {
+    const ahead = this._ahead
+    this._ahead = null
+    return ahead?.name === name && ahead.spec === spec ? ahead.read : loadNpmVersion(name, spec)
+  }
   async load() {
     this._started = true; this._baseError = null; this._baseKey = null
+    this._ahead = this.target ? { name: this.target.name, spec: this.target.version, read: loadNpmVersion(this.target.name, this.target.version) } : null
+    this._ahead?.read.catch(() => {})
     try {
       ({ entry: this.entry, details: this.details } = await loadNpmVersion(this.pkg.name, this.pkg.version))
       await this._loadBase(this.target ? `${this.target.name}@${this.target.version}` : '(empty)')
@@ -83,10 +92,14 @@ export class PullDependencyReview extends LitElement {
     this._units = new Map()
     this._selected = null; this._panel = null; this._includePartial = false; this._selectedTeams = null; this._publishing = false; this._notice = ''
     this._notify = pull => { if (!pull || (pull.repoId === this.pull?.repoId && pull.number === this.pull?.number)) this.requestUpdate() }
+    // Its publication given up as it leaves.
+    this._controller = new AbortController()
   }
   connectedCallback() { super.connectedCallback(); this._unsubscribe = subscribePullDependencies(this._notify) }
   disconnectedCallback() {
     super.disconnectedCallback()
+    this._controller.abort()
+    this._controller = new AbortController()
     this._unsubscribe?.()
     for (const unit of this._units.values()) unit.dispose()
   }
@@ -127,9 +140,10 @@ export class PullDependencyReview extends LitElement {
     this._selectedTeams = teams
     for (const unit of this._units.values()) unit._selectedTeams = teams
   }
+  // Each draft's saved and its final verdict asked for, all at once.
   async _beginPublish() {
     if (this._blocked) return
-    for (const unit of this._drafts) await unit._beginPublish()
+    await Promise.all(this._drafts.map(unit => unit._beginPublish()))
     const teams = this._drafts[0]?._teams
     if (!teams) return
     this._pickTeams(this._selectedTeams ?? new Set(teams.length === 1 ? [teams[0].id] : []))
@@ -140,13 +154,21 @@ export class PullDependencyReview extends LitElement {
     for (const unit of this._units.values()) unit._panel = null
     this.querySelector(':scope > dialog')?.close?.(); this._panel = null
   }
+  // Those publishable published in one request (POST /api/npm/reviews/publish),
+  // each told its own answer.
   async _publishAll() {
     const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return
     this._publishing = true
     let published = 0
     try {
-      for (const unit of units) if (await unit._publish()) published++
+      const asked = (await Promise.all(units.map(async unit => ({ unit, key: unit._key, publication: await unit._publication() })))).filter(one => one.publication)
+      const signal = this._controller.signal
+      const results = asked.length > 0 ? await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, signal) : []
+      for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(results[at])) published++
+    } catch (error) {
+      if (error.name === 'AbortError') return
+      for (const unit of units) unit._error = error.message
     } finally { this._publishing = false }
     // Its copy button tells them once read again.
     staleReviews([{ repoId: this.pull.repoId, number: this.pull.number }])

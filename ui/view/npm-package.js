@@ -103,7 +103,10 @@ const packageData = new Map()
 // row, on a render scheduled for then, not on every render.
 const DATA_RETRY_MS = 10_000
 const DATA_RETRY_MAX_MS = 5 * 60_000
-const sessionKept = keptForSession(keptVersions, packageData)
+// The versions being read for readers that give none up, by `name@spec`,
+// the session's alone (loadNpmVersion).
+const reading = new Map()
+const sessionKept = keptForSession(keptVersions, packageData, reading)
 
 function keep(entry, details) {
   const kept = sessionKept()
@@ -120,12 +123,21 @@ export async function loadNpmVersion(name, spec, options) {
     keep(kept.entry, kept.details)
     return kept
   }
-  const data = await fetchNpmPackage(name, spec, options)
-  const entry = npmPackageEntry(data)
-  const details = npmPackageDetails(entry, data)
-  if (!entry.npm.private) keep(entry, details)
-  keepKnown(data)
-  return { entry, details }
+  // One read for every reader asking for it meanwhile, but one that may give
+  // it up (`signal`), which reads its own.
+  const key = `${name}@${spec}`
+  if (!options?.signal && reading.has(key)) return reading.get(key)
+  const read = (async () => {
+    const data = await fetchNpmPackage(name, spec, options)
+    const entry = npmPackageEntry(data)
+    const details = npmPackageDetails(entry, data)
+    if (!entry.npm.private) keep(entry, details)
+    keepKnown(data)
+    return { entry, details }
+  })()
+  if (options?.signal) return read
+  reading.set(key, read)
+  try { return await read } finally { if (reading.get(key) === read) reading.delete(key) }
 }
 
 // A version's files as a pnpm patch changes them (`patch` as a review's route
