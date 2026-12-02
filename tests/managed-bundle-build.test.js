@@ -557,13 +557,14 @@ test('a lockfile’s build keeps what it downloads of npm in its instance’s di
       'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, Object.fromEntries(packages.map(pkg => [`node_modules/${pkg.doc.name}`, locked(pkg)]))) }
   }
   const build = (tree, instanceDir = dir) => buildStasisLockfile({ input: { repoId: 1, commit, config: 'stasis.config.json' }, github: 'org/repo', token: null, instanceDir }, projectClient(tree))
-  const asked = () => calls.splice(0).map(({ url }) => url.slice('https://registry.npmjs.org/'.length))
+  // Sorted: a version's document and its tarball are asked for at once, so npm sees them in either order.
+  const asked = () => calls.splice(0).map(({ url }) => url.slice('https://registry.npmjs.org/'.length)).toSorted()
   assert.deepEqual((await build(project(tool))).map(one => one.name), ['tool'])
-  assert.deepEqual(asked(), ['tool/1.0.0', 'tool/-/tool-1.0.0.tgz'], 'its version’s document and its tarball')
+  assert.deepEqual(asked(), ['tool/-/tool-1.0.0.tgz', 'tool/1.0.0'], 'its version’s document and its tarball')
   assert.deepEqual((await build(project(tool))).map(one => one.name), ['tool'])
   assert.deepEqual(asked(), [], 'the next build there asks npm for nothing')
   assert.deepEqual((await build(project(tool, other))).map(one => one.name), ['other', 'tool'])
-  assert.deepEqual(asked(), ['other/1.0.0', 'other/-/other-1.0.0.tgz'], 'nor for what it holds of another’s')
+  assert.deepEqual(asked(), ['other/-/other-1.0.0.tgz', 'other/1.0.0'], 'nor for what it holds of another’s')
   await build(project(tool), null)
   assert.equal(asked().length, 2, 'with no directory, nothing is kept, as before')
   // A bundle's build reads and keeps them there too.
