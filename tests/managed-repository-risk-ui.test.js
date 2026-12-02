@@ -150,6 +150,13 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
     'each account in its standing\'s color, as the package\'s page tints it')
   assert.match(deprecated, /data-tooltip=Deprecated · Critical\nnpm marks this version deprecated\.\nnpm says: Use new instead /u)
   assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
+  // A deep file's path takes the row, its value beneath, as beside it neither would read; a short one's beside it.
+  const deep = 'vendor/flatmap-stream/dist/compiled/esm/internal/adapters.min.js'
+  page._apply({ type: 'risk', name: 'evil', version: '1.0.0', published: null, severity: 'high', score: 50, findings: [
+    { id: 'held-runs-code', severity: 'high', files: [{ path: 'lib/run.js', kinds: ['eval'] }, { path: deep, kinds: ['eval'] }], count: 2 }] })
+  const [deepRuns] = items('evil')
+  assert.match(deepRuns, /<span class="advisory-tip-label"><code>lib\/run\.js<\/code><\/span><span>eval<\/span>/u, 'a short path beside its value')
+  assert.match(deepRuns, new RegExp(String.raw`<span class="advisory-tip-label is-wide"><code>${deep.replaceAll('.', '\\.')}</code></span><span class="advisory-tip-wide">eval</span>`, 'u'), 'a deep one across, its value beneath')
 })
 
 test('an advisory\'s title tells in its tooltip all its id\'s does, however wide it shows', () => {

@@ -1300,7 +1300,8 @@ const DISMISSERS = { 'grace-hopper': { id: 'fixture-grace', login: 'grace-hopper
 const LEFT_PAD_FINDINGS: [string, string, object][] = [['deprecated', 'critical', { message: 'Use String.prototype.padStart()' }], ['popularity', 'high', { tier: 31_000 }],
   ['publisher', 'high', { was: 'stevemao', now: 'azer', wasStanding: 'maintainer', nowStanding: 'new' }]]
 const EVENT_STREAM_FINDINGS: [string, string, object][] = [['held-exfiltration', 'critical', { files: [{ path: 'lib/flatmap.js', services: ['webhook-site'] }], count: 1 }],
-  ['held-runs-code', 'high', { files: [{ path: 'lib/flatmap.js', kinds: ['function', 'child-process'] }, { path: 'index.js', kinds: ['eval'] }], count: 7 }],
+  ['held-runs-code', 'high', { files: [{ path: 'lib/flatmap.js', kinds: ['function', 'child-process'] }, { path: 'index.js', kinds: ['eval'] },
+    { path: 'vendor/flatmap-stream/dist/compiled/esm/internal/stream-adapters.min.js', kinds: ['child-process', 'eval'] }], count: 7 }],
   ['held-install-scripts', 'high', { scripts: [['postinstall', 'node ./scripts/setup.js']], count: 1 }],
   ['held-obfuscated', 'high', { files: [{ path: 'lib/flatmap.js', names: 312, loop: true }], count: 1 }]]
 
