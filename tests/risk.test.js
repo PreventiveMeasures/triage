@@ -1225,9 +1225,12 @@ test('a regular expression after an if, while, for or with condition\'s `)` read
   assert.deepEqual(told('a; /* if */ if (x) /["]/.test(s); eval(code)\n').runsCode, { eval: [1] }, 'a comment before the keyword')
   for (const division of ["(a) / '/' + eval(code)", "f(a) / '/' + eval(code)", "i++ / '/' + eval(code)", "i-- / '/' + eval(code)", "i++/'/' + eval(code)", "x.if(a) / '/' + eval(code)", "elif (a) / '/' + eval(code)", "if (a) (b) / '/' + eval(code)",
     'obj. if(x) / eval(code) / 2', 'obj./* comment */if(x) / eval(code) / 2', 'obj?.\nwhile(x) / eval(code) / 2', 'obj.// c\nfor(x) / eval(code) / 2',
-    `obj./* ${'c'.repeat(200)} */\n/* d */\n with(x) / eval(code) / 2`]) {
-    assert.deepEqual(told(`${division}\n`).runsCode, { eval: [division.split('\n').length] }, `a division: ${division}`)
+    `obj./* ${'c'.repeat(200)} */\n/* d */\n with(x) / eval(code) / 2`,
+    'a\\u{61}if(x) / eval(code) / 2', 'a\\u{000061}while (x) / eval(code) / 2', 'x\\u{61}in / eval(code) / 2', 'x\\u{61}return / eval(code) / 2',
+    'y = class extends x\\u{61}do {} / eval(code) / 2']) {
+    assert.deepEqual(told(`${division}\n`).runsCode, { eval: [division.split('\n').length] }, `a division, a keyword after a name's character or a braced escape too: ${division}`)
   }
+  assert.deepEqual(told('\\u{61}; if (x) /["]/.test(s); eval(code)\n').runsCode, { eval: [1] }, 'a braced escape before a real condition, a statement apart')
   assert.deepEqual([...jsMatchAll('(a) / b / c')], [], 'a division twice')
   assert.deepEqual([...jsMatchAll('a + /b/; a+++/c/; a - -/d/')].map(([token]) => token), ['/b/', '/c/', '/d/'], 'a regular expression after an odd run of `+` or `-`, an operator')
   assert.deepEqual([...jsMatchAll('if (a) / b /g')].map(([token]) => token), ['/ b /g'], 'a regular expression after a condition')
@@ -1248,6 +1251,9 @@ test('a text read for regular expressions after conditions reads in time as its 
     [`${'/* c */\n'.repeat(1e5)}if(x)/"/;eval(1)\n`, 1e5 + 1],
     [`x.${'/* c */\n'.repeat(1e5)}if(x)/ eval(1) /2\n`, 1e5 + 1],
     [`${'x. if(x) '.repeat(1e5)}\neval(1)\n`, 2],
+    [`a\\u{${'0'.repeat(1e6)}61}if(x) / eval(1) / 2\n`, 1],
+    [`${'a\\u{61}if(x) '.repeat(1e5)}\neval(1)\n`, 2],
+    [`y = class extends x\\u{${'0'.repeat(1e6)}61}do {} / eval(1) / 2\n`, 1],
   ]) {
     const { runsCode } = npmFileRisk('index.js', text, text.length)
     assert.deepEqual(runsCode?.get('eval'), [line], text.slice(0, 20))
