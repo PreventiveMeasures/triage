@@ -1116,7 +1116,9 @@ export class BundleCompareCode extends LitElement {
     // A hit sought here waits while its printed copies, or the renamed names
     // to hide, are coming or failed (_scrollSought).
     if (this._sought?.path === path) this._soughtSettling = pretty?.status === 'loading' || (prefs.ignoreRenames && (changes?.status === 'loading' || changes?.status === 'error'))
-    return this._noteDrawn(path, { ...folded ? contents : { before: shown, after }, textual, large, printing, pretty, key, generated, renamed, warned, hiding, changes, model,
+    // Folded, its whole texts, whose lines its folds pick: its printed copies, where folded by theirs.
+    const whole = printedFolds ? { before: printed.made[0], after: printed.made[1] } : contents
+    return this._noteDrawn(path, { ...folded ? whole : { before: shown, after }, textual, large, printing, pretty, key, generated, renamed, warned, hiding, changes, model,
       whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
   }
 

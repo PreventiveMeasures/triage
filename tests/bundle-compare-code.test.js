@@ -3235,6 +3235,28 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   element._sought = element._soughtRow = null
 })
 
+test('a declaration file folded by its printed lines that run is colored as its printed copies, whose lines its folds pick', async t => {
+  highlighting.markup = code => code.split('\n').map(line => `<b>${line}</b>`).join('\n')
+  t.after(() => { highlighting.markup = null; element._setTypes(false); state.bundleSourcePretty = false })
+  const element = view('types/w.d.ts', [{ 'types/w.d.ts': "import { a } from 'a'\ndeclare const w: {\n  a: A\n}\nexport default w\n" },
+    { 'types/w.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const w: {\n  a: B\n}\nexport default w;\n" }])
+  element.base.managedId = 'b107'
+  element.other.managedId = 'b108'
+  for (const [named, text, runs] of [['b107:types/w.d.ts', "import { a } from 'a';\ndeclare const w: { a: A };\nexport default w;\n", [[0, 1], [2, 3]]],
+    ['b108:types/w.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const w: { a: B };\nexport default w;\n", [[0, 2], [3, 4]]]]) {
+    pretty.set(named, text)
+    copyRuns.set(named, runs)
+  }
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/w.d.ts'), 'ready')
+  element._setTypes(true)
+  state.bundleSourcePretty = 'indented'
+  const colored = await paintUntil(element, markup => /<b>/u.test(markup))
+  assert.match(colored, /Only types here · line 3/u)
+  assert.match(colored, /<span class="diff-num">4<\/span><span class="diff-sign"> <\/span><span class=diff-code><b>export default w;<\/b>/u)
+  assert.doesNotMatch(colored, /<b> {2}a: [AB]<\/b>/u, 'no line of the file as published')
+})
+
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {
   t.after(() => { element._setTypes(false) })
   // As Review's base where it has none (npm-review.js EMPTY_REVIEW_BASE).
