@@ -51,6 +51,8 @@ const PER_PAGE = 100
 const MAX_PAGES = 20
 // A page holds each advisory's whole text: given longer than githubJson's.
 const PAGE_TIMEOUT_MS = 20_000
+// Whether one is listed (listsAlerts): as long as githubJson gives a read.
+const LISTED_TIMEOUT_MS = 10_000
 const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/u
 const SEVERITIES = new Map([['critical', 'critical'], ['high', 'high'], ['medium', 'moderate'], ['moderate', 'moderate'], ['low', 'low']])
 // A path from a repository's root, as git takes one: no empty, `.` or `..`
@@ -113,11 +115,11 @@ function nextPage(link: string | null): [string, string] | null {
 // (`dependabot-disabled`) or not to be read by the App's installation
 // (`dependabot-app-permission`), as a 404 is, the repository found just
 // before; the rest as githubJson tells them.
-async function askPage(url: string, token: string, fetchImpl: typeof fetch): Promise<{ alerts: unknown[]; link: string | null }> {
+async function askPage(url: string, token: string, fetchImpl: typeof fetch, timeoutMs = PAGE_TIMEOUT_MS): Promise<{ alerts: unknown[]; link: string | null }> {
   const started = Date.now()
   let res: Response
   try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(PAGE_TIMEOUT_MS), redirect: 'error', headers: githubHeaders(token) })
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error', headers: githubHeaders(token) })
   } catch (error) { throw githubUnreachable(error, started) }
   if (res.status === 403) {
     const message = (await res.clone().json().catch(() => null) as { message?: unknown } | null)?.message
@@ -133,6 +135,21 @@ async function askPage(url: string, token: string, fetchImpl: typeof fetch): Pro
   }
   if (!Array.isArray(body)) throw new GithubApiError(502, 'github-malformed')
   return { alerts: body, link: res.headers.get('link') }
+}
+
+// Whether GitHub lists `fullName`'s Dependabot alerts to `token`, a signed-in
+// user's own token of the App's user authorization (dependabot-access.ts), as
+// it does to anyone it lets see them: a security manager, or one whose custom
+// or organization role grants it, as well as one with write, where the App
+// may read them too. A 403 or 404 that isn't a rate limit is a no, but that
+// they are off (`dependabot-disabled`); the rest as askPage tells them. One
+// alert asked, never read.
+export async function listsAlerts(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<boolean> {
+  try { await askPage(`${repoApi(fullName)}/dependabot/alerts?per_page=1`, token, fetchImpl, LISTED_TIMEOUT_MS) } catch (error) {
+    if (error instanceof GithubApiError && error.message === 'dependabot-app-permission') return false
+    throw error
+  }
+  return true
 }
 
 // `fullName`'s alerts in `states`, MAX_PAGES at most, in GitHub's order (the

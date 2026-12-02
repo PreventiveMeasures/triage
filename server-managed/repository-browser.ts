@@ -142,10 +142,11 @@ export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryB
         return token
       }
       // Its Dependabot alerts, with the token of the installation GitHub tells
-      // covers it, where the user's own access lets them see them
+      // covers it, where the user's own access lets them see them, GitHub
+      // asked with their own token where their level doesn't tell
       // (dependabot-access.ts).
       return repositoryReader(repo, user.token, installationToken, getIdentity, fetchImpl, verdictCache(config, user, repo, fetchImpl), renamed).then(reader => ({ ...reader,
-        dependabotAlerts: () => appDependabotAlerts(config, repo, { identity: getIdentity, permission: reader.permission }, fetchImpl) }))
+        dependabotAlerts: () => appDependabotAlerts(config, repo, { identity: getIdentity, permission: reader.permission, userToken: () => user.token }, fetchImpl) }))
     },
   }
 }
