@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
 
-const PRIVATE = ['parsed', 'scriptForm', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'CSS_OPTIONS', 'SCRIPTS']
+const PRIVATE = ['parsed', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'CSS_OPTIONS', 'SCRIPTS']
 const prettyEntry = import.meta.resolve('@preventive/compare/pretty.js')
 const prettyModule = new URL('./src/pretty.js', prettyEntry).href
 registerHooks({
@@ -31,10 +31,11 @@ registerHooks({
 })
 
 const internals = await import(prettyModule)
-const { format, parsed, scriptForm, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, CSS_OPTIONS = PRETTY_OPTIONS, SCRIPTS } = internals
+const { format, parsed, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, CSS_OPTIONS = PRETTY_OPTIONS, SCRIPTS } = internals
 // The empty braces after an import's default the file's form sets aside where the copy drops them: none before 1.2.15.
 const droppedBraces = internals.droppedBraces ?? (() => [])
 const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', prettyEntry).href)
+const { scriptForm } = await import(new URL('./src/form.js', prettyEntry).href)
 const { getOxc } = await import(new URL('./src/oxc.node.js', prettyEntry).href)
 const { MAX_PRETTY_BYTES, prettyExtension, printableSize } = await import('../common/pretty-print.js')
 const { npmFileReadability } = await import('../risk/files/readability.js')
