@@ -4828,7 +4828,7 @@ a.npm-compare-publisher {
    are (repository-risk.css .risk-chip); its title, as text, no wider than
    reads easily; then its rows beneath a rule, their labels pale, a label
    beside a list of lines (its ranges, a line each) by its first. */
-.advisory-tip { display: flex; flex-direction: column; gap: .35rem; min-width: 12rem; max-width: 28rem; }
+.advisory-tip { display: flex; flex-direction: column; gap: .35rem; min-width: 12rem; max-width: 36rem; }
 .advisory-tip-head { display: flex; align-items: baseline; gap: .75rem; }
 .advisory-tip-meta {
   display: flex;
@@ -4857,9 +4857,13 @@ a.npm-compare-publisher {
 }
 .advisory-tip-meta > span + span::before { margin-right: .4rem; content: '·'; }
 .advisory-tip-title { color: var(--text); font-size: .8rem; line-height: 1.35; overflow-wrap: break-word; }
+/* A label as wide as it is, but never so wide its value has no room: that
+   keeps 8rem at least, the label wrapping. One too long for that (a deep
+   file's path, repository-risk-finding.js rowOf) takes the row, its value
+   on a line beneath, a little in. */
 .advisory-tip-rows {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(8rem, 1fr);
   align-items: baseline;
   gap: .2rem .75rem;
   margin-top: .15rem;
@@ -4869,6 +4873,8 @@ a.npm-compare-publisher {
   overflow-wrap: anywhere;
 }
 .advisory-tip-label { color: var(--muted); }
+.advisory-tip-rows > :is(.is-wide, .advisory-tip-wide) { grid-column: 1 / -1; }
+.advisory-tip-wide { margin-top: -.1rem; padding-left: .75rem; }
 /* Its source by its icon (npm's, GitHub's, OSV's, Dependabot's), of the
    text's size, as an advisory's row shows it (.bundle-advisory-source):
    centered on the text's capitals, as an icon by a word reads, not on its
