@@ -9,10 +9,12 @@ import { declarationRuns, runsName } from './type-only-proof.js'
 export const PRETTY_VERSION = 8
 
 // A copy's name but for its file's hash: a declaration file's kept apart by
-// its name, which its lines that run depend on too (runsName).
+// its name, which its lines that run depend on too (runsName), in hex, as a
+// cache key's alphabet takes no `_` (validateCacheKey).
 export function copyName(path, extension) {
   const name = runsName(path)
-  return name === null ? extension : name || `d.${extension}`
+  if (name === null) return extension
+  return name ? `d.${[...name].map(char => char.codePointAt(0).toString(16).padStart(2, '0')).join('')}.${extension}` : `d.${extension}`
 }
 
 // A declaration file's copy keeps its lines that run, as the type-only proof finds a file's, for Compare to fold it by.

@@ -12,6 +12,7 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
 import { bundleIntegrity } from '../server-managed/bundle.ts'
 import { createBundleCache } from '../server-managed/bundle-cache.ts'
+import { validateCacheKey } from '../server-managed/cache-storage.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createDiskObjectStorage } from '../server-managed/object-storage-disk.ts'
@@ -171,6 +172,8 @@ test('a declaration file\'s copy keeps its lines that run, as the type-only proo
   assert.notEqual(copy('src/x.ts'), copy('types/x.d.ts'), 'kept apart from the same text that is no declaration')
   assert.notEqual(copy('types/x.d.ts'), copy('types/y.d.ts'), 'and by its name, which its own map comment names')
   assert.equal(copy('esm/x.d.ts'), copy('cjs/x.d.ts'), 'shared where named alike')
+  assert.equal(validateCacheKey(copy('types/x_y.d.ts')), copy('types/x_y.d.ts'), 'a key, its name holding what keys take not')
+  assert.notEqual(copy('types/x_y.d.ts'), copy('types/x-y.d.ts'))
 })
 
 test('an object pretty-prints by its width alone, not kept over lines where the file breaks one after its `{`', async () => {
