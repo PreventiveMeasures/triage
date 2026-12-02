@@ -1083,8 +1083,8 @@ packages:
       oxfmt:
         optional: true
 
-  '@preventive/deptree@1.5.7':
-    resolution: {integrity: sha512-t19HZ4q+Ryb4Ha6Aa5ntwvVg2OGcLTXYDYRpGww0jmH20EA7xbi3UmpNpkvZNe7xNIS2LB9o2px6O0WPPmHSoQ==, tarball: https://registry.npmjs.org/@preventive/deptree/-/deptree-1.5.7.tgz}
+  '@preventive/deptree@1.5.8':
+    resolution: {integrity: sha512-+WpsmQn5sQMUjaislw2uw4rtw6e502/NwTrIZlxM/UuXBrNqkWXUVPXPyL7/rXUTAVJVrIXP+MyJyF8/dXxoRw==, tarball: https://registry.npmjs.org/@preventive/deptree/-/deptree-1.5.8.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
 
@@ -1861,7 +1861,7 @@ snapshots:
       '@exodus/stasis-core': 1.0.0-rc.11
       '@exodus/stasis-plugins': 1.0.0-rc.11
       '@preventive/archive': 1.5.0
-      '@preventive/deptree': 1.5.7(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)
+      '@preventive/deptree': 1.5.8(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)
       '@preventive/lockfile': 1.3.1
       '@preventive/rn': 1.0.0-alpha.8(esbuild@0.28.2)(flow-remove-types@2.338.0)(oxc-parser@0.152.0)
       '@preventive/upstream': 1.13.1(semver@7.8.6)
@@ -2152,7 +2152,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  '@preventive/deptree@1.5.7(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)':
+  '@preventive/deptree@1.5.8(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)':
     dependencies:
       '@chalker/queue': 1.0.1
       '@exodus/bytes': 1.16.0
