@@ -129,7 +129,9 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
 // hunks' lines with them. pnpm 10 and 11 also read hunks where git puts none
 // (with no `diff --git` line, past a blank or `index` line, after another
 // file's hunks) and pnpm 12 doesn't, so a line git doesn't write is refused,
-// but blank lines at the end. So are a `diff --git` line naming other paths
+// but an empty one within a hunk's count, git's ` ` as an editor trims it,
+// which every pnpm reads as that, and blank lines at the end. So are a
+// `diff --git` line naming other paths
 // than its sides (pnpm 10 and 11 take one, pnpm 12 the other), a rename that
 // also creates or deletes, and a `new mode` line without its `old mode`
 // (pnpm 12 alone reads one). Throws for one it can't read, or of bytes.
