@@ -3,8 +3,8 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { constants, createGzip } from 'node:zlib'
 import { beforeEach, test } from 'node:test'
-import { fetchBundleContents, fetchBundleMetadata, fetchBundleOrigin, fetchManagedBundleCatalog, fetchRepositoryAgents, fetchRepositoryIssues, fetchRepositoryPulse, fetchTeamDependencies,
-  prefetchActivity }
+import { fetchBundleContents, fetchBundleMetadata, fetchBundleOrigin, fetchManagedBundleCatalog, fetchNpmPackage, fetchRepositoryAgents, fetchRepositoryIssues, fetchRepositoryPulse,
+  fetchTeamDependencies, prefetchActivity, prefetchNpmPackage }
   from '../ui/managed/bundle-data.js'
 import { managedAppState } from '../ui/managed/state.js'
 import { beginViewNavigation, currentViewSignal } from '../ui/view/view-navigation.js'
@@ -164,7 +164,7 @@ test('bundle catalogue errors distinguish denied access from temporary failures'
 // A 502 is npm unreachable only where the server says so: an answer it
 // couldn't read, or too large to, is told as that.
 test('npm reads name a registry answer that could not be read apart from an unreachable registry', async t => {
-  const { fetchNpmPackage, fetchNpmRisk } = await import('../ui/managed/bundle-data.js')
+  const { fetchNpmRisk } = await import('../ui/managed/bundle-data.js')
   for (const [status, error, message] of [
     [502, 'upstream-invalid', "The npm registry's answer for this package couldn't be read."],
     [502, 'upstream-too-large', "The npm registry's answer for this package is too large to read here."],
@@ -270,6 +270,18 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
   managedAppState.setSession({ id: 'bob', role: 'manage' })
   assert.deepEqual(await fetchRepositoryAgents(7), { read: 9 })
   assert.equal(asked.length, 9)
+})
+
+test('a package version read ahead is taken by the read of it, a patched one\'s not', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const asked = []
+  t.mock.method(globalThis, 'fetch', url => { asked.push(url); return Promise.resolve(Response.json({ read: asked.length })) })
+  prefetchNpmPackage('@scope/lib', '1.0.0')
+  assert.deepEqual(await fetchNpmPackage('@scope/lib', '1.0.0'), { read: 1 })
+  assert.equal(asked.length, 1, 'taken, none read again')
+  prefetchNpmPackage('lib', '2.0.0')
+  await fetchNpmPackage('lib', '2.0.0', { patch: { hash: 'a'.repeat(64) } })
+  assert.equal(asked.length, 3, 'the patched one read of its own')
 })
 
 test('a read asked for ahead that none takes in time is called off', t => {

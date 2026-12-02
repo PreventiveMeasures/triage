@@ -1,3 +1,4 @@
+export const MAX_PUBLISHED_REVIEWS: number
 export type ReviewVerdict = 'accept' | 'accept-with-nits' | 'request-changes' | 'reject'
 export interface ReviewSummary {
   coverage: 'full' | 'partial' | null

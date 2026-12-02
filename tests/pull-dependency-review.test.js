@@ -5,7 +5,9 @@ import { prepareComparison } from '../common/bundle-comparison.js'
 import { templateText as text } from './_lit.js'
 
 // The server's reviews, kept as it keeps them, each request noted.
-const TEAMS = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }], requests = []
+const TEAMS = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }], batches = [], requests = []
+// The packages whose publication the server refuses, and why.
+const refusing = new Map()
 let stored = []
 const CONTEXT = ['ecosystem', 'package', 'version', 'integrity', 'patchHash', 'basePackage', 'baseVersion', 'baseIntegrity', 'basePatchHash']
 const same = (a, b) => CONTEXT.every(key => (a[key] ?? null) === (b[key] ?? null))
@@ -28,13 +30,35 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {}, fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {},
   fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {}, fetchPullDependencies() {}, fetchPullDependenciesOf() {},
   dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) }, discardDependencyReview() {}, latestDependencyReview() {},
+  // Drafts published together, one request: each noted as one alone would be.
+  publishDependencyReviews: (publications, csrfToken) => {
+    batches.push(publications)
+    return Promise.resolve(publications.map(({ context, change }) => {
+      requests.push([context, change, csrfToken])
+      return refusing.has(context.package) ? { error: refusing.get(context.package) } : answerReviews(context, change)
+    }))
+  },
 } })
 const details = (name, version, code = `module.exports = '${version}'\n`) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
   json: { version: 3, sources: ['index.js', 'package.json'], sourcesContent: [code, `{ "version": "${version}" }\n`] } })
+// Each version read, as asked, and those not answered yet; those refused once, as a server busy loading others' refuses them.
+const busyOnce = new Set(), versionsRead = []
+let versionsHeld = null
+// How long each read refused waited to be asked again: at once here.
+const waits = []
+mock.module('../ui/view/server-asks.js', { namedExports: { ...await import('../ui/view/server-asks.js'), later: (ms, fn) => { waits.push(ms); setTimeout(fn, 0) } } })
 mock.module('../ui/view/npm-package.js', { namedExports: {
-  loadNpmVersion: (name, version) => { const made = details(name, version); return Promise.resolve({ entry: made, details: made }) },
+  loadNpmVersion: async (name, version) => {
+    versionsRead.push(`${name}@${version}`)
+    await versionsHeld?.promise
+    if (busyOnce.delete(`${name}@${version}`)) throw Object.assign(new Error('Too many packages are loading. Try again shortly.'), { status: 429 })
+    const made = details(name, version)
+    return { entry: made, details: made }
+  },
   loadPatchedNpmVersion: (entry, patch) => Promise.resolve({ ...details(entry.npm.name, entry.npm.version, 'patched\n'), integrity: `${entry.integrity} patch:${patch.hash}`,
     npm: undefined, npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch } }),
+  // Versions read ahead, as a review's base is.
+  loadNpmVersionAhead: (name, version) => { versionsRead.push(`ahead ${name}@${version}`) },
   npmPackageRoute: () => null, parseNpmPackageInput: input => ({ name: input.slice(0, input.lastIndexOf('@')), spec: input.slice(input.lastIndexOf('@') + 1) }),
   npmCompareSource: () => ({ choices: [], options: [] }),
 } })
@@ -168,9 +192,11 @@ test('Finalize publishes each whole draft with its own verdict and note; partial
   assert.match(text(element._dialog()), /Review package\.json before publishing a partial review/u)
   units.debug._finalComment = 'All read.'
   requests.length = 0
+  batches.length = 0
   await element._publishAll()
   assert.deepEqual(requests.map(([asked, change]) => [asked.package, change.action, change.finalStatus, change.finalComment, change.teamIds]),
     [['debug', 'publish', 'accept', 'All read.', ['two']], ['esr', 'publish', 'request-changes', '', ['two']]])
+  assert.deepEqual(batches.map(batch => batch.length), [2], 'in one request')
   assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the pull request read again, its copy telling them')
   assert.equal(units.ms._activeReview?.publishedAt, null)
   const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
@@ -179,3 +205,78 @@ test('Finalize publishes each whole draft with its own verdict and note; partial
   assert.doesNotMatch(rows.join(''), /Published/u)
   assert.match(rows[2], /^">ms[^]*npm-review-badge [^]*Draft/u, 'a draft still told so')
 })
+
+test('drafts published together, one refused: the others published, it a draft still, why said on it, how many failed said', async () => {
+  answer = pullAnswer()
+  stored = []
+  const element = page(), units = await loaded(element)
+  for (const name of ['debug', 'esr']) for (const file of name === 'debug' ? ['index.js', 'package.json'] : ['index.js']) await units[name]._setFileStatus(file, 'accept')
+  await element._beginPublish()
+  element._pickTeams(new Set(['one']))
+  refusing.set('esr', 'This review changed or was published in another tab. Reload the page before editing it again.')
+  batches.length = 0
+  await element._publishAll()
+  refusing.clear()
+  assert.deepEqual(batches.map(batch => batch.map(({ context }) => context.package)), [['debug', 'esr']])
+  assert.ok(units.debug._shownReview.publishedAt)
+  assert.equal(units.esr._activeReview.publishedAt, null)
+  assert.match(units.esr._error, /changed or was published in another tab/u)
+  assert.equal(element._notice, 'Published 1 review; 1 failed.')
+  assert.equal(element._panel, 'publish', 'left open for the one refused')
+})
+
+test('a draft whose continuation is refused as it is saved told why alone; the others published in one request', async () => {
+  answer = pullAnswer()
+  stored = []
+  const element = page(), units = await loaded(element)
+  for (const name of ['debug', 'esr']) for (const file of name === 'debug' ? ['index.js', 'package.json'] : ['index.js']) await units[name]._setFileStatus(file, 'accept')
+  await element._beginPublish()
+  element._pickTeams(new Set(['one']))
+  // As one continuing a review changed in another tab is refused (_persistContinuation).
+  units.debug._publication = () => Promise.reject(new Error('This review changed or was published in another tab. Reload the page before editing it again.'))
+  batches.length = 0
+  await element._publishAll()
+  delete units.debug._publication
+  assert.deepEqual(batches.map(batch => batch.map(({ context }) => context.package)), [['esr']])
+  assert.ok(units.esr._shownReview.publishedAt)
+  assert.equal(units.debug._activeReview.publishedAt, null)
+  assert.match(units.debug._error, /changed or was published in another tab/u)
+  assert.equal(units.esr._error, null)
+  assert.equal(element._notice, 'Published 1 review; 1 failed.')
+})
+
+test('each version is read with its base read ahead at once, two at a time; each one\'s files checked worked out once for its review and files', async () => {
+  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: ['a', 'b', 'c'].map(name => ({ name, version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 })) }] })
+  stored = []
+  versionsRead.length = 0
+  versionsHeld = Promise.withResolvers()
+  const element = page()
+  element.willUpdate()
+  await settle()
+  assert.deepEqual(versionsRead, ['ahead a@1.0.0', 'a@2.0.0', 'ahead b@1.0.0', 'b@2.0.0'], 'two of them, each base asked for as the version is')
+  versionsHeld.resolve()
+  versionsHeld = null
+  const units = await loaded(element)
+  assert.deepEqual(versionsRead.filter(read => read.startsWith('a@')), ['a@2.0.0', 'a@1.0.0'], 'its base read as read ahead, after it')
+  assert.equal(units.a._summary, units.a._summary, 'the same, worked out once')
+  await units.a._setFileStatus('index.js', 'accept')
+  assert.equal(units.a._summary.checkedFiles, 1, 'worked out again for the review saved')
+})
+
+test('a version the server is too busy to read just now is told reading still, and read again in its turn a while after', async () => {
+  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: [{ name: 'busy', version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 }] }] })
+  stored = []
+  versionsRead.length = 0
+  waits.length = 0
+  busyOnce.add('busy@2.0.0')
+  const element = page()
+  element.willUpdate()
+  await settle()
+  const unit = element._units.get([...element._units.keys()][0])
+  assert.deepEqual([unit.status, unit._baseError], ['loading', null], 'not failed')
+  const units = await loaded(element)
+  assert.deepEqual(waits, [5000], 'asked again after a while')
+  assert.equal(units.busy.status, 'ready')
+  assert.equal(versionsRead.filter(read => read === 'busy@2.0.0').length, 2)
+})
+

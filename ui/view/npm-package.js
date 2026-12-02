@@ -8,7 +8,7 @@ import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
 import { NPM_TABS, compareModeField, compareModeOf } from '../../common/managed/routes.js'
-import { fetchNpmPackage, fetchNpmTags, fetchNpmVersions } from './client-managed.js'
+import { fetchNpmPackage, fetchNpmTags, fetchNpmVersions, prefetchNpmPackage } from './client-managed.js'
 import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
 import { cleanupGraph2 } from './graph/state.js'
@@ -126,6 +126,11 @@ export async function loadNpmVersion(name, spec, options) {
   if (!entry.npm.private) keep(entry, details)
   keepKnown(data)
   return { entry, details }
+}
+
+// A version read ahead of loadNpmVersion's read of it, but one kept already.
+export function loadNpmVersionAhead(name, spec) {
+  if (!sessionKept().has(`${name}@${spec}`)) void prefetchNpmPackage(name, spec)
 }
 
 // A version's files as a pnpm patch changes them (`patch` as a review's route

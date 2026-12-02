@@ -21,6 +21,7 @@ mock.module('../ui/view/render.js', { exports: { render() { renders.push(Date.no
 mock.module('../ui/view/graph/state.js', { exports: { cleanupGraph2() {}, graph2: {} } })
 mock.module('../ui/view/client-managed.js', { exports: {
   fetchNpmPackage(name, version) { requests.push([name, version]); return answer(name, version) },
+  prefetchNpmPackage() {},
   fetchNpmVersions(name, { signal } = {}) { versionRequests.push(name); versionSignals.push(signal); return versionsAnswer(name, signal) },
   fetchNpmTags: () => Promise.resolve({ tags: [] }),
   fetchNpmRisk(name, version, otherVersion, { signal } = {}) {

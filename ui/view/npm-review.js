@@ -16,6 +16,9 @@ import { reviewView } from './bundle-compare-prefs.js'
 import './bundle-selector.js'
 import './mode-switch.js'
 
+// A review's entries where none is shown, the same each time (`_summary`).
+const NO_ENTRIES = Object.freeze([])
+
 export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
 export const EMPTY_REVIEW_BASE = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
 // A review's context: its version, as `patch` changes it where given,
@@ -81,7 +84,15 @@ export const ReviewTab = Base => class extends Base {
   get _unsaved() { return this._pendingSaves.length > 0 || this._dirtyFiles.length > 0 }
   get _draftStarted() { return this._canEdit && (this._unsaved || this._activeReview && !this._continuation
     || this._continuation && this._publishRevision != null && !this._unchangedContinuation) }
-  get _summary() { return summarizeReview(this._shownReview?.entries ?? [], this._files, this._nonTextFiles) }
+  // Worked out once for the review shown and the files compared, as a page of
+  // many versions asks for each one's often (pull-dependency-review.js).
+  get _summary() {
+    const entries = this._shownReview?.entries ?? NO_ENTRIES, held = this._summaryHeld
+    if (held?.entries === entries && held.files === this._files && held.nonText === this._nonTextFiles) return held.summary
+    const summary = summarizeReview(entries, this._files, this._nonTextFiles)
+    this._summaryHeld = { entries, files: this._files, nonText: this._nonTextFiles, summary }
+    return summary
+  }
   get _securityLimit() { return this.source?.reviewVerdictLimit?.(this.entry, this._base) ?? 'accept' }
   get _allowedVerdicts() {
     const entries = new Map((this._shownReview?.entries ?? []).map(entry => [entry.file, entry]))
@@ -95,11 +106,13 @@ export const ReviewTab = Base => class extends Base {
     const source = this._continuation?.source
     return Boolean(source && this._finalStatus === source.status && this._finalComment === source.comment)
   }
-  get _canPublish() {
+  // Whether the publish panel's draft may be published, as it is, and now, nothing else asked meanwhile.
+  get _publishReady() {
     return this._canEdit && this._panel === 'publish' && this._activeReview?.revision === this._publishRevision
       && this._summary.checkedFiles > 0 && !this._needsPackageJson && !this._unchangedContinuation
       && this._selectedTeams.size > 0 && !this._unsaved && this._allowedVerdicts.includes(this._finalStatus)
   }
+  get _canPublish() { return this._askable && this._publishReady }
   // The route's location of a review against `target`, of this version as
   // patched where it is (unless `patched` is false), `target` as `basePatch`
   // changes it, by default the base's now where it is the same.
@@ -174,7 +187,7 @@ export const ReviewTab = Base => class extends Base {
         this._baseKey = this._baseKeyOf(target)
       }
       this._patched = this._patch ? reviewed : null; this._base = base; this._ensureContext(base, diff)
-    } catch (error) { if (this._baseKey === key) this._baseError = error.message }
+    } catch (error) { if (this._baseKey === key) [this._baseError, this._baseStatus] = [error.message, error.status ?? null] }
   }
   _ensureContext(base, diff) {
     const context = reviewContext(this.entry, base, this._patch), key = JSON.stringify([this.session?.id, this.session?.role, context])
@@ -385,29 +398,30 @@ export const ReviewTab = Base => class extends Base {
       }
     }
   }
-  async _change(change) {
-    if (this._blocked || this._pendingSaves.length > 0 || this._loading || !this._writable) return null
-    if (change.action === 'continue') return this._continue(change.reviewId, change.revision)
+  // Whether a change may be asked now: none while another is saved or the reviews are read.
+  get _askable() { return !this._blocked && this._pendingSaves.length === 0 && !this._loading && this._writable }
+  // A change asked (`ask()`'s `{ context, change }`, as dependencyReviews
+  // takes them; null for none), its review told to `apply`: that review, else
+  // null, why said (`_error`).
+  async _ask(ask, apply) {
+    if (!this._askable) return null
     const key = this._key
     this._saving = true; this._error = null
     try {
-      if (change.action === 'publish' && change.finalStatus && this._continuation) {
-        const continued = await this._persistContinuation()
-        if (!continued) return null
-        change = { ...change, reviewId: continued.id, revision: continued.revision }
-      }
-      const subject = this._reviews.find(review => review.id === change.reviewId) ?? this._context
-      const { review } = await dependencyReviews(this._asked(subject), change, this.session.csrfToken, this._controller.signal)
+      const asked = await ask()
+      if (!asked || key !== this._key) return null
+      const { review } = await dependencyReviews(asked.context, asked.change, this.session.csrfToken, this._controller.signal)
       if (key !== this._key) return null
-      this._putReview(review)
-      if (change.action === 'publish' && change.finalStatus && sameReviewContext(review, this._context)) {
-        this._selectedReview = review.id; this._panel = null
-        this._editors.clear(); this._notice = 'Published. Verdicts and notes are now frozen.'
-      }
-      this._rememberBase()
+      apply(review)
       return review
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message; return null }
     finally { if (key === this._key) this._saving = false }
+  }
+  // `change` as dependencyReviews takes it, of the review it names, else of the versions shown.
+  _askedFor(change) { return { context: this._asked(this._reviews.find(review => review.id === change.reviewId) ?? this._context), change } }
+  _change(change) {
+    if (change.action === 'continue') return Promise.resolve(this._askable ? this._continue(change.reviewId, change.revision) : null)
+    return this._ask(() => this._askedFor(change), review => { this._putReview(review); this._rememberBase() })
   }
   _saveFile(file) {
     if (!this._canEdit || this._saving || this._loading) return null
@@ -448,10 +462,33 @@ export const ReviewTab = Base => class extends Base {
       this._publishRevision = review.revision; this._panel = 'publish'
     } finally { this._finalizing = false }
   }
-  _publish() {
-    if (!this._canPublish) return
-    return this._change({ action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
-      finalStatus: this._finalStatus, finalComment: this._finalComment })
+  _publish() { return this._ask(() => this._publication(), review => this._published({ review })) }
+  // The publication the publish panel asks for, as one alone or several
+  // together ask it (pull-dependency-review.js): `{ context, change }` as
+  // dependencyReviews takes them, a continuation saved first as a draft of
+  // its own; null where none may be asked.
+  async _publication() {
+    if (!this._publishReady) return null
+    let change = { action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
+      finalStatus: this._finalStatus, finalComment: this._finalComment }
+    if (change.finalStatus && this._continuation) {
+      const continued = await this._persistContinuation()
+      if (!continued) return null
+      change = { ...change, reviewId: continued.id, revision: continued.revision }
+    }
+    return this._askedFor(change)
+  }
+  // A publication answered, `{ review }`, or `{ error }`: whether it was
+  // published, shown so where it is of the versions shown.
+  _published({ review, error }) {
+    if (error) { this._error = error; return false }
+    this._putReview(review)
+    if (sameReviewContext(review, this._context)) {
+      this._selectedReview = review.id; this._panel = null
+      this._editors.clear(); this._notice = 'Published. Verdicts and notes are now frozen.'
+    }
+    this._rememberBase()
+    return true
   }
   render() {
     if (!this.entry?.npm || !this.details) return nothing

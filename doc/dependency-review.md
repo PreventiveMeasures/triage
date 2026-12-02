@@ -189,7 +189,9 @@ Each author has one unpublished review per comparison.
 A pull request's card on a team's **Dependencies** tab links (**Review**) to `/team/<slug>/dependencies/review/<repo id>/<number>`, for a repository that tab reaches and a reader who publishes to a counting team.
 Its tree lists the versions the card links to review pages, each by its package and what it is reviewed against, tagged **patched** where pnpm patches it; the one picked holds its changed files, shown as its review page shows them.
 Each version keeps its own draft, written as its review page writes it, so either page continues it.
+Its versions are read two at a time, each with the version it is reviewed against at once, the one picked first; one the server is too busy to read just then is read again a while after.
 **Finalize reviews** gives each draft its own final verdict and final comment, and publishes those every file of which has a verdict, or with **Include partial** on, partial ones too; the pull request's **Copy your dependency reviews** then copies them, as its card's does.
+They are published in one request (`POST /api/npm/reviews/publish`), each checked as one published alone is, and each told its own outcome: one refused (a draft changed in another tab, say) stays a draft with why under it, the others published.
 
 ## A team's Dependencies tab
 

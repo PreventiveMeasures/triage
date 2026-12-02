@@ -60,6 +60,7 @@ export function probeSession(...args) { return call('probeSession', args) }
 export function probeTeams(...args) { return call('probeTeams', args) }
 export function fetchManagedBundleCatalog(...args) { return call('fetchManagedBundleCatalog', args) }
 export function fetchNpmPackage(...args) { return call('fetchNpmPackage', args) }
+export function prefetchNpmPackage(...args) { return call('prefetchNpmPackage', args) }
 export function fetchRepositoryCode(...args) { return call('fetchRepositoryCode', args) }
 export function fetchBrowsableRepositories(...args) { return call('fetchBrowsableRepositories', args) }
 export function fetchRepositoryRefs(...args) { return call('fetchRepositoryRefs', args) }
@@ -180,4 +181,5 @@ export function dependencyReviews(...args) { return call('dependencyReviews', ar
 export function myDependencyReviews(...args) { return call('myDependencyReviews', args) }
 export function teamDependencyReviews(...args) { return call('teamDependencyReviews', args) }
 export function discardDependencyReview(...args) { return call('discardDependencyReview', args) }
+export function publishDependencyReviews(...args) { return call('publishDependencyReviews', args) }
 export function latestDependencyReview(...args) { return call('latestDependencyReview', args) }

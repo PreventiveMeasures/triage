@@ -123,6 +123,8 @@
 //        or the default icon (organization null) | 400/401/403/404/502
 //   GET/POST /api/npm/reviews → read private/team reviews; save, publish, revoke or continue a set; a patched version's
 //        (patchHash) changed with where its patch is (patchRepoId, patchCommit, patchPath) | 400/401/403/404/409/422
+//   POST /api/npm/reviews/publish → publish several drafts at once, `{ reviews: [{ …context, reviewId, revision, teamIds,
+//        finalStatus, finalComment }] }`, each answered in `results` as POST /api/npm/reviews would | 200/400/401/403
 //   POST /api/npm/reviews/discard → author discards an unpublished review and its file rows | 400/401/403/409
 //   GET /api/npm/reviews/latest → latest own review for exact target bytes, across all bases | 400/401/403
 //   GET /api/npm/reviews/team?teamId=&beforeTime=&beforeId= → the reviews published to a team, the latest first, for one who
@@ -262,7 +264,8 @@ import { DEPENDENCIES_LABEL, ISSUES_CURSOR, ISSUES_READ_VERSION, OPEN_PULLS_READ
 import { type DirectoryDependencies, type GithubAsked, type ListedLockfile, type LockfileRead, type LockfileStore, MAX_LOCKED, PULL_DEPENDENCIES_READ, type PullCommits,
   type PullDependencies,
   type PullDependencyStore, type PullRefs, lockfileFormat, pullDependenciesAt, pullKey, pullRefs } from './pull-dependencies.ts'
-import { eachOf } from './queue.ts'
+import { eachOf, inTurns } from './queue.ts'
+import { isBusy, notBusy } from './repository-risk-assess.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isStasisConfig, reviewedIn, scopeOf, stasisConfigs } from './lockfile-scope.ts'
@@ -282,8 +285,8 @@ import { ISSUES_LIST_READ_VERSION, type IssueList, type Listed, PULLS_READ_VERSI
 import { AGENT_MARKS_READ } from './app-agents.ts'
 import { releaseCommits } from './release-commits.ts'
 import { bundleFileMeta, computeBundleDiff } from '../common/bundle-compare-diff.js'
-import type { ReviewChange, ReviewContext, ReviewInput, ReviewedTarballs } from './dependency-reviews.ts'
-import { allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
+import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, ReviewedTarballs } from './dependency-reviews.ts'
+import { MAX_PUBLISHED_REVIEWS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskRemoved } from './npm-risk.ts'
@@ -376,10 +379,10 @@ const NPM_DELTAS_PATH = '/api/npm/deltas'
 const NPM_RISK_STATUS: Partial<Record<string, number>> = { 'package-not-found': 404, 'version-not-found': 404, 'package-too-large': 413, 'tarball-conflict': 422 }
 // A risk failure answered with its code alone, as risk's status for it (NPM_RISK_STATUS, else 502), its cause
 // logged where it is the server's or npm's, not the reader's (a 5xx), for the logs to say why.
-function sendRiskError(res: ServerResponse, err: NpmRiskError) {
+function riskRefusal(err: NpmRiskError): Refusal {
   const status = NPM_RISK_STATUS[err.code] ?? 502
   if (status >= 500) console.error(`managed: npm risk failed (${err.code}):`, err.message)
-  sendJson(res, status, { error: err.code })
+  return refusal(status, err.code)
 }
 const NPM_PATHS = new Set([NPM_PACKAGE_PATH, NPM_VERSIONS_PATH, NPM_DOWNLOAD_PATH, NPM_STATS_PATH, NPM_ADVISORIES_PATH, NPM_TAGS_PATH, NPM_SOCKET_PATH, NPM_PROVENANCE_PATH, NPM_PRETTY_PATH,
   NPM_RENAME_DIFF_PATH, NPM_TYPE_ONLY_PATH, NPM_RISK_PATH, NPM_COMPARISON_PATH, NPM_DELTA_PATH])
@@ -5347,21 +5350,18 @@ async function readableNpmReviews<T extends ReviewContext>(res: ServerResponse, 
   const onClose = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', onClose)
   try {
-    const names = reviews.flatMap(review => [review.package, ...review.basePackage ? [review.basePackage] : []])
-    const reader = await npmReaderOf(deps, session, names)
+    const reader = await npmReaderOf(deps, session, reviewedNames(reviews))
     if (!reader || reader.userId !== user) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
     // Public versions' documents as the viewer keeps them (npm-kept.ts), a
     // day, all read of the database at once: a list asks npm for none it read
     // within it. Each version once, as many at once as REVIEW_READS_AT_ONCE.
     const versionsOf = (review: T) => [[review.package, review.version], ...review.basePackage ? [[review.basePackage, review.baseVersion!]] : []] as [string, string][]
     const asked = new Map(reviews.flatMap(versionsOf).map(([name, version]) => [`${name}\0${version}`, [name, version] as const]))
-    const store = npmVersionStore(deps.db, deps.config.debug)
-    const held = await store.readMany?.([...asked.values()].map(([name, version]) => ({ name, version }))) ?? new Map()
-    const kept: NpmVersionStore = { read: (name, version) => Promise.resolve(held.get(`${name}@${version}`) ?? null), write: store.write }
+    const kept = reviewedKept(deps, reviews)
     const read = await eachOf([...asked], REVIEW_READS_AT_ONCE, ([, [name, version]]) => readNpmVersion(name, version, canReadPrivateNpm(reader, name), controller.signal, kept))
     const documents = new Map([...asked.keys()].map((key, at) => [key, read[at] ?? null]))
     const packages = reviews.map(review => versionsOf(review).map(([name, version]) => documents.get(`${name}\0${version}`) ?? null))
-    const current = teamId === undefined ? await npmReader(deps, cookie, packages.flat().flatMap(doc => doc?.private ? [doc.name] : []))
+    const current = teamId === undefined ? await npmReader(deps, cookie, privateNames(packages.flat()))
       : await npmReviewReader(deps, cookie, teamId)
     if (!current || current.userId !== user) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
     if ('readsTeam' in current && !current.readsTeam) { sendJson(res, 404, { error: 'no-team' }); return null }
@@ -5397,30 +5397,28 @@ async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReade
       () => ensureUserAccessToken(deps.config, deps.db, reader.userId, Date.now()).catch(() => null),
       () => readNpmVersion(doc.name, 'latest', privileged, signal)))
   }
-  const [list, socket, risk] = await Promise.all([advisories().catch(() => null), doc.private ? null : npmSocketReport(doc.name, doc.version).catch(() => null),
+  // Advisories that can't be had count for none, but where npm is too busy for them, asked again (notBusy) rather than let pass.
+  const [list, socket, risk] = await Promise.all([advisories().catch((err: unknown) => { if (isBusy(err)) throw err; return null }),
+    doc.private ? null : npmSocketReport(doc.name, doc.version).catch(() => null),
     npmRisk(doc, null, { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug, teamScoped: true, privileged, signal })])
   return npmReviewVerdictLimit(doc, list, socket, risk)
 }
 
 // The change a POST of reviews asks for, as its `body` names it: a review
-// started, an entry saved, a set published, continued or revoked. Null,
-// answered 400, where it names none.
-function reviewChange(res: ServerResponse, body: Record<string, unknown>): ReviewChange | null {
+// started, an entry saved, a set published, continued or revoked; else why
+// not, as a 400 tells it.
+function reviewChange(body: Record<string, unknown>): ReviewChange | string {
   const action = body['action'], reviewId = body['reviewId'] ?? null, revision = body['revision'] ?? null
   if (typeof action !== 'string' || !['start', 'save', 'publish', 'continue', 'revoke'].includes(action)
     || (reviewId !== null && (typeof reviewId !== 'string' || reviewId.length === 0 || reviewId.length > 100 || !Number.isSafeInteger(revision) || Number(revision) < 1))
-    || (!['save', 'start'].includes(action) && reviewId === null) || (action === 'start' && reviewId !== null)) { sendJson(res, 400, { error: 'bad-review' }); return null }
+    || (!['save', 'start'].includes(action) && reviewId === null) || (action === 'start' && reviewId !== null)) return 'bad-review'
   if (action === 'start') return { action, reviewId: null, revision: null }
   if (action === 'publish') {
     const teamIds = body['teamIds']
-    if (!Array.isArray(teamIds) || teamIds.length === 0 || teamIds.length > 100 || teamIds.some(id => typeof id !== 'string' || id.length > 100)) {
-      sendJson(res, 400, { error: 'bad-review-teams' }); return null
-    }
+    if (!Array.isArray(teamIds) || teamIds.length === 0 || teamIds.length > 100 || teamIds.some(id => typeof id !== 'string' || id.length > 100)) return 'bad-review-teams'
     const finalComment = body['finalComment'] ?? '', finalStatus = body['finalStatus'] ?? null
     if (typeof finalComment !== 'string' || finalComment.length > 20000 || finalStatus !== null
-      && (typeof finalStatus !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(finalStatus))) {
-      sendJson(res, 400, { error: 'bad-final-verdict' }); return null
-    }
+      && (typeof finalStatus !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(finalStatus))) return 'bad-final-verdict'
     return { action, reviewId: reviewId as string, revision: revision as number, teamIds, files: [], nonTextFiles: [],
       final: finalStatus === null ? null : { status: finalStatus as ReviewInput['status'] & string, comment: finalComment } }
   }
@@ -5432,22 +5430,172 @@ function reviewChange(res: ServerResponse, body: Record<string, unknown>): Revie
   if (typeof file !== 'string' || !file || file.length > 4096 || file.includes('\0')
     || (entryId !== null && (typeof entryId !== 'string' || entryId.length === 0 || entryId.length > 100))
     || typeof comment !== 'string' || comment.length > 20000
-    || (status !== null && (typeof status !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(status))) || (status === null && entryId === null)) {
-    sendJson(res, 400, { error: 'bad-review' }); return null
-  }
+    || (status !== null && (typeof status !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(status))) || (status === null && entryId === null)) return 'bad-review'
   return { action: 'save', reviewId: reviewId as string | null, revision: revision as number | null, entryId: entryId as string | null,
     entry: { file, comment, status: status as ReviewInput['status'] } }
 }
 
-// Reviews are scoped to the bytes actually displayed, including the base:
-// each change but a revocation loads both versions' files, of tarballs held
-// to their integrity and to their shasum where npm tells one (npm-loads.ts),
-// and the review keeps those shasums. A patched version's (`patchHash`) are
-// its files as its patch changes them, the patch read as kept, else where the
-// request says (`patchRepoId`, `patchCommit`, `patchPath`), of the whole of a
-// repository its reader reads (npmPatchOf), the review keeping where it was
-// read; and a patched base's (`basePatchHash`) as its patch, kept, changes
-// them. Access to both versions is rechecked before returning or saving annotations.
+// An npm failure as a review request is refused for it: npm's own, or
+// risk's (riskRefusal); any other thrown on.
+function npmRefusal(err: unknown): Refusal {
+  if (err instanceof NpmPackageError) return refusal(err.status, err.message)
+  if (err instanceof NpmRiskError) return riskRefusal(err)
+  throw err
+}
+
+// The versions a review is of, as a request names them (`field`, a body's or
+// a query's): the reviewed version, its patch (`patchHash`, where it is named
+// with where that is: patchFields) and its base and the base's patch, where
+// it has one; null where any is not one.
+type ReviewAsked = { context: ReviewContext; patch: RequestedPatch | null }
+function reviewContextOf(field: (key: string) => unknown): ReviewAsked | null {
+  const name = field('package')
+  const version = field('version')
+  const integrity = field('integrity')
+  const basePackage = field('basePackage') ?? null
+  const baseVersion = field('baseVersion') ?? null
+  const baseIntegrity = field('baseIntegrity') ?? null
+  const patchHash = field('patchHash') ?? null
+  const basePatchHash = field('basePatchHash') ?? null
+  const patch = patchFields(field)
+  const validIntegrity = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 1024
+  if (field('ecosystem') !== 'npm' || !isNpmPackageName(name) || !isNpmPackageSpec(version) || !validIntegrity(integrity)
+    || (basePackage !== null || baseVersion !== null || baseIntegrity !== null)
+      && (!isNpmPackageName(basePackage) || !isNpmPackageSpec(baseVersion) || !validIntegrity(baseIntegrity))
+    || (patchHash !== null && !isPatchHash(patchHash)) || patch === 'invalid' || (basePatchHash !== null && (!isPatchHash(basePatchHash) || basePackage === null))) return null
+  return { patch, context: { ecosystem: 'npm', package: name, version, integrity, patchHash: patchHash as string | null,
+    basePackage: basePackage as string | null, baseVersion: baseVersion as string | null, baseIntegrity: baseIntegrity as string | null,
+    basePatchHash: basePatchHash as string | null } }
+}
+// The change a POST's `fields` ask of the versions they name
+// (reviewContextOf, reviewChange), as a 400 tells why not: each change but a
+// revocation reads a patched version's patch, so one named by its hash alone,
+// not where it is, is none.
+type AskedChange = ReviewAsked & { change: ReviewChange }
+function askedChange(fields: Record<string, unknown>): AskedChange | string {
+  const asked = reviewContextOf(key => fields[key])
+  if (!asked) return 'bad-review-context'
+  const change = reviewChange(fields)
+  if (typeof change === 'string') return change
+  return asked.context.patchHash !== null && change.action !== 'revoke' && !asked.patch ? 'bad-review-context' : { ...asked, change }
+}
+// The packages reviews of `contexts` are of, and their versions, read of the
+// store together (readTogether).
+const reviewedNames = (contexts: ReviewContext[]) => [...new Set(contexts.flatMap(context => [context.package, ...context.basePackage ? [context.basePackage] : []]))]
+const reviewedKept = (deps: ManagedHttpDeps, contexts: ReviewContext[]) => readTogether(npmVersionStore(deps.db, deps.config.debug),
+  contexts.flatMap(({ package: name, version, basePackage, baseVersion }) => [{ name, version }, ...basePackage ? [{ name: basePackage, version: baseVersion! }] : []]))
+// The private ones of `docs`, by name, as their reader's access is asked again.
+const privateNames = (docs: (NpmVersionDocument | null)[]) => docs.flatMap(doc => doc?.private ? [doc.name] : [])
+
+// Both versions a review of `context` is of, as `reader` reads npm, of the
+// store `kept`, each as npm has it at the integrity the review names: else
+// why not.
+async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept: NpmVersionStore, signal: AbortSignal):
+  Promise<{ doc: NpmVersionDocument; base: NpmVersionDocument | null } | Refusal> {
+  const { package: name, version, integrity, basePackage, baseVersion, baseIntegrity } = context
+  const read = (pkg: string, spec: string) => readNpmVersion(pkg, spec, canReadPrivateNpm(reader, pkg), signal, kept)
+  const [doc, base] = await Promise.all([read(name, version), basePackage ? read(basePackage, baseVersion!) : null])
+  if (!doc || (basePackage && !base)) return refusal(404, 'package-not-found')
+  if (doc.version !== version || doc.dist.integrity !== integrity || (base && (base.version !== baseVersion || base.dist.integrity !== baseIntegrity))) {
+    return refusal(409, 'review-content-changed')
+  }
+  return { doc, base: base ?? null }
+}
+
+// A change of a review (askedChange) by `reader`, worked out before it is
+// made: reviews are scoped to the bytes actually displayed, including the
+// base, so each change but a revocation loads both versions' files, of
+// tarballs held to their integrity and to their shasum where npm tells one
+// (npm-loads.ts), the review keeping those shasums; a save names a file they
+// change, and a publication holds to every one they change. A patched
+// version's (`patchHash`) are its files as its patch changes them, the patch
+// read as kept, else where the request says (of the whole of a repository its
+// reader reads: npmPatchOf), the review keeping where it was read; and a
+// patched base's (`basePatchHash`) as its patch, kept, changes them. A
+// publication's verdict is held to what its package allows
+// (npmReviewPublicationLimit), asked while its files are read. Both, which
+// the server holds few of at once, by `heavy`: as each is asked, once more,
+// three times, where the server is too busy for it (notBusy). Then `commit`
+// makes it for the reader as they are then (`current`), the private versions
+// (`privates`) theirs still: the review made, else why not.
+type PreparedChange = { privates: string[]; commit(sessionId: string, current: NpmReader): Promise<Refusal | { review: DependencyReview }> }
+const INTERACTIVE_BUSY_RETRIES = 3
+async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | undefined, reader: NpmReader, { context, patch, change }: AskedChange,
+  kept: NpmVersionStore, signal: AbortSignal, heavy: <T>(work: () => Promise<T>) => Promise<T> = work => notBusy(work, signal, INTERACTIVE_BUSY_RETRIES)):
+  Promise<PreparedChange | Refusal> {
+  // What it asks given up where it is refused before it is worked out.
+  const own = new AbortController()
+  const asking = AbortSignal.any([signal, own.signal])
+  let prepared = false
+  try {
+    const versions = await reviewedVersions(reader, context, kept, asking)
+    if ('error' in versions) return versions
+    const { doc, base } = versions
+    const docs = [doc, ...base ? [base] : []]
+    const limiting = change.action === 'publish' && change.final && change.final.status !== 'reject'
+      ? heavy(() => npmReviewPublicationLimit(deps, reader, doc, asking)) : Promise.resolve('accept' as const)
+    limiting.catch(() => {})
+    const reading = change.action !== 'revoke'
+    const [patchRead, basePatchRead] = await Promise.all([reading && patch ? npmPatchOf(deps, cookie, patch) : null,
+      reading && context.basePatchHash ? npmPatchOf(deps, cookie, { hash: context.basePatchHash }) : null])
+    if (patchRead && 'error' in patchRead) return patchRead
+    if (basePatchRead && 'error' in basePatchRead) return basePatchRead
+    // Both versions' files, as their patches change them, and the paths they change.
+    const pair = async () => {
+      const loads = docs.map(loadNpmFiles)
+      try {
+        const lists = (await Promise.all(loads.map(load => load.result))).map((list, at) => {
+          const read = [patchRead, basePatchRead][at]
+          return read ? patchedFiles(list, read.files) : list
+        })
+        const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
+        // A file made executable or not is one changed, as Compare shows it.
+        const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
+        const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
+        const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
+        const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
+        return changed.map(file => ({ path: file.path, text: isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path)) }))
+      } finally { loads.forEach(load => load.release()) }
+    }
+    const changed = reading ? await heavy(pair) : []
+    if (change.action === 'save') {
+      const file = changed.find(each => each.path === change.entry.file)
+      if (!file) return refusal(400, 'unknown-review-file')
+      if (change.entry.status !== null && !file.text) return refusal(400, 'non-text-review-file')
+    }
+    if (change.action === 'publish') {
+      change.files = changed.map(file => file.path)
+      change.nonTextFiles = changed.flatMap(file => file.text ? [] : [file.path])
+    }
+    const tarballs: ReviewedTarballs | undefined = reading ? { shasum: doc.dist.shasum, baseShasum: base?.dist.shasum ?? null, ...patchRead ? { patch: patchRead.source } : {} }
+      : undefined
+    const limit = await limiting
+    const privates = privateNames(docs)
+    prepared = true
+    return {
+      privates,
+      async commit(sessionId, current) {
+        if (current.userId !== reader.userId || !roleAtLeast(current.role, 'triage')) return refusal(403, 'forbidden')
+        if (privates.some(name => !canReadPrivateNpm(current, name))) return refusal(404, 'package-not-found')
+        if (change.action === 'publish' && change.final && !allowedReviewVerdicts([], limit).includes(change.final.status)) {
+          return refusal(400, limit === 'reject' ? 'review-malware' : 'review-critical-vulnerability')
+        }
+        try { return { review: await deps.db.changeDependencyReview(context, sessionId, change, Date.now(), tarballs) } }
+        catch (err) {
+          if (err instanceof ManagedMutationError) return refusal(err.status, err.message)
+          throw err
+        }
+      },
+    }
+  } catch (err) { return npmRefusal(err) }
+  finally { if (!prepared) own.abort() }
+}
+
+// GET /api/npm/reviews: the reviews of the versions a query names
+// (reviewContextOf), those of every base with `allBases`, as the reader
+// reads them, and the teams they publish to; POST: a change of them
+// (askedChange, preparedReviewChange), the session checked again before it
+// is made. Access to both versions is rechecked before returning or saving.
 async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, params: URLSearchParams): Promise<void> {
   const method = req.method ?? 'GET'
   if (!['GET', 'POST'].includes(method)) { send405(res, 'GET, POST'); return }
@@ -5457,107 +5605,95 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
   if (!roleAtLeast(session.user.role, mutation ? 'triage' : 'view')) { sendJson(res, 403, { error: 'forbidden' }); return }
   const body: Record<string, unknown> | null = mutation ? await readBodyObject(req, res, 128 * 1024) : {}
   if (!body) return
-  const field = (key: string) => mutation ? body[key] : params.get(key)
-  const name = field('package')
-  const version = field('version')
-  const integrity = field('integrity')
-  const basePackage = field('basePackage') ?? null
-  const baseVersion = field('baseVersion') ?? null
-  const baseIntegrity = field('baseIntegrity') ?? null
-  const patchHash = field('patchHash') ?? null
-  const basePatchHash = field('basePatchHash') ?? null
-  // Where its patch is, where it names that: its hash alone where only listed.
-  const patch = patchFields(field)
-  const validIntegrity = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 1024
-  if (field('ecosystem') !== 'npm' || !isNpmPackageName(name) || !isNpmPackageSpec(version) || !validIntegrity(integrity)
-    || (basePackage !== null || baseVersion !== null || baseIntegrity !== null)
-      && (!isNpmPackageName(basePackage) || !isNpmPackageSpec(baseVersion) || !validIntegrity(baseIntegrity))
-    || (patchHash !== null && !isPatchHash(patchHash)) || patch === 'invalid' || (basePatchHash !== null && (!isPatchHash(basePatchHash) || basePackage === null))) {
-    sendJson(res, 400, { error: 'bad-review-context' }); return
-  }
-  const context: ReviewContext = { ecosystem: 'npm', package: name, version, integrity, patchHash: patchHash as string | null,
-    basePackage: basePackage as string | null, baseVersion: baseVersion as string | null, baseIntegrity: baseIntegrity as string | null,
-    basePatchHash: basePatchHash as string | null }
-  let change: ReviewChange | null = null
-  if (mutation) {
-    change = reviewChange(res, body)
-    if (!change) return
-    // Each change but a revocation reads a patched version's patch.
-    if (patchHash !== null && change.action !== 'revoke' && !patch) { sendJson(res, 400, { error: 'bad-review-context' }); return }
+  const asked: AskedChange | (ReviewAsked & { change?: undefined }) | string = mutation ? askedChange(body) : reviewContextOf(key => params.get(key)) ?? 'bad-review-context'
+  if (typeof asked === 'string') { sendJson(res, 400, { error: asked }); return }
+  const { context } = asked
+  const controller = new AbortController()
+  const onClose = () => { if (!res.writableEnded) controller.abort() }
+  res.on('close', onClose)
+  try {
+    // Of a reader whose role was read just now.
+    const reader = (await npmReaderOf(deps, session.user, reviewedNames([context])))!
+    const kept = reviewedKept(deps, [context])
+    if (asked.change) {
+      const prepared = await preparedReviewChange(deps, cookie, reader, asked, kept, controller.signal)
+      if (controller.signal.aborted) return
+      if ('error' in prepared) { sendRefusal(res, prepared); return }
+      const checked = await checkMutation(req, res, deps, cookie)
+      if (!checked) return
+      const current = await npmReaderOf(deps, checked.user, prepared.privates)
+      if (!current) { sendJson(res, 401, { error: 'unauthenticated' }); return }
+      const done = await prepared.commit(checked.session.id, current)
+      if ('error' in done) sendRefusal(res, done)
+      else sendJson(res, 200, { review: (await withFormatted(deps.reviewedDependencies ?? null, current.userId, [done.review]))[0] })
+      return
+    }
+    const versions = await reviewedVersions(reader, context, kept, controller.signal).catch(npmRefusal)
+    if ('error' in versions) { if (!controller.signal.aborted) sendRefusal(res, versions); return }
+    // Its access asked again, as it may have been taken while npm was read.
+    const privates = privateNames([versions.doc, versions.base])
+    const current = await npmReader(deps, cookie, privates)
+    if (!current || current.userId !== session.user.id) { sendJson(res, 401, { error: 'unauthenticated' }); return }
+    if (privates.some(name => !canReadPrivateNpm(current, name))) { sendJson(res, 404, { error: 'package-not-found' }); return }
+    const allBases = params.get('allBases') === 'true'
+    const rows = await deps.db.listDependencyReviews(context, current.userId, allBases)
+    const reviews = allBases ? await readableNpmReviews(res, deps, cookie, current.userId, rows, { id: current.userId, role: current.role }) : rows
+    if (reviews) sendJson(res, 200, { reviews: await withFormatted(deps.reviewedDependencies ?? null, current.userId, reviews), teams: await deps.db.listDependencyReviewTeams(current.userId) })
+  } catch (err) {
+    // Its reader gone, answered none.
+    if (!controller.signal.aborted) throw err
+  } finally { res.off('close', onClose) }
+}
+
+// POST /api/npm/reviews/publish: drafts published together, as a pull
+// request's versions are, each as POST /api/npm/reviews publishes one
+// (askedChange), their reader and versions read once between them. Each
+// worked out (preparedReviewChange) PREPARED_AT_ONCE at a time, its files and
+// what its package allows HEAVY_AT_ONCE at a time between them, as the server
+// holds few at once (npm-loads.ts, npm-risk.ts), each asked again while it is
+// too busy for them (notBusy); the session and the reader's access checked
+// again once all are, then each published in turn, one refused none of the
+// others. One that names no publication refuses them all (400, `at` its place).
+const PREPARED_AT_ONCE = 4
+const HEAVY_AT_ONCE = 2
+async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
+  if (req.method !== 'POST') { send405(res, 'POST'); return }
+  const session = await checkMutation(req, res, deps, cookie, { handed: true })
+  if (!session) return
+  if (!roleAtLeast(session.user.role, 'triage')) { sendJson(res, 403, { error: 'forbidden' }); return }
+  const body = await readBodyObject(req, res, 8 * 1024 * 1024)
+  if (!body) return
+  const listed = body['reviews']
+  if (!Array.isArray(listed) || listed.length === 0 || listed.length > MAX_PUBLISHED_REVIEWS) { sendJson(res, 400, { error: 'bad-review' }); return }
+  const asked: AskedChange[] = []
+  for (const [at, item] of listed.entries()) {
+    const one = plainObject(item) ? askedChange({ ...item, action: 'publish' }) : 'bad-review-context'
+    if (typeof one === 'string') { sendJson(res, 400, { error: one, at }); return }
+    asked.push(one)
   }
   const controller = new AbortController()
   const onClose = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', onClose)
   try {
-    const reader = await npmReader(deps, cookie, [context.package, ...context.basePackage ? [context.basePackage] : []])
-    if (!reader || reader.userId !== session.user.id) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-    const kept = readTogether(npmVersionStore(deps.db, deps.config.debug), [{ name, version }, ...context.basePackage ? [{ name: context.basePackage, version: context.baseVersion! }] : []])
-    const read = (pkg: string, spec: string) => readNpmVersion(pkg, spec, canReadPrivateNpm(reader, pkg), controller.signal, kept)
-    const [doc, base] = await Promise.all([read(name, version), context.basePackage ? read(context.basePackage, context.baseVersion!) : null])
-    if (!doc || (context.basePackage && !base)) { sendJson(res, 404, { error: 'package-not-found' }); return }
-    if (doc.version !== version || doc.dist.integrity !== integrity
-      || (base && (base.version !== baseVersion || base.dist.integrity !== baseIntegrity))) {
-      sendJson(res, 409, { error: 'review-content-changed' }); return
-    }
-    // Each change but a revocation loads both versions' files, and a patched
-    // one's patch; a save or a publication is held to them.
-    const reading = change && change.action !== 'revoke'
-    const patchRead = reading && patch ? await npmPatchOf(deps, cookie, patch) : null
-    if (patchRead && 'error' in patchRead) { sendRefusal(res, patchRead); return }
-    const basePatchRead = reading && basePatchHash ? await npmPatchOf(deps, cookie, { hash: basePatchHash as string }) : null
-    if (basePatchRead && 'error' in basePatchRead) { sendRefusal(res, basePatchRead); return }
-    const loads = reading ? [doc, ...base ? [base] : []].map(loadNpmFiles) : []
-    let tarballs: ReviewedTarballs | undefined
-    try {
-      const files = await Promise.all(loads.map(load => load.result))
-      if (loads.length > 0) {
-        tarballs = { shasum: doc.dist.shasum, baseShasum: base?.dist.shasum ?? null, ...patchRead ? { patch: patchRead.source } : {} }
-      }
-      if (change?.action === 'publish' || change?.action === 'save') {
-        const patchOf = [patchRead, basePatchRead]
-        const lists = files.map((list, at) => patchOf[at] ? patchedFiles(list, patchOf[at].files) : list)
-        const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
-        // A file made executable or not is one changed, as Compare shows it.
-        const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
-        const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
-        const diff = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
-        const changed: { path: string; basePath?: string }[] = [...diff.files.onlyBase, ...diff.files.onlyOther, ...diff.files.changed]
-        const reviewable = (file: typeof changed[number]) => isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path))
-        const reviewedPath = change.action === 'save' ? change.entry.file : null
-        const reviewedFile = changed.find(file => file.path === reviewedPath)
-        if (change.action === 'save' && !reviewedFile) { sendJson(res, 400, { error: 'unknown-review-file' }); return }
-        if (change.action === 'save' && change.entry.status !== null && reviewedFile && !reviewable(reviewedFile)) { sendJson(res, 400, { error: 'non-text-review-file' }); return }
-        if (change.action === 'publish') {
-          change.files = changed.map(file => file.path)
-          change.nonTextFiles = changed.filter(file => !reviewable(file)).map(file => file.path)
-        }
-      }
-    } finally { loads.forEach(load => load.release()) }
-    const limit = change?.action === 'publish' && change.final && change.final.status !== 'reject'
-      ? await npmReviewPublicationLimit(deps, reader, doc, controller.signal) : 'accept'
-    const current = await npmReader(deps, cookie, [doc, base].flatMap(item => item?.private ? [item.name] : []))
-    if (!current || current.userId !== session.user.id) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-    if ([doc, base].some(item => item?.private && !canReadPrivateNpm(current, item.name))) { sendJson(res, 404, { error: 'package-not-found' }); return }
-    if (!change) {
-      const allBases = params.get('allBases') === 'true'
-      const rows = await deps.db.listDependencyReviews(context, current.userId, allBases)
-      const reviews = allBases ? await readableNpmReviews(res, deps, cookie, current.userId, rows, { id: current.userId, role: current.role }) : rows
-      if (reviews) sendJson(res, 200, { reviews: await withFormatted(deps.reviewedDependencies ?? null, current.userId, reviews), teams: await deps.db.listDependencyReviewTeams(current.userId) })
-      return
-    }
+    const contexts = asked.map(one => one.context)
+    // Of a reader whose role was read just now.
+    const reader = (await npmReaderOf(deps, session.user, reviewedNames(contexts)))!
+    const kept = reviewedKept(deps, contexts)
+    const inTurn = inTurns(HEAVY_AT_ONCE)
+    const heavy = <T>(work: () => Promise<T>) => notBusy(() => inTurn(work), controller.signal)
+    const prepared = await eachOf(asked, PREPARED_AT_ONCE, one => preparedReviewChange(deps, cookie, reader, one, kept, controller.signal, heavy))
+    if (controller.signal.aborted) return
     const checked = await checkMutation(req, res, deps, cookie)
     if (!checked) return
-    if (checked.user.id !== current.userId || !roleAtLeast(checked.user.role, 'triage')) { sendJson(res, 403, { error: 'forbidden' }); return }
-    if (change.action === 'publish' && change.final && !allowedReviewVerdicts([], limit).includes(change.final.status)) {
-      sendJson(res, 400, { error: limit === 'reject' ? 'review-malware' : 'review-critical-vulnerability' }); return
-    }
-    const review = await deps.db.changeDependencyReview(context, checked.session.id, change, Date.now(), tarballs)
-    sendJson(res, 200, { review: (await withFormatted(deps.reviewedDependencies ?? null, current.userId, [review]))[0] })
+    const current = await npmReaderOf(deps, checked.user, prepared.flatMap(one => 'error' in one ? [] : one.privates))
+    if (!current) { sendJson(res, 401, { error: 'unauthenticated' }); return }
+    const done: (Refusal | { review: DependencyReview })[] = []
+    for (const one of prepared) done.push('error' in one ? one : await one.commit(checked.session.id, current))
+    const formatted = await withFormatted(deps.reviewedDependencies ?? null, current.userId, done.flatMap(one => 'error' in one ? [] : [one.review]))
+    let next = 0
+    sendJson(res, 200, { results: done.map(one => 'error' in one ? { error: one.error, status: one.status } : { review: formatted[next++] }) })
   } catch (err) {
-    if (controller.signal.aborted) return
-    if (err instanceof NpmPackageError) { sendJson(res, err.status, { error: err.message }); return }
-    if (err instanceof NpmRiskError) { sendRiskError(res, err); return }
-    throw err
+    if (!controller.signal.aborted) throw err
   } finally { res.off('close', onClose) }
 }
 
@@ -5928,7 +6064,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     writeResponse(res, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
   } catch (err) {
     if (err instanceof NpmPackageError || err instanceof PrettyError) { if (!res.headersSent && !res.destroyed) sendJson(res, err.status, { error: err.message }); return }
-    if (err instanceof NpmRiskError) { if (!res.headersSent && !res.destroyed) sendRiskError(res, err); return }
+    if (err instanceof NpmRiskError) { if (!res.headersSent && !res.destroyed) sendRefusal(res, riskRefusal(err)); return }
     if (controller.signal.aborted) return
     throw err
   } finally {
@@ -6429,6 +6565,9 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       const reviews = await readableNpmReviews(res, deps, cookie, s.user.id, page.reviews, s.user, teamId)
       if (reviews) sendJson(res, 200, { ...page, reviews })
       return
+    }
+    if (path === '/api/npm/reviews/publish') {
+      await handlePublishNpmReviews(req, res, deps, cookie); return
     }
     if (path === '/api/npm/reviews') {
       await handleNpmReviews(req, res, deps, cookie, url.searchParams); return

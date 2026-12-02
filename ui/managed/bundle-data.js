@@ -166,7 +166,9 @@ export async function request(url, errors, read, signal, init = {}) {
 
 // npm package reads are never kept: the server checks access, against the
 // registry, on every one.
-const requestNpm = (part, params, signal) => request(`/api/npm/${part}?${new URLSearchParams(params)}`, NPM_ERRORS, json, signal)
+// An npm read's address, as its read and one read ahead name it.
+const npmUrl = (part, params) => `/api/npm/${part}?${new URLSearchParams(params)}`
+const requestNpm = (part, params, signal) => request(npmUrl(part, params), NPM_ERRORS, json, signal)
 
 const REPOSITORY_CODE_ERRORS = {
   'no-repository': 'This repository is not available to you.',
@@ -435,6 +437,9 @@ export function fetchRepositoryPulseItems(repoId, weeks, { from, to = null, auth
 export function fetchNpmPackage(name, version, { signal, patch = null } = {}) {
   return requestNpm('package', { name, version, ...patchParams(patch) }, signal)
 }
+// A version read ahead of the fetchNpmPackage that takes it, as a review
+// reads the one it is against while it reads the one reviewed.
+export const prefetchNpmPackage = (name, version) => { prefetch(npmUrl('package', { name, version })) }
 
 export function fetchNpmVersions(name, { signal } = {}) {
   return requestNpm('versions', { name }, signal)

@@ -7,6 +7,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { packageOf, registry, withToken } from './_managed-npm.js'
+import { sharedLoad } from '../server-managed/npm-loads.ts'
 
 async function fixture(t, more = {}) {
   const db = openSqliteManagedDb(':memory:')
@@ -211,6 +212,66 @@ test('review API validates bytes and file scope, protects identity, and publishe
   assert.deepEqual((await h.send('/api/npm/reviews/mine', { who: 'admin' })).body.reviews, [])
   const edited = await h.send('/api/npm/reviews', { body: { ...body, reviewId: review.id, revision: published.body.review.revision, entryId: review.entries[0].id, comment: 'overwrite' } })
   assert.equal(edited.status, 409)
+})
+
+// A draft of `context`, its index.js and package.json, all it changes, each accepted.
+async function acceptedDraft(h, context) {
+  let review
+  for (const file of ['index.js', 'package.json']) {
+    review = (await h.send('/api/npm/reviews', { body: { ...context, action: 'save', reviewId: review?.id, revision: review?.revision, file, comment: '', status: 'accept' } })).body.review
+  }
+  return review
+}
+
+test('several drafts published in one request, each as one alone: answered in their order, one refused none of the others; one malformed refusing all, as access and CSRF do', async t => {
+  const h = await fixture(t)
+  const versions = ['a', 'b', 'c'].map(name => [packageOf(`pkg-${name}`, '2.0.0', { 'index.js': `${name} new\n`, 'package.json': `{"name":"pkg-${name}","version":"2.0.0"}` }),
+    packageOf(`pkg-${name}`, '1.0.0', { 'index.js': `${name} old\n` })])
+  registry(t, versions.flat())
+  const contexts = versions.map(([after, before]) => ({ ecosystem: 'npm', package: after.doc.name, version: '2.0.0', integrity: after.doc.dist.integrity,
+    basePackage: before.doc.name, baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }))
+  // A draft of each, every file it changes checked.
+  const drafts = []
+  for (const context of contexts) drafts.push(await acceptedDraft(h, context))
+  const publish = (at, more = {}) => ({ ...contexts[at], reviewId: drafts[at].id, revision: drafts[at].revision, teamIds: ['reviewers'], finalStatus: 'accept',
+    finalComment: `Checked ${contexts[at].package}.`, ...more })
+  const all = { reviews: [0, 1, 2].map(at => publish(at)) }
+  assert.equal((await h.send('/api/npm/reviews/publish', { body: all, csrf: false })).status, 403)
+  assert.equal((await h.send('/api/npm/reviews/publish', { body: all, who: 'view' })).status, 403)
+  assert.equal((await h.send('/api/npm/reviews/publish')).status, 405)
+  // Malformed, or none, or too many: none published, the one malformed named.
+  const bad = await h.send('/api/npm/reviews/publish', { body: { reviews: [publish(0), publish(1, { finalStatus: 'approve' })] } })
+  assert.deepEqual([bad.status, bad.body], [400, { error: 'bad-final-verdict', at: 1 }])
+  assert.deepEqual((await h.send('/api/npm/reviews/publish', { body: { reviews: [publish(0), { ...publish(1), integrity: '' }] } })).body, { error: 'bad-review-context', at: 1 })
+  for (const none of [{}, { reviews: [] }, { reviews: Array.from({ length: 201 }, () => publish(0)) }]) {
+    assert.equal((await h.send('/api/npm/reviews/publish', { body: none })).status, 400)
+  }
+  assert.equal((await h.send(url(contexts[0]))).body.reviews[0].publishedAt, null)
+  // The second's revision changed since: it alone refused.
+  const published = await h.send('/api/npm/reviews/publish', { body: { reviews: [publish(0), publish(1, { revision: drafts[1].revision + 5 }), publish(2)] } })
+  assert.equal(published.status, 200)
+  assert.deepEqual(published.body.results.map(result => result.review ? [result.review.package, result.review.status, result.review.comment] : [result.error, result.status]),
+    [['pkg-a', 'accept', 'Checked pkg-a.'], ['review-conflict', 409], ['pkg-c', 'accept', 'Checked pkg-c.']])
+  assert.ok(published.body.results[0].review.publishedAt)
+  assert.deepEqual((await h.send(url(contexts[1]))).body.reviews.map(review => review.publishedAt), [null], 'the one refused still a draft')
+})
+
+test('drafts published together while the server is too busy loading npm versions for them wait their turn, and are published once it is not', async t => {
+  const h = await fixture(t)
+  const after = packageOf('busy-lib', '2.0.0', { 'index.js': 'new\n', 'package.json': '{"name":"busy-lib","version":"2.0.0"}' })
+  const before = packageOf('busy-lib', '1.0.0', { 'index.js': 'old\n' })
+  registry(t, [after, before])
+  const context = { ecosystem: 'npm', package: 'busy-lib', version: '2.0.0', integrity: after.doc.dist.integrity,
+    basePackage: 'busy-lib', baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }
+  const review = await acceptedDraft(h, context)
+  // Three of the four places loads hold taken a while, by others' loads.
+  const gate = Promise.withResolvers()
+  const held = [1, 2, 3].map(at => sharedLoad(`held ${at}`, () => gate.promise, 'npm-busy'))
+  setTimeout(() => { gate.resolve(); for (const load of held) load.release() }, 300)
+  const published = await h.send('/api/npm/reviews/publish', { body: { reviews: [{ ...context, reviewId: review.id, revision: review.revision, teamIds: ['reviewers'],
+    finalStatus: 'accept', finalComment: '' }] } })
+  assert.equal(published.status, 200)
+  assert.ok(published.body.results[0].review?.publishedAt, JSON.stringify(published.body.results[0]))
 })
 
 test('a review is written only of tarballs its versions\' integrity and shasum name, those shasums kept with it', async t => {
