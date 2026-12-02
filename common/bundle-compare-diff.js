@@ -149,12 +149,13 @@ const RENAME_LIMIT = 250
 // The files of `onlyBase` renamed to one of `onlyOther`, both by path as the
 // other bundle lays them out, within a package: `Map<base path, other path>`,
 // as @preventive/compare's compareTrees finds them, by content as git diff -M
-// does and where their paths say so. Whether a renamed file changed is
+// does, where their paths say so, and a script or style sheet by its text as
+// a build reformats it (renamesByForm). Whether a renamed file changed is
 // sameContent's to say, not this reading's. A path no UTF-8 holds is left out.
 function renamesOf(onlyBase, onlyOther, base, other, pkgOf) {
   const entries = (rows, files, side) => rows.filter(({ path }) => path !== '' && path.isWellFormed())
     .map(({ path }, at) => ({ name: path, data: treeData(files.get(path), `${side}${at}`) }))
-  const options = { paths: 'keys', renameGroup: pkgOf, renameLimit: RENAME_LIMIT, lines: false }
+  const options = { paths: 'keys', renameGroup: pkgOf, renameLimit: RENAME_LIMIT, renamesByForm: true, lines: false }
   const changes = compareTrees(entries(onlyBase, base, 'a'), entries(onlyOther, other, 'b'), options)
   return new Map(changes.filter(({ status }) => status === 'renamed').map(change => [change.old.path, change.new.path]))
 }

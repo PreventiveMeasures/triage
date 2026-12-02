@@ -490,6 +490,15 @@ describe('renames', () => {
     assert.deepEqual(moved({ 'own/src/a.js': null }, { 'own/lib/a.js': null }), [['own/src/a.js', 'own/lib/a.js', false]], 'but where its path says so')
   })
 
+  it('pairs a script renamed as a build reformatted it, which git diff -M finds nothing alike in', () => {
+    const steps = ['load', 'parse', 'check', 'store', 'notify', 'close']
+    const written = steps.map(step => `export function ${step}(items, options) {\n    const out = items.map(item => run(item, options, "${step}"))\n    return out.filter(Boolean)\n}\n`).join('')
+    const built = written.replaceAll('    ', '  ').replaceAll('"', "'").replaceAll(/\)$/gmu, ');')
+    const moved = (old, now) => computeBundleDiff(m(old), m(now), firstSeg).files.changed.map(row => [row.renamedFrom, row.path, row.modified])
+    assert.deepEqual(moved({ 'own/steps.js': written }, { 'own/dist/pipeline.js': built }), [['own/steps.js', 'own/dist/pipeline.js', true]])
+    assert.deepEqual(moved({ 'own/steps.js': written }, { 'other/pipeline.js': built }), [], 'never into another package')
+  })
+
   it('counts a renamed file as changed, at its new path, not as removed and added', () => {
     const base = m({ 'own/src/a.js': 'aaaa', 'own/keep.js': 'k', 'own/gone.js': 'g' })
     const other = m({ 'own/lib/a.ts': 'aaaaaa', 'own/keep.js': 'k', 'own/new.js': 'n' })

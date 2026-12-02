@@ -192,8 +192,8 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0
       '@preventive/compare':
-        specifier: ^1.4.1
-        version: 1.4.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
+        specifier: ^1.5.0
+        version: 1.5.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
       '@preventive/diff':
         specifier: ^1.1.1
         version: 1.1.1
@@ -1065,8 +1065,8 @@ packages:
     resolution: {integrity: sha512-19Ywg5vx/iUcL/CHt+/xk9WRnVzoIhoS6yK+T+0AyLPK/WmzjYCbF9aQcMCQBYr5ZO/D3+U9wqhvoPJwCmcfoQ==, tarball: https://registry.npmjs.org/@preventive/archive/-/archive-1.5.0.tgz}
     engines: {node: '>=24.14.0'}
 
-  '@preventive/compare@1.4.1':
-    resolution: {integrity: sha512-WqE8diW+W8A6zHrT8fA+eVWZktupsxIYNQzYo1/NFdbC9n1lLC+ciBLyl8EumGlQTxhI1YWo5ftyvNsZrAr/Kw==, tarball: https://registry.npmjs.org/@preventive/compare/-/compare-1.4.1.tgz}
+  '@preventive/compare@1.5.0':
+    resolution: {integrity: sha512-3nrpeist4d1C6XmhxDXh4b+7uJh/4xJAa9UuhUCvV4BoorwkdZO4PUzJI+IvaLnKCnRdcSzrGCSVU68krWoY4g==, tarball: https://registry.npmjs.org/@preventive/compare/-/compare-1.5.0.tgz}
     engines: {node: '>=24.14.0'}
     peerDependencies:
       css-tree: '>=3.2.1'
@@ -2140,7 +2140,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  '@preventive/compare@1.4.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)':
+  '@preventive/compare@1.5.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)':
     dependencies:
       '@exodus/bytes': 1.16.0
       '@preventive/diff': 1.1.1
@@ -2157,7 +2157,7 @@ snapshots:
       '@chalker/queue': 1.0.1
       '@exodus/bytes': 1.16.0
       '@preventive/archive': 1.5.0
-      '@preventive/compare': 1.4.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
+      '@preventive/compare': 1.5.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
       '@preventive/diff': 1.1.1
       '@preventive/lockfile': 1.3.1
       '@preventive/upstream': 1.13.1(semver@7.8.6)
