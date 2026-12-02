@@ -7,7 +7,7 @@
 // any; each taken where it names the files shown, by their hashes. The last
 // few comparisons' are kept.
 import { computeFileHash } from '@preventive/report'
-import { prettyExtension } from '../../common/pretty-print.js'
+import { prettyExtension, runRangeList } from '../../common/pretty-print.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleTypeOnly, fetchNpmTypeOnly } from './client-managed.js'
 import { renameDiffable } from './rename-diff.js'
@@ -45,10 +45,9 @@ async function named(details, path, hash) {
   return typeof text === 'string' && hash === await (details.fileHashes?.get(path) ?? computeFileHash(text))
 }
 
-// Lines `[from, to)` as the server tells them, in order, apart, a side not
-// there none: else none are taken.
-const ranges = (told, there) => Array.isArray(told) && (there || told.length === 0)
-  && told.every((range, i) => Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger) && range[0] >= (i > 0 ? told[i - 1][1] : 0) && range[0] < range[1])
+// Lines as the server tells them (runRangeList), a side not there none: else
+// none are taken.
+const ranges = (told, there) => (there || told?.length === 0) && runRangeList(told) !== null
 
 // A comparison's proofs, each kept where it names both its sides' files as
 // they are, all taken at once as its request ends: `true` for a change in

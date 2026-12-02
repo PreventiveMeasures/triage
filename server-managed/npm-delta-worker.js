@@ -8,7 +8,7 @@ import { renamedDiff } from '@preventive/compare/names.js'
 import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
-import { blocksHold, changeBlocks, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
+import { blocksHold, changeBlocks, copiesRuns, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
 import { comparisonFolds, offersFold } from '../common/pretty-json.js'
 import { viewerKind, viewerPrintable } from '../common/pretty-kinds.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
@@ -71,9 +71,8 @@ async function printingOf(file, layout, ws) {
   const copy = ([at, path, text]) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
   const a = await copy(sides[0]), b = a && await copy(sides[1])
   if (!a || !b) return null
-  const printed = { made: [a.text, b.text], runs: [a, b].every(side => side.text === '' || side.runs) ? [a.runs ?? [], b.runs ?? []] : null }
-  const shown = { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), ...printed }
-  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0], copies: [a.text, b.text] }
+  const shown = { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), copies: [a.text, b.text], runs: copiesRuns(a, b) }
+  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0] }
   if (isLargeDiff(file.before, file.after) || isLargeDiff(shown.before, shown.after)) return null
   const mode = ws && 'leading', now = diffSize(shown.before, shown.after, mode), was = diffSize(file.before, file.after, mode)
   return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks) ? shown : null
@@ -126,9 +125,10 @@ async function drawn(file, { ws, types, layout, renames }) {
   const printing = layout && await once(file, `printing\0${layout}\0${ws}`, () => printingOf(file, layout, ws))
   if (folds) {
     // As _fileState folds it: by its copies' own lines that run, none apart its types alone changed.
-    const printed = printing?.runs && once(file, `printed folds\0${layout}`, () => typeFolds(...printing.made, { runs: printing.runs[0], otherRuns: printing.runs[1] }))
+    const printed = printing?.runs && once(file, `printed folds\0${layout}`, () => typeFolds(...printing.copies, printing.runs))
     if (printed === false) return NONE
-    return printed ? diffed(file, `printed folds\0${layout}`, printed.before, printed.after, ws) : diffed(file, 'folds', folds.before, folds.after, ws)
+    const shown = printed || folds
+    return diffed(file, printed ? `printed folds\0${layout}` : 'folds', shown.before, shown.after, ws)
   }
   if (!printing) return diffed(file, 'texts', file.before, file.after, ws)
   if (file.generated) {

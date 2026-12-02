@@ -22,11 +22,6 @@ export function copyName(path, extension) {
 export async function prettyFormat(text, extension, path = '') {
   const result = await format(text, extension)
   if ('error' in result) return result
-  const copy = { text: result.code, blank: await layoutBlankLines(result.code, extension) }
-  try {
-    const runs = declarationRuns(path, result.code)
-    return runs ? { ...copy, runs } : copy
-  } catch {
-    return copy
-  }
+  const runs = declarationRuns(path, result.code)
+  return { text: result.code, blank: await layoutBlankLines(result.code, extension), ...runs ? { runs } : {} }
 }

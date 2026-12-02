@@ -33,8 +33,9 @@ export function needsPrettyPrint(path, text, read = () => npmFileReadability(pat
 // (@preventive/compare layoutBlankLines), as the server keeps and sends them
 // with its text (server-managed/pretty-print.ts, `{ text, blank }`): `blank`
 // where it is lines' numbers in order, else null.
-// A declaration file's copy's lines that run, `[from, to)` each in order, as the server keeps them with it; else null.
+export const layoutBlankList = blank => (Array.isArray(blank) && blank.every((line, i) => Number.isSafeInteger(line) && line > (blank[i - 1] ?? -1)) ? blank : null)
+
+// Lines `[from, to)` as the server tells them, in order, apart: a declaration
+// file's copy's lines that run, or a proof's; else null.
 export const runRangeList = runs => (Array.isArray(runs) && runs.every((range, i) => Array.isArray(range) && range.length === 2
   && range.every(Number.isSafeInteger) && range[0] >= (runs[i - 1]?.[1] ?? 0) && range[1] > range[0]) ? runs : null)
-
-export const layoutBlankList = blank => (Array.isArray(blank) && blank.every((line, i) => Number.isSafeInteger(line) && line > (blank[i - 1] ?? -1)) ? blank : null)

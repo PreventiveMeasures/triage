@@ -25,7 +25,7 @@ import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } fr
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
-import { EXPAND_STEP, alignedBlock, changedRanges, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
+import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
@@ -206,8 +206,6 @@ const drawnCode = new WeakMap()
 // A file's types set aside (typeFolds), by the server's proof of what runs in
 // it (typeProof): null where that hides no change.
 const foldsKept = new WeakMap()
-// A side with no file runs nothing.
-const NO_RUNS = Object.freeze([])
 const foldsOf = (runs, { before, after }) => remembered(foldsKept, runs, [before, after], () => typeFolds(before, after, runs))
 
 // A line's number in its file, where its types are set aside too.
@@ -796,8 +794,8 @@ export class BundleCompareCode extends LitElement {
       }
       return null
     }
-    // Folded, sought in its whole printed copy, whose lines its folds map (_seekRows).
-    const drawn = model.typeFolds ? textLines(pretty.made[side === 'a' ? 0 : 1]) : model[side]
+    // Folded, sought in its whole text, whose lines its folds map (_seekRows).
+    const drawn = model.typeFolds ? textLines(model.typeFolds.whole[side]) : model[side]
     const hit = first(raw, (_, start) => start >= offset)
     let target = (hit && first(drawn, index => index === hit.index)?.start) ?? offset
     for (let i = 0; i < drawn.length; i++) {
@@ -1038,7 +1036,7 @@ export class BundleCompareCode extends LitElement {
     const printed = state.bundleSourcePretty && printing?.applies ? printing.copies : null
     // Folded, its copies by their own lines that run, as the server printed them: none apart, its types alone changed.
     const printedFolds = proven && prefs.ignoreTypes && printed?.status === 'ready' && printed.runs
-      ? remembered(this._printedFolds, path, [...printed.made, ...printed.runs], () => typeFolds(...printed.made, { runs: printed.runs[0], otherRuns: printed.runs[1] })) : null
+      ? remembered(this._printedFolds, path, [...printed.made, printed.runs.runs, printed.runs.otherRuns], () => typeFolds(...printed.made, printed.runs)) : null
     if (printedFolds === false) return hidden()
     const folds = printedFolds || proven
     const folded = !!folds && prefs.ignoreTypes
@@ -1071,7 +1069,7 @@ export class BundleCompareCode extends LitElement {
       // Hide renamed names is offered where it hides any, and while it is on
       // in any file it is for, to be turned off.
       const renamed = ready && changes.reason === null ? changes.marks.length > 0 || (prefs.ignoreRenames && changes.before !== before) : prefs.ignoreRenames && generated
-      const key = `${modelKey(path, pretty?.status === 'ready', { ...prefs, ignoreWhitespace, ignoreRenames: hiding, markRenames: marked })}${folded ? (printedFolds ? '\0printed types' : '\0types') : ''}`
+      const key = `${modelKey(path, pretty?.status === 'ready', { ...prefs, ignoreWhitespace, ignoreRenames: hiding, markRenames: marked })}${folded ? '\0types' : ''}`
       // The old side as the server diffed it, given the new side's names, where they are hidden.
       const shown = hiding ? changes.before : before
       // Hiding whitespace too, the renamed old side is diffed here, its indentation set aside.
@@ -1108,7 +1106,7 @@ export class BundleCompareCode extends LitElement {
     }
     // Whether hiding whitespace hides a change here (`hideable`), or would but
     // may not as blanks of more than one kind change (`mixed`); else not offered.
-    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}`, shown, after) : null
+    const off = model && !unlisted && !prefs.ignoreWhitespace ? this._whitespaceHidden(`${path}\0${pretty?.status === 'ready'}\0${hiding}${folded ? '\0types' : ''}`, shown, after) : null
     const whitespace = model === null || unlisted ? null
       : mixed ? 'mixed'
       : prefs.ignoreWhitespace ? (hidesAnyWhitespace(model, shown, after) ? 'hideable' : null)
@@ -1116,9 +1114,8 @@ export class BundleCompareCode extends LitElement {
     // A hit sought here waits while its printed copies, or the renamed names
     // to hide, are coming or failed (_scrollSought).
     if (this._sought?.path === path) this._soughtSettling = pretty?.status === 'loading' || (prefs.ignoreRenames && (changes?.status === 'loading' || changes?.status === 'error'))
-    // Folded, its whole texts, whose lines its folds pick: its printed copies, where folded by theirs.
-    const whole = printedFolds ? { before: printed.made[0], after: printed.made[1] } : contents
-    return this._noteDrawn(path, { ...folded ? whole : { before: shown, after }, textual, large, printing, pretty, key, generated, renamed, warned, hiding, changes, model,
+    // Folded, its whole texts, whose lines its folds pick.
+    return this._noteDrawn(path, { ...folded ? { before: folds.whole.a, after: folds.whole.b } : { before: shown, after }, textual, large, printing, pretty, key, generated, renamed, warned, hiding, changes, model,
       whitespace, spacesHidden: found.ignoreWhitespace, types: types || !!folds, typesFolded: folded })
   }
 
@@ -1160,7 +1157,7 @@ export class BundleCompareCode extends LitElement {
     const copies = this._unrebuilt.get(`${basePath}\0${path}`)
       ?? both.find(copy => copy.status === 'error') ?? both.find(copy => copy.status === 'loading') ?? both.find(copy => copy.status === 'off')
       ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash), made: both.map(copy => copy.text),
-        runs: both.every(copy => copy.text === '' || copy.runs) ? both.map(copy => copy.runs ?? NO_RUNS) : null }
+        runs: copiesRuns(...both) }
     const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, entry, contents, copies)
     const folds = folding && json && state.bundleSourcePretty === 'indented' && copies.status === 'ready' && this._folds(path, entry, contents, sides)
     return { copies, json, folds, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
@@ -1645,11 +1642,12 @@ export class BundleCompareCode extends LitElement {
     const shown = rows.length > limit ? rows.slice(0, limit) : rows
     // Its lines colored, those of one whose types are set aside taken for the lines it shows.
     const shownLines = (lines, side) => (lines && folds ? folds.lineOf[side].map(line => lines[line]) : lines)
+    // Printed copies colored apart where folded, as their whole texts.
+    const copy = pretty?.status === 'ready' ? `pretty${folds ? '\0whole' : ''}` : ''
     const lit = {
       model,
-      a: kind === 'added' ? null : shownLines(this._highlighted(this.base, basePath, before,
-        hiding ? `renamed\0${this.other.integrity}\0${path}` : pretty?.status === 'ready' ? 'pretty' : ''), 'a'),
-      b: kind === 'removed' ? null : shownLines(this._highlighted(this.other, path, after, pretty?.status === 'ready' ? 'pretty' : ''), 'b'),
+      a: kind === 'added' ? null : shownLines(this._highlighted(this.base, basePath, before, hiding ? `renamed\0${this.other.integrity}\0${path}` : copy), 'a'),
+      b: kind === 'removed' ? null : shownLines(this._highlighted(this.other, path, after, copy), 'b'),
       expand: (run, change) => {
         const next = new Map(expansion)
         next.set(run, change === 'all' ? { all: true } : { ...next.get(run), [change]: (next.get(run)?.[change] ?? 0) + EXPAND_STEP })

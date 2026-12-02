@@ -30,6 +30,15 @@ const comparisons = [], pretty = new Map(), renameDiffs = [], renameStreams = []
 const blanks = new Map()
 // A declaration file's copy's lines that run, by `id:path`, as the server keeps them with it; none told where unset.
 const copyRuns = new Map()
+// What the server tells with a copy: its layout blank lines and lines that run, where set.
+const copyTold = named => ({ ...blanks.has(named) ? { blank: blanks.get(named) } : {}, ...copyRuns.has(named) ? { runs: copyRuns.get(named) } : {} })
+// Printed copies kept with their lines that run, `[id:path, text, runs]` each.
+const printedCopies = copies => {
+  for (const [named, text, runs] of copies) {
+    pretty.set(named, text)
+    copyRuns.set(named, runs)
+  }
+}
 // Each comparison's proofs of files changed in types alone asked for, as the
 // server proves them (type-only-proof.js: @preventive/compare's compareTrees
 // `typeOnly`), and of those in types alone but for what runs, with its lines,
@@ -71,8 +80,7 @@ async function renameAnswer(id, other, path, otherPath, hash, otherHash) {
 }
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleFile: (id, path, hash) => (pretty.get(`${id}:${path}`) instanceof Error ? Promise.reject(pretty.get(`${id}:${path}`))
-    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...blanks.has(`${id}:${path}`) ? { blank: blanks.get(`${id}:${path}`) } : {},
-      ...copyRuns.has(`${id}:${path}`) ? { runs: copyRuns.get(`${id}:${path}`) } : {} })),
+    : Promise.resolve({ text: pretty.get(`${id}:${path}`), source: hash, ...copyTold(`${id}:${path}`) })),
   fetchPrettyNpmFile() {},
   fetchPrettyNpmFiles() {},
   async fetchPrettyBundleChanges(id, other, onLine) {
@@ -85,7 +93,7 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
         if (typeof file !== 'string') continue
         const source = await computeFileHash(file)
         await onLine(copy instanceof Error ? { side, path, source, status: copy.status, message: copy.message }
-          : { side, path, source, text: copy, ...blanks.has(named) ? { blank: blanks.get(named) } : {}, ...copyRuns.has(named) ? { runs: copyRuns.get(named) } : {} })
+          : { side, path, source, text: copy, ...copyTold(named) })
       }
     }
   },
@@ -2231,6 +2239,17 @@ const rowCounts = markup => Object.fromEntries([...markup.matchAll(/<button type
   /bundle-code-tree-name[^>]*data-tooltip=([^\s>]+)>/u.exec(row)[1],
   /class="bundle-compare-code-line-counts[^]*?(?=<span class=(?:"|)bundle-compare-code-letter)/u.exec(row)?.[0].replaceAll(/\s+/gu, ' ').trim() ?? null]))
 
+// Its rows, unified: each line drawn, `[kind, number, code]`, its new side's number, else its old side's, and each run of types set aside, `['types', what it says]`.
+const drawnRows = markup => [...markup.matchAll(/<div class="diff-row diff-types" role="row">\s*<span>([^<]*)<\/span>|<div class=(?:"|)diff-row ([^"]*?)(?:"|) role="row"[^]*?<span class="diff-num">(\d*)<\/span><span class="diff-num">(\d*)<\/span><span class="diff-sign">.<\/span><span class=(?:"|)diff-code[^>]*>([^<]*)<\/span>/gu)]
+  .map(([, types, kind, old, number, code]) => (types ? ['types', types] : [kind.trim(), number || old, code]))
+
+// The row a search hit picked in a file's new side is taken to.
+const soughtRow = (element, path, line, query) => {
+  element._sought = { path, side: 'b', line, at: 0, query }
+  const markup = renderText(element.render())
+  return markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index]
+}
+
 test('the tree counts each file\'s lines added and removed before its letter, an added file\'s −0 unseen', () => {
   const renamed = [{ 'src/util.js': 'export const u = 1\nexport const v = 2\n', 'src/same.js': 'x\n' },
     { 'lib/util.ts': 'export const u: number = 1\nexport const v = 2\n', 'lib/same.js': 'x\n' }]
@@ -3142,10 +3161,7 @@ test('a declaration file that changed in types alone but for what runs shows, it
   assert.match(shown, /UserSchema: z\.ZodObject/u, 'its types shown till it is pressed')
   element._setTypes(true)
   const added = renderText(element.render())
-  // Its rows, unified: each line drawn, `[kind, number, code]`, its new side's number, else its old side's, and each run of types set aside, `['types', what it says]`.
-  const rows = markup => [...markup.matchAll(/<div class="diff-row diff-types" role="row">\s*<span>([^<]*)<\/span>|<div class=(?:"|)diff-row ([^"]*?)(?:"|) role="row"[^]*?<span class="diff-num">(\d*)<\/span><span class="diff-num">(\d*)<\/span><span class="diff-sign">.<\/span><span class=(?:"|)diff-code[^>]*>([^<]*)<\/span>/gu)]
-    .map(([, types, kind, old, number, code]) => (types ? ['types', types] : [kind.trim(), number || old, code]))
-  assert.deepEqual(rows(added), [['add', '1', "import { z } from 'zod';"], ['types', 'Only types here · lines 2–13']],
+  assert.deepEqual(drawnRows(added), [['add', '1', "import { z } from 'zod';"], ['types', 'Only types here · lines 2–13']],
     'its import as added, numbered as in the file, its types a row saying so, with the comment naming its own map that ends it')
   assert.match(added, /Only types here · lines 2–13<\/span>\s*<button type="button" class="bundle-compare-code-action" @click=>Show type-only changes<\/button>/u, 'and how to show them')
   assert.match(/<header class="bundle-code-main-bar bundle-compare-code-bar">([^]*?)<\/header>/u.exec(added)[1], /<span class="add">\+1<\/span><span class="del">−0<\/span>/u, 'the lines that run counted in its head')
@@ -3154,30 +3170,25 @@ test('a declaration file that changed in types alone but for what runs shows, it
   assert.match(counts['types/user.d.ts'], /data-tooltip=With Hide type-only changes As published: \+13 −0>[^]*class=add>\+1<\/span>/u, 'counted in the tree as drawn')
   assert.match(counts['types/api.d.ts'], /data-tooltip=With Hide type-only changes As published: \+3 −1>[^]*class=add>\+1<\/span>/u)
   element.path = 'types/api.d.ts'
-  assert.deepEqual(rows(renderText(element.render())), [['ctx', '1', "import { z } from 'zod';"], ['add', '2', "import { B } from './b';"], ['types', 'Only types here · lines 3–4']],
+  assert.deepEqual(drawnRows(renderText(element.render())), [['ctx', '1', "import { z } from 'zod';"], ['add', '2', "import { B } from './b';"], ['types', 'Only types here · lines 3–4']],
     'its types where they stand on both sides, told as the new side numbers them')
   prefs.layout = 'split'
   assert.equal(renderText(element.render()).match(/<div class="diff-row diff-types" role="row">\s*<span>Only types here · lines 3–4<\/span>/gu)?.length, 1, 'split, across both sides')
   prefs.layout = 'unified'
   // A search hit picked in it is taken to its line where that is shown, else to the row standing for the types it is among.
-  const soughtRow = line => {
-    element._sought = { path: 'types/api.d.ts', side: 'b', line, at: 0, query: 'e' }
-    const markup = renderText(element.render())
-    return markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index]
-  }
-  assert.match(soughtRow(1), /<span class="diff-num">2<\/span><span class="diff-sign">\+<\/span>[^]*import \{ B \} from/u, 'a hit in a line that runs, at its line')
-  assert.match(soughtRow(3), /Only types here · lines 3–4/u, 'one among its types set aside, at the row that says so and how to show them')
+  assert.match(soughtRow(element, 'types/api.d.ts', 1, 'e'), /<span class="diff-num">2<\/span><span class="diff-sign">\+<\/span>[^]*import \{ B \} from/u, 'a hit in a line that runs, at its line')
+  assert.match(soughtRow(element, 'types/api.d.ts', 3, 'e'), /Only types here · lines 3–4/u, 'one among its types set aside, at the row that says so and how to show them')
   element._sought = element._soughtRow = null
   element.path = 'types/big.d.ts'
   const large = renderText(element.render())
-  assert.deepEqual(rows(large), [['ctx', '1', "import { z } from 'zod';"], ['add', '2', "import { y } from 'y';"], ['types', 'Only types here · lines 3–12002']], 'drawn at once, however large')
+  assert.deepEqual(drawnRows(large), [['ctx', '1', "import { z } from 'zod';"], ['add', '2', "import { y } from 'y';"], ['types', 'Only types here · lines 3–12002']], 'drawn at once, however large')
   assert.match(rowCounts(large)['types/big.d.ts'], /data-tooltip=With Hide type-only changes>[^]*class=add>\+1<\/span>/u, 'and counted in the tree, too large to count as published, as it drew')
   element.path = 'types/load.d.ts'
   const load = renderText(element.render())
-  assert.deepEqual(rows(load), [['add', '1', "import { type A } from './a';"], ['types', 'Only types here · line 2']], 'an inline type specifier loads its module: shown')
+  assert.deepEqual(drawnRows(load), [['add', '1', "import { type A } from './a';"], ['types', 'Only types here · line 2']], 'an inline type specifier loads its module: shown')
   assert.doesNotMatch(load, /import type \{ A \}/u, 'the type-only import it was, which loaded nothing, among types')
   element.path = 'types/unload.d.ts'
-  assert.deepEqual(rows(renderText(element.render())), [['del', '1', "import { type A } from './a';"], ['types', 'Only types here · lines 1–2']], 'and its load gone, shown')
+  assert.deepEqual(drawnRows(renderText(element.render())), [['del', '1', "import { type A } from './a';"], ['types', 'Only types here · lines 1–2']], 'and its load gone, shown')
   element.path = 'types/index.d.ts'
   const index = renderText(element.render())
   assert.doesNotMatch(index, /Only types here/u, 'nothing set aside where its types are as they were')
@@ -3195,13 +3206,10 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   const element = view('types/x.d.ts', files)
   element.base.managedId = 'b105'
   element.other.managedId = 'b106'
-  for (const [named, text, runs] of [['b105:types/x.d.ts', 'declare const x: { a: string };\nexport default x;\n', [[1, 2]]],
+  printedCopies([['b105:types/x.d.ts', 'declare const x: { a: string };\nexport default x;\n', [[1, 2]]],
     ['b106:types/x.d.ts', 'declare const x: { a: number };\nexport default x;\n', [[1, 2]]],
     ['b105:types/y.d.ts', "import { a } from 'a';\ndeclare const y: A;\nexport default y;\n", [[0, 1], [2, 3]]],
-    ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]]]) {
-    pretty.set(named, text)
-    copyRuns.set(named, runs)
-  }
+    ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]]])
   // Its copies kept no lines that run, as where none could be told.
   pretty.set('b105:types/z.d.ts', 'declare const z: A;\nexport default z;\n')
   pretty.set('b106:types/z.d.ts', 'declare const z:\n  B;\nexport default z;\n')
@@ -3213,25 +3221,16 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   assert.match(renderText(element.render()), /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
   element.path = 'types/y.d.ts'
   assert.equal(await untilPrinted(element, 'types/y.d.ts'), 'ready')
-  const rows = markup => [...markup.matchAll(/<div class="diff-row diff-types" role="row">\s*<span>([^<]*)<\/span>|<div class=(?:"|)diff-row ([^"]*?)(?:"|) role="row"[^]*?<span class="diff-num">(\d*)<\/span><span class="diff-num">(\d*)<\/span><span class="diff-sign">.<\/span><span class=(?:"|)diff-code[^>]*>([^<]*)<\/span>/gu)]
-    .map(([, types, kind, old, number, code]) => (types ? ['types', types] : [kind.trim(), number || old, code]))
-  assert.deepEqual(rows(renderText(element.render())), [['ctx', '1', "import { a } from 'a';"], ['add', '2', "import { b } from 'b';"], ['types', 'Only types here · line 3'], ['ctx', '4', 'export default y;']],
+  assert.deepEqual(drawnRows(renderText(element.render())), [['ctx', '1', "import { a } from 'a';"], ['add', '2', "import { b } from 'b';"], ['types', 'Only types here · line 3'], ['ctx', '4', 'export default y;']],
     'else folded by its printed lines that run, numbered as printed')
   // A search hit picked in it, at its line where that is shown, else at the row standing for the types it is among.
-  const soughtRow = (line, query) => {
-    element._sought = { path: 'types/y.d.ts', side: 'b', line, at: 0, query }
-    const markup = renderText(element.render())
-    return markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index]
-  }
-  assert.match(soughtRow(3, 'export default'), /<span class="diff-num">4<\/span><span class="diff-sign"> <\/span><span class=diff-code>export default y;/u, 'a line that runs, after types')
-  assert.match(soughtRow(2, 'declare'), /Only types here · line 3/u, 'a line of types')
+  assert.match(soughtRow(element, 'types/y.d.ts', 3, 'export default'), /<span class="diff-num">4<\/span><span class="diff-sign"> <\/span><span class=diff-code>export default y;/u, 'a line that runs, after types')
+  assert.match(soughtRow(element, 'types/y.d.ts', 2, 'declare'), /Only types here · line 3/u, 'a line of types')
   element._sought = element._soughtRow = null
   element.path = 'types/z.d.ts'
   assert.equal(await untilPrinted(element, 'types/z.d.ts'), 'ready')
   assert.match(renderText(element.render()), /export default z<mark class="diff-word">;<\/mark>/u, 'and by its lines that run as published where its copies kept none, drawn as published')
-  element._sought = { path: 'types/z.d.ts', side: 'b', line: 1, at: 0, query: 'export default' }
-  const markup = renderText(element.render())
-  assert.match(markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index], /export default z/u, 'a hit sought there as published')
+  assert.match(soughtRow(element, 'types/z.d.ts', 1, 'export default'), /export default z/u, 'a hit sought there as published')
   element._sought = element._soughtRow = null
 })
 
@@ -3242,11 +3241,8 @@ test('a declaration file folded by its printed lines that run is colored as its 
     { 'types/w.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const w: {\n  a: B\n}\nexport default w;\n" }])
   element.base.managedId = 'b107'
   element.other.managedId = 'b108'
-  for (const [named, text, runs] of [['b107:types/w.d.ts', "import { a } from 'a';\ndeclare const w: { a: A };\nexport default w;\n", [[0, 1], [2, 3]]],
-    ['b108:types/w.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const w: { a: B };\nexport default w;\n", [[0, 2], [3, 4]]]]) {
-    pretty.set(named, text)
-    copyRuns.set(named, runs)
-  }
+  printedCopies([['b107:types/w.d.ts', "import { a } from 'a';\ndeclare const w: { a: A };\nexport default w;\n", [[0, 1], [2, 3]]],
+    ['b108:types/w.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const w: { a: B };\nexport default w;\n", [[0, 2], [3, 4]]]])
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.equal(await untilPrinted(element, 'types/w.d.ts'), 'ready')
   element._setTypes(true)

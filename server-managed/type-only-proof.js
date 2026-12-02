@@ -54,10 +54,14 @@ const tree = file => (file ? [{ name: file.path, data: file.text }] : [])
 // would end the comment within it, and what follows would run, so no other
 // character than Latin letters, digits, `-`, `_` and `.` is taken in one.
 const PLAIN_NAME = /^[A-Za-z0-9._-]+$/u
+const plainName = path => {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  return PLAIN_NAME.test(name) ? name : null
+}
 function withoutOwnMap(file) {
   if (file === null) return null
-  const name = file.path.slice(file.path.lastIndexOf('/') + 1)
-  if (!PLAIN_NAME.test(name)) return file
+  const name = plainName(file.path)
+  if (name === null) return file
   const comment = `//# sourceMappingURL=${name}.map`
   for (const last of [comment, `${comment}\n`]) {
     const before = file.text.endsWith(last) ? file.text.slice(0, -last.length) : null
@@ -142,25 +146,26 @@ function runLines(text) {
 // line reads the same on both.
 const moved = (one, other) => [...one.leading].some(comment => !other.leading.has(comment) && other.below.has(comment))
 
-// `{ runs, otherRuns }` where each side there is a declaration file proven to
-// hold types alone but for what runs, and no directive steers on one side
-// alone unseen (`moved`); else false, and where the proof throws, as no
-// check should. Asked of a pair not stamped, which always runs some.
 // A declaration file's lines that run, as the proof tells them, but for its own
-// map comment; null for any other file.
+// map comment; null for any other file, or where they can't be told.
 export function declarationRuns(path, text) {
-  return DECLARATION.test(path) ? runLines(withoutOwnMap({ path, text }).text).lines : null
+  if (!DECLARATION.test(path)) return null
+  try {
+    return runLines(withoutOwnMap({ path, text }).text).lines
+  } catch {
+    return null
+  }
 }
 
 // What a file's lines that run depend on besides its text: a declaration
 // file's name, which its own map comment names, or '' where it is no plain
 // name (withoutOwnMap); null for any other file.
-export function runsName(path) {
-  if (!DECLARATION.test(path)) return null
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  return PLAIN_NAME.test(name) ? name : ''
-}
+export const runsName = path => (DECLARATION.test(path) ? plainName(path) ?? '' : null)
 
+// `{ runs, otherRuns }` where each side there is a declaration file proven to
+// hold types alone but for what runs, and no directive steers on one side
+// alone unseen (`moved`); else false, and where the proof throws, as no
+// check should. Asked of a pair not stamped, which always runs some.
 export function typeOnlyRuns(...pair) {
   const [from, to] = pair.map(withoutOwnMap)
   const sides = [from, to].filter(file => file !== null)

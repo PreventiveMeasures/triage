@@ -5,9 +5,9 @@
 // highlighted markup. Lines are numbered from zero, a final newline ending
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
-import { blocksHold, changeBlocks, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
+import { blocksHold, changeBlocks, copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
 
-export { diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines }
+export { copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines }
 
 // Unchanged lines kept on each side of a change, as `diff -u` keeps them.
 export const DIFF_CONTEXT = 3

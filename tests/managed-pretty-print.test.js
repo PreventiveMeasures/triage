@@ -16,6 +16,7 @@ import { validateCacheKey } from '../server-managed/cache-storage.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createDiskObjectStorage } from '../server-managed/object-storage-disk.ts'
+import { PRETTY_VERSION } from '../server-managed/pretty-format.js'
 import { compared, createPrettyCache, opened as openedBody, prettyBody, prettyCopy, prettyFile, stalePrettyRemover } from '../server-managed/pretty-print.ts'
 import { renameDiffOf } from '../server-managed/rename-diff.ts'
 import { createSession } from '../server-managed/session.ts'
@@ -27,6 +28,9 @@ import { bundleCompareScopes } from '../common/bundle-compare-inputs.js'
 import { storageTestKey as key } from './_managed-storage-db.js'
 import { managedStores } from './_managed-storage.js'
 import { packageOf, registry, withToken } from './_managed-npm.js'
+
+// Where copies are kept, as the formatter now writes them.
+const PRETTY = `pretty-v${PRETTY_VERSION}`
 
 const config = {
   port: 0, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -241,7 +245,7 @@ test('a public npm version\'s files that need it are pretty-printed in one reque
     { path: 'dist/other.min.js', source: hash, ...pretty },
   ], 'its minified files alone, in path order, each naming the file it was formatted from')
   // Kept in the public namespace, the same text once.
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', 'pretty-v8')), [`${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`])
+  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', PRETTY)), [`${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`])
   assert.deepEqual(linesOf(await h.send(npmPretty('lib', '1.0.0'))), linesOf(first), 'and read from there')
 })
 
@@ -261,15 +265,15 @@ test('maintenance removes the public npm copies of earlier versions, once a proc
   const h = await setup(t)
   registry(t, [packageOf('lib', '1.0.0', { 'lib.min.js': long })])
   assert.equal((await h.send(npmPretty('lib', '1.0.0'))).status, 200)
-  const current = await readdir(join(h.dir, 'cache', 'npm', 'pretty-v8'))
-  for (const version of [1, 2, 3, 4, 5, 6, 7]) await h.raw.put(`cache/npm/pretty-v${version}/${'ab'.repeat(64)}.js.br`, Buffer.from('old'))
+  const current = await readdir(join(h.dir, 'cache', 'npm', PRETTY))
+  for (let version = 1; version < PRETTY_VERSION; version++) await h.raw.put(`cache/npm/pretty-v${version}/${'ab'.repeat(64)}.js.br`, Buffer.from('old'))
   const removeStale = stalePrettyRemover(h.stores.npmCacheStorage)
   await removeStale()
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm')), ['pretty-v8'], 'earlier versions\' copies gone')
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', 'pretty-v8')), current, 'the current version\'s kept')
+  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm')), [PRETTY], 'earlier versions\' copies gone')
+  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', PRETTY)), current, 'the current version\'s kept')
   await h.raw.put(`cache/npm/pretty-v1/${'cd'.repeat(64)}.js.br`, Buffer.from('old'))
   await removeStale()
-  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm'))).toSorted(), ['pretty-v1', 'pretty-v8'], 'and not asked again in the same process')
+  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm'))).toSorted(), ['pretty-v1', PRETTY], 'and not asked again in the same process')
 })
 
 test('npm pretty-print refuses what it cannot answer', async t => {
@@ -315,9 +319,9 @@ test('a bundle file is formatted once, kept encrypted in its cache, and removed 
   assert.equal(first.headers['x-source-hash'], hash, 'naming the file it was formatted from')
   assert.deepEqual(first.json(), await copied(minified))
   const copy = `${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
-  const kept = await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, 'pretty-v8'))
+  const kept = await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, PRETTY))
   assert.deepEqual(kept, [copy])
-  const stored = await h.raw.open(`cache-encrypted-v1/bundles/${id}/pretty-v8/${copy}`)
+  const stored = await h.raw.open(`cache-encrypted-v1/bundles/${id}/${PRETTY}/${copy}`)
   const chunks = []
   for await (const chunk of stored.stream) chunks.push(chunk)
   assert.equal(Buffer.concat(chunks).subarray(0, 16).toString(), 'DeepView.storage')
@@ -399,8 +403,8 @@ test('the files that changed between two bundles are pretty-printed in one reque
   const lines = await comparedLines()
   assert.deepEqual(linesOf(first), lines, 'each side\'s changed files that can be formatted, each naming the file it was formatted from: one whose old text the other keeps elsewhere too among them')
   // Kept in each bundle's cache, as one file's are, and read from there.
-  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', base, 'pretty-v8'))).length, 3)
-  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', other, 'pretty-v8'))).length, 3)
+  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', base, PRETTY))).length, 3)
+  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', other, PRETTY))).length, 3)
   const reads = t.mock.method(h.stores.bundleStore, 'get')
   const one = await h.send(bundlePretty(other, 'src/edit.js', fileHash('export const b = 2\n')))
   assert.deepEqual(one.json(), await copied('export const b = 2\n'))
@@ -510,7 +514,7 @@ test('the files that changed between two npm versions are pretty-printed in one 
   assert.equal(first.headers['content-type'], 'application/x-ndjson')
   const lines = await comparedLines()
   assert.deepEqual(linesOf(first), lines)
-  assert.equal((await readdir(join(h.dir, 'cache', 'npm', 'pretty-v8'))).length, 5, 'a public version\'s kept by their hashes')
+  assert.equal((await readdir(join(h.dir, 'cache', 'npm', PRETTY))).length, 5, 'a public version\'s kept by their hashes')
   assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), keptOrder(lines))
   const missing = await h.send(npmChanges('lib', '1.0.0', '2.0.0'))
   assert.equal(missing.status, 404)
@@ -526,7 +530,7 @@ test('a version\'s line count keeps the copies it prints as Compare keeps them, 
   const counted = await h.send(`/api/npm/delta?${new URLSearchParams({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0' })}`)
   assert.deepEqual(counted.json().best, { additions: 1, deletions: 1 })
   const name = text => `${Buffer.from(fileHash(text).slice(7), 'base64').toString('hex')}.js.br`
-  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm', 'pretty-v8'))).toSorted(), [name(before), name(after)].toSorted(), 'both sides\' kept')
+  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm', PRETTY))).toSorted(), [name(before), name(after)].toSorted(), 'both sides\' kept')
   assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), [{ side: 'base', path: 'src/call.js', source: fileHash(before), ...await copied(before) },
     { side: 'other', path: 'src/call.js', source: fileHash(after), ...await copied(after) }], 'served as Compare makes them')
 })
@@ -553,7 +557,7 @@ test('a bundle file is diffed with another bundle\'s, both pretty-printed, renam
   assert.deepEqual(res.json(), expected)
   assert.equal(expected.blocks.length, 1, 'the renamed lines alike, the changed one shown')
   // Both copies were kept, as the pretty-print toggle's are.
-  for (const id of [base, other]) assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, 'pretty-v8'))).length, 1)
+  for (const id of [base, other]) assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, PRETTY))).length, 1)
   assert.deepEqual((await h.send(bundleRenameDiff(base, other, builds()), 'admin')).json(), expected, 'kept, for any reader of both')
 })
 
@@ -746,7 +750,7 @@ test('the pairs of minified JavaScript files that changed between two bundles ar
   assert.ok(lines[0].ignoringWhitespace.blocks.length === 1 && lines[0].marks.length > 0, 'whitespace changes hidden too, and renamed lines marked')
   const opens = t.mock.method(h.stores.cacheStorage, 'open')
   assert.deepEqual(linesOf(await h.send(bundleRenameDiffs(base, other))), lines)
-  const copyOf = hash => `pretty-v8/${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
+  const copyOf = hash => `${PRETTY}/${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
   const failed = new Set(lines.filter(line => line.error).flatMap(line => [line.hash, line.otherHash].map(copyOf)))
   const read = opens.mock.calls.map(call => call.arguments[1]).filter(file => file.startsWith('pretty-'))
   assert.ok(read.length > 0 && read.every(file => failed.has(file)), 'diffs kept answered without reading their copies, those of one that failed read again')

@@ -60,7 +60,7 @@ export interface PrettyRequest { path: string; hash: string; extension: string }
 // hash of the file it was formatted from: its copy's text and layout blank
 // lines, and a declaration file's its lines that run (prettyCopy), or why it
 // has none, as a PrettyError tells it.
-export type PrettyLine = { path: string; source: string; text: string; blank: number[]; runs?: [number, number][] } | { path: string; source: string; error: string; status: number }
+export type PrettyLine = ({ path: string; source: string } & PrettyCopy) | { path: string; source: string; error: string; status: number }
 
 // Which of a comparison's two its files are of: the bundle or version asked
 // about, or the `other`.

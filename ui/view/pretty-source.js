@@ -69,19 +69,20 @@ const UNLISTED = "The server didn't pretty-print this file."
 // a while after (server-asks.js retrier).
 const retried = retrier()
 
-// A copy of the file shown, ready: its hash, and its layout blank lines as
-// the server told them (common/pretty-print.js layoutBlankList), else none.
-const ready = async (text, blank, runs) => ({ status: 'ready', text, hash: await computeFileHash(text), blank: layoutBlankList(blank) ?? [],
+// A copy of the file shown, ready: its hash, its layout blank lines as the
+// server told them (common/pretty-print.js layoutBlankList), else none, and a
+// declaration file's lines that run (runRangeList).
+const ready = async ({ text, blank, runs }) => ({ status: 'ready', text, hash: await computeFileHash(text), blank: layoutBlankList(blank) ?? [],
   ...runRangeList(runs) ? { runs } : {} })
 
 // A copy the server sent: ready where it is of the file shown (`own`), else
 // told apart from it, or failed as the server told (`message`, `status`).
-const received = (own, text, message, status, blank, runs) => own ? ready(text, blank, runs)
-  : typeof text === 'string' ? { status: 'error', message: MISMATCH, retry: true }
-  : { status: 'error', message, retry: retryable(status) }
+const received = (own, line) => own ? ready(line)
+  : typeof line.text === 'string' ? { status: 'error', message: MISMATCH, retry: true }
+  : { status: 'error', message: line.message, retry: retryable(line.status) }
 
 // Copies by integrity and path: `{ status: 'loading' }`, `{ status: 'ready',
-// text, hash, blank }` (`hash` the copy's own, which a diff of it names:
+// text, hash, blank, runs? }` (`hash` the copy's own, which a diff of it names:
 // rename-diff.js; `blank` the numbers of its blank lines that are its layout
 // alone, which Compare leaves out where one side alone has them), or
 // `{ status: 'error', message, retry }`, `retry` where asking again may succeed.
@@ -213,8 +214,8 @@ async function load(key, copy, entry, path, content, known) {
   let next
   try {
     const hash = known ?? await computeFileHash(content)
-    const { text, source, blank, runs } = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
-    next = source === hash && typeof text === 'string' ? await ready(text, blank, runs) : { status: 'error', message: MISMATCH, retry: true }
+    const line = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
+    next = line.source === hash && typeof line.text === 'string' ? await ready(line) : { status: 'error', message: MISMATCH, retry: true }
   } catch (err) {
     if (aborted(err)) {
       if (copies.get(key) === copy) {
@@ -250,10 +251,10 @@ async function loadVersion(key, version, details, { npm }) {
   const files = bundleFilesAsMap(details)
   let rest
   try {
-    await fetchPrettyNpmFiles(npm.name, npm.version, async ({ path, source, text, blank, runs, status, message }) => {
-      const file = files.get(path)
+    await fetchPrettyNpmFiles(npm.name, npm.version, async line => {
+      const { path, source, text } = line, file = files.get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === await computeFileHash(file)
-      version.copies.set(path, await received(own, text, message, status, blank, runs))
+      version.copies.set(path, await received(own, line))
       settled++
       notifyOf(version, path)
     })
@@ -320,13 +321,14 @@ async function loadComparison(key, comparison, base, other) {
   const sides = { base, other }
   let rest = null
   try {
-    const line = async ({ side, path, source, text, blank, runs, status, message }) => {
+    const line = async told => {
+      const { side, path, source, text, status } = told
       // One the server couldn't make now, as it was busy, asked for alone once this ends.
       if (typeof text !== 'string' && retryable(status)) return
       const details = Object.hasOwn(sides, side) ? sides[side] : null
       const file = details && bundleFilesAsMap(details).get(path)
       const own = typeof text === 'string' && typeof file === 'string' && source === (details.fileHashes?.get(path) ?? await computeFileHash(file))
-      comparison.copies.set(`${side}\0${path}`, await received(own, text, message, status, blank, runs))
+      comparison.copies.set(`${side}\0${path}`, await received(own, told))
       settled++
       tell(comparison.notify)
     }
