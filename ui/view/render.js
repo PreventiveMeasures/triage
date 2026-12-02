@@ -1020,7 +1020,7 @@ export function renderTriageLoading(teamId = null) {
 
 export function renderEmptyWorkspace() {
   const context = workspaceContent(state, listWorkspaces(), getKind)
-  document.title = context ? `${context.title} — findings` : 'DeepView'
+  document.title = context ? `${context.title} — findings` : 'Triage'
   const slot = ensureReportSlot('empty-workspace-slot')
   litRender(html`${headerTemplate([], [], false, null, 0)}<p class="workspace-content-empty">No findings available.</p>`, slot)
   showReport()
@@ -1030,22 +1030,22 @@ export function renderEmptyWorkspace() {
 // paint()'s arguments off the state, or none where there is nothing to paint.
 const PAINTED_VIEWS = {
   // A lockfile dropped in local or e2e mode (lockfile-drop.js), never saved.
-  lockfile: ({ droppedLockfile: lockfile }) => lockfile && ['dropped-lockfile-slot', () => renderDroppedLockfile(lockfile), `DeepView — ${lockfile.name}`],
-  reviews: () => ['dependency-reviews-slot', () => withCompare(() => html`<dependency-review-list .session=${state.managedSession}></dependency-review-list>`), 'DeepView — my reviews'],
-  profile: () => ['managed-profile-slot', () => html`<managed-profile .session=${state.managedSession} .linkError=${state.profileLinkError}></managed-profile>`, 'DeepView — profile'],
+  lockfile: ({ droppedLockfile: lockfile }) => lockfile && ['dropped-lockfile-slot', () => renderDroppedLockfile(lockfile), `Triage — ${lockfile.name}`],
+  reviews: () => ['dependency-reviews-slot', () => withCompare(() => html`<dependency-review-list .session=${state.managedSession}></dependency-review-list>`), 'Triage — my reviews'],
+  profile: () => ['managed-profile-slot', () => html`<managed-profile .session=${state.managedSession} .linkError=${state.profileLinkError}></managed-profile>`, 'Triage — profile'],
   // The npm viewer's lookup page; a package it opens shows as a bundle, its
   // header already while it opens, in the slot it then shows in.
   npm: ({ npmOpening: opening }) => opening
-    ? ['bundles-slot', () => renderNpmOpening(opening), `DeepView — ${npmPackageInput(opening.name, opening.spec)}`]
-    : ['npm-slot', () => renderNpmLookup(), 'DeepView — npm packages'],
+    ? ['bundles-slot', () => renderNpmOpening(opening), `Triage — ${npmPackageInput(opening.name, opening.spec)}`]
+    : ['npm-slot', () => renderNpmLookup(), 'Triage — npm packages'],
   // A repository's directory opening, or why it didn't; once open it shows
   // as a bundle, in the same slot.
   'repository-code': ({ repositoryCodeOpening: opening }) =>
-    ['bundles-slot', () => opening && renderRepositoryCodeOpening(opening), `DeepView — ${opening?.repo ?? 'code'}`],
+    ['bundles-slot', () => opening && renderRepositoryCodeOpening(opening), `Triage — ${opening?.repo ?? 'code'}`],
   // Cross-report aggregations off the OPFS-wide finding index
   // (bundle-finding-index.js), not `state.reports`.
-  packages: () => ['packages-slot', renderPackagesView, 'DeepView — packages'],
-  repositories: () => ['repositories-slot', renderRepositoriesView, 'DeepView — repositories'],
+  packages: () => ['packages-slot', renderPackagesView, 'Triage — packages'],
+  repositories: () => ['repositories-slot', renderRepositoriesView, 'Triage — repositories'],
   // A links file: which findings it ties together and which reports hold
   // them (render-links.js). It carries no findings, so `state.reports` stays
   // empty while it is up. The sync badge is built here, from the workspace /
@@ -1054,7 +1054,7 @@ const PAINTED_VIEWS = {
   links: ({ currentLinks }) => currentLinks && ['links-slot', () => {
     const preview = getLinksPreview()
     return html`${renderLinksView(syncBadgeTemplate())}${preview ? kanbanDetailTemplate(preview.group, null, null, preview) : nothing}`
-  }, `DeepView — ${currentLinks.name}`],
+  }, `Triage — ${currentLinks.name}`],
 }
 
 // The managed admin pages, each a <managed-admin-*> element of the lazily
@@ -1329,7 +1329,7 @@ function renderImpl() {
     const context = workspaceContent(state, listWorkspaces(), getKind)
     const slot = ensureReportSlot('workspace-content-slot')
     litRender(renderWorkspaceContent(context, kind), slot)
-    document.title = context ? `${context.title} — ${kind}` : `DeepView — ${kind}`
+    document.title = context ? `${context.title} — ${kind}` : `Triage — ${kind}`
     return
   }
   // The bundles list paints from `state.bundles` (cached by the sidebar).
@@ -1351,7 +1351,7 @@ function renderImpl() {
     }
     showReport()
     const { npm, repository } = state.bundles.find(entry => entry.integrity === state.selectedBundle) ?? {}
-    document.title = npm ? `DeepView — ${npm.name}@${npm.version}` : repository ? `DeepView — ${repositoryCodeName(repository)}` : 'DeepView — bundles'
+    document.title = npm ? `Triage — ${npm.name}@${npm.version}` : repository ? `Triage — ${repositoryCodeName(repository)}` : 'Triage — bundles'
     return
   }
   // The optional local/E2E scan surface; its host owns navigation and transport.
@@ -1364,7 +1364,7 @@ function renderImpl() {
       void el.updateComplete.then(() => installTooltips(el.renderRoot))
     }
     showReport()
-    document.title = 'DeepView — scans'
+    document.title = 'Triage — scans'
     return
   }
   const adminView = ADMIN_VIEWS[state.currentView]
@@ -1411,7 +1411,7 @@ function renderImpl() {
       })().catch(() => {})
     }
     showReport()
-    document.title = `DeepView — ${word}`
+    document.title = `Triage — ${word}`
     return
   }
   // Sync / presence notifications can render between clearing the reports
@@ -1613,7 +1613,7 @@ function renderImpl() {
     litRender(headerTpl, fHeader)
     litRender(treeData ? renderTreeView(treeData, findingCounts) : loadingTemplate('files'), treeSlot)
     showReport()
-    document.title = `DeepView — ${typeLabel || 'no analyzer'}`
+    document.title = `Triage — ${typeLabel || 'no analyzer'}`
     return
   }
 
@@ -1701,6 +1701,6 @@ function renderImpl() {
     }
   }
   showReport()
-  document.title = `DeepView — ${typeLabel || 'no analyzer'}`
+  document.title = `Triage — ${typeLabel || 'no analyzer'}`
   if (isManagedUiMode()) managedHistory?.replaceFindingRoute(managedFindingSelectionRoute(selectedGroup, state))
 }
