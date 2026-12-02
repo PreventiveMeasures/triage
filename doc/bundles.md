@@ -239,8 +239,10 @@ The scan reads each repository's npm Dependabot alerts, open or dismissed, up to
 - Alerts are read with the App's installation token, never the admin's own token.
 - The App needs **Dependabot alerts: read**.
 - The scan uses the installation GitHub says covers the repository now, not the one stored.
-- The admin's sign-in must be verified, and their permission on the repository must be admin or write (maintain counts as write).
-  Custom roles and the security manager role are refused, though GitHub would allow them.
+- The admin's sign-in must be verified, and GitHub must let them see the alerts.
+  Admin or write permission on the repository is enough (maintain counts as write).
+  Otherwise, as for the security manager role, or a custom or organization role that grants it, the scan asks GitHub with the admin's own sign-in token for one alert, and goes on only if GitHub lists them.
+  That answer is never shown or kept.
 - That access is checked again, with a fresh GitHub request, just before the alerts are shown.
 
 When alerts cannot be read, the scan goes on and says why:
