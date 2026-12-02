@@ -24,7 +24,9 @@ const openedWhy = []
 mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'),
   openAdvisoryDetailsDialog() {}, openNpmCompareAdvisoriesDialog() {}, openWhyDialog: props => openedWhy.push(props) } })
 const highlightCalls = []
-mock.module('../ui/view/prism-highlight.js', { namedExports: { langForPath, langForTag: () => null, highlight: (content, lang) => { highlightCalls.push({ content, lang }); return Promise.resolve(null) } } })
+// What the highlighter answers for a text: nothing, but where a test colors it.
+let highlightAs = () => null
+mock.module('../ui/view/prism-highlight.js', { namedExports: { langForPath, langForTag: () => null, highlight: (content, lang) => { highlightCalls.push({ content, lang }); return Promise.resolve(highlightAs(content)) } } })
 mock.module('lit/directives/repeat.js', { namedExports: { repeat: (items, key, template) => {
   assert.equal(new Set(items.map(key)).size, items.length, 'repeat keys must distinguish every rendered row')
   return items.map(template)
@@ -718,6 +720,32 @@ test('Code offers JSON pretty-printed in any bundle, its toggle with a third sta
   const folded = code('folded')
   assert.match(folded, /data-bundle-source-pretty=json aria-pressed=true[^>]*data-tooltip=Pretty-printed, what fits on a line folded onto it\./u)
   assert.match(folded, /<span class="bundle-code-main-stats">[^]*<span>2 lines · /u, 'folded onto one line')
+})
+
+test('Code colors a JSON file\'s folded copy as it is, never with its indented copy\'s colors', async t => {
+  t.after(() => { state.bundleSourcePretty = false; highlightAs = () => null })
+  highlightAs = content => `<span>${content}</span>`
+  const text = '{"a":1,"b":[1,2]}\n'
+  const entry = { name: 'app.map', integrity: 'sha512-pretty-json-colors' }
+  // The code drawn: its colors where they have come, else its text.
+  const code = pretty => {
+    Object.assign(state, { currentView: 'bundles', bundleDetailsTab: 'code', selectedBundle: entry.integrity, bundles: [entry], bundleSourceFile: 'data.json',
+      bundleCodeSearchMode: 'files', bundleCodeSearchQuery: '', bundleSourcePretty: pretty,
+      bundleDetails: { kind: 'sourcemap', integrity: entry.integrity, size: 123, json: { version: 3, sources: ['data.json'], sourcesContent: [text] } } })
+    const body = templates(renderBundlesList([entry])).find(template => template.strings.at(-1).includes('</code></pre>')).values.at(-1)
+    return typeof body === 'string' ? body : body.values[0]
+  }
+  const colored = async pretty => {
+    code(pretty)
+    await new Promise(resolve => { setTimeout(resolve, 0) })
+    return code(pretty)
+  }
+  const folded = '{ "a": 1, "b": [1, 2] }\n', indented = '{\n  "a": 1,\n  "b": [\n    1,\n    2\n  ]\n}\n'
+  assert.equal(await colored('indented'), `<span>${indented}</span>`)
+  assert.equal(code('folded'), folded, 'its text, while its own colors come')
+  assert.equal(await colored('folded'), `<span>${folded}</span>`)
+  assert.equal(await colored('indented'), `<span>${indented}</span>`, 'and back')
+  assert.equal(await colored(false), `<span>${text}</span>`, 'the file as published, colored apart')
 })
 
 test('the source popup and the Search tab\'s source offer a managed bundle\'s minified code pretty-printed, after the wrap toggle', () => {
