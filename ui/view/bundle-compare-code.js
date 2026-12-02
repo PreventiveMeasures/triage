@@ -796,10 +796,12 @@ export class BundleCompareCode extends LitElement {
       }
       return null
     }
+    // Folded, sought in its whole printed copy, whose lines its folds map (_seekRows).
+    const drawn = model.typeFolds ? textLines(pretty.made[side === 'a' ? 0 : 1]) : model[side]
     const hit = first(raw, (_, start) => start >= offset)
-    let target = (hit && first(model[side], index => index === hit.index)?.start) ?? offset
-    for (let i = 0; i < model[side].length; i++) {
-      target -= solid(model[side][i]).length
+    let target = (hit && first(drawn, index => index === hit.index)?.start) ?? offset
+    for (let i = 0; i < drawn.length; i++) {
+      target -= solid(drawn[i]).length
       if (target < 0) return { side, line: i }
     }
     return null
@@ -1033,13 +1035,15 @@ export class BundleCompareCode extends LitElement {
     const proven = proof && proof !== true ? foldsOf(proof, contents) : null
     // Its printed copies drawn where the toggle is on and printing changes its diff.
     const printing = textual && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
-    const pretty = state.bundleSourcePretty && printing?.applies ? printing.copies : null
+    const printed = state.bundleSourcePretty && printing?.applies ? printing.copies : null
     // Folded, its copies by their own lines that run, as the server printed them: none apart, its types alone changed.
-    const printedFolds = proven && prefs.ignoreTypes && pretty?.status === 'ready' && pretty.runs
-      ? remembered(this._printedFolds, path, [...pretty.made, ...pretty.runs], () => typeFolds(...pretty.made, { runs: pretty.runs[0], otherRuns: pretty.runs[1] })) : null
+    const printedFolds = proven && prefs.ignoreTypes && printed?.status === 'ready' && printed.runs
+      ? remembered(this._printedFolds, path, [...printed.made, ...printed.runs], () => typeFolds(...printed.made, { runs: printed.runs[0], otherRuns: printed.runs[1] })) : null
     if (printedFolds === false) return hidden()
     const folds = printedFolds || proven
     const folded = !!folds && prefs.ignoreTypes
+    // Folded by its lines that run as published, it is drawn as published.
+    const pretty = folded && !printedFolds ? null : printed
     const { before, after } = folded ? folds : pretty?.status === 'ready' ? pretty : contents
     // Renamed names are found by the server in its printed copies, once those
     // came (rename-diff.js): the lines differing in them alone marked, or hidden.

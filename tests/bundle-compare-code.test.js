@@ -3188,8 +3188,10 @@ test('a declaration file that changed in types alone but for what runs shows, it
 test('a declaration file pretty-printed folds by its printed copies\' lines that run, as the server kept them: hidden where those read alike', async t => {
   t.after(() => { element._setTypes(false); state.bundleSourcePretty = false; prefs.layout = 'split' })
   prefs.layout = 'unified'
-  const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n" },
-    { 'types/x.d.ts': 'declare const x: { a: number };\nexport default x;\n', 'types/y.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const y: B\nexport default y;\n" }]
+  const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n",
+    'types/z.d.ts': 'declare const z: A\nexport default z\n' },
+  { 'types/x.d.ts': 'declare const x: { a: number };\nexport default x;\n', 'types/y.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const y: B\nexport default y;\n",
+    'types/z.d.ts': 'declare const z: B\nexport default z;\n' }]
   const element = view('types/x.d.ts', files)
   element.base.managedId = 'b105'
   element.other.managedId = 'b106'
@@ -3200,6 +3202,9 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
     pretty.set(named, text)
     copyRuns.set(named, runs)
   }
+  // Its copies kept no lines that run, as where none could be told.
+  pretty.set('b105:types/z.d.ts', 'declare const z: A;\nexport default z;\n')
+  pretty.set('b106:types/z.d.ts', 'declare const z:\n  B;\nexport default z;\n')
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.equal(await untilPrinted(element, 'types/x.d.ts'), 'ready')
   element._setTypes(true)
@@ -3207,10 +3212,27 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   state.bundleSourcePretty = 'indented'
   assert.match(renderText(element.render()), /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
   element.path = 'types/y.d.ts'
+  assert.equal(await untilPrinted(element, 'types/y.d.ts'), 'ready')
   const rows = markup => [...markup.matchAll(/<div class="diff-row diff-types" role="row">\s*<span>([^<]*)<\/span>|<div class=(?:"|)diff-row ([^"]*?)(?:"|) role="row"[^]*?<span class="diff-num">(\d*)<\/span><span class="diff-num">(\d*)<\/span><span class="diff-sign">.<\/span><span class=(?:"|)diff-code[^>]*>([^<]*)<\/span>/gu)]
     .map(([, types, kind, old, number, code]) => (types ? ['types', types] : [kind.trim(), number || old, code]))
   assert.deepEqual(rows(renderText(element.render())), [['ctx', '1', "import { a } from 'a';"], ['add', '2', "import { b } from 'b';"], ['types', 'Only types here · line 3'], ['ctx', '4', 'export default y;']],
     'else folded by its printed lines that run, numbered as printed')
+  // A search hit picked in it, at its line where that is shown, else at the row standing for the types it is among.
+  const soughtRow = (line, query) => {
+    element._sought = { path: 'types/y.d.ts', side: 'b', line, at: 0, query }
+    const markup = renderText(element.render())
+    return markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index]
+  }
+  assert.match(soughtRow(3, 'export default'), /<span class="diff-num">4<\/span><span class="diff-sign"> <\/span><span class=diff-code>export default y;/u, 'a line that runs, after types')
+  assert.match(soughtRow(2, 'declare'), /Only types here · line 3/u, 'a line of types')
+  element._sought = element._soughtRow = null
+  element.path = 'types/z.d.ts'
+  assert.equal(await untilPrinted(element, 'types/z.d.ts'), 'ready')
+  assert.match(renderText(element.render()), /export default z<mark class="diff-word">;<\/mark>/u, 'and by its lines that run as published where its copies kept none, drawn as published')
+  element._sought = { path: 'types/z.d.ts', side: 'b', line: 1, at: 0, query: 'export default' }
+  const markup = renderText(element.render())
+  assert.match(markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)[element._soughtRow?.index], /export default z/u, 'a hit sought there as published')
+  element._sought = element._soughtRow = null
 })
 
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {
