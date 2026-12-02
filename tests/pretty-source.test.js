@@ -39,7 +39,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
 const prettyJson = await import('../common/pretty-json.js')
 let jsonCopies = 0
 mock.module('../common/pretty-json.js', { exports: { ...prettyJson, prettyJsonText: (...args) => { jsonCopies++; return prettyJson.prettyJsonText(...args) } } })
-const { comparedCopy, comparedListingRefusal, comparedPrintable, prettyCopy: copyOf, prettyPrintable, prettySettled, prettyTooltip, togglePrettySource } = await import('../ui/view/pretty-source.js')
+const { comparedCopy, comparedListingRefusal, comparedPrintable, prettyCopy: copyOf, prettyFolds, prettyPrintable, prettySettled, prettyTooltip, togglePrettySource } = await import('../ui/view/pretty-source.js')
 const { changeBlocks, textLines } = await import('../common/line-diff.js')
 const { renameDiffable } = await import('../ui/view/rename-diff.js')
 // Each copy asked for here notes its path once it comes, as a view repaints,
@@ -233,38 +233,61 @@ test('JSON is pretty-printed here, in any bundle, its copy made once the toggle 
   assert.equal(renders.length, 0)
 })
 
-test('the toggle on JSON has a third state: indented as JSON.stringify writes it, then folded, then off; the copy last asked for kept', () => {
-  const text = '{"a":1,"b":[1,2]}\n'
+// JSON of `count` items, each four lines indented and one folded.
+const listed = count => `${JSON.stringify({ items: Array.from({ length: count }, (_, id) => ({ id, name: `item ${id}` })) })}\n`
+
+test('the toggle on JSON goes on to fold it where that saves more than ten of its lines and a tenth: indented as JSON.stringify writes it, then folded, then off; each layout\'s copy kept', () => {
+  const text = listed(5)
   const details = bundleOf({ 'data.json': text })
   const copy = () => prettyCopy(details, {}, 'data.json', text)
+  const folds = () => prettyFolds(details, 'data.json', text)
   const made = jsonCopies
-  assert.equal(prettyTooltip(copy(), true), 'Pretty-print')
-  togglePrettySource(true)
+  assert.equal(folds(), false, 'not asked while off')
+  assert.equal(prettyTooltip(copy(), true, folds()), 'Pretty-print')
+  assert.equal(jsonCopies, made, 'none made while off')
+  togglePrettySource(folds())
   assert.equal(state.bundleSourcePretty, 'indented')
   assert.deepEqual(copy(), { status: 'ready', text: `${JSON.stringify(JSON.parse(text), undefined, 2)}\n` })
-  assert.match(prettyTooltip(copy(), true), /^Pretty-printed, each value on a line of its own\. Press to fold/u)
-  togglePrettySource(true)
+  assert.equal(folds(), true, '24 lines folded to 9')
+  assert.equal(prettyTooltip(copy(), true, folds()), 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.')
+  togglePrettySource(folds())
   assert.equal(state.bundleSourcePretty, 'folded')
-  assert.deepEqual(copy(), { status: 'ready', text: '{ "a": 1, "b": [1, 2] }\n' })
-  assert.match(prettyTooltip(copy(), true), /^Pretty-printed, what fits on a line folded onto it\. Press to show as published\./u)
-  togglePrettySource(true)
+  assert.match(copy().text, /^ {4}\{ "id": 4, "name": "item 4" \}$/mu)
+  assert.equal(folds(), false, 'folded, it turns off next')
+  assert.equal(prettyTooltip(copy(), true, folds()), 'Pretty-printed, what fits on a line folded onto it. Press to show as published.')
+  togglePrettySource(folds())
   assert.equal(state.bundleSourcePretty, false)
   assert.equal(copy(), null)
-  assert.equal(jsonCopies, made + 2)
+  assert.equal(jsonCopies, made + 2, 'each layout made once')
+  togglePrettySource()
+  assert.equal(folds(), true)
   togglePrettySource(true)
-  togglePrettySource(true)
   copy()
-  assert.equal(jsonCopies, made + 2, 'folded again, kept, indented not asked for between')
-  state.bundleSourcePretty = 'indented'
-  copy()
-  copy()
-  assert.equal(jsonCopies, made + 3, 'the other layout\'s made in its place, once')
+  assert.equal(jsonCopies, made + 2, 'each kept')
   state.bundleSourcePretty = 'folded'
   togglePrettySource()
   assert.equal(state.bundleSourcePretty, false, 'off from either state where the toggle is other code\'s')
   togglePrettySource()
   togglePrettySource()
   assert.equal(state.bundleSourcePretty, false, 'which has two')
+})
+
+test('JSON folding no more than ten of its lines, or a tenth, or a package.json\'s, isn\'t offered folded; folded already, it is', () => {
+  // Long strings a line each either way, then numbers indented a line each, folded onto one: 15 lines saved.
+  const strings = count => `${JSON.stringify({ list: Array.from({ length: count }, (_, i) => `${i} ${'x'.repeat(96)}`), small: Array.from({ length: 14 }, (_, i) => i) })}\n`
+  const files = { 'small.json': '{"a":1,"b":[1,2]}\n', 'long.json': strings(150), 'short.json': strings(100), 'package.json': listed(5), 'lib/package.json': listed(5) }
+  const details = bundleOf(files)
+  const folds = path => prettyFolds(details, path, files[path])
+  state.bundleSourcePretty = 'indented'
+  assert.deepEqual(Object.keys(files).map(folds), [false, false, true, false, false], 'not 7 lines to 1, nor 170 to 155, but 120 to 105; no package.json')
+  assert.equal(prettyTooltip(prettyCopy(details, {}, 'small.json', files['small.json']), true, folds('small.json')),
+    'Pretty-printed, each value on a line of its own. Press to show as published.')
+  togglePrettySource(folds('package.json'))
+  assert.equal(state.bundleSourcePretty, false, 'off next')
+  state.bundleSourcePretty = 'folded'
+  assert.deepEqual(prettyCopy(details, {}, 'small.json', files['small.json']), { status: 'ready', text: '{ "a": 1, "b": [1, 2] }\n' }, 'folded where the toggle is')
+  assert.match(prettyCopy(details, {}, 'package.json', files['package.json']).text, /^ {4}\{ "id": 4, "name": "item 4" \}$/mu, 'a package.json too')
+  assert.match(prettyTooltip(prettyCopy(details, {}, 'package.json', files['package.json']), true, folds('package.json')), /^Pretty-printed, what fits on a line folded onto it\./u)
 })
 
 test('a comparison\'s JSON is pretty-printed here, in any comparison, once the toggle is on, nothing asked of the server', () => {

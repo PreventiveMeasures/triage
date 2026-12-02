@@ -30,8 +30,8 @@ import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../..
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
 import { railHitText } from './search-marks.js'
-import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
-import { jsonPrinted } from '../../common/pretty-json.js'
+import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
+import { comparisonFolds, jsonPrinted, offersFold } from '../../common/pretty-json.js'
 import { sourcemapPrinted } from '../../common/pretty-sourcemap.js'
 import { READABILITY, npmEncodingTag, npmFileFlagTags, npmFileReadabilityOf, npmFileReadabilityRead, npmReadabilityFlags, npmTaggedCategory, npmTextKindTag } from './file-readability.js'
 import { npmFileRunsCode, npmRunsCodeTags } from './file-runs-code.js'
@@ -217,9 +217,10 @@ function countLines(text) {
   return count
 }
 
-// A file's pretty-print toggle (_fileState): its copies' state, else off, and
-// whether it is JSON's; none where printing would change nothing.
-export const prettyToggle = file => (file.printing?.applies ? { ...file.pretty ?? { status: 'off' }, json: file.printing.json } : null)
+// A file's pretty-print toggle (_fileState): its copies' state, else off,
+// whether it is JSON's, and whether it goes on to fold it (_folds); none
+// where printing would change nothing.
+export const prettyToggle = file => (file.printing?.applies ? { ...file.pretty ?? { status: 'off' }, json: file.printing.json, folds: file.printing.folds } : null)
 
 // The files a toggle drawing many applies to: listed, or past AFFECTS_LISTED counted.
 const AFFECTS_LISTED = 5
@@ -362,11 +363,12 @@ export class BundleCompareCode extends LitElement {
     this._countModels = new Map()
     this._drawnCounts = new Map()
     this._drawnTotals = new Map()
-    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _large,
-    // and printed copies as drawn (_drawn).
+    // Kept by the texts they were found for: _whitespaceHidden, _smaller, _folds,
+    // _large, and printed copies as drawn (_drawn).
     this._spaced = new Map()
     this._shared = new Map()
     this._shorter = new Map()
+    this._folding = new Map()
     this._larges = new Map()
     // Source maps whose listings' diff didn't read back to the new map, by
     // both sides' paths: drawn as published since (_fileState, _printing).
@@ -385,7 +387,7 @@ export class BundleCompareCode extends LitElement {
     const pair = `${this.base?.integrity}|${this.other?.integrity}`
     if (pair !== this._pair || changed.has('files')) {
       this._pair = pair
-      for (const kept of [this._models, this._spaced, this._shared, this._shorter, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
+      for (const kept of [this._models, this._spaced, this._shared, this._shorter, this._folding, this._unrebuilt, this._larges, this._expansions, this._limits, this._forced]) kept.clear()
     }
     if (['files', 'resolutions', 'base', 'other'].some(name => changed.has(name))) {
       this._entries = comparisonEntries(this.base, this.other, this.files, this.resolutions ?? [])
@@ -1027,7 +1029,7 @@ export class BundleCompareCode extends LitElement {
     const folds = proof && proof !== true ? foldsOf(proof, contents) : null
     const folded = !!folds && prefs.ignoreTypes
     // Its printed copies drawn where the toggle is on and printing changes its diff.
-    const printing = textual && !folded && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents) : null
+    const printing = textual && !folded && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
     const pretty = state.bundleSourcePretty && printing?.applies ? printing.copies : null
     const { before, after } = folded ? folds : pretty?.status === 'ready' ? pretty : contents
     // Renamed names are found by the server in its printed copies, once those
@@ -1129,8 +1131,9 @@ export class BundleCompareCode extends LitElement {
   // or where the copies' diff changes less than the files' as drawn
   // (`smaller`, as formatting changed: _smaller). `copies`: the first failure, else one coming, else
   // one not made while off, else both texts as drawn (_drawn) and the copies'
-  // hashes. Null for a file whose sides can't both be printed.
-  _printing(path, entry, contents) {
+  // hashes. `folds` where it is JSON indented, the toggle to fold it next
+  // (_folds), told where `folding` asks. Null for a file whose sides can't both be printed.
+  _printing(path, entry, contents, folding = false) {
     const { kind, basePath = path, modified } = entry, { before, after } = contents
     if (kind === 'repointed' || modified === false || typeof before !== 'string' || typeof after !== 'string' || before === after) return null
     const sides = [['base', this.base, basePath, before], ['other', this.other, path, after]]
@@ -1143,7 +1146,22 @@ export class BundleCompareCode extends LitElement {
       ?? both.find(copy => copy.status === 'error') ?? both.find(copy => copy.status === 'loading') ?? both.find(copy => copy.status === 'off')
       ?? { status: 'ready', ...this._drawn(path, entry, contents, both), hashes: both.map(copy => copy.hash) }
     const smaller = !json && !map && !unreadable && before !== '' && after !== '' && copies.status === 'ready' && this._smaller(path, entry, contents, copies)
-    return { copies, json, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
+    const folds = folding && json && state.bundleSourcePretty === 'indented' && copies.status === 'ready' && this._folds(path, entry, contents, sides)
+    return { copies, json, folds, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
+  }
+
+  // Whether a JSON file's toggle, on and indented, goes on to fold it: not a
+  // package.json's (pretty-json.js offersFold), and only where folding saves
+  // enough of a side's lines and of those its diff changes (comparisonFolds),
+  // counted as _smaller counts them; not where a diff is too large to count
+  // unasked. Folded already, every JSON file is.
+  _folds(path, entry, contents, sides) {
+    if (!sides.every(([, , file]) => offersFold(file))) return false
+    const copies = sides.map(([, details, file, text]) => (text === '' ? ['', ''] : layoutCopies(details, file, text)))
+    if (copies.includes(null)) return false
+    const ignoreWhitespace = prefs.ignoreWhitespace && !this._unlisted(path, entry, contents) && 'leading'
+    return remembered(this._folding, `${path}\0${ignoreWhitespace}`, copies.flat(),
+      () => comparisonFolds(copies, (before, after) => (isLargeDiff(before, after) ? null : diffSize(before, after, ignoreWhitespace).lines)))
   }
 
   // Both sides' printed copies as their diff draws them, `{ before, after }`:
@@ -1425,8 +1443,8 @@ export class BundleCompareCode extends LitElement {
         ${pretty ? html`<button type="button" class=${classMap({ 'bundle-compare-code-toggle': true, 'is-loading': pretty.status === 'loading', 'is-error': pretty.status === 'error',
           'is-folded': prettyFolded(pretty.json) })}
           aria-pressed=${String(!!state.bundleSourcePretty)} aria-busy=${pretty.status === 'loading' ? 'true' : nothing} aria-label="Pretty-print"
-          data-tooltip=${`${prettyTooltip(pretty, pretty.json)}${affectedFiles(pretty.affects)}`}
-          @click=${() => { togglePrettySource(pretty.json); this._viewChanged() }}>${PRETTY_ICON}</button>` : nothing}
+          data-tooltip=${`${prettyTooltip(pretty, pretty.json, pretty.folds)}${affectedFiles(pretty.affects)}`}
+          @click=${() => { togglePrettySource(pretty.folds); this._viewChanged() }}>${PRETTY_ICON}</button>` : nothing}
         ${diffable ? html`<span class="bundles-overview-sort bundle-compare-code-layout" role="group" aria-label="Diff layout">
           ${[['unified', 'Unified'], ['split', 'Split']].map(([value, label]) => html`<button type="button" aria-pressed=${String(prefs.layout === value)} @click=${() => { prefs.layout = value; this.requestUpdate() }}>${label}</button>`)}
         </span>` : nothing}`

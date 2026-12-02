@@ -517,6 +517,56 @@ test('readable JSON, changed or added, is offered pretty-printed too, as the Cod
   assert.equal(comparisons.length, asked, 'nothing asked of the server')
 })
 
+// JSON of `count` items, each indented on four lines, folded on one: `name` and
+// `from` changing two of the four.
+const itemsJson = (name, from = 0, count = 20) => `${JSON.stringify({ items: Array.from({ length: count }, (_, id) => ({ id: id + from, name: `${name} ${id}` })) })}\n`
+
+test('Compare offers JSON folded where that saves more than ten lines and a tenth of a side\'s and of its diff\'s, not for a package.json; the Diff view where any file it shows would, folding every JSON file then', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  await import('../ui/view/bundle-compare-all.js')
+  // 60 items folded, only `v` changing: as many lines changed either way.
+  const valued = v => `${JSON.stringify({ items: Array.from({ length: 60 }, (_, id) => ({ id, name: `item ${id}` })), v })}\n`
+  const files = [{ 'data/items.json': itemsJson('item'), 'data/valued.json': valued(1), 'package.json': itemsJson('item') },
+    { 'data/items.json': itemsJson('thing', 100), 'data/valued.json': valued(2), 'package.json': itemsJson('thing', 100) }]
+  const bar = markup => /<header class="bundle-code-main-bar bundle-compare-code-bar">([^]*?)<\/header>/u.exec(markup)[1]
+  const told = markup => /data-tooltip=Pretty-printed, [^.]*\. Press to ([^.]*)\./u.exec(bar(markup))?.[1]
+  const press = element => templates(element.render()).find(template => template.strings.join('').includes('aria-label="Pretty-print"')).values.find(value => typeof value === 'function')()
+  const element = view('data/items.json', files)
+  state.bundleSourcePretty = 'indented'
+  assert.equal(told(renderText(element.render())), 'fold what fits on one', '80 lines changed folded to 40, each side 84 lines to 24')
+  press(element)
+  assert.equal(state.bundleSourcePretty, 'folded')
+  assert.match(renderText(element.render()), /<span class=diff-code> {4}\{ "id": <mark class="diff-word">119<\/mark>, "name": "<mark class="diff-word">thing<\/mark> 19" \}<\/span>/u)
+  assert.equal(told(renderText(element.render())), 'show as published')
+  state.bundleSourcePretty = 'indented'
+  element.path = 'data/valued.json'
+  assert.equal(told(renderText(element.render())), 'show as published', 'its sides folding enough, but not its diff')
+  press(element)
+  assert.equal(state.bundleSourcePretty, false, 'off next')
+  state.bundleSourcePretty = 'indented'
+  element.path = 'package.json'
+  assert.equal(told(renderText(element.render())), 'show as published', 'a package.json, as it would fold')
+  state.bundleSourcePretty = 'folded'
+  assert.match(renderText(element.render()), /<span class=diff-code> {4}\{ "id": <mark class="diff-word">119<\/mark>/u, 'folded once the toggle is')
+
+  const all = new (customElements.get('bundle-compare-all'))()
+  for (const name of ['base', 'other', 'files', 'baseName', 'otherName']) all[name] = element[name]
+  all.willUpdate(new Map([['base'], ['other'], ['files']]))
+  state.bundleSourcePretty = 'indented'
+  all._query = 'a/v'
+  assert.match(bar(renderText(all.render())), /Press to show as published\.\nAffects files:\ndata\/valued\.json/u, 'none it shows folding enough')
+  all._query = 'json'
+  assert.equal(told(renderText(all.render())), 'fold what fits on one', 'one it shows folding enough')
+  all._query = 'ack'
+  assert.equal(told(renderText(all.render())), 'show as published', 'a package.json alone, as it would fold')
+  all._query = 'json'
+  press(all)
+  assert.equal(state.bundleSourcePretty, 'folded')
+  const folded = renderText(all.render())
+  assert.equal([...folded.matchAll(/<span class=diff-code> {4}\{ "id": <mark class="diff-word">119<\/mark>/gu)].length, 2, 'every JSON file folded, a package.json too')
+  assert.match(folded, /<span class=diff-code> {4}\{ "id": 59, "name": "item 59" \}<\/span>/u)
+})
+
 // A source map of `ts` built into `js` a line for a line, each mapped from its own.
 function builtMap(ts, js) {
   const lines = js.split('\n').map((_, i) => [[0, 0, i, 0]])
@@ -1104,7 +1154,7 @@ test('the search signs a line as the diff shows it with whitespace changes hidde
 
 test('a view setting changed in the diff, by its switch, its pretty-print toggle or a file\'s own action, is told with `compare-view-change`, for a page whose URL names it', t => {
   t.after(() => { view()._setWhitespace(false); state.bundleSourcePretty = false })
-  const element = view('src/indent.js', [{ 'src/indent.js': 'if (a) {\n  fetch(x)\n}\n', 'data.json': '{"a":1}\n' }, { 'src/indent.js': 'if (a) {\n    fetch(x)\n}\n', 'data.json': '{"a":2}\n' }])
+  const element = view('src/indent.js', [{ 'src/indent.js': 'if (a) {\n  fetch(x)\n}\n', 'data.json': '{"a":1}\n' }, { 'src/indent.js': 'if (a) {\n    fetch(x)\n}\n', 'data.json': itemsJson('item', 0, 5) }])
   element._mode = 'code'
   const told = []
   element.dispatchEvent = event => { told.push([event.type, event.bubbles, event.composed]) }
@@ -1121,7 +1171,7 @@ test('a view setting changed in the diff, by its switch, its pretty-print toggle
   handler('aria-label="Pretty-print"')()
   assert.equal(state.bundleSourcePretty, 'indented', 'its pretty-print toggle')
   handler('aria-label="Pretty-print"')()
-  assert.equal(state.bundleSourcePretty, 'folded', 'on JSON, folded')
+  assert.equal(state.bundleSourcePretty, 'folded', 'on JSON folding enough, folded')
   assert.equal(told.length, 4)
   element.path = 'src/indent.js'
   element._setTypes(true); element._setTypes(false)

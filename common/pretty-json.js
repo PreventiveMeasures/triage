@@ -6,6 +6,31 @@ export const jsonPrinted = path => /\.json$/iu.test(path)
 // The widths prettyJSON folds to in the pretty-print toggle's layouts.
 export const JSON_LAYOUT_WIDTHS = { indented: 0, folded: 120 }
 
+// A text's lines, a final newline ending the last rather than starting another.
+const lineCount = text => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
+
+// Whether folding saves enough to offer: of `indented` lines, folded to
+// `folded`, more than ten, and more than a tenth.
+export const foldSaves = (indented, folded) => indented - folded > Math.max(10, indented / 10)
+
+// Whether a JSON file's own copies may offer folding: not a package.json's,
+// kept short and read often, which is folded only once the toggle is.
+export const offersFold = path => !/(?:^|\/)package\.json$/u.test(path)
+
+// Whether a file's copies, `[indented, folded]`, fold enough of its lines to
+// offer folding (foldSaves).
+export const copiesFold = ([indented, folded]) => foldSaves(lineCount(indented), lineCount(folded))
+
+// Whether a comparison's JSON file offers folding: where its copies fold
+// enough of either side's lines (copiesFold), and of those its diff changes,
+// `changed(before, after)` counting them, or null where too many to count.
+// `sides` its two sides' copies, `[indented, folded]`, '' both for a side it lacks.
+export function comparisonFolds(sides, changed) {
+  if (!sides.some(copies => copies[0] !== '' && copiesFold(copies))) return false
+  const [indented, folded] = [0, 1].map(layout => changed(sides[0][layout], sides[1][layout]))
+  return indented !== null && folded !== null && foldSaves(indented, folded)
+}
+
 const isContainer = value => value !== null && typeof value === 'object'
 
 // `value` on one line, `{ "a": [1, 2] }`, or null where that is longer than

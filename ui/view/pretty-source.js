@@ -15,7 +15,7 @@ import { html } from 'lit'
 import { computeFileHash } from '@preventive/report'
 import { state } from '#client/index.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { JSON_LAYOUT_WIDTHS } from '../../common/pretty-json.js'
+import { copiesFold, offersFold } from '../../common/pretty-json.js'
 import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
@@ -29,16 +29,17 @@ export const PRETTY_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" 
 
 // What a pretty-print toggle says of the copy it shows: one file's, or for a
 // view showing more (Compare's Diff view), a failure telling how many of
-// them failed (`failed` of `of`).
-export const prettyTooltip = (copy, json = false) => copy?.status === 'loading' ? 'Pretty-printing…'
+// them failed (`failed` of `of`); JSON's (`json`) its layout, and what
+// pressing it does, folding where it `folds` (prettyFolds).
+export const prettyTooltip = (copy, json = false, folds = false) => copy?.status === 'loading' ? 'Pretty-printing…'
   : copy?.status === 'error' ? `Couldn't pretty-print${copy.of > 1 ? ` ${copy.failed} of ${copy.of} files` : ''}: ${copy.message}`
-  : json && state.bundleSourcePretty ? JSON_LAYOUTS[state.bundleSourcePretty].tooltip : 'Pretty-print'
+  : json && state.bundleSourcePretty ? `${JSON_LAYOUTS[state.bundleSourcePretty]} Press to ${folds && state.bundleSourcePretty === 'indented' ? 'fold what fits on one' : 'show as published'}.`
+  : 'Pretty-print'
 
-// JSON's layouts while the toggle is on: the width prettyJSON folds to, and
-// what its tooltip tells of it.
+// What a toggle's tooltip tells of JSON's layouts while it is on.
 const JSON_LAYOUTS = {
-  indented: { width: JSON_LAYOUT_WIDTHS.indented, tooltip: 'Pretty-printed, each value on a line of its own. Press to fold what fits on one.' },
-  folded: { width: JSON_LAYOUT_WIDTHS.folded, tooltip: 'Pretty-printed, what fits on a line folded onto it. Press to show as published.' },
+  indented: 'Pretty-printed, each value on a line of its own.',
+  folded: 'Pretty-printed, what fits on a line folded onto it.',
 }
 
 // Whether a toggle shows JSON's third state, folded.
@@ -105,32 +106,58 @@ const versions = new Map()
 const comparisons = new Map()
 
 // Files formatted here by details and path: the text each was read from,
-// whether it can be formatted, and its copy in the layout last asked for.
+// whether it can be formatted, its copies by layout, and whether folding it
+// saves enough to offer (prettyFolds), once asked.
 const viewerFiles = new WeakMap()
 
 function viewerFile(details, kind, path, content) {
   let files = viewerFiles.get(details)
   if (!files) viewerFiles.set(details, files = new Map())
   let file = files.get(path)
-  if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), layout: null, copy: null })
+  if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), copies: new Map(), folds: null })
   return file
 }
 
-// A file's copy, in the layout the toggle is in where its kind has layouts,
-// made here as it is first asked for in it: ready, or an error where it would
-// read otherwise than the file; null where it can't be.
-function viewerCopy(details, kind, path, content) {
-  const file = viewerFile(details, kind, path, content), layout = kind.layouts ? state.bundleSourcePretty : 'listed'
+// A file's copy in `layout`, by default the toggle's where its kind has
+// layouts, made here as it is first asked for in it: ready, or an error where
+// it would read otherwise than the file; null where it can't be.
+function viewerCopy(details, kind, path, content, layout = kind.layouts ? state.bundleSourcePretty : 'listed') {
+  const file = viewerFile(details, kind, path, content)
   if (!file.printable) return null
-  if (file.layout !== layout) {
-    file.layout = layout
+  if (!file.copies.has(layout)) {
     try {
-      file.copy = { status: 'ready', text: kind.copy(content, layout) }
+      file.copies.set(layout, { status: 'ready', text: kind.copy(content, layout) })
     } catch (err) {
-      file.copy = { status: 'error', message: err?.message ?? String(err), retry: false }
+      file.copies.set(layout, { status: 'error', message: err?.message ?? String(err), retry: false })
     }
   }
-  return file.copy
+  return file.copies.get(layout)
+}
+
+// A JSON file's copies' texts in both its layouts, `[indented, folded]`, for
+// whether folding it saves enough (pretty-json.js copiesFold); null where it
+// isn't JSON, or either can't be made.
+export function layoutCopies(details, path, content) {
+  const kind = viewerKind(path)
+  if (!kind?.layouts) return null
+  const made = ['indented', 'folded'].map(layout => viewerCopy(details, kind, path, content, layout))
+  return made.every(copy => copy?.status === 'ready') ? made.map(copy => copy.text) : null
+}
+
+// Whether a file's toggle, on and indented, goes on to fold it: JSON but a
+// package.json (pretty-json.js offersFold), folding saving enough of its
+// lines (copiesFold). Asked only then, its folded copy made to tell; folded
+// already, any JSON file is.
+export function prettyFolds(details, path, content) {
+  if (state.bundleSourcePretty !== 'indented' || typeof content !== 'string' || !offersFold(path)) return false
+  const kind = viewerKind(path)
+  if (!kind?.layouts) return false
+  const file = viewerFile(details, kind, path, content)
+  if (file.folds === null) {
+    const texts = layoutCopies(details, path, content)
+    file.folds = texts !== null && copiesFold(texts)
+  }
+  return file.folds
 }
 
 // Whether each file of a bundle or npm version can be formatted, by its
@@ -359,10 +386,10 @@ export function comparedListingRefusal(base, other, basePath, path, { before, af
   return viewerKind(path)?.refusal?.(drawn, [before, after], [copy(base, basePath, before), copy(other, path, after)]) ?? null
 }
 
-// The toggle pressed: on, then off, or on a JSON file's (`json`) on indented,
-// then folded, then off.
-export function togglePrettySource(json = false) {
-  setPrettySource(state.bundleSourcePretty ? json && state.bundleSourcePretty === 'indented' && 'folded' : 'indented')
+// The toggle pressed: on, then off, or where folding is offered (`folds`:
+// prettyFolds) on indented, then folded, then off. Folded, it turns off.
+export function togglePrettySource(folds = false) {
+  setPrettySource(state.bundleSourcePretty ? folds && state.bundleSourcePretty === 'indented' && 'folded' : 'indented')
 }
 
 // Pretty-printing set: off (false), `indented` or `folded`, as the toggle or

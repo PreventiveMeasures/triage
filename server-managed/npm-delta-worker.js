@@ -1,6 +1,7 @@
 // The lines a package's files change (npm-delta.ts), off the event loop, paired as Compare pairs them (rename-diff.ts
 // comparedFiles); and each file's fewest (`best`): the least of the diffs Compare draws of it (drawn), one per setting of
-// its toggles the comparison has (`proves` types, `prints` code), those needing proofs or copies smallest first.
+// its toggles the comparison has (`proves` types, `prints` code, JSON folded where it offers that: foldsOffered), those
+// needing proofs or copies smallest first.
 import { parentPort, workerData } from 'node:worker_threads'
 import { treeLayout } from '@preventive/compare'
 import { renamedDiff } from '@preventive/compare/names.js'
@@ -8,6 +9,7 @@ import { hidesMixedWhitespace } from '@preventive/compare/view.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { bundlePkgOf } from '../common/bundle-pkg-of.js'
 import { blocksHold, changeBlocks, diffSize, isLargeDiff, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../common/line-diff.js'
+import { comparisonFolds, offersFold } from '../common/pretty-json.js'
 import { viewerKind, viewerPrintable } from '../common/pretty-kinds.js'
 import { prettyExtension, printableSize } from '../common/pretty-print.js'
 import { whitespaceInsensitive } from '../common/whitespace-insensitive.js'
@@ -76,9 +78,47 @@ async function printingOf(file, layout, ws) {
   return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks) ? shown : null
 }
 
+// A JSON file's two sides' copies in both its layouts, `[indented, folded]` each, '' both for a side it lacks, as
+// Compare's _folds reads them; null where a side isn't JSON or can't be printed.
+async function layoutsOf(file) {
+  const sides = []
+  for (const [at, path, text] of [[0, file.basePath, file.before], [1, file.path, file.after]]) {
+    if (text !== '' && !viewerKind(path)?.layouts) return null
+    const pair = []
+    for (const layout of ['indented', 'folded']) {
+      const copy = await once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
+      if (!copy) return null
+      pair.push(copy.text)
+    }
+    sides.push(pair)
+  }
+  return sides
+}
+
+// Whether Compare's Diff view offers JSON folded, whitespace hidden (`ws`) or not: where any JSON file but a
+// package.json folds enough (comparisonFolds), counted as Compare's _folds counts; its folded setting then draws every
+// JSON file folded, a package.json too. Those smallest first, and none once past `prettyUntil`, as the count then ends.
+const offered = new Map()
+function foldsOffered(ws) {
+  if (!offered.has(ws)) {
+    offered.set(ws, (async () => {
+      for (const file of ordered) {
+        if (Date.now() >= prettyUntil) return false
+        if (!file.layouts || !offersFold(file.path) || !offersFold(file.basePath)) continue
+        const mode = ws && file.insensitive && 'leading', sides = await layoutsOf(file)
+        if (sides && comparisonFolds(sides, (before, after) => (isLargeDiff(before, after) ? null : diffSize(before, after, mode).lines))) return true
+      }
+      return false
+    })())
+  }
+  return offered.get(ws)
+}
+
 // The diff Compare draws of a file with its toggles so (_fileState): whitespace hidden (`ws`), type-only changes
-// (`types`), renamed names (`renames`), printed in `layout` or not (null); null where it draws none.
+// (`types`), renamed names (`renames`), printed in `layout` or not (null); null where it draws none, or the same as
+// another setting: folded where the comparison doesn't offer it (foldsOffered), drawn indented.
 async function drawn(file, { ws, types, layout, renames }) {
+  if (layout === 'folded' && !await foldsOffered(ws)) return null
   const proof = types ? (file.stamped || once(file, 'runs', () => typeOnlyRuns(file.from, file.to))) : null
   if (proof === true) return NONE
   const folds = proof && once(file, 'folds', () => typeFolds(file.before, file.after, proof))
@@ -126,8 +166,9 @@ for (const { path, basePath = path, side } of [...files.changed, ...files.onlyBa
 const count = complete => ({ ...total, best, complete })
 tell({ sofar: count(false) })
 
+const ordered = later.toSorted((a, b) => a.size - b.size)
 let complete = true
-for (const file of later.toSorted((a, b) => a.size - b.size)) {
+for (const file of ordered) {
   if (Date.now() >= prettyUntil) { complete = false; break }
   let now = file.fewest
   for (const setting of settingsOf(file)) {

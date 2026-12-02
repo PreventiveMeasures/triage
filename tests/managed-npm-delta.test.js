@@ -163,7 +163,7 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
     'indent.js': ['if (a) {\n  b()\n}\n', 'if (a) {\n    b()\n}\n', [1, 1], [0, 0]],
     'mixed.sh': ['if a; then\n  b\nfi\n', 'if a; then\n\tb\nfi\n', [1, 1], [1, 1], 'blanks of more than one kind changing shown'],
     'indent.py': ['if a:\n  b()\n', 'if a:\n    b()\n', [1, 1], [1, 1], 'indentation that means something shown'],
-    'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [1, 1], 'printed as Compare folds JSON'],
+    'data.json': ['{"a":1,"b":2,"c":3}\n', '{"a":1,\n"b":5,\n"c":6}\n', [3, 1], [2, 2], 'printed as Compare indents JSON, not folded where that saves few lines'],
     'min.js': ['a(1);b(2)\n', 'a(3);b(4)\n', [1, 1], [1, 1], 'not printed where that adds more'],
     'blank.js': ['a()\nb()\n', 'a()\n\nb()\nc()\n', [2, 0], [1, 0], 'printed, a blank line one side alone has not counted'],
     'added.js': ['', 'call(\n  first\n)\n', [3, 0], [3, 0], 'one side alone not printed'],
@@ -173,12 +173,26 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
     'dist/app.min.js': [minifiedAs('b', 'c'), minifiedAs('d', 'e'), [1, 1], [0, 0], 'minified, its renamed names hidden'],
     'dist/app.js.map': [mapOf('a'), mapOf('b'), [1, 1], [1, 1], 'a source map as published, its listing no shorter'],
     'dist/names.js.map': [mapOf('a', ['a']), mapOf('a', ['a', 'b']), [1, 1], [1, 0], 'a source map listed, where that removes fewer'],
-    'added.json': ['', '{\n"a": 1,\n"b": 2\n}\n', [4, 0], [1, 0], 'added JSON as Compare folds it'],
+    'added.json': ['', '{\n"a": 1,\n"b": 2\n}\n', [4, 0], [4, 0], 'added JSON not folded where that saves few lines'],
   }
   for (const [path, [before, after, published, fewest, why]] of Object.entries(files)) {
     const told = await npmDelta(side(`sha512-fewest-${path}`, before ? { [path]: before } : {}), side(`sha512-fewest-other-${path}`, { [path]: after }))
     assert.deepEqual([told.additions, told.deletions, told.best.additions, told.best.deletions], [...published, ...fewest], `${path}: ${why ?? ''}`)
   }
+})
+
+test('JSON counted folded only where Compare offers that: where a file but a package.json folds more than ten lines and a tenth of a side\'s and of its diff\'s, a package.json then too', async () => {
+  const { npmDelta } = await import('../server-managed/npm-delta.ts')
+  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
+  // Items two spaces deep, each four lines, two of them changed; folded, one.
+  const items = (count, name, from = 0) => `${JSON.stringify({ items: Array.from({ length: count }, (_, id) => ({ id: id + from, name: `${name} ${id}` })) }, null, 2)}\n`
+  const pkg = [items(20, 'item'), items(20, 'thing', 100)], small = ['{"a":1,"b":[1,2]}\n', '{"a":2,"b":[1,3]}\n']
+  const best = async (name, files) => (await npmDelta(side(`sha512-folds-${name}`, Object.fromEntries(files.map(([path, [before]]) => [path, before]))),
+    side(`sha512-folds-other-${name}`, Object.fromEntries(files.map(([path, [, after]]) => [path, after]))))).best
+  assert.deepEqual(await best('alone', [['package.json', pkg]]), { additions: 40, deletions: 40 }, 'a package.json alone, as it would fold')
+  assert.deepEqual(await best('small', [['package.json', pkg], ['small.json', small]]), { additions: 41, deletions: 41 }, 'beside JSON folding too few lines')
+  assert.deepEqual(await best('offered', [['package.json', pkg], ['data/items.json', [items(15, 'item'), items(15, 'thing', 100)]]]), { additions: 35, deletions: 35 },
+    'beside JSON folding enough, both folded')
 })
 
 test('where Compare proves no types nor prints code, as of a patched version, a file counts no such way, apart from the same two counted alike', async () => {
