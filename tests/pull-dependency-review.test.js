@@ -225,6 +225,26 @@ test('drafts published together, one refused: the others published, it a draft s
   assert.equal(element._panel, 'publish', 'left open for the one refused')
 })
 
+test('a draft whose continuation is refused as it is saved told why alone; the others published in one request', async () => {
+  answer = pullAnswer()
+  stored = []
+  const element = page(), units = await loaded(element)
+  for (const name of ['debug', 'esr']) for (const file of name === 'debug' ? ['index.js', 'package.json'] : ['index.js']) await units[name]._setFileStatus(file, 'accept')
+  await element._beginPublish()
+  element._pickTeams(new Set(['one']))
+  // As one continuing a review changed in another tab is refused (_persistContinuation).
+  units.debug._publication = () => Promise.reject(new Error('This review changed or was published in another tab. Reload the page before editing it again.'))
+  batches.length = 0
+  await element._publishAll()
+  delete units.debug._publication
+  assert.deepEqual(batches.map(batch => batch.map(({ context }) => context.package)), [['esr']])
+  assert.ok(units.esr._shownReview.publishedAt)
+  assert.equal(units.debug._activeReview.publishedAt, null)
+  assert.match(units.debug._error, /changed or was published in another tab/u)
+  assert.equal(units.esr._error, null)
+  assert.equal(element._notice, 'Published 1 review; 1 failed.')
+})
+
 test('each version is read with its base read ahead at once, two at a time; each one\'s files checked worked out once for its review and files', async () => {
   answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: ['a', 'b', 'c'].map(name => ({ name, version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 })) }] })
   stored = []

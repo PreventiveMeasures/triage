@@ -163,12 +163,16 @@ export class PullDependencyReview extends LitElement {
     if (this._publishing || units.length === 0) return
     this._publishing = true
     let published = 0
-    // Each one's continuation saved first, one at a time, as each loads both its versions.
+    // Each one's continuation saved first, one at a time, as each loads both
+    // its versions; one refused (changed in another tab, say) told why on it alone.
     const asked = []
     try {
       for (const unit of units) {
-        const publication = await unit._publication()
-        if (publication) asked.push({ unit, key: unit._key, publication })
+        const key = unit._key
+        try {
+          const publication = await unit._publication()
+          if (publication && key === unit._key) asked.push({ unit, key, publication })
+        } catch (error) { if (key === unit._key && error.name !== 'AbortError') unit._error = error.message }
       }
       for (const { unit } of asked) unit._saving = true
       const results = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal)

@@ -54,12 +54,19 @@ export function dependencyReviews(context, change, csrfToken, signal) {
 // Drafts published together (POST /api/npm/reviews/publish), each `{ context,
 // change }` as dependencyReviews takes one, as many a request as the server
 // takes: each one's `{ review }`, or `{ error }`, why not, in their order.
+// A request failing after one answered leaves those answered as they are and
+// the rest told why, unsent.
 export async function publishDependencyReviews(publications, csrfToken, signal) {
   const results = []
   for (let from = 0; from < publications.length; from += MAX_PUBLISHED_REVIEWS) {
     const reviews = publications.slice(from, from + MAX_PUBLISHED_REVIEWS).map(({ context, change }) => ({ ...context, ...change }))
-    const answer = await requestReview('/publish', signal, 'publish reviews', { reviews }, csrfToken)
-    results.push(...answer.results.map(result => result.review ? result : { error: ERRORS[result.error] ?? `Could not publish the review (${result.status}).` }))
+    try {
+      const answer = await requestReview('/publish', signal, 'publish reviews', { reviews }, csrfToken)
+      results.push(...answer.results.map(result => result.review ? result : { error: ERRORS[result.error] ?? `Could not publish the review (${result.status}).` }))
+    } catch (error) {
+      if (from === 0) throw error
+      return [...results, ...publications.slice(from).map(() => ({ error: error.message }))]
+    }
   }
   return results
 }
