@@ -30,8 +30,6 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {}, fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {},
   fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {}, fetchPullDependencies() {}, fetchPullDependenciesOf() {},
   dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) }, discardDependencyReview() {}, latestDependencyReview() {},
-  // Versions read ahead, as a review's base is.
-  prefetchNpmPackage: (name, version) => { versionsRead.push(`ahead ${name}@${version}`) },
   // Drafts published together, one request: each noted as one alone would be.
   publishDependencyReviews: (publications, csrfToken) => {
     batches.push(publications)
@@ -43,18 +41,24 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
 } })
 const details = (name, version, code = `module.exports = '${version}'\n`) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
   json: { version: 3, sources: ['index.js', 'package.json'], sourcesContent: [code, `{ "version": "${version}" }\n`] } })
-// Each version read, as asked, and those not answered yet.
-const versionsRead = []
+// Each version read, as asked, and those not answered yet; those refused once, as a server busy loading others' refuses them.
+const busyOnce = new Set(), versionsRead = []
 let versionsHeld = null
+// How long each read refused waited to be asked again: at once here.
+const waits = []
+mock.module('../ui/view/server-asks.js', { namedExports: { ...await import('../ui/view/server-asks.js'), later: (ms, fn) => { waits.push(ms); setTimeout(fn, 0) } } })
 mock.module('../ui/view/npm-package.js', { namedExports: {
   loadNpmVersion: async (name, version) => {
     versionsRead.push(`${name}@${version}`)
     await versionsHeld?.promise
+    if (busyOnce.delete(`${name}@${version}`)) throw Object.assign(new Error('Too many packages are loading. Try again shortly.'), { status: 429 })
     const made = details(name, version)
     return { entry: made, details: made }
   },
   loadPatchedNpmVersion: (entry, patch) => Promise.resolve({ ...details(entry.npm.name, entry.npm.version, 'patched\n'), integrity: `${entry.integrity} patch:${patch.hash}`,
     npm: undefined, npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch } }),
+  // Versions read ahead, as a review's base is.
+  loadNpmVersionAhead: (name, version) => { versionsRead.push(`ahead ${name}@${version}`) },
   npmPackageRoute: () => null, parseNpmPackageInput: input => ({ name: input.slice(0, input.lastIndexOf('@')), spec: input.slice(input.lastIndexOf('@') + 1) }),
   npmCompareSource: () => ({ choices: [], options: [] }),
 } })
@@ -238,3 +242,21 @@ test('each version is read with its base read ahead at once, two at a time; each
   await units.a._setFileStatus('index.js', 'accept')
   assert.equal(units.a._summary.checkedFiles, 1, 'worked out again for the review saved')
 })
+
+test('a version the server is too busy to read just now is told reading still, and read again in its turn a while after', async () => {
+  answer = pullAnswer({ lockfiles: [{ paths: ['package-lock.json'], added: [{ name: 'busy', version: '2.0.0', source: 'registry', was: ['1.0.0'], reviews: 0 }] }] })
+  stored = []
+  versionsRead.length = 0
+  waits.length = 0
+  busyOnce.add('busy@2.0.0')
+  const element = page()
+  element.willUpdate()
+  await settle()
+  const unit = element._units.get([...element._units.keys()][0])
+  assert.deepEqual([unit.status, unit._baseError], ['loading', null], 'not failed')
+  const units = await loaded(element)
+  assert.deepEqual(waits, [5000], 'asked again after a while')
+  assert.equal(units.busy.status, 'ready')
+  assert.equal(versionsRead.filter(read => read === 'busy@2.0.0').length, 2)
+})
+

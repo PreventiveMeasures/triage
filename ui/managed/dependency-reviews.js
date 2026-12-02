@@ -1,6 +1,7 @@
 import { managedFetch } from '../../client/managed/request.js'
 import { PATCH_ERRORS } from './bundle-data.js'
 import { managedAppState } from './state.js'
+import { MAX_PUBLISHED_REVIEWS } from '../../common/dependency-reviews.js'
 
 const ERRORS = {
   ...PATCH_ERRORS,
@@ -53,11 +54,10 @@ export function dependencyReviews(context, change, csrfToken, signal) {
 // Drafts published together (POST /api/npm/reviews/publish), each `{ context,
 // change }` as dependencyReviews takes one, as many a request as the server
 // takes: each one's `{ review }`, or `{ error }`, why not, in their order.
-const MAX_PUBLISHED = 200
 export async function publishDependencyReviews(publications, csrfToken, signal) {
   const results = []
-  for (let from = 0; from < publications.length; from += MAX_PUBLISHED) {
-    const reviews = publications.slice(from, from + MAX_PUBLISHED).map(({ context, change }) => ({ ...context, ...change }))
+  for (let from = 0; from < publications.length; from += MAX_PUBLISHED_REVIEWS) {
+    const reviews = publications.slice(from, from + MAX_PUBLISHED_REVIEWS).map(({ context, change }) => ({ ...context, ...change }))
     const answer = await requestReview('/publish', signal, 'publish reviews', { reviews }, csrfToken)
     results.push(...answer.results.map(result => result.review ? result : { error: ERRORS[result.error] ?? `Could not publish the review (${result.status}).` }))
   }

@@ -1,5 +1,8 @@
 import { npmMalwareAdvisory } from '../risk/npm/malware.js'
 
+// Drafts published in one request at most (POST /api/npm/reviews/publish).
+export const MAX_PUBLISHED_REVIEWS = 200
+
 export const REVIEW_VERDICTS = {
   accept: 'Accept',
   'accept-with-nits': 'Accept with nits (non-blocking)',

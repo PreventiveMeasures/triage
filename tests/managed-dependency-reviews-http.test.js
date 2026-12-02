@@ -214,6 +214,15 @@ test('review API validates bytes and file scope, protects identity, and publishe
   assert.equal(edited.status, 409)
 })
 
+// A draft of `context`, its index.js and package.json, all it changes, each accepted.
+async function acceptedDraft(h, context) {
+  let review
+  for (const file of ['index.js', 'package.json']) {
+    review = (await h.send('/api/npm/reviews', { body: { ...context, action: 'save', reviewId: review?.id, revision: review?.revision, file, comment: '', status: 'accept' } })).body.review
+  }
+  return review
+}
+
 test('several drafts published in one request, each as one alone: answered in their order, one refused none of the others; one malformed refusing all, as access and CSRF do', async t => {
   const h = await fixture(t)
   const versions = ['a', 'b', 'c'].map(name => [packageOf(`pkg-${name}`, '2.0.0', { 'index.js': `${name} new\n`, 'package.json': `{"name":"pkg-${name}","version":"2.0.0"}` }),
@@ -223,13 +232,7 @@ test('several drafts published in one request, each as one alone: answered in th
     basePackage: before.doc.name, baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }))
   // A draft of each, every file it changes checked.
   const drafts = []
-  for (const context of contexts) {
-    let review = null
-    for (const file of ['index.js', 'package.json']) {
-      review = (await h.send('/api/npm/reviews', { body: { ...context, action: 'save', reviewId: review?.id ?? null, revision: review?.revision ?? null, file, comment: '', status: 'accept' } })).body.review
-    }
-    drafts.push(review)
-  }
+  for (const context of contexts) drafts.push(await acceptedDraft(h, context))
   const publish = (at, more = {}) => ({ ...contexts[at], reviewId: drafts[at].id, revision: drafts[at].revision, teamIds: ['reviewers'], finalStatus: 'accept',
     finalComment: `Checked ${contexts[at].package}.`, ...more })
   const all = { reviews: [0, 1, 2].map(at => publish(at)) }
@@ -260,10 +263,7 @@ test('drafts published together while the server is too busy loading npm version
   registry(t, [after, before])
   const context = { ecosystem: 'npm', package: 'busy-lib', version: '2.0.0', integrity: after.doc.dist.integrity,
     basePackage: 'busy-lib', baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }
-  let review = null
-  for (const file of ['index.js', 'package.json']) {
-    review = (await h.send('/api/npm/reviews', { body: { ...context, action: 'save', reviewId: review?.id ?? null, revision: review?.revision ?? null, file, comment: '', status: 'accept' } })).body.review
-  }
+  const review = await acceptedDraft(h, context)
   // Three of the four places loads hold taken a while, by others' loads.
   const gate = Promise.withResolvers()
   const held = [1, 2, 3].map(at => sharedLoad(`held ${at}`, () => gate.promise, 'npm-busy'))

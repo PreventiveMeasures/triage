@@ -106,11 +106,13 @@ export const ReviewTab = Base => class extends Base {
     const source = this._continuation?.source
     return Boolean(source && this._finalStatus === source.status && this._finalComment === source.comment)
   }
-  get _canPublish() {
+  // Whether the publish panel's draft may be published, as it is, and now, nothing else asked meanwhile.
+  get _publishReady() {
     return this._canEdit && this._panel === 'publish' && this._activeReview?.revision === this._publishRevision
       && this._summary.checkedFiles > 0 && !this._needsPackageJson && !this._unchangedContinuation
       && this._selectedTeams.size > 0 && !this._unsaved && this._allowedVerdicts.includes(this._finalStatus)
   }
+  get _canPublish() { return this._askable && this._publishReady }
   // The route's location of a review against `target`, of this version as
   // patched where it is (unless `patched` is false), `target` as `basePatch`
   // changes it, by default the base's now where it is the same.
@@ -185,7 +187,7 @@ export const ReviewTab = Base => class extends Base {
         this._baseKey = this._baseKeyOf(target)
       }
       this._patched = this._patch ? reviewed : null; this._base = base; this._ensureContext(base, diff)
-    } catch (error) { if (this._baseKey === key) this._baseError = error.message }
+    } catch (error) { if (this._baseKey === key) [this._baseError, this._baseStatus] = [error.message, error.status ?? null] }
   }
   _ensureContext(base, diff) {
     const context = reviewContext(this.entry, base, this._patch), key = JSON.stringify([this.session?.id, this.session?.role, context])
@@ -415,10 +417,11 @@ export const ReviewTab = Base => class extends Base {
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message; return null }
     finally { if (key === this._key) this._saving = false }
   }
+  // `change` as dependencyReviews takes it, of the review it names, else of the versions shown.
+  _askedFor(change) { return { context: this._asked(this._reviews.find(review => review.id === change.reviewId) ?? this._context), change } }
   _change(change) {
     if (change.action === 'continue') return Promise.resolve(this._askable ? this._continue(change.reviewId, change.revision) : null)
-    const subject = this._reviews.find(review => review.id === change.reviewId) ?? this._context
-    return this._ask(() => ({ context: this._asked(subject), change }), review => { this._putReview(review); this._rememberBase() })
+    return this._ask(() => this._askedFor(change), review => { this._putReview(review); this._rememberBase() })
   }
   _saveFile(file) {
     if (!this._canEdit || this._saving || this._loading) return null
@@ -465,7 +468,7 @@ export const ReviewTab = Base => class extends Base {
   // dependencyReviews takes them, a continuation saved first as a draft of
   // its own; null where none may be asked.
   async _publication() {
-    if (!this._canPublish) return null
+    if (!this._publishReady) return null
     let change = { action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],
       finalStatus: this._finalStatus, finalComment: this._finalComment }
     if (change.finalStatus && this._continuation) {
@@ -473,7 +476,7 @@ export const ReviewTab = Base => class extends Base {
       if (!continued) return null
       change = { ...change, reviewId: continued.id, revision: continued.revision }
     }
-    return { context: this._asked(this._reviews.find(review => review.id === change.reviewId) ?? this._context), change }
+    return this._askedFor(change)
   }
   // A publication answered, `{ review }`, or `{ error }`: whether it was
   // published, shown so where it is of the versions shown.

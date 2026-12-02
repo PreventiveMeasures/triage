@@ -41,6 +41,16 @@ export function failureOf(error: unknown, doing?: string): RiskFailure {
 }
 
 export const isBusy = (error: unknown) => (error instanceof NpmPackageError && error.status === 429) || (error instanceof NpmRiskError && error.code === 'upstream-busy')
+// `work` done, asked again a while after where it is refused as busy, as
+// many times as `retries`, the wait given up with `signal`.
+export async function notBusy<T>(work: () => Promise<T>, signal: AbortSignal, retries = BUSY_RETRIES): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await work() } catch (error) {
+      if (!isBusy(error) || attempt >= retries) throw error
+      await delay(BUSY_WAIT_MS * Math.min(attempt + 1, 5), undefined, { signal })
+    }
+  }
+}
 
 // A package to assess: npm's of its name and version, or, with an
 // `integrity`, a mirror's held to it.

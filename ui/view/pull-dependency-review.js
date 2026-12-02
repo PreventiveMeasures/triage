@@ -4,7 +4,7 @@
 import { LitElement, html, nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
-import { loadNpmVersion } from './npm-package.js'
+import { loadNpmVersion, loadNpmVersionAhead } from './npm-package.js'
 import { ReviewTab } from './npm-review.js'
 import { patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-review-view.js'
 import { reviewBadge, reviewProgress, reviewTitle, yoursMark } from './npm-review-presentation.js'
@@ -15,11 +15,12 @@ import { reviewBase } from './npm-delta.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { NEXT_ICON } from './lit-icons.js'
-import { prefetchNpmPackage, publishDependencyReviews } from './client-managed.js'
+import { publishDependencyReviews } from './client-managed.js'
+import { later, retryWait } from './server-asks.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
 
-// Versions read at once, each with the one it is against: as many reads as the server loads at once (npm-loads.ts).
+// Versions read at once, each with the one it is against, as the server loads few at once (npm-loads.ts).
 const LOADS_AT_ONCE = 2
 const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 
@@ -32,7 +33,7 @@ class PackageReview extends ReviewTab(class {}) {
     this.target = reviewBase(pkg, review)
     // Read where its row's review link reads it (team-dependencies.js versionRow).
     this._patch = pkg.patch?.path ? { hash: pkg.patch.hash, repoId, commit: head, path: pkg.patch.path } : null
-    this._started = false
+    this._started = false; this._busyTries = 0
   }
   get session() { return this._page.session }
   // Asked for once needed: it lists the package's versions.
@@ -48,13 +49,20 @@ class PackageReview extends ReviewTab(class {}) {
   }
   dispose() { this._controller.abort(); this._cancelSaves(); this._key = this._baseKey = null }
   async load() {
-    this._started = true; this._baseError = null; this._baseKey = null
+    this._started = true; this._baseError = null; this._baseStatus = null; this._baseKey = null
     // Its base read meanwhile, for _loadBase to take.
-    if (this.target) void prefetchNpmPackage(this.target.name, this.target.version)
+    if (this.target) loadNpmVersionAhead(this.target.name, this.target.version)
     try {
       ({ entry: this.entry, details: this.details } = await loadNpmVersion(this.pkg.name, this.pkg.version))
       await this._loadBase(this.target ? `${this.target.name}@${this.target.version}` : '(empty)')
-    } catch (error) { this._baseError = error.message }
+    } catch (error) { [this._baseError, this._baseStatus] = [error.message, error.status ?? null] }
+    // Refused while the server loads others' versions: told reading still, and read again in its turn a while after.
+    if (this._baseStatus !== 429) { this._busyTries = 0; return }
+    this._baseError = null
+    later(retryWait(this._busyTries++), () => {
+      this._started = false
+      if (this._page?.isConnected) this._page._loadNext()
+    })
   }
 }
 // Its Review tab's reactive state redraws the page instead.
@@ -149,25 +157,29 @@ export class PullDependencyReview extends LitElement {
     this.querySelector(':scope > dialog')?.close?.(); this._panel = null
   }
   // Those publishable published in one request (POST /api/npm/reviews/publish),
-  // each told its own answer.
+  // each told its own answer, each saving meanwhile.
   async _publishAll() {
-    const units = this._drafts.filter(unit => this._publishable(unit) && unit._askable)
+    const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return
     this._publishing = true
     let published = 0
+    // Each one's continuation saved first, one at a time, as each loads both its versions.
+    const asked = []
     try {
-      // Each one's continuation saved first, one at a time, as each loads both its versions.
-      const asked = []
       for (const unit of units) {
         const publication = await unit._publication()
         if (publication) asked.push({ unit, key: unit._key, publication })
       }
-      const results = asked.length > 0 ? await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal) : []
+      for (const { unit } of asked) unit._saving = true
+      const results = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal)
       for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(results[at])) published++
     } catch (error) {
       if (error.name === 'AbortError') return
       for (const unit of units) unit._error = error.message
-    } finally { this._publishing = false }
+    } finally {
+      for (const { unit, key } of asked) if (key === unit._key) unit._saving = false
+      this._publishing = false
+    }
     // Its copy button tells them once read again.
     staleReviews([{ repoId: this.pull.repoId, number: this.pull.number }])
     this._notice = `Published ${plural(published, 'review')}${published < units.length ? `; ${units.length - published} failed` : ''}.`
