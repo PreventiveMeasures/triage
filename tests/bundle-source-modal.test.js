@@ -703,23 +703,26 @@ test('a dropped lockfile opens alone, in the Code pane with no file tree or hist
   assert.match(asText, /data-bundle-source-wrap.*data-bundle-source-lockfile aria-pressed=false/su, 'its text a toggle away')
 })
 
-test('Code offers JSON pretty-printed in any bundle, its toggle with a third state, folded', t => {
+test('Code offers JSON pretty-printed in any bundle, its toggle with a third state, folded, where that saves enough of its lines; a package.json folded only once it is', t => {
   t.after(() => { state.bundleSourcePretty = false })
-  const text = '{"a":1,"b":[1,2]}\n'
+  const text = `${JSON.stringify({ items: Array.from({ length: 5 }, (_, id) => ({ id, name: `item ${id}` })) })}\n`
   const entry = { name: 'app.map', integrity: 'sha512-pretty-json' }
-  const code = pretty => {
-    Object.assign(state, { currentView: 'bundles', bundleDetailsTab: 'code', selectedBundle: entry.integrity, bundles: [entry], bundleSourceFile: 'data.json',
+  const code = (pretty, file = 'data.json') => {
+    Object.assign(state, { currentView: 'bundles', bundleDetailsTab: 'code', selectedBundle: entry.integrity, bundles: [entry], bundleSourceFile: file,
       bundleCodeSearchMode: 'files', bundleCodeSearchQuery: '', bundleSourcePretty: pretty,
-      bundleDetails: { kind: 'sourcemap', integrity: entry.integrity, size: 123, json: { version: 3, sources: ['data.json'], sourcesContent: [text] } } })
+      bundleDetails: { kind: 'sourcemap', integrity: entry.integrity, size: 123, json: { version: 3, sources: ['data.json', 'package.json'], sourcesContent: [text, text] } } })
     return renderText(renderBundlesList([entry]))
   }
-  assert.match(code(false), /data-bundle-source-pretty=json aria-pressed=false/u, 'a local bundle\'s, told as JSON\'s for its third state')
+  assert.match(code(false), /data-bundle-source-pretty= aria-pressed=false[^>]*data-tooltip=Pretty-print>/u, 'a local bundle\'s, on next')
   const indented = code('indented')
-  assert.match(indented, /data-bundle-source-pretty=json aria-pressed=true[^>]*data-tooltip=Pretty-printed, each value on a line of its own\./u)
-  assert.match(indented, /<span class="bundle-code-main-stats">[^]*<span>8 lines · /u, 'its copy shown, each value on a line of its own')
+  assert.match(indented, /data-bundle-source-pretty=folds aria-pressed=true[^>]*data-tooltip=Pretty-printed, each value on a line of its own\. Press to fold/u, 'told it folds next')
+  assert.match(indented, /<span class="bundle-code-main-stats">[^]*<span>25 lines · /u, 'its copy shown, each value on a line of its own')
   const folded = code('folded')
-  assert.match(folded, /data-bundle-source-pretty=json aria-pressed=true[^>]*data-tooltip=Pretty-printed, what fits on a line folded onto it\./u)
-  assert.match(folded, /<span class="bundle-code-main-stats">[^]*<span>2 lines · /u, 'folded onto one line')
+  assert.match(folded, /data-bundle-source-pretty= aria-pressed=true[^>]*data-tooltip=Pretty-printed, what fits on a line folded onto it\./u)
+  assert.match(folded, /<span class="bundle-code-main-stats">[^]*<span>10 lines · /u, 'folded, an item to a line')
+  assert.match(code('indented', 'package.json'), /data-bundle-source-pretty= aria-pressed=true[^>]*data-tooltip=Pretty-printed, each value on a line of its own\. Press to show as published\./u,
+    'a package.json not folded next')
+  assert.match(code('folded', 'package.json'), /<span class="bundle-code-main-stats">[^]*<span>10 lines · /u, 'but folded once the toggle is')
 })
 
 test('Code colors a JSON file\'s folded copy as it is, never with its indented copy\'s colors', async t => {

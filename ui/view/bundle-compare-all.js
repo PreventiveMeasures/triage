@@ -191,14 +191,16 @@ export class BundleCompareAll extends BundleCompareCode {
     const deletions = shown.reduce((sum, { file }) => sum + (file.model?.deletions ?? 0), 0)
     // The pretty-print toggle, where printing changes any file's diff: a
     // failure first, with how many failed, then one still coming; its tooltip
-    // lists the files it applies to. The tree counts each file as drawn here.
+    // lists the files it applies to. It folds JSON next where any file it
+    // shows would alone (_folds), then folding every JSON file, a package.json
+    // too. The tree counts each file as drawn here.
     this._states = new Map(shown.map(({ path, file }) => [path, file]))
     const printed = shown.filter(({ file }) => prettyToggle(file))
     const pretties = printed.map(({ file }) => prettyToggle(file))
     const failed = pretties.filter(copy => copy.status === 'error')
     const toggle = failed.length > 0 ? { ...failed[0], failed: failed.length, of: pretties.length }
       : pretties.find(copy => copy.status === 'loading') ?? pretties[0] ?? null
-    const pretty = toggle && { ...toggle, json: pretties.some(copy => copy.json), affects: printed.map(({ path }) => path) }
+    const pretty = toggle && { ...toggle, json: pretties.some(copy => copy.json), folds: pretties.some(copy => copy.folds), affects: printed.map(({ path }) => path) }
     // The diff's controls, while any file shows a change or hides one they can show.
     const diffable = shown.some(({ file }) => file.model?.blocks.length > 0 || file.whitespace || file.hiding || file.types)
     return this._layout(rail, this._current, html`<header class="bundle-code-main-bar bundle-compare-code-bar">

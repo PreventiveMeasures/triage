@@ -326,7 +326,7 @@ const SOURCE_CLICKS = [
   }],
   // A pretty-printed copy's lines aren't the file's, so it opens at its top.
   [near('[data-bundle-source-pretty]'), (el) => {
-    togglePrettySource(el.dataset.bundleSourcePretty === 'json')
+    togglePrettySource(el.dataset.bundleSourcePretty === 'folds')
     render()
     resetBundleSourceScroll()
   }],

@@ -54,6 +54,7 @@ Each file links to GitHub at the commit the version was published from, where np
 A file its build wrote may not be in the repository.
 A minified file of up to 4 MiB, in a language the server formats, has a pretty-print toggle.
 A JSON file of up to 4 MiB has one too, formatted in the viewer once it is on, with three states: as published; two spaces deep, each value on a line of its own, as `JSON.stringify(value, undefined, 2)` writes it; and that with each object or array that fits within 120 characters on one line, and an array of strings alone that doesn't with as many to a line as fit.
+The toggle goes on from the second state to the third only where folding saves more than 10 of the file's lines, and more than a tenth of them, and never on a `package.json`, which is short and read often; once on the third state, every JSON file is shown folded, a `package.json` too, until the toggle is turned off.
 The formatted copy has its own lines, so line links and marks stay on the file as published.
 
 ### Compare
@@ -85,6 +86,7 @@ A file made executable, or no longer, is a changed file too, marked +x or −x: 
 In Code, a JavaScript or TypeScript file that is not text (not UTF-8, or holding a NUL) is told as code node runs all the same, not as a binary file, though no text diff of it is shown.
 
 In Code, the pretty-print toggle is offered wherever formatting changes the diff, and on any JSON file, with its three states, as in Review.
+Its third state is offered where folding saves enough of either side's lines, as in Review, and also more than 10 of the lines the diff changes, and more than a tenth of them; the Diff view, whose toggle is every file's, offers it where any file it shows would, never for a `package.json` alone.
 Where neither side is minified, formatting changes a file's diff where its printed copies' diff, as drawn (indentation set aside while **Hide whitespace** is on), changes fewer lines, or as many with fewer words and marks, a semicolon or quotes say, wherever on a line they are: a line count alone would keep a semicolon added to a line changed otherwise. Lines come first, as marks are counted a block at a time: a file a build rewrote, its diff one block, counts few marks however much in it moved.
 A printed diff draws a blank line that is the copy's layout alone (as the server tells them, see [bundles](./bundles.md#reading-a-bundle)) only where both sides have it between lines left alike, or inside a change: one that one side alone has, or beside a change, is left out, so blank lines alone change nothing. A blank line in a template, a string, JSX text or a comment is drawn as it is. Where the server finds renamed names, the copies are drawn as made.
 For JavaScript minified on both sides, lines that differ only in names the minifier renamed are drawn faint and counted apart.
