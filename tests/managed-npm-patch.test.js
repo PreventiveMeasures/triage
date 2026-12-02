@@ -222,6 +222,23 @@ test('a patch read otherwise by some pnpm than as it is shown isn\'t read', () =
   const marked = parsePatch('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -2 +2 @@\n-b\n\\ No newline at end of file\n+c\n')
   assert.throws(() => patchedFiles(files({ 'x.js': 'a\nb\nb' }), marked), failure('patch-does-not-apply'))
   assert.deepEqual(texts(patchedFiles(files({ 'x.js': 'a\n' }), parsePatch(`${file('x.js')}\n\n`))), { 'x.js': 'b\n' }, 'blank lines at its end, past which none reads more')
+  // An empty line within a hunk's count, git's line of a space as an editor trims it: every pnpm reads it as git's
+  // (pnpm 10.34.9, 11.28.13 and 12.21.0, cold and warm), first or last in a hunk, before an `@@` or another file's
+  // part, and before a no-newline mark. One past a count isn't read: pnpm 10 and 11 fail on it, or pnpm 12 drops the
+  // hunks after it.
+  const blanks = 'diff --git a/e.js b/e.js\n--- a/e.js\n+++ b/e.js\n@@ -1,5 +1,5 @@\n a\n\n-b\n+B\n\n\n@@ -7,5 +7,5 @@ c\n\n d\n-f\n+F\n\n\n'
+  const E = 'a\n\nb\n\n\nc\n\nd\nf\n\n\n'
+  assert.deepEqual(texts(patchedFiles(files({ 'e.js': E, 'x.js': 'a\n' }), parsePatch(`${blanks}${file('x.js')}`))), { 'e.js': 'a\n\nB\n\n\nc\n\nd\nF\n\n\n', 'x.js': 'b\n' })
+  assert.deepEqual(texts(patchedFiles(files({ 'f.js': '\nx\ny\n' }), parsePatch('diff --git a/f.js b/f.js\n--- a/f.js\n+++ b/f.js\n@@ -1,3 +1,3 @@\n\n x\n-y\n+Y\n'))), { 'f.js': '\nx\nY\n' })
+  for (const [before, after] of [['one\ntwo\n', 'one\nTWO\n'], ['one\ntwo\n\n', 'one\nTWO\n\n']]) {
+    const onEmpty = parsePatch('diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n\n\\ No newline at end of file\n')
+    assert.equal(texts(patchedFiles(files({ 'a.js': before }), onEmpty))['a.js'], after, JSON.stringify(before))
+  }
+  for (const [patch, why] of [
+    [`${file('x.js')}\n${file('y.js')}`, 'between two files\' parts'],
+    [blanks.replace('\n@@ -7', '\n\n@@ -7'), 'between two hunks'],
+    ['diff --git a/x.js b/x.js\nnew file mode 100644\n--- /dev/null\n+++ b/x.js\n@@ -0,0 +1 @@\n\n+x\n', 'in a created file\'s hunk'],
+  ]) assert.throws(() => parsePatch(patch), failure('patch-unreadable'), why)
 })
 
 test('a patch read is kept by about the bytes it takes, as V8 takes them: its characters, and the room each line and hunk takes past them', () => {

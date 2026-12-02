@@ -73,7 +73,7 @@ The patch is read only where:
 - the reader may read all of that repository, with their own GitHub access, which is checked again after GitHub answers;
 - the file hashes to the lockfile's hash of it, as pnpm hashes it: a sha256 in hex of its text with its CRLFs read as LFs, any other CR kept;
 - it is as git writes a diff, of no file's bytes (a binary patch), of no mode but 644 and 755, and of no file outside the package;
-- pnpm 10, 11 and 12, which each read a patch their own way, would all install what it shows. So every line is one git writes (blank lines at the end aside), each file's `diff --git` line names its sides' paths, and no rename also creates or deletes its file.
+- pnpm 10, 11 and 12, which each read a patch their own way, would all install what it shows. So every line is one git writes (but an empty line within a hunk's count, git's line of a space as an editor trims it, which every pnpm reads as git's, and blank lines at the end), each file's `diff --git` line names its sides' paths, and no rename also creates or deletes its file.
   Its last line ends in a newline (pnpm 12 alone adds that line without one), no name in a path it names starts or ends in whitespace (pnpm 10 and 11 trim it) or is `node_modules` (pnpm 12 may leave out a file it creates there), and no hunk adds lines with none to find them by past a file's start, as `git diff -U0` writes one (pnpm 10 and 11 add them before the line it names, pnpm 12 after);
 - macOS and Windows would install what it shows: no file it creates or renames to is at a path they may take for another spelled otherwise, as `License` is for `LICENSE` or `Lib/a.js` for `lib/`, one in the package, created by the patch or deleted by it (pnpm versions may write one over the other).
 
