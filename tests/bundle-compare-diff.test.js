@@ -695,6 +695,8 @@ describe('Code view model', () => {
       'as split tells them')
     assert.equal(typeFolds('import a\ntype A = 1\n', 'import a\nimport b\ntype A = 1\n', { runs: [[0, 1]], otherRuns: [[0, 2]] }), null, 'none where its types are as they were')
     assert.equal(typeFolds('import a\ntype A = 1\n', 'import a\ntype A = 2\n', { runs: [[0, 1]], otherRuns: [[0, 1]] }), false, 'nor where what runs is, which it tells apart: its types alone changed')
+    assert.equal(typeFolds('declare const x: A;\nexport default x;\n', 'declare const x: A;\nexport default x;\n', { runs: [[1, 2]], otherRuns: [[1, 2]] }), false,
+      'and where both read alike, as printing may leave them')
     assert.equal(typeFolds('export * from "a"\n', 'export * from "a"\nexport * from "b"\n', { runs: [[0, 1]], otherRuns: [[0, 2]] }), null, 'nor where it holds no types')
   })
 

@@ -3200,16 +3200,17 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   t.after(() => { element._setTypes(false); state.bundleSourcePretty = false; prefs.layout = 'split' })
   prefs.layout = 'unified'
   const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n",
-    'types/z.d.ts': 'declare const z: A\nexport default z\n' },
+    'types/z.d.ts': 'declare const z: A\nexport default z\n', 'types/v.d.ts': 'declare const v: {a:string}\nexport default v\n' },
   { 'types/x.d.ts': 'declare const x: { a: number };\nexport default x;\n', 'types/y.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const y: B\nexport default y;\n",
-    'types/z.d.ts': 'declare const z: B\nexport default z;\n' }]
+    'types/z.d.ts': 'declare const z: B\nexport default z;\n', 'types/v.d.ts': 'declare const v: { a: string };\nexport default v;\n' }]
   const element = view('types/x.d.ts', files)
   element.base.managedId = 'b105'
   element.other.managedId = 'b106'
   printedCopies([['b105:types/x.d.ts', 'declare const x: { a: string };\nexport default x;\n', [[1, 2]]],
     ['b106:types/x.d.ts', 'declare const x: { a: number };\nexport default x;\n', [[1, 2]]],
     ['b105:types/y.d.ts', "import { a } from 'a';\ndeclare const y: A;\nexport default y;\n", [[0, 1], [2, 3]]],
-    ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]]])
+    ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]],
+    ['b105:types/v.d.ts', 'declare const v: { a: string };\nexport default v;\n', [[1, 2]]], ['b106:types/v.d.ts', 'declare const v: { a: string };\nexport default v;\n', [[1, 2]]]])
   // Its copies kept no lines that run, as where none could be told.
   pretty.set('b105:types/z.d.ts', 'declare const z: A;\nexport default z;\n')
   pretty.set('b106:types/z.d.ts', 'declare const z:\n  B;\nexport default z;\n')
@@ -3219,6 +3220,9 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   assert.match(renderText(element.render()), /export default x<mark class="diff-word">;<\/mark>/u, 'as published, its semicolon told apart')
   state.bundleSourcePretty = 'indented'
   assert.match(renderText(element.render()), /Only types changed in this file\./u, 'printed, what runs reads alike: hidden')
+  element.path = 'types/v.d.ts'
+  assert.match(await paintUntil(element, markup => /Only types changed in this file\./u.test(markup)), /Only types changed in this file\./u,
+    'and where its copies read alike, printing leaving none apart')
   element.path = 'types/y.d.ts'
   assert.equal(await untilPrinted(element, 'types/y.d.ts'), 'ready')
   assert.deepEqual(drawnRows(renderText(element.render())), [['ctx', '1', "import { a } from 'a';"], ['add', '2', "import { b } from 'b';"], ['types', 'Only types here · line 3'], ['ctx', '4', 'export default y;']],
