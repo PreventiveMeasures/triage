@@ -3541,14 +3541,15 @@ test('issue HTTP route requires session and CSRF, filters inputs, and returns no
   const { db, store, fx, team, cfg, context } = await issueFixture(t)
   const { send, upload } = bundleHarness(db, cfg, store)
   const cookie = cookiePair(fx.bobSess.setCookie), path = `/api/teams/${team.id}/issues`
-  const draft = JSON.stringify({ ...context, title: 'From the user', body: 'Details', labels: ['spoofed'] })
+  // The labels named choose among those proposed; one not proposed is dropped.
+  const draft = JSON.stringify({ ...context, title: 'From the user', body: 'Details', labels: ['spoofed', 'security', 'custom'] })
   let writes = 0
   t.mock.method(globalThis, 'fetch', (url, init) => {
     if (url.endsWith('/installation')) return jsonResponse({ permissions: { issues: 'write' } })
     assert.equal(init.headers.authorization, 'Bearer acting-user-token')
     if (url.includes('/labels/')) return jsonResponse({})
     if (url.endsWith('/issues/9')) return jsonResponse({ number: 9, title: 'From the user', body: 'Details', state: 'open' })
-    assert.deepEqual(JSON.parse(init.body).labels, ['deepview', 'custom', 'security'])
+    assert.deepEqual(JSON.parse(init.body).labels, ['custom', 'security'])
     writes++; return jsonResponse({ number: 9 }, 201)
   })
   assert.equal((await send('GET', `${path}?${new URLSearchParams(context)}`)).statusCode, 401)
@@ -3792,6 +3793,42 @@ test('a configured dependencies label is asked for apart from the advisory choic
     assert.deepEqual(prepared.labels, labels, `${configured} with ${available.join(', ') || 'neither'}`)
     assert.deepEqual(labelReads, reads, `${configured} with ${available.join(', ') || 'neither'}`)
   }
+})
+
+for (const [labels, applied] of [
+  [undefined, ['deepview', 'security', 'custom']],
+  [['custom', 'deepview'], ['deepview', 'custom']],
+  [['security', 'not-proposed', 'Custom'], ['security']],
+  [[], []],
+]) {
+  test(`issue creation sets only the proposed labels kept checked: ${JSON.stringify(labels)}`, async t => {
+    const { db, store, team, session, cfg, context } = await issueFixture(t)
+    cfg.githubNewIssueLabels = 'custom'
+    const writes = []
+    const fetchImpl = (url, init) => {
+      if (url.endsWith('/installation')) return jsonResponse({ permissions: { issues: 'write' } })
+      if (init.method === 'GET') return url.includes('/labels/') ? jsonResponse({}) : jsonResponse({}, 404)
+      writes.push(JSON.parse(init.body)); return jsonResponse({ number: 41 }, 201)
+    }
+    const prepared = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'sec' }, fetchImpl)
+    assert.deepEqual(prepared.labels, ['deepview', 'security', 'custom'])
+    const created = await createGithubIssue(prepared, { title: 'Title', body: 'Body', ...(labels ? { labels } : {}) }, fetchImpl)
+    assert.deepEqual(writes, [{ title: 'Title', body: 'Body', labels: applied }], 'never a label not proposed, so none is created')
+    assert.deepEqual(created.issue.labels, applied)
+  })
+}
+
+test('issue creation rejects malformed labels before any claim or write', async t => {
+  const { db, store, team, session, cfg, context } = await issueFixture(t)
+  const fetchImpl = (url, init) => {
+    assert.equal(init.method, 'GET', 'no issue is written')
+    return url.endsWith('/installation') ? jsonResponse({ permissions: { issues: 'write' } }) : jsonResponse({})
+  }
+  const prepared = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'sec' }, fetchImpl)
+  for (const labels of ['deepview', null, [1], [['deepview']], Array.from({ length: 101 }, () => 'deepview')]) {
+    await assert.rejects(createGithubIssue(prepared, { title: 'Title', body: 'Body', labels }, fetchImpl), /bad-issue/u, JSON.stringify(labels).slice(0, 40))
+  }
+  assert.equal(await db.getManagedIssue('sec'), null)
 })
 
 for (const status of [401, 403, 429, 503]) {

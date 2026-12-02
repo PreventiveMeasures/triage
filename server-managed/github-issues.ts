@@ -119,8 +119,12 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
 
 export async function createGithubIssue(prepared: Awaited<ReturnType<typeof prepareGithubIssue>>, input: unknown, fetchImpl: typeof fetch = fetch) {
   if (prepared.mode !== 'api') throw new IssueError(409, 'github-authorization-required')
-  const { title, body } = input as { title?: unknown; body?: unknown }
-  if (typeof title !== 'string' || !title.trim() || title.length > 256 || typeof body !== 'string' || body.length > 65_536) throw new IssueError(400, 'bad-issue')
+  const { title, body, labels } = input as { title?: unknown; body?: unknown; labels?: unknown }
+  if (typeof title !== 'string' || !title.trim() || title.length > 256 || typeof body !== 'string' || body.length > 65_536
+    || (labels !== undefined && (!Array.isArray(labels) || labels.length > 100 || !labels.every(label => typeof label === 'string')))) throw new IssueError(400, 'bad-issue')
+  // The labels the creator kept checked of those proposed, every one where
+  // it names none: a name not proposed is never asked for, so none is created.
+  const chosen = Array.isArray(labels) ? prepared.labels.filter(label => labels.includes(label)) : prepared.labels
   const { db, findingId } = prepared
   const requestId = randomToken()
   if (!await db.claimManagedIssue({ findingId, repoId: prepared.repoId, repository: prepared.repository,
@@ -136,7 +140,7 @@ export async function createGithubIssue(prepared: Awaited<ReturnType<typeof prep
   // Release only when we know no issue was created; unknown outcomes stay claimed.
   try { await prepared.recheck() }
   catch (error) { await db.releaseManagedIssue(findingId, requestId); throw error }
-  const response = await github(`${prepared.path}/issues`, prepared.token, fetchImpl, { title: title.trim(), body, labels: prepared.labels })
+  const response = await github(`${prepared.path}/issues`, prepared.token, fetchImpl, { title: title.trim(), body, labels: chosen })
   if (response.status >= 400 && response.status < 500) await db.releaseManagedIssue(findingId, requestId)
   if (response.status === 401) throw new IssueError(409, 'github-authorization-required')
   if (response.status === 403) throw new IssueError(403, 'github-issue-forbidden')
@@ -147,11 +151,11 @@ export async function createGithubIssue(prepared: Awaited<ReturnType<typeof prep
   // Construct the URL from validated inputs, never an upstream redirect target.
   const number = Number(issue.number), url = `https://github.com${prepared.path.slice('/repos'.length)}/issues/${issue.number}`
   if (!await db.finishManagedIssue(findingId, requestId, url)) throw new IssueError(502, 'github-create-uncertain')
-  let details = issueDetails(issue, url, number, { title, body, labels: prepared.labels }), detailsUnavailable = true
+  let details = issueDetails(issue, url, number, { title, body, labels: chosen }), detailsUnavailable = true
   try {
     const fetched = await github(`${prepared.path}/issues/${number}`, prepared.token, fetchImpl)
     if (fetched.ok) {
-      details = issueDetails(await fetched.json(), url, number, { title, body, labels: prepared.labels })
+      details = issueDetails(await fetched.json(), url, number, { title, body, labels: chosen })
       detailsUnavailable = false
     }
   } catch { /* Creation and its permanent reference succeeded; detail reads are best effort. */ }

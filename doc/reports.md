@@ -213,6 +213,8 @@ Issues get the label `deepview`, `security` for security findings, `dependencies
 Labels the repository lacks are left out, and labels are never created.
 A repository without `dependencies` gets `deps` in its place, where it has one.
 GitHub's prefilled form, which cannot tell which the repository has, is handed both.
+The issue dialog shows the labels it proposes as tags, each checked: one unchecked is left off the issue, and off the prefilled form the dialog opens.
+The server sets only labels it proposed, whatever a request names.
 
 Each finding ID keeps one permanent issue, shared across reports and teams, which no triage, import or management write can replace or clear.
 Reading it still needs the finding to be visible and its repository reachable through the current team, so a matching finding ID reveals no other team's issue.

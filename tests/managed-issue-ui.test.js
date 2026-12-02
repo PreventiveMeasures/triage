@@ -181,8 +181,57 @@ test('managed issue check never posts; confirmation sends edited draft once, wit
   await dialog.create()
   assert.equal(writes.length, 1)
   assert.equal(writes[0].init.headers['x-csrf-token'], 'csrf')
-  assert.deepEqual(JSON.parse(writes[0].init.body), { ...dialog.context, title: 'Edited title', body: 'Edited description' })
+  assert.deepEqual(JSON.parse(writes[0].init.body), { ...dialog.context, title: 'Edited title', body: 'Edited description', labels: ['security'] })
   assert.equal(dialog.createdUrl, 'https://github.com/o/r/issues/12')
+})
+
+// The proposed labels' checkboxes, as [label, checked, disabled], and the
+// change of the one named.
+const LABELS = ['deepview', 'dependencies', 'deps']
+const labelBoxes = dialog => templates(dialog.render()).filter(item => item.strings[0].includes('type="checkbox"') && LABELS.includes(item.values[3]))
+const labelStates = dialog => labelBoxes(dialog).map(item => [item.values[3], item.values[0], item.values[1]])
+const uncheck = (dialog, label, checked = false) => labelBoxes(dialog).find(item => item.values[3] === label).values[2]({ target: { checked } })
+
+test('proposed labels are checked tags; an unchecked one is left off the issue and the GitHub form', async t => {
+  const dialog = dialogFixture(t), writes = []
+  let mode = 'authorize'
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (init.method === 'GET') return Response.json({ mode, labels: LABELS, authorizationPath: '/api/oauth/github/issues/login' })
+    writes.push(JSON.parse(init.body)); return Response.json({ url: 'https://github.com/o/r/issues/12' }, { status: 201 })
+  })
+  assert.deepEqual(labelStates(dialog), [], 'no tags before the check proposes labels')
+  await dialog.check()
+  assert.ok(templates(dialog.render()).some(item => item.strings.join('').includes('role="group" aria-labelledby="issue-labels-heading"')))
+  assert.deepEqual(labelStates(dialog), LABELS.map(label => [label, true, false]))
+  uncheck(dialog, 'deps')
+  assert.deepEqual(labelStates(dialog), [['deepview', true, false], ['dependencies', true, false], ['deps', false, false]])
+  // Kept by name through the check once authorized, as the labels it proposes.
+  mode = 'api'; await dialog.check()
+  assert.deepEqual(dialog.chosenLabels(), ['deepview', 'dependencies'])
+  uncheck(dialog, 'deepview'); uncheck(dialog, 'deepview', true); uncheck(dialog, 'dependencies')
+  assert.deepEqual(dialog.chosenLabels(), ['deepview'])
+  mode = 'form'; await dialog.check()
+  assert.equal(new URL(dialog.fallbackUrl()).searchParams.get('labels'), 'deepview')
+  uncheck(dialog, 'deepview')
+  assert.equal(new URL(dialog.fallbackUrl()).searchParams.has('labels'), false, 'none checked drops the opener\'s labels too')
+  mode = 'api'; await dialog.check()
+  uncheck(dialog, 'deps', true)
+  await dialog.create()
+  assert.deepEqual(writes.map(write => write.labels), [['deps']])
+})
+
+test('label tags stay editable during access checks but lock during creation and uncertain outcomes', t => {
+  const dialog = dialogFixture(t)
+  dialog.prepared = { mode: 'api', labels: LABELS }
+  const disabled = () => labelStates(dialog).map(([, , locked]) => locked)
+  dialog.busy = true
+  assert.deepEqual(disabled(), [false, false, false])
+  dialog.creating = true
+  assert.deepEqual(disabled(), [true, true, true])
+  dialog.creating = false; dialog.busy = false; dialog.uncertain = true
+  assert.deepEqual(disabled(), [true, true, true])
+  dialog.uncertain = false; dialog.prepared = { mode: 'pending', labels: LABELS }
+  assert.deepEqual(disabled(), [true, true, true])
 })
 
 test('managed issue redirects uninstalled repos to an editable GitHub form', async t => {

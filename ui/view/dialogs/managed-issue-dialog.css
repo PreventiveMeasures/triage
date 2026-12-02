@@ -11,18 +11,24 @@ textarea { min-height: clamp(240px, 45dvh, 540px); resize: vertical; line-height
 .description-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0 6px; }
 .description-heading label { margin: 0; }
 .description-sections { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.description-sections label {
+.description-sections label, .issue-label-choices label {
   flex-direction: row; align-items: center; font-size: .8rem; line-height: 1.3; cursor: default;
   padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
   color: var(--muted); background: var(--surface);
 }
-.description-sections label:has(input:checked) {
+.description-sections label:has(input:checked), .issue-label-choices label:has(input:checked) {
   color: var(--text); border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
-.description-sections label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.description-sections label:has(input:disabled) { opacity: .55; }
-.description-sections input { accent-color: var(--accent); flex-shrink: 0; }
+.description-sections label:has(input:focus-visible), .issue-label-choices label:has(input:focus-visible) {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.description-sections label:has(input:disabled), .issue-label-choices label:has(input:disabled) { opacity: .55; }
+.description-sections input, .issue-label-choices input { accent-color: var(--accent); flex-shrink: 0; }
+/* The proposed labels, tags as GitHub draws an issue's, each to uncheck. */
+.issue-label-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 0; }
+.issue-label-choices > span { margin-right: 4px; }
+.issue-label-choices label { margin: 0; padding: 3px 10px 3px 6px; border-radius: 999px; overflow-wrap: anywhere; }
 .description-help { margin: 0 0 8px; }
 .nwd-actions { flex-wrap: wrap; }
 .nwd-actions a { font-size: .8rem; }
