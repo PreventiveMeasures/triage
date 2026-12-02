@@ -192,13 +192,13 @@ test('an open pull request\'s dependencies, where its repository reviews them, s
   assert.deepEqual(dependencyOptions, [[31, { review: true, listed: false }]], 'an open one\'s asked with their review, by its number, not a page\'s commits')
   assert.doesNotMatch(text, /Each version needs/u, 'its terms untold')
   assert.match(text, /role="alert">At that commit, <code>berry\/yarn\.lock<\/code> couldn’t be read, so the versions it locked want reviews\./u)
-  assert.match(text, /<div class="repo-item-failed" role="alert">\s*<p>Its review fails: 3 versions its lockfiles lock can’t be reviewed, as only npm’s registry’s, locked with an integrity, are\.<\/p>/u)
+  assert.match(text, /<div class="repo-item-failed" role="alert">\s*<p>Its review fails: 3 versions its lockfiles lock can’t be reviewed, each for the reason it tells on hover\.<\/p>/u)
   const failed = text.slice(text.indexOf('repo-item-failed'), text.indexOf('repo-item-lockfiles'))
   assert.match(failed, /mirrored<span class="repo-item-version">@1\.0\.0<\/span>[^]*is-failed" data-tooltip=A tarball not npm’s registry’s of its version, which isn’t reviewed>can’t review<[^]*>mirror</u)
   assert.match(failed, /and 1 more/u)
-  assert.match(text, /href=\/npm\/ms@2\.1\.3\/review\/ms@2\.1\.2 [^]*class=repo-item-review is-passed data-tooltip=2 full, accepting reviews of 2 required><svg[^]*<\/svg>2\/2</u,
+  assert.match(text, /href=\/npm\/ms@2\.1\.3\/review\/ms@2\.1\.2 [^]*class=repo-item-review is-passed data-tooltip=2 passing reviews of 2 required><svg[^]*<\/svg>2\/2</u,
     'an update reviewed against the version it was, passed')
-  assert.match(text, /href=\/npm\/tool@1\.0\.0\/review [^]*class=repo-item-review is-wanted data-tooltip=1 full, accepting review of 2 required>1\/2</u, 'a new one reviewed whole, wanting one more')
+  assert.match(text, /href=\/npm\/tool@1\.0\.0\/review [^]*class=repo-item-review is-wanted data-tooltip=1 passing review of 2 required>1\/2</u, 'a new one reviewed whole, wanting one more')
   assert.match(text, />1\/2<\/span>\s*<npm-delta \.name=tool \.version=1\.0\.0 \.base=\(empty\) \.baseName=tool \.patch=><\/npm-delta>/u, 'the lines it changes, whole')
   assert.equal(text.split('<npm-delta').length - 1, 2, 'of those wanting reviews alone: tool, and another its lockfiles lock')
   assert.match(text, /left-pad<span class="repo-item-version">@1\.3\.0[^]*>baseline</u)
@@ -248,7 +248,7 @@ test('where the server registers reviewed dependencies, its terms say so, with i
   assert.match(text, /href=\/npm\/refused@1\.0\.0\/review [^]*class="repo-item-review is-failed" data-tooltip="A reviewer rejects it[^>]*>rejected</u, 'one rejected wants reviews, however many pass it')
   assert.match(text, /href=\/npm\/vouched@1\.0\.0\/review [^]*class="repo-item-review is-passed" data-tooltip="The server’s reviewed dependencies pass it"><svg[^]*<\/svg>reviewed</u)
   assert.match(text, new RegExp(`<a class="repo-item-row" href=/npm/patched@1\\.0\\.0/review\\?patch=${hash}&repo=7&commit=${head}&path=patches/patched%401\\.0\\.0\\.patch [^]*`
-    + 'class=repo-item-review is-wanted data-tooltip=0 full, accepting reviews of 2 required>0/2<[^]*data-tooltip=pnpm patches it as it installs it, by patches/patched@1\\.0\\.0\\.patch, which its reviews are of>patched<', 'u'),
+    + 'class=repo-item-review is-wanted data-tooltip=0 passing reviews of 2 required>0/2<[^]*data-tooltip=pnpm patches it as it installs it, by patches/patched@1\\.0\\.0\\.patch, which its reviews are of>patched<', 'u'),
     'a patched one reviewed as patched, its patch read of its repository at the commit its lockfiles were read at')
   assert.match(text, /<a class="repo-item-row" href=\/npm\/nameless@1\.0\.0 [^]*>0\/2<[^]*by a patch whose file isn’t known, which reviews here can’t read>patched</u,
     'one told no file of its patch opens its version')
@@ -257,12 +257,13 @@ test('where the server registers reviewed dependencies, its terms say so, with i
   assert.match(text, /<p>Its review fails: not every lockfile it changes was read\.<\/p>/u, 'which fails its review')
 })
 
-test('a stasis.config.json its review holds to is told by its path: that Stasis still works out what its entries reach, or why it couldn’t; a version no lockfile locks can’t be reviewed', async () => {
+test('a stasis.config.json its review holds to is told by its path: that Stasis still works out what its entries reach, or why it couldn’t; a version no lockfile locks, or installed with files its reviews didn’t show, can’t be reviewed', async () => {
   const gone = { name: 'gone', version: '1.0.0', source: 'registry', unsupported: 'unlocked' }
+  const differs = { name: 'differs', version: '1.0.0', source: 'registry', unsupported: 'files' }
   const paths = ['app/stasis.config.json', 'stasis.config.json', 'web/stasis.config.json']
-  dependencies = number => Promise.resolve({ number, cut: false, review: { required: 1, since: null, canReview: true, toReview: 0, unreviewed: 0, unsupported: 1,
+  dependencies = number => Promise.resolve({ number, cut: false, review: { required: 1, since: null, canReview: true, toReview: 0, unreviewed: 0, unsupported: 2,
     lockfiles: { mode: 'include', paths } }, lockfiles: [{ paths: [paths[0]], error: 'stasis-pending' }, { paths: [paths[1]], error: 'stasis-failed', detail: 'config-invalid' },
-    { paths: [paths[2]], more: 0, moreLocked: 0, unreviewed: [], moreUnreviewed: 0, unsupported: [gone], moreUnsupported: 0, added: [gone] }] })
+    { paths: [paths[2]], more: 0, moreLocked: 0, unreviewed: [], moreUnreviewed: 0, unsupported: [gone, differs], moreUnsupported: 0, added: [gone, differs] }] })
   answer = () => new Promise(() => {})
   const dialog = shown()
   dialog.open({ number: 42, preview: { ...tile, number: 42, touchesLockfile: true } })
@@ -272,6 +273,7 @@ test('a stasis.config.json its review holds to is told by its path: that Stasis 
   assert.match(text, /<code>app\/stasis\.config\.json<\/code><\/p>\s*<p class="repo-item-quiet" role="status">Stasis is still working out what its entries reach, which can take a few minutes\./u)
   assert.match(text, /<code>stasis\.config\.json<\/code><\/p>\s*<p class="repo-item-quiet" role="alert">Stasis couldn’t work out what its entries reach \(config-invalid\)\./u)
   assert.match(text, /gone<span class="repo-item-version">@1\.0\.0<\/span>[^]*is-failed" data-tooltip=Locked by none of the lockfiles read for it at its commit, so nothing holds its reviews to an integrity>can’t review</u)
+  assert.match(text, /differs<span class="repo-item-version">@1\.0\.0<\/span>[^]*is-failed" data-tooltip=Stasis installs it with files that differ from npm’s package as its reviews showed it, which its reviews don’t cover>can’t review</u)
   assert.match(text, /<p>Its review fails: not every lockfile it changes was read\.<\/p>/u, 'the one that couldn’t be built fails it; the one still built, nothing yet')
 })
 

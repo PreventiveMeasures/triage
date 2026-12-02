@@ -14,7 +14,7 @@
 import type { ManagedSql } from './sql.ts'
 import { type LockfileScope, scopeText, storedScope } from './lockfile-scope.ts'
 import { reviewsIn, snapshotOf } from './dependency-reviews.ts'
-import { type ReviewVerdict, summarizeReview } from '../common/dependency-reviews.js'
+import { ACCEPTING, type ReviewVerdict, summarizeReview } from '../common/dependency-reviews.js'
 
 export const REPOSITORY_DEPENDENCY_REVIEW_COLUMNS = [['dependency_review', 'INTEGER NOT NULL DEFAULT 0'],
   ['dependency_reviews_required', 'INTEGER NOT NULL DEFAULT 1'], ['dependency_review_since', 'TEXT'], ['dependency_review_lockfiles', 'TEXT']] as const
@@ -34,6 +34,8 @@ export interface RepoDependencyReview { enabled: boolean; required: number; sinc
 export interface PublishedReview {
   id?: string; package: string; version: string; integrity: string; patchHash?: string; basePackage: string | null; baseVersion: string | null
   reviewer: string; login: string; status: ReviewVerdict; full: boolean; time: number; comment?: true
+  // A partial one's: the paths it changes, and those it accepts.
+  changed?: string[]; accepted?: string[]
 }
 // A repository's review in effect for a reader: its settings, whether they
 // publish reviews to one of the teams that count (`canReview`), and the
@@ -103,10 +105,14 @@ async function publishedReviews(db: ManagedSql, repoId: number, versions: Review
     for (const row of rows) {
       // A snapshot of paths alone, before non-text files were told, can't be full.
       const { files, nonTextFiles } = snapshotOf(row.files)
-      const full = summarizeReview(entries.get(row.id) ?? [], files, nonTextFiles).coverage === 'full'
+      const own = entries.get(row.id) ?? []
+      const full = summarizeReview(own, files, nonTextFiles).coverage === 'full'
+      // A partial one's paths, and those of its text files it accepts.
+      const partial = !full && files !== null && nonTextFiles !== null
+        ? { changed: files, accepted: own.flatMap(entry => entry.status !== null && ACCEPTING.has(entry.status) && !nonTextFiles.includes(entry.file) ? [entry.file] : []) } : {}
       found.push({ id: row.id, package: row.package, version: row.version, integrity: row.integrity, ...row.patchHash ? { patchHash: row.patchHash } : {},
         basePackage: row.basePackage, baseVersion: row.baseVersion,
-        reviewer: row.userId ?? `login:${row.userLogin.toLowerCase()}`, login: row.userLogin, status: row.status, full, time: Number(row.publishedAt) })
+        reviewer: row.userId ?? `login:${row.userLogin.toLowerCase()}`, login: row.userLogin, status: row.status, full, time: Number(row.publishedAt), ...partial })
     }
   }
   return found

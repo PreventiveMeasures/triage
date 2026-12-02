@@ -70,6 +70,10 @@ export interface StasisDependencyReader {
   // One built already, read at the head of `branch` at `headAt` (as a risk
   // scan reads it): the last built there, as one built so is.
   atTip(input: LockfileInput & { branch: string }, headAt: number): Promise<void>
+  // The files of each version it reaches at `commit`, each path's integrity,
+  // by its name, version and patch (reachedKey), as kept by builds since
+  // they were (filesKeyOf); null where none are.
+  files(repoId: number, commit: string, config: string): Promise<Map<string, Record<string, string>> | null>
 }
 interface ReaderOptions {
   store: KeptStore<unknown>
@@ -92,6 +96,12 @@ export const filesKeyOf = (repoId: number, commit: string, config: string) => `$
 // Where the commit it was last built of at a branch's head is kept.
 const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
+// A version as its reached files are told: by its name, version and patch,
+// as a lockfile locks it (LockedPackage `patchHash`).
+export const reachedKey = (pkg: { name: string; version: string | null; patchHash?: string }) => `${pkg.name}@${pkg.version ?? ''}\0${pkg.patchHash ?? ''}`
+// A build's versions as kept with their files, else null.
+const reachedOf = (value: unknown) => dependenciesOf(value) && (value as unknown[]).every(one => plainObject((one as Record<string, unknown>)['files'])
+  && Object.values((one as { files: object }).files).every(integrity => typeof integrity === 'string')) ? value as StasisReached[] : null
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
   && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch'])) ? value as StasisDependency[] : null
 
@@ -186,7 +196,28 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
     },
     last: lasts.last,
-    atTip: lasts.keep,
+    atTip: lasts.keep, files: reachedFiles(store),
+  }
+}
+
+// The files of each version a build reaches, as kept in `store` (filesKeyOf),
+// by its name, version and patch (reachedKey): those of one installed with
+// each of its integrities together. Held as read, weighed by how many there
+// are; none kept not held, as its build may be kept since.
+function reachedFiles(store: KeptStore<unknown>): StasisDependencyReader['files'] {
+  const held: Lru<Map<string, Record<string, string>>> = lru(2_000_000, one => 1 + [...one.values()].reduce((sum, files) => sum + Object.keys(files).length, 0))
+  return async (repoId, commit, config) => {
+    const key = filesKeyOf(repoId, commit, config)
+    const known = held.get(key)
+    if (known) return known
+    const reached = reachedOf((await store.read(key))?.value)
+    const told = reached && reached.reduce((all, one) => {
+      const at = reachedKey({ name: one.name, version: one.version, ...one.patch ? { patchHash: one.patch } : {} })
+      all.set(at, { ...all.get(at), ...one.files })
+      return all
+    }, new Map<string, Record<string, string>>())
+    if (told) held.set(key, told)
+    return told
   }
 }
 
@@ -231,9 +262,11 @@ export function wantingBeside(wantedIn: Map<string[], number>, config: string): 
 // no such file, reaches nothing, so every version at the head is new, as
 // where it is read without its base (`baseless`), which isn't built then.
 // Each told with the builds it reads (`builds`), whether each is made yet,
-// for a page to tell how far Stasis is with them.
+// for a page to tell how far Stasis is with them; and, where `filesAt` tells
+// them, each at the head with the files of it the build reaches (`reached`).
 export async function stasisDirectory(config: string, base: string | null, head: string, read: (commit: string) => Promise<StasisRead>,
-  locked: (commit: string, held: (path: string) => boolean) => Promise<CommitLockfiles>, baseless = false): Promise<DirectoryDependencies> {
+  locked: (commit: string, held: (path: string) => boolean) => Promise<CommitLockfiles>, baseless = false,
+  filesAt?: (commit: string) => Promise<Map<string, Record<string, string>> | null>): Promise<DirectoryDependencies> {
   const paths = [config]
   const [after, before] = await Promise.all([read(head), baseless || base === null || base === head ? null : read(base)])
   const builds = [{ commit: head, built: after.status !== 'pending' }, ...before ? [{ commit: base!, built: before.status !== 'pending' }] : []]
@@ -244,7 +277,9 @@ export async function stasisDirectory(config: string, base: string | null, head:
     const found = lockedVersions(dependencies, await locked(commit, path => installsBundle(path, directoryOf(config))))
     return [...found.locked, ...found.unlocked.map(({ name, version }): LockedPackage => ({ name, version, source: 'registry', unlocked: true }))]
   }
-  const [now, was] = await Promise.all([lockedAt(head, after.dependencies), before?.status === 'ready' ? lockedAt(base!, before.dependencies) : []])
+  const [locking, was, files] = await Promise.all([lockedAt(head, after.dependencies), before?.status === 'ready' ? lockedAt(base!, before.dependencies) : [],
+    filesAt?.(head) ?? null])
+  const now = files ? locking.map(pkg => { const reached = files.get(reachedKey(pkg)); return reached ? { ...pkg, reached } : pkg }) : locking
   return { ...addedBetween(paths, baseless ? [] : before === null ? now : was, now), builds }
 }
 
@@ -252,17 +287,25 @@ export async function stasisDirectory(config: string, base: string | null, head:
 // asks a review of marked so (`unreached`): one a lockfile locks that the
 // stasis.config.json in its directory, held to with it, reaches not, nor
 // does any other told; but one another lockfile, with none beside it, locks
-// too. Nothing is marked by a file whose reach isn't told (still built,
-// failed, or more than are told). `lockfiles`: each lockfile and what it
-// locks, where `answer`'s directories don't tell them apart (a default
+// too. One such a file reaches told with the files of it those reaching it
+// reach, where each tells them (`reached`), but where another lockfile
+// locks it so. Nothing is marked by a file whose reach isn't told (still
+// built, failed, or more than are told). `lockfiles`: each lockfile and what
+// it locks, where `answer`'s directories don't tell them apart (a default
 // branch's).
 const isStasis = (dir: DirectoryDependencies) => dir.paths.length > 0 && isStasisConfig(dir.paths[0]!)
 export function withReach<T extends PullDependencies>(answer: T, lockfiles?: { path: string; packages: LockedPackage[] }[]): T {
-  const beside = new Set<string>(), reached = new Set<string>()
+  // Each version reached, with the files of it every build reaching it
+  // reaches; none where one of them doesn't tell its own (null).
+  const beside = new Set<string>(), reached = new Map<string, Record<string, string> | null>()
   for (const dir of answer.lockfiles) {
     if (!isStasis(dir) || 'error' in dir || dir.moreLocked > 0) continue
     beside.add(directoryOf(dir.paths[0]!))
-    for (const pkg of dir.locked) reached.add(lockedAs(pkg))
+    for (const pkg of dir.locked) {
+      const key = lockedAs(pkg)
+      const was = reached.get(key)
+      reached.set(key, !pkg.reached || was === null ? null : { ...was, ...pkg.reached })
+    }
   }
   if (beside.size === 0) return answer
   const locking = lockfiles ?? answer.lockfiles.flatMap(dir => isStasis(dir) || 'error' in dir || dir.paths.length === 0 ? [] : [{ path: dir.paths[0]!, packages: dir.locked }])
@@ -274,7 +317,12 @@ export function withReach<T extends PullDependencies>(answer: T, lockfiles?: { p
   }
   const marked = <P extends LockedPackage>(pkg: P): P => {
     const key = lockedAs(pkg)
-    return alone.has(key) && !asked.has(key) && !reached.has(key) ? { ...pkg, unreached: true } : pkg
+    if (!alone.has(key) || asked.has(key)) return pkg
+    if (reached.has(key)) {
+      const files = reached.get(key)
+      return files ? { ...pkg, reached: files } : pkg
+    }
+    return { ...pkg, unreached: true }
   }
   return { ...answer, lockfiles: answer.lockfiles.map(dir => isStasis(dir) || 'error' in dir ? dir : { ...dir, added: dir.added.map(marked), locked: dir.locked.map(marked) }) }
 }

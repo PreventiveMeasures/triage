@@ -57,7 +57,8 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 // Why a version can't be reviewed, as its row says it.
 export const UNSUPPORTED_WHY = { git: 'From git, which isn’t reviewed', tarball: 'A tarball not npm’s registry’s of its version, which isn’t reviewed',
   integrity: 'Locked with no integrity, which its reviews are held to',
-  unlocked: 'Locked by none of the lockfiles read for it at its commit, so nothing holds its reviews to an integrity' }
+  unlocked: 'Locked by none of the lockfiles read for it at its commit, so nothing holds its reviews to an integrity',
+  files: 'Stasis installs it with files that differ from npm’s package as its reviews showed it, which its reviews don’t cover' }
 const UNSUPPORTED = new Set(Object.keys(UNSUPPORTED_WHY))
 // A directory telling a stasis.config.json Stasis is still building, which fails nothing yet.
 export const isPending = dir => dir.error === 'stasis-pending'

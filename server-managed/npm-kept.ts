@@ -231,6 +231,13 @@ export const npmVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): 
 // reads those may be told its lines (npm-delta.ts countedDeltas), npm read
 // with the server's one token whoever asks. Each read for VERSION_DELTA_KEPT_MS alone.
 export const privateVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/private-version-deltas', VERSION_DELTA_KEPT_MS, debug)
+// Each file of a version as a review published of it showed it, a patched
+// one's as patched, by its path: its integrity, a sha512 of its bytes as a
+// Stasis lockfile gives one; by the version's name, version, integrity and
+// patch hash (pull-dependency-reviews.ts reviewedFilesKey), which hold its
+// bytes, for good, as reviews are.
+export const reviewedFileStore = (db: UpstreamCacheStore, debug = false): KeptStore<Record<string, string>> =>
+  keptStore<Record<string, string>>(db, 'npm/reviewed-files', Infinity, debug)
 // The versions a repository's lockfiles locked at the commit its dependencies
 // are reviewed since (pull-dependency-reviews.ts reviewBaseline), by the
 // commit, which never change: kept as its history's pages are, never stored

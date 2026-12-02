@@ -49,6 +49,13 @@ export interface LockedPackage {
   // beside it reaches not (`unreached`, stasis-dependencies.ts withReach).
   unlocked?: true
   unreached?: true
+  // Where no host tells its reviews: the files of it a Stasis build reaches,
+  // each path's integrity as installed (`reached`, stasis-dependencies.ts);
+  // and that one of them differs from the version as its reviews showed it,
+  // or isn't in it (`filesDiffer`, pull-dependency-reviews.ts), which then
+  // can't be reviewed.
+  reached?: Record<string, string>
+  filesDiffer?: true
 }
 
 // A package as each reader resolves one, its name the one it is published

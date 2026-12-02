@@ -9,6 +9,8 @@ export const REVIEW_VERDICTS = {
   'request-changes': 'Request changes',
   reject: 'Reject',
 }
+// The verdicts that pass a version.
+export const ACCEPTING = new Set(['accept', 'accept-with-nits'])
 
 // Keep non-text files in the diff and its denominator. Verdicts for them are
 // disabled for now, including when either side of a change is non-text.
