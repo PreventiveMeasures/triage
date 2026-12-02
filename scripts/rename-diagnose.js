@@ -14,6 +14,7 @@ import { readTarballFiles } from '../server-managed/npm-loads.ts'
 const compare = import.meta.resolve('@preventive/compare/pretty.js')
 const { MAX_SCORE, PUNCTUATION, similarity, spanCounts } = await import(new URL('./src/similarity.js', compare).href)
 const { scriptForm } = await import(new URL('./src/form.js', compare).href)
+const { formMinimum } = await import(new URL('./src/renames.js', compare).href)
 
 const USAGE = 'Usage: node scripts/rename-diagnose.js <name> <old version> <new version> [--candidates N]'
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { candidates: { type: 'string', default: '3' }, help: { type: 'boolean', short: 'h' } } })
@@ -23,9 +24,9 @@ if (options.help || specs.some(spec => !spec?.[0] || !spec[1])) {
   process.exit(options.help ? 0 : 2)
 }
 
-// As compareTrees runs them for Compare (bundle-compare-diff.js renamesOf): git's 50%, renamesByForm's stricter 75%,
-// within a package, past 250 removed by 250 added files scored no more.
-const MINIMUM = MAX_SCORE / 2, RENAME_LIMIT = 250, STRICTER = MINIMUM + (MAX_SCORE - MINIMUM) / 2
+// As compareTrees runs them for Compare (bundle-compare-diff.js renamesOf): git's 50%, renamesByForm's by the pair's
+// size (formMinimum), within a package, past 250 removed by 250 added files scored no more.
+const MINIMUM = MAX_SCORE / 2, RENAME_LIMIT = 250
 const FAMILY = /\.(?:[cm]?[jt]sx?|css|scss|sass|less)$/u
 
 async function versionFiles(name, version) {
@@ -74,11 +75,12 @@ for (const file of removed) {
   if (!text || limited) continue
   const scored = rivals.filter(rival => typeof rival.text === 'string').map(rival => {
     const git = gitScore(dataOf(file.text), dataOf(rival.text))
-    const form = formOf(file.text, `a\0${file.path}`) && formOf(rival.text, `b\0${rival.path}`) ? formScore(formOf(file.text, `a\0${file.path}`), formOf(rival.text, `b\0${rival.path}`)) : 0
-    return { path: rival.path, git, form }
+    const [a, b] = [formOf(file.text, `a\0${file.path}`), formOf(rival.text, `b\0${rival.path}`)]
+    const form = a && b ? formScore(a, b) : 0
+    return { path: rival.path, git, form, least: formMinimum(MINIMUM, Math.max(a?.length ?? 0, b?.length ?? 0)) }
   }).toSorted((x, y) => Math.max(y.git, y.form) - Math.max(x.git, x.form)).slice(0, Number(options.candidates))
-  for (const { path, git, form } of scored) {
-    const note = git >= MINIMUM ? 'git pairs at this, so another pair took one of them' : form >= STRICTER ? 'form pairs at this, so another pair took one of them' : `below ${percent(MINIMUM)} by git and ${percent(STRICTER)} by form`
+  for (const { path, git, form, least } of scored) {
+    const note = git >= MINIMUM ? 'git pairs at this, so another pair took one of them' : form >= least ? 'form pairs at this, so another pair took one of them' : `below ${percent(MINIMUM)} by git and ${percent(least)} by form`
     console.log(`    → ${path}: git ${percent(git)}, form ${percent(form)} (${note})`)
   }
 }
