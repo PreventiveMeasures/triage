@@ -8,7 +8,7 @@ import { mock, test } from 'node:test'
 import { BundleBuildError } from '../server-managed/bundle-build.ts'
 import { bundleDependencies, lockedVersions } from '../server-managed/bundle-dependency-reviews.ts'
 import { reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
-import { STASIS_DEPENDENCIES_READ, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from '../server-managed/stasis-dependencies.ts'
+import { STASIS_DEPENDENCIES_READ, filesKeyOf, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from '../server-managed/stasis-dependencies.ts'
 import { sri } from './_managed-repository-dependency-reviews.js'
 
 const [head, base] = ['b', 'c'].map(char => char.repeat(40))
@@ -41,7 +41,7 @@ const commits = one => one.builds.map(({ input }) => input.commit[0])
 // What goes on behind a build asked for, as far as it goes: past its store's read, which comes first.
 const tick = () => new Promise(resolve => { setImmediate(resolve) })
 
-test('what a stasis.config.json reaches at a commit is built once asked for, behind the answer, none waited for, and kept by the repository, the commit and its path: the versions alone', async () => {
+test('what a stasis.config.json reaches at a commit is built once asked for, behind the answer, none waited for, and kept by the repository, the commit and its path: the versions alone, the files of each apart', async () => {
   const one = reader()
   assert.deepEqual(await one.read(1, head, config), pending, 'not kept: told so at once')
   assert.equal(one.builds.length, 0, 'built only once asked for')
@@ -50,10 +50,12 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   assert.deepEqual(one.builds.map(({ input, github, token }) => [input, github, token]), [[{ repoId: 1, commit: head, config, branch: 'release' }, 'org/repo', 'token']],
     'told the branch its commit is said to be of')
   const dependencies = [dep('ms', '2.1.3'), dep('tool', '1.0.0', { patch: PATCH })]
-  one.builds.shift().resolve(dependencies)
+  const reached = dependencies.map((version, at) => ({ ...version, files: { 'index.js': sri(`index ${at}`), 'package.json': sri(`manifest ${at}`) } }))
+  one.builds.shift().resolve(reached)
   await one.settled()
-  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies })
-  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[key(head), dependencies]], 'its versions, nothing else of the lockfile built')
+  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies }, 'its versions alone told')
+  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[filesKeyOf(1, head, config), reached], [key(head), dependencies]],
+    'its versions, and apart from them each with the files of it reached, nothing else of the lockfile built')
   // Another instance, cold: kept beyond the one that built it; what is kept that isn't one, built again.
   const other = reader({ store: one.store })
   assert.deepEqual(await other.read(1, head, config), { status: 'ready', dependencies })

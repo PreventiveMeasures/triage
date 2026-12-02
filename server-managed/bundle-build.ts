@@ -129,10 +129,12 @@ interface BuildRequest {
   cacheDir: string | null
 }
 // A version a Stasis lockfile holds, as the worker tells it in place of a
-// bundle (bundle-build-worker.js buildStasisLockfile); and what it is asked
-// to build one of, with the `branch` the commit is of, where its asker knows
-// it, as a bundle's is (BundleBuildInput).
+// bundle (bundle-build-worker.js buildStasisLockfile), with the files of it
+// the build reaches, each path's integrity (StasisReached); and what it is
+// asked to build one of, with the `branch` the commit is of, where its asker
+// knows it, as a bundle's is (BundleBuildInput).
 export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string }
+export type StasisReached = StasisDependency & { files: Record<string, string> }
 export interface LockfileInput { repoId: number; commit: string; config: string; branch?: string }
 interface LockfileRequest { input: LockfileInput; github: string; token: string | null; cacheDir: string | null }
 // An extra per-process ceiling, one build at a time, its worker given the heap
@@ -228,7 +230,7 @@ export function buildRepositoryBundle(userId: string, request: BuildRequest, sig
 // the deployment's lease as its one builder of them: in the same one slot,
 // which it gives up to a build asked for, with its lease (`build-yielded`),
 // and is refused while another holds (`build-busy`), to be built later.
-export async function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: LockfileRequest, signal: AbortSignal): Promise<StasisDependency[]> {
+export async function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: LockfileRequest, signal: AbortSignal): Promise<StasisReached[]> {
   if (behind || active.size >= MAX_ACTIVE_BUILDS) throw new BundleBuildError(429, 'build-busy')
   const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, config: request.input.config, branch: request.input.branch, lockfileOnly: true }
   const asked = { ...request, instanceDir: INSTANCE_DIR, lockfileOnly: true }
@@ -236,7 +238,7 @@ export async function buildRepositoryLockfile(db: BundleBuildLeaseStore, request
   let gone = () => {}
   behind = { yield: () => yielding.abort(new BundleBuildError(429, 'build-yielded')), gone: new Promise(resolve => { gone = resolve }) }
   try {
-    return await withBundleBuildLease(db, LOCKFILE_BUILDER, AbortSignal.any([signal, yielding.signal]), leased => runBuild<{ dependencies: StasisDependency[] }, StasisDependency[]>(
+    return await withBundleBuildLease(db, LOCKFILE_BUILDER, AbortSignal.any([signal, yielding.signal]), leased => runBuild<{ dependencies: StasisReached[] }, StasisReached[]>(
       LOCKFILE_BUILDER, asked, context, leased, ({ dependencies }) => ({ value: dependencies, logged: { dependencies: dependencies.length } }), true))
   } finally {
     behind = null
