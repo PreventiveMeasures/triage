@@ -40,7 +40,8 @@ import { managedRoutePath } from '../../common/managed/routes.js'
 import { managedReportSources } from '../scan/report-source.js'
 import { fetchScanModels } from '../view/scan-models.js'
 import { repositoryChoices } from '../view/repository-options.js'
-import { teamIcon } from '../view/team-icon.js'
+import { TEAM_ICON, teamIcon } from '../view/team-icon.js'
+import { railLetters } from '../view/sidebar-rail.js'
 import '../view/repository-selector.js'
 import '../view/user-selector.js'
 import './repository-aliases.js'
@@ -407,7 +408,7 @@ class ManagedAdminRepos extends ManagedPage {
     _impact: { state: true }, _impactLoading: { state: true }, _removeOpen: { state: true }, _acknowledge: { state: true },
     _deleteTriage: { state: true }, _confirmName: { state: true }, _reviewDraft: { state: true },
   }
-  static styles = [unsafeCSS(reposStyles), unsafeCSS(commonStyles)]
+  static styles = [unsafeCSS(reposStyles), unsafeCSS(commonStyles), unsafeCSS(teamAvatarStyles)]
 
   constructor() {
     super()
@@ -420,6 +421,26 @@ class ManagedAdminRepos extends ManagedPage {
   disconnectedCallback() {
     super.disconnectedCallback()
     this._impactRequest?.abort()
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    this._alignTeams()
+  }
+
+  // The teams' column starts just past the longest name of a repository in a
+  // team, as each list renders: the names' text measured whole, however a row
+  // cuts it off (repos.css caps the column).
+  _alignTeams() {
+    const results = this.renderRoot?.querySelector('.repo-results')
+    if (!results) return
+    const range = document.createRange()
+    const widths = [...results.querySelectorAll('.repo-copy:has(> .repo-teams) > .repo-name')].map(name => {
+      range.selectNodeContents(name)
+      return range.getBoundingClientRect().width
+    })
+    const column = widths.length > 0 ? `${Math.ceil(Math.max(...widths))}px` : ''
+    if (results.style.getPropertyValue('--repo-team-column') !== column) results.style.setProperty('--repo-team-column', column)
   }
 
   _resetRemoval(open = false) {
@@ -575,11 +596,13 @@ class ManagedAdminRepos extends ManagedPage {
 
   _row(repo, label) {
     const access = `${this._accessLabel(repo)}${this._scope === 'connected' && repo.active === false ? ' · Deactivated' : ''}`
-    const copy = html`${REPO_ICON}<span class="repo-copy"><span class="repo-name">${label}</span><span class="repo-meta">${access}</span></span>`
+    const teams = this._scope === 'connected' ? repo.teams ?? [] : []
+    const copy = html`${REPO_ICON}<span class="repo-copy"><span class="repo-name">${label}</span>${teams.length > 0 ? this._teams(repo.id, teams) : nothing}<span class="repo-meta">${access}</span></span>`
     if (this._scope === 'connected') {
       // Its code opens from beside the row's arrow, in the same place on every
       // row, but a deactivated one's, which no one reads.
-      return html`<li class="repo-item"><button type="button" class="repo-row" aria-label=${`Manage ${repo.fullName}`} @click=${() => this._openDetail(repo)}>
+      return html`<li class="repo-item"><button type="button" class="repo-row" aria-label=${`Manage ${repo.fullName}`}
+        aria-describedby=${teams.length > 0 ? `repo-teams-${repo.id}` : nothing} @click=${() => this._openDetail(repo)}>
         ${copy}<span class="repo-code-slot" aria-hidden="true"></span><svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
       </button>${repo.active === false ? nothing : html`<a class="repo-code" href=${managedRoutePath({ view: 'repository-code', repoId: repo.id })}
         aria-label=${`Open ${repo.fullName}'s code`} @click=${event => this._openCode(event, repo)}>${adminIcon('code')}</a>`}</li>`
@@ -590,6 +613,19 @@ class ManagedAdminRepos extends ManagedPage {
           ? html`<span class="repo-meta">Needs App access</span>`
           : html`<button type="button" class="btn" aria-label=${`Add ${repo.fullName}`} ?disabled=${this._busy != null} @click=${() => { void this._setActive(repo, true) }}>${this._busy === repo.id ? 'Adding…' : 'Add'}</button>`}
     </li>`
+  }
+
+  // The teams a connected repository is in, in a column after its name, as
+  // the sidebar shows them: one by its icon and name, as its row; more each by
+  // its icon over two letters, as the collapsed sidebar's rail, its name in a
+  // tooltip. Read by the row's description.
+  _teams(repoId, teams) {
+    return html`<span class="repo-teams">
+      <span class="sr-only" id=${`repo-teams-${repoId}`}>${teams.length === 1 ? 'Team' : 'Teams'}: ${teams.map(team => team.name).join(', ')}</span>
+      ${teams.length === 1
+        ? html`<span class="repo-team" aria-hidden="true">${teamIcon(teams[0], TEAM_ICON)}<span class="repo-team-name" data-tooltip-truncated data-tooltip=${teams[0].name}>${teams[0].name}</span></span>`
+        : teams.map(team => html`<span class="repo-team compact" aria-hidden="true" data-tooltip=${team.name}>${teamIcon(team, TEAM_ICON)}<span>${railLetters(team.name)}</span></span>`)}
+    </span>`
   }
 
   // In the code viewer, at its default branch; a new tab's or window's opens
