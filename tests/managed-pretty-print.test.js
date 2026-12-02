@@ -174,6 +174,7 @@ test('a declaration file\'s copy keeps its lines that run, as the type-only proo
   assert.equal(copy('esm/x.d.ts'), copy('cjs/x.d.ts'), 'shared where named alike')
   assert.equal(validateCacheKey(copy('types/x_y.d.ts')), copy('types/x_y.d.ts'), 'a key, its name holding what keys take not')
   assert.notEqual(copy('types/x_y.d.ts'), copy('types/x-y.d.ts'))
+  assert.equal(copy(`types/${'x'.repeat(200)}.d.ts`).length, copy('types/x.d.ts').length, 'as long, however long its name')
 })
 
 test('an object pretty-prints by its width alone, not kept over lines where the file breaks one after its `{`', async () => {
