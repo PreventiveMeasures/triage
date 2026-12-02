@@ -39,6 +39,11 @@ const REGEX_PART = () => String.raw`[^/\\[\n]|\\.|\[${stretched(String.raw`[^\]\
 // stretch at a time (stretched), as one loop over megabytes runs out of stack.
 const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:${REGEX_PART()})${stretched(REGEX_PART)}(?:\/[a-z]*|(?=\\?$))|${STRING('"')}|${STRING("'")}|\x60${TEMPLATE_TEXT})`
   + String.raw`|(?<![ \t])[ \t]*(?:\/\*${stretched(String.raw`[^*]|\*(?!\/)`)}(?:\*\/|(?![\s\S]))|\/\/${stretched('.')}|(?<![\s\S])\uFEFF?#!${stretched('.')})[ \t]*`
+// Where a keyword starts as a word of its own: after no character of a name
+// (`elif`, `$if`, `#in`), nor a braced Unicode escape, which writes one
+// (`a\u{61}if` is the name `aaif`), however many digits it has; looked back
+// on only where a keyword is.
+const WORD_STARTS = String.raw`(?<![\p{ID_Continue}$#])(?<!\\u\{[\da-fA-F]+\})`
 // A regular expression first where a value starts (after `=>`, `...`, an
 // operator or a keyword, not a property: `x.default/2`, `this.#in/2`), so a
 // quote in it (`/["']/`) starts no string; after a `)` or `}` too where it
@@ -46,7 +51,7 @@ const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:${REG
 // one. A `++` or `--` is a postfix one, as JavaScript reads them in pairs,
 // after which `/` divides (`i++ / 2`); an odd run of them ends in an operator
 // (`a + /x/`, `a +++ /x/`).
-const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{;>*/%^<~]|(?<!\+)(?:\+\+)*\+|(?<!-)(?:--)*-|(?<![\p{ID_Continue}$.#])(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
+const VALUE_STARTS = String.raw`(?<=(?:^|\.\.\.|[(,=:[!&|?{;>*/%^<~]|(?<!\+)(?:\+\+)*\+|(?<!-)(?:--)*-|(?<!\.)${WORD_STARTS}(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield))[ \t]*)`
 // JavaScript's strings and regular expressions (the first group) and its
 // comments, for a reader that sets them aside (runs-code.js, hosts.js), read
 // through jsMatchAll, which tells a regular expression after a `)` or `}`
@@ -104,16 +109,21 @@ const TEMPLATE_REST = new RegExp(String.raw`(\}${TEMPLATE_TEXT})`, 'uy')
 // tells, TypeScript's after `>` or `void` among them (`(): Promise<void> {`,
 // `extends A<B> {`, `(): void {`).
 const BLOCK = 'block', EITHER = 'either', VALUE = 'value'
-const BLOCK_AFTER = /(?:[;}]|=>|(?<![\p{ID_Continue}$#])(?:else|do|try|finally))$/u
+// Its keywords looked back on in the whole text, as WORD_STARTS reads one.
+const BLOCK_AFTER = new RegExp(String.raw`(?<=[;}]|=>|${WORD_STARTS}(?:else|do|try|finally))`, 'uy')
 const VALUE_AFTER = /(?:[=([,?!~%^&|*/<]|\.\.\.|(?<!\+)(?:\+\+)*\+|(?<!-)(?:--)*-)$/u
-const KEYWORD_AFTER = /(?<![\p{ID_Continue}$#.])(?:typeof|delete|in|instanceof|new|case|return|throw)$/u
+const KEYWORD_AFTER = new RegExp(String.raw`(?<=(?<!\.)${WORD_STARTS}(?:typeof|delete|in|instanceof|new|case|return|throw))`, 'uy')
+const ends = (pattern, text, at) => {
+  pattern.lastIndex = at
+  return pattern.test(text)
+}
 function braceKind(text, at, read, closed, enclosing) {
   let code = at
   while (code > read && /\s/u.test(text[code - 1])) code--
   if (code === read) return read === 0 ? BLOCK : read === enclosing?.code ? VALUE : EITHER
   const before = text.slice(Math.max(read, code - 11), code)
-  if (BLOCK_AFTER.test(before) || (closed && before.endsWith(')')) || (enclosing === BLOCK && before.endsWith('{'))) return BLOCK
-  return VALUE_AFTER.test(before) || (KEYWORD_AFTER.test(before) && !text.slice(code, at).includes('\n')) ? VALUE : EITHER
+  if (ends(BLOCK_AFTER, text, code) || (closed && before.endsWith(')')) || (enclosing === BLOCK && before.endsWith('{'))) return BLOCK
+  return VALUE_AFTER.test(before) || (ends(KEYWORD_AFTER, text, code) && !text.slice(code, at).includes('\n')) ? VALUE : EITHER
 }
 // Whether only blanks are before `at` on its line, where a regular
 // expression may follow a `}` on a line before.
@@ -152,10 +162,10 @@ function* readAny(text, own, from) {
 }
 // A `(` opening a condition: after `if`, `while`, `for` (`for await` too) or
 // `with` (its first group, the blanks after it its second), a word of its own
-// (not `elif(`), not a property's name, blanks after its dot or none (`x.if(`,
-// `x. if(`), nor one after a comment there (`x./* c */if(`), as jsMatchAll
-// tells by the comment before it.
-const CONDITION = /(?<=(?<![\p{ID_Continue}$#])(?<!\.\s*)(if|while|with|for(?:\s+await)?)(\s*))\(/uy
+// (WORD_STARTS: not `elif(`, `a\u{61}if(`), not a property's name, blanks
+// after its dot or none (`x.if(`, `x. if(`), nor one after a comment there
+// (`x./* c */if(`), as jsMatchAll tells by the comment before it.
+const CONDITION = new RegExp(String.raw`(?<=${WORD_STARTS}(?<!\.\s*)(if|while|with|for(?:\s+await)?)(\s*))\(`, 'uy')
 // What a match that is neither a string nor a reader's own starts with: a
 // comment's `//` or `/*`, or a hashbang, blanks before it.
 const COMMENT = /^[ \t]*(?:\/[/*]|\uFEFF?#!)/u
