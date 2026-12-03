@@ -60,9 +60,16 @@ async function copyOf(at, path, text, layout) {
   }
 }
 
-// As _printing: a file's sides printed and drawn (_drawn), where Compare's toggle applies to it (a kind the viewer
-// prints always, else either side minified, or its copies' diff smaller as drawn: _smaller); null where it doesn't.
-async function printingOf(file, layout, ws) {
+// As _smaller: whether `printed` changes less than `was` as drawn, fewer lines, else as many with fewer marks.
+function smaller(printed, was, ws) {
+  if (isLargeDiff(was.before, was.after) || isLargeDiff(printed.before, printed.after)) return false
+  const mode = ws && 'leading', now = diffSize(printed.before, printed.after, mode), then = diffSize(was.before, was.after, mode)
+  return now.lines < then.lines || (now.lines === then.lines && now.marks < then.marks)
+}
+
+// As _printing: a file's sides printed and drawn (_drawn), `always` where Compare's toggle applies to it whatever (a
+// kind the viewer prints always, else either side minified); null where they can't both be, or one is missing.
+async function copiesOf(file, layout) {
   const sides = [[0, file.basePath, file.before], [1, file.path, file.after]]
   const kinds = sides.filter(([, , text]) => text !== '').map(([, path]) => viewerKind(path))
   const viewed = kinds.every(kind => kind && kind === kinds[0])
@@ -71,11 +78,14 @@ async function printingOf(file, layout, ws) {
   const copy = ([at, path, text]) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
   const a = await copy(sides[0]), b = a && await copy(sides[1])
   if (!a || !b) return null
-  const shown = { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), copies: [a.text, b.text], runs: copiesRuns(a, b) }
-  if (viewed || unreadable) return { ...shown, kind: viewed && kinds[0] }
-  if (isLargeDiff(file.before, file.after) || isLargeDiff(shown.before, shown.after)) return null
-  const mode = ws && 'leading', now = diffSize(shown.before, shown.after, mode), was = diffSize(file.before, file.after, mode)
-  return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks) ? shown : null
+  return { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), copies: [a.text, b.text], runs: copiesRuns(a, b),
+    kind: viewed && kinds[0], always: viewed || unreadable }
+}
+
+// Its copies where Compare's toggle applies to it: always, else where their diff is smaller as drawn (_smaller).
+async function printingOf(file, layout, ws) {
+  const printed = await once(file, `copies\0${layout}`, () => copiesOf(file, layout))
+  return printed && (printed.always || smaller(printed, file, ws)) ? printed : null
 }
 
 // A JSON file's two sides' copies in both its layouts, `[indented, folded]` each, '' both for a side it lacks, as
@@ -122,14 +132,17 @@ async function drawn(file, { ws, types, layout, renames }) {
   const proof = types ? (file.stamped || once(file, 'runs', () => typeOnlyRuns(file.from, file.to))) : null
   if (proof === true) return NONE
   const folds = proof && once(file, 'folds', () => typeFolds(file.before, file.after, proof))
-  const printing = layout && await once(file, `printing\0${layout}\0${ws}`, () => printingOf(file, layout, ws))
+  let printing = layout && await once(file, `printing\0${layout}\0${ws}`, () => printingOf(file, layout, ws))
   if (folds) {
-    // As _fileState folds it: by its copies' own lines that run where they kept them, none apart its types alone
-    // changed, drawn as printed where their types read alike; else as published.
-    const printed = printing?.runs ? once(file, `printed folds\0${layout}`, () => typeFolds(...printing.copies, printing.runs)) : undefined
+    // As _byPrinted: by its copies' own lines that run where they kept them, and that changes less than its folds as
+    // published or the toggle applies whatever: none apart its types alone changed, drawn as printed where their types
+    // read alike; else as published.
+    const both = layout && await once(file, `copies\0${layout}`, () => copiesOf(file, layout))
+    const printed = both?.runs ? once(file, `printed folds\0${layout}`, () => typeFolds(...both.copies, both.runs)) : undefined
     if (printed === false) return NONE
+    if (printed === undefined || !(both.always || smaller(printed || both, folds, ws))) return diffed(file, 'folds', folds.before, folds.after, ws)
     if (printed) return diffed(file, `printed folds\0${layout}`, printed.before, printed.after, ws)
-    if (printed === undefined) return diffed(file, 'folds', folds.before, folds.after, ws)
+    printing = both
   }
   if (!printing) return diffed(file, 'texts', file.before, file.after, ws)
   if (file.generated) {
