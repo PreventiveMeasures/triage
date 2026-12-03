@@ -3201,10 +3201,12 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   prefs.layout = 'unified'
   const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n",
     'types/z.d.ts': 'declare const z: A\nexport default z\n', 'types/v.d.ts': 'declare const v: {a:string}\nexport default v\n',
-    'types/u.d.ts': 'declare const u: {a:string}\nexport default u\n' },
+    'types/u.d.ts': 'declare const u: {a:string}\nexport default u\n',
+    'types/t.d.ts': "import { Q } from 'q'\nexport declare function t(options: Options<TData, TError>, client?: Client): Result<TData, TError>\nexport default t\n" },
   { 'types/x.d.ts': 'declare const x: { a: number };\nexport default x;\n', 'types/y.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const y: B\nexport default y;\n",
     'types/z.d.ts': 'declare const z: B\nexport default z;\n', 'types/v.d.ts': 'declare const v: { a: string };\nexport default v;\n',
-    'types/u.d.ts': "import { b } from 'b'\ndeclare const u: { a: string };\nexport default u;\n" }]
+    'types/u.d.ts': "import { b } from 'b'\ndeclare const u: { a: string };\nexport default u;\n",
+    'types/t.d.ts': "import { Q } from 'q'\nexport declare function t(options: Opts<TData, TError>, client?: Clients): Results<TData, TError>\nexport default t;\n" }]
   const element = view('types/x.d.ts', files)
   element.base.managedId = 'b105'
   element.other.managedId = 'b106'
@@ -3214,7 +3216,9 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
     ['b106:types/y.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const y: B;\nexport default y;\n", [[0, 2], [3, 4]]],
     ['b105:types/v.d.ts', 'declare const v: { a: string };\nexport default v;\n', [[1, 2]]], ['b106:types/v.d.ts', 'declare const v: { a: string };\nexport default v;\n', [[1, 2]]],
     ['b105:types/u.d.ts', 'declare const u: { a: string };\nexport default u;\n', [[1, 2]]],
-    ['b106:types/u.d.ts', "import { b } from 'b';\ndeclare const u: { a: string };\nexport default u;\n", [[0, 1], [2, 3]]]])
+    ['b106:types/u.d.ts', "import { b } from 'b';\ndeclare const u: { a: string };\nexport default u;\n", [[0, 1], [2, 3]]],
+    ['b105:types/t.d.ts', "import { Q } from 'q';\nexport declare function t(\n  options: Options<TData, TError>,\n  client?: Client,\n): Result<TData, TError>;\nexport default t;\n", [[0, 1], [5, 6]]],
+    ['b106:types/t.d.ts', "import { Q } from 'q';\nexport declare function t(\n  options: Opts<TData, TError>,\n  client?: Clients,\n): Results<TData, TError>;\nexport default t;\n", [[0, 1], [5, 6]]]])
   // Its copies kept no lines that run, as where none could be told.
   pretty.set('b105:types/z.d.ts', 'declare const z: A;\nexport default z;\n')
   pretty.set('b106:types/z.d.ts', 'declare const z:\n  B;\nexport default z;\n')
@@ -3229,6 +3233,9 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   element.path = 'types/v.d.ts'
   assert.match(await paintUntil(element, markup => /Only types changed in this file\./u.test(markup)), /Only types changed in this file\./u,
     'and where its copies read alike, printing leaving none apart')
+  element.path = 'types/t.d.ts'
+  assert.match(await paintUntil(element, markup => /Only types changed in this file\./u.test(markup)), /Only types changed in this file\./u,
+    'and where printing wraps its types onto more lines than they were published on')
   element.path = 'types/u.d.ts'
   assert.equal(await untilPrinted(element, 'types/u.d.ts'), 'ready')
   assert.deepEqual(drawnRows(renderText(element.render())), [['add', '1', "import { b } from 'b';"], ['ctx', '2', 'declare const u: { a: string };'], ['ctx', '3', 'export default u;']],
@@ -3246,6 +3253,7 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   assert.equal(await untilPrinted(element, 'types/z.d.ts'), 'ready')
   assert.match(renderText(element.render()), /export default z<mark class="diff-word">;<\/mark>/u, 'and by its lines that run as published where its copies kept none, drawn as published')
   assert.match(soughtRow(element, 'types/z.d.ts', 1, 'export default'), /export default z/u, 'a hit sought there as published')
+  assert.doesNotMatch(renderText(element.render()), /aria-label="Pretty-print"/u, 'and no toggle shown on for it')
   element._sought = element._soughtRow = null
 })
 

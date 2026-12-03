@@ -153,6 +153,8 @@ test('a binary file added, removed or changed is told of, one moved as it was no
 const mapOf = (text, names = []) => `${JSON.stringify({ version: 3, sources: ['a.js'], sourcesContent: [`${text}\n`], names, mappings: 'AAAA;AACA' })}\n`
 // A minified script, its function's parameter and its callback's named so.
 const minifiedAs = (param, item) => `var a=[${Array.from({ length: 400 }, (_, i) => i).join(',')}];function f(${param}){return a.map(${item}=>${item}*${param})}export{f};\n`
+// A declaration file whose one signature its printer wraps, its types named so.
+const signed = (options, client, result, end) => `import { Q } from 'q'\nexport declare function use<TData = unknown, TError = Error, TKey extends string = string>(options: ${options}<TData, TError, TKey>, client?: ${client}): ${result}<TData, TError>\nexport default use${end}\n`
 
 test('each file at its fewest lines added, then removed, as Compare can draw it: as published, its type-only and whitespace changes hidden, pretty-printed, its renamed names hidden', async () => {
   const { npmDelta } = await import('../server-managed/npm-delta.ts')
@@ -170,6 +172,8 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
     'types/a.d.ts': ['export interface A { a: string }\n', 'import { B } from \'./b\'\nexport interface A { a: B }\nexport interface C { c: number }\n', [3, 1], [1, 0],
       'types but for what runs: those lines alone, as Compare hides type-only changes'],
     'types/new.d.ts': ['', 'import { B } from \'./b\'\nexport interface N { b: B }\n', [2, 0], [1, 0], 'added, types but for what runs'],
+    'types/use.d.ts': [signed('Options', 'Client', 'Result', ''), signed('Opts', 'Clients', 'Results', ';'), [2, 2], [0, 0],
+      'printed onto more lines, but for what runs alike: none, though its diff unfolded is no smaller'],
     'dist/app.min.js': [minifiedAs('b', 'c'), minifiedAs('d', 'e'), [1, 1], [0, 0], 'minified, its renamed names hidden'],
     'dist/app.js.map': [mapOf('a'), mapOf('b'), [1, 1], [1, 1], 'a source map as published, its listing no shorter'],
     'dist/names.js.map': [mapOf('a', ['a']), mapOf('a', ['a', 'b']), [1, 1], [1, 0], 'a source map listed, where that removes fewer'],

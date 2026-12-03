@@ -736,11 +736,30 @@ export class BundleCompareCode extends LitElement {
   }
 
   // Whether a file's diff here is of its pretty-printed copies: not where a
-  // copy failed, the file then drawn as published.
+  // copy failed, the file then drawn as published, nor where its types set
+  // aside draw it as published (_byPrinted).
   _prettyShown(path, entry, contents) {
     if (!state.bundleSourcePretty) return false
     const printing = this._printing(path, entry, contents)
+    const proof = prefs.ignoreTypes && printing ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : null
+    const proven = proof && proof !== true ? foldsOf(proof, contents) : null
+    if (proven) return !!this._byPrinted(path, entry, contents, proven, printing)
     return !!printing?.applies && printing.copies.status !== 'error'
+  }
+
+  // A file whose types are set aside (`proven`, its folds as published), drawn
+  // by its printed copies' own lines that run, where the server kept them:
+  // `folds` none apart (false), its types alone changed; their types alike
+  // (null), drawn whole. Only where the toggle applies to it whatever (JSON, a
+  // source map, minified), or, both its sides there, none apart or that diff
+  // changing less than its folds as published (_smaller); else null, drawn as
+  // published.
+  _byPrinted(path, entry, contents, proven, printing) {
+    const copies = proven && prefs.ignoreTypes && printing?.copies.status === 'ready' && printing.copies.runs ? printing.copies : null
+    const always = printing?.json || printing?.map || printing?.minified
+    if (!copies || !(always || (contents.before !== '' && contents.after !== ''))) return null
+    const folds = remembered(this._printedFolds, path, [...copies.made, copies.runs.runs, copies.runs.otherRuns], () => typeFolds(...copies.made, copies.runs))
+    return folds === false || always || this._smaller(path, entry, contents, folds || copies, proven) ? { folds } : null
   }
 
   // A printed copies' diff drawn, noted with its settings where it has no
@@ -1033,17 +1052,14 @@ export class BundleCompareCode extends LitElement {
     if (types && prefs.ignoreTypes) return hidden()
     const proven = proof && proof !== true ? foldsOf(proof, contents) : null
     // Its printed copies drawn where the toggle is on and printing changes its diff.
-    const printing = textual && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
-    const printed = state.bundleSourcePretty && printing?.applies ? printing.copies : null
-    // Folded, its copies by their own lines that run, where the server kept them: none apart, its types alone
-    // changed; null, their types alike, drawn as printed.
-    const byPrinted = !!proven && prefs.ignoreTypes && printed?.status === 'ready' && !!printed.runs
-    const printedFolds = byPrinted ? remembered(this._printedFolds, path, [...printed.made, printed.runs.runs, printed.runs.otherRuns], () => typeFolds(...printed.made, printed.runs)) : null
-    if (printedFolds === false) return hidden(printing, printed)
-    const folds = byPrinted ? printedFolds : proven
+    const raw = textual && (!counting || state.bundleSourcePretty) ? this._printing(path, entry, contents, !counting) : null
+    // Its types set aside, the toggle applies where it draws it by its printed copies (_byPrinted), else drawn as published.
+    const byPrinted = this._byPrinted(path, entry, contents, proven, raw)
+    const printing = proven && prefs.ignoreTypes && raw ? { ...raw, applies: !!byPrinted } : raw
+    const pretty = state.bundleSourcePretty && printing?.applies ? printing.copies : null
+    if (pretty && byPrinted?.folds === false) return hidden(printing, pretty)
+    const folds = pretty && byPrinted ? byPrinted.folds : proven
     const folded = !!folds && prefs.ignoreTypes
-    // Folded by its lines that run as published, it is drawn as published.
-    const pretty = folded && !printedFolds ? null : printed
     const { before, after } = folded ? folds : pretty?.status === 'ready' ? pretty : contents
     // Renamed names are found by the server in its printed copies, once those
     // came (rename-diff.js): the lines differing in them alone marked, or hidden.
@@ -1204,9 +1220,12 @@ export class BundleCompareCode extends LitElement {
   // false where either is too large to diff unasked. Lines first, as a block
   // counts its marks alone: a file a build rewrote, its diff one block, counts
   // few marks however much moved, and its printed diff, where it moved, many.
-  _smaller(path, entry, { before, after }, printed) {
-    const ignoreWhitespace = prefs.ignoreWhitespace && !this._unlisted(path, entry, { before, after }) && 'leading'
-    return remembered(this._shorter, `${path}\0${ignoreWhitespace}`, [before, after, printed.before, printed.after], () => {
+  // `drawn` what it is drawn as but for printing, where not its texts: its
+  // folds as published, its types set aside (_byPrinted).
+  _smaller(path, entry, contents, printed, drawn = null) {
+    const ignoreWhitespace = prefs.ignoreWhitespace && !this._unlisted(path, entry, contents) && 'leading'
+    const { before, after } = drawn ?? contents
+    return remembered(this._shorter, `${path}\0${ignoreWhitespace}${drawn ? '\0types' : ''}`, [before, after, printed.before, printed.after], () => {
       if (isLargeDiff(before, after) || isLargeDiff(printed.before, printed.after)) return false
       const now = diffSize(printed.before, printed.after, ignoreWhitespace), was = diffSize(before, after, ignoreWhitespace)
       return now.lines < was.lines || (now.lines === was.lines && now.marks < was.marks)
