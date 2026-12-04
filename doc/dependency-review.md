@@ -30,7 +30,7 @@ A patched version is reviewed as its patch changes it, by its patch too (see [Pa
 A review counts where it is:
 
 - published to a visible team that reviews dependencies and has the repository;
-- full, with every changed file checked (a partial review counts for nothing yet);
+- full, with every changed file checked (a partial review counts only for a version beside a `stasis.config.json`, as [below](#stasis-installed-versions));
 - accepting (**Accept** or **Accept with nits**);
 - not revoked.
 
@@ -41,6 +41,20 @@ Of the reviews of one comparison, as one continued in a new review is of its ori
 
 Where a host reads reviews from pull request comments ([`parseComments`](#parsecomments)), none of this applies: reviews published here count for nothing, and the comments and the host's `lookup` alone decide.
 
+### Stasis-installed versions
+
+Where no host registers [reviewed dependencies](#host-reviewed-dependencies), so triage alone decides what passes, a version a selected [`stasis.config.json`](#stasis-entries) reaches is also held to the files of it Stasis installs:
+
+- Publishing a review keeps the integrity (a sha512) of each file of its version as its review page showed it, patched where it is, by the version's name, version, integrity and patch, for any repository's Stasis builds to be checked against.
+- Where those are kept, and a file the build reaches differs from them or the review page showed no such file, the version can't be reviewed (**can't review**) and fails the review whatever its reviews say: they are of npm's package, not of what Stasis installs.
+- Where every file the build reaches matches, a partial review passes the version too, where it accepts (**Accept** or **Accept with nits**) each of those files it changes and `package.json`.
+- In a directory whose lockfile is selected beside its `stasis.config.json`, a version marked **!** (one only the package manager asks a review of) passes by a partial review that accepts `package.json`, where it changes it, as Stasis reaches none of its files.
+- A partial review counts only where it is its reviewer's latest review of the version, whatever that compared with, and then it alone decides whether they pass it: a later review that stops accepting a file, or that leaves out one the version now needs, passes it no more, even where an earlier one of theirs did. A full review counts as above.
+- Each reviewer still counts once, so where two reviews are required, two people's latest reviews must pass it.
+
+A version none of whose files are kept (every review of it published before they were), or one a build made before Stasis's files were kept reaches, passes by full reviews alone, held to its integrity as before.
+A host's `lookup` decides for every version, so where one is registered none of this applies.
+
 The tile shows whether every version passes, how many want reviews (`1 + 4 to review`), or that the review fails, and the popup shows what fails it and each version's state (`2/2`, **reviewed** by the host, **rejected**, **baseline** or **can't review**).
 For a reader who publishes to a counting team, each version links to its review page, an update's compared with the version it replaced.
 
@@ -48,6 +62,7 @@ For a reader who publishes to a counting team, each version links to its review 
 
 A version can be reviewed only where it is locked from npm's registry, by name or by the exact link to its tarball (with only a hash after it, as Yarn 1 writes its sha1), and with an integrity.
 These versions fail the pull request's review even where its lockfiles locked them before: one from git, a tarball another host serves (a mirror's too) or a tarball link with a query, and one locked with no integrity, unless the [host's `lookup`](#lookup) passes it.
+So does one a Stasis build installs with files that differ from those its reviews showed (see [Stasis-installed versions](#stasis-installed-versions)).
 The review also fails for a changed lockfile that couldn't be read, a Bun lockfile, lockfiles left unread because the pull request changes too many files or directories, or a directory that locks more versions than are checked (see [Limits](#limits)).
 A file of the project's own is not reviewed.
 Neither is a package installed from a directory (a `file:` dependency, which pnpm and yarn copy into `node_modules`): it is the repository's own code, wherever the directory is, not any registry's package of its name.
@@ -122,7 +137,7 @@ A selected one holds the review to the npm versions its entries reach: what ship
 It can't be named under **All but those selected** (`400`).
 
 What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does; nothing of the repository runs, and of the lockfile it builds the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
-Apart from them, each version is also kept with the files of it the build reaches, each by its path in the package and the integrity Stasis gives it (a sha512 of its bytes as installed, a patch applied); the repository's own code is not. Nothing reads these yet, and only builds made since they were kept have them; what an answer tells and a risk scan lists is the versions alone.
+Apart from them, each version is also kept with the files of it the build reaches, each by its path in the package and the integrity Stasis gives it (a sha512 of its bytes as installed, a patch applied); the repository's own code is not. Only builds made since they were kept have them. Where triage alone decides what passes, a version's reviews are held to them (see [Stasis-installed versions](#stasis-installed-versions)); no answer sends them, and a risk scan lists the versions alone.
 Each version is then reviewed as the lockfiles in that directory or above it lock it at the commit, the nearest that locks it as it was installed first, so a [patched version](#patched-versions) is reviewed as patched.
 A version none of them locks can't be reviewed (**can't review**).
 

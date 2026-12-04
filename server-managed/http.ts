@@ -165,7 +165,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
-  reviewBaselineStore, riskKeptStore, riskLineStore,
+  reviewBaselineStore, reviewedFileStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
@@ -271,7 +271,8 @@ import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview }
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isStasisConfig, reviewedIn, scopeOf, stasisConfigs } from './lockfile-scope.ts'
 import { type StasisDependencyReader, type StasisWant, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from './stasis-dependencies.ts'
 import { type BundledVersion, bundleDependencies, installsBundle } from './bundle-dependency-reviews.ts'
-import { type CommentReviews, type ReviewBaselineStore, baselineFor, heldDependencies, reviewedDependencies, reviewedPackages } from './pull-dependency-reviews.ts'
+import { type CommentReviews, type ReviewBaselineStore, type ReviewedFiles, baselineFor, heldDependencies, reviewedDependencies, reviewedFilesKey, reviewedPackages }
+  from './pull-dependency-reviews.ts'
 import { formattedPull, withFormatted } from './dependency-review-comments.ts'
 import type { ReviewedBase, ReviewedDependencies } from './reviewed-dependencies.ts'
 import { commentReviews } from './pull-comment-reviews.ts'
@@ -2784,7 +2785,7 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
   const patched = state ? await withPatchFiles(told, repoId, fullName, token, patchStore(deps.db, deps.config.debug), asked) : told
   const bases = new Map<string, ReviewedBase>(), wantedIn = new Map<string[], number>()
   const dependencies = await reviewedDependencies(patched, state, { baseline, baselineUnread: unread, baselineError: error, reviewed, commentReviews: noting, namedBases: bases, user: user.id,
-    wantedIn })
+    wantedIn, reviewedFiles: reviewedFilesOf(deps) })
   askBuilds(deps, wanted, wantedIn, wants)
   // The comment the host formats of the reader's reviews of its versions, for
   // its copy button, but those its comments make of theirs already; with the
@@ -2805,17 +2806,26 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
 // commit is of where `refs` names it, a pull request's head's, or its
 // base's, which holds `base`. An open pull request's head that is a fork's
 // (`refs.fork`) is no commit of the repository's own, which Stasis refuses:
-// nothing is built for it.
+// nothing is built for it. Where the server decides what is reviewed (no
+// host's reviewedDependencies), each version at `head` told with the files
+// of it the build reaches, for its review to be held to them.
 function stasisDirectories(deps: ManagedHttpDeps, fullName: string, token: string, repoId: number, scope: LockfileScope, base: string | null, head: string,
   asked: GithubAsked, wanted: StasisWant[], refs: PullRefs = {}, baseless = false): Promise<DirectoryDependencies[]> {
   if (refs.fork) return Promise.resolve(stasisConfigs(scope).map(config => ({ paths: [config], error: 'stasis-failed', detail: 'commit-not-own' })))
-  const reader = stasisReader(deps), reads = lockfileKept(deps, repoId)
+  const reaching = !deps.reviewedDependencies, reader = stasisReader(deps), reads = lockfileKept(deps, repoId)
   return Promise.all(stasisConfigs(scope).map(config => stasisDirectory(config, base, head, async commit => {
     const read = await reader.read(repoId, commit, config)
     const branch = commit === head ? refs.headRef : refs.baseRef
     if (read.status === 'pending') wanted.push({ repo: { repoId, fullName }, token, commit, config, ...branch === undefined ? {} : { branch }, priority: 0 })
     return read
-  }, (commit, held) => lockedAt(fullName, token, commit, reads, held, asked), baseless)))
+  }, (commit, held) => lockedAt(fullName, token, commit, reads, held, asked), baseless, reaching ? commit => reader.files(repoId, commit, config) : undefined)))
+}
+
+// The files each version reviewed was shown with, by its integrity, as kept
+// at its review's publication (reviewedFileStore), for a Stasis build's to be
+// held to (pull-dependency-reviews.ts reviewedDependencies).
+function reviewedFilesOf(deps: ManagedHttpDeps): ReviewedFiles {
+  return async keys => new Map([...await reviewedFileStore(deps.db, deps.config.debug).readMany(keys)].map(([key, { value }]) => [key, value]))
 }
 
 // The Stasis builds `wanted` names (stasisDirectories), each at the priority
@@ -2899,7 +2909,8 @@ async function branchDependencyAnswer(deps: ManagedHttpDeps, fullName: string, t
   const reviewed = deps.reviewedDependencies ?? null
   const { baseline, unread: baselineUnread, error } = reviewed ? { baseline: null, unread: [], error: null }
     : await baselineFor(fullName, token, repoId, state, baselineKept(deps), reads, asked)
-  return { value: await reviewedDependencies(told, state, { baseline, baselineUnread, baselineError: error, reviewed, user: user.id }), kept: !asked.github }
+  return { value: await reviewedDependencies(told, state, { baseline, baselineUnread, baselineError: error, reviewed, user: user.id, reviewedFiles: reviewedFilesOf(deps) }),
+    kept: !asked.github }
 }
 
 // GET /api/admin/repositories/lockfiles: the lockfiles of the repository's
@@ -5517,7 +5528,9 @@ async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept:
 // the server holds few of at once, by `heavy`: as each is asked, once more,
 // three times, where the server is too busy for it (notBusy). Then `commit`
 // makes it for the reader as they are then (`current`), the private versions
-// (`privates`) theirs still: the review made, else why not.
+// (`privates`) theirs still: the review made, else why not; one published
+// keeping each file of its version as it was shown, by its integrity
+// (reviewedFileStore), for a Stasis build's to be held to.
 type PreparedChange = { privates: string[]; commit(sessionId: string, current: NpmReader): Promise<Refusal | { review: DependencyReview }> }
 const INTERACTIVE_BUSY_RETRIES = 3
 async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | undefined, reader: NpmReader, { context, patch, change }: AskedChange,
@@ -5540,7 +5553,9 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
       reading && context.basePatchHash ? npmPatchOf(deps, cookie, { hash: context.basePatchHash }) : null])
     if (patchRead && 'error' in patchRead) return patchRead
     if (basePatchRead && 'error' in basePatchRead) return basePatchRead
-    // Both versions' files, as their patches change them, and the paths they change.
+    // Both versions' files, as their patches change them, and the paths they
+    // change; a publication's version's files' integrities (`shown`).
+    let shown: Record<string, string> | null = null
     const pair = async () => {
       const loads = docs.map(loadNpmFiles)
       try {
@@ -5548,6 +5563,9 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
           const read = [patchRead, basePatchRead][at]
           return read ? patchedFiles(list, read.files) : list
         })
+        if (change.action === 'publish') {
+          shown = Object.fromEntries(lists[0]!.flatMap(({ path, bytes, link }) => link === undefined ? [[path, `sha512-${createHash('sha512').update(bytes).digest('base64')}`]] : []))
+        }
         const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
         // A file made executable or not is one changed, as Compare shows it.
         const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
@@ -5580,8 +5598,11 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         if (change.action === 'publish' && change.final && !allowedReviewVerdicts([], limit).includes(change.final.status)) {
           return refusal(400, limit === 'reject' ? 'review-malware' : 'review-critical-vulnerability')
         }
-        try { return { review: await deps.db.changeDependencyReview(context, sessionId, change, Date.now(), tarballs) } }
-        catch (err) {
+        try {
+          // Kept first, for the review never to be read without them: of its version, though the publication is then refused.
+          if (shown) await reviewedFileStore(deps.db, deps.config.debug).write(reviewedFilesKey(context), shown, Date.now())
+          return { review: await deps.db.changeDependencyReview(context, sessionId, change, Date.now(), tarballs) }
+        } catch (err) {
           if (err instanceof ManagedMutationError) return refusal(err.status, err.message)
           throw err
         }

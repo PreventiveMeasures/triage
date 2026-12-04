@@ -7,6 +7,7 @@ export interface ReviewSummary {
   verdictLimit: ReviewVerdict
 }
 export const REVIEW_VERDICTS: Record<ReviewVerdict, string>
+export const ACCEPTING: ReadonlySet<string>
 export function isReviewableFile(before: unknown, after: unknown): boolean
 export function summarizeReview(entries: { file: string; status: ReviewVerdict | null }[], files: string[] | null, nonTextFiles?: string[] | null): ReviewSummary
 export function allowedReviewVerdicts(entries: { file: string; status: ReviewVerdict | null }[], limit?: ReviewVerdict): ReviewVerdict[]

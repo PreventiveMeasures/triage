@@ -8,6 +8,9 @@ import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { packageOf, registry, withToken } from './_managed-npm.js'
 import { sharedLoad } from '../server-managed/npm-loads.ts'
+import { reviewedFileStore } from '../server-managed/npm-kept.ts'
+import { reviewedFilesKey } from '../server-managed/pull-dependency-reviews.ts'
+import { sri } from './_managed-repository-dependency-reviews.js'
 
 async function fixture(t, more = {}) {
   const db = openSqliteManagedDb(':memory:')
@@ -187,6 +190,7 @@ test('review API validates bytes and file scope, protects identity, and publishe
   assert.equal((await h.send('/api/admin/teams/set-dependency-review', { body: toggle, who: 'admin' })).status, 200)
   assert.deepEqual((await h.send(url(context))).body.teams, [{ id: 'reviewers', name: 'Reviewers' }, { id: 'team', name: 'Team' }])
   const publish = { ...context, action: 'publish', reviewId: review.id, revision: review.revision, teamIds: [], finalStatus: 'accept', finalComment: 'Removal checked.' }
+  assert.equal(await reviewedFileStore(h.db).read(reviewedFilesKey(context)), null, 'nothing kept of a version none publishes')
   assert.equal((await h.send('/api/npm/reviews', { body: publish })).status, 400)
   const blocked = await h.send('/api/npm/reviews', { body: { ...publish, teamIds: ['team'], files: ['removed.js'], coverage: 'full' } })
   assert.equal(blocked.status, 400)
@@ -197,6 +201,8 @@ test('review API validates bytes and file scope, protects identity, and publishe
   const published = await h.send('/api/npm/reviews', { body: { ...publish, revision: review.revision, teamIds: ['team'] } })
   assert.equal(published.status, 200)
   assert.ok(published.body.review.publishedAt)
+  assert.deepEqual((await reviewedFileStore(h.db).read(reviewedFilesKey(context)))?.value,
+    { 'index.js': sri('new\n'), 'package.json': sri('{"name":"lib","version":"2.0.0"}') }, 'each file of its version kept as shown, by its integrity: not the base\'s')
   assert.equal(published.body.review.coverage, 'partial')
   assert.equal(published.body.review.checkedFiles, 2)
   assert.equal(published.body.review.totalFiles, 3)

@@ -118,7 +118,8 @@ function labelChips(item) {
 }
 
 // Why a version can't be reviewed, as a tile tells it.
-const UNSUPPORTED = { git: 'from git', tarball: 'a tarball not npm’s registry’s', integrity: 'locked with no integrity', unlocked: 'locked by no lockfile read' }
+const UNSUPPORTED = { git: 'from git', tarball: 'a tarball not npm’s registry’s', integrity: 'locked with no integrity', unlocked: 'locked by no lockfile read',
+  files: 'installed by Stasis with files its reviews didn’t show' }
 // What fails a pull request's review, as its tile tells it on hover.
 function failedTold({ versions, count, unread, unchecked, cut }) {
   const rest = count - Math.min(versions.length, TOLD_PACKAGES)

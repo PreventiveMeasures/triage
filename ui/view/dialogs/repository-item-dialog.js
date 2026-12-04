@@ -218,7 +218,7 @@ class RepositoryItemDialog extends AppDialog {
     if (!failed) return nothing
     const { versions, count, unread, unchecked, cut } = failed
     return html`<div class="repo-item-failed" role="alert">
-      ${count > 0 ? html`<p>Its review fails: ${plural(count, 'version')} its lockfiles lock can’t be reviewed, as only npm’s registry’s, locked with an integrity, are.</p>
+      ${count > 0 ? html`<p>Its review fails: ${plural(count, 'version')} its lockfiles lock can’t be reviewed, each for the reason it tells on hover.</p>
         <ul>${versions.map(pkg => html`<li>${this.renderPackage(pkg, review, true)}</li>`)}</ul>
         ${andMore(count - versions.length)}` : nothing}
       ${unread.length > 0 || unchecked > 0 || cut ? html`<p>Its review fails: not every lockfile it changes was read${unchecked > 0
@@ -266,7 +266,7 @@ class RepositoryItemDialog extends AppDialog {
     }
     if (state === 'baseline') return html`<span class="repo-item-tag" data-tooltip="Locked at the commit reviews are counted since: it needs none">baseline</span>`
     if (!state) return nothing
-    const told = `${plural(pkg.reviews, 'full, accepting review')} of ${review.required} required`
+    const told = `${plural(pkg.reviews, 'passing review')} of ${review.required} required`
     return html`<span class=${`repo-item-review is-${state}`} data-tooltip=${told}>${state === 'passed' ? CHECKS.success[1] : nothing}${pkg.reviews}/${review.required}</span>`
   }
 

@@ -8,7 +8,7 @@ import { mock, test } from 'node:test'
 import { BundleBuildError } from '../server-managed/bundle-build.ts'
 import { bundleDependencies, lockedVersions } from '../server-managed/bundle-dependency-reviews.ts'
 import { reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
-import { STASIS_DEPENDENCIES_READ, filesKeyOf, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from '../server-managed/stasis-dependencies.ts'
+import { STASIS_DEPENDENCIES_READ, filesKeyOf, reachedKey, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from '../server-managed/stasis-dependencies.ts'
 import { sri } from './_managed-repository-dependency-reviews.js'
 
 const [head, base] = ['b', 'c'].map(char => char.repeat(40))
@@ -59,6 +59,16 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   // Another instance, cold: kept beyond the one that built it; what is kept that isn't one, built again.
   const other = reader({ store: one.store })
   assert.deepEqual(await other.read(1, head, config), { status: 'ready', dependencies })
+  // The files of each version, by its name, version and patch: those of one installed with two integrities together.
+  one.store.kept.set(filesKeyOf(1, base, config), { at: Date.now(), value: [...reached, { ...dep('ms', '2.1.3', { integrity: sri('another ms') }), files: { 'lib.js': sri('lib') } }] })
+  assert.deepEqual(await other.files(1, base, config), new Map([[reachedKey({ name: 'ms', version: '2.1.3' }), { ...reached[0].files, 'lib.js': sri('lib') }],
+    [reachedKey({ name: 'tool', version: '1.0.0', patchHash: PATCH }), reached[1].files]]))
+  one.store.kept.delete(filesKeyOf(1, base, config))
+  assert.equal((await other.files(1, base, config)).size, 2, 'held in its memory')
+  for (const value of [undefined, [{ ...dependencies[0] }], [{ ...reached[0], files: { 'index.js': 1 } }]]) {
+    if (value) one.store.kept.set(filesKeyOf(1, 'e'.repeat(40), config), { at: Date.now(), value })
+    assert.equal(await other.files(1, 'e'.repeat(40), config), null, JSON.stringify(value ?? 'none kept'))
+  }
   other.build([want(head)])
   await other.settled()
   assert.equal(other.builds.length, 0, 'built by none again')
@@ -247,6 +257,18 @@ test('a stasis.config.json is told as a directory of a pull request\'s dependenc
   'a version newly patched is new; one the lockfile locks that nothing reaches, not told; one no lockfile laying it out locks, told so')
   const branch = await stasisDirectory(config, null, head, read, lockedAt)
   assert.deepEqual([branch.added, branch.locked, branch.builds], [[], dir.locked, [{ commit: head, built: true }]], 'a default branch\'s, of no base, adds none, its head\'s build alone')
+  // Told the files of each version its build at the head reaches, where it tells them: by its name, version and patch.
+  const filesAsked = [], ms = { 'index.js': sri('ms') }, tool = { 'index.js': sri('tool patched') }
+  const filesAt = commit => {
+    filesAsked.push(commit)
+    return Promise.resolve(new Map([[reachedKey({ name: 'ms', version: '2.1.3' }), ms], [reachedKey({ name: 'tool', version: '1.0.0', patchHash: PATCH }), tool],
+      [reachedKey({ name: 'kept', version: '1.0.0', patchHash: PATCH }), ms]]))
+  }
+  const reaching = await stasisDirectory(config, base, head, read, lockedAt, false, filesAt)
+  assert.deepEqual(filesAsked, [head], 'its head\'s alone')
+  assert.deepEqual([reaching.added, reaching.locked].map(list => list.map(pkg => [pkg.name, pkg.reached ?? null])),
+    [[['gone', null], ['ms', ms], ['tool', tool]], [['ms', ms], ['kept', null], ['tool', tool], ['gone', null]]], 'kept, not patched, told none')
+  assert.deepEqual(await stasisDirectory(config, base, head, read, lockedAt, false, () => Promise.resolve(null)), dir, 'none where its build kept none')
   asked.length = 0
   const unbased = await stasisDirectory(config, base, head, read, lockedAt, true)
   assert.deepEqual([asked, unbased.added.map(pkg => [pkg.name, pkg.was ?? null]), unbased.locked, unbased.builds],
@@ -306,4 +328,14 @@ test('a version a lockfile locks that the stasis.config.json beside it reaches n
   // A default branch's, its lockfiles' versions told as one: by what each lockfile locks.
   const branch = told(directory(['app/pnpm-lock.yaml', 'tools/package-lock.json'], [ms, kept, dev, shared]), reach)
   assert.deepEqual(marks(withReach(branch, [{ path: 'app/pnpm-lock.yaml', packages: [ms, kept, dev, shared] }, { path: 'tools/package-lock.json', packages: [shared] }]))[0], { added: [], locked: ['dev'] })
+
+  // One reached told the files of it those reaching it reach, each telling them; none where one doesn't, nor where another lockfile asks for it.
+  const files = (pkg, reached) => ({ ...pkg, reached })
+  const [index, lib] = [{ 'index.js': sri('index') }, { 'lib.js': sri('lib') }]
+  const reachedIn = read => read.lockfiles[0].locked.map(pkg => [pkg.name, pkg.reached ?? null])
+  const app2 = directory(['app/pnpm-lock.yaml'], [ms, kept, shared, far])
+  assert.deepEqual(reachedIn(withReach(told(app2, directory([config], [files(ms, index), kept]), directory(['web/stasis.config.json'], [files(ms, lib), files(far, lib)]), tools))),
+    [['ms', { ...index, ...lib }], ['kept', null], ['shared', null], ['far', lib]], 'ms by both, kept by one telling none, shared asked for by tools\' lockfile')
+  assert.deepEqual(reachedIn(withReach(told(app2, directory([config], [files(ms, index)]), directory(['web/stasis.config.json'], [ms])))).slice(0, 1), [['ms', null]],
+    'ms by one telling none')
 })

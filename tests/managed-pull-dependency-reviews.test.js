@@ -31,12 +31,12 @@ const { openSqliteManagedDb } = await import('../server-managed/db.ts')
 const { createManagedRequestHandler } = await import('../server-managed/http.ts')
 const { lockedAt, lockedIn } = await import('../server-managed/commit-lockfiles.ts')
 const { lockedPackages } = await import('../server-managed/locked-packages.ts')
-const { MAX_UNREVIEWED, reviewBaseline, reviewedDependencies, reviewedPackages } = await import('../server-managed/pull-dependency-reviews.ts')
+const { MAX_UNREVIEWED, reviewBaseline, reviewedDependencies, reviewedFilesKey, reviewedPackages } = await import('../server-managed/pull-dependency-reviews.ts')
 const { MAX_ADDED } = await import('../server-managed/pull-dependencies.ts')
 const { repositoryLabel, repositoryOpenPulls } = await import('../server-managed/repository-issues.ts')
 const { checkRepositoryDependencyReviews, context, people, publish } = await import('./_managed-repository-dependency-reviews.js')
 const { readLines } = await import('./_managed-lines.js')
-const { npmDeltaStore, npmVersionStore } = await import('../server-managed/npm-kept.ts')
+const { npmDeltaStore, npmVersionStore, reviewedFileStore } = await import('../server-managed/npm-kept.ts')
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
@@ -252,6 +252,94 @@ test('a reviewer\'s latest review of a comparison revises those before it: a ful
     'the full one of it whole, another comparison, passing it still, as the latest verdict accepts it')
   assert.deepEqual(await judged([passing(pkg, 'u1'), passing(pkg, 'u1', '0.9.0', { status: 'request-changes', time: 2 })]),
     { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'request-changes')] }, 'one asking for changes in another comparison since holds every one before it')
+})
+
+// The files of each version `kept` as reviews showed them, by reviewedFilesKey, read as the server reads them, each read told (`reads`).
+const keptFiles = kept => {
+  const reads = []
+  const read = keys => { reads.push(keys); return Promise.resolve(new Map(keys.flatMap(key => kept.has(key) ? [[key, kept.get(key)]] : []))) }
+  return { read, reads }
+}
+const filesKey = pkg => reviewedFilesKey({ package: pkg.name, version: pkg.version, integrity: pkg.integrity, patchHash: pkg.patchHash ?? null })
+const unreach = ({ reached: _reached, ...pkg }) => pkg
+
+test('where no host registers reviewed dependencies, a version a Stasis build reaches is held to the files its reviews showed: one installed otherwise can\'t be reviewed, whatever they say; one whose files all match passes by a partial review accepting each of those it changes and package.json', async () => {
+  const index = sri('index'), lib = sri('lib')
+  const pkg = at('pkg', '1.0.0', { reached: { 'index.js': index, 'lib/a.js': lib } })
+  const shown = { 'index.js': index, 'lib/a.js': lib, 'lib/b.js': sri('b'), 'package.json': sri('manifest') }
+  const dir = added => ({ paths: ['stasis.config.json'], more: 0, moreLocked: 0, added: [added], locked: [added] })
+  const judged = async (reviews, { kept = new Map([[filesKey(pkg), shown]]), as = pkg, more = {} } = {}) => {
+    const files = keptFiles(kept)
+    const answer = await reviewedDependencies({ base: mergeBase, head, cut: false, lockfiles: [dir(as)] }, { required: 1, since: null, canReview: true, reviews },
+      { reviewedFiles: files.read, ...more })
+    return { judged: answer.lockfiles[0].added[0], reads: files.reads }
+  }
+  const changed = ['index.js', 'lib/a.js', 'lib/b.js', 'package.json']
+  const partly = (accepted, more = {}) => passing(pkg, 'u1', null, { full: false, changed, accepted, ...more })
+  const told = strip(unreach(pkg))
+
+  assert.deepEqual(await judged([partly(['index.js', 'lib/a.js', 'package.json'])]), { judged: { ...told, reviews: 1, reviewers: [by('u1')] }, reads: [[filesKey(pkg)]] },
+    'each file reached accepted, and package.json, but lib/b.js, which it doesn\'t reach; the files kept read once, of the version alone')
+  assert.deepEqual((await judged([partly(['index.js', 'lib/a.js'])])).judged, { ...told, reviews: 0, reviewers: [by('u1', 'accept', false)] }, 'package.json not accepted')
+  assert.deepEqual((await judged([partly(['index.js', 'package.json'])])).judged, { ...told, reviews: 0, reviewers: [by('u1', 'accept', false)] }, 'a file reached not accepted')
+  assert.deepEqual((await judged([partly(['index.js', 'package.json'], { changed: ['index.js', 'package.json'] })])).judged, { ...told, reviews: 1, reviewers: [by('u1')] },
+    'one it doesn\'t change needing no acceptance')
+  assert.deepEqual((await judged([passing(pkg, 'u1')])).judged, { ...told, reviews: 1, reviewers: [by('u1')] }, 'a full review, as ever')
+
+  for (const [kept, why] of [[{ ...shown, 'lib/a.js': sri('other') }, 'one differing'], [{ 'index.js': index, 'package.json': sri('manifest') }, 'one its reviews never showed']]) {
+    assert.deepEqual((await judged([passing(pkg, 'u1')], { kept: new Map([[filesKey(pkg), kept]]) })).judged, { ...told, unsupported: 'files' },
+      `installed with ${why}, it can't be reviewed, its full review passing it no more`)
+  }
+  const patched = { ...pkg, patchHash: PATCH }
+  assert.deepEqual((await judged([], { as: patched })).reads, [[filesKey(patched)]], 'a patched version\'s kept by its patch')
+  assert.deepEqual((await judged([], { as: { ...pkg, reached: { 'index.js': sri('other') } }, kept: new Map([[filesKey(patched), { 'index.js': sri('other') }]]) })).judged,
+    { ...told, reviews: 0 }, 'nor those of it patched')
+
+  const none = { kept: new Map() }
+  assert.deepEqual((await judged([partly(['index.js', 'lib/a.js', 'package.json'])], none)).judged, { ...told, reviews: 0, reviewers: [by('u1', 'accept', false)] },
+    'none kept: a partial review passes it not')
+  assert.deepEqual((await judged([passing(pkg, 'u1')], none)).judged, { ...told, reviews: 1, reviewers: [by('u1')] }, 'a full one does, of its integrity alone')
+  assert.deepEqual((await judged([partly(['index.js', 'lib/a.js', 'package.json'])], { as: unreach(pkg) })).judged, { ...told, reviews: 0, reviewers: [by('u1', 'accept', false)] },
+    'nor where the build told none of its files')
+
+  const host = { more: { reviewed: { lookup: () => Promise.resolve(false) } } }
+  const differing = { kept: new Map([[filesKey(pkg), { ...shown, 'lib/a.js': sri('other') }]]) }
+  assert.deepEqual(await judged([passing(pkg, 'u1')], { ...host, ...differing }), { judged: { ...told, reviews: 1, reviewers: [by('u1')] }, reads: [] },
+    'where the host registers reviewed dependencies, its files are neither read nor held to')
+  assert.deepEqual((await judged([partly(['index.js', 'lib/a.js', 'package.json'])], host)).judged, { ...told, reviews: 0, reviewers: [by('u1', 'accept', false)] },
+    'nor does a partial review pass it')
+})
+
+test('a partial review passing a Stasis build\'s version is its reviewer\'s latest, which alone decides where they stand; each reviewer counts once, as many as are required', async () => {
+  const pkg = at('pkg', '1.0.0', { was: ['0.9.0'], reached: { 'index.js': sri('index') } })
+  const kept = new Map([[filesKey(pkg), { 'index.js': sri('index'), 'package.json': sri('manifest') }]])
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['stasis.config.json'], more: 0, moreLocked: 0, added: [pkg], locked: [bare(pkg)] }] }
+  const judged = async (reviews, required = 1) => (await reviewedDependencies(told, { required, since: null, canReview: true, reviews },
+    { reviewedFiles: keptFiles(kept).read })).lockfiles[0].added[0]
+  const changed = ['index.js', 'package.json']
+  const covering = (reviewer, time, base = null) => passing(pkg, reviewer, base, { full: false, changed, accepted: changed, time })
+  const shrunk = (reviewer, time, base = null) => passing(pkg, reviewer, base, { full: false, changed, accepted: ['package.json'], time })
+  const passed = strip(unreach(pkg))
+
+  assert.deepEqual(await judged([covering('u1', 1), covering('u2', 2)], 2), { ...passed, reviews: 2, reviewers: [by('u1'), by('u2')] }, 'two reviewers, two required')
+  assert.deepEqual(await judged([covering('u1', 1), covering('u1', 2, '0.9.0')], 2), { ...passed, reviews: 1, reviewers: [by('u1')] }, 'one reviewer\'s two count once')
+  assert.deepEqual(await judged([covering('u1', 1), shrunk('u1', 2, '0.9.0')]), { ...passed, reviews: 0, reviewers: [by('u1', 'accept', false)] },
+    'their latest, of another comparison, accepting index.js no more, the earlier one passes it no more')
+  assert.deepEqual(await judged([passing(pkg, 'u1'), shrunk('u1', 2, '0.9.0')]), { ...passed, reviews: 0, reviewers: [by('u1', 'accept', false)] }, 'nor an earlier full one')
+  assert.deepEqual(await judged([shrunk('u1', 1), covering('u1', 2, '0.9.0')]), { ...passed, reviews: 1, reviewers: [by('u1')] }, 'their latest covering it passes it')
+  assert.deepEqual(await judged([shrunk('u1', 1), passing(pkg, 'u1', null, { time: 2 })]), { ...passed, reviews: 1, reviewers: [by('u1')] }, 'as their latest full one does')
+  assert.deepEqual(await judged([covering('u1', 1, '0.8.0')]), { ...passed, reviews: 0, reviewers: [by('u1', 'accept', false)] }, 'one against a version it never was passes it not')
+})
+
+test('beside a stasis.config.json, a version its lockfile alone asks a review of passes by a partial review accepting its package.json', async () => {
+  const pkg = at('pkg', '1.0.0', { unreached: true })
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [pkg], locked: [pkg] }] }
+  const judged = async (accepted, more = {}) => (await reviewedDependencies(told, { required: 1, since: null, canReview: true,
+    reviews: [passing(pkg, 'u1', null, { full: false, changed: ['index.js', 'package.json'], accepted })] }, more)).lockfiles[0].added[0]
+  assert.deepEqual(await judged(['package.json']), { ...strip(pkg), reviews: 1, reviewers: [by('u1')] })
+  assert.deepEqual(await judged(['index.js']), { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'accept', false)] }, 'not accepting package.json')
+  assert.deepEqual(await judged(['package.json'], { reviewed: { lookup: () => Promise.resolve(false) } }), { ...strip(pkg), reviews: 0, reviewers: [by('u1', 'accept', false)] },
+    'where the host registers reviewed dependencies, it doesn\'t')
 })
 
 test('a version added locked with another integrity too is judged, by each, against the versions it was, never another', async () => {
@@ -1037,6 +1125,52 @@ test('a review holding to a stasis.config.json tells what its entries reach, of 
   const pulled = (await pull()).body
   assert.deepEqual(pulled.lockfiles.map(dir => [marks(dir.added), marks(dir.unreviewed), marks(dir.unsupported)]),
     [[[['left-pad', false], ['ms', false]], [['kept', true]], [['mine', true]]], [[['left-pad', false], ['ms', false]], [], []]], 'a pull request\'s too, those it adds reached')
+})
+
+test('where triage alone decides, a version a stasis.config.json reaches is held to the files its reviews showed, of the default branch and of a pull request: one installed otherwise can\'t be reviewed; one whose files match passes by a partial review accepting those reached and package.json, as one its lockfile alone asks for by one accepting package.json', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const users = await people(db)
+  const behind = []
+  const track = work => { behind.push(work) }
+  const send = api(db, users, { track })
+  const files = { ...PULL.files, [head]: { ...PULL.files[head], 'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) } }
+  github(t, { ...PULL, files, graphql: body => body.query.includes('defaultBranchRef') ? { repository: { defaultBranchRef: { target: { oid: head } } } } : {} })
+  const index = name => ({ 'index.js': sri(`${name} index`) })
+  lockfileBuilds(t, commit => commit === head ? [{ name: 'ms', version: '2.1.3', integrity: sri('ms@2.1.3'), files: index('ms') },
+    { name: 'left-pad', version: '1.3.0', integrity: sri('left-pad@1.3.0'), files: index('left-pad') }] : [])
+  const setting = paths => send('/api/admin/repositories/dependency-review', { body: { repoId: 1, enabled: true, required: 1, since: null, lockfiles: { mode: 'include', paths } } })
+  await setting(['stasis.config.json'])
+  const branch = async (asking = send) => (await asking('/api/admin/repositories/branch-dependencies?repoId=1')).body
+  const pull = async () => (await send(`/api/admin/repositories/pull-dependencies?${new URLSearchParams({ repoId: '1', number: '5', review: '1' })}`)).body
+  for (const ask of [branch, pull]) {
+    await ask()
+    while (behind.length > 0) await behind.shift()
+  }
+  // As reviews showed them: ms's as Stasis installs it; left-pad's index.js otherwise.
+  await reviewedFileStore(db).write(reviewedFilesKey(context('ms', '2.1.3')), { ...index('ms'), 'lib/unused.js': sri('unused'), 'package.json': sri('ms manifest') }, Date.now())
+  await reviewedFileStore(db).write(reviewedFilesKey(context('left-pad', '1.3.0')), { 'index.js': sri('npm\'s left-pad index'), 'package.json': sri('left-pad manifest') }, Date.now())
+  await publish(db, users.alice, context('ms', '2.1.3'), ['one'], { files: ['index.js', 'lib/unused.js', 'package.json'], checked: ['index.js', 'package.json'] })
+  await publish(db, users.alice, context('left-pad', '1.3.0'), ['one'])
+  const differs = { name: 'left-pad', version: '1.3.0', source: 'registry', unsupported: 'files' }
+  const stasis = (await branch()).lockfiles[1]
+  assert.deepEqual([stasis.paths, stasis.unreviewed, stasis.unsupported], [['stasis.config.json'], [], [differs]],
+    'ms passed by alice\'s partial review, lib/unused.js, which Stasis doesn\'t reach, left unchecked; left-pad, installed otherwise, can\'t be reviewed, her full review passing it no more')
+  const pulled = (await pull()).lockfiles[0]
+  assert.deepEqual([pulled.paths, pulled.added], [['stasis.config.json'], [differs, { name: 'ms', version: '2.1.3', source: 'registry', reviews: 1, reviewers: [by('alice')] }]], 'what the pull request adds')
+
+  // Beside its lockfile, both held to: those Stasis reaches as there, kept, which only its package manager asks for, passed by a review accepting its package.json.
+  await setting(['stasis.config.json', 'package-lock.json'])
+  await publish(db, users.alice, context('kept', '1.0.0'), ['one'], { files: ['index.js', 'package.json'], checked: ['package.json'] })
+  const both = await branch()
+  assert.deepEqual(both.lockfiles.map(dir => [dir.paths, dir.unreviewed.map(pkg => pkg.name), dir.unsupported.map(pkg => [pkg.name, pkg.unsupported])]),
+    [[['package-lock.json'], [], [['mine', 'git'], ['left-pad', 'files']]], [['stasis.config.json'], [], [['left-pad', 'files']]]])
+
+  // Where the host registers reviewed dependencies, none of it: left-pad passed by its full review, its files not held to; the partial ones counting for nothing.
+  const host = api(db, users, { track, reviewedDependencies: { lookup: () => Promise.resolve(false) } })
+  const hosted = await branch(host)
+  assert.deepEqual(hosted.lockfiles.map(dir => [dir.unreviewed.map(pkg => [pkg.name, pkg.reviews]), dir.unsupported.map(pkg => pkg.name)]),
+    [[[['ms', 0], ['kept', 0]], ['mine']], [[['ms', 0]], []]])
 })
 
 test('the default branch\'s dependencies, read on a cold instance of what another kept, ask GitHub for none of its lockfiles nor its listing, nor its access again', async t => {
