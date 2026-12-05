@@ -1,8 +1,6 @@
-// Neon Postgres backend for the v1.objstore tables: the same `Handle` and
-// queries as the SQLite `openObjstore` in ./store.ts, in Postgres dialect
-// (`db` unset). `@neondatabase/serverless` is an OPTIONAL peer dep loaded
-// lazily. The byte plane is passed in: production pairs Neon with Vercel
-// Blob; tests may inject a local-FS backend.
+// Neon Postgres backend for the v1.objstore tables, behind the same `Handle` as
+// ./store.ts. The byte plane is injected: Vercel Blob in production, possibly
+// a local-FS backend in tests.
 
 import type { BlobBackend } from './blob.ts'
 import type { AllStmt, GetStmt, RunStmt } from '../db-stmt.ts'

@@ -1,9 +1,6 @@
-// Neon Postgres backend for `workspace_revision`: the same `Handle` as the
-// SQLite `openDb` in ./db.ts (with `db` unset), Postgres dialect on the wire.
-// `@neondatabase/serverless` is an optional peer dep, loaded lazily in
-// `openNeonDb` so a SQLite-only deployment never needs it. Uses
-// `sql.query(text, params)` throughout: the queries are composed strings, and
-// the 0.x function-call form was removed in the driver's 1.0.
+// Neon Postgres backend for `workspace_revision`, behind the same `Handle` as
+// ./db.ts. The optional peer dep loads lazily in `openNeonDb`; queries go via
+// `sql.query(text, params)` since driver 1.0 removed the 0.x function-call form.
 
 import type { AllStmt, GetStmt, RunStmt } from './db-stmt.ts'
 import { type CommitResult, type Handle, type RevisionInsert, type RevisionRow, isUniqueViolation } from './db.ts'
@@ -16,11 +13,9 @@ import {
 // Re-exported for the objstore Neon plane (./objstore/store-neon.ts).
 export { num, numOrNull }
 
-// Minimal structural type for the `neon()` callable (the peer dep's own
-// types may be absent). `transaction` pipelines `BEGIN; …; COMMIT` in one
-// round-trip, so a batch applies atomically. It is typed against the query
-// promise so passing a non-query promise is a compile error, not an opaque
-// driver rejection.
+// Structural type for `neon()` (the peer dep's types may be absent).
+// `transaction` pipelines BEGIN…COMMIT in one round-trip; typing it against the
+// query promise makes a non-query argument a compile error, not a driver rejection.
 type NeonQueryPromise = ReturnType<NeonQueryCall>
 type NeonQueryCall = (queryText: string, params?: readonly unknown[]) => Promise<unknown[]>
 export type NeonSql = {
@@ -51,12 +46,9 @@ export async function assertDurableSyncCommit(sql: NeonSql): Promise<void> {
   }
 }
 
-// One statement per element: Neon's HTTP transport has no multi-statement
-// exec. BIGINT so long-lived workspaces can't overflow `seq` / `created_at`.
-// STRICT-equivalent typing is Postgres' default, but the keyframe CHECK is
-// still needed (as on SQLite): a direct `keyframe = 2` write would coerce to
-// 0 and diverge from the signed canonical. No separate (workspace_tag, id)
-// index: Postgres' UNIQUE constraint already builds one.
+// One statement per element: Neon's HTTP transport has no multi-statement exec.
+// BIGINT so `seq` / `created_at` can't overflow. Keyframe CHECK as on SQLite (see
+// db.ts); no (workspace_tag, id) index, since UNIQUE already builds one.
 const SCHEMA_PG = [
   `CREATE TABLE IF NOT EXISTS workspace_revision (
      workspace_tag TEXT NOT NULL,
@@ -115,12 +107,9 @@ function buildRevisionById(sql: NeonSql): GetStmt<[string, string], RevisionRow>
   } }
 }
 
-// Atomic commit with NO advisory lock. The gated INSERT reads head and
-// MAX(seq) from one READ COMMITTED statement snapshot, so a cross-replica
-// racer either computes the same seq and hits the (workspace_tag, seq) PK
-// (→ recovery → stale-base) or sees the advanced head and inserts nothing
-// (→ stale-base); never a fork. PGlite is single-connection, so this
-// argument still lacks a real two-connection Postgres test.
+// No advisory lock: the gated INSERT reads head and MAX(seq) in one statement
+// snapshot, so a cross-replica racer hits the (tag, seq) PK or sees the new head
+// (stale-base either way, never a fork). PGlite tests can't exercise two connections.
 function tryCommitNeon(sql: NeonSql): (input: RevisionInsert) => Promise<CommitResult> {
   return async ({ tag, id, base, keyframe, nonce, ciphertext, signature }) => {
     let results: unknown[][]

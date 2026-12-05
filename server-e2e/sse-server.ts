@@ -1,20 +1,6 @@
-// SSE+POST fallback for clients that can't establish a WebSocket upgrade
-// (proxies that strip `Upgrade: websocket`, HTTP/1.0 intermediaries). Same
-// JSON message protocol as the WS plane; upstream frames ride HTTP POSTs.
-//
-//   POST /api/sync/sse  body { id?, password?, frames? }
-//     → 200 text/event-stream. A fresh session's first event is named
-//       `session` and carries the continuation token; the protocol
-//       `challenge` frame follows as a default-named `data:` event.
-//
-// Each POST's response replaces the previous one as the session's downstream.
-// An unknown `id` (another replica picked up the POST, or it expired) mints a
-// fresh session and the client re-sends its signed subscribes, so any replica
-// can serve any POST. POSTs only: a long-lived GET would pin one replica.
-//
-// The id is a live bearer capability (it inherits the session's operator-auth
-// flag), so it rides the body, never the URL, to stay out of access logs. The
-// legacy `?id=` query form is still accepted for older client bundles.
+// SSE+POST fallback for clients whose proxies block the WebSocket upgrade: the
+// same JSON protocol, with upstream frames riding POSTs and each POST's response
+// replacing the previous one as the session's downstream.
 
 import type { IncomingMessage as HttpRequest, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
@@ -25,10 +11,9 @@ import { errMsg, randomId, writeJsonError } from './util.ts'
 
 export const SSE_OPEN_PATH = '/api/sync/sse'
 
-// Each tick writes a `:` comment to every open downstream so proxies don't
-// idle-close it (nginx defaults to ~60s). Sessions are reaped on their
-// response `close` (see SseSession's TCP keepalive), not by this sweep; a
-// buffering proxy that outlives its client leaves the session to `maxSessions`.
+// Writes a `:` comment to each open downstream so proxies don't idle-close it
+// (nginx ~60s). Sessions are reaped on response `close`, not here; a buffering
+// proxy that outlives its client leaves the session to `maxSessions`.
 const KEEPALIVE_SWEEP_MS = 30_000
 
 export type SseServerDeps = {
@@ -145,7 +130,8 @@ export function installSseServer(deps: SseServerDeps): SseServer {
           return
         }
       }
-      // Body `id` wins over the legacy query carrier.
+      // The id is a bearer capability (it inherits operator auth), so it rides the
+      // body to stay out of access logs; `?id=` is a legacy fallback.
       const sid = parseSid(body.id) ?? sidFromUrl
       // Attach before writing headers: if the attach fails, `res` is still
       // header-free for createSession (no ERR_HTTP_HEADERS_SENT).
@@ -157,6 +143,8 @@ export function installSseServer(deps: SseServerDeps): SseServer {
           session = existing
         }
       }
+      // Unknown or expired id (e.g. another replica served the last POST): a
+      // fresh session, and the client re-sends its signed subscribes.
       if (!session) {
         session = createSession(res, req)
         if (!session) {
@@ -183,7 +171,8 @@ export function installSseServer(deps: SseServerDeps): SseServer {
     const [path, query] = req.url.split('?', 2)
     if (path !== SSE_OPEN_PATH) return false
     if (req.method !== 'POST') {
-      // `connection: close` so a probing client can't pipeline more 405s.
+      // POST only: a long-lived GET would pin one replica. `connection: close`
+      // so a probing client can't pipeline more 405s.
       writeJsonError(res, 405, 'method-not-allowed', { 'allow': 'POST', 'connection': 'close' })
       return true
     }

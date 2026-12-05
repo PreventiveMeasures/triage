@@ -1,14 +1,6 @@
-// HTTP plane for the v1.objstore extension, under
-// `/api/objstore/{workspaceTag}/{resourceTag}`:
-//
-//   PUT  — raw ciphertext body; `Authorization: Bearer <put-token>` binds
-//          (workspaceTag, resourceTag, stagingId, expectedLength). Streams the
-//          body to staging, commits (version-CAS, no lock), broadcasts
-//          `objstore-put`, replies 200.
-//   GET  — `Authorization: Bearer <get-token>` binds (workspaceTag,
-//          resourceTag, version, incarnation). A token for a snapshot that's
-//          no longer live is a 404.
-//   POST — signature-authed token mint; see ./rest-mint.ts.
+// HTTP byte plane for v1.objstore at `/api/objstore/{workspaceTag}/{resourceTag}`:
+// bearer-token PUT (stream to staging, then commit) and GET (404 once the token's
+// snapshot is no longer live); POST mints tokens (./rest-mint.ts).
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
@@ -52,10 +44,9 @@ export type ObjstoreRestDeps = {
   debug: boolean
 }
 
-// A put-token is reusable for its whole TTL, so overlapping PUTs replaying it
-// (retry, proxy re-issue) would stream into the SAME staging file and clobber
-// each other. This admits one in-flight upload per staging id (per process);
-// it is not a commit lock — commits stay lock-free on the version-CAS.
+// A put-token is reusable for its TTL, so overlapping PUTs (retry, proxy re-issue)
+// would clobber one staging file. One in-flight upload per staging id (per
+// process); not a commit lock: commits stay lock-free on the version-CAS.
 const inFlightSids = new Set<string>()
 
 // Base64url segments; the query is ignored (tokens ride the Authorization

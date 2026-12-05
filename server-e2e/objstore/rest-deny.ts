@@ -1,7 +1,6 @@
-// JSON response helpers for the objstore REST plane (./rest.ts +
-// ./rest-mint.ts). Failures use one `{ error: <reason> }` envelope; reasons
-// are documented in server-e2e/README.md. Unauthenticated callers only ever
-// see 400/401/404, which gives a probe nothing it couldn't already enumerate.
+// JSON helpers for the objstore REST plane: one `{ error: <reason> }` envelope
+// (reasons in server-e2e/README.md). Unauthenticated callers only see
+// 400/401/404, which gives a probe nothing it couldn't already enumerate.
 
 import type { ServerResponse } from 'node:http'
 

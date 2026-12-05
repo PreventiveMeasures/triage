@@ -1,7 +1,6 @@
-// Wires the v1.objstore module around a pre-opened storage handle (SQLite or
-// Neon): picks the bearer-token secret, starts the orphan reaper, and returns
-// the WS handlers, REST deps and a reaper teardown for shutdown (called
-// before the shared DB handle closes).
+// Wires v1.objstore around a pre-opened SQLite or Neon handle: token secret,
+// orphan reaper, WS handlers and REST deps. The returned reaper teardown must
+// run before the shared DB handle closes.
 
 import type { WebSocket } from 'ws'
 import type { Handle } from './store.ts'

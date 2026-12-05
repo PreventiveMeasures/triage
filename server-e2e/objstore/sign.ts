@@ -1,7 +1,6 @@
-// Canonical bytes + Ed25519 verifiers for the v1.objstore extension.
-// Domain prefixes are distinct from triage-sync's so a captured save
-// / subscribe signature can't be replayed as a PUT / DELETE / LIST
-// / FETCH and vice versa.
+// Canonical bytes + Ed25519 verifiers for v1.objstore. Its domain prefixes differ
+// from triage-sync's, so a captured save / subscribe signature can't be replayed
+// as an objstore op or vice versa.
 
 import { encodeUtf8 } from '../../common/utf8.js'
 import { verifyEd25519 } from '../sign.ts'
@@ -55,13 +54,9 @@ function orEmpty(v: unknown): string {
   return v == null ? '' : String(v)
 }
 
-// Newline-joined fields after the domain prefix (same construction as
-// triage-sync's canonicalSave); newlines can't occur in base64url or integer
-// fields, so the framing is unambiguous.
-//
-// WS canonicals bind the per-connection challenge nonce so a captured frame
-// can't be replayed on another connection (e.g. a delete whenever versions
-// realign, since they restart at 1).
+// Newline-joined like canonicalSave; base64url and integer fields can't contain
+// newlines, so framing is unambiguous. The connection nonce blocks replay on
+// another connection (e.g. a captured delete once versions realign at 1).
 function canonicalObjstorePut(msg: ObjstorePutBeginMsg, connectionNonce: string): Uint8Array<ArrayBuffer> {
   return encodeUtf8([
     OBJSTORE_PUT_DOMAIN,

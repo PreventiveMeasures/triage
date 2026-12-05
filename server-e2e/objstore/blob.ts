@@ -1,23 +1,11 @@
-// Byte-plane abstraction for the v1.objstore module: the DB plane
-// (./store.ts) holds the metadata rows, a BlobBackend holds the bytes.
-// Implementations: ./blob-fs.ts (local FS) and ./blob-vercel.ts (Vercel Blob).
-//
-// Live blobs are CONTENT-ADDRESSED at `${tag}/${contentHash}.bin`, so they're
-// immutable and a row's `content_hash` names its blob. Only the reaper's GC
-// unlinks live blobs (deferred so it can't race a commit's promote→CAS
-// window or an in-flight GET; see reaper.ts).
-//
-// Crash-safety contract every backend MUST preserve, so a crash leaves at
-// most a stranded (reaper-cleaned) blob, never a row pointing at nothing:
-//   PUT commit:  bytes durable in staging → promote → DB write
-//   DELETE:      DB write (the reaper GCs the now-unreferenced blob)
+// Byte-plane interface for v1.objstore: ./store.ts holds the metadata rows, a
+// BlobBackend (./blob-fs.ts, ./blob-vercel.ts) holds the bytes.
 
 import type { Readable, Writable } from 'node:stream'
 
-// Streaming writer for a staging slot. The caller must end `writable`
-// (e.g. via pipeline()) before `finalize()`. `abort` resolves only once
-// the upload has really torn down: the REST layer MUST await it before
-// cleanup, or a late upload chunk could recreate the deleted staging blob.
+// The caller must end `writable` (e.g. via pipeline()) before `finalize()`.
+// `abort` resolves only once the upload has torn down; the REST layer MUST await
+// it before cleanup, or a late chunk could recreate the deleted staging blob.
 export type StagingWriter = {
   writable: Writable
   finalize(): Promise<void>
@@ -32,14 +20,16 @@ export type LiveReader = {
   close(): Promise<void>
 }
 
-// A missing blob is always `unavailable` (503), never a 404: the REST layer
-// has already confirmed the live row, so absent bytes are a transient desync
-// the client retries. `detail` is a short non-sensitive cause tag (e.g.
-// 'fs-enoent') logged so operators can tell a GC'd blob from a read fault.
+// A missing blob is `unavailable` (503), never 404: the live row was already
+// confirmed, so absent bytes are a transient desync the client retries. `detail`
+// is a non-sensitive cause tag (e.g. 'fs-enoent') logged for operators.
 export type OpenLiveResult =
   | { ok: true; reader: LiveReader }
   | { ok: false; reason: 'unavailable'; detail?: string }
 
+// Every backend MUST keep this order so a crash leaves at most a stranded
+// (reaper-cleaned) blob, never a row pointing at nothing: PUT = durable staging
+// → promote → DB write; DELETE = DB write, then the reaper GCs the blob.
 export type BlobBackend = {
   // FS creates the staging dir; blob stores have no folders (no-op).
   ensureWorkspace(tag: string): Promise<void>
@@ -60,12 +50,13 @@ export type BlobBackend = {
   // Idempotent: "already gone" MUST count as success (abortPut retries and
   // the reaper race concurrent ops on the same key).
   unlinkStaging(tag: string, stagingId: string): Promise<void>
+  // Reaper-only, after its grace window, so it can't race a commit's
+  // promote→CAS window or an in-flight GET.
   unlinkLive(tag: string, contentHash: string): Promise<void>
 
-  // Reaper enumeration. `listWorkspaceTags` returns every tag with any live
-  // or staging state (whole-workspace deletes leave residue the live table no
-  // longer lists). `listLiveBlobs` carries each blob's last-modified time for
-  // the GC grace window. Hashes / staging ids are returned without `.bin`.
+  // Reaper enumeration (ids without `.bin`). Tags cover all live / staging state,
+  // including residue of whole-workspace deletes the live table no longer lists;
+  // `modifiedMs` feeds the GC grace window.
   listWorkspaceTags(): Promise<string[]>
   listLiveBlobs(tag: string): Promise<Array<{ hash: string; modifiedMs: number }>>
   listStagingIds(tag: string): Promise<string[]>

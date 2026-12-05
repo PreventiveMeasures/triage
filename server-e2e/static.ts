@@ -1,14 +1,6 @@
-// Static-file plane for the UI bundle `build.js build` writes to `out/`.
-// Files are read once at boot into a map keyed by basename; the request URL
-// is only ever a map key, never joined with a filesystem path, so there is no
-// path-traversal surface (`..`, encoded slashes etc. just miss and 404).
-//
-// Text entries get pre-computed brotli + gzip, chosen per Accept-Encoding
-// (with `Vary`). One ETag (SHA-256 of the identity bytes) serves every
-// encoding, since `Vary` keeps cache buckets per encoding. HTML
-// `<link rel="(module)preload">` tags are lifted into a `Link` header (so
-// sub-resource fetches start a round-trip earlier) and stripped from the
-// served body, which is what the ETag and compression cover.
+// Serves the UI bundle `build.js build` writes to `out/`, read once at boot into
+// a map keyed by basename. The URL is only ever a map key, never joined into a
+// filesystem path, so there's no path-traversal surface.
 
 import type { IncomingMessage as HttpRequest, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
@@ -30,11 +22,9 @@ const CONTENT_TYPE: Record<string, string> = {
 // Text types only: already-compressed binaries (PNG, WOFF2) gain nothing.
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.svg', '.webmanifest'])
 
-// `nosniff` stops a browser sniffing the octet-stream fallback or an SVG
-// into something script-executable. COOP severs `window.opener` from
-// cross-origin popups; COEP `require-corp` is safe only because the bundle is
-// fully same-origin (switch to `credentialless` if that changes). No CSP
-// here: HTML pages carry their own `<meta>` policy (see StaticEntry.csp).
+// `nosniff` stops sniffing the octet-stream fallback or an SVG into script. COEP
+// `require-corp` is safe only while the bundle is fully same-origin (else use
+// `credentialless`). CSP is per entry: HTML carries its own `<meta>` policy.
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -126,6 +116,8 @@ function buildEntry(staticDir: string, name: string, deepviewScanServer: string 
     link = extracted.link
     if (link != null) identity = Buffer.from(extracted.html, 'utf8')
   }
+  // Over the served (preload-stripped) bytes; one ETag serves every encoding
+  // because `Vary: accept-encoding` keeps cache buckets per encoding.
   const etag = `"${createHash('sha256').update(identity).digest('hex').slice(0, 32)}"`
   const isCompressible = COMPRESSIBLE.has(ext)
   // Quality 9 bounds boot-time work, including on serverless cold starts.
@@ -143,11 +135,9 @@ function buildEntry(staticDir: string, name: string, deepviewScanServer: string 
   return { type, etag, identity, gzip, br, link, csp }
 }
 
-// Lifts `rel="preload"` / `rel="modulepreload"` `<link>` tags into an RFC 8288
-// Link header value and strips them (with trailing whitespace) from the
-// body. Tags inside comments, `<script>` or `<noscript>` stay put: lifting
-// those would start fetches the author didn't want. Heuristic, not an HTML
-// parser; the build emits clean tags.
+// Lifts preload / modulepreload `<link>`s into an RFC 8288 Link header (fetches
+// start a round-trip earlier) and strips them from the body; ones in comments,
+// `<script>` or `<noscript>` stay put. A heuristic: the build emits clean tags.
 function extractPreloadLinks(html: string): { html: string, link: string | null } {
   const links: string[] = []
   const skip = findSkipRanges(html)

@@ -1,20 +1,12 @@
-// Short-TTL bearer tokens for the v1.objstore REST plane. Minted after a
-// signature-verified fetch / put-begin (WS or REST mint) and presented as
-// `Authorization: Bearer …` on the HTTP GET / PUT; the workspace seed never
-// reaches the byte-transfer request.
-//
-// Format: `${b64url(payloadJson)}.${b64url(hmac)}`
-//   PUT  → { op: 'put', tag, res, sid, len, exp }
-//   GET  → { op: 'get', tag, res, ver, inc, exp }
-// HMAC-SHA-256 over the base64url payload with a 32-byte secret.
-//
-// A PUT is effectively single-use: commit drops the staging row its `sid`
-// names. A GET is reusable within the TTL, which only ever exposes AEAD
-// ciphertext the relay can't read.
+// Short-TTL HMAC bearer tokens for the v1.objstore REST GET / PUT, minted after a
+// signature-verified fetch / put-begin so the workspace seed never reaches the
+// byte transfer. A PUT token is single-use in effect: commit drops its staging row.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 
+// A GET token is reusable within the TTL; it only ever exposes AEAD ciphertext
+// the relay can't read.
 const DEFAULT_TOKEN_TTL_MS = 5 * 60 * 1000
 
 export type PutTokenPayload = {

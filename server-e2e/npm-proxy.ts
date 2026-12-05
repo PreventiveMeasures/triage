@@ -1,8 +1,6 @@
-// Same-origin proxy for the npm registry's bulk advisories endpoint
-// (`POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk`).
-// The registry doesn't emit CORS headers for arbitrary callers, so the
-// browser can't call it directly; the relay forwards the body verbatim.
-// Non-browser callers that omit Origin are allowed, like every /api/* route.
+// Same-origin proxy for the npm registry's bulk advisories endpoint, which
+// sends no CORS headers for arbitrary callers; the body is forwarded verbatim.
+// Callers that omit Origin are allowed, like every /api/* route.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
@@ -80,10 +78,9 @@ async function readRequestBody(req: IncomingMessage): Promise<Buffer | null> {
 
 async function handleNpmAdvisories(req: IncomingMessage, res: ServerResponse, debug: boolean): Promise<void> {
   if (req.method !== 'POST') { deny(res, 405, 'method-not-allowed'); return }
-  // One controller covers both a hung upstream and a client that closes
-  // mid-fetch (including during the body upload), so a stranded call can't
-  // hold the SIGTERM drain open. Listen on `res` close, not `req`: the
-  // request's `close` fires as soon as its body is drained, even on success.
+  // One controller aborts on a hung upstream or a client gone mid-fetch, so a
+  // stranded call can't hold the SIGTERM drain open. Watch `res` close: `req`'s
+  // fires as soon as its body is drained, even on success.
   const controller = new AbortController()
   const timer = setTimeout(() => { try { controller.abort() } catch {} }, NPM_ADVISORIES_TIMEOUT_MS)
   const onResClose = (): void => {

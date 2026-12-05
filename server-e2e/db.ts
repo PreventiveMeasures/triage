@@ -1,15 +1,6 @@
-// SQLite-backed revision storage. Two columns identify a revision:
-//   `seq`  monotonic per workspace_tag, server-assigned at insert; drives
-//          chain ordering and `from`-cutoff filtering.
-//   `id`   SHA-256 of the canonical save bytes, base64url. Client and server
-//          derive it from the same input, so the server can't relabel
-//          revisions; UNIQUE (workspace_tag, id) makes retransmits idempotent.
-// `base` is the previous revision's `id` (null for a workspace's first).
-// `keyframe` (0 / 1) is covered by the signature, so the stored value always
-// matches the signed canonical; keyframes are catch-up roots for from=null.
-//
-// `node:sqlite` is synchronous; the Handle wraps each statement so call sites
-// `await` uniformly across backends.
+// SQLite-backed revision storage. `seq` (server-assigned per workspace_tag)
+// orders the chain; `id` is the base64url SHA-256 of the canonical save bytes,
+// derived identically by client and server, so the server can't relabel revisions.
 
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -21,11 +12,9 @@ import {
   mapRevisionRow, toSqlitePlaceholders,
 } from './db-revision-sql.ts'
 
-// STRICT enforces column types but not value ranges: `keyframe = 2` would be
-// accepted and then coerced to 0 by mapRevisionRow, diverging from the signed
-// canonical. The CHECK closes that (the Neon schema has the same one).
-// Shared by CREATE TABLE and the migrateAddKeyframeCheck rebuild so the two
-// can't drift.
+// STRICT checks types, not ranges: without the CHECK, `keyframe = 2` would be
+// stored, read back as 0 and diverge from the signed canonical. Shared with the
+// migrateAddKeyframeCheck rebuild so the two can't drift.
 const WORKSPACE_REVISION_DEF = `(
     workspace_tag TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -174,11 +163,9 @@ function openDbInner(db: DatabaseSync): SqliteHandle {
   return handle
 }
 
-// Rebuild the table to add the keyframe CHECK (create + copy + drop +
-// rename) in ONE transaction: if any row violates the CHECK, the copy fails,
-// the rebuild rolls back and the original table survives; openDb then
-// surfaces the error. No foreign key references this table, so the DROP
-// can't cascade.
+// One transaction: a row violating the CHECK fails the copy and rolls back,
+// leaving the original table for openDb to report. No foreign key references
+// this table, so the DROP can't cascade.
 function migrateAddKeyframeCheck(db: DatabaseSync): void {
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -248,11 +235,9 @@ export function commitRevision(handle: Handle, input: RevisionInsert): Promise<C
   return handle.tryCommit(input)
 }
 
-// One gated INSERT, no in-process lock. `node:sqlite` runs the statement to
-// completion without yielding, so its head check and MAX(seq) read one
-// snapshot: a racer either computes the same seq and hits the PK (→ recovery
-// → stale-base) or sees the new head and inserts nothing (→ stale-base).
-// The unique-violation catch backstops the unsupported multi-connection case.
+// No in-process lock: `node:sqlite` runs the gated INSERT without yielding, so a
+// racer either hits the seq PK or sees the new head (stale-base either way). The
+// unique-violation catch backstops the unsupported multi-connection case.
 export async function commitRevisionSqlite(
   handle: Handle,
   { tag, id, base, keyframe, nonce, ciphertext, signature }: RevisionInsert,
@@ -275,10 +260,9 @@ export async function commitRevisionSqlite(
     return { kind: 'stale-base', head: headRow?.id ?? null }
   } catch (err) {
     if (!isUniqueViolation(err)) throw err
-    // If our id is in the chain, report `inserted` so peers still get the
-    // broadcast: we can't tell "we inserted but the driver reported a
-    // violation" from "a sibling committed the same id", and clients dedup
-    // by content-addressed id either way.
+    // Our id in the chain → `inserted`, so peers still get the broadcast: "we
+    // inserted but the driver threw" and "a sibling committed the same id" look
+    // alike, and clients dedup by content-addressed id either way.
     if (await handle.revisionExists.get(tag, id)) return { kind: 'inserted' }
     const newHeadRow = await handle.headFor.get(tag)
     return { kind: 'stale-base', head: newHeadRow?.id ?? null }

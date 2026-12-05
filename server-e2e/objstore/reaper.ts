@@ -1,23 +1,13 @@
-// Orphan reaper / GC for the v1.objstore byte plane, backend-agnostic via
-// `handle.blob.*`. Two passes, neither taking a lock:
-//   1. Unreferenced live blobs: GC a content-addressed blob once NO live row
-//      references its hash AND it's older than the grace window (one staging
-//      TTL). The grace protects a commit between promote and CAS, whose blob
-//      isn't referenced yet; a live-set re-read before each unlink catches a
-//      CAS that landed mid-sweep.
-//   2. Stale staging: drop rows older than the TTL via an atomic conditional
-//      delete (a just-refreshed upload can't match), then unlink their blobs;
-//      also unlink staging blobs that have no row.
-// Multi-replica deploys run reapers concurrently; idempotent unlinks plus the
-// above keep that safe.
+// Lock-free orphan reaper / GC for the v1.objstore byte plane. Reapers on
+// several replicas can run concurrently: unlinks are idempotent and each
+// deletion is re-checked or CAS-gated against the DB.
 
 import { type Handle, STAGING_TTL_MS_DEFAULT, isValidContentHash, isValidStagingId, isValidTag } from './store.ts'
 import { debugId, debugTag } from '../util.ts'
 
-// Unlink IFF the hash is well-formed (never touch foreign files), the blob is
-// past the grace window, and — re-read right before the unlink — no live row
-// references it. Keyed on the hash, not the resource: that's all the blob
-// path carries, so no per-resource lock could cover it.
+// Unlink IFF the hash is well-formed (never foreign files), the blob is past the
+// grace window (covering a commit between promote and CAS), and a re-read right
+// before the unlink shows no live row referencing it.
 async function gcBlobIfUnreferenced(
   handle: Handle, tag: string, hash: string, modifiedMs: number, now: number, grace: number,
 ): Promise<boolean> {
@@ -74,11 +64,9 @@ async function reapStaleStagingRows(handle: Handle, now: number, stagingTtlMs: n
   }
 }
 
-// Staging blobs whose row is gone (a crash between row drop and unlink, or a
-// failed unlink). The row lookup is per blob rather than a snapshot so a
-// concurrent beginPut's fresh row is seen; a same-sid collision between the
-// SELECT and the unlink is ~1/2^128. Lookup ignores resource_tag, so even a
-// row with a malformed resource_tag still pins its blob.
+// Staging blobs whose row is gone (crash or failed unlink). Rows are looked up
+// per blob, not snapshotted, so a concurrent beginPut's fresh row is seen; the
+// lookup ignores resource_tag, so a malformed one still pins its blob.
 async function reapOrphanedStagingFiles(handle: Handle, tag: string): Promise<void> {
   if (!isValidTag(tag)) return
   for (const stagingId of await handle.blob.listStagingIds(tag)) {

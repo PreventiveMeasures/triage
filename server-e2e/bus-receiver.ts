@@ -1,8 +1,6 @@
-// Cross-instance bus receiver: maps a `BusMessage` from the Postgres
-// LISTEN/NOTIFY channel into a local wire broadcast. Hint-only kinds (rev,
-// objput) re-fetch the row from the shared DB; objdel is self-contained.
-// Broadcasts have no `except`: the originator is on another instance, and
-// its own instance already did the local fan-out.
+// Turns a cross-instance `BusMessage` (Postgres LISTEN/NOTIFY) into a local
+// wire broadcast. No `except`: the originator is on another instance, which
+// already did its own local fan-out.
 
 import type { Handle as DbHandle } from './db.ts'
 import { type Handle as ObjstoreHandle, getLive, objectMetaWire } from './objstore/store.ts'

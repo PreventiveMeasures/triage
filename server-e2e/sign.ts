@@ -1,11 +1,6 @@
-// Ed25519 signature verification for incoming wire messages. The canonical
-// payloads match the client's (client/sync-crypto.js) byte for byte:
-//   save:      `<domain>\n<pubkey>\n<base>\n<keyframe>\n<nonce>\n<ciphertext>`
-//   subscribe: `<domain>\n<pubkey>\n<from>\n<connectionNonce>`
-// Binding `keyframe` stops the server promoting / demoting a revision; `from`
-// stops a captured subscribe fast-forwarding another peer's cursor; the
-// per-socket `connectionNonce` stops replay from another connection. Distinct
-// domains keep a save signature from verifying as a subscribe and vice versa.
+// Ed25519 verification for incoming wire messages. Canonical payloads must match
+// the client's (client/sync-crypto.js) byte for byte; distinct domains keep a
+// save signature from verifying as a subscribe and vice versa.
 
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
@@ -42,10 +37,9 @@ function fromB64Url(str: string): Uint8Array<ArrayBuffer> {
   return Buffer.from(str, 'base64url') as Uint8Array<ArrayBuffer>
 }
 
-// `keyframe` is `'1'` only for `=== true`, matching handleSave's storage
-// rule; a truthy non-boolean would otherwise make canonical and storage
-// disagree. The type checks turn a would-be `String(...)` coercion (bytes no
-// client could reproduce) into a clean throw.
+// Binding `keyframe` stops the server promoting / demoting a revision; it's '1'
+// only for `=== true`, matching handleSave's storage rule. The type checks throw
+// rather than `String(...)`-coerce into bytes no client could reproduce.
 export function canonicalSave(
   { workspaceTag, base, keyframe, nonce, ciphertext }: SaveMsg,
 ): Uint8Array<ArrayBuffer> {
@@ -63,6 +57,8 @@ export function canonicalSave(
   ].join('\n'))
 }
 
+// Binding `from` stops a captured subscribe fast-forwarding another peer's
+// cursor; the per-socket `connectionNonce` stops replay on another connection.
 function canonicalSubscribe(
   { workspaceTag, from }: SubscribeMsg,
   connectionNonce: string,

@@ -1,7 +1,6 @@
-// Filesystem paths + durable-write primitives for the FS blob backend. Async
-// (`fs/promises`) so a slow disk can't stall the event loop. Live blobs are
-// named by content hash; tag / hash / staging id are base64url (validated in
-// store.ts), so no `..` traversal is reachable.
+// Paths + durable-write primitives for the FS blob backend, async so a slow disk
+// can't stall the event loop. Tag / hash / staging id are base64url (validated
+// in store.ts), so no `..` traversal is reachable.
 
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'

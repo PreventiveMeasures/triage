@@ -1,7 +1,6 @@
 // Async statement shapes shared by the revision and objstore Handles. The
-// `node:sqlite` driver is synchronous; these wrappers turn its sync throws
-// (constraint violation, bind error, closed DB) into Promise rejections so
-// callers can `await` / `.catch()` uniformly.
+// wrappers turn `node:sqlite`'s synchronous throws (constraint, bind, closed
+// DB) into rejections, so callers `await` / `.catch()` uniformly.
 
 import { type StatementSync } from 'node:sqlite'
 

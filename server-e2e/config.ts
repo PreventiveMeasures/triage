@@ -1,7 +1,6 @@
-// Boot configuration: parse + validate env vars and the optional
-// config.json into one `Config`, so a typo fails at startup rather than deep
-// in `node:net` or at the first token verification. Pure parsing: invalid
-// configuration throws (embedding hosts can recover); app.ts does the wiring.
+// Parses + validates env vars and the optional config.json into one `Config`,
+// so a typo fails at startup rather than deep in `node:net`. Invalid config
+// throws (embedding hosts can recover); app.ts does the wiring.
 
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'

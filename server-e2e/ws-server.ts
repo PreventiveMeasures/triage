@@ -1,7 +1,6 @@
-// WebSocket runtime: the per-connection handler (Peer setup, message
-// dispatch, close/error) and the server-driven heartbeat sweep. The SSE+POST
-// fallback (./sse-server.ts) drives `setupPeerConnection` with an
-// `SseSession` adapter, so both transports share one dispatcher.
+// WebSocket runtime: per-connection setup + dispatch and the heartbeat sweep.
+// The SSE+POST fallback drives `setupPeerConnection` through an `SseSession`
+// adapter, so both transports share one dispatcher.
 
 import type { WebSocket, WebSocketServer } from 'ws'
 import { Buffer } from 'node:buffer'
@@ -69,11 +68,9 @@ export function setupPeerConnection(socket: WebSocket, req: HttpRequest, deps: P
   // captured subscribe from another connection).
   send(socket, { type: 'challenge', nonce: peer.challenge })
   send(socket, { type: 'server-info', ...serverInfo })
-  // Frames are deliberately NOT serialized per socket: each spawns its own
-  // tracked handler, so multi-workspace clients multiplex without
-  // head-of-line blocking. Correctness rests on the gated-INSERT commit
-  // (db.ts) and the objstore version CAS, not an in-process lock; the fan-out
-  // is capped by `maxInflightPerSocket`.
+  // Frames aren't serialized per socket, so multi-workspace clients multiplex
+  // without head-of-line blocking. Correctness rests on the gated-INSERT commit
+  // and the objstore version CAS; `maxInflightPerSocket` caps the fan-out.
   socket.on('message', (data: Buffer, isBinary: boolean) => {
     // `wss.close()` stops new connections, but open sockets keep sending; a
     // handler spawned now could miss the drain and hit the closed DB.
@@ -145,10 +142,9 @@ export function installWsServer(deps: WsServerDeps): { heartbeatTimer: ReturnTyp
     setupPeerConnection(socket, req, deps)
   })
 
-  // Two-tick liveness: a socket that hasn't ponged since the previous tick is
-  // terminated. Idle sockets (dead tabs, NAT drops, hostile clients) would
-  // otherwise pin an FD for the hours-long kernel TCP keepalive.
-  // `ping` / `terminate` throw on a CLOSING socket; its close event cleans up.
+  // Terminate a socket that hasn't ponged since the last tick, so dead tabs / NAT
+  // drops don't pin an FD for hours of kernel TCP keepalive. `ping` / `terminate`
+  // throw on a CLOSING socket; its close event cleans up.
   const heartbeatTimer = setInterval(() => {
     for (const ws of wss.clients) {
       const peer = peers.get(ws)

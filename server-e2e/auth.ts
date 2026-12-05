@@ -1,10 +1,6 @@
 // Operator-side password gate (config.json). When configured, the FIRST
 // action against a never-before-seen workspace tag requires a connection
 // that completed the `authenticate { password }` handshake.
-//
-// Passwords are compared as HMAC-SHA-256 digests under a per-process random
-// key: fixed 32-byte digests leak no length, and any timing variance reveals
-// only HMAC bytes useless without the key. The raw password isn't retained.
 
 import type { WebSocket } from 'ws'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -40,6 +36,9 @@ export function createAuth(deps: {
   debug: boolean
 }): Auth {
   const { peers, password, send, debug } = deps
+  // Compare HMAC digests under a per-process key: fixed 32-byte digests leak no
+  // length, and timing variance only reveals HMAC bytes useless without the
+  // key. The raw password isn't retained.
   const PASSWORD_HMAC_KEY = new Uint8Array(randomBytes(32))
   const hmac = (value: string): Uint8Array<ArrayBuffer> =>
     new Uint8Array(createHmac('sha256', PASSWORD_HMAC_KEY).update(value, 'utf8').digest())

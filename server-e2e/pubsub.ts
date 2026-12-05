@@ -1,12 +1,6 @@
-// Cross-instance pub/sub for real-time broadcasts. The hub (./hub.ts) only
-// reaches peers on the same instance; behind a load balancer a commit on A
-// must also reach peers on B. SQLite mode is single-process, so it gets a
-// no-op. Neon mode uses Postgres LISTEN/NOTIFY on one long-lived `Client`
-// (the HTTP `neon()` callable is stateless and can't LISTEN).
-//
-// NOTIFY payloads cap at ~8 KB, so `rev` / `objput` messages carry only a
-// lookup hint and the receiver re-fetches the row; `objdel` inlines its data
-// because the row is already gone.
+// Cross-instance pub/sub, since the hub only reaches local peers. SQLite mode is
+// single-process (no-op); Neon mode uses LISTEN/NOTIFY on one long-lived
+// `Client`, as the stateless HTTP `neon()` callable can't LISTEN.
 
 import { randomBytes } from 'node:crypto'
 import { errStack } from './util.ts'
@@ -15,6 +9,8 @@ import { errStack } from './util.ts'
 // Postgres identifier.
 export const CHANNEL = 'triage_bus'
 
+// NOTIFY caps payloads at ~8 KB, so rev / objput are lookup hints (the receiver
+// re-fetches the row); objdel inlines its data since the row is gone.
 // `incarnation` is optional only for messages from older relay instances.
 export type BusMessage =
   | { kind: 'rev'; tag: string; id: string }

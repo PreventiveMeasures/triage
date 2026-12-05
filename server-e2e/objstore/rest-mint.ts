@@ -1,10 +1,6 @@
-// REST alternative to the WS `objstore-fetch` / `objstore-put-begin` /
-// `objstore-delete` handshakes, so these ops survive an SSE replica hop.
-// `POST /api/objstore/{tag}/{res}` with JSON `{ op, ts, signature, ... }`: the
-// workspaceTag IS the Ed25519 pubkey, so verification is self-contained, and
-// a timestamp + replay guard stands in for the connection nonce. fetch/put
-// return the same token shapes as the WS path. See server-e2e/README.md
-// "REST endpoints & tokens".
+// REST twin of the WS objstore fetch / put-begin / delete handshakes, so they
+// survive an SSE replica hop. A timestamp + replay guard stands in for the
+// connection nonce. See server-e2e/README.md "REST endpoints & tokens".
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'

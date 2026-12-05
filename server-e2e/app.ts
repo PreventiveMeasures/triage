@@ -1,32 +1,6 @@
 #!/usr/bin/env node
 // DeepView triage-sync relay server: WebSocket (or SSE+POST) front-end over a
-// SQLite or Neon store. Canonical signature payloads are in ./sign.ts.
-//
-//   server → client  challenge            { nonce } — frame #0, per-socket,
-//                                          bound into every subscribe signature
-//   client → server  workspace-save       { workspaceTag, base, keyframe,
-//                                          nonce, ciphertext, signature }
-//   client → server  workspace-subscribe  { workspaceTag, from, signature } —
-//                                          `from`: last applied revision id or null
-//   client → server  ping                 — heartbeat; server replies pong
-//   server → client  workspace-save-ack   { workspaceTag, base, id }
-//   server → client  workspace-save-error { workspaceTag, base, reason } — sent
-//                                          only after sig verify, so it only
-//                                          reaches a legitimate seed holder
-//   server → client  workspace-subscribed { workspaceTag, resources } — the
-//                                          handshake-complete ack
-//   server → client  workspace-state      { workspaceTag, revisions: [{ base,
-//                                          id, keyframe, nonce, ciphertext,
-//                                          signature }, ...] }
-//
-// Every signed message is verified against `workspaceTag` (a base64url Ed25519
-// public key) before any state mutation; bad shapes / signatures drop
-// silently. `nonce` and `ciphertext` are opaque to the server.
-//
-// A socket joins a tag's subscribers ONLY via a verified `workspace-subscribe`
-// (which binds the per-connection challenge). `workspace-save` never attaches
-// the sender: a replayed captured save would otherwise attach any connection
-// as a silent mirror.
+// SQLite or Neon store. Wire protocol: ./README.md; signed payloads: ./sign.ts.
 
 import { type WebSocket, WebSocketServer } from 'ws'
 import type { IncomingMessage, ServerResponse } from 'node:http'

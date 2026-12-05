@@ -1,18 +1,14 @@
-// Per-connection state for the SSE+POST fallback, mimicking the subset of
-// `ws.WebSocket` that setupPeerConnection, the hub and the lifecycle read
-// (`readyState` + constants, send / close / terminate / ping,
-// `bufferedAmount`, and the message / close / error events), so the shared
-// dispatcher can't tell the transports apart. Each session writes to the
-// latest POST's response; inbound frames arrive via `receiveMessage`.
+// One SSE+POST session, mimicking the slice of `ws.WebSocket` that
+// setupPeerConnection, the hub and the lifecycle use, so the shared dispatcher
+// can't tell the transports apart. Writes go to the latest POST's response.
 
 import { EventEmitter } from 'node:events'
 import type { Buffer } from 'node:buffer'
 import type { ServerResponse } from 'node:http'
 
-// TCP keepalive idle delay for the downstream socket. With no client ping, a
-// quiet session whose client vanished without a FIN surfaces only when the
-// kernel's probes fail (this delay plus the OS probe interval × count). Behind
-// a buffering proxy this probes the proxy hop, not the client.
+// TCP keepalive idle delay. With no client ping, a client gone without a FIN
+// surfaces only once the kernel's probes fail; behind a buffering proxy this
+// probes the proxy hop, not the client.
 const SOCKET_KEEPALIVE_MS = 30_000
 
 // One SSE event per frame; each line becomes its own `data:` field (the client
@@ -94,11 +90,9 @@ export class SseSession extends EventEmitter {
     this.write(`event: ${event}\n${dataLines(data)}\n\n`)
   }
 
-  // SSE has no close code, so a server-initiated close sends a `close` event
-  // carrying `{ code, reason }`; the client then skips its reconnect backoff.
-  // 'close' is emitted explicitly because wireResponse's listener ignores the
-  // later async res-close once readyState is CLOSED; without it the session
-  // map and hub subscriptions would leak.
+  // SSE has no close code, so send a `close` event with `{ code, reason }` (the
+  // client then skips its reconnect backoff). Emit 'close' ourselves: wireResponse
+  // ignores the later res-close once CLOSED, so the session map and hub would leak.
   close(code?: number, reason?: string): void {
     if (this.readyState === SseSession.CLOSED) return
     const res = this.currentRes

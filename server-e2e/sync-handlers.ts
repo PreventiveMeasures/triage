@@ -110,10 +110,9 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
     return revisions.map((r) => ({ ...r, keyframe: r.keyframe === 1 }))
   }
 
-  // Transport-agnostic save pipeline. `authRequired` is the new-workspace
-  // gate decision; `except` is the originating socket (WS), or null for REST,
-  // where the originator's echo on its subscription stream is an idempotent
-  // no-op on the client.
+  // Transport-agnostic save pipeline. `except` is the originating WS socket, or
+  // null for REST, where the originator's echo on its own stream is an
+  // idempotent no-op on the client.
   async function commitSave(msg: SaveMsg, authRequired: boolean, except: WebSocket | null): Promise<SaveOutcome> {
     // `base` null is the chain-root marker.
     if (!validTagSigBase(msg.workspaceTag, MAX_FIELD_LEN) || !validNonce(msg.nonce, MAX_FIELD_LEN) || !validCiphertextShape(msg.ciphertext) || !validTagSigBase(msg.signature, MAX_FIELD_LEN) || (msg.base != null && !validTagSigBase(msg.base, MAX_FIELD_LEN))) return { kind: 'rejected' }
@@ -238,10 +237,9 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
     const resume = pauseBroadcasts(socket)
     const lookup = { resume }
     lookups.set(tag, lookup)
-    // Acquire the replacement's pause before releasing its predecessor so
-    // buffered broadcasts cannot overtake the replacement snapshot. A hung
-    // obsolete read must not keep the whole socket paused. The hub's release
-    // is idempotent, so the old finally can still call it when the read ends.
+    // Pause for the replacement before releasing its predecessor, so buffered
+    // broadcasts can't overtake the new snapshot and a hung obsolete read can't
+    // keep the socket paused. Release is idempotent; the old finally re-calls it.
     previous?.resume()
     try {
       subscribe(socket, tag)

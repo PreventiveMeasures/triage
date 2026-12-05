@@ -1,12 +1,10 @@
-// Wire-field shape gates for `workspace-save`. The critical guarantee is "no
-// newlines": canonicalSave newline-joins its fields, so without it
-// `nonce = "A\nB"` + `ciphertext = "C"` would hash the same as
-// `nonce = "A"` + `ciphertext = "B\nC"`.
-//
-// workspaceTag / signature / base: base64url without padding only (as
-// clients emit them, and as objstore's TAG_RE requires), so one workspace
-// can't be split across two encodings. nonce / ciphertext: base64 or
-// base64url; they're opaque bytes with no identity bound to the encoding.
+// Shape gates for `workspace-save` fields. Critically, no newlines: canonicalSave
+// newline-joins its fields, so `nonce "A\nB"` + `ciphertext "C"` would otherwise
+// sign the same as `nonce "A"` + `ciphertext "B\nC"`.
+
+// Tag / signature / base: unpadded base64url only (as clients emit and objstore's
+// TAG_RE requires), so one workspace can't be split across two encodings. Nonce /
+// ciphertext are opaque bytes with no identity, so base64 or base64url.
 const TAG_SIG_BASE_RE = /^[\w-]+$/u
 const NONCE_CIPHER_RE = /^[\w+/=-]+$/u
 export const MAX_FIELD_LEN = 128

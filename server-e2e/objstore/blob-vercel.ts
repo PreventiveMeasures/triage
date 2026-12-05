@@ -1,14 +1,6 @@
-// Vercel Blob Private Storage BlobBackend, paired with the Neon DB plane for
-// multi-replica deployments. `@vercel/blob` is an OPTIONAL peer dep, loaded
-// lazily so a SQLite/FS deployment never imports it. Pathnames mirror the FS
-// layout so the reaper logic is identical:
-//   ${tag}/${contentHash}.bin               — live
-//   ${tag}/.staging/${stagingId}.bin        — staging
-// All blobs are `access: 'private'`: every read/write needs the token.
-//
-// Commit order: put(staging) → copy(staging → live) → DB version-CAS →
-// del(staging). Vercel's copy is atomic per blob, so a crash leaves at most a
-// stranded unreferenced live blob or staging blob, both reaper-cleaned.
+// Vercel Blob (private storage) BlobBackend, paired with Neon for multi-replica
+// deploys; the optional `@vercel/blob` peer dep loads lazily. Pathnames mirror
+// the FS layout so the reaper logic is identical.
 
 import { PassThrough, Readable } from 'node:stream'
 import type { BlobBackend, OpenLiveResult, StagingWriter } from './blob.ts'

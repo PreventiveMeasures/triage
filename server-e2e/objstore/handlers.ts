@@ -1,8 +1,6 @@
-// v1.objstore WS message handlers — control plane only. Each message is
-// Ed25519-verified against the workspaceTag and the socket's challenge nonce;
-// fetch / put-begin then mint the short-TTL bearer token the REST byte plane
-// (rest.ts) validates. No in-process lock: commit correctness is commitPut's
-// version-CAS and delete is a CAS drop (see store.ts).
+// v1.objstore WS control-plane handlers. Each message is Ed25519-verified against
+// the workspaceTag and the socket's challenge nonce; fetch / put-begin mint the
+// short-TTL bearer token the REST byte plane (rest.ts) checks.
 
 import type { WebSocket } from 'ws'
 import {

@@ -1,15 +1,12 @@
-// Shared SQL + row mapping for the `workspace_revision` chain, used by both
-// ./db.ts (SQLite) and ./db-neon.ts (Postgres) so a query edit can't drift
-// between backends. Queries are written in `$N` form; SQLite runs them
-// through `toSqlitePlaceholders`. Holds no runtime import from either
-// backend, so there's no import cycle.
+// SQL + row mapping for the `workspace_revision` chain, shared by ./db.ts and
+// ./db-neon.ts so queries can't drift between backends. Written in `$N` form;
+// SQLite runs them through `toSqlitePlaceholders`.
 
 import type { RevisionRow } from './db.ts'
 
-// Postgres BIGINT can arrive from the Neon driver as a string. Coerce to a
-// safe integer for parity with SQLite, and throw on anything else: silently
-// returning 0 / null would let bogus values feed seq / head / version
-// comparisons. `numOrNull`'s null is reserved for SQL NULL.
+// Neon may return BIGINT as a string. Coerce to a safe integer like SQLite, and
+// throw on anything else so bogus values can't feed seq / head / version
+// comparisons as 0 / null. `numOrNull`'s null is reserved for SQL NULL.
 export function num(v: unknown): number {
   if (typeof v === 'number' && Number.isSafeInteger(v)) return v
   if (typeof v === 'string' && v.length > 0) {
@@ -69,14 +66,9 @@ export const REVISION_BY_ID_SQL =
   `SELECT base, id, keyframe, nonce, ciphertext, signature
   FROM workspace_revision WHERE workspace_tag = $1 AND id = $2`
 
-// One statement folds the dup check, the head-equals-base check, the
-// server-assigned seq and the INSERT; it returns `seq` only when both gates
-// pass. Params: $1 tag, $2 id, $3 base, $4 keyframe, $5 nonce,
-// $6 ciphertext, $7 signature, $8 created_at.
-//
-// `nullSafeEq` must be NULL-safe so the first revision (base NULL against an
-// empty chain's NULL head) matches. Not exported: it interpolates into SQL,
-// and is only ever called with the two literals below.
+// Dup check, head-equals-base gate, seq assignment and INSERT in one statement;
+// returns `seq` only if both gates pass. `nullSafeEq` must be NULL-safe so a first
+// revision (NULL base, empty chain) matches; it's interpolated, so literals only.
 function buildGatedInsertSql(nullSafeEq: string): string {
   return `INSERT INTO workspace_revision
        (workspace_tag, seq, id, base, keyframe, nonce, ciphertext, signature, created_at)

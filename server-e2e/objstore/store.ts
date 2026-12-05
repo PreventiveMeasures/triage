@@ -1,15 +1,6 @@
-// Metadata plane for the v1.objstore protocol extension (SQLite here, Neon in
-// ./store-neon.ts). Shares server-e2e/db.ts's DatabaseSync but owns its tables:
-//   workspace_object         — one row per LIVE resource (no tombstones: new
-//                              subscribers must not learn a deleted resource
-//                              ever existed).
-//   workspace_object_staging — one row per IN-FLIGHT upload, so a restart
-//                              between begin and commit can be reaped.
-// Bytes live in a BlobBackend (./blob.ts), content-addressed, so commit is a
-// plain version compare-and-set on the row — no lock. Commit/delete order
-// leaves at most a stranded blob after a crash, never a row pointing at nothing:
-//   PUT commit:  durable staging → promote → DB CAS
-//   DELETE:      DB row drop (the reaper GCs the unreferenced blob)
+// Metadata plane for v1.objstore (SQLite here, Neon in ./store-neon.ts), sharing
+// db.ts's DatabaseSync. Bytes live content-addressed in a BlobBackend (./blob.ts),
+// so commit is a plain version compare-and-set on the row, with no lock.
 
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -56,8 +47,8 @@ const SCHEMA = `
     ON workspace_object_staging (begun_at);
 `
 
-// One LIVE row. `putAt` is a server-only debug column the wire never carries
-// (see `objectMetaWire`).
+// One LIVE row; no tombstones, so new subscribers can't learn a deleted resource
+// existed. `putAt` is a server-only debug column the wire never carries.
 export type ObjectRow = {
   resourceTag: string
   version: number
@@ -113,16 +104,15 @@ type DbRow = {
   signature: string; put_at: number
 }
 
-// Prepared statements + the byte-plane backend, held for process lifetime.
-// No in-process mutex: correctness rests on the commit/delete version-CAS,
-// immutable content-addressed blobs, and the reaper's grace window +
-// conditional staging delete — all of which hold across replicas too.
+// No in-process mutex: the commit/delete version-CAS, immutable blobs and the
+// reaper's grace window + conditional staging delete hold across replicas too.
 export type Handle = {
   // SQLite only (unset on Neon); test fixture SQL goes through it.
   db?: DatabaseSync
   blob: BlobBackend
   // FS backend root, for tests computing canonical paths. Unset otherwise.
   dir?: string
+  // A staging row per in-flight upload, so a restart mid-upload can be reaped.
   insertStaging: RunStmt<[string, string, string, number | null, string | null, number, string, string, number]>
   selectStaging: GetStmt<[string, string, string], {
     prev_version: number | null
@@ -141,10 +131,9 @@ export type Handle = {
   deleteStagingIfStale: GetStmt<[string, string, string, number], { ok: number }>
   selectLive: AllStmt<[string], DbRow>
   selectLiveOne: GetStmt<[string, string], DbRow>
-  // Commit CAS, one per commit: `insertLiveIfAbsent` for a first write
-  // (version 1 IF ABSENT), `updateLiveCAS` for a re-upload (bump IFF the
-  // version + incarnation still match). `{ ok: 1 }` iff we won; undefined →
-  // a racer got there first (caller → conflict).
+  // Commit CAS: `insertLiveIfAbsent` creates version 1, `updateLiveCAS` bumps
+  // IFF version + incarnation still match. `{ ok: 1 }` iff we won; undefined
+  // means a racer got there first (→ conflict).
   insertLiveIfAbsent: GetStmt<[string, string, string, string, number, string, number], { ok: number }>
   updateLiveCAS: GetStmt<[string, string, number, string, number, string, number, number, string], { ok: number }>
   // Drops the row only while (version, incarnation) still match, so a stale
@@ -161,10 +150,9 @@ export type Handle = {
 // (shutdown plumbing, SQLite tests) need no non-null assertion.
 export type SqliteHandle = Handle & { db: DatabaseSync }
 
-// Caps live resources per workspace so a seed holder can't grow
-// `workspace_object` without bound. Checked at beginPut for NEW resources only;
-// not atomic with the insert, so concurrent begins may overshoot slightly
-// (a soft policy bound, not a security invariant).
+// Caps live resources so a seed holder can't grow `workspace_object` without
+// bound. Checked at beginPut for NEW resources, non-atomically, so concurrent
+// begins may overshoot slightly (a soft bound, not a security invariant).
 export const MAX_RESOURCES_PER_WORKSPACE = 100
 
 // Per-upload byte cap, shared by the WS and REST planes.
@@ -360,15 +348,9 @@ export async function beginPut(handle: Handle, input: BeginPutInput): Promise<Be
     : { ok: true, stagingId, filePath: stagingFilePath(handle.dir, input.workspaceTag, stagingId) }
 }
 
-// Verifies the staged size, promotes the staging blob to its content-addressed
-// live path, then commits via the version CAS: exactly one of N racing commits
-// wins, the losers get `conflict` and rebase. Each PUT has its own hash, so a
-// loser's promoted blob is merely unreferenced and the GC reclaims it.
-//
-// Accepted tradeoff: an upload taking longer than the staging TTL from begin
-// can have its row reaped mid-body → `no-staging` (REST 410). Shorter uploads
-// stay safe: begun_at is still fresh, and the REST layer refreshes it after
-// the body to cover this commit.
+// Exactly one of N racing commits wins the version CAS; losers get `conflict`
+// and rebase, their promoted blob left unreferenced for the GC. Accepted: an
+// upload outlasting the staging TTL can be reaped mid-body (→ `no-staging`, 410).
 export async function commitPut(handle: Handle, input: CommitPutInput): Promise<CommitPutResult> {
   const staging = await handle.selectStaging.get(input.workspaceTag, input.resourceTag, input.stagingId)
   if (!staging) return { ok: false, reason: 'no-staging' }
@@ -460,13 +442,9 @@ export async function abortPut(handle: Handle, tag: string, resourceTag: string,
   await handle.deleteStaging.run(tag, resourceTag, stagingId)
 }
 
-// A null precondition on a missing row succeeds with the `deletedVersion = 0`
-// sentinel (retried DELETEs are idempotent; the broadcast path skips it).
-//
-// The drop is a (version, incarnation) CAS, so racing commits / deletes
-// resolve to exactly one winner with no lost update. Only the row is dropped:
-// the reaper's grace-window GC reclaims the blob, so the delete can't race a
-// commit's promote→CAS window or an in-flight GET.
+// Drops only the row, via a (version, incarnation) CAS; the reaper GCs the blob,
+// so a delete can't race a commit's promote→CAS or an in-flight GET. A retried
+// delete (null prev, no row) succeeds as `deletedVersion: 0`, never broadcast.
 export async function deleteObject(
   handle: Handle, tag: string, resourceTag: string, prevVersion: number | null, prevIncarnation: string | null,
 ): Promise<DeleteResult> {
