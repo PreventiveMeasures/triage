@@ -28,6 +28,8 @@ const TREE = {
   libs: { 'package.json': null },
   big: { 'stasis.lock.json': null, 'stasis.config.json': Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`e${i}.js`, {}])) },
   globbed: { 'stasis.lock.json': null, 'stasis.config.json': { 'index.js': {}, 'src/**/*.ts': {} }, 'index.js': null },
+  // As many as GitHub lists of a directory, whose others it may have left out.
+  crowded: { 'stasis.lock.json': null, 'stasis.config.json': { '*.js': {} }, ...Object.fromEntries(Array.from({ length: 998 }, (_, i) => [`f${i}.js`, null])) },
 }
 
 // Each config blob's id, by its directory; GitHub refusing to read them while `configLimited`.
@@ -180,10 +182,10 @@ test('a lockfile whose build slot is another\'s waits for the next runner, its t
 test('a config whose entries a build can\'t take whole fails, none of it built', async t => {
   const f = await fixture(t)
   const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'big/stasis.lock.json' },
-    { repoId: 1, path: 'globbed/stasis.lock.json' }]), due - 1)
-  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 2 }))
+    { repoId: 1, path: 'globbed/stasis.lock.json' }, { repoId: 1, path: 'crowded/stasis.lock.json' }]), due - 1)
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 3 }))
   assert.deepEqual(await f.results('admin', mine.id), { 'big/stasis.lock.json': ['failed', 'too-many-entries'],
-    'globbed/stasis.lock.json': ['failed', 'config-patterns'] })
+    'globbed/stasis.lock.json': ['failed', 'config-patterns'], 'crowded/stasis.lock.json': ['failed', 'directory-too-large'] })
   assert.equal(f.builds.length, 0)
 })
 

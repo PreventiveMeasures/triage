@@ -131,6 +131,7 @@ const RESULT_ERRORS = {
   'no-lockfile': 'the default branch no longer has it',
   'no-entries': 'no stasis.config.json beside it lists entries',
   'too-many-entries': 'its stasis.config.json lists more than 100 entries, or its patterns span more than 20 directories',
+  'directory-too-large': 'its directory holds 1,000 items or more, more than GitHub lists at once',
   'config-patterns': 'its stasis.config.json has a pattern a server build doesn’t expand, such as one with ** or braces',
   'bundle-conflict': 'an identical bundle exists that its owner can’t read',
   'gave-up': 'its build was tried 3 times without finishing',
