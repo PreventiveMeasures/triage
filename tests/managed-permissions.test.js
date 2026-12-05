@@ -137,7 +137,7 @@ test('only admins can hide and restore teams, with strict input validation and a
   assert.deepEqual(history.history.map(row => row.action).toSorted(), ['hid team Team', 'restored team Team'])
 })
 
-test('role and team mutations reject admin access lost while the request body is pending', async t => {
+test('role, team and repository mutations reject admin access lost while the request body is pending', async t => {
   for (const revocation of ['none', 'manage', 'logout', 'expired']) {
     await t.test(revocation, async st => {
       const db = openSqliteManagedDb(':memory:')
@@ -149,6 +149,7 @@ test('role and team mutations reject admin access lost while the request body is
       await db.setTeamRepo('team', 7, 'src')
       await db.setTeamMember('team', target.userId, { dependencies: false, security: false })
       const teams = await db.listTeams()
+      const review = await db.repoDependencyReview(7)
       const send = harness(db)
       const mutations = [
         ['/api/admin/set-role', { userId: target.userId, role: 'admin' }],
@@ -160,6 +161,7 @@ test('role and team mutations reject admin access lost while the request body is
         ['/api/admin/teams/remove-repo', { teamId: 'team', repoId: 7 }],
         ['/api/admin/teams/set-member', { teamId: 'team', userId: target.userId, dependencies: true, security: true }],
         ['/api/admin/teams/remove-member', { teamId: 'team', userId: target.userId }],
+        ['/api/admin/repositories/dependency-review', { repoId: 7, enabled: true, required: 2, since: null }],
       ]
       for (const [path, body] of mutations) {
         const session = await createSession(config, db, identity(2), now)
@@ -179,6 +181,7 @@ test('role and team mutations reject admin access lost while the request body is
         assert.deepEqual(JSON.parse(res.body), { error }, path)
         assert.equal((await db.listUsers()).find(user => user.id === target.userId).role, 'none', path)
         assert.deepEqual(await db.listTeams(), teams, path)
+        assert.deepEqual(await db.repoDependencyReview(7), review, path)
         st.mock.restoreAll()
       }
     })
