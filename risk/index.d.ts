@@ -1,5 +1,6 @@
 // Hand-written against index.js; a change to either belongs with the other.
 import type { CacheStore } from '@preventive/upstream/npm.js'
+import type { Client } from '@preventive/upstream/github.js'
 import type { Entry } from '@preventive/archive/tar.js'
 
 // How severe a stamp or a finding is, the most first: `critical` red, `high`
@@ -73,6 +74,11 @@ export interface AssessNpmOptions {
   // to be sent, as upstream sends it none npm's registry doesn't serve
   // anyone. True unless given.
   osv?: boolean
+  // A client of upstream's (its github.js createClient): with `advisories`,
+  // those the version's GitHub repository publishes count too, its listing
+  // kept in `cache` (`github/advisories`, and `npm/public`, upstream's own).
+  // Where GitHub fails to give it, npm's alone. None unless given.
+  github?: Client | null
   // Whether a package is the caller's own, as its own scopes take: a new
   // dependency on one is told no tier nor age, nor is npm asked of it. None
   // unless given.

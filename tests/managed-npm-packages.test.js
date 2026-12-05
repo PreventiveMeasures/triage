@@ -331,6 +331,45 @@ test('a version\'s risk asked alone is told against the version risk picks, its 
   assert.deepEqual([named.oldVersion, named.findings], ['1.0.0', alone.findings], 'Compare\'s, against the one it names')
 })
 
+test('a version\'s risk counts the malware its repository publishes: its listing asked of GitHub and waited on where it isn\'t fresh, the last kept where GitHub fails', async t => {
+  const h = await setup(t)
+  // mono's versions both name org/mono, which publishes malware of 1.0.0;
+  // down's names org/down, whose listing GitHub fails to give.
+  const versions = [['mono', '1.0.0', 'org/mono'], ['mono', '1.0.1', 'org/mono'], ['down', '1.0.0', 'org/down']]
+    .map(([name, version, repo]) => packageOf(name, version, { 'package.json': '{}' }, { scripts: {}, dependencies: {}, repository: `github:${repo}` }))
+  const listed = []
+  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
+    const url = String(input)
+    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
+    if (url === OSV) return Promise.resolve(osvNone(init))
+    const repo = /^https:\/\/api\.github\.com\/repos\/(org\/\w+)\/security-advisories/u.exec(url)?.[1]
+    if (repo) {
+      listed.push(repo)
+      return Promise.resolve(repo === 'org/down' ? Response.json({ message: 'unavailable' }, { status: 503 }) : Response.json([{ ghsa_id: 'GHSA-2345-6789-cfgh',
+        state: 'published', summary: 'Compromised versions of mono published', cwe_ids: ['CWE-506'], vulnerabilities: [{ package: { ecosystem: 'npm', name: 'mono' }, vulnerable_version_range: '< 1.0.1' }] }]))
+    }
+    for (const { doc, tgz } of versions) {
+      if (url === `${REGISTRY}/${doc.name}/${doc.version}`) return Promise.resolve(Response.json(doc))
+      if (url === doc.dist.tarball) return Promise.resolve(new Response(tgz))
+    }
+    const named = versions.filter(({ doc }) => url === `${REGISTRY}/${doc.name}`)
+    if (named.length > 0) {
+      return Promise.resolve(Response.json({ name: named[0].doc.name, 'dist-tags': { latest: named.at(-1).doc.version }, versions: Object.fromEntries(named.map(({ doc }) => [doc.version, doc])),
+        time: { created: '2025-01-01T00:00:00.000Z', ...Object.fromEntries(named.map(({ doc }) => [doc.version, '2025-01-01T00:00:00.000Z'])) } }))
+    }
+    return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404 }))
+  })
+  const malware = async (name, version) => (await h.send(`/api/npm/risk?name=${name}&version=${version}`)).json().findings.find(({ id }) => id === 'malware')?.advisories.map(({ id }) => id)
+  assert.deepEqual(await malware('mono', '1.0.0'), ['GHSA-2345-6789-cfgh'])
+  assert.deepEqual(listed, ['org/mono'], 'not kept: asked, and waited on')
+  assert.equal(await malware('mono', '1.0.1'), undefined, 'one it was fixed in')
+  assert.deepEqual(listed, ['org/mono'], 'fresh: not asked again')
+  await h.db.setUpstreamCacheEntry('github/advisories/org/down', JSON.stringify({ v: 3, at: Date.now() - 3 * 60 * 60_000, name: 'org/down',
+    advisories: [{ ghsa: 'GHSA-3456-789c-fghj', title: 'Malware in down', cwe: ['CWE-506'], ranges: [{ ecosystem: 'npm', name: 'down', range: '<2.0.0' }] }] }), Date.now())
+  assert.deepEqual(await malware('down', '1.0.0'), ['GHSA-3456-789c-fghj'], 'GitHub failing, the last kept')
+  assert.deepEqual(listed, ['org/mono', 'org/down'])
+})
+
 test('a team\'s own package isn\'t flagged as few download it, as it isn\'t as just published', async t => {
   const pkg = packageOf('quiet-own', '1.0.0', { 'package.json': '{}' })
   t.mock.method(globalThis, 'fetch', (input, init) => {
