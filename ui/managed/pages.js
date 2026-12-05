@@ -1,6 +1,5 @@
-// Manage custom elements, registered by the lazy client-managed.js entry.
-// Manage data stays in the lazy bundle; the host supplies session updates and
-// renders composed navigation and notification events.
+// Manage custom elements, registered by the lazy client-managed.js entry. The
+// host supplies session updates and renders composed navigation and notification events.
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
 import { html, nothing, unsafeCSS } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
@@ -73,7 +72,6 @@ const ADMIN_DELETE_ICON = appMarkup(DELETE_ICON_SVG)
 const ADMIN_REMOVE_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>`
 const ADMIN_PLUS_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>`
 const REPO_ICON = adminIcon('repo')
-// Each role's label and description.
 const ROLE_TEXT = {
   admin: ['Admin', 'Manage workspace access and teams'],
   manage: ['Manager', 'Manage content and triage within team access'],
@@ -252,8 +250,7 @@ class ManagedAdminHistory extends ManagedPage {
     this.renderRoot.querySelector('.manage-list')?.scrollTo({ top: 0 })
   }
 
-  // Who acted shows by the name they chose, their login in its tooltip, and
-  // by their login where they have none, as a comment's author does.
+  // Who acted shows by the name they chose, else their login, as a comment's author does.
   _row(entry) {
     const detail = [entry.repo ?? entry.repository, entry.report, entry.finding].filter(Boolean).join(' · ')
     const login = entry.actor ?? entry.user ?? null
@@ -294,7 +291,6 @@ class ManagedAdminUsers extends ManagedPage {
     this._teams = Array.isArray(teamData?.teams) ? teamData.teams : []
   }
 
-  // The teams a user is a member of, each with their membership.
   _memberships(user) {
     return (this._teams ?? []).flatMap(team => {
       const member = team.members?.find(candidate => candidate.userId === user.id)
@@ -599,8 +595,7 @@ class ManagedAdminRepos extends ManagedPage {
     const teams = this._scope === 'connected' ? repo.teams ?? [] : []
     const copy = html`${REPO_ICON}<span class="repo-copy"><span class="repo-name">${label}</span>${teams.length > 0 ? this._teams(repo.id, teams) : nothing}<span class="repo-meta">${access}</span></span>`
     if (this._scope === 'connected') {
-      // Its code opens from beside the row's arrow, in the same place on every
-      // row, but a deactivated one's, which no one reads.
+      // The code link sits beside the arrow, in the same place on every row; a deactivated repository has none.
       return html`<li class="repo-item"><button type="button" class="repo-row" aria-label=${`Manage ${repo.fullName}`}
         aria-describedby=${teams.length > 0 ? `repo-teams-${repo.id}` : nothing} @click=${() => this._openDetail(repo)}>
         ${copy}<span class="repo-code-slot" aria-hidden="true"></span><svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
@@ -615,10 +610,8 @@ class ManagedAdminRepos extends ManagedPage {
     </li>`
   }
 
-  // The teams a connected repository is in, in a column after its name, as
-  // the sidebar shows them: one by its icon and name, as its row; more each by
-  // its icon over two letters, as the collapsed sidebar's rail, its name in a
-  // tooltip. Read by the row's description.
+  // A repository's teams, as the sidebar shows them: one by its icon and name;
+  // more each by its icon and two letters, as the collapsed sidebar's rail.
   _teams(repoId, teams) {
     return html`<span class="repo-teams">
       <span class="sr-only" id=${`repo-teams-${repoId}`}>${teams.length === 1 ? 'Team' : 'Teams'}: ${teams.map(team => team.name).join(', ')}</span>
@@ -628,8 +621,7 @@ class ManagedAdminRepos extends ManagedPage {
     </span>`
   }
 
-  // In the code viewer, at its default branch; a new tab's or window's opens
-  // there from its link.
+  // A plain click opens the code viewer in place; others follow the link.
   _openCode(event, repo) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
@@ -654,7 +646,6 @@ class ManagedAdminRepos extends ManagedPage {
     }
   }
 
-  // A repository changed in both its page and the list.
   _patchRepo(id, fields) {
     if (this._detail?.id === id) this._detail = { ...this._detail, ...fields }
     if (this._data) this._data = { ...this._data, repositories: this._data.repositories.map(entry => entry.id === id ? { ...entry, ...fields } : entry) }
@@ -750,10 +741,9 @@ class ManagedAdminRepos extends ManagedPage {
     </section>`
   }
 
-  // `draft.scope`: every lockfile, all but those selected, or those alone,
-  // listing the default branch's, those named before, and any path (or
-  // directory ending in /) typed in; stasis.config.json files too, for those
-  // selected alone.
+  // `draft.scope`: every lockfile, all but those selected, or those alone, listing
+  // the default branch's, those named before and any typed in (stasis.config.json
+  // files too, for those selected alone).
   _lockfileScope(repo, draft, busy) {
     const { mode, paths } = draft.scope
     const read = mode === 'all' ? { status: 'ready', paths: [], configs: [] } : this._lockfilesFor(repo)
@@ -883,10 +873,8 @@ function locationHint(source, value, field, apply, disabled) {
 const uploadedOn = item => Number.isFinite(item.uploadedAt) ? new Date(item.uploadedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
 const locationOf = item => item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : 'No repository assigned'
 
-// Reports' and bundles' pages: files uploaded (drop, picker or local import),
-// searched and filtered by visibility, each located in a repository by an
-// editor suggesting the location the file names. A subclass names its `kind`
-// and API.
+// Reports' and bundles' pages: files uploaded, searched, filtered by visibility
+// and located in a repository. A subclass names its `kind` and API.
 class ManagedUploadsPage extends ManagedPage {
   static properties = {
     localImportSource: { attribute: false }, _query: { state: true }, _visibility: { state: true }, _busy: { state: true },
@@ -923,7 +911,6 @@ class ManagedUploadsPage extends ManagedPage {
     return uploadFiles(this, files, file => upload(file, this._csrf), uploadFamilies)
   }
 
-  // Those searched for of the visibility chosen, and how many of how many.
   _filtered() {
     const { kind } = this.constructor
     const items = Array.isArray(this._data?.[`${kind}s`]) ? this._data[`${kind}s`] : []
@@ -1152,9 +1139,10 @@ class ManagedAdminReports extends ManagedUploadsPage {
     this._cancelPreview()
     if (wasOpen) return
     const key = `report-preview:${report.id}`
+    const cached = this.appState.read(key)
     this._preview = report.id
-    this._previewText = this.appState.read(key) ?? ''
-    this._previewLoading = this.appState.read(key) === undefined ? report.id : null
+    this._previewText = cached ?? ''
+    this._previewLoading = cached === undefined ? report.id : null
     await this._read('_previewRequest', key, 'report preview', async signal => {
       const res = await managedFetch(`/api/admin/reports/${encodeURIComponent(report.id)}`, { credentials: 'same-origin', signal })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -1187,7 +1175,6 @@ class ManagedAdminReports extends ManagedUploadsPage {
 }
 customElements.define('managed-admin-reports', ManagedAdminReports)
 
-// Package/box glyph, tinted via currentColor.
 const BUNDLE_ICON = html`<svg class="report-icon" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
   <path d="M8.878.392a1.75 1.75 0 0 0-1.756 0l-5.25 3.045A1.75 1.75 0 0 0 1 4.951v6.098c0 .624.332 1.2.872 1.514l5.25 3.045a1.75 1.75 0 0 0 1.756 0l5.25-3.045c.54-.313.872-.89.872-1.514V4.951c0-.624-.332-1.2-.872-1.514ZM7.875 1.69a.25.25 0 0 1 .25 0l4.63 2.685L8 7.133 3.245 4.375Zm-5.125 4.4 4.5 2.61v5.317l-4.375-2.537a.25.25 0 0 1-.125-.216Zm6 7.927V8.7l4.5-2.61v3.96a.25.25 0 0 1-.125.216Z"/>
 </svg>`
@@ -1433,11 +1420,8 @@ class ManagedAdminTeams extends ManagedPage {
     Object.assign(this, { _busy: false, _renamingId: null, _repoChoices: new Map(), _memberChoices: new Map(), _iconPicker: null })
   }
 
-  // Run a mutation then reload; surfaces failures on the page. A team's
-  // repositories, visibility and dependency review decide which teams'
-  // reviews count for a repository (its page's `reviewTeams`), and whether
-  // its pull requests' reviews are in effect: those read before are read
-  // again.
+  // Run a mutation then reload. A team change can change which reviews count for
+  // a repository's pull requests, so those read before are read again.
   async _do(fn) {
     if (this._busy) return
     this._busy = true
@@ -1449,7 +1433,6 @@ class ManagedAdminTeams extends ManagedPage {
     finally { this._busy = false; await this._load({ preserveError: true }) }
   }
 
-  // A team change POSTed (_do), then `done`.
   _post(path, body, done = () => {}) {
     return this._do(async () => { await postTeam(path, this._csrf, body); done() })
   }
@@ -1659,10 +1642,9 @@ class ManagedAdminTeams extends ManagedPage {
     else if (e.key === 'Escape') this._renamingId = null
   }
 
-  // Commit an inline rename: read the input, exit edit mode, and (when the name
-  // actually changed) POST it. A blank or unchanged name just cancels.
+  // A blank or unchanged name just cancels.
   _saveRename(team, e) {
-    if (this._busy) return // another mutation is in flight — keep the edit box open (Enter isn't gated by the disabled button)
+    if (this._busy) return // Enter isn't gated by the disabled Save button: keep the edit box open
     const name = e.target.closest('.team-head')?.querySelector('.rename-input')?.value.trim() ?? ''
     this._renamingId = null
     if (name === '' || name === team.name) return

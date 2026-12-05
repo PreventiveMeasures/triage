@@ -51,15 +51,9 @@ export function dependencyReviews(context, change, csrfToken, signal) {
   const params = new URLSearchParams(Object.entries(context).filter(([, value]) => value !== null))
   return requestReview(change ? '' : `?${params}`, signal, `${change ? 'save' : 'load'} reviews`, change && { ...context, ...change }, csrfToken)
 }
-// Drafts published together (POST /api/npm/reviews/publish), each `{ context,
-// change }` as dependencyReviews takes one, as many a request as the server
-// takes: `{ results }`, each one's `{ review }`, or `{ error }`, why not, in
-// their order. A request failing after one answered leaves those answered as
-// they are and the rest told why, unsent. Of a pull request's versions
-// (`pullRequest`, `{ repoId, number, remaining? }`), its last request names
-// it, and its dependencies as read again once they are published are told
-// too (`pull`, as GET pull-dependencies?review=1 tells them, with
-// remaining=1 where `remaining`), where the server read them.
+// Drafts published in batches the server takes: each one's `{ review }` or `{ error }`,
+// in order; a batch failing after the first leaves the rest unsent. With `pullRequest`,
+// the last batch names it, and `pull` is its dependencies as read once published.
 export async function publishDependencyReviews(publications, csrfToken, signal, pullRequest = null) {
   const results = []
   let pull = null

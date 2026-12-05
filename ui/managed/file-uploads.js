@@ -62,10 +62,9 @@ export async function uploadLocalFile(host, file, upload, families) {
   }
 }
 
-// Drain files in arrival order. A drop during an upload joins the same batch.
-// A failed file does not stop the rest: every failure is named in one message
-// that survives the list refresh. A session change ends the batch, since its
-// remaining files belong to the previous session.
+// A drop during an upload joins the same batch, and a failed file doesn't stop
+// the rest: every failure is named in one message that survives the refresh. A
+// session change ends the batch, as its remaining files are the previous session's.
 export async function uploadFiles(host, files, upload, families) {
   if (files.length === 0) return
   host._queue.push(...files)

@@ -68,7 +68,7 @@ export async function fetchBundleContents(id, { signal } = {}) {
 }
 
 // Advisory queries send only the bundle identity; inventory stays server-owned.
-// Of one scope where given (bundleScopes): a reason's, or an entry point's (`entry:<path>`) instead.
+// `scope` (bundleScopes): a reason's, or an entry point's (`entry:<path>`).
 export function fetchBundleAdvisories(id, teamId, scope = '', repoAdvisories = false, details = false) {
   const asked = scope ? `${scope.startsWith('entry:') ? 'entry' : 'reason'}=${encodeURIComponent(scope.slice(scope.indexOf(':') + 1))}` : ''
   const params = [teamId ? `team=${encodeURIComponent(teamId)}` : '', asked, repoAdvisories ? 'repoAdvisories=true' : '', details ? 'details=true' : ''].filter(Boolean).join('&')
@@ -76,8 +76,7 @@ export function fetchBundleAdvisories(id, teamId, scope = '', repoAdvisories = f
   return requestBundle(id, part, managedAppState.sessionController.signal)
 }
 
-// Why a pnpm patch of a version couldn't be read of its repository, or
-// applied (server-managed/npm-patch.ts), as Review reads one.
+// Why a pnpm patch couldn't be read from its repository, or applied (server-managed/npm-patch.ts).
 export const PATCH_ERRORS = {
   'patch-not-found': 'The patch isn’t at the commit it was looked for at.',
   'patch-mismatch': 'The file at the commit the patch was read at isn’t the patch its lockfile names.',
@@ -90,8 +89,7 @@ export const PATCH_ERRORS = {
   'github-token-required': 'Reading the patch needs your GitHub sign-in.',
   'patch-not-kept': 'The patch isn’t kept here: a review of a version it patches keeps it, as does a team’s Dependencies tab of its repository’s default branch.',
 }
-// A patch's fields as the npm endpoints take them, where `patch` names one
-// (`{ hash, repoId, commit, path }`).
+// A patch (`{ hash, repoId, commit, path }`) as the npm endpoints take it.
 const patchParams = patch => patch ? { patchHash: patch.hash,
   ...patch.repoId == null ? {} : { patchRepoId: String(patch.repoId), patchCommit: patch.commit }, ...patch.path == null ? {} : { patchPath: patch.path } } : {}
 
@@ -108,9 +106,8 @@ const NPM_ERRORS = {
   502: "The npm registry couldn't be reached.",
 }
 
-// Reads made ahead of their readers, by URL. The first request() for one
-// within PREFETCH_MS, in the same session, takes its answer; a failed or
-// refused one is read anew; one nobody takes in time is aborted.
+// Reads made ahead of their readers, by URL: the first request() for one within
+// PREFETCH_MS, in the same session, takes its answer; one nobody takes is aborted.
 const PREFETCH_MS = 15_000
 const prefetched = new Map()
 
@@ -166,7 +163,6 @@ export async function request(url, errors, read, signal, init = {}) {
 
 // npm package reads are never kept: the server checks access, against the
 // registry, on every one.
-// An npm read's address, as its read and one read ahead name it.
 const npmUrl = (part, params) => `/api/npm/${part}?${new URLSearchParams(params)}`
 const requestNpm = (part, params, signal) => request(npmUrl(part, params), NPM_ERRORS, json, signal)
 
@@ -192,7 +188,6 @@ const REPOSITORY_CODE_ERRORS = {
   502: 'GitHub couldn’t be reached.',
 }
 
-// A repository's `part`, its failures named by `errors`.
 const requestRepository = (part, params, signal, errors = REPOSITORY_CODE_ERRORS) =>
   request(`/api/admin/repositories/${part}?${new URLSearchParams(params)}`, errors, json, signal)
 
@@ -203,8 +198,6 @@ export function fetchRepositoryCode(repoId, ref, path, { signal } = {}) {
   return requestRepository('code', { repoId, ref, path }, signal)
 }
 
-// The code viewer header's choices: browsable repositories, a repository's
-// branches and tags, and a directory's entries.
 export async function fetchBrowsableRepositories({ signal } = {}) {
   return (await requestRepository('browsable', {}, signal)).repos ?? []
 }
@@ -260,8 +253,8 @@ const REPOSITORY_ISSUES_ERRORS = {
   400: 'Not a repository’s issues or pull requests.',
 }
 
-// The Issues and Pull requests tabs' tiles (`kind` 'issues' or 'pulls'): those
-// open or closed (`state`), a page at a time, on from the cursor `after`.
+// The Issues and Pull requests tabs' tiles (`kind` 'issues' or 'pulls'), a page
+// at a time from the cursor `after`.
 const issuesUrl = (repoId, kind, state, after) => `/api/admin/repositories/issues?${new URLSearchParams({ repoId, kind, state, ...after ? { after } : {} })}`
 export function fetchRepositoryIssues(repoId, kind, { state = 'open', after = null, signal } = {}) {
   return request(issuesUrl(repoId, kind, state, after), REPOSITORY_ISSUES_ERRORS, json, signal)
@@ -274,9 +267,8 @@ const REPOSITORY_AGENTS_ERRORS = {
   400: 'Not a repository’s agents.',
 }
 
-// The Agents tab's artifacts: a page of pull requests and of the default
-// branch's commits, on from the cursors `pulls` and `commits` (the first
-// page, naming neither, with issues and branches).
+// The Agents tab's pull requests and default-branch commits, a page at a time
+// from the cursors `pulls` and `commits` (the first page with issues and branches).
 const agentsUrl = (repoId, pulls, commits) => `/api/admin/repositories/agents?${new URLSearchParams({ repoId, ...pulls ? { pulls } : {}, ...commits ? { commits } : {} })}`
 export function fetchRepositoryAgents(repoId, { pulls = null, commits = null, signal } = {}) {
   return request(agentsUrl(repoId, pulls, commits), REPOSITORY_AGENTS_ERRORS, json, signal)
@@ -317,11 +309,9 @@ const PULL_DEPENDENCIES_ERRORS = {
   400: 'Not a pull request of a repository.',
 }
 
-// The versions a pull request's lockfiles add against its base, by directory,
-// an update's with its old version; with `review`, each's review where its
-// repository reviews dependencies; with `listed`, by the commits the Pull
-// requests page it is listed on names; with `remaining` too, but those
-// its reader reviewed.
+// The versions a pull request's lockfiles add against its base: with `review`,
+// each's review; with `listed`, at the commits its Pull requests page names;
+// with `remaining` (and `review`), leaving out those its reader reviewed.
 const pullDependencyFlags = ({ review, listed, remaining }) => ({ ...review ? { review: '1' } : {}, ...listed ? { listed: '1' } : {},
   ...review && remaining ? { remaining: '1' } : {} })
 export function fetchPullDependencies(repoId, number, { review = false, listed = false, remaining = false, signal } = {}) {
@@ -333,7 +323,6 @@ export async function fetchPullDependenciesOf(repoId, numbers, { review = false,
     signal, PULL_DEPENDENCIES_ERRORS)
   return pullAnswers(pulls, users, deltas)
 }
-// Each with the users the answer names and the counted `deltas`.
 const pullAnswers = (pulls, users, deltas) => new Map((Array.isArray(pulls) ? pulls : []).filter(pull => Number.isSafeInteger(pull?.number)).map(pull => [pull.number,
   typeof pull.error === 'string' ? Object.assign(new Error(PULL_DEPENDENCIES_ERRORS[pull.error] ?? `It couldn’t be read (${pull.error}).`), { code: pull.error })
     : { ...pull, ...users ? { users } : {}, ...Array.isArray(deltas) && deltas.length > 0 ? { deltas } : {} }]))
@@ -346,9 +335,8 @@ const BRANCH_DEPENDENCIES_ERRORS = {
   'github-status-403': 'GitHub refused to read its lockfiles. The GitHub App reading this repository needs Contents: read, which an owner of its installation approves.',
   400: 'Not a repository.',
 }
-// What a bundle's npm versions want of review, as locked at the commit it
-// was built from (GET /api/bundles/:id/dependency-review); `{ review: null }`
-// where none is in effect for the reader.
+// A bundle's npm versions' review, as locked at the commit it was built from;
+// `{ review: null }` where none is in effect for the reader.
 const BUNDLE_DEPENDENCY_REVIEW_ERRORS = {
   ...BRANCH_DEPENDENCIES_ERRORS,
   'no-bundle': 'This bundle is not available to you.',
@@ -382,11 +370,9 @@ export function runBundleValidation(id, csrfToken, { signal } = {}) {
   return request(validationUrl(id), BUNDLE_VALIDATION_ERRORS, response => response.json().catch(() => null), signal, { method: 'POST', headers: { 'x-csrf-token': csrfToken } })
 }
 
-// A team's Dependencies tab, of `repoIds` or all, in one request (GET
-// /api/teams/:id/dependencies, http.ts handleTeamDependencies): `onLine` with
-// each line as it comes, failures (`error`, `pulls.error`) said in words and
-// `dependencies` as fetchPullDependenciesOf gives them; with `kept`, those
-// kept of each repository from its last read first, a line each (`kept`).
+// A team's Dependencies tab, of `repoIds` or all, streamed to `onLine` (http.ts
+// handleTeamDependencies), failures said in words; with `kept`, each repository's
+// kept lines from its last read first.
 const TEAM_DEPENDENCIES_ERRORS = { 'no-team': 'This team is not available to you.', 400: 'Not a team’s repositories.' }
 const GITHUB_FAILED = 'GitHub failed to answer. Try again shortly.'
 const UNREAD_PULLS_ERRORS = { ...REPOSITORY_ISSUES_ERRORS, 'github-status-502': GITHUB_FAILED, 'github-status-504': GITHUB_FAILED, 'time-up': 'Reading them took too long.' }
@@ -406,10 +392,8 @@ export function fetchTeamDependencies(teamId, onLine, { repoIds = null, kept = f
   }, signal)
 }
 
-// Those of `versions` (`{ name, version }` each), the npm versions team
-// `teamId`'s Dependencies tab shows, whose reviews counting for its
-// repositories were published or revoked since `since`, the server's `now`
-// an earlier answer told (POST /api/teams/:id/dependency-reviews/changed):
+// Those of `versions` whose reviews counting for the team's repositories were
+// published or revoked since `since`, the server's `now` an earlier answer told:
 // `{ now, versions }`, or, with no `since`, `{ now }` alone.
 export function fetchTeamReviewChanges(teamId, since, versions, csrfToken, { signal } = {}) {
   const body = JSON.stringify({ since, versions: versions.map(({ name, version }) => [name, version]) })
@@ -428,8 +412,8 @@ const REPOSITORY_PULSE_ERRORS = {
   400: 'Not a repository’s pulse.',
 }
 
-// The Pulse tab's: the default branch's statistics over the last year, and
-// the pull requests and issues of the last `weeks` weeks.
+// The Pulse tab: the default branch's statistics over the last year, and the
+// pull requests and issues of the last `weeks` weeks.
 const pulseUrl = (repoId, weeks) => `/api/admin/repositories/pulse?${new URLSearchParams({ repoId, weeks })}`
 export function fetchRepositoryPulse(repoId, weeks, { signal } = {}) {
   return request(pulseUrl(repoId, weeks), REPOSITORY_PULSE_ERRORS, json, signal)
@@ -443,20 +427,19 @@ export function prefetchActivity(repoId, tab, { state = 'open', weeks = 4 } = {}
   else if (tab === 'pulse') prefetch(pulseUrl(repoId, weeks))
 }
 
-// The Pulse tab's pull requests and issues of the days `from` to `to`
-// (YYYY-MM-DD; none, on) and of any of `authors` (GitHub logins).
+// The Pulse tab's pull requests and issues from `from` to `to` (YYYY-MM-DD,
+// open-ended without), by any of `authors` (GitHub logins).
 export function fetchRepositoryPulseItems(repoId, weeks, { from, to = null, authors = [] }, { signal } = {}) {
   return requestRepository('pulse/items', { repoId, weeks, from, ...to === null ? {} : { to }, ...authors.length > 0 ? { authors: authors.join(',') } : {} },
     signal, REPOSITORY_PULSE_ERRORS)
 }
 
-// A version's manifest and files; with `patch`, its files alone, as the
-// patch changes them, and the patch.
+// A version's manifest and files; with `patch`, its files as the patch changes
+// them, and the patch.
 export function fetchNpmPackage(name, version, { signal, patch = null } = {}) {
   return requestNpm('package', { name, version, ...patchParams(patch) }, signal)
 }
-// A version read ahead of the fetchNpmPackage that takes it, as a review
-// reads the one it is against while it reads the one reviewed.
+// Read ahead for a later fetchNpmPackage, as a review does the version it compares against.
 export const prefetchNpmPackage = (name, version) => { prefetch(npmUrl('package', { name, version })) }
 
 export function fetchNpmVersions(name, { signal } = {}) {
@@ -479,8 +462,7 @@ export function fetchNpmSocket(name, version, { signal } = {}) {
   return requestNpm('socket', { name, version }, signal)
 }
 
-// A version's risk, against `otherVersion` where given, as the server alone
-// works it out (server-managed/npm-risk.ts).
+// A version's risk, against `otherVersion` where given (server-managed/npm-risk.ts).
 export function fetchNpmRisk(name, version, otherVersion = null, { signal } = {}) {
   return requestNpm('risk', { name, version, ...otherVersion === null ? {} : { otherVersion } }, signal)
 }
@@ -500,10 +482,8 @@ const PRETTY_ERRORS = {
   502: "The npm registry couldn't be reached.",
 }
 
-// A bundle's file pretty-printed by the server, which keeps the copy (the
-// viewer only while it is open): `{ text, blank, source }`, `blank` the
-// numbers of its blank lines that are its layout alone, `source` the hash of
-// the file formatted.
+// A bundle's file pretty-printed by the server: `{ text, blank, source }`,
+// `blank` the blank lines that are layout alone, `source` the formatted file's hash.
 export function fetchPrettyBundleFile(id, path, hash, { signal } = {}) {
   return request(`/api/bundles/${encodeURIComponent(id)}/pretty?${new URLSearchParams({ path, hash })}`, PRETTY_ERRORS, prettyFile, signal)
 }
@@ -513,11 +493,9 @@ export function fetchPrettyNpmFile(name, version, path, hash, { signal } = {}) {
   return request(`/api/npm/pretty?${new URLSearchParams({ name, version, path, hash })}`, { ...NPM_ERRORS, ...PRETTY_ERRORS }, prettyFile, signal)
 }
 
-// A copy alone as the server sends one, `{ text, blank }`.
 const prettyFile = async response => ({ ...await response.json(), source: response.headers.get('x-source-hash') })
 
-// A response's lines of JSON, as the server sends them (http.ts sendLines),
-// each as it comes.
+// A response's lines of JSON (http.ts sendLines), each as it comes.
 export async function* responseLines(response) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   // The line being read, in the chunks it came in.
@@ -545,15 +523,14 @@ async function* sessionLines(response) {
 }
 
 // Every file of an npm version needing it, pretty-printed in one request:
-// `onLine` with each in path order, `{ path, source, text, blank }` (as a
-// copy alone has them) or `{ path, source, status, message }`; resolves once
-// all came.
+// `onLine` with each in path order, `{ path, source, text, blank }` or
+// `{ path, source, status, message }`.
 export function fetchPrettyNpmFiles(name, version, onLine, { signal } = {}) {
   return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version })}`, NPM_ERRORS, onLine, signal)
 }
 
 // The changed files of two bundles or versions, both sides pretty-printed in
-// one request, kept ones first: as above, with their `side`, `base` or `other`.
+// one request, kept ones first: as above, with their `side` (`base` or `other`).
 export function fetchPrettyBundleChanges(id, other, onLine, { signal } = {}) {
   return requestPrettyLines(`/api/bundles/${encodeURIComponent(id)}/pretty?${new URLSearchParams({ other })}`, PRETTY_ERRORS, onLine, signal)
 }
@@ -562,8 +539,7 @@ export function fetchPrettyNpmChanges(name, version, otherVersion, onLine, { sig
   return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version, otherVersion })}`, NPM_ERRORS, onLine, signal)
 }
 
-// Each line to `onLine`, a failed one's error as `message` (by `told`); the
-// request refused as `errors` name it.
+// A failed line's error as `message` (by `told`); the request's failures by `errors`.
 function requestPrettyLines(url, errors, onLine, signal, told = PRETTY_ERRORS) {
   return request(url, errors, async response => {
     for await (const { error, status, ...line } of sessionLines(response)) {
@@ -580,9 +556,8 @@ const RENAME_DIFF_ERRORS = {
   504: 'Comparing this file took too long.',
 }
 
-// A JavaScript file diffed by the server against another bundle's or
-// version's, both pretty-printed, renamed names hidden (rename-diff.js): its
-// change blocks and the removed lines left out as renamed.
+// A JavaScript file diffed against another bundle's or version's, both
+// pretty-printed, renamed names hidden (rename-diff.js).
 const requestRenameDiff = (url, signal) => request(url, RENAME_DIFF_ERRORS, json, signal)
 
 export function fetchBundleRenameDiff(id, other, { path, hash, otherPath, otherHash }, { signal } = {}) {
@@ -593,9 +568,8 @@ export function fetchNpmRenameDiff(name, version, otherVersion, { path, hash, ot
   return requestRenameDiff(`/api/npm/rename-diff?${new URLSearchParams({ name, version, path, hash, otherVersion, otherPath, otherHash })}`, signal)
 }
 
-// Every such pair of two bundles or versions in one request: `onLine` with
-// each in path order, or `{ path, hash, otherPath, otherHash, status, message }`;
-// two bundles' within a reason `scope` where given.
+// Every such pair of two bundles or versions in one request, each in path
+// order to `onLine`; two bundles' within a reason `scope` where given.
 const scoped = (other, scope) => new URLSearchParams({ other, ...scope ? { scope } : {} })
 
 export function fetchBundleRenameDiffs(id, other, onLine, { signal, scope = '' } = {}) {
@@ -606,11 +580,9 @@ export function fetchNpmRenameDiffs(name, version, otherVersion, onLine, { signa
   return requestPrettyLines(`/api/npm/rename-diff?${new URLSearchParams({ name, version, otherVersion })}`, NPM_ERRORS, onLine, signal, RENAME_DIFF_ERRORS)
 }
 
-// The files of two bundles or versions changed in types alone, as the server
-// proves (compareTrees `typeOnly`), and those but for what runs (`runs=1`,
-// type-only-proof.js, with `runs` and `otherRuns` lines): `onLine` with each
-// `{ path, hash, otherPath, otherHash }`. `otherVersion` `(empty)` compares a
-// version with no files.
+// The files of two bundles or versions changed in types alone (compareTrees
+// `typeOnly`), and those but for what runs (`runs=1`, type-only-proof.js).
+// `otherVersion` `(empty)` compares a version with no files.
 export function fetchBundleTypeOnly(id, other, onLine, { signal, scope = '' } = {}) {
   return requestPrettyLines(`/api/bundles/${encodeURIComponent(id)}/type-only?${scoped(other, scope)}&runs=1`, PRETTY_ERRORS, onLine, signal)
 }
@@ -619,10 +591,8 @@ export function fetchNpmTypeOnly(name, version, otherVersion, onLine, { signal }
   return requestPrettyLines(`/api/npm/type-only?${new URLSearchParams({ name, version, otherVersion, runs: '1' })}`, NPM_ERRORS, onLine, signal)
 }
 
-// The lines each `[name, version, otherVersion]` changes (`(empty)`: all of
-// it), and those but for declaration files changed in types alone, in one
-// request: `onLine` with each `{ name, version, otherVersion, ...delta }` or
-// its `error`.
+// The lines each `[name, version, otherVersion]` changes (`(empty)`: all of it),
+// and those but for declaration files changed in types alone, each to `onLine`.
 const DELTA_ERRORS = { ...NPM_ERRORS, 'delta-busy': 'Too many packages are being counted. Try again shortly.',
   'delta-timeout': 'Counting its lines took too long.', 'delta-failed': 'Its lines couldn’t be counted.' }
 export function fetchNpmDeltas(versions, onLine, { signal } = {}) {
@@ -639,8 +609,7 @@ const COMPARISON_ERRORS = {
   429: 'Too many bundles are being compared. Try again shortly.',
 }
 
-// A comparison as the server pairs its files (server-managed/comparison.ts),
-// `files.basePaths` a Map again.
+// A comparison (server-managed/comparison.ts), `files.basePaths` a Map again.
 const readComparison = async response => {
   const comparison = await response.json()
   comparison.files.basePaths = new Map(comparison.files.basePaths)
@@ -652,9 +621,8 @@ export function fetchBundleComparison(id, other, { signal, scope = '' } = {}) {
   return request(`/api/bundles/${encodeURIComponent(id)}/comparison?${scoped(other, scope)}`, COMPARISON_ERRORS, readComparison, signal)
 }
 
-// Two versions' of a package: `version` the one shown, as `patch` changes it
-// where given, compared with `otherVersion`, of `otherName` where another
-// package's, or with none as `(empty)`.
+// `version` (as `patch` changes it) compared with `otherVersion`, of `otherName`
+// where another package's, or with none as `(empty)`.
 export function fetchNpmComparison(name, version, otherVersion, { signal, otherName = name, patch = null, otherPatch = null } = {}) {
   const params = new URLSearchParams({ name, version, otherVersion, ...otherName === name ? {} : { otherName }, ...patchParams(patch),
     ...otherPatch ? { otherPatchHash: otherPatch.hash } : {} })

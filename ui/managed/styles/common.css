@@ -97,10 +97,8 @@ code,
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-/* A list whose page intro scrolls with it (repository aliases): its lone
-   action overhangs the intro's row (.page-intro > .btn), so the list starts
-   that much higher, in the breadcrumb's margin, and pads it back, the action
-   whole and the intro where it was. */
+/* A list whose page intro scrolls with it: the intro's lone action overhangs
+   its row (.page-intro > .btn), so the list starts that much higher and pads it back. */
 .manage-list.has-intro {
   margin-top: calc(-.45rem - 1px);
   padding-top: calc(.45rem + 1px);
@@ -258,7 +256,6 @@ input[type=checkbox] {
   width: 1rem;
   height: 1rem;
 }
-/* Users' and teams' row actions. */
 .icon-btn {
   display: inline-grid;
   place-items: center;
@@ -314,7 +311,6 @@ input[type=checkbox] {
 .breadcrumb-separator {
   color: var(--muted);
 }
-/* The repository's and bundle's title, in their breadcrumb. */
 .breadcrumb .breadcrumb-current {
   margin: 0;
   color: var(--text);
@@ -503,7 +499,6 @@ a { cursor: default; }
   width: 65%;
   height: .5rem;
 }
-/* The drag-over overlay of the reports, bundles and link-import pages. */
 .dropzone {
   position: absolute;
   inset: .6rem;
@@ -589,5 +584,4 @@ a { cursor: default; }
   background: rgb(from var(--green) r g b / .06);
 }
 
-/* W95 (styles/w95.css): nothing overscrolls. */
 :host-context(body.theme-w95) * { overscroll-behavior: none; }

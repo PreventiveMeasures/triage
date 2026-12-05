@@ -1,10 +1,5 @@
-// A finding's tooltip as repository risk shows it, a package's
-// (repository-risk.js) and a reference's or step's
-// (repository-risk-actions.js) alike, laid out as an advisory's is
-// (repository-risk-advisory.js): its label, small and pale, its severity's
-// chip at the line's end; what it is, as text, its `code` as code; then its
-// rows of what was found, each a value (findingValue) beside its label; and a
-// note under them.
+// A finding's tooltip as repository risk shows it, a package's and an action's
+// alike, laid out as an advisory's is (repository-risk-advisory.js).
 import { html, nothing } from 'lit'
 import { tipHead } from './repository-risk-advisory.js'
 
@@ -25,13 +20,10 @@ const textOf = value => value?.lines ? value.lines.map(textOf).join(', ') : Arra
 // Text with code in backticks, as markup, or as text without them.
 const described = text => text.split(/`([^`]*)`/u).map((part, at) => at % 2 === 1 ? html`<code>${part}</code>` : part)
 
-// A row whose label is longer than this many characters (a deep file's
-// path, a scoped package's name) takes the tooltip's width, its value on a
-// line beneath, as beside it neither would read.
+// A row whose label is longer than this (a deep file's path) puts its value on
+// a line beneath, as beside it neither would read.
 const WIDE_LABEL = 40
 
-// A row: its label, then its value, beside it, or, where its label is long
-// (WIDE_LABEL), beneath it, a little in.
 const rowOf = ([name, value]) => {
   const label = markupOf(name), shown = markupOf(value)
   if (textOf(name).length > WIDE_LABEL) {
@@ -40,10 +32,8 @@ const rowOf = ([name, value]) => {
   return html`<span class="advisory-tip-label">${label}</span>${value?.lines ? html`<div>${shown}</div>` : html`<span>${shown}</span>`}`
 }
 
-// A finding's tooltip, as text (`text`) and as markup (`tip`): `label`, its
-// `severity`, what it is (`about`, code in backticks), its `rows`
-// (`[label, value]` each, a label a value too: a file's path as code, rowOf),
-// and a `note`.
+// A finding's tooltip as text and as markup; `about` has code in backticks, and
+// `rows` are `[label, value]`, a label a value too (a file's path as code).
 export function findingTip({ label, severity, about = null, rows = [], note = null }) {
   const said = SEVERITY_SAID[severity] ?? severity
   const text = [`${label} · ${said}`, about?.replaceAll('`', ''), ...rows.map(([name, value]) => `${textOf(name)}: ${textOf(value)}`), note].filter(Boolean).join('\n')

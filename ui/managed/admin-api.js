@@ -1,8 +1,6 @@
 import { splitMarkdownImport } from '../../common/markdown-import.js'
 import { managedFetch } from '../../client/managed/request.js'
 
-// Keep transport setup shared while endpoint-specific validation and messages
-// remain next to the operation that owns them.
 async function readJson(path, signal) {
   const res = await managedFetch(path, { signal, credentials: 'same-origin', headers: { accept: 'application/json' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -22,8 +20,7 @@ async function post(path, csrfToken, body) {
   return res
 }
 
-// A JSON endpoint's requests (`path` and a `suffix`), failures named by
-// `messages` for the error code the server answers.
+// Requests to `path` + `suffix`, failures named by `messages` by the server's error code.
 export function jsonEndpoint(path, messages) {
   return async (suffix = '', options = {}) => {
     const response = await managedFetch(`${path}${suffix}`, { credentials: 'same-origin', ...options })
@@ -75,7 +72,7 @@ export async function setRole(userId, role, csrfToken) {
 }
 
 // The connected list is served from stored configuration; discovery runs only
-// for the installed/public pickers. Search and organization filters use the full catalogue.
+// for the installed/public pickers.
 export function fetchRepositories(scope, showAll, refresh, signal) {
   const params = new URLSearchParams({ scope })
   if (scope === 'installed') params.set('showAll', String(showAll))
@@ -296,14 +293,12 @@ export function fetchTeams(signal) {
   return readJson('/api/admin/teams', signal)
 }
 
-// A team change's failures, by the error code the server answers.
 const TEAM_ERRORS = {
   'name-taken': 'name already taken',
   'not-team-organization': 'that organization owns none of the team’s repositories',
   'github-unavailable': 'GitHub couldn’t be reached to check the organization',
 }
 
-// A team change (`path` under /api/admin/teams).
 export async function postTeam(path, csrfToken, body) {
   const res = await postJson(`/api/admin/teams${path}`, csrfToken, body)
   if (!res.ok) throw new Error(TEAM_ERRORS[await res.json().then(answer => answer?.error, () => null)] ?? `HTTP ${res.status}`)
