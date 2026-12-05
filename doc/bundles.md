@@ -334,7 +334,9 @@ The bundle view's **Advisories** tab audits the bundle's dependencies:
   Entry points are offered, here and in the Treemap, the Graph and Scans, only where some reason records more than one of them; a bundle recording no reasons counts as one.
 - Composer dev versions, git or unknown-source crates and unsupported ecosystems are listed as skipped and never sent upstream.
 - Maintainer-published advisories of the repositories the packages name are shown as last known, without waiting on GitHub: a listing not known yet counts as none, and stale or unknown listings are fetched in the background for the next view.
-- **Recheck against repositories** asks GitHub for those listings first, waiting up to 15 seconds, and looks up the repository of packages that name none, as `stasis audit --repo-advisories` does; repositories it couldn't recheck in time are named, their last known advisories shown.
+- **Recheck against repositories** asks GitHub for those listings first, waiting up to 30 seconds, and looks up the repository of packages that name none, as `stasis audit --repo-advisories` does; those it couldn't recheck in time show their last known advisories.
+  It asks 8 repositories at a time, ahead of the background fetches, and skips listings fetched in the last 10 minutes, so each recheck goes on from where the last one stopped.
+- Beside the recheck, a GitHub bar shows how many of those repositories' listings are fresh (fetched within 90 minutes), cached (last known, older) or unknown (never fetched), with the ones not fresh named in its tooltip.
 - View and triage users need bundle access and the team's `security` permission; `dependencies` is not required.
   `?team=<id>` limits the grant to one team.
 - Credentials go only to GitHub, never to npm, OSV or other registries.

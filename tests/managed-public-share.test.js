@@ -444,7 +444,7 @@ test('public repository rechecks retain skipped dependencies and enforce securit
   assert.equal(denied.status, 404)
   assert.equal(denied.body.advisories, undefined)
   assert.equal(denied.body.skipped, undefined)
-  assert.equal(calls, 10, 'the listing asked again, as a recheck asks, and withheld')
+  assert.equal(calls, 9, 'the repository looked up again and withheld, its listing, had just now, not asked again')
 })
 
 for (const focused of [false, true]) {

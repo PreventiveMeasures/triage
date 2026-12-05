@@ -1206,7 +1206,7 @@ test('cached bundle repositories bypass npm metadata discovery after upgrading o
     assert.deepEqual(response.json().packages, [{ ecosystem: 'npm', name: 'dep', versions: ['2.0.0'], github: 'org/dep' }])
     assert.equal(response.json().advisories[0].title, 'Maintainer vulnerability')
   }
-  assert.equal(calls.length, 6, 'only npm\'s advisories, OSV and the known GitHub repo are queried, the repo once a recheck')
+  assert.equal(calls.length, 5, 'only npm\'s advisories, OSV and the known GitHub repo are queried, the repo once: the second recheck, just after the first, takes its listing as rechecked')
   assert.equal(reads.mock.callCount(), 1, 'the upgraded inventory is reused for the scoped request')
   const metadata = (await h.send(`/api/bundles/${record.id}/metadata`, 'viewer')).json()
   const cached = parseBundleMetadata(metadata, record.integrity)
@@ -1247,7 +1247,7 @@ test('managed repository rechecks enrich advisories and recheck security before 
   const denied = await h.send(recheck, 'viewer')
   assert.equal(denied.status, 403)
   assert.deepEqual(denied.json(), { error: 'security-access-required' })
-  assert.equal(calls.length, 10, 'the listing asked again, as a recheck asks, and withheld')
+  assert.equal(calls.length, 9, 'the repository looked up again and withheld, its listing, had just now, not asked again')
 })
 
 for (const mode of ['refresh', 'expired', 'revoked', 'rejected']) {

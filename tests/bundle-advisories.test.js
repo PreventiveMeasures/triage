@@ -317,36 +317,26 @@ test('failed repository rechecks preserve results and can be retried with the sa
   assert.deepEqual(repositoryChecks, [false, true, true])
 })
 
-test('repositories GitHub didn\'t answer for are named beside their last known advisories, until a recheck it answers', async () => {
-  const details = { managedId: 'unchecked-recheck', integrity: 'unchecked-recheck', kind: 'stasis' }
+test('how fresh its repositories\' advisories are is a GitHub bar beside the recheck: fresh, then cached, the rest unknown, those not fresh named in its tooltip', async () => {
+  const details = { managedId: 'repository-states', integrity: 'repository-states', kind: 'stasis' }
   const known = { ecosystem: 'npm', name: 'dep', source: 'repository', id: 'GHSA-2345-6789-cfgh', ghsa: 'GHSA-2345-6789-cfgh', versions: ['1.0.0'], title: 'Maintainer vulnerability' }
   result = { packages: [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }], skipped: [], advisories: [known] }
   await ensureBundleAdvisories(details, () => {})
-  const first = renderText(renderBundleAdvisoriesTab(details))
-  assert.match(first, /Maintainer vulnerability/u, 'known repository advisories without a recheck')
-  assert.doesNotMatch(first, /didn’t answer/u)
-  const repos = Array.from({ length: 7 }, (_, i) => `org/repo-${i}`)
-  result = { ...result, unchecked: repos }
+  assert.doesNotMatch(renderText(renderBundleAdvisoriesTab(details)), /bundle-advisories-progress/u, 'none where the server tells none')
+  const cached = Array.from({ length: 7 }, (_, i) => `org/old-${i}`)
+  result = { ...result, repositories: { fresh: 382, cached, unknown: ['org/new'] } }
   await recheckBundleAdvisories(details, () => {})
-  const unanswered = renderText(renderBundleAdvisoriesTab(details))
-  assert.match(unanswered, /GitHub didn’t answer for 7 repositories/u)
-  assert.match(unanswered, /org\/repo-4/u)
-  assert.doesNotMatch(unanswered, /org\/repo-5/u)
-  assert.match(unanswered, /and 2 more/u)
-  assert.match(unanswered, /their last known advisories are shown/u)
-  assert.match(unanswered, /Maintainer vulnerability/u)
-  assert.doesNotMatch(unanswered, /Repository recheck failed/u, 'not a failed recheck')
-  result = { ...result, unchecked: [] }
+  const text = renderText(renderBundleAdvisoriesTab(details))
+  assert.match(text, /<span class="bundle-advisories-github" role="status" data-tooltip=Advisories of 390 repositories on GitHub: 382 fresh; 7 cached, as last known \(org\/old-0, org\/old-1, org\/old-2, org\/old-3, org\/old-4 and 2 more\); 1 unknown, never had yet \(org\/new\)\.>/u)
+  assert.match(text, /role="progressbar" aria-label="Repositories’ advisories fresh from GitHub" aria-valuemin="0" aria-valuemax=390 aria-valuenow=382>/u)
+  assert.match(text, /class="is-fresh" style=width: 97\.9\d*%>/u)
+  assert.match(text, /class="is-cached" style=width: 1\.79\d*%>/u)
+  assert.match(text, /<span\s+class="bundle-advisories-progress-n">382\/390<\/span><\/span>\s*<button type="button" class="bundle-advisories-retry bundle-advisories-recheck"/u, 'beside the recheck')
+  assert.match(text, /Maintainer vulnerability/u)
+  assert.doesNotMatch(text, /didn’t answer/u, 'no line of its own')
+  result = { ...result, repositories: { fresh: 1, cached: [], unknown: [] } }
   await recheckBundleAdvisories(details, () => {})
-  assert.doesNotMatch(renderText(renderBundleAdvisoriesTab(details)), /didn’t answer/u)
-  // One repository, with no advisories known for the bundle at all.
-  const none = { managedId: 'unchecked-none', integrity: 'unchecked-none', kind: 'stasis' }
-  result = { packages: [{ ecosystem: 'github', name: 'org/tool', versions: ['0.0.0'] }], skipped: [], advisories: [], unchecked: ['org/tool'] }
-  await ensureBundleAdvisories(none, () => {})
-  const alone = renderText(renderBundleAdvisoriesTab(none))
-  assert.match(alone, /No advisories for the 1 package/u)
-  assert.match(alone, /GitHub didn’t answer for the repository\s*<span class="mono">org\/tool/u)
-  assert.match(alone, /its last known advisories are shown/u)
+  assert.match(renderText(renderBundleAdvisoriesTab(details)), /data-tooltip=Advisories of 1 repository on GitHub: 1 fresh\.>/u)
 })
 
 test('repository rechecks discard prior results when bundle or security access is revoked', async () => {
