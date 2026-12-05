@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { buildableEntry } from './bundle-build.ts'
+import { GithubApiError } from './github-errors.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.ts'
 
@@ -113,12 +114,14 @@ export async function readPackageEntryPoints(sha: string, directory: string, rea
 
 // A stasis.config.json whose entries Stasis can't tell lists none here; building them reports
 // why (config-invalid). Its patterns are matched in `listing`, its directory's contents, and the
-// trees below it.
-export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = []): Promise<string[]> {
+// trees below it. With `strict`, GitHub failing to read them throws instead of listing none.
+export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = [],
+  strict = false): Promise<string[]> {
   try {
     const text = await readBlobText(sha, read, MAX_STASIS_CONFIG_BYTES)
     return text === null ? [] : await configEntryPoints(text, directory, patternListings(directory, listing, read))
-  } catch {
+  } catch (error) {
+    if (strict && error instanceof GithubApiError) throw error
     return []
   }
 }

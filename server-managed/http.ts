@@ -1560,7 +1560,8 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
     const reader = await repositoryReader(deps, access.user.id, access.repo)
     // Microseconds, so overlapping browses practically never share a listing time.
     const observedUs = Math.round((performance.timeOrigin + performance.now()) * 1000)
-    const listedAt = keptListings(deps, repoId)
+    const trees = repositoryTreesOf(deps)
+    const listedAt: ListedAt = (commit, at, read) => trees.listing(`${repoId}\0${LISTING_READ}\0${commit}\0${at}`, read)
     const revisions = refs ? await readRepositoryRefs(deps.db, reader, access.repo, withDefault, access.virtualEntries, listedAt) : null
     const configContents = withDefault ? await reviewedConfigContents(deps, reader, access.user, repoId, revisions?.defaultContents ?? null, listedAt) : null
     const contents = refs ? null : commitOnly ? { path, commit: await reader.commit(ref) } : await readRepositoryContents(reader, ref, path, access.virtualEntries, listedAt)
@@ -1605,10 +1606,6 @@ function repositoryTreesOf(deps: ManagedHttpDeps) {
     listing: (key: string, read: () => Promise<DirectoryListing>) =>
       keptTree(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, directoryListing, read),
   }
-}
-function keptListings(deps: ManagedHttpDeps, repoId: number): ListedAt {
-  const trees = repositoryTreesOf(deps)
-  return (commit, at, read) => trees.listing(`${repoId}\0${LISTING_READ}\0${commit}\0${at}`, read)
 }
 async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kept: (value: unknown) => value is T, read: () => Promise<T>): Promise<T> {
   const held = memory.get(key)
@@ -2498,8 +2495,8 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
       if (!commit) return ended('failed', 'no-head')
       if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
-      const head = commit
-      const listing = await keptListings(deps, target.repoId)(head, directory, () => reader.directory(directory, head))
+      // Not kept: a listing whose config GitHub failed to read is kept as listing no entries.
+      const listing = await reader.directory(directory, commit, true)
       if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
       const entries = 'configEntryPoints' in listing ? listing.configEntryPoints : []
       if (entries.length === 0) return ended('skipped', 'no-entries')

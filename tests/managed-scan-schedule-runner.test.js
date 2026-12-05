@@ -27,7 +27,8 @@ const TREE = {
   libs: { 'package.json': null },
 }
 
-// Each config blob's id, by its directory.
+// Each config blob's id, by its directory; GitHub refusing to read them while `configLimited`.
+let configLimited = false
 const configSha = directory => String(Object.keys(TREE).indexOf(directory)).padStart(40, 'c')
 // TREE's directories at `head`, their configs and the head's commit.
 function repository(url) {
@@ -38,6 +39,7 @@ function repository(url) {
       sha: name === 'stasis.config.json' ? configSha(directory) : 'b'.repeat(40) })))
   }
   const configDirectory = Object.keys(TREE).find(directory => url.pathname === `/repos/org/repo1/git/blobs/${configSha(directory)}`)
+  if (configDirectory !== undefined && configLimited) return Response.json({ message: 'API rate limit exceeded' }, { status: 429 })
   if (configDirectory !== undefined) return Response.json(blob(JSON.stringify({ entries: TREE[configDirectory]['stasis.config.json'] })))
   if (url.pathname === '/repos/org/repo1/commits') return Response.json([{ sha: head, author: null, commit: { message: 'Built', author: { name: 'B', date: '2026-12-01T00:00:00Z' } } }])
   return null
@@ -160,6 +162,15 @@ test('a lockfile whose build slot is another\'s waits for the next runner, its t
   f.clock.now = due + DAY
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 1 }))
   assert.deepEqual(await f.results('admin', mine.id), { 'stasis.lock.json': ['failed', 'run-failed'] })
+  // A config GitHub didn't read lists no entries for browsing; here it is read again at the next run.
+  configLimited = true
+  f.clock.now = due + 2 * DAY
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 1 }))
+  assert.deepEqual(await f.results('admin', mine.id), { 'stasis.lock.json': ['failed', 'github-rate-limited'] })
+  configLimited = false
+  build = (_db, request) => Promise.resolve(f.built(request))
+  f.clock.now = due + 3 * DAY
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, built: 1 }))
 })
 
 test('one run at a time: a runner asked again meanwhile answers with the run under way', async () => {
