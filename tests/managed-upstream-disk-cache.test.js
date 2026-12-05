@@ -6,7 +6,7 @@ import { auditCache } from '../server-managed/upstream-cache.ts'
 
 // Where upstream keeps what audits and bundle builds fetch: on disk in the
 // server's cache directory (its default location, off Vercel), or with none
-// (Vercel), nowhere but the database's listings.
+// (Vercel), nowhere; but audits' listings and public names, in the database.
 const audits = [], builds = [], cacheDirs = []
 mock.module('@exodus/stasis/vfs-bundle', { namedExports: {
   buildGitHubBundle: options => { builds.push(options); return Promise.reject(new Error('built no further')) },
@@ -30,17 +30,14 @@ test('bundle builds cache on disk in the cache directory, and nowhere without on
   assert.equal(builds[1].cache, false)
 })
 
-test('audits cache on disk with a cache directory, and in the database store without one', async t => {
+test('audits keep listings in the database store, and with a cache directory the rest on disk', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const signal = new AbortController().signal
-  assert.equal(auditCache('/var/cache/upstream', db, signal), undefined)
-  const store = auditCache(null, db, signal)
-  assert.equal(typeof store?.read, 'function')
   const packages = [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }]
-  for (const cache of [auditCache('/var/cache/upstream', db, signal), store]) {
+  for (const cache of [auditCache('/var/cache/upstream', db, signal), auditCache(null, db, signal)]) {
     assert.equal((await fetchBundleAdvisories(packages, signal, { repoAdvisories: true, cache })).status, 200)
   }
-  assert.equal(Object.hasOwn(audits[0], 'cache'), false, 'upstream keeps it in the cache set')
-  assert.equal(audits[1].cache, store)
+  assert.equal(typeof audits[0].cache?.read, 'function', 'a store of its own, upstream\'s cache set not taken')
+  assert.equal(typeof audits[1].cache?.read, 'function')
 })

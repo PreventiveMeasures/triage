@@ -89,11 +89,17 @@ export function upstreamCacheMethods(db: ManagedSql): UpstreamCacheStore {
   }
 }
 
-// An audit's `cache`: where the server has an upstream disk cache (off Vercel,
-// set at startup), that keeps everything; else this store keeps listings and
-// public names, those of `keys` (auditedKeys) read at once.
-export function auditCache(cacheDir: string | null | undefined, db: UpstreamCacheStore, signal: AbortSignal, debug = false, keys: Iterable<string> = []): CacheStore | undefined {
-  return cacheDir ? undefined : upstreamCache(db, signal, debug, keys)
+// An audit's `cache`: this store keeps listings and public names
+// (upstreamCache), those of `keys` (auditedKeys) read at once, shared by every
+// instance and with every other place that asks for listings
+// (known-listings.ts); where the server has an upstream disk cache (off
+// Vercel, set at startup), that keeps the rest (diskCache), else nothing does.
+export function auditCache(cacheDir: string | null | undefined, db: UpstreamCacheStore, signal: AbortSignal, debug = false, keys: Iterable<string> = []): CacheStore {
+  const kept = upstreamCache(db, signal, debug, keys)
+  if (!cacheDir) return kept
+  const disk = diskCache(cacheDir)
+  return { read: (type, key) => (CACHED_TYPES.has(type) ? kept : disk).read(type, key),
+    write: (type, key, value) => (CACHED_TYPES.has(type) ? kept : disk).write(type, key, value) }
 }
 
 // Only listings and public names are kept: upstream's other records (npm
@@ -222,27 +228,40 @@ export async function keepJson(path: string, etag: string, body: Buffer) {
   await keepFile(path, await gzipAsync(Buffer.concat([Buffer.from(`{"etag":${JSON.stringify(etag)},"json":`), body, Buffer.from('}')])))
 }
 
-// A kept listing is read to no more than this, gzipped or not: one runs to
-// some hundreds of KiB.
-const LISTING_BYTES = 64 * 1024 * 1024
+// Upstream's disk cache at `root` (setCacheDir) as a store of what audits
+// keep there, all JSON, each in the file upstream's own reads and writes use:
+// `key.json`, gzipped as `key.json.gz` in the directories upstream gzips, and
+// read to no more than upstream reads (its MAX_BYTES). Bytes, which audits
+// don't keep, aren't kept.
+const GZIPPED = new Set([LISTINGS, 'npm/versions', 'rubysec/index', 'rubysec/advisories'])
+const KEPT_BYTES = 512 * 1024 * 1024
+const utf8 = new TextDecoder('utf-8', { fatal: true })
+function diskCache(root: string): CacheStore {
+  const pathOf = (type: string, key: string) => upstreamCachePath(root, type, GZIPPED.has(type) ? `${key}.json.gz` : `${key}.json`)
+  return {
+    async read(type, key) {
+      const bytes = await readKeptFile(pathOf(type, key), KEPT_BYTES)
+      try { return bytes && JSON.parse(utf8.decode(GZIPPED.has(type) ? await gunzipAsync(bytes, { maxOutputLength: KEPT_BYTES }) : bytes)) as unknown } catch { return null }
+    },
+    async write(type, key, value) {
+      if (value instanceof Uint8Array) return
+      const json = Buffer.from(JSON.stringify(value))
+      await keepFile(pathOf(type, key), GZIPPED.has(type) ? await gzipAsync(json) : json)
+    },
+  }
+}
 
-// A repository's listing as last kept where audits keep them (auditCache),
-// however old, for when GitHub can't be reached to refresh it: `at`, when it
-// was kept, and `cache`, a store answering it to upstream as kept just now,
-// so that upstream takes it rather than ask GitHub, and keeping nothing.
-// Upstream checks it as it checks its own. Null where none is kept, or it
-// can't be read.
-export async function lastListing(cacheDir: string | null | undefined, db: UpstreamCacheStore, repo: string, debug = false): Promise<{ at: number; cache: CacheStore } | null> {
+// A repository's listing as last kept (upstreamCache), however old, for when
+// GitHub can't be reached to refresh it: `at`, when it was kept, and `cache`,
+// a store answering it to upstream as kept just now, so that upstream takes
+// it rather than ask GitHub, and keeping nothing. Upstream checks it as it
+// checks its own. Null where none is kept, or it can't be read.
+export async function lastListing(db: UpstreamCacheStore, repo: string, debug = false): Promise<{ at: number; cache: CacheStore } | null> {
   const key = repo.toLowerCase()
   let kept: { at?: unknown } | null
   try {
-    if (cacheDir) {
-      const bytes = await readKeptFile(upstreamCachePath(cacheDir, LISTINGS, `${key}.json.gz`), LISTING_BYTES)
-      kept = bytes && JSON.parse((await gunzipAsync(bytes, { maxOutputLength: LISTING_BYTES })).toString('utf8'))
-    } else {
-      const value = await db.getUpstreamCacheEntry(`${LISTINGS}/${key}`)
-      kept = value === null ? null : JSON.parse(value)
-    }
+    const value = await db.getUpstreamCacheEntry(`${LISTINGS}/${key}`)
+    kept = value === null ? null : JSON.parse(value)
   } catch (error) {
     if (debug) console.warn('managed: kept listing read failed:', error)
     return null

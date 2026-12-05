@@ -175,7 +175,7 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories, lazyGithubClient } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
@@ -3834,6 +3834,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   }
   const versions = npmVersionStore(deps.db, deps.config.debug)
   const stores = { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
+  const repositoriesGithub = lazyGithubClient(() => Promise.resolve(user.token))
   const lines = repositoryRiskLines({
     // Which repositories a scan in parts told whole, by the admin, the id the
     // page gives the scan (`scan`) and its scope, for the next part to go on
@@ -3913,7 +3914,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // And each lockfile's advisories, for as long as a scan tells them.
     audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
     // As a bundle's advisories are asked (bundle-advisories.ts), npm's registry
-    // and, for packages anyone may read, OSV: no repository's. Each lockfile's
+    // and, for packages anyone may read, OSV: repositories' apart. Each lockfile's
     // audit is bounded on its own, for one npm doesn't answer to fail alone and
     // the scan to carry on.
     async advisories(asked, scanning) {
@@ -3923,6 +3924,15 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
       if (audited.status !== 200) throw new NpmPackageError(502, audited.body.error)
       return audited.body
+    },
+    // And those their repositories publish (bundle-advisories.ts), each
+    // package's as its versions' kept documents name it, as known, GitHub
+    // asked with the admin's token behind the scan, or waited on.
+    async repositories(asked, scanning, wait) {
+      const { packages, unknown } = await versionsRepositories(versions, asked)
+      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: deps.db, github: repositoriesGithub,
+        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
+      return { advisories: known.advisories, again: known.again || unknown }
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
@@ -5411,7 +5421,7 @@ function npmAdvisoryOptions(deps: ManagedHttpDeps, githubToken: NpmAdvisoryOptio
     githubToken,
     repo: async () => { const doc = await latestDoc(); return doc && githubRepoOf(doc) },
     cache: signal => auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug),
-    lastListing: repo => lastListing(deps.config.upstreamCacheDir, deps.db, repo, deps.config.debug),
+    lastListing: repo => lastListing(deps.db, repo, deps.config.debug),
     debug: deps.config.debug,
   }
 }

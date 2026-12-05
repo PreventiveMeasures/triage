@@ -164,7 +164,7 @@ test('only repository listings and public names are kept, never npm version docu
   assert.deepEqual(used, [])
 })
 
-test('with a cache directory, audits keep listings and npm version documents on disk, not in the database', async t => {
+test('with a cache directory, audits keep listings in the database, as every other place that asks for them does, and npm version documents on disk as upstream keeps them', async t => {
   const db = openSqliteManagedDb(':memory:')
   const dir = await mkdtemp(join(tmpdir(), 'triage-upstream-disk-'))
   setCacheDir(dir)
@@ -183,46 +183,50 @@ test('with a cache directory, audits keep listings and npm version documents on 
     assert.equal(url, listing)
     return Promise.resolve(Response.json([advisory]))
   })
-  const recheck = () => fetchBundleAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['2.0.0'] }], signal(),
-    { repoAdvisories: true, cache: auditCache(dir, db, signal()) })
-  assert.equal((await recheck()).status, 200)
+  // What each audit asks of npm's registry, whether dep is public and its
+  // version's document, and of GitHub, beside the advisories asked each time.
+  const audit = async cache => {
+    calls.length = 0
+    assert.equal((await fetchBundleAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['2.0.0'] }], signal(), { repoAdvisories: true, cache })).status, 200)
+    return calls.filter(url => !url.endsWith('/advisories/bulk') && url !== OSV).map(url => url === listing ? 'listing' : new URL(url).pathname)
+  }
+  assert.deepEqual(await audit(auditCache(dir, db, signal())), ['/dep/latest', '/dep/2.0.0', 'listing'])
+  assert.deepEqual(await readdir(join(dir, 'npm')), ['versions'])
   assert.deepEqual(await readdir(join(dir, 'npm/versions')), ['dep@2.0.0.json.gz'])
-  assert.equal((await readdir(join(dir, 'github/advisories'))).length, 1)
-  assert.equal(await db.getUpstreamCacheEntry('github/advisories/org/dep'), null)
-  calls.length = 0
-  assert.equal((await recheck()).status, 200)
-  assert.deepEqual(calls.toSorted(), ['https://api.osv.dev/v1/querybatch', 'https://registry.npmjs.org/-/npm/v1/security/advisories/bulk'],
-    'neither npm\'s document nor GitHub is asked again, only the advisories, npm\'s and OSV\'s')
+  assert.notEqual(await db.getUpstreamCacheEntry('github/advisories/org/dep'), null, 'the listing in the database, not on disk')
+  assert.deepEqual(await readdir(dir), ['npm'])
+  assert.deepEqual(await audit(auditCache(dir, db, signal())), [], 'none asked again')
+  // Upstream's own cache reads the document as kept, and keeps its own.
+  assert.deepEqual(await audit(undefined), ['/dep/latest', 'listing'])
+  await rm(join(dir, 'npm/versions'), { recursive: true })
+  assert.deepEqual(await audit(undefined), ['/dep/2.0.0'])
+  assert.deepEqual(await audit(auditCache(dir, db, signal())), [], 'and audits read its document as kept')
 })
 
-test('a listing as last kept, however old, is read where audits keep it, the database or upstream\'s disk cache, and answered as kept now', async t => {
+test('a listing as last kept, however old, is read from the database, where every audit keeps it, and answered as kept now', async t => {
   const db = openSqliteManagedDb(':memory:')
   const dir = await mkdtemp(join(tmpdir(), 'triage-upstream-last-'))
   t.after(async () => { setCacheDir(false); db.close(); await rm(dir, { recursive: true, force: true }) })
   const calls = stubGithub(t)
-  assert.equal(await lastListing(null, db, 'org/dep'), null, 'none is kept yet')
-  assert.equal(await lastListing(dir, db, 'org/dep'), null)
+  assert.equal(await lastListing(db, 'org/dep'), null, 'none is kept yet')
   const kept = await fetchBundleAdvisories(packages, signal(), { details: true, cache: auditCache(null, db, signal()) })
   setCacheDir(dir)
   assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { details: true, cache: auditCache(dir, db, signal()) }), kept)
-  assert.equal(calls.length, 2, 'kept in each')
-  const stored = await db.getUpstreamCacheEntry('github/advisories/org/dep'), [file] = await readdir(join(dir, 'github/advisories'))
-  // Three hours on, GitHub fails: upstream takes neither as it is.
+  assert.equal(calls.length, 1, 'shared, with a cache directory or not')
+  const stored = await db.getUpstreamCacheEntry('github/advisories/org/dep')
+  // Three hours on, GitHub fails: upstream doesn't take it as it is.
   const later = Date.now() + 3 * 60 * 60_000
   t.mock.method(Date, 'now', () => later)
   stubGithub(t, () => Response.json({ message: 'unavailable' }, { status: 500 }))
   assert.equal((await fetchBundleAdvisories(packages, signal(), { cache: auditCache(null, db, signal()) })).status, 502)
-  for (const cacheDir of [null, dir]) {
-    const last = await lastListing(cacheDir, db, 'Org/Dep')
-    assert.ok(last.at < later - 2 * 60 * 60_000, 'when it was kept')
-    assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { details: true, cache: last.cache }), kept, 'found by any spelling of its name')
-    assert.equal(await last.cache.read('github/advisories', 'org/other'), null, 'its own listing alone')
-  }
+  const last = await lastListing(db, 'Org/Dep')
+  assert.ok(last.at < later - 2 * 60 * 60_000, 'when it was kept')
+  assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { details: true, cache: last.cache }), kept, 'found by any spelling of its name')
+  assert.equal(await last.cache.read('github/advisories', 'org/other'), null, 'its own listing alone')
   assert.equal(await db.getUpstreamCacheEntry('github/advisories/org/dep'), stored, 'nothing is written')
-  assert.deepEqual(await readdir(join(dir, 'github/advisories')), [file])
   const warn = t.mock.method(console, 'warn', () => {})
   await db.setUpstreamCacheEntry('github/advisories/org/broken', '{not json', later)
-  assert.equal(await lastListing(null, db, 'org/broken', true), null, 'one that can\'t be read is none')
+  assert.equal(await lastListing(db, 'org/broken', true), null, 'one that can\'t be read is none')
   assert.equal(warn.mock.callCount(), 1)
 })
 

@@ -119,7 +119,7 @@ If the bytes match an existing bundle, it reuses that one.
   Its env holds those and `VERCEL_ENV` alone: on Vercel, Stasis parses without oxc-parser's raw transfer, whose 6 GiB buffer a Vercel function can't reserve.
 - Build logs (`managed-bundle-build:` records) never include credentials or upstream response bodies, and the API returns only an error code.
 - They record the build worker's memory at each stage and every 5 seconds (the process's resident set, the worker's heap and its ArrayBuffers), the directory Stasis builds from, each tree it downloads of the repository (the whole repository's or a directory's) and its size, and the Node build (V8 version, pointer compression, sandbox); none of it reaches the API's answer.
-- Off Vercel, what builds and audits download is kept in upstream's disk cache, `$XDG_CACHE_HOME/PreventiveMeasures` (or `~/.cache/PreventiveMeasures`).
+- Off Vercel, what builds and audits download is kept in upstream's disk cache, `$XDG_CACHE_HOME/PreventiveMeasures` (or `~/.cache/PreventiveMeasures`), except repository advisory listings and which npm packages are public: those are kept in the database everywhere, shared by bundles, the Risk page, and `/npm` pages.
   On Vercel, builds keep the npm tarballs and version documents they download in the function instance's temporary directory, for the builds after them in that instance: up to 512 MiB, emptied when found past that or when the disk (500 MB there) is nearly full. Audits keep nothing on disk.
 
 ## Build limits
@@ -195,6 +195,9 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
 - A mirror's copy whose integrity differs from npm's (`integrity-mismatch`), flagged critical.
 - Packages that only devDependencies need, tagged `dev` and filterable, as npm and pnpm lockfiles say (Yarn 1 lockfiles do not).
 - An **Advisories** tab with npm's registry advisories for each lockfile, as `npm audit` reports them, merged with the repository's Dependabot alerts.
+  It also has the advisories the packages' own GitHub repositories publish, as last known, never waiting on GitHub.
+  A package's repository is the one its version's document names, known once the version has been assessed; a repository listing not known yet counts as none.
+  Listings older than 90 minutes, or not known yet, are fetched in the background, alongside the package assessments: a lockfile whose repositories weren't all known is checked again as soon as GitHub answers, and its advisories update where they changed. Where some of its packages' repositories aren't known until those packages are assessed, it's checked once more at the end of the scan. On Vercel, where a scan runs in parts, a check still pending when a part ends is carried to the next part.
 - A lockfile that cannot be read (`lockfile-unreadable`), except test fixtures and examples, which are skipped silently.
 - A repository GitHub could not be reached for (`github-unreachable`), with what failed but never GitHub's text.
 
@@ -226,10 +229,12 @@ Malware and a mirror's copy that differs from npm's show in it too, as in every 
 - A private package's name is never sent to OSV or Socket.
 - Download counts are kept only for packages the downloads API counts, so a private package's zero is never stored with public counts.
 - GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
+- GitHub, with the admin's own token: the published advisories of the public repositories the lockfiles' packages name.
 - GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
+A lockfile's npm advisories are kept for an hour; repositories' advisory listings are kept indefinitely and shared with bundle audits.
 Dependabot alerts are never kept.
 
 ### Dependabot alerts

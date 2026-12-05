@@ -27,18 +27,24 @@ const inTurn = inTurns(4)
 // read, so that a recheck rechecks), as upstream asks a `github` package's
 // own advisories alone (`internal`), and kept as upstream keeps one: as
 // upstream gave it to keep, kept or not (null where it kept none, as for a
-// repository gone), or null where that failed. One asked at once for another
-// is that one's.
+// repository gone), or null where that failed; `queued` in turn with others
+// asked behind an answer. One asked for another meanwhile, queued or under
+// way, is that one's. Kept however long GitHub took to give it, as the
+// work behind an answer is waited for (http.ts trackBehind), and each kept
+// as given, so that what is had of many is kept though the rest never are.
 const asking = new Map<string, Promise<{ listing: unknown } | null>>()
-function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<{ listing: unknown } | null> {
+const keeping = new AbortController().signal
+function ask(repo: string, github: Client, db: UpstreamCacheStore, queued = false): Promise<{ listing: unknown } | null> {
   let asked = asking.get(repo)
   if (!asked) {
-    const kept = upstreamCache(db, AbortSignal.timeout(60_000))
-    let listing: unknown = null
-    const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key),
-      async write(type, key, value) { if (type === LISTINGS) listing = value; await kept.write(type, key, value) } }
-    asked = advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false })
-      .then(() => ({ listing }), () => null).finally(() => { asking.delete(repo) })
+    const listed = () => {
+      const kept = upstreamCache(db, keeping)
+      let listing: unknown = null
+      const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key),
+        async write(type, key, value) { if (type === LISTINGS) listing = value; await kept.write(type, key, value) } }
+      return advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false }).then(() => ({ listing }), () => null)
+    }
+    asked = (queued ? inTurn(listed) : listed()).finally(() => { asking.delete(repo) })
     asking.set(repo, asked)
   }
   return asked
@@ -54,7 +60,8 @@ const isFresh = (value: unknown, key: string) => isListing(value, key) && Date.n
 // them; GitHub asked with `github`, behind the answer as `behind` (http.ts
 // trackBehind) lets work go on past it. With `recheck` or `wait`, the
 // repositories whose listing it asked wasn't had by then (GitHub failed, or
-// is still answering) are noted in `unchecked`, lowercased.
+// is still answering) are noted in `unchecked`, lowercased; without, those
+// not fresh, asked behind.
 export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck, wait }: {
   github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined; wait?: AbortSignal | undefined
 }): CacheStore & { unchecked: Set<string> } {
@@ -91,9 +98,12 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
       if (!kept) read.set(key, kept = readOnce(key))
       const listing = await kept
       const last = behindAt.get(key), now = Date.now()
-      if (!until && !isFresh(listing, key) && !(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
-        behindAt.set(key, now)
-        behind(inTurn(() => ask(key, github, db)))
+      if (!until && !isFresh(listing, key)) {
+        unchecked.add(key)
+        if (!(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
+          behindAt.set(key, now)
+          behind(ask(key, github, db, true))
+        }
       }
       return isListing(listing, key) ? { ...listing, at: now } : { v: VERSION, at: now, name: key, advisories: [] }
     },

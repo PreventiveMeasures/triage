@@ -21,7 +21,7 @@ export interface ManagedConfig {
   vercelPreview?: boolean
   serverless?: boolean
   // Upstream's disk cache (setCacheDir) for audits and bundle builds: its default
-  // location, or null for none, as on Vercel, where the database keeps listings.
+  // location, or null for none, as on Vercel; the database keeps listings either way.
   upstreamCacheDir?: string | null
   debug: boolean
   allowShare: boolean
