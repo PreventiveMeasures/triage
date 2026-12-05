@@ -188,10 +188,13 @@ async function pullFiles(fullName: string, token: string, number: number, base: 
   if (!more) return { mergeBase, files, cut: false }
   if (!await current()) return null
   const listed: ChangedFile[] = []
-  for (let page = 1; listed.length < PULL_FILES; page++) {
+  // Counted as GitHub lists them, not as kept: one it lists unchanged, or by
+  // a path not read, still counts towards the most it lists.
+  for (let page = 1, seen = 0; seen < PULL_FILES; page++) {
     const data = await githubJson(`${repoApi(fullName)}/pulls/${number}/files?per_page=${FILES_PAGE}&page=${page}`, token, fetchImpl)
     if (!Array.isArray(data)) throw new GithubApiError(502, 'github-malformed')
     listed.push(...commitChanges({ files: data }).files)
+    seen += data.length
     if (data.length < FILES_PAGE) return { mergeBase, files: listed, cut: false }
   }
   return { mergeBase, files: listed, cut: true }
