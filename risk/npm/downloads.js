@@ -1,14 +1,11 @@
-// A package's downloads, as npm's downloads API counts them a day
-// (`{ start, end, days }`, the first day's date and a count a day from it):
-// in weeks and months, the tier among npm's packages they put it in, and a
-// dependency's to the day before its latest two weeks.
+// A package's daily downloads from npm's API (`{ start, end, days }`): by week
+// and month, and the popularity tier they put it in.
 
 export const DAY_MS = 24 * 60 * 60_000
-// The date `offset` days past a count's first day (`start`).
 export const dayOf = (start, offset) => new Date(Date.parse(start) + offset * DAY_MS)
 
-// The downloads in 7-day weeks ending on the last day, oldest first, a
-// partial oldest week left out: `{ from, to, total }`, dates as `Date`s.
+// 7-day weeks ending on the last day, oldest first, without a partial oldest
+// week: `{ from, to, total }`, dates as `Date`s.
 export function npmDownloadWeeks(downloads) {
   const weeks = []
   if (!downloads?.days) return weeks
@@ -20,8 +17,7 @@ export function npmDownloadWeeks(downloads) {
   return weeks.toReversed()
 }
 
-// The downloads in calendar months (UTC), oldest first, the partial months
-// at either end left out: `{ from, to, total }`, as npmDownloadWeeks has them.
+// Whole calendar months (UTC), oldest first, as npmDownloadWeeks has them.
 export function npmDownloadMonths(downloads) {
   const months = []
   if (!downloads?.days) return months
@@ -40,22 +36,16 @@ export function npmDownloadMonths(downloads) {
   return months
 }
 
-// The weekly downloads from which a package is among npm's top 10, 20, 50,
-// 100, …, 100,000 packages, rounded: download-counts' snapshot of a month's
-// downloads (Jan 30 – Feb 28, 2026), each rank's count grown by the median
-// growth of the packages ranked around it to the 30 days Sep 9 – Oct 8,
-// 2026, as npm counts them, days it failed to count among them, then made a
-// week. An estimate, to be revisited. Below the last, a package is
-// unpopular (Infinity).
+// Weekly downloads to rank in npm's top N: download-counts' Feb 2026 snapshot
+// grown by nearby ranks' median growth to Sep–Oct 2026. An estimate, to be
+// revisited. Below the last, a package is unpopular (Infinity).
 const TIERS = [
   [10, 550e6], [20, 405e6], [50, 285e6], [100, 225e6], [200, 165e6], [500, 95e6], [1000, 50e6], [2000, 20e6], [5000, 4e6],
   [10_000, 850e3], [20_000, 155e3], [50_000, 18e3], [100_000, 2e3], [Infinity, 0],
 ]
 
-// The tier a package's downloads put it in (TIERS), by the most it had in any
-// of its latest six 7-day weeks (npmDownloadWeeks): a week lower for a day
-// npm failed to count, as it now and then does, or for a holiday, is passed
-// over. Infinity for an unpopular one; null without a week.
+// By the best of the latest six weeks, so a day npm failed to count or a
+// holiday doesn't lower it. Null without a week.
 export function npmDownloadTier(downloads) {
   const latest = npmDownloadWeeks(downloads).slice(-6)
   if (latest.length === 0) return null
@@ -63,14 +53,10 @@ export function npmDownloadTier(downloads) {
   return TIERS.find(([, from]) => most >= from)[0]
 }
 
-// A tier's name, and its tint: solid green to the top 200, green to the top
-// 5,000, yellow to the top 20,000, orange to the top 100,000, and red for
-// the unpopular, a package few would notice changing.
+// A tier's tint, from solid green to red for a package few would notice changing.
 export const npmTierLevel = tier => tier <= 200 ? 'is-solid' : tier <= 5000 ? 'is-top' : tier <= 20_000 ? 'is-mid' : tier <= 100_000 ? 'is-low' : 'is-unpopular'
-// A dependency's downloads to the day before its latest two weeks: a
-// package a release just pulled in, as a compromised one depending on it
-// would, could owe those to that release alone. Its own package's tier goes
-// by all of them, its Overview charting them.
+// A dependency's downloads without the latest two weeks, which a release that
+// just pulled it in could account for alone.
 const DEPENDENCY_DAYS_LEFT_OUT = 14
 export function npmSettledDownloads(downloads, now = Date.now()) {
   if (!downloads) return null
@@ -79,6 +65,5 @@ export function npmSettledDownloads(downloads, now = Date.now()) {
   return { start: downloads.start, end: new Date((first + days.length - 1) * DAY_MS).toISOString().slice(0, 10), days }
 }
 
-// A tier orange or red, past the top 20,000: one few would notice changing,
-// as a release past the top 20,000 is flagged (compare.js).
+// Past the top 20,000: few would notice it changing.
 export const npmTierLow = tier => tier > 20_000

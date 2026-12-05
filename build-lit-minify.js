@@ -1,53 +1,15 @@
-// The Lit-template minifier the build runs over every source file,
-// kept here rather than inline in build.js so a test can hold it to
-// what it must not do.
+// The Lit-template minifier build.js runs over every source file.
 //
-// `minify-html-literals` collapses the static parts of `html` and
-// `css` tagged templates. It does that by joining a template's parts
-// around a placeholder — `@TEMPLATE_EXPRESSION();` — running the
-// result through html-minifier-terser, and splitting the output back
-// apart on the placeholder.
+// minify-html-literals joins a template's parts around the placeholder
+// `@TEMPLATE_EXPRESSION();`, whose semicolon the CSS minifier reads as a
+// declaration end: `style="--w: ${n}ch"` became `style="--w:${n}"`, unit lost.
+// So HTML minifies with CSS minification off. Static `css` templates go
+// through esbuild instead (the bundled clean-css drops @container wrappers);
+// interpolated CSS is left alone.
 //
-// That placeholder ENDS IN A SEMICOLON, which is a declaration
-// separator, so inside a `style` attribute everything after an
-// expression is a new declaration to the CSS minifier — and an
-// invalid one:
-//
-//     style="--w: ${n}ch"     → style="--w:${n}"        the unit, gone
-//     style="--w: ${n}ch; color: red"
-//                             → style="--w:${n}"        and the rest with it
-//
-// The value the expression was meant to carry a unit for then reaches
-// the page as a bare number, and the declaration that reads it —
-// `calc(var(--w) + 1.4rem)`, `animation-duration: var(--w)` — is
-// invalid at computed-value time and drops. In dev this never
-// happens: `serve` doesn't minify, so the templates work in devtools
-// and break only once built. It cost us a gutter that collapsed the
-// export preview into one column (`--evd-lineno-width: ${…}ch`) and a
-// terminal note that stopped fading (`--dwell-out: ${…}ms`).
-//
-// So the HTML path minifies with CSS minification off: whitespace,
-// comments and attribute collapsing still run, style attributes and
-// `<style>` blocks come through as written. `css` tagged templates
-// take a different path inside the library (`strategy.minifyCSS`). Its
-// bundled clean-css does not understand @container: it drops the wrapper
-// and leaks some of the narrow-layout rules into the global stylesheet.
-// Use esbuild for static CSS templates, just as for imported CSS files.
-// Leave interpolated CSS untouched: the library's semicolon placeholder
-// is not a valid stand-in for arbitrary CSS values, units, or selectors.
-//
-// A template is minified as a document of its own, so its edges are a
-// block's and the whitespace at them goes. But a nested template is a
-// fragment set inline among others, and whitespace at its edge beside
-// text or an expression is a word's space:
-//
-//     merged${by ? html` by <strong>${by}</strong>` : nothing}
-//                                    → "mergedby Nikita"
-//
-// So that whitespace is kept, as one space, where it is on the line of
-// what it is beside, as a word's space is. Beside a tag, or a line's
-// break and its indent, a template's own layout, it still goes, as the
-// rest of the collapsing does.
+// A nested template is an inline fragment, so whitespace at its edge beside
+// text or an expression is a word's space (`merged${by ? html` by …`}`):
+// it is kept as one space. Beside a tag or a line break it still goes.
 import { transformSync } from 'esbuild'
 import { defaultShouldMinifyCSS, defaultStrategy, minifyHTMLLiterals } from 'minify-html-literals'
 

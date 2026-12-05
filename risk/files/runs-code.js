@@ -1,175 +1,83 @@
-// What a file's code can do beyond itself, for a reviewer: run a string as
-// code (eval, Function with new or without, node:vm, Module's _compile) or
-// other programs (child_process), reach for credentials (a credential file's
-// path, a token's name, `gh auth token`, the cloud's instance metadata, the
-// GitHub Actions runner's process or another process's memory, trufflehog)
-// or the whole environment, publish to npm (`npm publish`, `/-/whoami`, a
-// registry PUT), run a shell command fetching or handing off code (`curl …
-// https://…`, `| sh`, `powershell -…`, rundll32, osascript, `/dev/tcp/`),
-// and name a place code runs from again later (a shell's rc file,
-// LaunchAgents, systemd's user units, `.claude/settings.json`,
-// `.vscode/tasks.json`), as a file's stamps say (stamps.js) and a version's
-// findings name what is new to a file. A shell script (`.sh`, `.bat`, `.ps1`
-// …, or a shell's hashbang) is read whole for the last two and the
-// credentials a command reaches for, its text its commands.
-// A quick read, not a parse: a script's code with its strings, regular
-// expressions and comments set aside as script.js tells them, its
-// strings read for the paths, names and commands they hold, a module by the
-// string naming it where it is loaded (`require('child_process')`,
-// `import … from 'node:child_process'`); a declaration file (.d.ts) read as
-// TypeScript, as node runs it (stripping its types, `declare function
-// eval(…)` among them, a function named, not called). A call written not to
-// read as one (`window['ev' + 'al']`) goes unseen.
+// What a file's code can do beyond itself (RUNS_CODE): run strings as code or
+// other programs, reach for credentials or the whole environment, publish to
+// npm, run shell commands fetching code, or persist. Shell scripts are read whole.
 //
-// Labels to assist a reviewer, making the plain cases less likely to be
-// missed, not a check to rely on: code can come to eval, Function,
-// child_process, credentials or the registry in more ways than any reading of
-// its text tells (a name built as it runs, `(…).constructor('…')`, a module
-// required by a name computed, a path or URL put together, the
-// registry's host read from config), so a file without a label is not one
-// without them.
+// A quick read, not a parse, to make plain cases harder to miss: code built at
+// runtime (`window['ev' + 'al']`) goes unseen, so no label doesn't mean none.
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 import { stretched } from './characters.js'
 
-// What may come between a call's parts: blanks and comments
-// (`Function/* note */(…)`), each comment ending at its first `*/`.
+// Blanks and comments between a call's parts (`Function/* note */(…)`).
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
 const GAP = String.raw`(?:\s|${COMMENT})*`
-// Function called: as it is, optionally (`Function?.(…)`), or by its call or
-// apply (`Function.call(null, …)`), each making a function of its last
-// argument.
+// Called directly, optionally, or via call/apply.
 const FUNCTION_CALLED = String.raw`(?:${GAP}\??\.${GAP}(?:call|apply))?${GAP}(?:\?\.${GAP})?\(`
-// But not where the function made returns `this` alone
-// (`Function('return this')()`, `new Function("return this;")`): the global
-// object, as older code finds it where `globalThis` may not be, lodash's and
-// core-js's among them, running nothing of its own.
+// Not `Function('return this')`: how older code (lodash, core-js) finds the
+// global object.
 const GLOBAL_FOUND = String.raw`(?!${GAP}(?<quote>["'\u0060])\s*return\s+this\s*;?\s*\k<quote>${GAP}\))`
-// The environment, whole: not one variable of it (`process.env.HOME`,
-// `process.env[name]`).
+// The environment, whole: not one variable of it (`process.env.HOME`).
 const ENV = String.raw`process${GAP}\.${GAP}env(?![\p{ID_Continue}$])(?!${GAP}(?:\??\.|\[))`
-// Its values read out whole (`JSON.stringify(process.env)`,
-// `Object.entries(process.env)`, `new URLSearchParams(process.env)`), or a
-// copy of them (`JSON.stringify({ ...process.env })`), not as a program is
-// handed it (`{ env: process.env }`, `{ ...process.env }`), nor its
-// names listed (`Object.keys(process.env)`, as debug picks its DEBUG_ ones),
-// nor one variable asked for (`'HOME' in process.env`), nor its entries or
-// values picked among as they are read (`Object.entries(process.env)
-// .reduce(…)`, as npm's agent finds its proxy's, `.filter(…)`, `.find(…)`).
-// Matched to its `(`, the rest looked ahead on, so a copy's `{` is one
-// jsMatchAll reads.
+// Its values read out whole (`JSON.stringify(process.env)`, Object.entries or
+// values, URLSearchParams), not handed to a program, keys listed, or entries
+// picked among (`.filter(…)`, as npm's agent finds its proxy). Matched only to
+// its `(`, so jsMatchAll still reads a copy's `{`.
 const PICKED = String.raw`${GAP}\)${GAP}\??\.${GAP}(?:filter|find|findLast|some|every|reduce)(?![\p{ID_Continue}$])`
 const COPY = String.raw`(?:\{${GAP}\.\.\.${GAP})?`
 const ENV_WHOLE = String.raw`(?=JSON|Object|URLSearchParams)(?<![\p{ID_Continue}$.])(?:JSON${GAP}\.${GAP}stringify|URLSearchParams)${GAP}\((?=${GAP}${COPY}${ENV})`
   + String.raw`|(?=Object)(?<![\p{ID_Continue}$.])Object${GAP}\.${GAP}(?:values|entries)${GAP}\((?=${GAP}${COPY}${ENV}(?!${PICKED}))`
-// What a shell command, and a place code runs from again later, may say
-// (SHELL, PERSISTENCE), and what of the credentials is told in any case:
-// trufflehog (TRUFFLEHOG), GCP's metadata host, and a string naming gh
-// (`'gh'`, `'/usr/bin/gh'`, `'GH.EXE'`) as a program run with its arguments
-// apart is, whatever is between them (`'gh', ['auth', /* … */ 'token']`).
-// A shell, as a hashbang or a pipe names it (`#!/bin/ksh`, `| fish`,
-// BusyBox's `ash`, `| powershell`); after a pipe, by its path or env's too (`| /bin/sh`,
-// `| /usr/bin/env bash`), env's options, their values, and settings before
-// it on its line (`env -S`, `env -u NAME`, `env MODE=x`).
+// A shell, as a hashbang or a pipe names it; SHELL_PATH also takes a path or
+// env with its options and settings (`| /usr/bin/env -S MODE=x bash`).
+// SHELL_OR_PLACE prefilters SHELL, PERSISTENCE and case-insensitive credentials.
 export const SHELLS = String.raw`(?:(?:ba|z|da|k|mk|c|tc|fi|a)?sh|pwsh|powershell)`
 const SHELL_PATH = String.raw`(?:(?:\/[\w.-]{1,40}){0,8}\/)?(?:env(?:[^\S\n]+(?:-[\w-]{1,20}(?:=\S{0,100}|[^\S\n]+(?!-)[^\s=]{1,100})?|\w{1,40}=\S{0,100})){0,6}[^\S\n]+)?`
 const SHELL_OR_PLACE = String.raw`curl|wget|\|\s*(?:sudo|${SHELL_PATH}${SHELLS})|powershell|pwsh|rundll32|osascript|mshta|certutil|bitsadmin|\/dev\/(?:tcp|udp)|iex|invoke-expression`
   + String.raw`|\$profile|profile\.ps1|config\.fish|conf\.d|bashrc|zshrc|zshenv|zlogin|bash_profile|bash_login|zprofile|\.profile|Launch(?:Agents|Daemons)|systemd|systemctl|\.claude|\.vscode|trufflehog|metadata\.google\.internal|["'\x60\/\\]gh(?:\.exe)?["'\x60]`
-// What says one of the credentials a command, an endpoint or a process holds
-// (HOLDS' gh-token, cloud-metadata, runner-worker and process-memory), as
-// code and its strings may say it, in the case it is written: `gh auth
-// token`'s command, lowercase as gh reads it, the metadata endpoint's
-// address, `Runner.Worker` and `/proc/`; what is told in any case is
-// SHELL_OR_PLACE's.
+// Prefilters for the case-sensitive credential kinds of HOLDS.
 const SAYS_CREDENTIALS = String.raw`auth(?:[^\S\n]|[\\^\x60]\r?\n)+token|169\.254\.169\.254|Runner\.Worker|\/proc\/`
-// Any of RUNS_CODE, as a text may say it: a shell command or a place in any
-// case, as Windows' are written (`PowerShell`, `RUNDLL32`).
+// Most code says none of RUNS_CODE, ruled out at once. Shell commands and
+// places are case-insensitive, as Windows writes them.
 const SAYS_SHELL_OR_PLACE = new RegExp(SHELL_OR_PLACE, 'iu')
 const SAYS_CODE = new RegExp(String.raw`eval|Function${FUNCTION_CALLED}|vm["'\x60]|_compile|child_process|\.(?:npmrc|ssh|aws)|_TOKEN|${SAYS_CREDENTIALS}|(?:stringify|values|entries|URLSearchParams)${GAP}\(${GAP}(?:\{${GAP}\.\.\.${GAP})?process${GAP}\.${GAP}env|publish|whoami|registry\.(?:npmjs\.org|yarnpkg\.com)`, 'u')
 const SAYS_ANY = { test: text => SAYS_CODE.test(text) || SAYS_SHELL_OR_PLACE.test(text) }
 
-// A name read as one, not as a property's (`vm.eval`, `vm . eval`, a spread's
-// `...eval` aside) or part of another's (`evaluate`), or as the global
-// object's (`window.eval`, `globalThis?.eval`); looked back on only where the
-// name or the global object's starts, so a long run of blanks reads in one go.
+// A global name (or `window.eval`), not a property (`vm.eval`) or part of
+// another (`evaluate`). The lookbehinds run only where a name starts.
 const GLOBAL = 'globalThis|window|global|self'
 const named = name => String.raw`(?=${GLOBAL}|${name})(?<![\p{ID_Continue}$#])(?<!(?<!\.)\.${GAP})(?<!\bfunction${GAP})(?:(?:${GLOBAL})${GAP}\??\.${GAP})?${name}`
-// A token's name, as its value is read (`process.env.GITHUB_TOKEN || null`,
-// `env.NPM_TOKEN`, `||=`), not where its absence is told
-// (`!process.env.GITHUB_TOKEN`, `!(process.env.GITHUB_TOKEN)`) or it is
-// dropped (`delete process.env.NPM_TOKEN`), the token the whole of what is
-// negated or deleted (ABSENT_ENDS: not `!process.env.GITHUB_TOKEN.trim()`,
-// `!(process.env.GITHUB_TOKEN === x)`), nor where it is only set
-// (`process.env.NPM_TOKEN = token`), but for a default as it is destructured
-// (`{ NPM_TOKEN = '' } = process.env`, a line of its own too), nor declared
-// (`const NPM_TOKEN = …`, TypeScript's `let GITHUB_TOKEN: string`), nor typed
-// (a member, `GITHUB_TOKEN?: string`, `NPM_TOKEN: string | undefined`, or a
-// parameter): looked back on, a few names and dots at most, only where the
-// name starts.
+// A token's name where its value is read: not tested for absence
+// (`!process.env.GITHUB_TOKEN`), deleted, only set (but a destructuring
+// default is a read), declared, or typed.
 const TOKEN_VAR = '(?:NPM|GITHUB)_TOKEN'
 const SET = String.raw`\s{0,4}=(?![=>])`
-// A name typed, not read: optional (`?:`), or a primitive's type after it,
-// as no destructuring names what it reads (`{ NPM_TOKEN: token }`); not
-// `undefined`, a ternary's choice (`x ? env.NPM_TOKEN : undefined`).
+// Typed, not read: `?:` or a primitive type, which no destructuring target
+// is; not `undefined`, which may be a ternary's choice.
 const TYPED = String.raw`\s{0,4}(?:\?:|:\s{0,4}(?:string|number|boolean|unknown|any)(?![\p{ID_Continue}$]))`
-// What may follow a token negated or deleted whole: the parentheses around
-// it closed, nothing read of what they hold (`!(token).trim()`, `!(token)()`), or else what
-// ends an operand (`&&`, `||`, `??`, a ternary's `?`, `;`, `,`, `:`, `}`, `]`,
-// the line's end).
+// What follows a token negated or deleted whole (not `!token.trim()`): closing
+// parentheses not then read from, or what ends an operand.
 const ABSENT_ENDS = String.raw`\s{0,4}(?:(?:\)\s{0,4}){1,4}(?![\s)]{0,8}(?:[.[(]|\?\.))|&&|\|\||\?\?|\?(?!\.)|[;,:}\]]|$)`
 const TOKEN_NAME = String.raw`(?=NPM|GITHUB)(?<![\p{ID_Continue}$])(?<!\b(?:const|let|var)\s{1,4})`
   + String.raw`(?:(?<!(?:!|\bdelete\s)[\s(]{0,4}(?:[\p{ID_Continue}$]{1,64}\s{0,4}\??\.\s{0,4}){0,4})|(?!${TOKEN_VAR}${ABSENT_ENDS}))`
   + String.raw`${TOKEN_VAR}(?![\p{ID_Continue}$])(?!${TYPED})(?:(?!${SET})|(?<=[{,]\s{0,64}${TOKEN_VAR}))`
-// eval as a key, not read: a property's name or a member typed, coming
-// first or after another (`{ eval: x }`, WebAuthn's `extensions: { prf: {
-// eval: { first } } }`, `const { eval: run } = vm`, `{ a: 1, eval: 2 }`, `a;
-// eval: T`); not where anything else comes before it, as a ternary's choice
-// does, whole or last of its branch (`c ? eval : f`, `c ? x && eval : f`),
-// nor a worker told to run its string as code (`new Worker(code, { eval:
-// true })`, minified `{eval:!0}`), nor eval destructured from the global
-// object (`const { eval: run } = globalThis`, `({ a, eval: run } = window)`).
+// eval as a key (`{ eval: x }`, WebAuthn's prf), not a ternary's choice
+// (`c ? eval : f`), `new Worker(code, { eval: true })`, or eval destructured
+// from the global object.
 const KEYED = String.raw`(?<=[{,;]${GAP}eval)\s*:(?!${GAP}(?:true|!0)(?![\p{ID_Continue}$]))`
   + String.raw`(?![^{};]{0,200}\}${GAP}=${GAP}(?:${GLOBAL})(?![\p{ID_Continue}$]))`
-// What a script's code does, read beside its strings, regular expressions and
-// comments as script.js's jsMatchAll tells them, each taking its own text,
-// and in none of them: eval,
-// not a property TypeScript types as optional (`eval?: T`, JavaScript's `?:`
-// none of its own) nor a key (KEYED), and Function called, but to find the
-// global object;
-// Module's _compile, called
-// (`module._compile(source, filename)`) or hooked (`Module.prototype._compile
-// = …`), not named in a type (`typeof Module.prototype._compile`); a token's
-// name, its value read; the environment read out whole; and a PUT request's
-// call (`axios.put(…)`).
+// What code outside strings and comments does: eval (not `eval?: T` nor a
+// key), Function called, Module's _compile called or hooked, a token read,
+// the environment read out whole, and a `.put(` call.
 const READS = String.raw`(?<eval>${named('eval')}(?![\p{ID_Continue}$])(?!\s*\?:)(?!${KEYED}))|(?<function>${named('Function')}${FUNCTION_CALLED}${GLOBAL_FOUND})`
   + String.raw`|(?<compile>\.${GAP}_compile(?:${FUNCTION_CALLED}|${GAP}=(?![=>])))|(?<tokens>${TOKEN_NAME})|(?<env>${ENV_WHOLE})|(?<put>\.${GAP}put${GAP}\()`
-// What a string holds that a kind is: a credential file's path, npm's, SSH's
-// or AWS's (`~/.npmrc`, `.ssh/id_rsa`, `.aws/credentials`, not `x.npmrc` or
-// `.sshd`); a token's name where it is read, the string the name alone (a
-// key, `process.env['GITHUB_TOKEN']`) or the name expanded (a shell's or
-// .npmrc's `$GITHUB_TOKEN`, `${NPM_TOKEN}`, cmd's `%NPM_TOKEN%`), not where
-// text names it (`requires a token in GITHUB_TOKEN`); a credential a
-// command, an endpoint or a process holds (`gh auth token`, the cloud's
-// metadata endpoint, `Runner.Worker`, `/proc/<pid>/mem`, trufflehog, as
-// HOLDS tells them); a command publishing (`npm publish`, `pnpm
-// publish …`, options before it as npm takes them, `npm --tag next publish`)
-// or the registry's who-am-I, a publisher's first step with a token. And the
-// registry, where a PUT request is one publishing (REGISTRY_URL).
-// Told first of a string by what any of them says.
+// Prefilters for what a string can hold of HOLDS.
 const HOLDS_CODE = new RegExp(String.raw`\.(?:npmrc|ssh|aws)|_TOKEN|${SAYS_CREDENTIALS}|publish|whoami|registry\.`, 'u')
 const HOLDS_ANY = { test: text => HOLDS_CODE.test(text) || SAYS_SHELL_OR_PLACE.test(text) }
-// Before a token's name as a key, its absence told or the token dropped, as
-// TOKEN_NAME tells of one as a name (`!process.env['GITHUB_TOKEN']`,
-// `delete process.env['NPM_TOKEN']`): a few names and dots at most, and
-// after it, its key's bracket closed, what may follow it whole (ABSENT_ENDS,
-// not `!process.env['NPM_TOKEN'].length`). After it, the token set
-// (`process.env['NPM_TOKEN'] = token`).
+// TOKEN_NAME's exclusions for a token as a key (`!process.env['GITHUB_TOKEN']`,
+// `delete …`, `… = token`).
 const KEY_SET = new RegExp(String.raw`^\s{0,4}\]${SET}`, 'u')
 const KEY_ENDS = new RegExp(String.raw`^\s{0,4}\]${ABSENT_ENDS}`, 'mu')
 const KEY_ABSENT = /(?:!|\bdelete\s)[\s(]{0,4}(?:[\p{ID_Continue}$]{1,64}\s{0,4}\??\.\s{0,4}){0,4}[\p{ID_Continue}$]{1,64}\s{0,4}(?:\?\.\s{0,4})?\[\s{0,4}$/u
-// A string's text as JavaScript reads it, its escapes decoded (`\x2f`,
-// `\u002f`, `\u{2f}`, sloppy mode's octal `\057`, `\/`, `\\`, `\n`, `\t`), a
-// line continued (a backslash before a line's end) joined: what a URL in it
-// spells, however its separators are escaped or its lines broken.
+// A string's escapes decoded and line continuations joined, so a URL reads as
+// it runs however its separators are escaped.
 const ESCAPE = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]{1,6})\}|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[^]))/giu
 const CONTROLS = new Map([['n', '\n'], ['r', '\r'], ['t', '\t'], ['b', '\b'], ['f', '\f'], ['v', '\v']])
 const LINE_ENDS = new Set(['\n', '\r', '\r\n', '\u2028', '\u2029'])
@@ -178,110 +86,44 @@ const unescaped = text => text.replaceAll(ESCAPE, (escape, hex, unit, point, oct
   const code = octal === undefined ? Number.parseInt(hex ?? unit ?? point, 16) : Number.parseInt(octal, 8)
   return code <= 0x10_FFFF ? String.fromCodePoint(code) : escape
 })
-// The registry's host in a string, as JavaScript reads it (unescaped) and a
-// URL's parsing does, its tabs and line breaks gone, as a URL's authority: after two slashes, backslashes URLs take for them too, or
-// after an http(s) scheme's colon (its slashes optional there, as URLs take
-// them), its userinfo between, to its last `@` before the URL's path, query or
-// fragment, quotes and all, 256
-// characters at most, as credentials are, so a URL's every start is read
-// in bounded time (`https://registry.npmjs.org/`, `.npmrc`'s
-// `//registry.npmjs.org/`, `https://${token}@registry.npmjs.org/`,
-// `https:\\\\registry.npmjs.org`, `https:\x2f\x2fregistry.npmjs.org`,
-// `https:registry.npmjs.org`); or starting the string, its whole or before its
-// path, port, query or fragment (npm-profile's `'registry.npmjs.org'`, a URL joined,
-// `'https://' + 'registry.npmjs.org/'`). Not in prose, as anywhere else
-// (`registry.npmjs.org</span>`, `asks registry.npmjs.org`, `[registry.npmjs.org]`,
-// `note:registry.npmjs.org`, `user@registry.npmjs.org`, `docs/registry.npmjs.org`).
+// The registry as a URL's host, parsed as URLs are (backslashes, optional
+// slashes, userinfo up to 256 chars for bounded time), or starting a string
+// (`'registry.npmjs.org'`); not in prose.
 const REGISTRY_HOST = String.raw`registry\.(?:npmjs\.org|yarnpkg\.com)`
 const REGISTRY_URL = new RegExp(String.raw`(?:[/\\]{2}|\bhttps?:[/\\]?)(?:[^/\\?#]{0,256}@)?${REGISTRY_HOST}|^(["'\u0060])${REGISTRY_HOST}(?=\1$|[/:?#])`, 'iu')
 const URL_STRIPPED = /[\t\n\r]/gu
-// A shell command fetching or handing off code: curl or wget given a URL
-// (`curl -fsSL https://…`, `ftp://`, `https:\/\/` as a string may escape
-// it), long options before it too (`-H "Authorization: …"`), a quoted
-// argument's `;`, `|` and `&` no command's end (`-d "a=1&b=2"`), its line
-// continued too (`curl -fsSL \⏎ https://…`, `curl\⏎`, cmd's `^`,
-// PowerShell's backtick), not the next line's, the next command's (`curl
-// --version; echo https://…`) nor the next curl's, a download piped to a
-// shell (`… | sh`, `payload|sudo -E -- bash`, `| ksh`, `| /bin/sh`, `cat
-// hash | sh`, not a list of shells, `bash|zsh|sh`, a regular expression's
-// alternatives, `(x|ss|sh)$`, nor `|| sh`, nor an escaped pipe, grep's
-// `'bash\|zsh'`), PowerShell given options (`powershell -nop -enc …`),
-// rundll32, osascript and mshta, certutil fetching (`certutil -urlcache -f
-// http://…`) and bitsadmin's `/transfer`, and bash's network redirection
-// (`/dev/tcp/host/port`), and PowerShell running what it fetches (`iex (iwr
-// https://…).Content`, `irm https://… | iex`, long options before the pipe
-// too, `iwr … -Headers @{…} | iex`, `IEX (New-Object
-// Net.WebClient).DownloadString(…)`), its line continued by a backtick too,
-// not the next pipeline's, `iex $x && iwr …`); in any case, as Windows' are
-// written, and by its path (`/usr/bin/curl`).
+// A shell command fetching or handing off code: curl/wget given a URL within
+// the same command (line continuations and quoted `;|&` included), a pipe to a
+// shell (not `bash|zsh|sh` alternatives, `||` or `\|`), powershell with
+// options, rundll32, osascript, mshta, certutil/bitsadmin downloads,
+// `/dev/tcp/`, and PowerShell running what it fetches (`irm … | iex`).
 const CONTINUED = String.raw`[\\^\u0060]\r?\n`
 const ON_ITS_LINE = String.raw`(?:[^\n;|&]|${CONTINUED})`
-// PowerShell's own, its backtick alone (not `\⏎`, a new statement there).
+// PowerShell continues lines with a backtick only.
 const POWERSHELL_CONTINUED = String.raw`\u0060\r?\n`
-// A command's text up to its end, its arguments' quotes kept, a quote left
-// open (`it's`) as any other character.
+// A command's text up to its end; an unclosed quote (`it's`) is plain text.
 const ARGUMENTS = String.raw`(?:[^\n;|&"']|${CONTINUED}|"[^"\n]*"|'[^'\n]*'|"(?![^"\n]*")|'(?![^'\n]*'))`
 const APART = String.raw`(?:[^\S\n]|${CONTINUED})`
-// A command's options, a few, and their values (`-E`, `-u root`, `--now`),
-// on its line or one continued.
+// A few options and their values (`-E`, `-u root`, `--now`).
 const OPTIONS = String.raw`(?:${APART}+--?\w[\w-]*(?:=\S*|${APART}+(?!-)\S+)?){0,6}?`
 const SHELL = String.raw`(?<![\w.-])(?:curl|wget)(?:\.exe)?${APART}(?:(?!(?:curl|wget)(?![\w-]))${ARGUMENTS}){0,2000}?["']?(?:https?|s?ftps?|scp):\\?\/\\?\/|(?<![|\\]|(?<![\w.\/-])${SHELLS}\s*)\|\s*(?:sudo${OPTIONS}(?:${APART}+--)?${APART}+)?${SHELL_PATH}${SHELLS}(?![\w)|$-])`
   + String.raw`|(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?[^\S\n]+-\w|(?<![\w.-])(?:rundll32|osascript|mshta)(?:\.exe)?(?![\w-])`
   + String.raw`|(?<![\w.-])certutil(?:\.exe)?${APART}${ON_ITS_LINE}{0,100}?-urlcache|(?<![\w.-])bitsadmin(?:\.exe)?${APART}${ON_ITS_LINE}{0,100}?\/transfer|\/dev\/(?:tcp|udp)\/`
   + String.raw`|(?<![\w$.-])(?:iex|invoke-expression)(?![\w-])(?:[^\n;|&]|${POWERSHELL_CONTINUED}){0,200}?(?:(?<![\w$.-])(?:iwr|irm|invoke-webrequest|invoke-restmethod)(?![\w-])|\.downloadstring\s*\()`
   + String.raw`|(?<![\w$.-])(?:iwr|irm|invoke-webrequest|invoke-restmethod)(?![\w-])(?:(?!(?:iwr|irm|invoke-webrequest|invoke-restmethod)(?![\w-]))(?:[^\n;|&]|${POWERSHELL_CONTINUED})){0,2000}\|\s*(?:iex|invoke-expression)(?![\w-])`
-// A place code runs from again later: a shell's rc file (`~/.bashrc`,
-// `.zshrc`, `.zshenv`, `.zlogin`, `.bash_profile`, `.bash_login`,
-// `.zprofile`, and `.profile` in a path, `~/.profile`, not a selector's
-// class, nor one after another, `.nav`), PowerShell's profile (`$PROFILE`,
-// `Microsoft.PowerShell_profile.ps1`, all hosts' `PowerShell\Profile.ps1`,
-// `$PSHOME\Profile.ps1`, not another folder's), macOS's LaunchAgents and
-// LaunchDaemons, fish's (`~/.config/fish/config.fish`, `conf.d`), systemd's
-// user units (`~/.config/systemd/user`, `systemctl --user enable`, other
-// options before it, `--now`, or `--user` after it in its command,
-// `systemctl enable --user`; not `start`, which runs a unit once), and the
-// settings an AI agent or an editor runs commands from on its own
-// (`.claude/settings.json`, `.vscode/tasks.json`); in any case, as Windows'
-// and macOS's paths are, a path's separator a slash or a backslash, escaped
-// in a string as code writes it (`"\\.claude\\settings.json"`, `\/`).
+// A place code runs from again later: shell rc files (`.profile` only in a
+// path, not a CSS class), PowerShell profiles, LaunchAgents, fish config,
+// systemd user units (enabled, not `start`ed once), and agent/editor settings.
 const SEPARATOR = String.raw`(?:\\?\/|\\{1,2})`
 const PERSISTENCE = String.raw`(?<![\w.-])\.(?:bashrc|zshrc|zshenv|zlogin|bash_profile|bash_login|zprofile)(?![\w-])|(?<=[\/\\])(?<!\.[\w-]*[\/\\])\.profile(?![\w-])|(?<![\w-])Launch(?:Agents|Daemons)(?![\w-])|systemd${SEPARATOR}user(?![\w-])|fish${SEPARATOR}(?:config\.fish|conf\.d)(?![\w-])`
   + String.raw`|(?<![\w$])\$profile(?![\w-])|(?<![\w.-])Microsoft\.\w+_profile\.ps1(?![\w-])|(?:PowerShell|\$pshome)${SEPARATOR}profile\.ps1(?![\w-])|systemctl${OPTIONS}${APART}+--user${OPTIONS}${APART}+enable(?![\w-])|systemctl${OPTIONS}${APART}+enable(?:${APART}+[^\s;|&]+){0,6}?${APART}+--user(?![\w-])|(?<![\w.-])\.claude${SEPARATOR}settings(?:\.local)?\.json|(?<![\w.-])\.vscode${SEPARATOR}tasks\.json`
-// Credentials a command, an endpoint or a process holds, as recent npm
-// malware reached for them: the GitHub CLI printing its token (`gh auth
-// token`, by its path too, `gh.exe`, its name in any case as Windows runs
-// it, `GH.EXE`, its line continued as a shell command's, `gh auth \⏎
-// token`), not its other commands (`gh auth status`); the cloud's
-// instance metadata endpoint, AWS's, Azure's and GCP's
-// (`http://169.254.169.254/latest/meta-data/…`, `metadata.google.internal`,
-// in any case as DNS reads it), as a host whole (HOST_START, HOST_END): not
-// an address or a host either starts or ends (`169.254.169.2540`,
-// `foo-169.254.169.254`, `169.254.169.254.example.com`,
-// `metadata.google.internal.example.com`; a trailing dot,
-// `metadata.google.internal.`, its host still), nor in a URL's path or
-// userinfo (`https://example.com/169.254.169.254`,
-// `https://169.254.169.254@example.com`; WHATWG's `\@` a path's, its host
-// the address still), nor Azure's instance metadata
-// (`169.254.169.254/metadata/instance/compute`, after a port too, `:80`, its
-// slashes escaped too, `\/`), a machine's region and size, not its
-// identity's token, as msal asks it; the GitHub Actions runner's process
-// (`Runner.Worker`, `Runner.Worker.exe`, `GitHub.Runner.Worker`), whose
-// memory holds a job's secrets, not in another name (`MyRunner.Worker`,
-// `Runner.Workers`) nor case (`runner.worker`); another process's memory, by
-// its pid's digits or a glob (`/proc/1234/mem`, `/proc/*/mem`,
-// `/proc/[0-9]*/mem`) or a substitution (`/proc/${pid}/mem`, a shell's
-// `$pid`, `$(pgrep …)` and backticks, Python's `{pid}`, a format's `%d`),
-// not a process's own (`/proc/self/mem`) nor what else /proc tells of one
-// (`/proc/1234/status`); and trufflehog, a scanner for secrets, in any case
-// (`TruffleHog`), not in another name (`trufflehogs`, `TRUFFLEHOG_VERSION`).
+// Credentials recent npm malware reached for: `gh auth token`, the cloud
+// metadata host (not Azure's `/metadata/instance`, only region and size), the
+// Actions runner's memory, another process's `/proc/<pid>/mem`, trufflehog.
 const GH_TOKEN = String.raw`(?<![\w.-])[gG][hH](?:\.[eE][xX][eE])?${APART}+auth${APART}+token(?![\w-])`
 const PID = String.raw`[\d*?[\]-]{1,20}|\$\{[^}\n]{0,100}\}|\$\([^)\n]{0,200}\)|\u0060[^\u0060\n]{0,200}\u0060|\$\w{1,64}|\{\w{0,64}\}|%d`
-// A host whole, a URL's or alone: not after a word, a dot or a hyphen, nor a
-// path's slash (`https://example.com/169.254.169.254`), a URL's two
-// (`//`, `\/\/`) its start after a scheme's colon or alone
-// (`//169.254.169.254`), not after a path's character
-// (`https://example.com//169.254.169.254`); nor before more of a name or
-// userinfo's `@` (`https://169.254.169.254@example.com`, `…:password@`).
+// A host whole: not part of a longer name, in a URL's path, or its userinfo
+// (`https://169.254.169.254@example.com`).
 const HOST_START = String.raw`(?<![\w.-]|(?<![\/\\])\/|[\w.~%-](?:\\?\/){2})`
 const HOST_END = String.raw`(?![\w-]|\.[\w-]|(?::[^\s\/@'"\x60]{0,64})?@)`
 const TRUFFLEHOG = String.raw`(?<![\p{ID_Continue}$-])trufflehog(?![\p{ID_Continue}$-])`
@@ -297,103 +139,63 @@ const HOLDS = [
   ['shell', new RegExp(SHELL, 'giu')],
   ['persistence', new RegExp(PERSISTENCE, 'giu')],
 ]
-// What a shell script holds, read whole: its commands, the places they write
-// to, and the credentials a command, a process or its memory holds (`gh auth
-// token`, `Runner.Worker`, `/proc/<pid>/mem`, trufflehog); not the cloud's
-// metadata endpoint, whose fetching is a shell command already (`curl
-// http://169.254.169.254/…`) and which a script provisioning a machine asks
-// its region and id, nor a credential file or a token, which a script
-// publishing a package names.
+// Not cloud metadata (provisioning scripts ask it; fetching it is a shell
+// command already), credential files or tokens (publish scripts name them).
 const SHELL_KINDS = new Set(['gh-token', 'runner-worker', 'process-memory', 'trufflehog', 'shell', 'persistence'])
 const SHELL_HOLDS = HOLDS.filter(([kind]) => SHELL_KINDS.has(kind))
-// A shell script, by its extension, its name a shell's startup file's
-// (`.bashrc`, `.profile`), or its hashbang: a shell's, by its path or env's,
-// env's options and settings before it (`#!/bin/ksh`, `#!/usr/bin/env -S
-// bash -e`, `#!/usr/bin/env -S MODE=x bash`, `#!/usr/bin/env pwsh`), past a
-// byte order mark.
+// A shell script by its extension or startup file name; SHELL_HASHBANG
+// tells one by its hashbang.
 const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|command|bat|cmd|ps1|psm1)|(?:^|[\\/])\.(?:bashrc|zshrc|zshenv|zlogin|bash_profile|bash_login|zprofile|profile))$/iu
-// A shell script's comment, a line's whole (`# curl … | sh`) or its end
-// after a command (`echo ok # don't curl …`, `echo ok;# …`) where the quotes
-// before it are closed, escapes read (`"a \" b"`, PowerShell's by a
-// backtick), not in one (`"a # b"`), and no other `#` (`$#`, `<#`) is;
-// PowerShell's, by its extension or hashbang, its blocks too (`<# … #>`,
-// opened where a command or value may start, `$x=<# … #>1`, not in a
-// string, `"<#"`, `"a <#"`, to the end where none closes); a batch file's, cmd's `::`
-// and `REM` (`@REM`, and `REM` after `&` or `||`, `echo ok & REM …`); as
-// none of its commands.
+// Comments, the first group the command before one: `#` outside quotes (and
+// PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`.
 const SHELL_COMMENT = new RegExp(String.raw`^(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched('.')}$`, 'gmu')
 const POWERSHELL = /\.psm?1$/iu
-// A hashbang to the shell it names, by its path or env's (SHELL_SCRIPT).
+// A hashbang up to its shell, via a path or env with options, past a BOM.
 const HASHBANG = String.raw`^\uFEFF?#!\s*${stretched(String.raw`\S`)}\/(?:env\s+(?:(?:-\S${stretched(String.raw`\S`)}|\w+=${stretched(String.raw`\S`)})\s+)*)?`
 const POWERSHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}pwsh(?![\w-])`, 'u')
 const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`[^'"\n#\u0060]|\u0060.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\u0060]|\u0060.`)}"`)})`
   + String.raw`(?:(?<=^|[\s;({=,])<#${stretched(String.raw`[^#]|#(?!>)`)}(?:#>|(?![\s\S]))|(?<=^|[ \t;&|])#${stretched('.')}$)`, 'gmu')
 const BATCH = /\.(?:bat|cmd)$/iu
-// Its first group the command before a comment, as the others': none.
 const BATCH_COMMENT = new RegExp(String.raw`()(?:^[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched('.')}$`, 'gimu')
 const SHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}${SHELLS}(?![\w-])`, 'u')
-// A directory and a file in it named apart, as path.join takes them
-// (`join(home, '.claude', 'settings.json')`): a place code runs from again
-// later where a file names both.
+// A persistence place named in parts (`join(home, '.claude', 'settings.json')`).
 const PARTS = [
   ['claude', /^(["'\u0060])\.claude\1$/iu, /^(["'\u0060])settings(?:\.local)?\.json\1$/iu],
   ['vscode', /^(["'\u0060])\.vscode\1$/iu, /^(["'\u0060])tasks\.json\1$/iu],
 ]
-// `.profile` named apart where the home directory is the part before it
-// (`join(os.homedir(), '.profile')`, `resolve(process.env.HOME, …)`, `'~'`),
-// not a selector's class alone.
+// `.profile` after the home directory (`join(os.homedir(), '.profile')`).
 const PROFILE = /^(["'\u0060])\.profile\1$/iu
 const HOME_BEFORE = /(?:homedir\s*\(\s*\)|\b(?:HOME|USERPROFILE)|(["'\u0060])~\1)\s*,\s*$/u
-// A module a kind loads: vm, child_process, and libnpmpublish, npm's own
-// publishing.
+// libnpmpublish is npm's own publishing.
 const MODULES = [
   ['vm', /^(["'\u0060])(?:node:)?vm\1$/u],
   ['child-process', /^(["'\u0060])(?:node:)?child_process\1$/u],
   ['publish', /^(["'\u0060])libnpmpublish\1$/u],
 ]
-// A string a program is run with publishing (`spawn('npm', ['publish'])`),
-// after the one naming it, its options and their values between
-// (`['--tag', 'next', 'publish']`), and a request's method set to PUT
-// (`{ method: 'PUT' }`, `options.method = 'put'`).
+// `spawn('npm', ['--tag', 'next', 'publish'])`, and `{ method: 'PUT' }`.
 const PROGRAM = /^(["'\u0060])(?:npm|pnpm|yarn)\1$/u
 const PUBLISH = /^(["'\u0060])publish\1$/u
 const OPTION = /^(["'\u0060])-/u
 const ARGUMENTS_BETWEEN = new RegExp(String.raw`^(?:[\s,[]|${COMMENT})*$`, 'u')
 const PUT = /^(["'\u0060])put\1$/iu
 const METHOD = new RegExp(String.raw`\bmethod["']?${GAP}[:=]${GAP}$`, 'u')
-// A program run with its arguments apart, by its path too, a Windows one's
-// from its drive with spaces in it (`spawn('curl', ['-fsSL', 'https://…'])`,
-// `execFile('powershell.exe', ['-NoP', '-enc', …])`, `spawn('systemctl',
-// ['--user', 'enable', …])`, `spawnSync('gh', ['auth', 'token'])`,
-// `execFileSync('C:\\Program Files\\GitHub CLI\\gh.exe', …)`): its command
-// line, its arguments' strings after its name, read as a shell command is, a
-// variable's or a property's value between (`['-o', output, 'https://…']`,
-// `outputs[i]`, `options?.out`), its first 20 arguments, however long.
+// A program run with its arguments apart (`spawn('curl', ['-fsSL', url])`),
+// by path too: its first 20 string arguments are joined into a command line
+// and read as a shell command.
 const COMMAND = new RegExp(String.raw`^(["'\u0060])(?:${stretched(String.raw`\S`)}[\\/]|[a-z]:[\\/]${stretched(String.raw`[^\n]`)}[\\/])?(?:curl|wget|certutil|bitsadmin|powershell|pwsh|systemctl|gh)(?:\.exe)?\1$`, 'iu')
-// An argument a shell would need quoted, its separators no command's end
-// (`'Cookie: a=b; c=d'`), its own double quotes single then.
+// Arguments a shell would need quoted (`'Cookie: a=b; c=d'`).
 const SEPARATES = /[;|&]/u
 const VALUES_BETWEEN = new RegExp(String.raw`^(?:[\s,[\]\w$.?]|${COMMENT})*$`, 'u')
-// A place named by its parts one after the other, as path.join takes them
-// (`join(home, '.config', 'systemd', 'user')`), read as a path is.
+// A place named by consecutive parts (`join(home, '.config', 'systemd', 'user')`).
 const PLACE = new RegExp(PERSISTENCE, 'iu')
-// What comes before a module's name where code loads it: `require(` (or
-// `require?.(`), a bundler's `__require(` or `__non_webpack_require__(`,
-// `import(`, `import` and `from`, comments allowed between
-// (`import(/* webpackIgnore: true */ …)`); a name not loaded, as in a list of
-// node's modules, is none, nor one a type-only import or export names
-// (`import type { … } from`, `import type cp = require(`, comments allowed as
-// in a load), which TypeScript erases (`import type from` imports a default
-// named type, `import type = require(` one named so).
+// What precedes a loaded module's name (`require(`, bundlers' requires,
+// `import(`, `from`); not type-only imports, which TypeScript erases
+// (`import type from` and `import type = require(` aren't type-only).
 const LOADS = new RegExp(String.raw`(?:(?:require[\w$]*${GAP}(?:\?\.${GAP})?|\bimport${GAP})\(|\b(?:from|import))${GAP}$`, 'u')
 const TYPE_ONLY = new RegExp(String.raw`\b(?:import|export)${GAP}type\b(?!${GAP}(?:from\b|=))[^;'"\x60]*(?:\bfrom|=${GAP}require${GAP}\()${GAP}$`, 'u')
 
-// Each kind, in the order its tags show: its tag, what it does, its name in
-// the tag's tooltip, a row of its own where kinds share the tag (a string run
-// as code by any way, `eval`'s; a credential file, a token, a command, an
-// endpoint or a process, `credentials`'), and for one marked as worse than
-// the others' warning, `critical`: the whole environment read out,
-// publishing, and a place code runs from again later.
+// Each kind in tag order: its tag (shared by some kinds), note, tooltip name,
+// and `critical` for those worse than a warning.
 const AS_CODE = { tag: 'eval', note: 'Runs a string as code' }
 const CREDENTIALS = { tag: 'credentials', note: 'Reaches for credentials' }
 export const RUNS_CODE = new Map([
@@ -415,13 +217,8 @@ export const RUNS_CODE = new Map([
   ['persistence', { tag: 'persistence', note: 'Names a place code runs from again later', name: '.bashrc, .zshrc, $PROFILE, LaunchAgents, systemd user units, .claude/settings.json, .vscode/tasks.json', mark: 'critical' }],
 ])
 
-// The kinds a file's code holds, each with the lines it is on, of the first
-// NPM_MAX_FOUND places it does each, in RUNS_CODE's order; null for none, or
-// for a file that is no script, by its name or as node runs it (`nodeRuns`,
-// npmIsScript's `script`). A shell script's, read whole, are its shell
-// commands and the places it names; one with a shell's hashbang is one
-// whatever its extension, and read as JavaScript too where it is that, as
-// a launcher (`#!/bin/sh` then `exec node "$0"`) is both.
+// Each kind's lines (of its first NPM_MAX_FOUND places), or null. A file can
+// be both a shell script and JavaScript, as a `#!/bin/sh` launcher is.
 export function npmRunsCode(path, text, nodeRuns = false) {
   const script = npmIsScript(path, text, nodeRuns)
   const shell = typeof text === 'string' && (SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text))
@@ -434,35 +231,31 @@ export function npmRunsCode(path, text, nodeRuns = false) {
   }
   if (script) read(text, at)
   if (shell && SAYS_ANY.test(text)) {
-    // Its comments blanked, a space for each code unit, so each offset is where it was.
+    // Comments blanked unit for unit, so offsets stay put.
     const comments = BATCH.test(path) ? BATCH_COMMENT : POWERSHELL.test(path) || POWERSHELL_HASHBANG.test(text) ? POWERSHELL_COMMENT : SHELL_COMMENT
     const commands = text.replace(comments, (comment, command = '') => command + comment.slice(command.length).replaceAll(/[^\n]/gu, char => ' '.repeat(char.length)))
     for (const [kind, holds] of SHELL_HOLDS) for (const { index } of commands.matchAll(holds)) at(kind, index)
   }
-  // A PUT request publishing where the file names the registry; a place
-  // named by its directory and its file apart.
+  // A PUT publishes where the file names the registry; a place can be named
+  // by its directory and file apart.
   if (found.has('registry')) for (const offset of found.get('put') ?? []) at('publish', offset)
   for (const [part] of PARTS) if (found.has(`${part}-file`)) for (const offset of found.get(`${part}-dir`) ?? []) at('persistence', offset)
-  if (![...RUNS_CODE.keys()].some(kind => found.has(kind))) return null
+  const kinds = [...RUNS_CODE.keys()].filter(kind => found.has(kind))
+  if (kinds.length === 0) return null
   const line = lineOf(text)
-  return new Map([...RUNS_CODE.keys()].filter(kind => found.has(kind)).map(kind => [kind, [...new Set(found.get(kind).map(line))].toSorted((a, b) => a - b)]))
+  return new Map(kinds.map(kind => [kind, [...new Set(found.get(kind).map(line))].toSorted((a, b) => a - b)]))
 }
 
-// Where a file's code does a kind, as at(kind, offset), in order: its code's,
-// a template literal's substitutions' (`${eval(x)}`) among it, what its
-// strings and its templates' text hold, a string naming a module where it is
-// loaded; a PUT request (`put`) and the registry's host (`registry`) as their
-// own, for the file to pair. Most code says none of it at all, told before
-// anything is read.
+// Calls at(kind, offset) for each kind in code, substitutions and strings,
+// plus `put`, `registry` and place parts for npmRunsCode to pair.
 function read(code, at) {
   if (!SAYS_ANY.test(code)) return
-  // The string before, and where, a place's part maybe; the command line
-  // since a program's name, and where it is named; where the string before
-  // ends; whether the strings since a program's name are its arguments, an
-  // option or its value each, and whether the last is an option.
+  // The previous string (a place's part maybe), a program's command line so
+  // far, where the previous string ends, and whether strings since an npm-like
+  // program's name are its arguments, the last an option.
   let before = null, command = null, end = 0, option = false, program = false
-  // Those of the code around a template, kept while what its substitutions
-  // hold, which follows it whole (jsMatchAll), is read as code of its own.
+  // State of the code around a template, while its substitutions (which
+  // jsMatchAll yields after it) are read as code of their own.
   const around = []
   for (const match of jsMatchAll(code, READS)) {
     const { 0: token, 1: text, groups, index } = match
@@ -478,14 +271,12 @@ function read(code, at) {
       continue
     }
     if (text[0] === '/') continue
-    // A token's name as the string's whole (`within` 0, its quote) is a key,
-    // not one where its absence is told, it is dropped or only set.
+    // A token's name as the whole string is a key: skip absence tests and sets.
     const keyed = () => {
       const after = code.slice(index + token.length, index + token.length + 20)
       return !KEY_SET.test(after) && (!KEY_ENDS.test(after) || !KEY_ABSENT.test(code.slice(Math.max(0, index - 300), index)))
     }
-    // Each kind searched for before its places are listed, as matchAll copies
-    // its regular expression each time.
+    // search() first, as matchAll copies its regex each time.
     const held = HOLDS_ANY.test(text) ? HOLDS.flatMap(([kind, holds]) => text.search(holds) === -1 ? [] : [...text.matchAll(holds)].map(({ index: within }) => [kind, within])) : []
     for (const [kind, within] of held) if (kind !== 'tokens' || within > 0 || keyed()) at(kind, jsOffset(match, within))
     if (text.includes('registry.') && REGISTRY_URL.test(unescaped(text).replaceAll(URL_STRIPPED, ''))) at('registry', index)
@@ -523,32 +314,26 @@ function read(code, at) {
   }
 }
 
-// The kinds code itself does, by READS' groups.
+// READS' groups.
 const CODE_KINDS = ['eval', 'function', 'compile', 'tokens', 'env', 'put']
 
-// Whether the string at `index` in code names a module where it is loaded.
 function loaded(code, index) {
   const before = code.slice(Math.max(0, index - 300), index)
   return LOADS.test(before) && !TYPE_ONLY.test(before)
 }
 
-// What `found` holds (npmRunsCode's kinds, hosts.js's services) that
-// `was` didn't, each with its lines: what is new to a file, as its tags say,
-// `was` null for one the version compared with didn't hold, or held none in.
-// Null for none.
+// What `found` (npmRunsCode's kinds or hosts.js's services) holds that `was`
+// (null for none) didn't, or null.
 export function npmFoundAdded(found, was) {
   if (!found) return null
   const added = new Map([...found].filter(([kind]) => !was?.has(kind)))
   return added.size > 0 ? added : null
 }
 
-// The kinds any of `founds` holds, as their tags name them, in their order,
-// a tag kinds share once: `eval, child_process`.
+// The tags any of `founds` holds, each once: `eval, child_process`.
 export const npmRunsCodeKinds = founds => [...new Set([...RUNS_CODE].filter(([kind]) => founds.some(found => found.has(kind))).map(([, { tag }]) => tag))].join(', ')
 
-// What `found` holds (npmRunsCode's) but the kinds whose tags `tags` names
-// (npmRunsCodeWithout), or of those kinds alone (npmRunsCodeTagged), each
-// with its lines; null for none.
+// `found` without, or with only, the kinds whose tag is in `tags`; null for none.
 function npmRunsCodeOf(found, kept) {
   const of = new Map([...found ?? []].filter(([kind]) => kept(RUNS_CODE.get(kind).tag)))
   return of.size > 0 ? of : null
@@ -556,13 +341,10 @@ function npmRunsCodeOf(found, kept) {
 export const npmRunsCodeWithout = (found, tags) => npmRunsCodeOf(found, tag => !tags.has(tag))
 export const npmRunsCodeTagged = (found, tags) => npmRunsCodeOf(found, tag => tags.has(tag))
 
-// The kinds that reach for credentials, by their tag: a version's finding of
-// their own (risk/npm/held.js `held-credentials`), apart from the code its
-// files run beyond themselves.
+// Credentials are a version finding of their own (risk/npm/held.js).
 export const CREDENTIAL_TAGS = new Set([CREDENTIALS.tag])
 
-// Its tags as a file's flags (file-flags.js), in their order, each once: a
-// warning's (`high`), or for one marked worse, `critical`; none for none.
+// Its tags as a file's flags (file-flags.js), each once, `high` or `critical`.
 export const npmRunsCodeFlags = found => [...new Map([...found?.keys() ?? []].map(kind => RUNS_CODE.get(kind))
   .map(({ tag, mark }) => [tag, { name: tag, severity: mark ?? 'high' }])).values()]
 

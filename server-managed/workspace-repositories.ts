@@ -6,11 +6,9 @@ import type { RepositoryAlias } from './repository-aliases.ts'
 
 type Repository = TeamReportAccessSnapshot['repositories'][number]
 
-// The workspace's repositories GitHub can name, by their lowercased names:
-// each as connected, and as an alias of the whole of it names it, as GitHub
-// named it before renaming or transferring it (renameRepository), its issues
-// and pull requests the same under either name. An alias of a directory, or
-// into one, names another repository's, never followed.
+// The workspace's repositories by lowercased GitHub name, also under each
+// whole-repository alias (its name before a rename or transfer). Aliases of
+// or into a directory are never followed.
 export function allowedRepositories(snapshot: TeamReportAccessSnapshot, aliases: readonly RepositoryAlias[] = []): Map<string, Repository> {
   const repos = snapshot.repositories.filter(repo => isGithubRepoName(repo.github))
   const byId = new Map(repos.map(repo => [repo.repoId, repo]))

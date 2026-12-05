@@ -2,18 +2,8 @@
 import type { Readable } from 'node:stream'
 import type { Buffer } from 'node:buffer'
 
-// Minimal structural shape of the bits of `@vercel/blob` we use.
-// Shared so the optional peer dep doesn't have to type-resolve
-// for SQLite-only deployments. Real type details live in the
-// installed package; the fields/parameters we touch here are stable
-// per the SDK v2 public surface.
-//
-// `put` accepts the SDK's full `PutBody` union (string | Readable |
-// Buffer | Blob | ArrayBuffer | ReadableStream | File). We only ever
-// pass a Node `PassThrough` (a Readable), but the wider type lets
-// callers reuse this signature for future buffer/blob bodies without
-// type gymnastics. `copy` accepts `allowOverwrite` — REQUIRED for
-// version bumps since the live pathname is reused on re-upload.
+// The parts of `@vercel/blob` (SDK v2) we use, typed here so the optional
+// peer dependency needn't resolve for SQLite-only deployments.
 
 type VercelBlobBody = Readable | Buffer | string | Blob | ArrayBuffer | ReadableStream<Uint8Array>
 export type VercelBlobSdk = {
@@ -76,10 +66,7 @@ export type VercelBlobSdk = {
     token?: string
     abortSignal?: AbortSignal
   }) => Promise<{
-    // `uploadedAt` (a Date per the SDK v2 surface) is the blob's
-    // creation time — used by the reaper's GC grace window. Optional
-    // in the type because the `folded` listing path ignores it (only
-    // `listLiveBlobs` reads it, and it uses the default expanded mode).
+    // Creation time, for the reaper's grace window; absent in `folded` mode.
     blobs: Array<{ pathname: string; size: number; uploadedAt?: Date | string | number }>
     folders?: string[]
     cursor?: string
@@ -87,17 +74,13 @@ export type VercelBlobSdk = {
   }>
 }
 
-// Recognise "blob is gone" errors uniformly across read/write/delete
-// paths so callers can treat them as success (delete) or not-found (read).
-// SDK error subclasses retain `.name === 'Error'`; identify the missing-blob
-// class from the same lazily loaded SDK instance that performs the request.
-// Store/configuration failures must propagate, never masquerade as cache misses.
+// SDK errors keep `.name === 'Error'`, so check the class of the same lazily
+// loaded SDK instance. Other failures must never masquerade as cache misses.
 export function isNotFound(err: unknown, sdk: Pick<VercelBlobSdk, 'BlobNotFoundError'>): boolean {
   return err instanceof sdk.BlobNotFoundError
 }
 
 export async function loadVercelBlobSdk(): Promise<VercelBlobSdk> {
   // @ts-ignore optional peer dep: '@vercel/blob'
-  const mod = (await import('@vercel/blob')) as VercelBlobSdk
-  return mod
+  return (await import('@vercel/blob')) as VercelBlobSdk
 }
