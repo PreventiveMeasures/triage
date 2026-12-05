@@ -1,22 +1,9 @@
-// The graph a lockfile's packages make, as the bundle graph viewer takes one
-// (buildGraphFromPrep in ui/graph.js): each installed copy a member node of
-// its package, as a bundle's files are, so the viewer's package altitude
-// shows the packages and what depends on what. Readers aside, a lockfile is
-// taken as:
-//
-//   id        — which lockfile, at which revision: a kept pan and zoom never
-//               carries over to another (graph.viewId)
-//   importers — by directory from the lockfile's, `.` for its own: the
-//               project and its workspaces, { version?, dependencies }
-//   packages  — by key: each copy installed, { name, version?, dependencies }
-//
-// Dependencies are targets, as @preventive/lockfile's readers write them: a
-// key of `packages`, or `link:` and a key of `importers` (now and then of
-// `packages`). One leading nowhere, as a bundled one, is left out.
+// A lockfile as the bundle graph viewer's prep (buildGraphFromPrep in ui/graph.js),
+// each installed copy a member node of its package. The lockfile is
+// { id, importers: { [dir]: { version?, dependencies } }, packages: { [key]: { name, version?, dependencies } } };
+// dependencies are a key of `packages` or `link:` and an importer's dir, others left out.
 
-// The node of an importer is the target that links to it, which no key of
-// `packages` is. Its package is its directory, as a bundle's workspace module
-// is (bundlePkgOf), and the lockfile's own one is own source.
+// An importer's node is the target linking to it; its package is its directory.
 const importerNode = dir => `link:${dir}`
 const importerPackage = dir => dir === '.' ? '__own__' : dir
 
@@ -39,12 +26,10 @@ export function lockfileGraphPrep(lockfile) {
     treeData, files, ownCounts: new Map(), transitiveCounts: null,
     severitySets: new Map(), colorSets: new Map(), fileFindings: new Map(),
     options: { pkgOf: file => pkgOf.get(file), packageInfoOf: file => ({ version: info.get(file).version }) },
-    // No file altitude: the viewer stays at its package one, where a
-    // package's members are its copies (see `packagesOnly` in graph.js).
+    // No file altitude: a package's members are its copies.
     packagesOnly: true,
-    // The bundle layouts, of which a lockfile's view offers those it can
-    // fill (LOCKFILE_LAYOUTS). Its importers lead Dependencies and Matrix,
-    // and Package flow flows from every one of them, depended on or not.
+    // Importers lead Dependencies and Matrix, and Package flow flows from
+    // every one of them, depended on or not.
     supportsLayers: true,
     layerRoots: { roots, appImports: [] },
     flowEntries: importers.map(([dir]) => ({ file: importerNode(dir) })),

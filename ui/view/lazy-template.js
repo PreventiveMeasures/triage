@@ -1,11 +1,9 @@
-// What a lazily loaded bundle (lazy-entry.js) draws: the template its
-// caller hands over once the bundle is here, until then a placeholder
-// where it goes, the load started once and the view rendered again when
-// it lands; if it fails, the error with a Retry.
 import { html } from 'lit'
 import { lazyEntry } from './lazy-entry.js'
 import { render } from './render.js'
 
+// The caller's template once the bundle is here; until then a placeholder,
+// re-rendering when it lands, or the error with a Retry.
 export function lazyTemplate(path) {
   const entry = lazyEntry(path)
   let loading = false
@@ -24,7 +22,6 @@ export function lazyTemplate(path) {
     if (!loading) void load()
     return html`<div class="bundles-slide-placeholder">Loading…</div>`
   }
-  // Whether the bundle is here.
   shown.loaded = () => entry.module !== null
   return shown
 }

@@ -10,14 +10,12 @@ import { managedTeamCounts, managedTeamFindings, managedTeamRepositories, manage
 import { landingTeamProgress } from './managed-team-progress.js'
 import { teamIcon } from './team-icon.js'
 
-// The landing's latest options, painted again as its teams' progress lands
-// or its loading deadline passes (`pendingLanding`).
+// Repainted as the teams' progress lands or the loading deadline passes.
 let landingOptions = null
 let pendingLanding = null
 
-// A card's link to `href`, whose route a plain click opens in place
-// (ingest.js), `repo` naming its repository for its header while it opens;
-// where the catalog can't name its URL, the same content, no link.
+// `repo` names its repository for the header while it opens; without an
+// `href` (the catalog can't name its URL), the same content, no link.
 const cardLink = (className, href, content, repo = nothing) => href
   ? html`<a class=${className} href=${href} draggable="false" data-team-card-link data-repository-name=${repo}>${content}</a>`
   : html`<span class=${className}>${content}</span>`
@@ -25,11 +23,7 @@ const cardLink = (className, href, content, repo = nothing) => href
 const numberOf = count => count.toLocaleString()
 const countPill = count => count == null ? nothing : html` <span class="n">${numberOf(count)}</span>`
 
-// What a team's progress (fetchTeamProgress) counts, or all teams', each
-// kind its done of its total, the rest open: its findings Fixed of those In
-// progress or Fixed, and the issues closed and pull requests merged of those
-// linked to them, open or so. Each, but findings, by its icon; its meter in
-// its color: triage's Fixed (toolbar.css), GitHub's closed and merged.
+// What a team's progress counts, each kind its done of its total.
 const KINDS = [
   { kind: 'findings', label: 'Findings', one: 'finding', doneWord: 'fixed', openWord: 'in progress',
     counts: progress => [progress.fixed, progress.inprogress] },
@@ -38,7 +32,6 @@ const KINDS = [
   { kind: 'pulls', label: 'Pull requests', icon: PULL_ICON_SVG, one: 'pull request', doneWord: 'merged', openWord: 'open',
     counts: progress => [progress.pulls.merged, progress.pulls.open] },
 ]
-// Each kind of `progress`, with its done, open and total.
 const kindsOf = progress => KINDS.map(kind => {
   const [done, open] = kind.counts(progress)
   return { ...kind, done, open, total: done + open }
@@ -46,23 +39,15 @@ const kindsOf = progress => KINDS.map(kind => {
 // A kind's counts in words: "3 of 4 pull requests merged, 1 open".
 const described = ({ one, doneWord, openWord, done, open, total }) =>
   `${numberOf(done)} of ${numberOf(total)} ${one}${total === 1 ? '' : 's'} ${doneWord}${open > 0 ? `, ${numberOf(open)} ${openWord}` : ''}`
-// Its meter: the share done, to a tenth of a percent, filled in its color
-// over a track of it.
 const meter = ({ done, total }) => html`<span class="managed-progress-meter" aria-hidden="true"
   style=${styleMap({ '--done': `${total > 0 ? Math.round(1000 * done / total) / 10 : 0}%` })}></span>`
 
-// A kind a team counts any of: its icon, its meter, and its done of its
-// total, told in full to a screen reader.
 const progressItem = kind => html`<span class="managed-progress-item" data-kind=${kind.kind}>${kind.icon ? appMarkup(kind.icon) : nothing}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`
 
-// A team's progress in its Findings button, a kind each it counts any of,
-// set by its kind (drop-zone.css): its findings' under its name, its issues'
-// after its name and count, its pull requests' under those.
 const teamProgressTemplate = progress => progress ? kindsOf(progress).filter(kind => kind.total > 0).map(progressItem) : nothing
 
-// All teams' progress, figures set in the landing's heading, not buttons:
-// a kind each, by its name, its done of its total and those open, over its
-// meter, every finding and item once however many teams share it.
+// All teams' progress in the landing's heading, each item once however many
+// teams share it.
 function progressTotalsTemplate(total) {
   if (!total) return nothing
   return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">${kindsOf(total).map(kind => html`
@@ -79,18 +64,15 @@ function progressTotalsTemplate(total) {
 
 const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
 
-// A team's page, by its URL, where the catalog's slugs name it; a public
-// link's token kept in its fragment, as navigation keeps it.
+// Null where the catalog's slugs can't name it; a public link keeps its token.
 function teamPageHref(team, teams, page) {
   const path = managedRoutePath(managedRouteForIds(page === 'findings' ? { view: 'findings', teamId: team.id, reportId: null }
     : { view: `workspace-${page}`, teamId: team.id }, teams))
   return path ? publicSharePath(path) : null
 }
 
-// The line under a card's team name, a link: the one repository the team
-// covers, by name beside GitHub's mark, to its code where the reader may read
-// it, as its Repositories tab opens it; several, by how many beside a
-// repository's mark, to that tab, as is one whose code the reader may not read.
+// One repository links to its code where the reader may read it; otherwise
+// (or for several) the line links to the Repositories tab.
 function teamRepositoriesTemplate(team, teams, session) {
   const repositories = managedTeamRepositories(team)
   if (repositories.length === 0) return nothing
@@ -100,9 +82,6 @@ function teamRepositoriesTemplate(team, teams, session) {
   return code ? cardLink('managed-team-repositories', code, content, only.name) : cardLink('managed-team-repositories', teamPageHref(team, teams, 'repositories'), content)
 }
 
-// A card's other links, each a tab of its team's page where its header shows
-// it (managedTeamTabShown): its lists, Reports and Bundles, counting theirs,
-// where it has any; and its tools, Dependencies and Risk.
 function teamLinks(team, session) {
   const { reports, bundles } = managedTeamCounts(team)
   return {
@@ -113,11 +92,6 @@ function teamLinks(team, session) {
   }
 }
 
-// A team's card: its name, over the repositories it covers; its lists and
-// its tools, each a column of the two where it has both; then its main
-// button, its findings, counted where its catalog counts them, over its
-// progress where it was read, opened from anywhere on the card but its
-// other links.
 function teamCardTemplate(team, teams, session, progress) {
   const { lists, tools } = teamLinks(team, session)
   const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',

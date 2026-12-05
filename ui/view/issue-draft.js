@@ -16,14 +16,9 @@ const FIELD_IDS = new Map([...FIELDS.map(([id, label]) => [sectionKey(label), id
   ['reproductionsteps', 'reproduction'], ['recommendedfix', 'recommendation']])
 // GitHub's issue body limit, which the server enforces before creating one.
 const MAX_BODY = 65_536
-// A GitHub link to lines at a full commit hash, which on a line of its own
-// GitHub draws as the code: the source opens the issue so; at HEAD, a short
-// hash or no lines it stays `File: [path:lines](url)`. Evidence links never
-// do, lest snippets bury their notes.
+// A permalink to lines at a full commit hash, which GitHub draws as the code
+// when on a line of its own; any other source link stays `File: [path](url)`.
 const PERMALINK_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/blob\/(?:[0-9a-f]{40}|[0-9a-f]{64})\/[^\s#]+#L\d+(?:-L\d+)?$/iu
-// A section is its label over its text; three are GitHub alerts, the label
-// inside: impact `[!CAUTION]` on a security finding, else `[!IMPORTANT]`,
-// reproduction `[!NOTE]`, recommendation `[!TIP]`.
 const quoted = text => text.split('\n').map(line => line ? `> ${line}` : '>').join('\n')
 function sectionText({ id, label, parts }, finding) {
   const text = `**${label}:**\n${parts.join('\n\n')}`
@@ -32,14 +27,9 @@ function sectionText({ id, label, parts }, finding) {
   return alert ? `> [!${alert}]\n${quoted(text)}` : text
 }
 
-// An issue's draft: the description, and the narrative sections apart from
-// it, whether fields or labelled paragraphs. The caller formats the source
-// and evidence (format.js), so this needs only @preventive/report,
-// github-issue-labels.js and code-span.js, for the card's GitHub form and
-// the lazy managed dialog alike.
+// An issue's draft: the description, and the narrative sections apart from it.
 // A source linking nowhere is a code span, so no `@scope` reads as a mention.
-// Only Impact starts selected unless `allSections`; `findingLink` ends the
-// body, sections toggled on later going above it.
+// Only Impact starts selected unless `allSections`; `findingLink` ends the body.
 export function createIssueDraft(finding, { sourceUrl, evidence = '', showRevalidation = true, findingLink, allSections = false } = {}) {
   const blocks = [], content = new Map()
   const add = (id, label, text) => {
@@ -48,8 +38,6 @@ export function createIssueDraft(finding, { sourceUrl, evidence = '', showRevali
     if (!section.parts.includes(text.trim())) section.parts.push(text.trim())
     content.set(id, section)
   }
-  // A finding on an advisory opens on the advisory, in place of its source,
-  // and its issue asks for a dependencies label (github-issue-labels.js).
   const location = locationLabel(finding)
   const advisory = issueAdvisoryUrl(finding)
   if (advisory) blocks.push(`Advisory: ${advisory}`)
@@ -91,10 +79,8 @@ export function createIssueDraft(finding, { sourceUrl, evidence = '', showRevali
 }
 
 // Track the ranges we inserted rather than re-parsing the user's Markdown.
-// Edits inside a section (including its heading or code) survive off/on toggles.
-// A replacement across a section boundary becomes free text, so a subsequent
-// toggle cannot delete part of the user's new description. The finding link
-// is tracked the same way, and once released sections append after it.
+// Edits inside a section survive off/on toggles; one across a boundary turns
+// it into free text, so a later toggle cannot delete part of the user's text.
 export function editIssueDraft(draft, body) {
   const previous = draft.body
   if (body === previous) return draft

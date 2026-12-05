@@ -1,32 +1,18 @@
-// Viewport-proximity gate for the long lists' heavy items.
-//
-// A `<finding-card>` / `<finding-row>` is a shadow root of a hundred-odd
-// nodes, one per dedup group; `content-visibility: auto` spares the style
-// and layout of those off screen, but building all their DOM was the cost
-// (seconds of a view-mode switch on two thousand). So they render an empty
-// shell until they are near the viewport: one IntersectionObserver per
-// scroll container, a viewport's margin above and below, building a card a
-// screen before it scrolls in. The root must be the container that actually
-// scrolls: `rootMargin` extends the ROOT's box, and a nested scroller clips
-// what is outside it before the margin is consulted.
-//
-// Whoever registers says which element to watch (the flat list's
-// `.flat-group` wrapper carries the box, finding-card.js) and is called
-// with `near` on every change; NearViewport below is the elements' side.
+// Viewport-proximity gate for the long lists' heavy items: building every
+// card's DOM cost seconds, so they render an empty shell until a screen away.
+// The observer root must be the container that actually scrolls: `rootMargin`
+// extends the ROOT's box, and a nested scroller clips before the margin applies.
 
 const MARGIN = '100% 0px'
 
-// scroll root (an Element, or `document` for the viewport) → observer
+// scroll root (`document` for the viewport) → observer
 const observers = new WeakMap()
-// watched element → { cb, io }, `io` null until the batch below has
-// resolved the element's scroll root and started observing it.
+// watched element → { cb, io }, `io` null until the batch observes it.
 const watched = new WeakMap()
-// Elements registered since the last batch ran.
 let pending = []
 let batchQueued = false
-// element → whether it scrolls vertically, asked once per ancestor (a list
-// connects thousands of items in one render). Never invalidated: a stale
-// answer costs the lookahead margin, never the rendering.
+// Asked once per ancestor, as a list connects thousands of items in one
+// render. Never invalidated: a stale answer costs the lookahead margin only.
 const scrollerCache = new WeakMap()
 
 function isScroller(el) {
@@ -34,10 +20,8 @@ function isScroller(el) {
   return scrollerCache.get(el)
 }
 
-// The nearest ancestor that scrolls vertically, crossing shadow
-// boundaries on the way up (a table row lives in `<finding-table>`'s
-// shadow root, and the scroller is outside it). `null` for the
-// viewport.
+// The nearest vertically scrolling ancestor, crossing shadow boundaries;
+// `null` for the viewport.
 export function scrollRootOf(el) {
   let node = el.parentNode
   while (node) {
@@ -62,16 +46,9 @@ function observerFor(root) {
   return observers.get(key)
 }
 
-// Start calling `cb(near)` for `target`: first with the observer's initial
-// computation (within a frame), then on every crossing of the margin.
-// Re-registering replaces the callback and re-resolves the scroll root (a
-// reconnected item may sit under another scroller).
-//
-// The root is resolved a microtask after the registering render, not
-// here: registration runs from `connectedCallback` mid-insert, where each
-// computed-style question forces a style recalc over everything inserted
-// so far (seconds, for a few hundred files). Batched, one recalc pays for
-// all; the observer delivers its first answers in the frame either way.
+// Calls `cb(near)` for `target` on every crossing of the margin. The root is
+// resolved in a microtask batch: registration runs mid-insert, where each
+// computed-style read forces a style recalc, so one recalc pays for all.
 export function watchNearViewport(target, cb) {
   const prev = watched.get(target)
   if (prev?.io) prev.io.unobserve(target)
@@ -104,16 +81,13 @@ export function unwatchNearViewport(target) {
   watched.delete(target)
 }
 
-// The gate as a Lit element's (`<finding-card>`, `<finding-row>`): `_near`
-// says whether its body is rendered, `lazy` whether it waits at all. In
-// range, the body renders (on a reconnect, its autorun registered again)
-// and is kept, unwatched, while connected; out of range on a reconnect, it
-// is back to the shell, so a sort costs no more than the viewport.
+// The gate as a Lit element's: `_near` says whether its body is rendered,
+// `lazy` whether it waits at all. Once in range the body is kept while
+// connected; a reconnect out of range is back to the shell.
 export const NearViewport = (Base) => class extends Base {
   // Not reactive: each flip requests its own update.
   _near = false
-  // What the observer watches (`_watchNear`), kept to unwatch: a detached
-  // element can no longer find its wrapper.
+  // Kept to unwatch: a detached element can no longer find its wrapper.
   _watched = null
 
   _watchNear(target) {
@@ -139,10 +113,8 @@ export const NearViewport = (Base) => class extends Base {
     this.requestUpdate()
   }
 
-  // The body rendered now, in range or not, for print and the deep-link
-  // reveal; resolves once it is in the DOM. `sync` performs the update on
-  // the spot: a `beforeprint` handler can't await, and the browser may
-  // snapshot as it returns.
+  // The body rendered now, for print and deep links. `sync` updates on the
+  // spot: a `beforeprint` handler can't await, and the browser may snapshot.
   ensureRendered({ sync = false } = {}) {
     if (this.lazy && !this._near) this._onNear(true)
     if (sync && this.isConnected && this.isUpdatePending) this.performUpdate()

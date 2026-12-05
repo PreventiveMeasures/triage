@@ -1,6 +1,5 @@
-// Load the requested finding's report row for an in-place Links preview. Keep the
-// Links file and loaded reports unchanged; the card uses the usual ID-keyed
-// triage store and the original report's source/bundle metadata.
+// Loads a finding's report row for an in-place Links preview, leaving the Links
+// file and loaded reports unchanged.
 import { computeLinkHint, ensureTriageLoaded, isManagedUiMode, loadRepoUrlFor, readFile, reportRowsForFindingIds, state, workspacesHoldingReport } from '#client/index.js'
 import { securityStampOptions } from './security-stamp.js'
 import { reportCommit } from '../../common/repo-commit.js'
@@ -59,9 +58,7 @@ export async function openLinksPreview(id, reportName, rowIndex, managedReportId
       }
       inheritReportMeta(filled, data)
       filled._analyzer = filled._source ?? filled.type ?? null
-      // The preview renders through the same card as a loaded report,
-      // so its findings carry the layer answer too — the tab strip
-      // splits on it (group.js groupTabsByLevel).
+      // The card's tab strip splits on it, as for a loaded report.
       if (!('isApp' in filled)) filled.isApp = isAppFinding(filled, filled._source)
       return filled
     })

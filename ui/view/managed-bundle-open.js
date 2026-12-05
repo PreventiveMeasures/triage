@@ -9,10 +9,9 @@ import { render } from './render.js'
 import { showToast } from './toast.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
 
-// The catalogue entry already names, places, sizes and dates a bundle, so
-// it shows at once; its files follow with the metadata. That arrives for as
-// long as the bundle stays shown, even after a tab change takes over the
-// navigation; only the navigation still current commits the bundle's URL.
+// The catalogue entry shows at once; its files follow with the metadata,
+// which lands for as long as the bundle stays shown, even after a tab change
+// takes over the navigation. Only the current navigation commits the URL.
 export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, file, line, endLine, compareId, compareMode }, entries, isCurrent, renderSidebar) {
   const entry = entries.find(bundle => bundle.managedId === id)
   if (!entry || !isCurrent() || !isManagedUiMode()) return false
@@ -27,7 +26,6 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
     if (tab === 'code' && file != null) {
       state.bundleCodeFileRequest = { bundle: entry.integrity, file, ...(line == null ? {} : { line }), ...(endLine == null ? {} : { endLine }) }
     }
-    // A Compare link's bundle, when Compare would offer it.
     const compared = tab === 'compare' && compareId != null
       ? bundleComparisonCandidates(entries, entry.integrity).find(bundle => bundle.managedId === compareId) : null
     if (compared) state.bundleCompare = { bundle: entry.integrity, target: compared.integrity, mode: compareModeOf(compareMode) }
@@ -47,8 +45,8 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
   // A catalogue refresh replaces the entries, and can rehome the bundle.
   const shown = () => isManagedUiMode() && state.currentView === 'bundles' && state.selectedBundle === entry.integrity
     && state.bundles.some(bundle => bundle.managedId === id && bundle.integrity === entry.integrity) && state.bundleDetails === early
-  // A failed open lands on the home page; a bundle shown by a later
-  // navigation, as one of its tabs, says why it has no files instead.
+  // A failed open lands on the home page; a bundle a later navigation shows
+  // says why it has no files instead.
   const failed = (err, toast) => {
     if (err?.name === 'AbortError') return false
     if (isCurrent()) {
@@ -74,9 +72,8 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
     if (metadata.integrity !== entry.integrity) throw new Error('the metadata is for another version of this bundle')
     if (shown()) {
       const indexed = parseBundleMetadata(metadata, metadata.integrity)
-      // Compare's swap hands over the bundle it opens, already parsed in full;
-      // the metadata lends it the hashes, sizes and sourcemap edges the server
-      // indexed, as a metadata open's sources upgrade (ensureBundleSources) does.
+      // Compare's swap hands over a bundle already parsed in full; the metadata
+      // lends it what the server indexed.
       const details = handed?.integrity === indexed.integrity
         ? Object.assign(handed, { fileHashes: indexed.fileHashes, fileSizes: indexed.fileSizes, lineCounts: indexed.lineCounts, codeStats: indexed.codeStats },
           indexed.edges ? { edges: indexed.edges } : {})

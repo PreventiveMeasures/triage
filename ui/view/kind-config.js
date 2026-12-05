@@ -1,6 +1,5 @@
-// The `kind`-discriminated components' render-time lookup: a missing or
-// mistyped `kind` warns with the accepted values rather than silently
-// rendering nothing. Returns the config, or undefined.
+// A missing or mistyped `kind` warns with the accepted values rather than
+// silently rendering nothing.
 export function kindConfig(tag, table, kind) {
   const config = table[kind]
   if (!config) {

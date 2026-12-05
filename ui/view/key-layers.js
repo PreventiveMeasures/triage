@@ -1,13 +1,9 @@
-// Which layer a key press belongs to, for events.js's document-level key
-// handlers. Import-free past open-modal.js, so node tests can drive it with a
-// stub DOM.
+// Import-free past open-modal.js, so node tests can drive it with a stub DOM.
 import { hasOpen } from './open-modal.js'
 
-// Whether a key belongs to something else: an open modal dialog, or a field
-// being typed in. Walks the composed path, as an input inside a shadow root
-// retargets `e.target` to its host. App dialogs render their `<dialog>` in a
-// Lit shadow root, out of the querySelector's sight, but showModal() traps
-// focus inside, so it is on the path whichever control holds focus.
+// Whether a key belongs to an open modal dialog or a field being typed in.
+// Walks the composed path, as shadow roots retarget `e.target`; showModal()
+// traps focus, so a dialog in a Lit shadow root is on the path too.
 export function focusNavBlocked(e, root = document) {
   if (root.querySelector('dialog[open]')) return true
   for (const el of e.composedPath()) {
@@ -20,25 +16,18 @@ export function focusNavBlocked(e, root = document) {
   return false
 }
 
-// The browser's own layers: a modal `<dialog>` (an `AppDialog`) and popovers
-// (a finding card's triage menu). Each closes itself on Escape once the
-// keydown has dispatched, so it is still open while a document listener
-// reads the press. The shared hover tooltip is a manual popover that Escape
-// only hides (tooltip.js): never one to leave the press to.
+// Modal dialogs and popovers close themselves on Escape after the keydown
+// dispatches, so they are still open while a document listener reads it.
+// The hover tooltip is a manual popover Escape only hides: never leave it the press.
 const NATIVE_LAYERS = 'dialog:modal, :popover-open:not(#styled-tooltip)'
 
-// Is one of those open? Looked for in the shadow roots the app's dialogs and
-// finding cards render into, too.
 export const nativeLayerOpen = (root = document) => hasOpen(NATIVE_LAYERS, root)
 
-// Escape unwinds one layer per press, the topmost: a dialog or popover
-// (nativeLayerOpen), then the bundle source viewer, whose own listener closes
-// its side panel and then itself, then the findings' layers here. `open` says
-// which are up; returned is the one this press closes ('links-preview',
-// 'kanban-modal' or 'kanban-column'), or null when the press is another's.
+// Escape unwinds the topmost layer per press: a native layer, then the source
+// viewer (its own listener), then these. Returns the layer this press closes,
+// or null when the press is another's.
 export function findingsEscapeLayer(e, open, root = document) {
   const { sourceViewer, linksPreview, kanbanModal, kanbanColumn } = open
-  // The walk last: most presses have none of these layers up.
   if (sourceViewer || !(linksPreview || kanbanModal || kanbanColumn) || nativeLayerOpen(root)) return null
   // A field being typed in keeps its Escape, as does a handler that took it.
   if (linksPreview) return e.defaultPrevented || focusNavBlocked(e, root) ? null : 'links-preview'

@@ -1,9 +1,6 @@
-// Tabs of one browser share its session cookie: a sign-in, or a view as
-// another user, in one changes every other's session without telling them
-// (a live feed stays on the one it opened with). So each tab tells the
-// others, by BroadcastChannel, a digest of the session it finds as it
-// changes; one told of another asks for its own again (sidebar.js). A public
-// share's, which no cookie names, tells nothing.
+// Tabs share the session cookie, so a sign-in or view-as in one silently
+// changes the others' session. Each tab broadcasts a digest of the session it
+// finds; one told of another re-probes its own. Public shares have no cookie.
 const CHANNEL = 'deepview-managed-session'
 let channel = null
 let told = null
@@ -11,6 +8,7 @@ let heard = null
 let heardCount = 0
 let announcing = 0
 const watchers = new Set()
+const notifyWatchers = () => { for (const watcher of watchers) watcher() }
 
 function opened() {
   if (!channel && typeof BroadcastChannel === 'function') {
@@ -20,7 +18,7 @@ function opened() {
       if (typeof mark !== 'string') return
       heard = mark
       heardCount++
-      if (told !== null && mark !== told) for (const watcher of watchers) watcher()
+      if (told !== null && mark !== told) notifyWatchers()
     })
     // Node's would hold its process open; a browser's has no such method.
     channel.unref?.()
@@ -28,9 +26,8 @@ function opened() {
   return channel
 }
 
-// What tells one session from another: whose it is, its role, the admin
-// viewing as them, and its CSRF token, a new sign-in's own even as the same
-// user. Digested, lest the token travel; null where it can't be.
+// The CSRF token tells a new sign-in from the same user's old one. Digested,
+// lest the token travel; null where it can't be.
 async function markOf(session) {
   if (!session) return 'signed-out'
   const subtle = globalThis.crypto?.subtle
@@ -39,11 +36,9 @@ async function markOf(session) {
   return [...new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-// The session this tab found, told where it isn't the one it last told.
-// Where nothing was told since its probe was sent (`since`), what it found
-// is the newer, and tells over another told before; else one told before
-// this tab told its own (its probe perhaps read the old cookie) is heeded
-// now, once. A call a later one overtook tells nothing.
+// Where nothing was heard since this tab's probe was sent (`since`), its
+// session is the newer and overrides; else another told before this tab told
+// its own (its probe perhaps read the old cookie) is heeded once.
 export async function announceManagedSession(session, since) {
   if (session?.publicShare) return
   const turn = ++announcing
@@ -58,10 +53,10 @@ export async function announceManagedSession(session, since) {
     channel.postMessage({ mark })
   }
   if (over) heard = mark
-  else if (first && heard !== null && heard !== mark) for (const watcher of watchers) watcher()
+  else if (first && heard !== null && heard !== mark) notifyWatchers()
 }
 
-// How many tellings this tab has heard, taken as a probe is sent.
+// Taken as a probe is sent.
 export function heardManagedSessions() {
   return heardCount
 }
@@ -73,9 +68,7 @@ export async function toldOtherThan(session) {
   return heard !== await markOf(session)
 }
 
-// `onOther` called as another tab tells of another session than the one
-// this tab last told, or told before it had told its own. Watched before a
-// tab's first probe, its channel opened then, no telling during it is missed.
+// Opens the channel now, so watching before the first probe misses nothing.
 export function watchManagedSessions(onOther) {
   opened()
   watchers.add(onOther)

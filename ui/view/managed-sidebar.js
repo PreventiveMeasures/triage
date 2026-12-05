@@ -17,17 +17,14 @@ export function managedBundleStats(bundle) {
   return parts.join(' · ')
 }
 
-// What a team holds, as its landing card counts it: its reports (links
-// documents aside), bundles, and repositories, each once however many paths
-// link it.
+// Links documents aside; each repository once however many paths link it.
 export function managedTeamCounts(team) {
   return { reports: (team.reports ?? []).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
     repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
 }
 
-// A team's repositories, one by each it links (`repos`, its links by name
-// and path), with the paths it is linked by, none where it is linked whole,
-// and where its code opens: at its one path, else at its root.
+// A team's repositories with the paths linking them (none where linked whole);
+// the code opens at its one path, else at its root.
 export function managedTeamRepositories(team) {
   const repositories = new Map()
   for (const { repoId, fullName, path } of team.repos ?? []) {
@@ -38,32 +35,21 @@ export function managedTeamRepositories(team) {
   return [...repositories.values()].map(repository => ({ ...repository, codePath: repository.paths.length === 1 ? repository.paths[0] : '' }))
 }
 
-// Whether a team's page shows its tab `tab`, as its header and its landing
-// card do: its Dependencies where its reader reviews them in it; its Risk
-// where they scan its risk (canScanTeamRisk) and it has repositories for
-// that to scan; any other always.
 export function managedTeamTabShown(team, session, tab) {
   return tab === 'dependencies' ? team.dependencyReview === true : tab === 'risk' ? canScanTeamRisk(session) && (team.repos ?? []).length > 0 : true
 }
 
-// The tab of a team's page a switch to `team` keeps from the team shown: its
-// Reports, Bundles, Repositories, Dependencies or Risk, where `team`'s page
-// shows it too (managedTeamTabShown); else none, for its Findings (Files
-// among them), as for the team shown itself or a page no team's.
+// The `workspace-*` tab a switch to another team keeps, where that team shows it too.
 export function keptTeamTab(state, team) {
   const kind = /^workspace-(\w+)$/u.exec(state.currentView ?? '')?.[1]
   return state.currentManagedTeam != null && state.currentManagedTeam !== team.id && kind && managedTeamTabShown(team, state.managedSession, kind) ? kind : null
 }
 
-// The bundle a team's report is of (its `bundleId`), as the team's catalog
-// lists it; null where it names none of the team's.
 export function managedReportBundle(team, report) {
   return report.bundleId == null ? null : team.bundles?.find(bundle => bundle.id === report.bundleId) ?? null
 }
 
-// Teams as the sidebar and the landing list them: most reports first, then
-// most repositories (a team of repositories alone, with no reports yet), and
-// otherwise in the catalog's order.
+// Most reports first, then most repositories, else the catalog's order.
 export function sortManagedTeams(teams) {
   return (teams ?? []).map(team => ({ team, counts: managedTeamCounts(team) }))
     .toSorted((a, b) => b.counts.reports - a.counts.reports || b.counts.repositories - a.counts.repositories).map(({ team }) => team)
@@ -81,29 +67,24 @@ export function filterManagedTeams(teams, query = '') {
   })
 }
 
-// Collapse a team whose reports are all one kind: an App team, or one none of
-// whose reports open in App mode alone (the catalog's `appReports`). A team
-// mixing the two lists its reports. So, deliberately, does a team whose reports
-// each open as App while their combined workspace does not: it has App
-// findings that fail to combine, which expanded is where it shows. Local
-// workspaces keep their own rule.
+// Collapse a team whose reports are all one kind: App, or none App. A team
+// whose reports each open as App while their combination does not stays
+// expanded on purpose: that is where its App findings that fail to combine show.
 export function managedTeamCollapses(app, reportCount) {
   return app?.appMode === true || (app?.appReports === 0 && reportCount > 0)
 }
 
-// The findings a collapsed team's badge counts: an App team's App findings,
-// any other team's rows. Null when the catalog sent none.
+// A collapsed team's badge count, or null when the catalog sent none.
 export function managedTeamFindings(app) {
   return (app?.appMode ? app.appFindings : app?.findings) ?? null
 }
 
-// Which sections of a compact (App) team or workspace are expanded: revealed
-// on navigation to the selection inside them, kept through repaints (a user
-// can collapse the selected one), and all shown while a search lasts.
+// Expanded sections of compact (App) teams or workspaces: revealed on
+// navigation to a selection inside, kept through repaints (a user can collapse
+// the selected one), and all shown while a search lasts.
 export class SectionExpansion {
   expanded = new Map()
   focus = ''
-  // Expand `section` of each id, only when the selection (`focus`) moved.
   reveal(focus, ids, section, force) {
     if (!force && focus === this.focus) return
     this.focus = focus

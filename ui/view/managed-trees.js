@@ -3,20 +3,19 @@ import { store } from '@rray/frontend/state-management'
 import { fetchTeamTrees } from './client-managed.js'
 import { showToast } from './toast.js'
 
-// A team's reports tell how many files their trees hold (`treeFiles`), the
-// trees asked for apart, once its graph or Files shows (render.js): each kept
-// on its report's entry, as a local report's is from its file.
+// A team's report trees are fetched apart, once its graph or Files shows,
+// and kept on each report's entry.
 let pending = null
 
-// Whether loaded reports' trees are still to be asked for.
+const wantsTree = report => report._managedReportId && !report.tree && report.treeFiles > 0
+
 export function wantsManagedTrees(reports) {
-  return reports.some(report => report._managedReportId && !report.tree && report.treeFiles > 0)
+  return reports.some(wantsTree)
 }
 
-// Asks for the team's trees, once for the reports loaded, then `loaded(ok)`.
+// Asks for the team's trees once per loaded reports array, then `loaded(ok)`.
 // True while they are asked for; false where there are none to ask for.
-// The loaded reports are told apart by their array, its identity normalized
-// as a reactive render can wrap it (managed-feed.js).
+// store() normalizes the array's identity, as a reactive render can wrap it.
 export function loadManagedTrees(loaded) {
   const reports = store(state.reports), teamId = state.currentManagedTeam
   if (!teamId || !wantsManagedTrees(reports)) return false
@@ -39,8 +38,6 @@ async function readTrees(reports, teamId, reportId, loaded) {
     return
   }
   // One the server holds none for has none to ask for again.
-  for (const report of reports) {
-    if (report._managedReportId && !report.tree && report.treeFiles > 0) report.tree = trees.get(report._managedReportId) ?? {}
-  }
+  for (const report of reports.filter(wantsTree)) report.tree = trees.get(report._managedReportId) ?? {}
   loaded(true)
 }

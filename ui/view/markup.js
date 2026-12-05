@@ -1,21 +1,10 @@
-// The one way markup written as a string reaches the page: `appMarkup()`
-// for Lit (in place of `unsafeHTML`), `trustedHTML` for the few sinks
-// outside it (trusted-types.js), both checked here first.
+// The one way markup written as a string reaches the page, checked against an
+// allowlist of the markup this app writes. Anything else is drawn as text and
+// reported, so a report's or GitHub's text handed over as markup stays text.
 //
-// The check is an allowlist of the markup this app writes and nothing else:
-// the SVG icons (icons.js, file-display.js, report-logos.js), Prism's token
-// spans, the bundle source links in its output (prism-source-links.js), the
-// marks control-chars.js and the compare view lay over it, the export
-// preview's line rows. Any other tag, attribute or value, and the whole
-// string is drawn as the text it is, and reported — so a renderer that one
-// day hands a report's or GitHub's text over as markup shows text, and no
-// link, image, form, frame or style of its own reaches the page.
-//
-// Rejecting rather than cleaning keeps this small: each allowed tag is read
-// whole by one pattern, and a string is made only of them or is text.
-// Nothing is parsed, so what is checked is what the browser reads: only
-// lowercase names, double-quoted values, the HTML parser's own whitespace,
-// and no comment, declaration or processing instruction (the app writes none).
+// Rejecting rather than cleaning keeps this small, and nothing is parsed, so
+// what is checked is what the browser reads: lowercase names, double-quoted
+// values, the HTML parser's whitespace, and no comments or declarations.
 import { nothing } from 'lit'
 import { unsafeHTML } from 'lit/directives/unsafe-html.js'
 
@@ -28,11 +17,9 @@ const PAINT = Object.fromEntries(['fill', 'fill-opacity', 'fill-rule', 'clip-rul
   'stroke-linejoin', 'stroke-opacity', 'stroke-dasharray', 'opacity', 'transform'].map(name => [name, SVG]))
 const shape = (...names) => ({ ...PAINT, ...Object.fromEntries(names.map(name => [name, SVG])) })
 
-// Prism's token names, which ui/prism.js hands over as it loads (read off
-// its grammars, never off the code it colours), so a token's span names a
-// token and not one of the app's own classes — some of which pin an
-// element over the page. `language-…` is the markdown grammar's mark for a
-// fence's language, and no app style matches it.
+// Prism's token names, read off its grammars (never the code it colours), so a
+// token's span can't name one of the app's classes, some of which pin an
+// element over the page. No app style matches `language-…`.
 const TOKENS = new Set()
 export function allowTokenNames(names) {
   for (const name of names) TOKENS.add(name)
@@ -46,9 +33,6 @@ const SPAN_CLASS = { test: value => tokenClass(value) || /^(?:code-control|code-
 // Element → attribute → the pattern its whole value must match (`test`).
 const ELEMENTS = {
   __proto__: null,
-  // Prism's tokens (`title` on an entity), a control character's or a
-  // look-alike letter's mark, an export row's line number, a report logo's
-  // sticker, a bare label.
   span: { class: SPAN_CLASS, title: ANY, 'data-tooltip': ANY, 'aria-hidden': TRUE },
   mark: { class: /^diff-word$/u },
   code: { class: /^evd-line$/u },
@@ -70,7 +54,6 @@ const ELEMENTS = {
 const TAG = /<(?:([a-z]+)((?:[\t\n\f\r ]+[a-zA-Z][\w-]*="[^"]*")*)[\t\n\f\r ]*\/?|\/([a-z]+)[\t\n\f\r ]*)>/uy
 const ATTRIBUTE = /([a-zA-Z][\w-]*)="([^"]*)"/gu
 
-// Whether `html` is made only of the markup this app writes.
 export function isAppMarkup(html) {
   if (typeof html !== 'string') return false
   for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', TAG.lastIndex)) {
@@ -85,19 +68,16 @@ export function isAppMarkup(html) {
   return true
 }
 
-// What a string turned away is drawn as instead: its own text, reported.
 export function refusedMarkup(html) {
   console.error('Not markup this app writes, shown as text instead:', html.length > 300 ? `${html.slice(0, 300)}…` : html)
   return html
 }
 
-// The strings already checked, so the same icon or the same file's
-// colouring isn't read again on every render. Bounded: dropped whole when
-// full, which costs one more read of what is still shown.
+// Strings already checked, so the same icon or colouring isn't re-read on
+// every render; dropped whole when full.
 const checked = new Set()
 
-// `unsafeHTML` for the app's own markup: `html` drawn as markup when it is
-// that, as text when it isn't. Nothing, null and undefined draw nothing.
+// `unsafeHTML` for the app's own markup; anything else is drawn as text.
 export function appMarkup(html) {
   if (html == null || html === nothing) return html
   if (checked.has(html)) return unsafeHTML(html)

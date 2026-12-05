@@ -1,6 +1,4 @@
-// Shared switch for display modes in toolbars, graphs, and bundle views.
-// Owners control `checked` and handle the native composed click event; the
-// shadow root keeps every instance styled by the same rules in any view.
+// Owners control `checked` and handle the native composed click event.
 import { LitElement, html, unsafeCSS } from 'lit'
 import switchCSS from './mode-switch.css'
 

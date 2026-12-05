@@ -40,9 +40,8 @@ export function createManagedTeamsProbe(probeTeams) {
         .then(teams => {
           if (owned.aborted || context !== key) return null
           if (teams !== null) {
-            // Counts can finish backfilling without changing access/content.
-            // Pick up pending counts on later navigation, but respect the
-            // server's retry deadline for failed/unavailable bundles.
+            // Counts can finish backfilling without changing access/content:
+            // pick them up on later navigation, after the server's retry deadline.
             cached = { teams, revision: receivedRevision, expiresAt: summaryExpiry(teams) }
           }
           return teams

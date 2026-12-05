@@ -3,6 +3,8 @@ import { FixCache } from '../../client/managed/pull-request-cache.js'
 import { fetchFixes } from './client-managed.js'
 
 const listeners = new Set()
+const notifyAll = () => { for (const notify of listeners) notify() }
+
 export const managedFixes = new FixCache({
   context: () => {
     const session = state.managedSession
@@ -15,7 +17,7 @@ export const managedFixes = new FixCache({
     } : null
   },
   fetchWorkspace: fetchFixes,
-  changed: () => { for (const notify of listeners) notify() },
+  changed: notifyAll,
 })
 
 export function subscribeFixes(notify) {
@@ -25,19 +27,16 @@ export function subscribeFixes(notify) {
 
 export function resetManagedFixes() {
   managedFixes.reset()
-  for (const notify of listeners) notify()
+  notifyAll()
 }
 
 export function invalidateManagedFixes(teamId) {
   if (state.currentManagedTeam === teamId) resetManagedFixes()
 }
 
-// Warm the batch even in kanban/filter views where the issue itself is not
-// rendered. Reuse derived PR metadata from our batch, but request any missing
-// PR introduced by another client's annotation update. An issue its finding
-// had none of before, as every one has when a team's annotations first load,
-// is asked for only where the batch lacks it: the batch read since it was
-// linked holds it. One linked in place of another discards the batch.
+// Warm the batch even in views that don't render the issue, asking only for
+// links another client's annotation update introduced. A newly linked issue is
+// asked for only where the batch lacks it; one replacing another discards the batch.
 export function refreshManagedIssueMetadata(teamId, ids, previous) {
   if (state.currentManagedTeam !== teamId) return
   const issues = [...ids].map(id => ({ id, issue: state.managedIssues.get(id) }))
