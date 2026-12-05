@@ -4,11 +4,10 @@ import { fetchNpmRisk } from './client-managed.js'
 import { npmPackageData } from './npm-package.js'
 import { npmRiskOf } from './file-risk.js'
 
-// What the server tells of version `npm` (`{ name, version }`), against
-// `otherVersion` where given: `{ findings, files, dependencies }`, null until
-// it arrives or where it can't be had. `signal` gives up the request where
-// this is the first to ask, as the server makes only a few at once.
-export function npmRisk(npm, otherVersion = null, signal = undefined) {
+// `{ findings, files, dependencies }` of `npm` (`{ name, version }`), against `otherVersion`
+// where given; null until it arrives. `signal` aborts the request only where this is the
+// first to ask, as the server makes only a few at once.
+export function npmRisk(npm, otherVersion = null, signal) {
   const data = npmPackageData('risk', `${npm.name}@${npm.version}${otherVersion === null ? '' : `..${otherVersion}`}`,
     () => fetchNpmRisk(npm.name, npm.version, otherVersion, { signal }), npmRiskOf)
   return data.status === 'ready' ? data : null

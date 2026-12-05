@@ -1,8 +1,6 @@
-// Repositories view — cross-report aggregation of own-source findings
-// (anything not under `node_modules/` / `dependencies/`) by repo URL, in
-// the Packages view's chrome (render-packages.js). An own-source finding
-// an analyzer stamped with a `package.npm.name` shows in both views: the
-// path classifies it, the stamp only refines.
+// Repositories view: own-source findings (not under `node_modules/` / `dependencies/`)
+// across reports by repo URL, in the Packages view's chrome. One an analyzer stamped with
+// a `package.npm.name` shows in both views: the path classifies it, the stamp only refines.
 import { html } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { ensureBundleFindingsIndexed, getRepositoriesIndex, state } from '#client/index.js'
@@ -33,7 +31,6 @@ export function renderRepositoriesView() {
   })
 }
 
-// The package palette's hash → hue, so each repo keeps its color.
 function renderRepositoryRow(repo, bucket, isSel) {
   const label = prettyRepoLabel(repo)
   return entityRow('repository', { classes: isSel ? 'selected' : '', key: repo, label, bucket,

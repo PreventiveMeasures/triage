@@ -1,14 +1,6 @@
-// One-shot check for the legacy view hosts (deepaudit.dev,
-// chalker.github.io/deepview): the view lives on triage.space now. A visitor
-// with no local data is redirected silently; one with data gets a modal to
-// migrate or keep editing while they export. What carries over, so the
-// prompt doesn't lie about it:
-//   triage-sync (deepaudit.dev only): per-workspace triage state, not the
-//     workspace record or reports, which need re-importing first;
-//   <workspace-export>: a workspace, its reports and their triage, one .gz;
-//   DeepView.export(): the flat triage table and saved repo URLs only.
-// Light DOM, so styles/dialogs.css `.origin-migration-dialog` applies.
-
+// The legacy view hosts redirect to triage.space: silently with no local data, else through
+// a modal to migrate or keep editing while they export. Light DOM, so styles/dialogs.css
+// `.origin-migration-dialog` applies.
 import { LitElement, html } from 'lit'
 import { hasAnyBundles, listFiles, listWorkspaces } from '#client/index.js'
 
@@ -25,16 +17,13 @@ function matchedHost() {
   return LEGACY_HOSTS.find((host) => location.hostname === host.hostname && location.pathname.startsWith(host.pathPrefix)) ?? null
 }
 
-// User data in localStorage beside the report / workspace stores, under
-// the names client/triage.js (`TRIAGE_KEY`, `TRIAGE_PENDING_KEY`) and
-// client/state.ts (`REPO_URLS_KEY`) keep private — keep in sync. The triage
-// keys exist only when non-empty; the repo URL map is written even empty.
+// Keep in sync with client/triage.js (`TRIAGE_KEY`, `TRIAGE_PENDING_KEY`) and client/state.ts
+// (`REPO_URLS_KEY`). The triage keys exist only when non-empty; the repo URL map even empty.
 const TRIAGE_KEYS = ['deepview.triage', 'deepview.triage.pending']
 const REPO_URLS_KEY = 'deepview.repoUrls'
 
-// A failed probe (or corrupt JSON) counts as data throughout: a false
-// positive costs a dialog, a false negative navigates away from data the
-// user can't see yet.
+// A failed probe (or corrupt JSON) counts as data throughout: a false positive costs a
+// dialog, a false negative navigates away from data the user can't see yet.
 function hasPersistedTriage() {
   try {
     if (TRIAGE_KEYS.some((key) => localStorage.getItem(key))) return true
@@ -51,9 +40,7 @@ function hasPersistedTriage() {
 // counts; so do OPFS bundles, which have no automatic carry-across.
 async function hasLocalData() {
   if (hasPersistedTriage()) return true
-  let files = []
-  try { files = await listFiles() } catch { return true }
-  if (files.length > 0) return true
+  try { if ((await listFiles()).length > 0) return true } catch { return true }
   try { if (listWorkspaces().length > 0) return true } catch { return true }
   // Directory entries, not `listBundles()`: this runs before the boot unlock
   // gate, and the encrypted `_meta.json` reads as `[]` while locked.
@@ -74,8 +61,7 @@ class OriginMigrationDialog extends LitElement {
 
   firstUpdated() {
     this.querySelector('dialog')?.showModal()
-    // "Keep editing" takes the focus, so a stray Enter doesn't navigate
-    // away from the user's data.
+    // A stray Enter mustn't navigate away from the user's data.
     this.querySelector('button.om-stay')?.focus()
   }
 
@@ -172,10 +158,7 @@ export async function runLegacyOriginCheck() {
     location.replace(TARGET_URL)
     return true
   }
-  const wantsMigrate = await openMigrationDialog(host)
-  if (wantsMigrate) {
-    location.assign(TARGET_URL)
-    return true
-  }
-  return false
+  if (!(await openMigrationDialog(host))) return false
+  location.assign(TARGET_URL)
+  return true
 }

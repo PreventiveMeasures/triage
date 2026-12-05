@@ -81,8 +81,8 @@ export const ReviewTab = Base => class extends Base {
   get _unsaved() { return this._pendingSaves.length > 0 || this._dirtyFiles.length > 0 }
   get _draftStarted() { return this._canEdit && (this._unsaved || this._activeReview && !this._continuation
     || this._continuation && this._publishRevision != null && !this._unchangedContinuation) }
-  // Worked out once for the review shown and the files compared, as a page of
-  // many versions asks for each one's often (pull-dependency-review.js).
+  // Worked out once for the review shown and the files compared, as a page of many versions
+  // asks for each one's often.
   get _summary() {
     const entries = this._shownReview?.entries ?? NO_ENTRIES, held = this._summaryHeld
     if (held?.entries === entries && held.files === this._files && held.nonText === this._nonTextFiles) return held.summary
@@ -458,10 +458,8 @@ export const ReviewTab = Base => class extends Base {
     } finally { this._finalizing = false }
   }
   _publish() { return this._ask(() => this._publication(), review => this._published({ review })) }
-  // The publication the publish panel asks for, as one alone or several
-  // together ask it (pull-dependency-review.js): `{ context, change }` as
-  // dependencyReviews takes them, a continuation saved first as a draft of
-  // its own; null where none may be asked.
+  // The publish panel's `{ context, change }` as dependencyReviews takes them, a continuation
+  // saved first as a draft of its own; null where none may be asked.
   async _publication() {
     if (!this._publishReady) return null
     let change = { action: 'publish', reviewId: this._activeReview.id, revision: this._publishRevision, teamIds: [...this._selectedTeams],

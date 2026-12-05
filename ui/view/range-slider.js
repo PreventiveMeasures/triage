@@ -1,13 +1,6 @@
-// `<range-slider>` — a dual-thumb numeric range: two stacked native range
-// inputs over one track, the span between the thumbs tinted by a gradient.
-// Emits `range-input` while dragging and `range-change` on release, both
-// with `{ low, high }`.
-//
-// `low` / `high` are the min / max of the two inputs, so thumbs crossing
-// swap roles and the dragged one keeps following the cursor. The inputs are
-// uncontrolled (no `.value=` binding), so a mid-drag render — this
-// element's own, on input — never yanks the held thumb back to a sorted
-// slot; `firstUpdated` seeds them and `updated` follows an external change.
+// `<range-slider>`: two stacked native range inputs, emitting `range-input` while dragging
+// and `range-change` on release, with `{ low, high }`, the min and max of the two, so thumbs
+// may cross. The inputs are uncontrolled, so a mid-drag render never yanks the held thumb back.
 import { LitElement, html, unsafeCSS } from 'lit'
 import { styleMap } from './style-map.js'
 import sliderCSS from './range-slider.css'
@@ -65,8 +58,7 @@ class RangeSlider extends LitElement {
   // On swapped thumbs, `low` goes to whichever input holds the lower value,
   // leaving the other where the user dropped it.
   updated(changed) {
-    if (!this._inputs) return
-    if (!(changed.has('low') || changed.has('high'))) return
+    if (!this._inputs || !(changed.has('low') || changed.has('high'))) return
     const cur = this._inputs.map((x) => Number(x.value))
     const inverted = cur[0] > cur[1]
     const lowIdx = inverted ? 1 : 0

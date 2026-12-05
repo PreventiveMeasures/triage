@@ -52,11 +52,9 @@ export function grantAdvisoriesProxyConsent() {
   try { localStorage.setItem(CONSENT_KEY, '1') } catch {}
 }
 
-// Whether a parsed Stasis bundle (sourcemaps have no modules) has a module
-// `test(dir, info)` takes: a first-match test, so a large bundle isn't
-// walked whole.
+// Whether a parsed Stasis bundle has a module `test(dir, info)` takes; sourcemaps have none.
 function someModule(details, test) {
-  if (!details || details.kind !== 'stasis' || !details.bundle) return false
+  if (details?.kind !== 'stasis' || !details.bundle) return false
   for (const [dir, info] of details.bundle.modules) {
     if (test(dir, info)) return true
   }
@@ -68,12 +66,9 @@ function someModule(details, test) {
 const bundleHasAdvisoryCandidates = details => someModule(details, (dir, info) =>
   dir.includes('node_modules') && info?.name && typeof info.version === 'string' && info.version)
 
-// A dependency package as the managed audit inventories one
-// (server-managed/bundle-advisory-inventory.ts), short of its evidence-file
-// rule, which only the server applies: a module other than the root, with an
-// ecosystem (recorded, or npm under node_modules), a name and a version; but
-// one installed from a directory, the repository's own code, its record as
-// Stasis records one (a malformed one is listed as not audited).
+// A dependency package as the managed audit inventories one (server-managed/
+// bundle-advisory-inventory.ts), short of its server-only evidence-file rule. One installed
+// from a directory is the repository's own code, unless malformed (listed as not audited).
 const bundleHasDependencyPackages = details => someModule(details, (dir, info) =>
   dir !== '.' && typeof info?.name === 'string' && info.name && typeof info.version === 'string' && info.version
     && !(isDirectoryEcosystem(info.ecosystem) && !malformedDirectoryPackage(info)) && (info.ecosystem || /(?:^|\/)node_modules\//u.test(dir)))
@@ -86,18 +81,9 @@ function managedBundleHasNoDependencies(details) {
   return audit?.state === 'ok' && audit.query.size === 0 && audit.skipped.length === 0
 }
 
-// Whether the Advisories tab shows. Managed bundles need security access.
-// Never for a bundle known to have no package versions: a Stasis bundle
-// before format version 1 (by its parse or its catalogue summary), or one
-// whose summary counts no versioned packages (what the server's audit
-// covers), which a managed bundle's says before it opens. While it is the
-// `selected` tab, for any other bundle, sourcemaps too, so a switch or a
-// link keeps it open, its body saying why it is empty. Else for a Stasis
-// filename: while its details aren't parsed yet (or still the previous
-// bundle's), so switching between Stasis bundles doesn't flicker the tab
-// away and drop the user on Overview; once parsed, where it has advisory
-// candidates, or a managed one dependency packages (none parsed keeps it:
-// the server audits without the viewer's metadata).
+// Whether the Advisories tab shows: never for a bundle known to have no package versions;
+// always while `selected`, so a switch or a link keeps it open; for a Stasis bundle still
+// parsing, so switching between them doesn't flicker it away; else where it has candidates.
 export function showAdvisoriesTab(entry, details, selected = false) {
   if (!entry || (entry.managedId && !canReadManagedAdvisories(entry))) return false
   if (stasisVersion(entry, details) < 1 || entry.summary?.versionedPackages === 0) return false
@@ -108,8 +94,7 @@ export function showAdvisoriesTab(entry, details, selected = false) {
   return bundleHasAdvisoryCandidates(details)
 }
 
-// The bundle's Stasis format version, by its parsed details or its catalogue
-// summary; Infinity while neither says.
+// Infinity while neither the parsed details nor the catalogue summary says.
 function stasisVersion(entry, details) {
   const version = details?.integrity === entry.integrity && details.bundle ? details.bundle.version : entry.summary?.stasisVersion
   return Number.isSafeInteger(version) ? version : Infinity
@@ -171,11 +156,8 @@ async function fetchLocalAdvisories(query) {
   return res.json()
 }
 
-// The bundle's advisories in its scope, asked for once, with its packages'
-// repositories' advisories as the server last had them; `repoAdvisories`
-// (recheckBundleAdvisories) asks again, rechecking those repositories too,
-// the results meanwhile kept. How fresh each repository's advisories are
-// (`repositories`, repositoryStates), where the server tells it.
+// The bundle's advisories in its scope, asked for once; `repoAdvisories` asks again,
+// rechecking its packages' repositories too, the results meanwhile kept.
 export async function ensureBundleAdvisories(details, renderFn, repoAdvisories = false) {
   if (!details?.integrity || (!details.managedId && !hasConsent())) return
   const cache = advisoryCache(details), key = cacheKey(details)
@@ -215,9 +197,8 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
 
 export const recheckBundleAdvisories = (details, renderFn) => ensureBundleAdvisories(details, renderFn, true)
 
-// The server's account of the repositories whose advisories it read: how
-// many fresh from GitHub, and which cached (last known, older than 90
-// minutes) or unknown (never had); null where it tells none.
+// How many repositories' advisories the server read fresh from GitHub, and which cached
+// (older than 90 minutes) or unknown (never had); null where it tells none.
 function repositoryStates(told) {
   const names = list => Array.isArray(list) ? list.filter(repo => typeof repo === 'string') : []
   if (!told || !Number.isSafeInteger(told.fresh) || told.fresh < 0) return null
@@ -225,9 +206,8 @@ function repositoryStates(told) {
   return states.fresh + states.cached.length + states.unknown.length > 0 ? states : null
 }
 
-// The error state's Retry (events.js `data-advisories-retry`): a failed
-// lookup asked again, so a passing failure doesn't wedge the tab; nothing
-// for one loading or loaded.
+// The error state's Retry (events.js `data-advisories-retry`), so a passing failure doesn't
+// wedge the tab.
 export async function retryBundleAdvisories(details, renderFn) {
   if (!details?.integrity) return
   const cache = advisoryCache(details), key = cacheKey(details)
@@ -240,9 +220,7 @@ export async function retryBundleAdvisories(details, renderFn) {
 const SEVERITY_RANK = { critical: 0, high: 1, moderate: 2, low: 3, info: 4 }
 const severityRank = s => SEVERITY_RANK[s] ?? 999
 
-// What a first lookup sends (package names and versions, through the
-// same-origin relay), asked once for every bundle. The host, not the origin,
-// as `registry.npmjs.org` beside it is.
+// Asked once for every bundle. The host, not the origin, as `registry.npmjs.org` beside it is.
 function renderConsentPrompt() {
   const proxyHost = typeof window === 'undefined' ? '' : window.location.host
   return html`<div class="bundle-advisories-consent">
@@ -264,15 +242,11 @@ function renderConsentPrompt() {
   </div>`
 }
 
-// The Advisories tab: consent first for a local or e2e bundle, then the
-// lookup's state, and a section for each package with advisories, worst
-// first. A managed bundle with dependency packages has its repository
-// recheck, and `onScan`, where the viewer may scan it, a Validate button
-// opening its Dependency alerts scan.
+// The Advisories tab: consent first for a local or e2e bundle, then a section for each package
+// with advisories, worst first. `onScan`, where the viewer may scan it, adds a Validate button.
 export function renderBundleAdvisoriesTab(details, renderFn = () => {}, onScan = null) {
   const scope = details ? advisoryScope(details) : null
   const reasons = scope ? scopeOptions(scope.reasons) : []
-  // The lookup in the scope shown.
   const entry = details ? advisoryCache(details).get(cacheKey(details)) : undefined
   const summary = renderAdvisoriesSummary(details, entry)
   const actions = Boolean(details?.managedId) && !managedBundleHasNoDependencies(details)
@@ -312,10 +286,8 @@ function renderRepositoryRecheck(details, entry, renderFn) {
 const REPOSITORIES_NAMED = 5
 const formatCount = new Intl.NumberFormat('en-US')
 
-// How fresh the advisories of the bundle's packages' repositories are, by
-// GitHub's mark, as Stasis's builds are shown (team-dependencies.js
-// stasisProgress): a bar of those fresh from GitHub, then those cached, the
-// rest unknown, and how many fresh of all; which aren't, in its tooltip.
+// How fresh the bundle's packages' repositories' advisories are, drawn as team-dependencies.js
+// stasisProgress draws Stasis's builds: a bar of those fresh, then cached, the rest unknown.
 function renderRepositoryProgress(entry) {
   const states = entry?.state === 'ok' ? entry.repositories : null
   if (!states) return nothing

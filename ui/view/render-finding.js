@@ -24,23 +24,17 @@ import { COPY_ICON } from './lit-icons.js'
 
 export { renderCommentText } from './comment-text.js'
 
-// All `<finding-row>` / `<finding-card>` shadow-DOM markup, as Lit
-// templates: Lit escapes interpolated text and attributes.
+// All `<finding-row>` / `<finding-card>` shadow-DOM markup.
 
-// A severity's badge text: `informational` → info, `high_bug` → high bug.
-// The class keeps the canonical string for the CSS.
+// A severity's badge text; the class keeps the canonical string for the CSS.
 export function badgeLabel(severity) {
   if (severity === 'informational') return 'info'
   return severity.replaceAll('_', ' ')
 }
 
-// The severity chip of the tab strip, the finding-left column and the table
-// row, through the toolbar's `state.severityMode` lens. A corrected finding
-// shows the tier shown beside the other (struck `was <original>` in
-// corrected mode, outlined in original mode) and a ▲/▼ glyph, so the
-// distinction is never color alone; a deduped finding whose correction
-// differs across reports adds "varies". Variants: 'full' (finding-left),
-// 'compact' (table row), 'tab' (primary and the glyph only).
+// The severity chip through `state.severityMode`. A corrected finding shows the other tier
+// beside it and a ▲/▼ glyph, so the distinction is never color alone; one whose correction
+// differs across reports adds "varies". Variant 'tab' shows the primary and the glyph only.
 function severityBadge(f, { variant = 'full' } = {}) {
   const mode = state.severityMode
   const shown = displayedSeverity(f, mode)
@@ -80,20 +74,14 @@ function severityBadge(f, { variant = 'full' } = {}) {
   return html`<span class=${`badge-pair badge-pair-${variant}`} data-tooltip=${tip} aria-label=${aria}>${primary}<span class="badge-orig-wrap"><span class=${`badge-arrow ${dirWord}`} aria-hidden="true">${arrow}</span>${showingCorrected ? html`<span class="badge-pre" aria-hidden="true">was</span>` : nothing}<span class=${`badge-orig ${other}${showingCorrected ? ' struck' : ''}`}>${badgeLabel(other)}</span></span>${variesChip}</span>`
 }
 
-// One run of prose with its inline marks: `[label](url)` a link in a new
-// tab (one markdownLinkToken rejects stays text), `**bold**` and `_em_`
-// (between underscores touching no word outside, so snake_case stays;
-// inside, only an underscore within a word, so the scan stays linear), each
-// holding inline text of its own; `` `code` `` a chip without its backticks,
-// and a `"quote"` kept with its marks. The link leads the pattern so a label
-// holding quotes or backticks stays one link. Plain text comes back as the
-// string itself. Fenced code never reaches here (renderHighlighted).
+// One run of prose with its inline marks. `_em_` needs underscores touching no word outside,
+// so snake_case stays, and inside only one within a word, so the scan stays linear. The link
+// leads the pattern so a label holding quotes or backticks stays one link.
 const INLINE_HL_RE = /\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{M}\p{N}_])_(?![\s_])(?:[^_\n]|(?<=[\p{L}\p{M}\p{N}])_(?=[\p{L}\p{M}\p{N}]))*?(?<!\s)_(?![\p{L}\p{M}\p{N}_])|"[^"\n]+"|`[^`\n]+`/gu
 function renderInline(text) {
   const parts = []
   let lastIdx = 0
-  // matchAll scans a copy of the pattern, so the nested call for what
-  // emphasis wraps can't move this scan's place.
+  // matchAll scans a copy of the pattern, so the nested call can't move this scan's place.
   for (const m of text.matchAll(INLINE_HL_RE)) {
     if (m.index > lastIdx) parts.push(text.slice(lastIdx, m.index))
     const c0 = m[0].codePointAt(0)
@@ -118,26 +106,18 @@ function renderInline(text) {
   return parts
 }
 
-// One fenced code block as a `<pre>`, its lines scrolling rather than
-// folding, its language (```ts) its `data-lang` and header, and coloured
-// once prism answers (async: `highlightedCode` is null till then, and the
-// `codeBlockTick` read subscribes this card's autorun to it). Prism escapes
-// the source, so its HTML goes in via `appMarkup`.
-//
-// One line on purpose: `.desc` / `.section-body` are `pre-wrap`, and dev
-// builds skip the template minifier, so its own newlines would print.
+// One fenced code block, coloured once prism answers (the `codeBlockTick` read subscribes the
+// card to it). One line on purpose: `.desc` / `.section-body` are `pre-wrap`, and dev builds
+// skip the template minifier, so its own newlines would print.
 function codeBlockTemplate({ lang, code }) {
   void state.codeBlockTick
   const coloured = highlightedCode(code, lang)
   return html`<div class="code-block" data-lang=${lang || nothing}>${lang ? html`<div class="code-block-lang">${lang}</div>` : nothing}<pre><code>${coloured ? appMarkup(coloured) : code}</code></pre></div>`
 }
 
-// One run of prose, split at its blank lines into `.para` elements: in a
-// `pre-wrap` block a blank line would print as a full line, which no
-// selector can space, where an element takes a margin. A single paragraph
-// comes back bare, unless `wrap` (a body of several sibling blocks, whose
-// gaps need an element to sit on). Single newlines stay, for pre-wrap; a
-// heading or rule line (format.js lineBlockSegments) is a block of its own.
+// One run of prose split at its blank lines into `.para` elements: in `pre-wrap` a blank line
+// prints as a full line no selector can space. A single paragraph comes back bare, unless
+// `wrap` (several sibling blocks, whose gaps need an element to sit on).
 function proseTemplate(run, { wrap = false } = {}) {
   const paras = run.split(/\n{2,}/u).filter((p) => p.trim()).flatMap(lineBlockSegments)
   if (paras.length < 2 && typeof paras[0] !== 'object') {
@@ -146,17 +126,13 @@ function proseTemplate(run, { wrap = false } = {}) {
   return paras.map((p) => (typeof p === 'string' ? html`<div class="para">${renderInline(p)}</div>` : lineBlockTemplate(p)))
 }
 
-// A heading by its role, not `<h2>`: a description's `##` is not the
-// surface's own section.
+// A heading by its role, not `<h2>`: a description's `##` is not the surface's own section.
 function lineBlockTemplate({ level, text, rule }) {
   return rule ? html`<hr class="md-rule">` : html`<div class="md-heading" role="heading" aria-level=${level}>${renderInline(text)}</div>`
 }
 
-// One markdown list (format.js listSegments) as an `<ol>` / `<ul>`, each
-// item's content rendered by markdownBody one `depth` deeper, so nested
-// lists and snippets land inside it (an item is always shorter than its
-// list, so this ends). `start` where it doesn't begin at 1; a task item
-// (`- [x] …`) shows its box where the bullet would be.
+// One markdown list, each item rendered by markdownBody one `depth` deeper (an item is always
+// shorter than its list, so this ends); a task item (`- [x] …`) shows its box.
 const TASK_ITEM_RE = /^\[([ xX])\][ \t]+/u
 function listTemplate({ ordered, start, items }, depth) {
   const entries = items.map((item) => {
@@ -170,21 +146,15 @@ function listTemplate({ ordered, start, items }, depth) {
     : html`<ul class="md-list">${entries}</ul>`
 }
 
-// A description body: lists, fenced code and quotes as blocks, the prose
-// between them as paragraphs. Also drawn in light DOM by the bundle views
-// (render-bundle.js), so report.css copies finding-card.css's .inline-* /
-// .code-block / .md-list rules. `paragraphs: false` renders one inline flow,
-// for the compact surfaces a line or two of summary has: no paragraphs,
-// lists or quotes, a quote's `>`s and an alert's `[!NOTE]` shed
-// (format.js unquotedText). CRLF comes in as `\n`.
+// A description body. Also drawn in light DOM by the bundle views, so report.css copies
+// finding-card.css's .inline-* / .code-block / .md-list rules. `paragraphs: false` renders one
+// inline flow, for compact surfaces: no paragraphs, lists or quotes.
 export function renderHighlighted(raw, { paragraphs = true } = {}) {
   return markdownBody(raw, 0, { paragraphs, alerts: true })
 }
 
-// renderHighlighted's pass, which list items and quotes come back through.
-// `alerts` only at the top, where GitHub draws them; past NESTING_DEPTH
-// quotes and items (`depth`) a `>` or `- ` stays text: a report's text is
-// untrusted, and every level parses what it holds again.
+// renderHighlighted's pass, which list items and quotes come back through. Past NESTING_DEPTH
+// a `>` or `- ` stays text: a report's text is untrusted, and every level parses it again.
 function markdownBody(raw, depth, { paragraphs = true, alerts = false } = {}) {
   if (!raw) return raw
   const crlf = raw.replaceAll('\r\n', '\n')
@@ -208,9 +178,8 @@ function markdownBody(raw, depth, { paragraphs = true, alerts = false } = {}) {
   return blocks.map((b) => (typeof b === 'string' ? flow(b) : listTemplate(b, depth)))
 }
 
-// A run's quotes and the prose between them (format.js quoteSegments), the
-// prose without the newlines around each quote, which `pre-wrap` would
-// print beside its margins; blank lines alone between two quotes dropped.
+// A run's quotes and the prose between them, without the newlines around each quote, which
+// `pre-wrap` would print beside its margins.
 function quoteRuns(run, alerts) {
   const segments = quoteSegments(run, { alerts })
   if (segments.length === 1) return segments
@@ -225,8 +194,7 @@ function quoteRuns(run, alerts) {
   })
 }
 
-// GitHub's five alerts, each by the title it draws and a glyph for it:
-// the circled i, the bulb, the speech bubble, the triangle, the octagon.
+// GitHub's five alerts, each by the title it draws and a glyph for it.
 const ALERT_GLYPH = (paths) => html`<svg class="md-alert-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
 const ALERTS = {
   note: ['Note', ALERT_GLYPH(svg`<circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v3.5M8 5v.01"/>`)],
@@ -236,9 +204,7 @@ const ALERTS = {
   caution: ['Caution', ALERT_GLYPH(svg`<path d="M5.3 1.5h5.4l3.8 3.8v5.4l-3.8 3.8H5.3l-3.8-3.8V5.3Z"/><path d="M8 4.75v3.75M8 11.25v.01"/>`)],
 }
 
-// A `>` quote as a `<blockquote>`, a GitHub alert as GitHub draws one
-// (md-quote.css), its body rendered by the same pass. One line, as
-// codeBlockTemplate's is.
+// A `>` quote, or a GitHub alert as GitHub draws one. One line, as codeBlockTemplate's is.
 function quoteTemplate({ alert, body }, depth) {
   const content = markdownBody(body, depth + 1)
   if (!alert) return html`<blockquote class="md-quote">${content}</blockquote>`
@@ -246,15 +212,9 @@ function quoteTemplate({ alert, body }, depth) {
   return html`<div class="md-alert md-alert-${alert}"><div class="md-alert-title">${icon}${title}</div>${content}</div>`
 }
 
-// "Duplicates:" — the findings the links files the user holds say are this
-// one, reported elsewhere (`duplicatesOf`), between the report's account
-// and the reader's own comment and fix. Each a `#finding=…` link, as a
-// comment ref is, led by one brand sticker per producer of the reports
-// holding it (none where the index hasn't placed it yet), its tooltip the
-// full id and each report and producer by name.
-//
-// The ticks subscribe the card's autorun to the links and finding indexes,
-// plain module Maps filling in the background on every load.
+// "Duplicates:": the findings the user's links files say are this one, reported elsewhere.
+// The ticks subscribe the card to the links and finding indexes, plain module Maps filling in
+// the background.
 const producerLabel = reportName => PRODUCER_LABELS[groupOf(reportName)] ?? groupOf(reportName)
 function duplicatesTemplate(f, tabIds) {
   void state.linksTick
@@ -284,9 +244,7 @@ function duplicatesTemplate(f, tabIds) {
   }</div>`
 }
 
-// The revalidation stamp (confirmed / refuted / unknown) on the rail, with
-// its caption, as severity and confidence are; none for `revalidation`,
-// which names the pass rather than a verdict.
+// The revalidation stamp (confirmed / refuted / unknown) on the rail.
 function revalidateStampTemplate(f) {
   const stamp = revalidateStamp(f)
   if (!stamp) return nothing
@@ -294,20 +252,16 @@ function revalidateStampTemplate(f) {
     <div class="value-label">Revalidation</div>`
 }
 
-// The revalidation pass's reasoning, under the confidence rationale, only
-// where its layer shows (format.js revalidationShown). One line, as every
-// `pre-wrap` block on this card is.
+// The revalidation pass's reasoning, where its layer shows. One line, as every `pre-wrap`
+// block on this card is.
 function revalidateTemplate(f) {
   const verdict = revalidationShown() ? stripExportMarker(f.revalidateVerdict, f) : ''
   if (!verdict) return nothing
   return html`<div class="revalidate-verdict">${renderHighlighted(flowText(verdict))}</div>`
 }
 
-// One labelled body section, a small-caps header over its text: each
-// `**Label:**` paragraph of the description (format.js descriptionSections)
-// and the finding's own fields; `cls` colours it. `collapsible` makes one
-// with a body a closed `<details>`, for what a reader turns to after
-// triage (print opens them, finding-card.css).
+// One labelled body section; `collapsible` makes one with a body a closed `<details>`, for
+// what a reader turns to after triage (print opens them).
 function sectionTemplate(label, body, cls = 'section', { collapsible = false } = {}) {
   const inner = body ? html`<div class="section-body">${renderHighlighted(flowText(body))}</div>` : nothing
   if (!collapsible || !body) {
@@ -322,16 +276,13 @@ function sectionTemplate(label, body, cls = 'section', { collapsible = false } =
   </details>`
 }
 
-// In the focus view, an evidence row's reference as a link into the code
-// panel, where the attached bundle carries its file (as the `</>` mark
-// beside it), else plain text; the GitHub mark stays either way.
+// In the focus view, an evidence row's reference as a link into the code panel, where the
+// attached bundle carries its file.
 function evidencePanelRef(bundle, row, label) {
   const file = bundle?.integrity && row?.file ? findingSourcePath(bundle, row.file) : null
   if (!file) return html`<span class="evidence-ref">${label}</span>`
-  // A span with `role="link"`, not a `<button>`: Chromium keeps a button
-  // inline-block, so a wrapping path pushed the marks beside it onto the
-  // next line. `tabindex` and events.js's Enter handler stand in for an
-  // anchor's.
+  // Not a `<button>`: Chromium keeps a button inline-block, so a wrapping path pushed the marks
+  // beside it onto the next line. events.js's Enter handler stands in for an anchor's.
   return html`<span
     class="evidence-ref"
     role="link"
@@ -342,12 +293,8 @@ function evidencePanelRef(bundle, row, label) {
   >${label}</span>`
 }
 
-// The `## Evidence` list, a closed `<details>` (print opens it): a row per
-// cited site, its link (the report's own URL, or one rebuilt, a
-// dependency's at the commit its bundle records) and the report's note,
-// in an `<ol>` so a wrapped note stays indented. Each row the attached
-// bundle carries gets a `</>`; in the focus view its reference opens the
-// code panel, the row it shows marked.
+// The `## Evidence` list, a closed `<details>`, in an `<ol>` so a wrapped note stays indented.
+// In the focus view its references open the code panel, the row it shows marked.
 function evidenceTemplate(f, context) {
   const rows = Array.isArray(f.evidence) ? f.evidence : []
   if (rows.length === 0) return nothing
@@ -386,15 +333,12 @@ function evidenceTemplate(f, context) {
   </details>`
 }
 
-// A finding's `file:line`, linked where it has a source URL.
 function rowLocationTemplate(f, url) {
   const text = locationLabel(f)
   if (!url) return text
   return html`<a href=${url} target="_blank" rel="noopener">${text}</a>`
 }
 
-// A `commit_hash` by its short SHA, the whole in its tooltip, linked where
-// the repository is known.
 function commitLinkTemplate(githubRepo, hash) {
   if (!hash) return nothing
   const short = hash.slice(0, 7)
@@ -403,9 +347,7 @@ function commitLinkTemplate(githubRepo, hash) {
   return html`<a href=${url} target="_blank" rel="noopener" data-tooltip=${hash}>${short}</a>`
 }
 
-// The comment, fix-link and flag glyphs, outlined, filled by their
-// `has-*` / `flagged` classes (finding-card.css, finding-row.css); the
-// kanban card (render.js) and the toolbar filter use them too.
+// The comment, fix-link and flag glyphs, outlined, filled by their `has-*` / `flagged` classes.
 export const COMMENT_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
   <path class="bubble" d="M2.5 3h11a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H8.4l-3 2.6V10.5H2.5a.5.5 0 0 1-.5-.5V3.5a.5.5 0 0 1 .5-.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 </svg>`
@@ -414,7 +356,6 @@ export const FIX_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" ari
   <path class="wrench" d="M10.4 2.6a3 3 0 0 0-3.6 4.5L2 12l2 2 4.9-4.8a3 3 0 0 0 4.5-3.6l-1.8 1.8-1.5-.4-.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 </svg>`
 
-// The Link button's chain, sized as the strip's other icons.
 const LINK_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
   <g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
     <path d="M6.2 11.2H4.8a3.2 3.2 0 0 1 0-6.4h1.4"/>
@@ -423,7 +364,6 @@ const LINK_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidd
   </g>
 </svg>`
 
-// `</>`, the source preview's toggle, a mark on the line it previews.
 const CODE_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
   <g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M4.4 4.6 1.3 8l3.1 3.4"/>
@@ -432,9 +372,8 @@ const CODE_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidd
   </g>
 </svg>`
 
-// The GitHub mark beside a location, saying where its link goes (the same
-// `src/a.ts:42` may be in any of a card's repositories), the target in the
-// shared tooltip (view/tooltip.js); none where the URL isn't a GitHub blob.
+// The GitHub mark beside a location, saying where its link goes, as the same `src/a.ts:42` may
+// be in any of a card's repositories; none where the URL isn't a GitHub blob.
 const GITHUB_ICON = appMarkup(GITHUB_ICON_SVG)
 function githubRef(url) {
   const label = githubRefLabel(url)
@@ -449,20 +388,14 @@ function githubRef(url) {
   >${GITHUB_ICON}</a>`
 }
 
-// Source previews: with a bundle attached, the `</>` beside each link to
-// code opens the lines around it in place, a mark per link whose path the
-// bundle carries (bundleFilePath answers off the hash index, never a
-// parse). Open ones are kept in `state.codePreviews`, keyed by the site on
-// the card as well as the place: an evidence row citing the finding's own
-// `file:line` is usual, and must stay a control of its own.
+// Open source previews' keys in `state.codePreviews`, by the site on the card as well as the
+// place: an evidence row citing the finding's own `file:line` must stay a control of its own.
 function codePreviewKey(f, site, path, range) {
   return `${tabKey(f)}\u0000${site}\u0000${path}\u0000${range ? `${range.start}-${range.end}` : ''}`
 }
 
-// The mark the pointer is on, and the card that drew it: its hover snippet
-// alone is built, not one per mark of a long list. Not in `state`, which
-// would make every card on the page depend on the pointer; the one or two
-// cards involved are asked to update instead.
+// The mark the pointer is on, and the card that drew it, so only its hover snippet is built.
+// Not in `state`, which would make every card depend on the pointer.
 let hoveredPreview = { key: null, host: null }
 
 function hoverPreview(key, target) {
@@ -475,10 +408,8 @@ function hoverPreview(key, target) {
   if (host !== previous) host?.requestUpdate?.()
 }
 
-// The lines themselves (format.js snippetWindow), numbered, every cited
-// line marked, the window highlighted by its extension (code-highlight.js:
-// tags span lines, so the whole file's HTML can't be cut). The caller reads
-// `focusCodeTick` for the bundle; `codeBlockTick` here is prism's settle.
+// The window's lines, numbered, every cited line marked, highlighted by its extension (tags
+// span lines, so the whole file's HTML can't be cut). `codeBlockTick` is prism's settle.
 function codeSnippetTemplate(content, range, path) {
   void state.codeBlockTick
   const { text, lines, startLine } = snippetWindow(content, range)
@@ -496,19 +427,14 @@ function codeSnippetTemplate(content, range, path) {
   </div>`
 }
 
-// A link's `</>` mark (`mark`), its hover snippet (`tip`) and the snippet
-// it opens (`body`), apart for callers to place: the finding's own link is
-// in a flex `.line-row` the snippet must land below. `site` names the link
-// on the card; null where the bundle carries no file at `path`.
+// A link's `</>` mark, its hover snippet (`tip`) and the snippet it opens (`body`), apart for
+// callers to place; null where the bundle carries no file at `path`.
 function codePreview(f, site, bundle, path, line) {
-  // Before the guards: the index they answer off is a plain module Map,
-  // empty as a stored report first paints, and this read is what subscribes
-  // the card to its filling.
+  // Before the guards: this read subscribes the card to the hash index filling.
   void state.bundleHashTick
   if (!bundle || !path) return null
   const file = findingSourcePath(bundle, path)
   if (!file) return null
-  // A span (`20-30`) shows whole (format.js lineRange).
   const range = lineRange(line)
   const key = codePreviewKey(f, site, path, range)
   const open = state.codePreviews.has(key)
@@ -534,8 +460,7 @@ function codePreview(f, site, bundle, path, line) {
       : codeSnippetTemplate(source.content, range, file)
     return { mark, tip: nothing, body }
   }
-  // The hover tooltip, for the mark pointed at alone, from what is already
-  // loaded (`kick: false`): the pointer's `enter` asks for the rest.
+  // The hover tooltip, from what is already loaded: the pointer's `enter` asks for the rest.
   if (hoveredPreview.key !== key) return { mark, tip: nothing, body: nothing }
   const peek = bundleSource(bundle.integrity, file, { kick: false, reportId: bundle.reportId })
   const tip = peek && !peek.loading
@@ -544,8 +469,6 @@ function codePreview(f, site, bundle, path, line) {
   return { mark, tip, body: nothing }
 }
 
-// The Claude hand-off's mark (the report sticker's) and the issue's ring,
-// sized as the strip's other icons.
 const CLAUDE_ICON = html`<svg viewBox="4 5 8 8" width="11" height="11" fill="currentColor" aria-hidden="true">
   <path d="${CLAUDE_MARK_PATH}"/>
 </svg>`
@@ -557,8 +480,7 @@ export const FLAG_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" ar
   <path class="flag-cloth" d="M5 1.5h6v13l-3-2.7-3 2.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
 </svg>`
 
-// The attention flag's toggle, for the active tab (events.js walks unset →
-// true → false, `false` the tombstone that syncs a removal).
+// The attention flag's toggle (events.js walks unset → true → false, the tombstone that syncs a removal).
 function flagButtonTemplate(f, isFocus = false) {
   const flagged = triageEntry(f)?.flagged === true
   const title = flagged ? 'Remove flag' : 'Flag this finding'
@@ -572,15 +494,13 @@ function flagButtonTemplate(f, isFocus = false) {
   >${FLAG_ICON}${isFocus ? html`<span class="mark-btn-label">${flagged ? 'Flagged' : 'Flag'}</span>` : nothing}</button>`
 }
 
-// An issue's title: the finding's, else its file, capped for `?title=`.
+// Capped for `?title=`.
 function issueTitle(f) {
   const base = findingTitle(f) || f.file || 'Security finding'
   return base.length > 120 ? `${base.slice(0, 119)}…` : base
 }
 
-// What an issue draft (issue-draft.js) takes from the view, the same for
-// both ways of opening one: the card's source and Evidence links, and
-// whether the revalidation layer shows.
+// What an issue draft (issue-draft.js) takes from the view, the same for both ways of opening one.
 export function issueDraftOptions(f) {
   const repoFallback = findingRepoTarget(f)
   const shipped = (row) => bundleDependencyRepo(f, row)
@@ -605,10 +525,7 @@ function reportChipTemplate(finding) {
   >${label}</button>`
 }
 
-// The action row: a workspace's report chip, comment / fix / flag, copy /
-// link / issue / Claude (handlers in events.js, by the `[data-gid]` walk),
-// the `<color-marker>` dots (a composed `mark-color` event) and the triage
-// menu.
+// The action row; its handlers are in events.js, by the `[data-gid]` walk.
 function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = null) {
   // Not on a table row, whose workspace row says the report already.
   const reportChip = context === 'table' ? nothing : reportChipTemplate(activeTab)
@@ -635,11 +552,8 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   const linkBtn = findingLinkFor(activeTab)
     ? html`<button type="button" class="mark-link" aria-label="Copy a link to this finding">${LINK_ICON}${label('Link')}</button>`
     : nothing
-  // An issue on GitHub, for a finding of a github.com repository: managed,
-  // a button, so no modified click skips the check for an existing issue or
-  // reservation, the dialog drafting the body; else a link to GitHub's
-  // pre-filled form. Managed, the server's finding/report target names the
-  // repository, not the local package index.
+  // Managed, a button, so no modified click skips the check for an existing issue; else a link
+  // to GitHub's pre-filled form. Managed, the server's target names the repository.
   const findingRepoId = isManagedUiMode()
     ? reportRepoGithub({ repo: { github: (ignoresOwnRepo(activeTab, activeTab._repoFallback) ? '' : activeTab.repo?.github) || activeTab._repoFallback } })
     : findingRepo(activeTab)
@@ -669,10 +583,8 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   return html`<div class="finding-actions">${reportChip}<div class="finding-action-controls"><span class="mark-action-group">${commentBtn}${fixBtn}${flagBtn}</span><span class="mark-action-group">${copyBtn}${linkBtn}${issueBtn}${claudeBtn}</span>${picker}${triageMenuTemplate(group, menuTitle, context, groupSt, activeTab)}</div></div>`
 }
 
-// A triage popover placed under its button, right edges aligned, above it
-// where the viewport's bottom would clip. Bound on the popover itself, as
-// `beforetoggle` doesn't bubble; its button found in whichever shadow root
-// drew it.
+// A triage popover under its button, right edges aligned, above it where the viewport's
+// bottom would clip. Bound on the popover itself, as `beforetoggle` doesn't bubble.
 function positionTriagePopover(e) {
   if (e.newState !== 'open') return
   const popover = e.currentTarget
@@ -698,13 +610,9 @@ function positionTriagePopover(e) {
 const TRIAGE_STATES = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 const TRIAGE_ACTIONS = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Delete', ignored: 'Ignore' }
 
-// The triage menu: a chevron toggling a native `popover="auto"`, in the top
-// layer so no `overflow: hidden` row clips it, its `data-gid` naming the
-// group for the action handler once it has left the row's DOM. In a triage
-// view the button names the bucket shown, and the dropdown leads with
-// Restore in place of that bucket; the focus view's chips mark the current
-// one instead, a click toggling it off. `current` is what `scopedTriage`
-// says, as triageActionPlan decides set-vs-clear by.
+// The triage menu: a native `popover="auto"`, in the top layer so no `overflow: hidden` row
+// clips it, its `data-gid` naming the group once it has left the row's DOM. In a triage view
+// the dropdown leads with Restore in place of the bucket shown.
 function triageMenuTemplate(group, title, context, groupSt, activeTab) {
   const gid = groupKey(group)
   const disabled = !canEditTriage(activeTab) || triageScope(group, groupSt).length === 0
@@ -733,8 +641,7 @@ function triageMenuTemplate(group, title, context, groupSt, activeTab) {
   </div>`
 }
 
-// A tab's comment, fix and flag, as inert marks at its end, where it has
-// them.
+// A tab's comment, fix and flag, as inert marks at its end.
 function tabMarksTemplate(entry, finding) {
   const marks = [[entry?.comment, 'has-comment', 'Has a comment', COMMENT_ICON], [entry?.fix || automaticFixFor(finding), 'has-fix', 'Has a fix link', FIX_ICON],
     [entry?.flagged === true, 'flagged', 'Flagged', FLAG_ICON]].filter(([shown]) => shown)
@@ -752,12 +659,9 @@ function tabsTemplate(tabs, activeKey, groupSt) {
   </div>`
 }
 
-// One tab: its severity, analyzer mark (or confidence) and marks, its color
-// class, and its own triage state's class only where the group can't say
-// it (`commonTriage` null: the tabs disagree, or a color conflict hides
-// the rollup). Ignore goes by `allIgnored` instead: syncGroupTriage never
-// levels a per-report ignore, so the tab carrying one is worth pointing at
-// till every tab does.
+// One tab, with its own triage class only where the group can't say it. Ignore goes by
+// `allIgnored`: syncGroupTriage never levels a per-report ignore, so the tab carrying one is
+// worth pointing at till every tab does.
 function tabTemplate(f, isActive, groupSt) {
   const key = tabKey(f)
   const entry = triageEntry(f)
@@ -779,8 +683,6 @@ function tabTemplate(f, isActive, groupSt) {
   return html`<button type="button" class=${classes.join(' ')} data-tid=${key} aria-pressed=${isActive} aria-description=${color ? `${color} color label` : nothing}><span class="tab-label"><span class="tab-severity">${severityBadge(f, { variant: 'tab' })}</span><span class="tab-indicators">${tabMarksTemplate(entry, f)}</span></span>${detail}</button>`
 }
 
-// The rail's confidence: a ring in the severity's color in the table's
-// details and the focus view, else a compact "<n>/10".
 function confTemplate(f) {
   if (state.viewMode === 'table' || state.viewMode === 'focus') {
     // A radius of 15.9155 makes the circumference 100: the arc is percents.
@@ -798,12 +700,10 @@ function confTemplate(f) {
     <div class="value-label">Confidence</div>`
 }
 
-// An npm package name, for a link to the right page (Lit escapes the href).
 const NPM_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu
 
-// The package the analyzer stamped, linking to npmjs.com (the version
-// encoded: a build's `+`); none for a malformed one or the placeholder
-// (`solidity-bundle@0.0.0`), which is no registry entry.
+// The package the analyzer stamped, linking to npmjs.com; none for a malformed one or the
+// placeholder (`solidity-bundle@0.0.0`), which is no registry entry.
 function npmChipTemplate(npm) {
   if (isPlaceholderNpmPackage(npm)) return nothing
   const name = npm?.name
@@ -818,39 +718,31 @@ function npmChipTemplate(npm) {
   >npm: ${hasVersion ? `${name}@${version}` : name}</a></span>`
 }
 
-// One tab's body: the rail, and the finding beside it. Only the active one
-// shows on screen, print stacks them all, each "N of M" (`idx`, `total`).
-// `tabIds`, the card's tabs, are left out of its Duplicates.
+// One tab's body. Only the active one shows on screen; print stacks them all, each "N of M".
 function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
   const key = tabKey(f)
   const entry = triageEntry(f)
   const comment = entry?.comment ?? ''
   const fix = entry?.fix ?? ''
   const automaticFix = automaticFixFor(f), issue = managedIssueFor(f)
-  // `file:line` (its export after a comma), linked where the repository is
-  // known; the list views hide the `.line-row`, their headers saying it.
   const url = findingUrl(f, findingRepoTarget(f))
   const locLink = rowLocationTemplate(f, url)
   const exportLabel = findingDisplayName(f)
   const bundle = attachedBundle(f)
   const linePreview = codePreview(f, 'loc', bundle, f.file, f.line)
-  // The marks inside `.line-num`: `.line-row` is a `space-between` flex
-  // line, which would spread another item to its middle. The tooltip sits
-  // beside it, positioned against `.line-row`.
+  // The marks inside `.line-num`: `.line-row` is a `space-between` flex line, which would
+  // spread another item to its middle.
   const ghRef = githubRef(url)
   const lineRowMain = html`<span class="line-num">${
     exportLabel ? html`${locLink}, ${exportLabel}` : locLink
   }${linePreview?.mark ?? nothing}${ghRef}</span>`
   const meta = formatRunMeta(f)
-  // The file the analyzer was reading, where it isn't the finding's own.
   const foundIn = String(f.discoveredIn ?? '').trim()
   const discoveredIn = foundIn === String(f.file ?? '').trim() ? '' : foundIn
-  // The package the analyzer stamped, in the focus view, which has room.
+  // Only the focus view has room.
   const npmChip = context === 'focus' ? npmChipTemplate(f.package?.npm) : nothing
-  // Code: the source in the bundle viewer, managed by the report's
-  // sources, else the first bundle the analyzer ran against (its
-  // `_bundleHashes`) holding the file's `fileHash`; none in the focus
-  // view, whose panel shows it already.
+  // Code: managed, by the report's sources, else the first bundle the analyzer ran against
+  // holding the file's `fileHash`; none in the focus view, whose panel shows it already.
   let codeButton = nothing
   if (context !== 'focus' && isManagedUiMode() && linePreview) {
     codeButton = html`<button type="button" class="finding-code-btn"
@@ -875,12 +767,8 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
     }
   }
   const { title: descTitle, body: descBody } = splitDescription(f)
-  // The prose leading the body, then the evidence, then the labelled
-  // sections in document order, as a claude-security report writes them;
-  // then the finding's own fields, in the same blocks, so a field and a
-  // `**Impact:**` paragraph read alike. In the grid's second column,
-  // `.finding-body` lets print move the evidence, open on paper, last
-  // (finding-card.css).
+  // The prose leading the body, then the evidence, then the labelled sections, as a
+  // claude-security report writes them; then the finding's own fields in the same blocks.
   const sections = descriptionSections(descBody)
   const firstLabel = sections.findIndex((s) => s.label !== null)
   const lead = firstLabel === -1 ? sections : sections.slice(0, firstLabel)
@@ -946,17 +834,15 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
   </div>`
 }
 
-// A `<finding-card>` host's classes: `finding`, for `.flat-group .finding`,
-// and `multi-case`, print's "Multiple reports" banner (finding-card.css).
+// `multi-case` is print's "Multiple reports" banner.
 export function findingCardClasses(g) {
   const classes = ['finding', ...tableRowClasses(g)]
   if (sortTabs(g).length > 1) classes.push('multi-case')
   return classes
 }
 
-// A card's inside: every tab body, and the marks row (commit, tabs,
-// actions). A workspace lifts "introduced in" above it, clear of the
-// report chip, which would wrap the hash.
+// A card's inside. A workspace lifts "introduced in" above the marks row, clear of the report
+// chip, which would wrap the hash.
 export function findingCardInnerTemplate(g, opts = {}) {
   const { context = null } = opts
   const groupSt = groupState(g)
@@ -981,12 +867,11 @@ export function findingCardInnerTemplate(g, opts = {}) {
   `
 }
 
-// Every class tableRowClasses can give a host, for the hosts to toggle off
-// one that no longer applies.
+// Every class tableRowClasses can give, for the hosts to toggle off one that no longer applies.
 export const ROW_HOST_CLASSES = ['is-critical', 'mark-red', 'mark-blue', 'mark-green', 'mark-gray', 'has-conflict',
   'triage-inprogress', 'triage-fixed', 'triage-invalid', 'triage-deleted', 'triage-ignored']
 
-// A row host's classes, but `selected`, which its `selected` property owns.
+// A row host's classes, but `selected`, which its property owns.
 export function tableRowClasses(g) {
   const groupSt = groupState(g)
   const isCritical = g.some((f) => f.critical || displayedSeverity(f, state.severityMode) === 'critical')
@@ -998,9 +883,6 @@ export function tableRowClasses(g) {
   return classes
 }
 
-// A table row's inside (finding-row.css lays it out): the badge and
-// confidence, then the title and type, `file:line` and the actions, and
-// the tabs of a multi-tab group.
 export function tableRowInnerTemplate(g) {
   const groupSt = groupState(g)
   const sortedTabs = sortTabs(g)

@@ -1,9 +1,6 @@
-// An open pull request's reviews (server-managed/pull-reviews.ts), as its
-// tile's line (repository-issues.js) and its popup
-// (dialogs/repository-item-dialog.js) draw them: each reviewer by how their
-// latest review stands, dimmed where on an earlier commit; Codex by its
-// summary's code review (its security review in the popup); the open
-// threads by the gravest; and whether the latest commit has a review at all.
+// An open pull request's reviews (server-managed/pull-reviews.ts), as its tile's line and
+// its popup draw them: each reviewer's latest review, dimmed where on an earlier commit;
+// Codex's by its summary; the open threads by the gravest; whether the head has a review.
 import { html, nothing, svg } from 'lit'
 import { githubUser } from './github-users.js'
 import { COMMENT_ICON, REVIEWS, icon } from './repository-tiles.js'
@@ -56,8 +53,8 @@ function reviewStandings(reviews) {
   ]
 }
 
-// The reviews and review requests past those read: GitHub counts each apart,
-// a reviewer perhaps in both, so they are no count of reviewers.
+// GitHub counts reviews and review requests past those read apart, a reviewer perhaps in
+// both, so their sum is no count of reviewers.
 const moreReviewers = reviews => (reviews.moreReviews ?? 0) + (reviews.moreRequests ?? 0)
 const moreSaid = reviews => [reviews.moreReviews > 0 ? plural(reviews.moreReviews, 'more review') : null,
   reviews.moreRequests > 0 ? plural(reviews.moreRequests, 'more review request') : null].filter(Boolean).join(' and ')
@@ -83,7 +80,7 @@ export function reviewLine(reviews) {
   const { open, more, severity: gravest } = reviews.threads
   const threads = open > 0 ? `${plural(open, 'open review thread', more)}${gravest ? `, the gravest ${gravest.toUpperCase()}` : ''}`
     : more ? 'No open review thread among those read; more on GitHub' : null
-  const onHead = headReviewed(reviews)
+  const onHead = headReviewed(reviews), unread = moreReviewers(reviews)
   return html`<span class="issue-reviews">
     ${standings.map(({ who, standing: [state, glyph, name], commit, stale, requested }) => {
       // Named on its mark, as the reviewer is on their name.
@@ -91,7 +88,7 @@ export function reviewLine(reviews) {
       return html`<span class=${`review-mark is-${state}${stale ? ' is-stale' : ''}`}><span class="review-glyph" role="img" aria-label=${said}
         data-tooltip=${said}>${glyph}</span><span class="review-who">${who}</span></span>`
     })}
-    ${moreReviewers(reviews) > 0 ? html`<span class="review-more" data-tooltip=${`${moreSaid(reviews)}, on GitHub`}>+${moreReviewers(reviews)}</span>` : nothing}
+    ${unread > 0 ? html`<span class="review-more" data-tooltip=${`${moreSaid(reviews)}, on GitHub`}>+${unread}</span>` : nothing}
     ${threads ? html`<span class="review-threads" role="img" aria-label=${threads} data-tooltip=${threads}>${THREAD}<span>${open}${more ? '+' : ''}</span>${severity(gravest)}</span>` : nothing}
     ${onHead === false ? html`<span class="review-unreviewed" data-tooltip=${standings.length > 0 ? 'No review is on the latest commit' : 'No reviews yet'}>Unreviewed</span>`
       : onHead === null ? html`<span class="review-unreviewed" data-tooltip="No review read is on the latest commit; more on GitHub">Unreviewed?</span>` : nothing}
@@ -106,9 +103,8 @@ function onCommit(commit, head, repo) {
     commit === head ? ', the latest commit' : ', an earlier commit'}</span>`
 }
 
-// A popup's reviews: a row per reviewer and for each of Codex's code and
-// security reviews, how it stands, the agentic workflow (gh-aw) that posted
-// it, its commit and when; then its open threads, linked, and how many are resolved.
+// A popup's reviews: a row per reviewer and for each of Codex's code and security reviews,
+// with the agentic workflow (gh-aw) that posted it; then its open threads.
 export function reviewSections(reviews, repo) {
   if (!reviews) return nothing
   const { head, codex } = reviews
@@ -123,11 +119,12 @@ export function reviewSections(reviews, repo) {
       at ? html`<time datetime=${new Date(at).toISOString()}>${date(at)}</time>` : nothing}</li>`),
   ]
   const { open, resolved, more, list = [] } = reviews.threads
+  const onHead = headReviewed(reviews)
   return html`<section class="repo-item-section"><h4>Reviews</h4>
       ${rows.length > 0 ? html`<ul>${rows}</ul>` : html`<p class="repo-item-quiet">No reviews yet.</p>`}
       ${moreReviewers(reviews) > 0 ? html`<p class="repo-item-quiet">And ${moreSaid(reviews)}, on GitHub.</p>` : nothing}
-      ${headReviewed(reviews) === null ? html`<p class="repo-item-quiet">No review read is on the latest commit, <code>${short(head)}</code>; one of those on GitHub may be.</p>`
-        : rows.length > 0 && !headReviewed(reviews) ? html`<p class="repo-item-quiet">No review is on the latest commit, <code>${short(head)}</code>.</p>` : nothing}
+      ${onHead === null ? html`<p class="repo-item-quiet">No review read is on the latest commit, <code>${short(head)}</code>; one of those on GitHub may be.</p>`
+        : rows.length > 0 && !onHead ? html`<p class="repo-item-quiet">No review is on the latest commit, <code>${short(head)}</code>.</p>` : nothing}
     </section>
     ${open > 0 || resolved > 0 ? html`<section class="repo-item-section"><h4>Open threads</h4>
       ${list.length > 0 ? html`<ul>${list.map(thread => html`<li><a class="repo-item-row review-thread" href=${thread.url ?? nothing} target="_blank" rel="noopener noreferrer">

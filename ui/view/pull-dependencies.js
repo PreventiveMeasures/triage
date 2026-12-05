@@ -1,16 +1,6 @@
-// The package versions a pull request's lockfiles add, as an open one's tile
-// (repository-issues.js) and any one's popup (dialogs/repository-item-dialog.js)
-// show them (GET /api/admin/repositories/pull-dependencies): read only of
-// one GitHub says changes a lockfile, or may (`touchesLockfile`), READ_AT_ONCE
-// at a time in the order asked, those of one repository waiting together
-// asked together (SHOWN_TOGETHER, or READ_TOGETHER for those asked in the
-// background, which go after the rest); held for the session a while, one
-// grown old shown while read again; a team's Dependencies tab seeds them
-// (seedPullDependencies). An open one's are asked with their review
-// (server-managed/pull-dependency-reviews.ts): each version's, the others
-// its lockfiles lock wanting reviews, and what fails it. While Stasis still
-// builds a stasis.config.json its review holds to (`stasis-pending`), its
-// answer is held a short while (PENDING_MS), then asked again.
+// The package versions a pull request's lockfiles add (GET /api/admin/repositories/
+// pull-dependencies), read READ_AT_ONCE at a time, one repository's waiting ones together, and
+// held for the session a while. While Stasis still builds (`stasis-pending`), held PENDING_MS.
 import { html, nothing } from 'lit'
 import { fetchPullDependencies, fetchPullDependenciesOf } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
@@ -33,8 +23,8 @@ const queued = new Map()
 const listeners = new Set()
 let reading = 0
 
-// Calls `notify` as what is held changes, with its pull request (`{ repoId,
-// number }`, none where all may have), till the returned function is called.
+// Calls `notify` with the pull request (`{ repoId, number }`, none where all may have) whose
+// answer changed, till the returned function is called.
 export function subscribePullDependencies(notify) {
   listeners.add(notify)
   return () => listeners.delete(notify)
@@ -65,15 +55,9 @@ export const isPending = dir => dir.error === 'stasis-pending'
 // A version as one is told once: by name, version and patch hash, each patch reviewed apart.
 export const versionKey = pkg => `${pkg.name}@${pkg.version ?? ''}\0${pkg.patch?.hash ?? ''}`
 
-// A version as an answer names it: the versions it `was`, its `patch` (hash,
-// and its file's path where known), its review where told (`unsupported`,
-// `baseline`, `reviewed` by the server's reviewed dependencies, or how many
-// `reviews` pass it, `rejected`, how many review it in its pull request's
-// comments alone, `commented`, and its `reviewers`), whether only its
-// lockfile asks for it (`unreached`), the `base` the host names to review it
-// against, the reader's own latest published review (`yours`), and their
-// draft of it against the version it is reviewed against (`draft`, how many
-// files it checks), where it is one the pull request adds.
+// A version as an answer names it, checked: what it `was`, its `patch`, its review, whether
+// only its lockfile asks for it (`unreached`), its `base`, the reader's own latest published
+// review (`yours`) and their `draft`, counting the files it checks.
 function checkedVersion(pkg) {
   if (typeof pkg?.name !== 'string') return []
   const { was, base, reviews, rejected, commented, reviewers, baseline, reviewed, unsupported, patch, unreached, yours, draft, ...version } = pkg
@@ -87,26 +71,19 @@ function checkedVersion(pkg) {
     ...UNSUPPORTED.has(unsupported) ? { unsupported } : baseline === true ? { baseline } : reviewed === true ? { reviewed }
       : count(reviews) === null ? {} : { reviews, ...rejected === true ? { rejected } : {}, ...count(commented) > 0 ? { commented } : {}, ...by.length > 0 ? { reviewers: by } : {} } }]
 }
-// Each reviewer of a version: login, latest verdict, whether they pass it,
-// and whether it is its pull request's comments' (`comment`), counting there alone.
+// Each reviewer of a version; a `comment` one reviewed in the pull request's comments alone.
 const VERDICTS = new Set(['accept', 'accept-with-nits', 'request-changes', 'reject'])
 const checkedReviewers = list => Array.isArray(list) ? list.flatMap(one => typeof one?.login === 'string' && VERDICTS.has(one.status)
   ? [{ login: one.login, status: one.status, ...one.passes === true ? { passes: true } : {}, ...one.comment === true ? { comment: true } : {} }] : []) : []
 const versionsOf = list => Array.isArray(list) ? list.flatMap(checkedVersion) : []
 
-// The versions the reader's reviews to copy are of (`formattedVersions`),
-// each by its name, version and patch, where the server tells them; none
-// where one isn't a version.
+// The versions the reader's reviews to copy are of; none where one isn't a version.
 const formattedOf = list => Array.isArray(list) && list.every(one => typeof one?.name === 'string' && typeof one.version === 'string'
   && (one.patch === undefined || typeof one.patch?.hash === 'string'))
   ? { formattedVersions: list.map(({ name, version, patch }) => ({ name, version, ...patch ? { patch: { hash: patch.hash } } : {} })) } : {}
 
-// A server's answer checked: its directories by their lockfiles' paths with
-// their versions (checkedVersion), the commit its lockfiles were read at
-// (`head`), its review's terms where told (counts across its directories,
-// reviewed dependencies and bases, comment reviews, the lockfiles it holds
-// to), the reader's reviews formatted to copy and the versions they are of
-// (formattedOf), whether it is into another branch than the default, and
+// A server's answer checked: its directories with their versions, the commit its lockfiles
+// were read at (`head`), its review's terms, the reader's reviews formatted to copy, and
 // whether Stasis still builds one (`pending`).
 export function checked(answer) {
   if (!Array.isArray(answer?.lockfiles)) throw new TypeError('The server answered with no lockfiles.')
@@ -131,8 +108,8 @@ export function checked(answer) {
 // The `keys` of `from` whose values are `valid`.
 const fieldsOf = (from, keys, valid) => Object.fromEntries(keys.filter(key => valid(from[key])).map(key => [key, from[key]]))
 
-// The next asked read, READ_AT_ONCE at a time, with its repository's waiting
-// alike (SHOWN_TOGETHER, or READ_TOGETHER in the background).
+// The next reads, READ_AT_ONCE at a time, each with its repository's alike waiting
+// (SHOWN_TOGETHER, or READ_TOGETHER in the background).
 function readNext() {
   while (reading < READ_AT_ONCE && waiting.length + behind.length > 0) {
     const first = waiting.shift() ?? behind.shift()
@@ -169,14 +146,9 @@ function readOf(jobs) {
 const heldKey = (repoId, number, review, { listed = false, remaining = false } = {}) =>
   `${repoId}\0${number}\0${review}${listed ? '\0listed' : ''}${review && remaining ? '\0remaining' : ''}`
 
-// What a pull request adds, as held, else asked: `{ status }`, 'loading',
-// then 'ready' with its `lockfiles`, `cut` and (with `review`) its review's
-// terms, or 'error'; asked again once old, shown as it was meanwhile
-// (`refreshing`). One asked in the `background` is read after the rest; one
-// `listed` (its tile asks by the commits its page names) held apart from
-// its popup's, which a page kept from before a push tells none of; one
-// asked with its review for what remains to its reader (`remaining`, those
-// they reviewed left out), as reviewing its versions together asks, apart too.
+// What a pull request adds, held, else asked: 'loading', then 'ready' or 'error'; once old,
+// asked again and shown as it was meanwhile (`refreshing`). `listed` (by the commits a tile's
+// page names) and `remaining` (those its reader reviewed left out) answers are held apart.
 export function pullDependencies(repoId, number, review = false, { background = false, listed = false, remaining = false } = {}) {
   const data = sessionHeld()
   const key = heldKey(repoId, number, review, { listed, remaining })
@@ -192,7 +164,6 @@ export function pullDependencies(repoId, number, review = false, { background = 
   }
   const loading = entry?.status === 'ready' ? { ...entry, until: Number.POSITIVE_INFINITY, refreshing: true } : { status: 'loading', until: Number.POSITIVE_INFINITY }
   data.set(key, loading)
-  // Its answer, else why it failed, held as it is.
   const settle = told => {
     if (data.get(key) !== loading) return
     const next = answered(told, entry)
@@ -210,8 +181,7 @@ export function pullDependencies(repoId, number, review = false, { background = 
 // Those showing `pull` told again once what it awaits may be built.
 const toldAgain = pull => { setTimeout(() => changed(pull), PENDING_MS).unref?.() }
 
-// What `told` is held as: an answer ready (one awaiting a build for less),
-// else why it failed; on an abort, `entry` as read before, or none.
+// What `told` is held as; on an abort, `entry` as read before, or none.
 function answered(told, entry) {
   let failure = told instanceof Error ? told : null
   if (!failure) {
@@ -227,13 +197,9 @@ function answered(told, entry) {
   return { status: 'error', until: Date.now() + RETRY_MS, error: failure?.message || 'Its lockfiles could not be read.' }
 }
 
-// A repository's pull requests' answers told together (`answers`, by number,
-// each an answer or an error), held as those asked are; one waiting its turn
-// asked no more. Those `kept` from a read at that time (team-dependencies.js),
-// the read telling them again behind, held already old, marked so (`kept`),
-// where none is held, read or reading: shown while read again by any other asking
-// for them, and asked of no sooner for awaiting a build. Those asked for what
-// remains to their reader (`remaining`) held so (pullDependencies).
+// A repository's pull requests' answers told together (`answers`, by number), held as those
+// asked are. Those `kept` from an earlier read are held already old where none is, so any
+// asking for them shows them while reading them again.
 export function seedPullDependencies(repoId, answers, review = false, { kept = null, remaining = false } = {}) {
   const data = sessionHeld()
   for (const [number, told] of answers) {
@@ -258,11 +224,8 @@ export function seedPullDependencies(repoId, answers, review = false, { kept = n
   }
 }
 
-// Those of `pulls` (`{ repoId, number }` each) held with their review made
-// old at once (`stale`), as reviews their versions count changed, for those
-// showing them to ask of them again, each shown as it was meanwhile
-// (team-dependencies.js); one asked of again already left so. Those held
-// of what remains to their reader too (`remaining`), where not told anew.
+// `pulls` held with their review made old at once (`stale`), as reviews their versions count
+// changed, so those showing them ask again; their `remaining` answers too unless told anew.
 export function staleReviews(pulls, { remaining = true } = {}) {
   const data = sessionHeld()
   for (const pull of pulls) {
@@ -290,13 +253,9 @@ function once(name, answer, work) {
   return value
 }
 
-// What an answer tells new: each version once across its directories, new
-// packages first (`fresh`, no `was`), then updates; how many of each;
-// whether it tells more than it sends; and how many want reviews
-// (`toReview`). One new in one directory and an update in another is an
-// update, its review the less passing of theirs (bothReviewed), and the
-// reader's draft of it that of a directory reviewing it against the version
-// it is reviewed against now (draftedAs).
+// Each version an answer adds, once across its directories, new packages (`fresh`) first.
+// One new in one directory and an update in another is an update, its review the less
+// passing of theirs, its draft one against the base it is reviewed against now.
 export const addedVersions = answer => once('added', answer, ({ lockfiles, review }) => {
   const all = new Map(), drafted = []
   for (const pkg of lockfiles.flatMap(dir => dir.added ?? [])) {
@@ -318,9 +277,7 @@ export const addedVersions = answer => once('added', answer, ({ lockfiles, revie
     toReview: review?.toReview ?? versions.filter(pkg => reviewOf(pkg, review) === 'wanted').length }
 })
 
-// Whether a directory's row (`pkg`) is reviewed against the version its
-// versions told once (`version`) are (reviewBase), as the server tells the
-// row's draft against its own.
+// Whether a directory's row is reviewed against the same base as the merged `version`.
 function draftedAs(pkg, version, review) {
   const [own, now] = [reviewBase(pkg, review), reviewBase(version, review)]
   return own?.name === now?.name && own?.version === now?.version
@@ -330,9 +287,8 @@ function draftedAs(pkg, version, review) {
 // else the other's where only it tells its file, which a review needs.
 const patchedOf = (had, pkg) => !had.patch?.path && pkg.patch?.path ? { patch: pkg.patch } : {}
 
-// The review of a version two directories lock: the less passing of theirs
-// (one that can't be reviewed the least), of fewer reviews where both want
-// them, with its reviewers and `base`.
+// The review of a version two directories lock: the less passing of theirs, of fewer reviews
+// where both want them.
 const PASSING = { unsupported: 0, wanted: 1, passed: 2, baseline: 3 }
 function bothReviewed(had, pkg, review) {
   const passing = one => PASSING[reviewOf(one, review)] ?? 4
@@ -343,10 +299,8 @@ function bothReviewed(had, pkg, review) {
     : reviews == null ? {} : { reviews, ...rejected ? { rejected } : {}, ...commented > 0 ? { commented } : {}, ...reviewers ? { reviewers } : {} } }
 }
 
-// A version's review where its pull request's is in effect: 'unsupported',
-// 'baseline' (needing none), 'passed' (enough reviews and none rejecting,
-// or the server's reviewed dependencies passing it) or 'wanted'; null where
-// it tells none (a file of the project's).
+// A version's review where its pull request's is in effect; null where it tells none (a
+// file of the project's).
 export function reviewOf(pkg, review) {
   if (!review) return null
   if (pkg.unsupported) return 'unsupported'
@@ -368,9 +322,8 @@ export function wantedOf(answer) {
   return { told, toReview, untold: toReview - told.length }
 }
 
-// How many versions an answer wants reviewed, where more than one or
-// `always`; and where only a lockfile asks for some (`!`), how many Stasis
-// reaches, at least, where it lists only some.
+// How many versions an answer wants reviewed, where more than one or `always`; and where only
+// a lockfile asks for some (`!`), how many Stasis reaches.
 const STASIS_MARK = html`<img class="team-deps-stasis" src="./stasis.svg" alt="by Stasis">`
 export function depsCount(answer, always = false) {
   const { told, toReview, untold: past } = wantedOf(answer), alone = told.filter(pkg => pkg.unreached).length
@@ -402,11 +355,9 @@ export const unreviewedVersions = answer => once('unreviewed', answer, ({ lockfi
   return { versions: [...all.values()], count: review?.unreviewed ?? all.size + lockfiles.reduce((more, dir) => more + (dir.moreUnreviewed ?? 0), 0) }
 })
 
-// What fails a pull request's review where in effect: the versions locked
-// that can't be reviewed, each once, and how many (`count`); the directories
-// whose lockfiles couldn't be read (`unread`, a Stasis build failed among
-// them); how many versions past those checked (`unchecked`); and whether it
-// changes lockfiles left unread (`cut`). Null where nothing does.
+// What fails a pull request's review where in effect: the versions locked that can't be
+// reviewed, the directories whose lockfiles couldn't be read (`unread`), how many versions
+// past those checked (`unchecked`), and lockfiles left unread (`cut`). Null where nothing does.
 export const reviewFailures = answer => once(answer.cut ? 'failures-cut' : 'failures', answer, ({ lockfiles, cut, review }) => {
   if (!review) return null
   const all = new Map()

@@ -1,14 +1,6 @@
-// Packages view — cross-report aggregation of findings by package name
-// (`node_modules/<pkg>/` or `dependencies/<pkg>/` prefix), and the page
-// chrome it shares with the Repositories view (render-repositories.js):
-// header, list and details panel, the full-width Issues slide, the row's
-// chips and the Overview. Both read the OPFS-wide finding index
-// (client/bundle-finding-index.js) rather than `state.reports`, so they
-// cover every report ever dropped; the first call kicks the background
-// scan, and its events.js subscriber re-renders as reports are indexed.
-//
-// The slide's per-file list is the bundle Issues tab's
-// (render-bundle.js renderIssuesGroupedByFile), same chrome and classes.
+// Packages view: findings across reports by package name, and the page chrome it shares with
+// the Repositories view. Both read the OPFS-wide finding index rather than `state.reports`, so
+// they cover every report ever dropped; the first call kicks off its background scan.
 import { html, nothing } from 'lit'
 import { literal, html as staticHtml } from 'lit/static-html.js'
 import { classMap } from 'lit/directives/class-map.js'
@@ -23,9 +15,8 @@ import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
 import { renderIssuesGroupedByFile } from './render-bundle.js'
 
-// Each view's words and the stems of its event-delegate attributes
-// (events.js `data-deselect-<kind>`, `data-<kind>-tab`), which a template
-// can only vary as static parts.
+// Each view's words and the stems of its event-delegate attributes (events.js), which a
+// template can only vary as static parts.
 const KINDS = {
   package: { title: 'Packages', one: 'package', many: 'packages', stem: literal`package` },
   repository: { title: 'Repositories', one: 'repository', many: 'repositories', stem: literal`repository` },
@@ -41,7 +32,7 @@ const pushTo = (map, key, value) => {
   map.get(key).push(value)
 }
 
-export const newTriageCounts = () => ({ inprogress: 0, fixed: 0, invalid: 0, deleted: 0, ignored: 0 })
+export const newTriageCounts = () => Object.fromEntries(TRIAGE_STATES.map(t => [t, 0]))
 
 // Tally each finding's triage bucket into `counts`, and return those in the
 // bucket on screen (`state.shownTriage`), with their files.
@@ -64,8 +55,7 @@ const slideBucket = (f) => {
   return t === 'invalid' || t === 'deleted' ? t : 'live'
 }
 
-// Each of a raw index bucket's `files` with the findings of slide `mode`,
-// grouped under `keyOf(file)` (several install paths can name one file).
+// A raw bucket's findings of slide `mode` by `keyOf(file)`, as several install paths can name one file.
 function findingsByFile(files, mode, keyOf = (file) => file) {
   const result = new Map()
   for (const [file, findings] of files) for (const f of findings) if (slideBucket(f) === mode) pushTo(result, keyOf(file), f)
@@ -85,11 +75,8 @@ function severityCounts(findings) {
   return { counts, present: SEVERITIES.filter((s) => counts[s] > 0) }
 }
 
-// One list row: a click selects it (`data-select-<kind>`), `Issues →`
-// opens the slide directly. `name` is its name line, `label` what the
-// button names, and a package's `version` (`''` for the unknown one) the
-// attributes saying which; under the name, the findings · files · reports
-// line, and the severity chips beside it.
+// One list row: a click selects it, `Issues →` opens the slide directly. A package's `version`
+// is `''` for the unknown one.
 export function entityRow(kind, { classes, key, version = nothing, name, label, bucket }) {
   const { stem } = KINDS[kind]
   const { counts, present } = severityCounts(bucket.findings)
@@ -119,10 +106,8 @@ export function entityRow(kind, { classes, key, version = nothing, name, label, 
 export const repositoryMeta = (slug, label = slug) =>
   html`<dt>Repository</dt><dd class="mono"><a href=${githubUrl(slug)} target="_blank" rel="noopener">${label}</a></dd>`
 
-// The page: header with its counts and toolbar, then the list and, for the
-// open row, its details. `filtered` is every row in the triage bucket on
-// screen; `rows(visible)` draws those the search leaves (by key, or by
-// `labelOf` it), in the order picked, which ties by `labelOf` too.
+// The page: header, list and the open row's details. `filtered` is every row in the triage
+// bucket on screen; `rows(visible)` draws those the search leaves, matched by key or `labelOf`.
 export function entityPage(kind, { indexing, filtered, triageCounts, rows, details, labelOf = (key) => key }) {
   const { title, one, many, stem } = KINDS[kind]
   const query = state[`${many}SearchQuery`].trim().toLowerCase()
@@ -169,11 +154,8 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
   </div>`
 }
 
-// The details panel: an Overview tab, and a shortcut to the Issues slide
-// counting the live findings of the raw bucket (`files`, untouched by the
-// page's triage selector), then the Overview: `meta` (the view's own rows
-// of the meta list) over `bucket`, the page-filtered slice, its files
-// listed by `fileLabel`.
+// The details panel. The Issues shortcut counts the live findings of the raw bucket (`files`,
+// untouched by the page's triage selector); the Overview is of `bucket`, the filtered slice.
 export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) => file }) {
   const issuesCount = countOf(findingsByFile(files, 'live'))
   const { stem } = KINDS[kind]
@@ -220,12 +202,9 @@ export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) =>
   </ul>`
 }
 
-// The full-width Issues slide for the open row — the bundle slide's chrome
-// (back button, title, body). `files` is the raw index bucket's, filtered
-// by the slide's own `state.<kind>SlideTriage` (null = live; its
-// `[Invalid | Deleted]` tabs show only where those hold findings), and
-// grouped by `keyOf`; `bucket` is the page-filtered slice the title line
-// counts files and reports of.
+// The full-width Issues slide for the open row, in the bundle slide's chrome. `files` is the
+// raw bucket's, filtered by the slide's own `state.<kind>SlideTriage` (null = live); `bucket`
+// the page-filtered slice the title line counts.
 export function entitySlide(kind, { name, key, files, bucket, keyOf }) {
   const counts = { live: 0, invalid: 0, deleted: 0 }
   for (const findings of files.values()) for (const f of findings) counts[slideBucket(f)]++
@@ -254,8 +233,7 @@ export function entitySlide(kind, { name, key, files, bucket, keyOf }) {
   </div>`
 }
 
-// In-place sort by the user-selected key, ties by `labelOf` so the list
-// stays stable across renders.
+// Ties go by `labelOf`, so the list stays stable across renders.
 function sortEntities(arr, sortBy, labelOf) {
   const size = sortBy === 'files-desc' ? (b) => b.files.size
     : sortBy === 'reports-desc' ? (b) => b.reports.size
@@ -267,9 +245,7 @@ function sortEntities(arr, sortBy, labelOf) {
 export function renderPackagesView() {
   ensureBundleFindingsIndexed().catch(() => {})
   const buckets = getPackagesIndex()
-  // Each package's per-version slices in the bucket on screen, latest first
-  // (`compareVersionsDesc`), and their aggregate. A multi-version package
-  // lists its latest version with a chevron revealing the older ones.
+  // Each package's per-version slices in the bucket on screen, latest first, and their aggregate.
   const triageCounts = newTriageCounts()
   const filtered = []
   for (const [pkg, bucket] of buckets) {
@@ -289,10 +265,8 @@ export function renderPackagesView() {
     versions.sort(([va], [vb]) => compareVersionsDesc(va, vb))
     filtered.push([pkg, { ...agg, versions }])
   }
-  // The open package, while it is still in the filtered set. Its pinned
-  // version slot (`null` is one: the unknown version of plain
-  // `node_modules/<pkg>/` paths) where that slot survives the filter, else
-  // a lone remaining slot; otherwise the details cover the whole package.
+  // The open package's pinned version slot (`null` is one: the unknown version) where it
+  // survives the filter, else a lone remaining slot; otherwise the whole package.
   const selected = state.selectedPackage
   const selectedEntry = selected ? filtered.find(([pkg]) => pkg === selected) ?? null : null
   const versionList = selectedEntry?.[1].versions ?? []
@@ -316,10 +290,8 @@ export function renderPackagesView() {
   })
 }
 
-// The `<ul>`'s rows: a single-version package as one row; a multi-version
-// one as its latest version (`latest`, with the chevron counting the
-// `others`) and, expanded (`state.expandedPackages`), the older ones under
-// it (`other`).
+// A single-version package as one row; a multi-version one as its `latest` version and,
+// expanded, the older ones under it (`other`).
 function buildVisibleRows(visible) {
   return visible.flatMap(([pkg, { versions }]) => {
     if (versions.length === 1) return [{ kind: 'single', pkg, version: versions[0][0], bucket: versions[0][1] }]
@@ -329,13 +301,10 @@ function buildVisibleRows(visible) {
   })
 }
 
-// Keyed per version, so a package's `latest` and `other` rows don't
-// collide when expansion flips.
+// Keyed per version, so a package's rows don't collide when expansion flips.
 const keyForVisibleRow = (row) => row.version === null ? `${row.kind}:${row.pkg}` : `${row.kind}:${row.pkg}@${row.version}`
 
-// One package row. A `single` row (often the unknown `null` version)
-// always matches the selection; a multi-version row matches on its pinned
-// version. `other` rows indent under their `latest` (CSS).
+// A `single` row always matches the selection; a multi-version row only on its pinned version.
 function renderPackageRow({ kind, pkg, version, bucket, others, expanded }, selectedPkg, selectedVer) {
   const label = version === null ? pkg : `${pkg}@${version}`
   const classes = classMap({
@@ -351,8 +320,7 @@ function renderPackageRow({ kind, pkg, version, bucket, others, expanded }, sele
       </div>` })
 }
 
-// The headline row's chevron: "+N versions" counts the hidden ones, "Hide"
-// reads as the toggle; events.js flips `state.expandedPackages`.
+// The headline row's chevron; events.js flips `state.expandedPackages`.
 function renderExpandButton(pkg, expanded, otherCount) {
   return html`<button
     type="button"
@@ -367,9 +335,7 @@ function renderExpandButton(pkg, expanded, otherCount) {
   </button>`
 }
 
-// The Overview's package rows: its version where one is known, and its
-// upstream repository where every analyzer stamping `f.repo.github` agreed
-// on one (the raw bucket's `repos`, untouched by triage).
+// The upstream repository shows where every analyzer stamping `f.repo.github` agreed on one.
 function packageMeta(pkg, version, rawBucket) {
   const repoSet = rawBucket?.repos
   const repoSlug = repoSet && repoSet.size === 1 ? [...repoSet][0] : null
@@ -378,9 +344,7 @@ function packageMeta(pkg, version, rawBucket) {
     ${repoSlug ? repositoryMeta(repoSlug) : nothing}`
 }
 
-// A file as the path inside its package (`lib/index.js`, not
-// `node_modules/foo/lib/index.js`); for own-source packages the top-level
-// dir goes, and the repo-root bucket ('/') shows the file as-is.
+// A file as the path inside its package; for own-source packages the top-level dir goes.
 function pkgRelativePath(pkg, file) {
   for (const dep of ['node_modules', 'dependencies']) {
     const anchor = `${dep}/${pkg}/`
