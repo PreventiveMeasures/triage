@@ -266,6 +266,19 @@ test('one changing as many files as GitHub compares has them listed from its own
   assert.deepEqual(cut.omitted, [lockfiles.at(-1)], 'the lockfiles of those past them named, for a review to know whether it holds to any')
 })
 
+test('one changing more files than GitHub lists is cut, those it lists but are not read counted towards them', async t => {
+  const many = Array.from({ length: 300 }, (_, at) => ({ filename: `src/f${at}.js`, status: 'added' }))
+  // GitHub lists 3,000 at most, one of them here unchanged (its mode alone
+  // changed) and one by a path not read; the lockfile past them it lists none of.
+  const listed = [...Array.from({ length: 2998 }, (_, at) => ({ filename: `src/g${at}.js`, status: 'added' })),
+    { filename: 'run.sh', status: 'unchanged' }, { filename: 'bad\u0001name.js', status: 'added' }]
+  const asked = github(t, { compared: many, pullFiles: listed })
+  const told = await pullDependencies('org/repo', 'token', 5, memory())
+  assert.equal(told.cut, true)
+  assert.deepEqual(asked.filter(at => at.includes('/pulls/5/files')), Array.from({ length: 30 }, (_, at) => `/repos/org/repo/pulls/5/files?per_page=100&page=${at + 1}`),
+    'none asked past the most GitHub lists')
+})
+
 test('of a lockfile adding more than are told, the first by name, the rest counted', async t => {
   const packages = Object.fromEntries(Array.from({ length: MAX_ADDED + 3 }, (_, at) => `pkg-${String(at).padStart(3, '0')}`).map(name => [name, registry(name, '1.0.0')]))
   const added = fresh()
