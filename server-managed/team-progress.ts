@@ -14,7 +14,7 @@
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb } from './db.ts'
-import { type CachedFixStatus, cachedFixStatuses, workspaceFixUrls } from './github-pulls.ts'
+import { type CachedFixStatus, cachedFixStatuses, keepFixStatus, workspaceFixUrls } from './github-pulls.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { eachOf } from './queue.ts'
 import type { RepositoryAlias } from './repository-aliases.ts'
@@ -139,7 +139,7 @@ export async function teamProgress(db: ManagedDb, store: BlobStore, sessionId: s
     teams[teamIds[index]!] = count(tally)
     for (const row of tally.rows) rows.push(row)
     for (const [id, entry] of tally.triage) all.triage.set(id, entry)
-    for (const [key, item] of tally.items) all.items.set(key, item)
+    for (const [key, item] of tally.items) keepFixStatus(all.items, key, item)
   })
   return { teams, total: count({ ...all, rows: mergeRows(rows) }) }
 }

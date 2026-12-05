@@ -277,9 +277,15 @@ export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAcces
   const statuses = new Map<string, CachedFixStatus>()
   for (const entry of await db.listGithubMetadata([...items.keys()])) {
     const { item, kind } = items.get(entry.key)!
-    if (kind === 'pull' || !statuses.has(item)) statuses.set(item, { kind, status: entry.status })
+    keepFixStatus(statuses, item, { kind, status: entry.status })
   }
   return statuses
+}
+
+// `status` kept as `item`'s in `statuses`: a pull request's over an issue's
+// of its number, whichever was read first.
+export function keepFixStatus(statuses: Map<string, CachedFixStatus>, item: string, status: CachedFixStatus): void {
+  if (status.kind === 'pull' || !statuses.has(item)) statuses.set(item, status)
 }
 
 export function storedFixUrls(fixes: readonly (string | null)[]): string[] {

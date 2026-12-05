@@ -163,6 +163,22 @@ test('a link naming a repository as GitHub named it before a rename counts as it
   assert.deepEqual(body.total, { ...none, issues: { open: 0, closed: 1 }, pulls: { open: 0, merged: 1 } })
 })
 
+test('a number one team links as a pull request and another as an issue counts as the pull request in the total, whichever team is read last', async t => {
+  const f = await fixture(t)
+  await f.db.removeTeamMember('wide', f.session.userId)
+  for (const id of ['first', 'zlast']) {
+    await f.db.createTeam(id, id, Date.now())
+    await f.db.setTeamRepo(id, 7, 'lib')
+    await f.db.setTeamMember(id, f.session.userId, { dependencies: true, security: true })
+  }
+  await f.db.setTriageEntries([['a', { fix: pull(1) }], ['e', { fix: issue(1) }]], f.session.userId, 'alice', Date.now())
+  await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open']])
+  const { body } = await f.send()
+  assert.deepEqual(body.teams, { first: { ...none, issues: { open: 1, closed: 0 } }, team: { ...none, pulls: { open: 0, merged: 1 } },
+    zlast: { ...none, issues: { open: 1, closed: 0 } } })
+  assert.deepEqual(body.total, { ...none, pulls: { open: 0, merged: 1 } })
+})
+
 test('a workspace\'s repositories go by their names now and by those of whole-repository aliases, not by an alias of a directory or into one', () => {
   const snapshot = { repositories: [{ repoId: 7, github: 'NewOrg/NewRepo', path: 'src' }, { repoId: 8, github: 'Org/Other', path: null }] }
   const alias = (oldRepo, repoId, oldPath = '', newPath = '') => ({ id: oldRepo, oldRepo, oldPath, repoId, newPath })
