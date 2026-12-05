@@ -62,7 +62,23 @@ test('one GraphQL request fetches issue status, latest eligible linked PR and ma
   ])
   assert.deepEqual(result.updates[0].next, { autoFix: pullUrl(7), duplicateOf: null })
   assert.equal((await f.db.getManagedIssue('shared-finding')).autoFixUrl, null, 'lookup itself has no unscoped writes')
-  assert.deepEqual(await f.db.listGithubMetadata(['1:issue:1', '1:pull:7']), [], 'live private metadata is not placed under stale public cache grants')
+  assert.deepEqual(await f.db.listGithubMetadata(['1:issue:1', '1:pull:7']), [], 'nothing is kept of a repository whose visibility GitHub did not tell')
+})
+
+test('what a lookup reads is kept in the shared cache, a private repository recorded private first, newer than its record public', async t => {
+  const f = await fixture(t)
+  const told = visibility => (...items) => Response.json({ data: Object.fromEntries(items.map((item, i) => [`r${i}`, { ...repository, visibility, item }])) })
+  await f.db.setGithubRepositoryVisibility([{ repoId: 1, github: 'org/repo1', public: true, checkedAt: Date.now() - 1000 }])
+  const before = Date.now()
+  await f.lookup(() => told('PRIVATE')(issue([pull(5)], { state: 'CLOSED', stateReason: 'COMPLETED' }), pull(2, { state: 'MERGED' })), [issueUrl, pullUrl(2)])
+  const [visibility] = await f.db.listGithubRepositoryVisibility([1])
+  assert.equal(visibility.public, false, 'no older public grant serves what this viewer alone was shown')
+  assert.ok(visibility.checkedAt >= before)
+  const kept = async () => (await f.db.listGithubMetadata(['1:issue:1', '1:pull:2'])).map(entry => [entry.key, entry.title, entry.status, entry.stateReason]).toSorted()
+  assert.deepEqual(await kept(), [['1:issue:1', 'Issue', 'closed', 'completed'], ['1:pull:2', 'PR 2', 'merged', null]])
+  await f.lookup(() => told('PUBLIC')(issue([pull(5)]), pull(2)), [issueUrl, pullUrl(2)])
+  assert.deepEqual(await kept(), [['1:issue:1', 'Issue', 'open', null], ['1:pull:2', 'PR 2', 'merged', null]], 'a public one\'s too, a merged one staying merged')
+  assert.equal((await f.db.listGithubRepositoryVisibility([1]))[0].public, false, 'a public answer grants nothing by itself')
 })
 
 test('complete reads always follow the newest eligible PR, replace old automatic values and clear absent links', async t => {
@@ -169,6 +185,22 @@ test('workspace refresh saves the derived Fix and exposes both links through sco
   assert.deepEqual(data.issues, { 'shared-finding': { url: issueUrl, autoFix: pullUrl(3), duplicateOf: null } })
   assert.equal(data.entries['shared-finding'].fix, pullUrl(2))
   assert.ok(data.reports[reportId].includes('shared-finding'))
+})
+
+test('the landing counts a team\'s saved issues and its Fix links as its fixes were last read, its saved issue\'s fixing pull request once that is read too', async t => {
+  const f = await fixture(t), store = memoryStore()
+  const reportId = await seedReport(f.db, store, f.session.userId)
+  await f.db.setReportVisible(reportId, true)
+  await f.db.setTriage('shared-finding', { triage: 'inprogress', fix: pullUrl(2) }, f.session.userId, 'admin', 1)
+  const request = harness(f.db, store)
+  t.mock.method(globalThis, 'fetch', (url, init) => Response.json({ data: Object.fromEntries([...JSON.parse(init.body).query.matchAll(/(r\d+): .*?item: (issue|pullRequest)\(number: (\d+)\)/gu)]
+    .map(([, alias, kind, number]) => [alias, { ...repository, visibility: 'PRIVATE', item: kind === 'issue' ? issue([pull(3)]) : pull(Number(number), Number(number) === 2 ? { state: 'MERGED' } : {}) }])) }))
+  const progress = async () => JSON.parse((await request('/api/teams/progress', { session: f.session, method: 'GET' })).body).teams.team
+  assert.deepEqual(await progress(), { inprogress: 1, fixed: 0, issues: { open: 0, closed: 0 }, pulls: { open: 0, merged: 0 } }, 'none read yet')
+  assert.equal((await request('/api/teams/team/fixes', { session: f.session, method: 'GET' })).status, 200)
+  assert.deepEqual(await progress(), { inprogress: 1, fixed: 0, issues: { open: 1, closed: 0 }, pulls: { open: 0, merged: 1 } })
+  assert.equal((await request('/api/teams/team/fixes', { session: f.session, method: 'GET' })).status, 200)
+  assert.deepEqual(await progress(), { inprogress: 1, fixed: 0, issues: { open: 1, closed: 0 }, pulls: { open: 1, merged: 1 } })
 })
 
 test('a workspace refresh writes nothing for an unchanged derived Fix, so open feeds see no annotation change', async t => {
@@ -287,7 +319,7 @@ const duplicate = reference => ({ state: 'CLOSED', stateReason: 'DUPLICATE',
 function github(items, requests = []) {
   return (url, init) => {
     const reads = JSON.parse(init.body).query.split('\n').map(line => {
-      const [, alias, owner, name, number] = /(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ databaseId nameWithOwner item: (?:issue|pullRequest)\(number: (\d+)\)/u.exec(line)
+      const [, alias, owner, name, number] = /(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ databaseId nameWithOwner visibility item: (?:issue|pullRequest)\(number: (\d+)\)/u.exec(line)
       return { alias, key: `${owner}/${name}#${number}`, linked: line.includes('duplicateOf {') }
     })
     requests.push(reads.map(read => read.key + (read.linked ? '+' : '')))
