@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { ScheduleScan } from '../common/managed/scan-schedule.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from './bundle-build-leases.ts'
 import type { ScanScheduleStore, ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
 
@@ -9,14 +8,13 @@ import type { ScanScheduleStore, ScheduledOutcome, ScheduledTarget } from './sca
 // Past a build's own limit, so a target whose runner crashed is taken again.
 const CLAIM_MS = BUNDLE_BUILD_TIMEOUT_MS + 5 * 60_000
 // A target that kills its runner each time (a build past the process's memory) is given up.
-export const MAX_SCHEDULE_ATTEMPTS = 3
+const MAX_SCHEDULE_ATTEMPTS = 3
 // What a target needs besides its build: GitHub's reads before it, keeping the bundle after.
 const TARGET_MARGIN_MS = 60_000
 
-// The scan service's part. Scans can't be sent yet, so each build is kept and
-// its scans recorded as not sent.
-export type SubmitScans = (build: { bundleId: string; target: ScheduledTarget }, scans: ScheduleScan[]) => Promise<string>
-export const submitScheduledScans: SubmitScans = () => Promise.resolve('unsupported')
+// The scan service's part: sends `target.scans` of the bundle kept, answering
+// their status. Scans can't be sent yet, so each is recorded as not sent.
+export const submitScheduledScans: (bundleId: string, target: ScheduledTarget) => Promise<string> = () => Promise.resolve('unsupported')
 
 // Null: not run now (the build slot is another's, or the server is stopping),
 // to be queued again.
@@ -46,7 +44,7 @@ export function scanScheduleRunner({ db, runTarget, signal, now = Date.now }: Ru
       if (!target) break
       const outcome = await runTarget(target, signal).catch((error: unknown): ScheduledOutcome => {
         console.warn('managed: scheduled build failed:', error)
-        return { state: 'failed', commit: null, bundleId: null, error: 'run-failed', scanStatus: null }
+        return { state: 'failed', commit: null, error: 'run-failed', scanStatus: null }
       })
       await db.finishScheduledTarget(target, outcome, now())
       if (!outcome) { done.more = true; break }

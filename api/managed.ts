@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { waitUntil } from '@vercel/functions'
 import { createManagedApp } from '../server-managed/index.ts'
 import { loadManagedConfig } from '../server-managed/config.ts'
-import { withReap, withScanSchedules } from '../server-common/reap.ts'
+import { withReap } from '../server-common/reap.ts'
 
 let pending: ReturnType<typeof createManagedApp> | undefined
 function app() {
@@ -26,8 +26,8 @@ async function handleManaged(req: IncomingMessage, res: ServerResponse): Promise
   }
 }
 
-const handler = withScanSchedules(withReap(handleManaged, { managed: async () => { await (await app()).reap() } }),
-  async () => (await app()).runScanSchedules())
+const handler = withReap(handleManaged, { managed: async () => { await (await app()).reap() } }, {},
+  { 'scan-schedules': async () => (await app()).runScanSchedules() })
 export default function managed(req: IncomingMessage, res: ServerResponse): Promise<void> {
   // Node HTTP listeners do not await returned promises. Vercel needs waitUntil
   // to keep maintenance alive after res.end(), even though we also await it.

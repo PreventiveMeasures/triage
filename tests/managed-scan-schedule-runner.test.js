@@ -7,14 +7,14 @@ import { mock, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import * as builder from '../server-managed/bundle-build.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from '../server-managed/bundle-build-leases.ts'
-import { createCronHandler, withScanSchedules } from '../server-common/reap.ts'
+import { createCronHandler, withReap } from '../server-common/reap.ts'
 
 let build
 mock.module('../server-managed/bundle-build.ts', { namedExports: { ...builder, buildScheduledBundle: (...args) => build(...args) } })
 // After the mock: these load http.ts.
 const { scheduledTargetRunner } = await import('../server-managed/http.ts')
 const { scanScheduleRunner } = await import('../server-managed/scan-schedule-runner.ts')
-const { config } = await import('./_managed-mutation-safety.js')
+const { config, memoryStore } = await import('./_managed-mutation-safety.js')
 const { scheduleInput, scheduleUsers } = await import('./_managed-scan-schedules.js')
 
 const head = 'a'.repeat(40)
@@ -62,8 +62,7 @@ async function fixture(t) {
   const users = await scheduleUsers(db)
   for (const user of Object.values(users)) await db.setUserTokens(user.userId, { accessToken: `token-${user.userId}`, refreshToken: null, expiresAt: null })
   github(t)
-  const blobs = new Map()
-  const bundleStore = { put: (id, bytes) => { blobs.set(id, bytes); return Promise.resolve() }, delete: id => Promise.resolve(blobs.delete(id)) }
+  const bundleStore = memoryStore()
   const deps = { config: { ...config, maxBundleBytes: 1_000_000 }, db, bundleStore, isShuttingDown: () => false, track() {} }
   const builds = []
   const built = request => {
@@ -75,7 +74,7 @@ async function fixture(t) {
   const runner = scanScheduleRunner({ db, runTarget: scheduledTargetRunner(deps), signal: new AbortController().signal, now: () => clock.now })
   const results = async (who, id) => Object.fromEntries((await db.listScanSchedules(users[who].sid)).find(schedule => schedule.id === id).targets
     .map(({ path, result }) => [path, result && [result.state, result.error ?? result.scanStatus]]))
-  return { db, users, blobs, builds, built, clock, runner, results }
+  return { db, users, blobs: bundleStore.blobs, builds, built, clock, runner, results }
 }
 
 const counts = (more = {}) => ({ queued: 0, more: false, built: 0, unchanged: 0, skipped: 0, failed: 0, ...more })
@@ -90,9 +89,11 @@ test('a due schedule\'s lockfiles are built at their default branch head behind 
   assert.deepEqual(await f.runner.run(), counts(), 'none due yet')
   f.clock.now = due
   assert.deepEqual(await f.runner.run(), counts({ queued: 2, built: 2, skipped: 2 }))
-  assert.deepEqual(f.builds.map(({ input, github: repo, token, scopes }) => [input.commit, input.entries, input.branch, repo, token, scopes]), [
-    [head, ['index.js'], 'main', 'org/repo1', `token-${f.users.admin.userId}`, [null]],
+  // In either order: schedules due together are taken in their ids' order.
+  assert.deepEqual(f.builds.map(({ input, github: repo, token, scopes }) => [input.commit, input.entries, input.branch, repo, token, scopes])
+    .toSorted((a, b) => a[1][0].localeCompare(b[1][0])), [
     [head, ['apps/web/src/main.ts'], 'main', 'org/repo1', `token-${f.users.manager.userId}`, ['apps']],
+    [head, ['index.js'], 'main', 'org/repo1', `token-${f.users.admin.userId}`, [null]],
   ], 'with the entries each stasis.config.json lists, as its owner may read them')
   assert.deepEqual(await f.results('admin', mine.id), { 'stasis.lock.json': ['built', 'unsupported'], 'apps/cli/stasis.lock.json': ['skipped', 'no-entries'],
     'libs/stasis.lock.json': ['skipped', 'no-lockfile'] })
@@ -137,6 +138,13 @@ test('the owner\'s access is checked again before a lockfile is built and before
   assert.deepEqual([f.builds.length, (await f.db.listBundles()).length, f.blobs.size], [1, 0, 0], 'once, then refused before building')
   await f.db.removeTeamRepo('apps', 1, 'apps/cli')
   await f.db.setTeamRepo('apps', 1, 'apps')
+  await f.db.setTeamHidden('apps', true, Date.now())
+  assert.equal((await run()).error, 'no-repository', 'a hidden team grants nothing')
+  await f.db.setTeamHidden('apps', false, Date.now())
+  await f.db.deactivateRepo(1)
+  f.clock.now += DAY
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, skipped: 1 }), 'nor is a disconnected repository built')
+  await f.db.reactivateRepo(1)
   await f.db.setUserTokens(f.users.manager.userId, { accessToken: null, refreshToken: null, expiresAt: null })
   assert.equal((await run()).error, 'github-token-required')
   await f.db.setUserRole(f.users.manager.userId, 'triage')
@@ -188,8 +196,8 @@ test('one run at a time: a runner asked again meanwhile answers with the run und
 test('the scan schedules cron is GET with the cron secret, as /api/reap is, and tells what the run did', async t => {
   t.mock.method(console, 'error', () => {})
   let fail = false, stopping = false
-  const handler = withScanSchedules((_req, res) => { res.end('next') }, () => fail ? Promise.reject(new Error('down')) : Promise.resolve(counts({ queued: 1, built: 1 })),
-    { secret: 'secret', isShuttingDown: () => stopping })
+  const handler = withReap((_req, res) => { res.end('next') }, {}, { secret: 'secret', isShuttingDown: () => stopping },
+    { 'scan-schedules': () => fail ? Promise.reject(new Error('down')) : Promise.resolve(counts({ queued: 1, built: 1 })) })
   const ask = async (url, authorization, method = 'GET') => {
     const res = { statusCode: 0, headers: {}, writeHead(status, headers) { this.statusCode = status; this.headers = headers }, end(body) { this.body = body } }
     await handler({ url, method, headers: { authorization } }, res)
@@ -201,7 +209,7 @@ test('the scan schedules cron is GET with the cron secret, as /api/reap is, and 
   const ran = await ask('/api/cron/scan-schedules?x=1', 'Bearer secret')
   assert.deepEqual([ran.statusCode, ran.headers['cache-control']], [200, 'no-store'])
   assert.deepEqual({ ...JSON.parse(ran.body), ms: 0 }, { ok: true, ...counts({ queued: 1, built: 1 }), ms: 0 })
-  assert.equal((await ask('/api/reap', 'Bearer secret')).body, 'next', 'other paths are the app\'s')
+  assert.equal((await ask('/api/cron/other', 'Bearer secret')).body, 'next', 'other paths are the app\'s')
   fail = true
   assert.deepEqual(JSON.parse((await ask('/api/cron/scan-schedules', 'Bearer secret')).body), { error: 'scan-schedules-failed' })
   stopping = true

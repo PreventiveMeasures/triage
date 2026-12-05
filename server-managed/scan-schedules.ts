@@ -46,7 +46,6 @@ CREATE TABLE IF NOT EXISTS managed_scan_schedule_result (
   claim         TEXT,
   claimed_until INTEGER,
   commit_sha    TEXT,
-  bundle_id     TEXT REFERENCES managed_bundle(id) ON DELETE SET NULL,
   error         TEXT,
   scan_status   TEXT,
   built_commit  TEXT,
@@ -55,7 +54,6 @@ CREATE TABLE IF NOT EXISTS managed_scan_schedule_result (
   FOREIGN KEY (schedule_id, repo_id, path) REFERENCES managed_scan_schedule_target(schedule_id, repo_id, path) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS managed_scan_schedule_result_state_idx ON managed_scan_schedule_result(state, run_at);
-CREATE INDEX IF NOT EXISTS managed_scan_schedule_result_bundle_idx ON managed_scan_schedule_result(bundle_id);
 `
 
 // `queued` and `running` are waiting on the runner (scan-schedule-runner.ts).
@@ -109,19 +107,15 @@ export interface ScanScheduleStore {
   // Only while `target.claim` still holds it. A null outcome queues it again,
   // the attempt not counted.
   finishScheduledTarget(target: ScheduledTarget, outcome: ScheduledOutcome | null, now: number): Promise<boolean>
-  // The owner's access to the target's directory now, as saving checks it.
-  getScheduledTargetAccess(ownerId: string, repoId: number, path: string): Promise<ScheduledTargetAccess>
 }
 
 export interface ScheduledTarget {
   scheduleId: string
-  scheduleName: string
   owner: { id: string; login: string }
   onlyChanged: boolean
   scans: ScheduleScan[]
   repoId: number
   path: string
-  runAt: number
   // The commit it was last built at, by any run.
   builtCommit: string | null
   claim: string
@@ -129,12 +123,9 @@ export interface ScheduledTarget {
 export interface ScheduledOutcome {
   state: Exclude<ScheduleResultState, 'queued' | 'running'>
   commit: string | null
-  bundleId: string | null
   error: string | null
   scanStatus: string | null
 }
-type TargetRefusal = 'no-repository' | 'target-scope'
-export type ScheduledTargetAccess = { refused: null; admin: boolean } | { refused: 'owner-role' | TargetRefusal }
 
 type Manager = { id: string; login: string; admin: boolean }
 type ScheduleRow = { id: string; name: string; ownerId: string; ownerLogin: string; enabled: number; cadence: string; onlyChanged: number; scans: string
@@ -192,40 +183,31 @@ async function changed(db: ManagedSql, user: Manager, id: string, admin: boolean
   return row
 }
 
-// Hidden teams grant nothing.
-const granted = (within: boolean) => `CASE WHEN EXISTS (SELECT 1 FROM managed_team_repo tr JOIN managed_team_user tu ON tu.team_id = tr.team_id
-  JOIN managed_team tm ON tm.id = tu.team_id AND tm.hidden = 0
-  WHERE tu.user_id = ? AND tr.repo_id = r.repo_id${within ? ` AND ${withinTeamPath('d.repo_directory')}` : ''}) THEN 1 ELSE 0 END`
-
-// 'no-repository' where the repository isn't connected or the user has no grant on it at all, as for a repository read.
-async function targetAccess(db: ManagedSql, user: Pick<Manager, 'id' | 'admin'>, target: ScheduleTarget): Promise<TargetRefusal | null> {
-  const repo = await db.prepare(`WITH d(repo_directory) AS (VALUES (?))
-    SELECT ${user.admin ? '1' : granted(false)} AS reached, ${user.admin ? '1' : granted(true)} AS readable
-    FROM managed_selected_repo r, d WHERE r.repo_id = ? AND r.active = 1`)
-    .get(lockfileDirectory(target.path), ...user.admin ? [] : [user.id, user.id], target.repoId) as { reached: number; readable: number } | undefined
-  if (!repo?.reached) return 'no-repository'
-  return repo.readable ? null : 'target-scope'
-}
-
+// 404 where the user has no grant on the repository at all, as for a repository read.
 async function heldToGrants(db: ManagedSql, user: Manager, targets: ScheduleTarget[]) {
+  // Hidden teams grant nothing.
+  const granted = (within: boolean) => `CASE WHEN EXISTS (SELECT 1 FROM managed_team_repo tr JOIN managed_team_user tu ON tu.team_id = tr.team_id
+    JOIN managed_team tm ON tm.id = tu.team_id AND tm.hidden = 0
+    WHERE tu.user_id = ? AND tr.repo_id = r.repo_id${within ? ` AND ${withinTeamPath('d.repo_directory')}` : ''}) THEN 1 ELSE 0 END`
   for (const target of targets) {
-    const refused = await targetAccess(db, user, target)
-    if (refused) throw new ManagedMutationError(refused === 'no-repository' ? 404 : 403, refused)
+    const repo = await db.prepare(`WITH d(repo_directory) AS (VALUES (?))
+      SELECT ${user.admin ? '1' : granted(false)} AS reached, ${user.admin ? '1' : granted(true)} AS readable
+      FROM managed_selected_repo r, d WHERE r.repo_id = ? AND r.active = 1`)
+      .get(lockfileDirectory(target.path), ...user.admin ? [] : [user.id, user.id], target.repoId) as { reached: number; readable: number } | undefined
+    if (!repo?.reached) throw new ManagedMutationError(404, 'no-repository')
+    if (!repo.readable) throw new ManagedMutationError(403, 'target-scope')
   }
 }
 
 // Targets kept by a save keep their results.
 async function writeTargets(db: ManagedSql, id: string, targets: ScheduleTarget[]) {
   const keyOf = (target: ScheduleTarget) => `${target.repoId}\0${target.path}`
-  const kept = new Set(targets.map(keyOf))
   const had = await db.prepare('SELECT repo_id AS repoId, path FROM managed_scan_schedule_target WHERE schedule_id = ?').all(id) as ScheduleTarget[]
-  for (const dropped of had.filter(target => !kept.has(keyOf(target)))) {
-    await db.prepare('DELETE FROM managed_scan_schedule_target WHERE schedule_id = ? AND repo_id = ? AND path = ?').run(id, dropped.repoId, dropped.path)
-  }
-  for (const target of targets) {
-    await db.prepare(`INSERT INTO managed_scan_schedule_target (schedule_id, repo_id, repo_directory, path) VALUES (?, ?, ?, ?)
-      ON CONFLICT (schedule_id, repo_id, path) DO NOTHING`).run(id, target.repoId, lockfileDirectory(target.path), target.path)
-  }
+  const [kept, hadKeys] = [new Set(targets.map(keyOf)), new Set(had.map(keyOf))]
+  const drop = db.prepare('DELETE FROM managed_scan_schedule_target WHERE schedule_id = ? AND repo_id = ? AND path = ?')
+  for (const target of had.filter(item => !kept.has(keyOf(item)))) await drop.run(id, target.repoId, target.path)
+  const add = db.prepare('INSERT INTO managed_scan_schedule_target (schedule_id, repo_id, repo_directory, path) VALUES (?, ?, ?, ?)')
+  for (const target of targets.filter(item => !hadKeys.has(keyOf(item)))) await add.run(id, target.repoId, lockfileDirectory(target.path), target.path)
 }
 
 async function one(db: ManagedSql, user: Manager, id: string): Promise<ScanSchedule> {
@@ -274,31 +256,31 @@ export function scanScheduleMethods(db: ManagedSql): ScanScheduleStore {
 }
 
 const RESULT_KEY = 'schedule_id = ? AND repo_id = ? AND path = ?'
-type ClaimRow = { scheduleId: string; repoId: number; path: string; runAt: number; attempts: number; builtCommit: string | null; scheduleName: string
+type ClaimRow = { scheduleId: string; repoId: number; path: string; attempts: number; builtCommit: string | null
   ownerId: string; ownerLogin: string; onlyChanged: number; scans: string }
 
 // A slot missed while no runner ran is run once, not once per slot missed.
-function scheduledRunMethods(db: ManagedSql): Pick<ScanScheduleStore, 'queueDueScanSchedules' | 'claimScheduledTarget' | 'finishScheduledTarget' | 'getScheduledTargetAccess'> {
+function scheduledRunMethods(db: ManagedSql): Pick<ScanScheduleStore, 'queueDueScanSchedules' | 'claimScheduledTarget' | 'finishScheduledTarget'> {
   return {
     async queueDueScanSchedules(now) {
       const due = await db.prepare(`SELECT id, cadence, next_run_at AS nextRunAt FROM managed_scan_schedule
         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?`).all(now) as { id: string; cadence: string; nextRunAt: number }[]
+      const moved = db.prepare('UPDATE managed_scan_schedule SET next_run_at = ?, last_run_at = ? WHERE id = ?')
+      // A target still waiting from the run before is queued for this one instead.
+      const queued = db.prepare(`INSERT INTO managed_scan_schedule_result (schedule_id, repo_id, path, run_at, state, attempts, updated_at)
+        SELECT schedule_id, repo_id, path, ?, 'queued', 0, ? FROM managed_scan_schedule_target WHERE schedule_id = ?
+        ON CONFLICT (schedule_id, repo_id, path) DO UPDATE SET run_at = excluded.run_at, state = 'queued', attempts = 0, claim = NULL,
+          claimed_until = NULL, commit_sha = NULL, error = NULL, scan_status = NULL, updated_at = excluded.updated_at`)
       for (const schedule of due) {
-        await db.prepare('UPDATE managed_scan_schedule SET next_run_at = ?, last_run_at = ? WHERE id = ?')
-          .run(nextScheduleRun(JSON.parse(schedule.cadence) as ScheduleCadence, now), now, schedule.id)
-        // A target still waiting from the run before is queued for this one instead.
-        await db.prepare(`INSERT INTO managed_scan_schedule_result (schedule_id, repo_id, path, run_at, state, attempts, updated_at)
-          SELECT schedule_id, repo_id, path, ?, 'queued', 0, ? FROM managed_scan_schedule_target WHERE schedule_id = ?
-          ON CONFLICT (schedule_id, repo_id, path) DO UPDATE SET run_at = excluded.run_at, state = 'queued', attempts = 0, claim = NULL,
-            claimed_until = NULL, commit_sha = NULL, bundle_id = NULL, error = NULL, scan_status = NULL, updated_at = excluded.updated_at`)
-          .run(schedule.nextRunAt, now, schedule.id)
+        await moved.run(nextScheduleRun(JSON.parse(schedule.cadence) as ScheduleCadence, now), now, schedule.id)
+        await queued.run(schedule.nextRunAt, now, schedule.id)
       }
       return due.length
     },
     async claimScheduledTarget(now, claim, until, maxAttempts) {
       // Paused schedules' targets wait, queued, till they're resumed.
-      const next = db.prepare(`SELECT r.schedule_id AS scheduleId, r.repo_id AS repoId, r.path, r.run_at AS runAt, r.attempts, r.built_commit AS builtCommit,
-        s.name AS scheduleName, s.owner_id AS ownerId, u.login AS ownerLogin, s.only_changed AS onlyChanged, s.scans
+      const next = db.prepare(`SELECT r.schedule_id AS scheduleId, r.repo_id AS repoId, r.path, r.attempts, r.built_commit AS builtCommit,
+        s.owner_id AS ownerId, u.login AS ownerLogin, s.only_changed AS onlyChanged, s.scans
         FROM managed_scan_schedule_result r JOIN managed_scan_schedule s ON s.id = r.schedule_id AND s.enabled = 1 JOIN managed_user u ON u.id = s.owner_id
         WHERE (r.state = 'queued' OR (r.state = 'running' AND r.claimed_until <= ?))
         ORDER BY r.run_at, r.schedule_id, r.repo_id, r.path LIMIT 1`)
@@ -312,8 +294,8 @@ function scheduledRunMethods(db: ManagedSql): Pick<ScanScheduleStore, 'queueDueS
         }
         await db.prepare(`UPDATE managed_scan_schedule_result SET state = 'running', claim = ?, claimed_until = ?, attempts = attempts + 1, updated_at = ?
           WHERE ${RESULT_KEY}`).run(claim, until, now, ...key)
-        return { scheduleId: row.scheduleId, scheduleName: row.scheduleName, owner: { id: row.ownerId, login: row.ownerLogin }, onlyChanged: !!row.onlyChanged,
-          scans: JSON.parse(row.scans) as ScheduleScan[], repoId: row.repoId, path: row.path, runAt: row.runAt, builtCommit: row.builtCommit, claim }
+        return { scheduleId: row.scheduleId, owner: { id: row.ownerId, login: row.ownerLogin }, onlyChanged: !!row.onlyChanged,
+          scans: JSON.parse(row.scans) as ScheduleScan[], repoId: row.repoId, path: row.path, builtCommit: row.builtCommit, claim }
       }
       return null
     },
@@ -324,18 +306,10 @@ function scheduledRunMethods(db: ManagedSql): Pick<ScanScheduleStore, 'queueDueS
           updated_at = ? WHERE ${RESULT_KEY} AND claim = ?`).run(now, ...key)
         return Number(requeued.changes) > 0
       }
-      // A bundle deleted since it was stored is none.
-      const finished = await db.prepare(`UPDATE managed_scan_schedule_result SET state = ?, commit_sha = ?, bundle_id = (SELECT id FROM managed_bundle WHERE id = ?),
-        error = ?, scan_status = ?, built_commit = COALESCE(?, built_commit), claim = NULL, claimed_until = NULL, updated_at = ? WHERE ${RESULT_KEY} AND claim = ?`)
-        .run(outcome.state, outcome.commit, outcome.bundleId, outcome.error, outcome.scanStatus, outcome.state === 'built' ? outcome.commit : null, now, ...key)
+      const finished = await db.prepare(`UPDATE managed_scan_schedule_result SET state = ?, commit_sha = ?, error = ?, scan_status = ?,
+        built_commit = COALESCE(?, built_commit), claim = NULL, claimed_until = NULL, updated_at = ? WHERE ${RESULT_KEY} AND claim = ?`)
+        .run(outcome.state, outcome.commit, outcome.error, outcome.scanStatus, outcome.state === 'built' ? outcome.commit : null, now, ...key)
       return Number(finished.changes) > 0
-    },
-    async getScheduledTargetAccess(ownerId, repoId, path) {
-      const owner = await db.prepare('SELECT role FROM managed_user WHERE id = ?').get(ownerId) as { role: string } | undefined
-      if (owner?.role !== 'admin' && owner?.role !== 'manage') return { refused: 'owner-role' }
-      const admin = owner.role === 'admin'
-      const refused = await targetAccess(db, { id: ownerId, admin }, { repoId, path })
-      return refused ? { refused } : { refused: null, admin }
     },
   }
 }

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
 type Reapers = Record<string, () => Promise<unknown>>
+type Jobs = Record<string, () => Promise<object>>
 type Options = { secret?: string; isShuttingDown?: () => boolean }
 
 // Start every cleanup and wait for all of them, including when one fails.
@@ -49,17 +50,11 @@ export function createCronHandler(job: () => Promise<object>, name: string, { se
   }
 }
 
-// Only top-level servers compose this route. Domain routers stay unaware of
+// Only top-level servers compose these routes. Domain routers stay unaware of
 // other modes, and cleanup uses the stores those servers have already opened.
-export function withReap(next: Handler, reapers: Reapers, options: Options = {}): Handler {
-  return routed(next, '/api/reap', createReapHandler(reapers, options))
+// Each of `jobs`, another scheduled job, is at /api/cron/<name>.
+export function withReap(next: Handler, reapers: Reapers, options: Options = {}, jobs: Jobs = {}): Handler {
+  const routes = new Map<string, Handler>([['/api/reap', createReapHandler(reapers, options)],
+    ...Object.entries(jobs).map(([name, job]): [string, Handler] => [`/api/cron/${name}`, createCronHandler(job, name, options)])])
+  return (req, res) => (routes.get(req.url?.split('?', 1)[0] ?? '') ?? next)(req, res)
 }
-
-export const SCAN_SCHEDULES_CRON_PATH = '/api/cron/scan-schedules'
-
-// Runs due scan schedules (server-managed/scan-schedule-runner.ts).
-export function withScanSchedules(next: Handler, run: () => Promise<object>, options: Options = {}): Handler {
-  return routed(next, SCAN_SCHEDULES_CRON_PATH, createCronHandler(run, 'scan-schedules', options))
-}
-
-const routed = (next: Handler, path: string, handler: Handler): Handler => (req, res) => req.url?.split('?', 1)[0] === path ? handler(req, res) : next(req, res)

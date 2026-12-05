@@ -92,7 +92,7 @@ export async function checkScanSchedules(db) {
 
 const due = Date.parse('2026-12-06T06:00:00Z')
 const head = 'a'.repeat(40)
-const built = commit => ({ state: 'built', commit, bundleId: null, error: null, scanStatus: 'unsupported' })
+const built = commit => ({ state: 'built', commit, error: null, scanStatus: 'unsupported' })
 const resultsOf = async (db, sid, id) => Object.fromEntries((await db.listScanSchedules(sid)).find(schedule => schedule.id === id).targets.map(target => [target.path, target.result]))
 
 // What the runner (scan-schedule-runner.ts) asks of the store: each due run
@@ -113,8 +113,8 @@ export async function checkScheduledRuns(db) {
   // One runner at a time: a target taken is another's till its claim lapses.
   const at = due + 180_000
   const first = await db.claimScheduledTarget(at, 'one', at + 1000, 3)
-  assert.deepEqual({ ...first, scans: undefined }, { scheduleId: mine.id, scheduleName: 'Nightly', owner: { id: users.admin.userId, login: 'admin' }, onlyChanged: true,
-    scans: undefined, repoId: 1, path: 'stasis.lock.json', runAt: due, builtCommit: null, claim: 'one' })
+  assert.deepEqual({ ...first, scans: undefined }, { scheduleId: mine.id, owner: { id: users.admin.userId, login: 'admin' }, onlyChanged: true,
+    scans: undefined, repoId: 1, path: 'stasis.lock.json', builtCommit: null, claim: 'one' })
   assert.deepEqual(first.scans, [scheduleScan])
   const second = await db.claimScheduledTarget(at, 'two', at + 1000, 3)
   assert.equal(second.path, 'web/stasis.lock.json')
@@ -141,8 +141,8 @@ export async function checkScheduledRuns(db) {
   const next = due + 86_400_000
   assert.equal(await db.queueDueScanSchedules(next), 1)
   const rebuilt = await db.claimScheduledTarget(next, 'seven', next + 1000, 3)
-  assert.deepEqual([rebuilt.path, rebuilt.builtCommit, rebuilt.runAt], ['stasis.lock.json', head, next])
-  await db.finishScheduledTarget(rebuilt, { state: 'unchanged', commit: head, bundleId: 'gone', error: null, scanStatus: null }, next + 1)
+  assert.deepEqual([rebuilt.path, rebuilt.builtCommit], ['stasis.lock.json', head])
+  await db.finishScheduledTarget(rebuilt, { state: 'unchanged', commit: head, error: null, scanStatus: null }, next + 1)
   await db.saveScanSchedule(users.admin.sid, mine.id, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }, { repoId: 1, path: 'b/stasis.lock.json' }]), next + 2)
   assert.deepEqual(await resultsOf(db, users.admin.sid, mine.id), {
     'b/stasis.lock.json': null, 'stasis.lock.json': { state: 'unchanged', runAt: next, at: next + 1, commit: head, error: null, scanStatus: null } })
@@ -159,21 +159,7 @@ export async function checkScheduledRuns(db) {
   await db.setScanScheduleEnabled(users.manager.sid, theirs.id, true, due)
   assert.equal((await db.claimScheduledTarget(next + 86_400_000, 'ten', next + 86_401_000, 3)).path, 'apps/stasis.lock.json')
 
-  // The owner's access as it is now, as a save checks it.
-  assert.deepEqual(await db.getScheduledTargetAccess(users.admin.userId, 2, 'web/stasis.lock.json'), { refused: null, admin: true })
-  assert.deepEqual(await db.getScheduledTargetAccess(users.manager.userId, 1, 'apps/web/stasis.lock.json'), { refused: null, admin: false })
-  assert.deepEqual(await db.getScheduledTargetAccess(users.manager.userId, 1, 'stasis.lock.json'), { refused: 'target-scope' })
-  assert.deepEqual(await db.getScheduledTargetAccess(users.manager.userId, 2, 'stasis.lock.json'), { refused: 'no-repository' })
-  await db.setTeamHidden('apps', true, Date.now())
-  assert.deepEqual(await db.getScheduledTargetAccess(users.manager.userId, 1, 'apps/stasis.lock.json'), { refused: 'no-repository' }, 'a hidden team grants nothing')
-  await db.setUserRole(users.manager.userId, 'triage')
-  assert.deepEqual(await db.getScheduledTargetAccess(users.manager.userId, 1, 'apps/stasis.lock.json'), { refused: 'owner-role' })
-  await db.deactivateRepo(2)
-  assert.deepEqual(await db.getScheduledTargetAccess(users.admin.userId, 2, 'web/stasis.lock.json'), { refused: 'no-repository' })
-
   // A bundle kept as its uploader may keep it now: a manager's within their grants alone.
-  await db.setTeamHidden('apps', false, Date.now())
-  await db.setUserRole(users.manager.userId, 'manage')
   const bundle = (id, repoDirectory) => ({ id, integrity: id, filename: `${id}.stasis.code.br`, kind: 'stasis', byteSize: 1, uploadedBy: users.manager.userId,
     uploadedByLogin: 'manager', repoId: 1, repoDirectory, provenance: 'build' })
   await db.insertBundle(bundle('inside', 'apps/web'), now, { asUploader: true })

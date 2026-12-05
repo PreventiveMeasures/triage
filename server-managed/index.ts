@@ -5,7 +5,7 @@ import { type Server, createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { createOriginGate } from '../server-common/origin.ts'
 import { managedStorageLines } from '../server-common/storage-log.ts'
-import { runReapers, withReap, withScanSchedules } from '../server-common/reap.ts'
+import { runReapers, withReap } from '../server-common/reap.ts'
 import { startServer } from '../server-common/standalone.ts'
 import { initializeApp } from '../server-common/initialize.ts'
 import { type ManagedConfig, loadManagedConfig } from './config.ts'
@@ -44,17 +44,15 @@ function scanScheduleRuns(deps: ManagedHttpDeps, signal: AbortSignal) {
     nextAt = Date.now() + SCHEDULE_CHECK_MS
     const run = runner.run(config.serverless ? SERVERLESS_SCHEDULE_BUDGET_MS : Infinity)
     track(run)
+    let more = true
     try {
       const done = await run
-      if (done.more) nextAt = Date.now() + SCHEDULE_FOLLOW_MS
+      more = done.more
       return done
-    } catch (err) {
-      nextAt = Date.now() + SCHEDULE_FOLLOW_MS
-      throw err
-    }
+    } finally { if (more) nextAt = Date.now() + SCHEDULE_FOLLOW_MS }
   }
   async function automaticScanSchedules(): Promise<void> {
-    if (isShuttingDown() || Date.now() < nextAt) return
+    if (Date.now() < nextAt) return
     try { await runScanSchedules() } catch (err) { console.warn('managed: scan schedules failed:', err) }
   }
   // Serverless has no timer: its runs come behind traffic and from the cron.
@@ -186,8 +184,7 @@ export function logManagedStartup(config: ManagedConfig, server: Server, mode = 
 
 export async function init(config = loadManagedConfig(), options: Pick<ManagedAppOptions, 'ui'> = {}): Promise<Server> {
   const app = await createManagedApp(config, options)
-  const cron = { isShuttingDown: app.isShuttingDown }
-  const server = createServer(withScanSchedules(withReap(app.handleRequest, { managed: app.reap }, cron), app.runScanSchedules, cron))
+  const server = createServer(withReap(app.handleRequest, { managed: app.reap }, { isShuttingDown: app.isShuttingDown }, { 'scan-schedules': app.runScanSchedules }))
   let disposal: Promise<void> | undefined
   function dispose(): Promise<void> {
     if (!disposal) {
