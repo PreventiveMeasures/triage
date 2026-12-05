@@ -1029,6 +1029,42 @@ test('a lockfile whose advisories npm doesn’t answer is told so, and the scan 
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
+test('a lockfile’s advisories are told with its repositories’ as known, and again once the rest is done where those weren’t all known fresh and changed', async () => {
+  const source = sourceOf({
+    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/pnpm-lock.yaml', format: 'pnpm' }],
+      files: { 'package-lock.json': npmLockfile, 'web/pnpm-lock.yaml': pnpmLockfile } },
+  }, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
+  const ofRepository = id => ({ ecosystem: 'npm', source: 'repository', name: 'left-pad', id, aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] })
+  // Each lockfile's left-pad's repository's one known; web's not all fresh,
+  // and once they are, one more.
+  const asked = []
+  source.repositories = (packages, _signal, wait) => {
+    const web = packages.some(({ name }) => name === 'is-number')
+    asked.push([web ? 'web' : 'root', wait])
+    return Promise.resolve({ advisories: [ofRepository('GHSA-known'), ...web && wait ? [ofRepository('GHSA-found')] : []], again: web })
+  }
+  const lines = await Array.fromAsync(scan(source))
+  const told = lines.filter(line => line.type === 'advisories')
+  assert.deepEqual(told.map(({ path, advisories }) => [path, advisories.map(({ id, malware }) => [id, malware])]), [
+    ['package-lock.json', [['GHSA-known', true]]],
+    ['web/pnpm-lock.yaml', [['GHSA-is-number', false], ['GHSA-known', true]]],
+    ['web/pnpm-lock.yaml', [['GHSA-is-number', false], ['GHSA-known', true], ['GHSA-found', true]]],
+  ])
+  assert.deepEqual(asked, [['root', false], ['web', false], ['web', true]])
+  assert.ok(lines.indexOf(told.at(-1)) > lines.findLastIndex(line => line.type === 'risk'), 'once the packages are assessed')
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+test('a lockfile’s advisories are told without its repositories’ where those can’t be had, and not again where they still can’t', async () => {
+  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
+  const asked = []
+  source.repositories = (_packages, _signal, wait) => { asked.push(wait); return Promise.reject(new Error('down')) }
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(({ advisories }) => advisories.map(({ id }) => id)), [['GHSA-is-number']])
+  assert.deepEqual(asked, [false, true])
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
 // A Dependabot alert, as dependabot-alerts.ts reads one, of `name` in
 // `manifest`, its advisory `ghsa`.
 const alertOf = (number, name, ghsa, manifest, more = {}) => ({ number, url: `https://github.com/org/one/security/dependabot/${number}`, manifest, name, ghsa,

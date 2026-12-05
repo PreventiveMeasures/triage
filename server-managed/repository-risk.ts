@@ -25,7 +25,9 @@
 // registry or a mirror are asked of npm's advisories all at once, as `npm
 // audit` asks, each advisory told with whether it is of malware (upstream's
 // `malware`), which alone is a supply chain's risk; the rest are
-// vulnerabilities, told beside. A repository's Dependabot alerts of npm's, open or dismissed,
+// vulnerabilities, told beside; with those its packages' repositories publish
+// as known, none waited on, and where those weren't all known fresh, told
+// again once the stale packages are, where they changed (repository-risk-audit.ts). A repository's Dependabot alerts of npm's, open or dismissed,
 // are told once its lockfiles' advisories are, each with the versions its
 // lockfile locks that it covers, for the page to blend them into npm's; one
 // whose alerts couldn't be had tells why, and the scan goes on. Its GitHub
@@ -48,7 +50,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
-import { type AdvisoryRow, type Audit, type AuditSource, auditLockfiles } from './repository-risk-audit.ts'
+import { type AdvisoryRow, type Audit, type AuditSource, type ToldAudit, auditLockfiles } from './repository-risk-audit.ts'
 import { type DependabotAlertRow, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
@@ -171,6 +173,9 @@ interface Scan {
   told: Map<number, ToldRepository>
   actions: ReturnType<typeof resolvingActions> | null
   audits: ReturnType<typeof inTurns>
+  // The lockfiles told with their repositories' advisories not all known
+  // fresh, to audit again once the rest is done, as told.
+  again: { line: LockfileLine; told: Audit; again: (signal: AbortSignal) => Promise<Audit> }[]
   // Whether what is kept is told first; its writes under way, waited for as it or its part ends.
   keptFirst: boolean
   keeping: Promise<unknown>[]
@@ -287,7 +292,7 @@ const advisoriesLine = ({ repo, path }: LockfileLine, audit: Audit) => ({ type: 
 
 // A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE
 // across the scan (auditLockfiles), to tell in turn once access is checked again.
-type Audited = (RepositoryRead & { audits: Promise<Audit | null>[] }) | RepositoryFailure | RepositoryArchived
+type Audited = (RepositoryRead & { audits: Promise<ToldAudit | null>[] }) | RepositoryFailure | RepositoryArchived
 const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | RepositoryArchived | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: auditLockfiles(scan.source, scan.caches.advisories,
   scan.signal, read.lockfiles.map(({ sha, line }) => ({ key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits) })
 
@@ -325,7 +330,8 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
   for (const [at, { line }] of lockfiles.entries()) {
     if (scan.signal.aborted) return
     const audit = await read.audits[at]
-    if (audit) tell(advisoriesLine(line, audit))
+    if (audit) tell(advisoriesLine(line, audit.audit))
+    if (audit?.again) scan.again.push({ line, told: audit.audit, again: audit.again })
   }
   if (scan.signal.aborted) return
   const dependabot = read.dependabot && await rechecked(read.dependabot)
@@ -443,6 +449,12 @@ async function runScan(scan: Scan, fail: (error: unknown) => void, everyMs: numb
       for (const pkg of left) from.delete(seenKey(pkg))
       if (!scan.signal.aborted && left.length > 0) await assessing(scan, assess => { assess(left); return Promise.resolve() }, stale)
     }
+    // then the advisories of lockfiles whose repositories' weren't all known
+    // fresh, once they are, told again where they changed.
+    await Promise.all(scan.again.splice(0).map(({ line, told, again }) => scan.audits(async () => {
+      const audit = scan.signal.aborted ? null : await again(scan.signal).catch(() => null)
+      if (audit && !scan.signal.aborted && JSON.stringify(audit) !== JSON.stringify(told)) scan.lines.add(advisoriesLine(line, audit))
+    })))
     await scan.actions?.close()
     await Promise.all(scan.keeping)
     if (!scan.signal.aborted) scan.lines.add({ type: 'done' })
@@ -478,7 +490,7 @@ export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source:
   const actions = source.actions ? resolvingActions({ source: source.actions, signal: running, tell: line => { lines.add(line) }, memory: caches.actions,
     answers: caches.actionAnswers, store: source.actionLines }) : null
   const scan: Scan = { source, caches, signal: running, lines, lookups: queue(running), seen: new Map(), dev: new Map(), stale: new Map(), reach: stasisReach(),
-    turn: null, told: new Map(), actions, audits: inTurns(AUDITS_AT_ONCE), keptFirst: kept, keeping: [] }
+    turn: null, told: new Map(), actions, audits: inTurns(AUDITS_AT_ONCE), again: [], keptFirst: kept, keeping: [] }
   // A failure of the scan itself kept, to throw once the lines before it are
   // told, and the scan stopped.
   const failed: unknown[] = []

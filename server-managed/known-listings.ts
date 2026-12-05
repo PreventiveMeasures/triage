@@ -54,7 +54,8 @@ const isFresh = (value: unknown, key: string) => isListing(value, key) && Date.n
 // them; GitHub asked with `github`, behind the answer as `behind` (http.ts
 // trackBehind) lets work go on past it. With `recheck` or `wait`, the
 // repositories whose listing it asked wasn't had by then (GitHub failed, or
-// is still answering) are noted in `unchecked`, lowercased.
+// is still answering) are noted in `unchecked`, lowercased; without, those
+// not fresh, asked behind.
 export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck, wait }: {
   github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined; wait?: AbortSignal | undefined
 }): CacheStore & { unchecked: Set<string> } {
@@ -91,9 +92,12 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
       if (!kept) read.set(key, kept = readOnce(key))
       const listing = await kept
       const last = behindAt.get(key), now = Date.now()
-      if (!until && !isFresh(listing, key) && !(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
-        behindAt.set(key, now)
-        behind(inTurn(() => ask(key, github, db)))
+      if (!until && !isFresh(listing, key)) {
+        unchecked.add(key)
+        if (!(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
+          behindAt.set(key, now)
+          behind(inTurn(() => ask(key, github, db)))
+        }
       }
       return isListing(listing, key) ? { ...listing, at: now } : { v: VERSION, at: now, name: key, advisories: [] }
     },

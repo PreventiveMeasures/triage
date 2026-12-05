@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createClient } from '@preventive/upstream/github.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { fetchBundleAdvisories, fetchKnownBundleAdvisories, lazyGithubClient } from '../server-managed/bundle-advisories.ts'
+import { fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient } from '../server-managed/bundle-advisories.ts'
 import { knownListings } from '../server-managed/known-listings.ts'
 import { OSV, osvNone } from './_managed-npm.js'
 
@@ -13,13 +13,13 @@ const repoAdvisory = (ghsa, name) => ({ ghsa_id: ghsa, state: 'published', summa
 
 // npm's registry with no advisories, OSV with none, and GitHub listing each
 // repository's advisories as `listings` say (a status, or advisories), once
-// `gate` lets it; each listing asked noted in `asked.github`, anything else
-// in `asked.other`.
+// `gate` lets it; each listing asked noted in `asked.github`, the names each
+// registry request asks of in `asked.registry`, anything else in `asked.other`.
 function stub(t, listings, gate = Promise.resolve()) {
-  const asked = { github: [], other: [] }
+  const asked = { github: [], other: [], registry: [] }
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input)
-    if (url.endsWith('/advisories/bulk')) return Response.json({})
+    if (url.endsWith('/advisories/bulk')) { asked.registry.push(Object.keys(JSON.parse(init.body))); return Response.json({}) }
     if (url === OSV) return osvNone(init)
     const repo = Object.keys(listings).find(name => url.toLowerCase() === listingUrl(name))
     if (repo === undefined) { asked.other.push(url); return Response.json({ message: 'Not Found' }, { status: 404 }) }
@@ -156,6 +156,32 @@ test('a bundle\'s advisories have its repositories\' as known, nothing waited on
   const rechecked = await fetchKnownBundleAdvisories(packages, new AbortController().signal, { recheck: true, db, behind: work })
   assert.deepEqual([rechecked.status, rechecked.body.map(row => row.id), rechecked.unchecked], [200, ['GHSA-2345-6789-cfgh'], ['org/dep']])
   assert.deepEqual(lookups(), ['https://registry.npmjs.org/unnamed/1.0.0'], 'the one naming none looked up')
+  await work.settled()
+})
+
+test('what packages\' repositories publish is told as known, upstream asked only of those a listing names; with `wait`, those not fresh asked first', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const gate = Promise.withResolvers()
+  const asked = stub(t, { 'org/dep': [repoAdvisory('GHSA-3456-789c-fghj', 'dep')], 'org/unseen': [repoAdvisory('GHSA-4567-89cf-ghjm', 'new')] }, gate.promise)
+  await keep(db, 'org/dep', ['GHSA-2345-6789-cfgh'], 3 * HOUR)
+  await keep(db, 'org/quiet', [], 0)
+  const packages = [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/dep' }, { ecosystem: 'npm', name: 'quiet', versions: ['1.0.0'], github: 'org/quiet' },
+    { ecosystem: 'npm', name: 'new', versions: ['1.0.0'], github: 'org/unseen' }]
+  const github = createClient({ token: null }), work = behind()
+  const known = await fetchKnownRepositoryAdvisories(packages, new AbortController().signal, { db, github, behind: work })
+  assert.deepEqual([known.advisories.map(row => [row.name, row.id, row.source]), known.again], [[['dep', 'GHSA-2345-6789-cfgh', 'repository']], true])
+  assert.deepEqual(asked.registry, [['dep']], 'npm\'s registry asked of the one a listing names alone, its own advisories left out')
+  assert.deepEqual(asked.github, [], 'GitHub not waited on')
+  gate.resolve()
+  await work.settled()
+  assert.deepEqual(asked.github.toSorted(), ['org/dep', 'org/unseen'], 'the old and the unknown listing asked behind')
+  const waited = await fetchKnownRepositoryAdvisories(packages, new AbortController().signal, { db, github, behind: work, wait: true })
+  assert.deepEqual([waited.advisories.map(row => [row.name, row.id]), waited.again], [[['dep', 'GHSA-3456-789c-fghj'], ['new', 'GHSA-4567-89cf-ghjm']], false])
+  assert.equal(asked.github.length, 2, 'fresh now: not asked again')
+  await db.setUpstreamCacheEntry('github/advisories/org/dep', '{}', Date.now())
+  const rechecked = await fetchKnownRepositoryAdvisories(packages.slice(0, 1), new AbortController().signal, { db, github, behind: work, wait: true })
+  assert.deepEqual([rechecked.advisories.map(row => row.id), rechecked.again, asked.github.length], [['GHSA-3456-789c-fghj'], false, 3], 'one not kept as upstream keeps it asked first, waited on')
   await work.settled()
 })
 

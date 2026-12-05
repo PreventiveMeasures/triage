@@ -195,6 +195,9 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
 - A mirror's copy whose integrity differs from npm's (`integrity-mismatch`), flagged critical.
 - Packages that only devDependencies need, tagged `dev` and filterable, as npm and pnpm lockfiles say (Yarn 1 lockfiles do not).
 - An **Advisories** tab with npm's registry advisories for each lockfile, as `npm audit` reports them, merged with the repository's Dependabot alerts.
+  It also has the advisories the packages' own GitHub repositories publish, as last known, never waiting on GitHub.
+  A package's repository is the one its version's document names, known once the version has been assessed; a repository listing not known yet counts as none.
+  Listings older than 90 minutes, or not known yet, are fetched in the background; once the stale packages are assessed again, a lockfile whose repositories weren't all known is checked again and its advisories update where they changed.
 - A lockfile that cannot be read (`lockfile-unreadable`), except test fixtures and examples, which are skipped silently.
 - A repository GitHub could not be reached for (`github-unreachable`), with what failed but never GitHub's text.
 
@@ -226,10 +229,12 @@ Malware and a mirror's copy that differs from npm's show in it too, as in every 
 - A private package's name is never sent to OSV or Socket.
 - Download counts are kept only for packages the downloads API counts, so a private package's zero is never stored with public counts.
 - GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
+- GitHub, with the admin's own token: the published advisories of the public repositories the lockfiles' packages name.
 - GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
+A lockfile's npm advisories are kept for an hour; repositories' advisory listings are kept indefinitely and shared with bundle audits.
 Dependabot alerts are never kept.
 
 ### Dependabot alerts

@@ -2,7 +2,7 @@ import { type Advisory, type CacheStore, type Package, advisories } from '@preve
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
 import { USER_AGENT } from './github-requests.ts'
 import { knownListings } from './known-listings.ts'
-import { type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
+import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
 
@@ -113,6 +113,23 @@ export async function fetchKnownBundleAdvisories(packages: Package[], signal: Ab
   const [repositories, rest] = await Promise.all([audit(packages.filter(named), true), audit(packages.filter(pkg => !named(pkg)), false)])
   if (repositories.status !== 200) return repositories
   if (rest.status !== 200) return rest
-  const unchecked = [...cache.unchecked].toSorted()
+  const unchecked = recheck ? [...cache.unchecked].toSorted() : []
   return { status: 200, body: [...repositories.body, ...rest.body].toSorted(byPackage), ...unchecked.length > 0 ? { unchecked } : {} }
+}
+
+// What packages' repositories (`github`) publish of their versions, as
+// upstream's `repoAdvisories` tells them, their listings as known
+// (known-listings.ts): upstream asked of those a listing names alone, its
+// registry's and OSV's ones left out. GitHub not waited on, but with `wait`,
+// which asks each listing not fresh first, until `signal` aborts. `again`
+// where one wasn't had fresh.
+export async function fetchKnownRepositoryAdvisories(packages: (Package & { github: string })[], signal: AbortSignal, { db, github, behind, wait = false, debug = false }: {
+  db: UpstreamCacheStore; github: Client; behind: (work: Promise<unknown>) => void; wait?: boolean; debug?: boolean
+}): Promise<{ advisories: Advisory[]; again: boolean }> {
+  const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true), wait: wait ? signal : undefined })
+  const listed = await Promise.all(packages.map(pkg => cache.read(LISTINGS, pkg.github.toLowerCase()) as Promise<{ advisories: { ranges?: { ecosystem?: string; name?: string }[] }[] }>))
+  const named = packages.filter((pkg, at) => listed[at]!.advisories.some(({ ranges }) => ranges?.some(range => range.ecosystem === pkg.ecosystem && range.name === pkg.name)))
+  const audited = named.length === 0 ? null : await fetchBundleAdvisories(named, signal, { debug, repoAdvisories: true, github, cache })
+  if (audited && audited.status !== 200) throw new Error(audited.body.error)
+  return { advisories: audited?.body.filter(row => row.source === 'repository') ?? [], again: cache.unchecked.size > 0 }
 }

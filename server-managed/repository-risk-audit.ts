@@ -4,6 +4,9 @@
 // of malware, as upstream tells (`malware`); kept by the lockfile's blob, in
 // the instance's memory and the source's `audits`, for RISK_KEPT_MS, as npm
 // publishes advisories, or why they couldn't be had for AUDIT_FAILED_KEPT_MS.
+// Told with those its packages' repositories publish (the source's
+// `repositories`) as known then, never waited on; where those weren't all
+// known fresh, again once the scan is done, waited on (ToldAudit `again`).
 import type { Advisory } from '@preventive/upstream/advisories.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
@@ -15,10 +18,19 @@ import { RISK_KEPT_MS, type RiskFailure, failureOf } from './repository-risk-ass
 export type AdvisoryRow = Omit<Advisory, 'malware'> & { malware: boolean }
 // A lockfile's advisories, or why they couldn't be had.
 export type Audit = AdvisoryRow[] | RiskFailure
+// A lockfile's audit as told, and where its repositories' advisories weren't
+// all known fresh, how to have it with them once they are.
+export type ToldAudit = { audit: Audit; again: ((signal: AbortSignal) => Promise<Audit>) | null }
+type AskedVersions = { name: string; versions: string[] }[]
 
 export interface AuditSource {
   // npm's registry's advisories of these packages' versions, asked at once.
-  advisories(packages: { name: string; versions: string[] }[], signal: AbortSignal): Promise<Advisory[]>
+  advisories(packages: AskedVersions, signal: AbortSignal): Promise<Advisory[]>
+  // Those their repositories publish of them, as known: none waited on, but
+  // with `wait`, those not known fresh, until `signal` aborts. `again` where
+  // some weren't known fresh (a package's repository or its listing, asked
+  // behind meanwhile).
+  repositories?(packages: AskedVersions, signal: AbortSignal, wait: boolean): Promise<{ advisories: Advisory[]; again: boolean }>
   // Where audits are kept beyond this instance, by the lockfile's blob.
   audits?: KeptStore<Audit>
 }
@@ -36,7 +48,7 @@ const isFresh = ({ at, audit }: { at: number; audit: Audit }) => Date.now() - at
 // `inTurn` with others, asked at once: each null where it has none to ask
 // of, or once `signal` aborts. Each is the caller's to tell once it may.
 export function auditLockfiles(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal,
-  lockfiles: { key: string; packages: readonly LockedPackage[] | null }[], inTurn: <T>(work: () => Promise<T>) => Promise<T>): Promise<Audit | null>[] {
+  lockfiles: { key: string; packages: readonly LockedPackage[] | null }[], inTurn: <T>(work: () => Promise<T>) => Promise<T>): Promise<ToldAudit | null>[] {
   return lockfiles.map(({ key, packages }) => {
     const audit = packages ? inTurn(() => (signal.aborted ? Promise.resolve(null) : auditLockfile(source, memory, signal, key, packages))) : Promise.resolve(null)
     // One no longer waited on, as the scan stopped, fails alone.
@@ -46,27 +58,27 @@ export function auditLockfiles(source: AuditSource, memory: Lru<{ at: number; au
 }
 
 // The audit of a lockfile's `packages`, by its `key` as kept (`memory`, then
-// the source's), else asked and kept; null where it locks none to ask of, or
-// once `signal` aborts.
+// the source's), else asked and kept, told with its repositories'; null
+// where it locks none to ask of, or once `signal` aborts.
 async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, key: string,
-  packages: readonly LockedPackage[]): Promise<Audit | null> {
+  packages: readonly LockedPackage[]): Promise<ToldAudit | null> {
+  const versions = new Map<string, Set<string>>()
+  for (const { name, version, source: from } of packages) {
+    if ((from !== 'registry' && from !== 'mirror') || !isNpmPackageName(name) || !isExactVersion(version)) continue
+    if (!versions.has(name)) versions.set(name, new Set())
+    versions.get(name)!.add(version)
+  }
+  if (versions.size === 0) return null
+  const asked = [...versions].map(([name, each]) => ({ name, versions: [...each] }))
   let kept = memory.get(key)
   if (!kept || !isFresh(kept)) {
     const stored = await source.audits?.read(key)
     kept = stored ? { at: stored.at, audit: stored.value } : undefined
   }
-  if (kept && isFresh(kept)) { memory.set(key, kept); return kept.audit }
-  const asked = new Map<string, Set<string>>()
-  for (const { name, version, source: from } of packages) {
-    if ((from !== 'registry' && from !== 'mirror') || !isNpmPackageName(name) || !isExactVersion(version)) continue
-    if (!asked.has(name)) asked.set(name, new Set())
-    asked.get(name)!.add(version)
-  }
-  if (asked.size === 0) return null
+  if (kept && isFresh(kept)) { memory.set(key, kept); return await withRepositories(source, kept.audit, asked, signal) }
   let audit: Audit
   try {
-    audit = (await source.advisories([...asked].map(([name, versions]) => ({ name, versions: [...versions] })), signal))
-      .map(advisory => ({ ...advisory, malware: advisory.malware === true }))
+    audit = (await source.advisories(asked, signal)).map(advisory => ({ ...advisory, malware: advisory.malware === true }))
   } catch (error) {
     if (signal.aborted) return null
     audit = failureOf(error)
@@ -74,5 +86,17 @@ async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audi
   const now = Date.now()
   memory.set(key, { at: now, audit })
   await source.audits?.write(key, audit, now)
-  return audit
+  return await withRepositories(source, audit, asked, signal)
+}
+
+const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Number(a.name < b.name)
+
+// `audit`, where it has advisories, with those its packages' repositories
+// publish, as known (or with `wait`, as had by the time `signal` aborts):
+// without them where they can't be had, as no audit fails for them.
+async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, wait = false): Promise<ToldAudit> {
+  if (!source.repositories || !Array.isArray(audit)) return { audit, again: null }
+  const found = await source.repositories(asked, signal, wait).catch(() => null)
+  const told = found && found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
+  return { audit: told, again: wait || (found && !found.again) ? null : async next => (await withRepositories(source, audit, asked, next, true)).audit }
 }
