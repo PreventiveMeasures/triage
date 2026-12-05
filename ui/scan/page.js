@@ -178,7 +178,7 @@ export class ScanPage extends LitElement {
     return html`<div class="wrap">
       ${this.hideHeading ? html`<h1 class="sr-only">Scans</h1>` : html`<div class="head"><div class="head-title"><slot name="navigation"></slot><h1>Scans</h1></div></div>`}
       <div class="intro-row">
-        <p class="intro">${this._tab === 'history' ? 'Review past scans and save completed results as reports.' : this._tab === 'schedules' ? html`Build stasis.lock.json files into bundles on a schedule and scan each build. <span>Schedules are saved, but don’t run yet: scans aren’t connected to a scan service.</span>` : this._mode === 'report' ? 'Choose inputs and start a scan. Save the report when it finishes.' : 'Choose a bundle and start a scan. Save the report when it finishes.'}</p>
+        <p class="intro">${this._tab === 'history' ? 'Review past scans and save completed results as reports.' : this._tab === 'schedules' ? html`Build stasis.lock.json files into bundles on a schedule and scan each build. <span>Runs build and keep each bundle, but don’t send scans yet: scans aren’t connected to a scan service.</span>` : this._mode === 'report' ? 'Choose inputs and start a scan. Save the report when it finishes.' : 'Choose a bundle and start a scan. Save the report when it finishes.'}</p>
         <div class="head-tabs" role="tablist" aria-label="Scan views">
           <button class=${this._tab === 'new' ? 'active' : ''} role="tab" aria-selected=${this._tab === 'new'} @click=${() => { this._tab = 'new' }}>New scan</button>
           <button class=${this._tab === 'history' ? 'active' : ''} role="tab" aria-selected=${this._tab === 'history'} @click=${() => { this._tab = 'history' }}>Scan history</button>

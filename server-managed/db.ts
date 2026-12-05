@@ -18,7 +18,7 @@ import { BUNDLE_BUILD_LEASE_SCHEMA } from './bundle-build-leases.ts'
 import { UPSTREAM_CACHE_SCHEMA } from './upstream-cache.ts'
 import { TEAM_APP_SUMMARY_SCHEMA } from './team-app-summaries.ts'
 import { TEAM_PROGRESS_SCHEMA } from './team-progress-store.ts'
-import { SCAN_SCHEDULE_SCHEMA } from './scan-schedules.ts'
+import { SCAN_SCHEDULE_RESULT_SCHEMA, SCAN_SCHEDULE_SCHEMA } from './scan-schedules.ts'
 import { managedTableRenames } from './db-table-names.ts'
 import { type ManagedDb, type ManagedDbOptions, createManagedMethods } from './db-methods.ts'
 import { createSqliteDriver, scopeManagedMethods, sqliteTransaction } from './sql.ts'
@@ -72,7 +72,7 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     db.exec('PRAGMA synchronous = NORMAL;')
     db.exec('PRAGMA foreign_keys = ON;')
     migrateManagedTableNames(db)
-    db.exec(MANAGED_SCHEMA + GITHUB_METADATA_SCHEMA + GITHUB_COMMIT_SCHEMA + MANAGED_ISSUE_SCHEMA + STORAGE_SCHEMA + BUNDLE_BUILD_LEASE_SCHEMA + UPSTREAM_CACHE_SCHEMA + TEAM_APP_SUMMARY_SCHEMA + TEAM_PROGRESS_SCHEMA + SCAN_SCHEDULE_SCHEMA)
+    db.exec(MANAGED_SCHEMA + GITHUB_METADATA_SCHEMA + GITHUB_COMMIT_SCHEMA + MANAGED_ISSUE_SCHEMA + STORAGE_SCHEMA + BUNDLE_BUILD_LEASE_SCHEMA + UPSTREAM_CACHE_SCHEMA + TEAM_APP_SUMMARY_SCHEMA + TEAM_PROGRESS_SCHEMA + SCAN_SCHEDULE_SCHEMA + SCAN_SCHEDULE_RESULT_SCHEMA)
     ensureColumn(db, 'managed_selected_repo', 'cached_default_branch', 'TEXT')
     ensureColumn(db, 'managed_session', 'upload_key', 'TEXT')
     ensureColumn(db, 'managed_session', 'viewer_session', 'TEXT REFERENCES managed_session(id) ON DELETE CASCADE')

@@ -96,7 +96,9 @@ import { hashToken, randomToken, safeEqual } from './crypto.ts'
 import { canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
-import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
+import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, buildScheduledBundle, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
+import { type RunScheduledTarget, type SubmitScans, submitScheduledScans } from './scan-schedule-runner.ts'
+import type { ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
 import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmListedVersions, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmPackument, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
@@ -2464,6 +2466,99 @@ async function handleScanSchedules(req: IncomingMessage, res: ServerResponse, de
   const parsed = parseScheduleInput(body, MANAGED_SCAN_MODELS)
   if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return }
   sendJson(res, id ? 200 : 201, await deps.db.saveScanSchedule(s.session.id, id ?? null, parsed.schedule, Date.now()))
+}
+
+// The builds a schedule's run is waiting on another's slot for, or a stopping server's.
+const SCHEDULED_LATER = new Set(['build-busy', 'build-yielded', 'build-cancelled'])
+// What GitHub answers where the owner can no longer read the repository.
+const GITHUB_REFUSED = new Set([401, 403, 404])
+
+// A target built behind no request, as handleCreateBundle builds one: with the
+// entries its stasis.config.json lists, at the default branch head, with the
+// owner's own GitHub access. The owner's access is checked as saving checks it,
+// before the build and again before the bundle is kept.
+export function scheduledTargetRunner(deps: ManagedHttpDeps, submitScans: SubmitScans = submitScheduledScans): RunScheduledTarget {
+  return async (target, signal) => {
+    let commit: string | null = null
+    const ended = (state: ScheduledOutcome['state'], error: string | null): ScheduledOutcome => ({ state, commit, bundleId: null, error, scanStatus: null })
+    const authorize = async () => {
+      const access = await deps.db.getScheduledTargetAccess(target.owner.id, target.repoId, target.path)
+      if (access.refused !== null) return access
+      const repo = (await deps.db.listSelectedRepos()).find(item => item.repoId === target.repoId)
+      if (!repo) return { refused: 'no-repository' as const }
+      const scopes = access.admin ? [null] : (await deps.db.listRepoScopesForUser(target.owner.id)).filter(scope => scope.repoId === target.repoId).map(scope => scope.path)
+      return { refused: null, admin: access.admin, repo, scopes }
+    }
+    try {
+      const access = await authorize()
+      if (access.refused !== null) return ended('skipped', access.refused)
+      const user = await repositoryBrowserUser(deps, target.owner.id)
+      if (!user.token) return ended('skipped', 'github-token-required')
+      const reader = await repositoryBrowser(deps, user).reader(access.repo)
+      commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
+      if (!commit) return ended('failed', 'no-head')
+      if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
+      const directory = lockfileDirectory(target.path)
+      const listing = await reader.directory(directory, commit)
+      if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
+      const entries = 'configEntryPoints' in listing ? listing.configEntryPoints : []
+      if (entries.length === 0) return ended('skipped', 'no-entries')
+      const input = parseBundleBuild({ repoId: target.repoId, commit, entries, ...reader.defaultBranch ? { branch: reader.defaultBranch } : {} })
+      if (scopedDirectory(input.directory, access.scopes) !== null) return ended('skipped', 'build-scope')
+      signal.throwIfAborted()
+      const commitCached = cacheCommitDetails(deps.db, reader, target.repoId, commit)
+      const built = await buildScheduledBundle(deps.db, {
+        input, github: access.repo.fullName, token: reader.readToken(), maxBytes: deps.config.maxBundleBytes, scopes: access.scopes,
+        cacheDir: deps.config.upstreamCacheDir ?? null,
+      }, signal)
+      await commitCached
+      await reader.recheckAccess()
+      const current = await authorize()
+      if (current.refused !== null) return ended('skipped', current.refused)
+      if (!sameRepository(current.repo, access.repo)) return ended('skipped', 'repository-changed')
+      if (scopedDirectory(built.directory, current.scopes) !== null) return ended('skipped', 'build-scope')
+      const bundleId = await keepScheduledBundle(deps, target, current.admin, built, input.conditions)
+      return { state: 'built', commit, bundleId, error: null, scanStatus: await submitScans({ bundleId, target }, target.scans) }
+    } catch (error) {
+      if (signal.aborted || (error instanceof BundleBuildError && SCHEDULED_LATER.has(error.code))) return null
+      if (error instanceof BundleBuildError) return ended('failed', error.code)
+      if (error instanceof ManagedMutationError) return ended('skipped', error.message)
+      if (error instanceof GithubApiError) return ended(GITHUB_REFUSED.has(error.status) ? 'skipped' : 'failed', error.message)
+      throw error
+    }
+  }
+}
+
+// As storeUploadedBundle keeps a build, authorized as its uploader, the
+// schedule's owner, has access as it is stored. An identical bundle already
+// kept keeps its name, which is its uploader's to change.
+async function keepScheduledBundle(deps: ManagedHttpDeps, target: ScheduledTarget, admin: boolean,
+  built: { bytes: Buffer; directory: string; filename: string }, buildConditions: BundleBuildConditions | null): Promise<string> {
+  const integrity = bundleIntegrity(built.bytes), kind = bundleKind(built.filename)
+  const reuse = { provenance: 'build' as const, filename: built.filename, kind, rename: false, buildConditions }
+  const linked = async (id: string) => {
+    await deps.db.linkReportsToBundle(integrity, id, admin ? undefined : target.owner.id)
+    prebuildBundle(deps, id)
+    return id
+  }
+  const existing = await deps.db.getBundleByIntegrity(integrity)
+  if (existing) { await deps.db.reuseBundle(existing.id, reuse); return linked(existing.id) }
+  const id = randomUUID()
+  const dataKey = await deps.bundleStore.put(id, built.bytes, kind)
+  try {
+    await deps.db.insertBundle({
+      id, integrity, filename: built.filename, kind, dataKey, provenance: 'build', buildConditions, byteSize: built.bytes.length,
+      uploadedBy: target.owner.id, uploadedByLogin: target.owner.login, repoId: target.repoId, repoDirectory: built.directory,
+    }, Date.now(), { asUploader: true })
+  } catch (err) {
+    let raced: ManagedBundle | null
+    try { raced = await deps.db.resolveBundleUpload(integrity) }
+    catch (lookup) { throw new AggregateError([err, lookup], 'Scheduled bundle reconciliation failed', { cause: lookup }) }
+    if (raced?.id !== id) await deps.bundleStore.delete(id).catch(() => {})
+    if (err instanceof ManagedMutationError || !raced) throw err
+    if (raced.id !== id) { await deps.db.reuseBundle(raced.id, reuse); return linked(raced.id) }
+  }
+  return linked(id)
 }
 
 // One ndjson stream for a team's Dependencies tab: per repository `{ repoId, branch, pulls }`

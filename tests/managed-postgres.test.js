@@ -12,7 +12,7 @@ import { packageOf, registry } from './_managed-npm.js'
 import { npmVersionStore } from '../server-managed/npm-kept.ts'
 import { checkBundleBuildConditions, checkBundleProvenance } from './_managed-bundle-provenance.js'
 import { checkFoldedReads } from './_managed-folded-reads.js'
-import { checkScanSchedules, scheduleInput, scheduleUsers } from './_managed-scan-schedules.js'
+import { checkScanSchedules, checkScheduledRuns, scheduleInput, scheduleUsers } from './_managed-scan-schedules.js'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
@@ -356,7 +356,10 @@ test('Postgres adds scan schedules to existing installations', async t => {
   const { db, connect } = await database(t)
   const users = await scheduleUsers(db)
   const legacy = await connect()
-  try { await legacy.query('DROP TABLE managed_scan_schedule_target; DROP TABLE managed_scan_schedule; DELETE FROM managed_schema_version WHERE version = 42;') }
+  try {
+    await legacy.query(`DROP TABLE managed_scan_schedule_result; DROP TABLE managed_scan_schedule_target; DROP TABLE managed_scan_schedule;
+      DELETE FROM managed_schema_version WHERE version IN (42, 43);`)
+  }
   finally { await legacy.release() }
   await db.close()
   const upgraded = await openPostgresManagedDb(connect)
@@ -364,6 +367,27 @@ test('Postgres adds scan schedules to existing installations', async t => {
   assert.deepEqual(await upgraded.listScanSchedules(users.admin.sid), [])
   const saved = await upgraded.saveScanSchedule(users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), Date.parse('2026-12-05T11:30:00Z'))
   assert.equal(saved.nextRunAt, Date.parse('2026-12-06T06:00:00Z'), 'a time in milliseconds, as a BIGINT holds it')
+})
+
+test('Postgres queues and takes scheduled runs as SQLite does', async t => {
+  const { db } = await database(t)
+  await checkScheduledRuns(db)
+})
+
+test('Postgres adds scan schedules\' results to installations that have schedules', async t => {
+  const { db, connect } = await database(t)
+  const users = await scheduleUsers(db)
+  const now = Date.parse('2026-12-05T11:30:00Z')
+  const kept = await db.saveScanSchedule(users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), now)
+  const legacy = await connect()
+  try { await legacy.query('DROP TABLE managed_scan_schedule_result; DELETE FROM managed_schema_version WHERE version = 43;') }
+  finally { await legacy.release() }
+  await db.close()
+  const upgraded = await openPostgresManagedDb(connect)
+  t.after(() => upgraded.close())
+  assert.deepEqual((await upgraded.listScanSchedules(users.admin.sid)).map(schedule => [schedule.id, schedule.targets[0].result]), [[kept.id, null]])
+  assert.equal(await upgraded.queueDueScanSchedules(kept.nextRunAt), 1)
+  assert.equal((await upgraded.claimScheduledTarget(kept.nextRunAt, 'claim', kept.nextRunAt + 1000, 3)).path, 'stasis.lock.json')
 })
 
 test('Postgres linked GitHub accounts share their SQLite semantics', async t => {

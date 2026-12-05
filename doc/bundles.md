@@ -127,7 +127,7 @@ If the bytes match an existing bundle, it reuses that one.
 | Limit | Value | Error |
 | --- | --- | --- |
 | Concurrent builds | 2 per deployment, across all instances that share the managed database; 1 per server process; 1 per user | `429 build-busy` |
-| [Dependency review](./dependency-review.md#stasis-entries)'s builds of what a `stasis.config.json` reaches | Share those limits as one user: at most 1 per deployment, and none while a bundle is being created in the same process | A running one in the same process stops for a bundle's build, freeing its place, and starts again later; one in another server instance can't be stopped |
+| [Dependency review](./dependency-review.md#stasis-entries)'s builds of what a `stasis.config.json` reaches, and [scheduled scans](#scheduled-scans)' builds | Share those limits as one user: at most 1 per deployment, and none while a bundle is being created in the same process | A running one in the same process stops for a bundle's build, freeing its place, and starts again later; one in another server instance can't be stopped |
 | Build time | 3 minutes, including the wait for a build slot | `504 build-timeout` |
 | Worker memory | The memory the server process may use (its container's limit, else the machine's) less 512 MiB for the server and the worker's file bytes and output, at least 512 MiB of heap: 3.5 GiB on a 4 GiB function | `413 build-memory` |
 | Output | 512 MiB of JSON before compression, and the upload size limit after it | `413 too-large` |
@@ -161,8 +161,9 @@ Manage → Scans has a **Schedules** tab for managers and admins.
 A schedule builds committed `stasis.lock.json` files into bundles on a cadence and scans each build.
 
 > [!NOTE]
-> Schedules are stored and shown with their next run, but nothing runs them yet, because scans aren't connected to a scan service.
-> [What a run will do](#what-a-run-will-do) describes the runner they are designed for.
+> Scans aren't connected to a scan service yet.
+> A run builds and keeps each bundle, and records its scans as not sent.
+> [Runs](#runs) describes what a run does.
 
 ### What a schedule holds
 
@@ -230,17 +231,45 @@ A lockfile already chosen that the listing no longer holds stays chosen, marked,
 - A malformed schedule is refused with `400` and one of `bad-schedule`, `bad-name`, `bad-cadence`, `bad-targets` or `bad-scans` (common/managed/scan-schedule.ts), naming the first part that's wrong.
 - Someone else's schedule answers `404 no-schedule` to a manager, and `403 not-owner` to an admin changing it.
 
-### What a run will do
+### Runs
 
-The runner is not built yet.
-Its intended behavior:
+A schedule is due at its `nextRunAt`.
+Whichever server instance looks first queues each of its lockfiles for that run and moves `nextRunAt` to the cadence's next slot, in one transaction, so a run is queued once.
+`lastRunAt` is when it was queued.
+A slot missed while no server looked is run once, not once per slot missed.
 
-- At a schedule's `nextRunAt`, the runner takes the schedule and advances `next_run_at` in the same transaction, so two server instances never run it twice.
-- For each lockfile, it checks the owner again: their role, their grants for the lockfile's directory, and their GitHub access.
-  A lockfile that fails any check is skipped for that run and recorded as such.
-- With **Only when changed**, a lockfile whose default branch head is the commit it was last built at is skipped.
-- Each build is made as [Creating a bundle from a repository](#creating-a-bundle-from-a-repository) makes one: with the entries its `stasis.config.json` lists, under the same [build limits](#build-limits), and reusing a bundle with identical bytes.
-- Each scan is submitted for each build once the scan service accepts jobs, and `last_run_at` is recorded.
+Servers look for due schedules:
+
+- on Vercel, with the hourly cron `GET /api/cron/scan-schedules` ([vercel.managed.json](../vercel.managed.json)), and behind ordinary requests, at most every 5 minutes per function instance;
+- on a persistent server, every 5 minutes.
+
+The cron is authorized as `/api/reap` is, with `Authorization: Bearer <CRON_SECRET>`.
+It answers `{ ok, queued, built, unchanged, skipped, failed, more, ms }` for what this request ran.
+
+Queued lockfiles are built one at a time.
+Each is taken by one runner until it finishes, so instances never build the same lockfile twice.
+If a runner stops without finishing a lockfile, another takes it 8 minutes later.
+After 3 such tries, the lockfile fails with `gave-up`.
+On Vercel, a runner starts a build only while one can still finish within 270 seconds.
+Lockfiles left queued are taken a minute later: behind the next request or at the next cron on Vercel, by the timer on a persistent server.
+
+A lockfile's build is a background build that shares the [build limits](#build-limits) of a dependency review's.
+A build requested from the app stops it, and it waits in the queue for a later runner; waiting this way doesn't count as a try.
+For each lockfile, the runner:
+
+1. Checks its owner's access as saving does: they must still be a manager or admin, and the lockfile's directory must be within their grants (`owner-role`, `no-repository`, `target-scope`).
+2. Reads the default branch head with the owner's own GitHub token (`github-token-required` without one).
+   With **Only when changed**, a lockfile whose head is the commit it was last built at is `unchanged` and not built.
+3. Reads the `stasis.config.json` beside the lockfile and builds the entries it lists, as [Creating a bundle from a repository](#creating-a-bundle-from-a-repository) builds them, at that head.
+   It skips the lockfile if it is gone (`no-lockfile`) or no config there lists entries (`no-entries`).
+4. Checks the owner's GitHub access and grants again, then keeps the bundle as theirs (`provenance: build`).
+   An identical bundle already kept is reused.
+5. Records the scans as not sent (`scanStatus: unsupported`): submitting them to a scan service is the one part not built yet.
+
+Each lockfile's result is kept with the schedule: `queued`, `running`, `built`, `unchanged`, `skipped` or `failed`, with the commit read, an error code, and the scan status.
+A build's own failure keeps its code, such as `build-timeout` or `build-memory`.
+The list shows the last run's counts, and each lockfile's result in a tooltip.
+Saving a schedule keeps the results of the lockfiles it keeps.
 
 ## Repository risk scan
 

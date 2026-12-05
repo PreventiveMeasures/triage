@@ -13,7 +13,16 @@ export async function runReapers(reapers: Reapers): Promise<void> {
   if (errors.length > 0) throw new AggregateError(errors, 'Cleanup failed')
 }
 
-export function createReapHandler(reapers: Reapers, { secret = process.env['CRON_SECRET'], isShuttingDown = () => false }: Options = {}) {
+export function createReapHandler(reapers: Reapers, options: Options = {}) {
+  return createCronHandler(async () => {
+    await runReapers(reapers)
+    return { reaped: Object.keys(reapers) }
+  }, 'reap', options)
+}
+
+// A scheduled job's route, as Vercel Cron calls it: GET with `Bearer CRON_SECRET`.
+// Its answer adds what `job` tells to `ok`; a failure is `<name>-failed`.
+export function createCronHandler(job: () => Promise<object>, name: string, { secret = process.env['CRON_SECRET'], isShuttingDown = () => false }: Options = {}) {
   const key = randomBytes(32)
   const hash = (value: string) => createHmac('sha256', key).update(value).digest()
   const expected = secret ? hash(`Bearer ${secret}`) : null
@@ -31,11 +40,11 @@ export function createReapHandler(reapers: Reapers, { secret = process.env['CRON
     if (isShuttingDown()) { send(503, { error: 'shutting-down' }); return }
     const startedAt = Date.now()
     try {
-      await runReapers(reapers)
-      send(200, { ok: true, reaped: Object.keys(reapers), ms: Date.now() - startedAt })
+      const told = await job()
+      send(200, { ok: true, ...told, ms: Date.now() - startedAt })
     } catch (err) {
-      console.error('reap failed:', err)
-      send(500, { error: 'reap-failed' })
+      console.error(`${name} failed:`, err)
+      send(500, { error: `${name}-failed` })
     }
   }
 }
@@ -43,6 +52,14 @@ export function createReapHandler(reapers: Reapers, { secret = process.env['CRON
 // Only top-level servers compose this route. Domain routers stay unaware of
 // other modes, and cleanup uses the stores those servers have already opened.
 export function withReap(next: Handler, reapers: Reapers, options: Options = {}): Handler {
-  const reap = createReapHandler(reapers, options)
-  return (req, res) => req.url?.split('?', 1)[0] === '/api/reap' ? reap(req, res) : next(req, res)
+  return routed(next, '/api/reap', createReapHandler(reapers, options))
 }
+
+export const SCAN_SCHEDULES_CRON_PATH = '/api/cron/scan-schedules'
+
+// Runs due scan schedules (server-managed/scan-schedule-runner.ts).
+export function withScanSchedules(next: Handler, run: () => Promise<object>, options: Options = {}): Handler {
+  return routed(next, SCAN_SCHEDULES_CRON_PATH, createCronHandler(run, 'scan-schedules', options))
+}
+
+const routed = (next: Handler, path: string, handler: Handler): Handler => (req, res) => req.url?.split('?', 1)[0] === path ? handler(req, res) : next(req, res)

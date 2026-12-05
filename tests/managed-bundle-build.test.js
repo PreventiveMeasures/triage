@@ -638,7 +638,7 @@ test('a lockfile’s build, behind no request, gives its slot up to a build aske
   const building = buildRepositoryBundle('test-user', request, asked.signal)
   assert.equal(await settled, 'build-yielded', 'told to yield, for its asker to build again later')
   await assert.rejects(buildRepositoryLockfile(leases, lockfile, new AbortController().signal), { code: 'build-busy' }, 'the slot the build asked for took')
-  assert.deepEqual(leases.claimed, ['dependency-review'], 'refused its slot, the lease not asked for')
+  assert.deepEqual(leases.claimed, ['background'], 'refused its slot, the lease not asked for')
   asked.abort()
   await assert.rejects(building, { code: 'build-cancelled' })
   const stopping = new AbortController()
@@ -664,14 +664,14 @@ test('a build asked for takes this instance’s lockfile build’s lease too: th
       return Promise.resolve()
     } }
   }
-  const yieldedTo = [['claim', 'dependency-review', true], ['release', 'dependency-review'], ['claim', 'test-user', true], ['release', 'test-user']]
+  const yieldedTo = [['claim', 'background', true], ['release', 'background'], ['claim', 'test-user', true], ['release', 'test-user']]
   // While it builds, and while it still asks for its lease.
   for (const building of [true, false]) {
     const leases = store()
     const behind = buildRepositoryLockfile(leases, lockfile, new AbortController().signal).then(() => null, error => error.code)
     if (building) {
       await new Promise(resolve => { setImmediate(resolve) })
-      assert.deepEqual([...leases.held.values()], ['another-user', 'dependency-review'], 'every lease held, one by the build behind no request')
+      assert.deepEqual([...leases.held.values()], ['another-user', 'background'], 'every lease held, one by the build behind no request')
     }
     assert.equal(await withBundleBuildLease(leases, 'test-user', new AbortController().signal, () => Promise.resolve('built')), 'built', 'not refused as busy')
     assert.equal(await behind, 'build-yielded')

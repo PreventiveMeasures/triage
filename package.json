@@ -224,6 +224,7 @@
     "server-managed/repository-risk-stasis.ts",
     "server-managed/repository-risk-turn.ts",
     "server-managed/scan-downloads.ts",
+    "server-managed/scan-schedule-runner.ts",
     "server-managed/scan-schedules.ts",
     "server-managed/session.ts",
     "server-managed/slugs.ts",

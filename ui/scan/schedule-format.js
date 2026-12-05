@@ -117,3 +117,35 @@ const SCHEDULE_ERRORS = {
 }
 
 export const scheduleErrorMessage = (code, status) => SCHEDULE_ERRORS[code] ?? (status ? `HTTP ${status}${code ? `: ${code}` : ''}` : String(code))
+
+// What a run made of a lockfile (server-managed/scan-schedules.ts ScheduleTargetResult).
+const RESULT_STATES = { queued: 'Waiting', running: 'Building', built: 'Built', unchanged: 'Unchanged', skipped: 'Skipped', failed: 'Failed' }
+const RESULT_ERRORS = {
+  'owner-role': 'its owner is no longer a manager or admin',
+  'no-repository': 'the repository isn’t connected, or its owner can no longer read it',
+  'target-scope': 'it is outside the directories its owner can read',
+  'build-scope': 'its entries are outside the directories its owner can read',
+  'github-token-required': 'its owner must sign in with GitHub again',
+  'repository-changed': 'the repository changed while it was built',
+  'no-head': 'the default branch has no commit',
+  'no-lockfile': 'the default branch no longer has it',
+  'no-entries': 'no stasis.config.json beside it lists entries',
+  'gave-up': 'its build was tried 3 times without finishing',
+  'run-failed': 'an unexpected error',
+}
+const SCAN_STATUSES = { unsupported: 'scans not sent: no scan service is connected yet' }
+const shortCommit = commit => commit ? ` at ${commit.slice(0, 7)}` : ''
+
+export function resultLabel(result) {
+  if (!result) return 'Not run yet'
+  const head = `${RESULT_STATES[result.state] ?? result.state}${result.state === 'built' || result.state === 'unchanged' ? shortCommit(result.commit) : ''}`
+  if (result.error) return `${head}: ${RESULT_ERRORS[result.error] ?? result.error}`
+  return result.scanStatus ? `${head} · ${SCAN_STATUSES[result.scanStatus] ?? `scans ${result.scanStatus}`}` : head
+}
+
+// The lockfiles of its latest run, counted by what came of them, in RESULT_STATES' order.
+export function lastRunSummary(targets) {
+  const counts = new Map()
+  for (const { result } of targets) if (result) counts.set(result.state, (counts.get(result.state) ?? 0) + 1)
+  return Object.keys(RESULT_STATES).filter(state => counts.has(state)).map(state => `${counts.get(state)} ${RESULT_STATES[state].toLowerCase()}`).join(' · ')
+}

@@ -17,6 +17,7 @@ For all backend combinations and sharing rules, see [storage separation](../serv
 | Bundle storage | Sourcemaps are stored as Brotli; Stasis archives retain their uploaded bytes; original sizes and hashes remain in Postgres |
 | Derived data | Brotli bundle metadata and gzip report sources are cached in Blob; source caches include the viewer's permissions |
 | Cleanup | Ordinary requests trigger due cleanup, coordinated across instances by a database lease; `GET /api/reap` and the daily 00:00 UTC cron also remain available |
+| Scan schedules | The hourly cron `GET /api/cron/scan-schedules`, and ordinary requests at most every 5 minutes per instance, run due [scheduled scans](../doc/bundles.md#runs) |
 
 The app shares initialization within a function instance and retries failed initialization.
 Requests await their work.
@@ -55,6 +56,10 @@ Results appear as `managed-reaper:` logs under the triggering request, including
 Failures are logged without failing the request.
 This automatic path needs neither `/api/reap` nor `CRON_SECRET`.
 The authenticated cron is still useful when there is no traffic.
+
+Due [scan schedules](../doc/bundles.md#runs) run the same way: behind ordinary requests at most every 5 minutes per instance, a minute after a run that left lockfiles queued, and at the hourly `GET /api/cron/scan-schedules`.
+A run stops starting builds once one could no longer finish within 270 seconds, and later runs take the lockfiles it left.
+Vercel's Hobby plan allows crons once a day at most and refuses an hourly one when deploying: there, remove that cron from `vercel.managed.json`, and schedules run behind traffic alone.
 
 Use `DATABASE_URL` for a shared database, or `MANAGED_DATABASE_URL` for a managed-specific database.
 The global URL cannot be combined with either `MANAGED_DATABASE_URL` or `E2E_DATABASE_URL`.
@@ -104,7 +109,7 @@ Set these variables for each deployment environment:
 | `GITHUB_CLIENT_SECRET` | GitHub login app client secret |
 | `MANAGED_INITIAL_ADMIN_GITHUB_ID` | Optional numeric GitHub ID promoted on login only when that account has No access and is the sole user |
 | `OAUTH_CALLBACK_URL` | HTTPS callback registered with the login app, ending in `/api/oauth/github/callback` |
-| `CRON_SECRET` | Cleanup authorization secret; the endpoint requires `Authorization: Bearer <secret>` |
+| `CRON_SECRET` | Cleanup and scan schedule authorization secret; both cron endpoints require `Authorization: Bearer <secret>` |
 | `MANAGED_REPOSITORY_ACCESS_CACHE_MS` | Optional; how long GitHub's answer on a user's access to a repository is kept for them, per function instance; default `300000` (five minutes), `0` asks GitHub on every request |
 
 The supplied configuration sets `NODEJS_HELPERS=0` to preserve raw request bodies, runs `pnpm build`, and uses `out` as its output directory.
