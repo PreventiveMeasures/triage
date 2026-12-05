@@ -53,6 +53,8 @@
 //        the default branch no pull request merged, with issues, agents' branches and the app agents first | 400/401/403/404/409/429/502
 //   GET /api/admin/repositories/item?repoId=&number= → an issue or pull request, as its popup shows it, with its
 //        description's Markdown | 400/401/403/404/409/429/502
+//   GET /api/admin/repositories/pull?repoId=&number= → a pull request as its diff page shows it: its title, state, author
+//        and branches, and the commits its changes read between, its merge base and its head | 400/401/403/404/409/429/502
 //   GET /api/admin/repositories/pull-dependencies?repoId=&number= → the package versions a pull request's npm, pnpm and
 //        Yarn 1 lockfiles lock that they didn't at its merge base, an update's with those it was, by directory; with review=1, each's
 //        review, where its repository reviews dependencies, with the reader's own draft of it; with review=1&remaining=1, those the
@@ -270,6 +272,7 @@ import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE,
 import { type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
 import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, repositoryAgents } from './repository-agents.ts'
 import { DEPENDENCIES_LABEL, ISSUES_CURSOR, ISSUES_READ_VERSION, OPEN_PULLS_READ, OPEN_PULLS_SIZES, repositoryIssues, repositoryItem, repositoryLabel, repositoryOpenPulls } from './repository-issues.ts'
+import { repositoryPull } from './repository-pull.ts'
 import { type DirectoryDependencies, type GithubAsked, type ListedLockfile, type LockfileRead, type LockfileStore, MAX_LOCKED, PULL_DEPENDENCIES_READ, type PullCommits,
   type PullDependencies,
   type PullDependencyStore, type PullRefs, lockfileFormat, pullDependenciesAt, pullKey, pullRefs } from './pull-dependencies.ts'
@@ -326,6 +329,7 @@ const REPO_TREE_PATH = '/api/admin/repositories/tree'
 const REPO_ISSUES_PATH = '/api/admin/repositories/issues'
 const REPO_AGENTS_PATH = '/api/admin/repositories/agents'
 const REPO_ITEM_PATH = '/api/admin/repositories/item'
+const REPO_PULL_PATH = '/api/admin/repositories/pull'
 const REPO_PULL_DEPENDENCIES_PATH = '/api/admin/repositories/pull-dependencies'
 const REPO_BRANCH_DEPENDENCIES_PATH = '/api/admin/repositories/branch-dependencies'
 const REPO_LOCKFILES_PATH = '/api/admin/repositories/lockfiles'
@@ -2675,6 +2679,18 @@ async function handleRepositoryItem(res: ServerResponse, deps: ManagedHttpDeps, 
   const number = itemNumber(query.get('number'))
   if (repoId === null || number === null) { sendJson(res, 400, { error: 'bad-request' }); return }
   await readWholeRepository(res, deps, cookie, repoId, (fullName, token) => repositoryItem(fullName, token, number), `item\0${ISSUES_READ_VERSION}\0${number}`, true)
+}
+
+// GET /api/admin/repositories/pull: pull request `number`, as its diff page
+// shows it (repository-pull.ts repositoryPull), the commits its changes read
+// between with it. It is the whole repository's (answerWholeRepository),
+// read anew each time, as its head moves with each push: GitHub answers
+// one unchanged as such, without counting it against the reader's rate.
+async function handleRepositoryPull(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const repoId = askedRepoId(query)
+  const number = itemNumber(query.get('number'))
+  if (repoId === null || number === null) { sendJson(res, 400, { error: 'bad-request' }); return }
+  await answerWholeRepository(res, deps, cookie, repoId, async (fullName, token) => ({ value: await repositoryPull(fullName, token, number), kept: false }))
 }
 
 // The issue's or pull request's number `text` names, as GraphQL takes one
@@ -6226,7 +6242,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
   [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
-  [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
+  [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_PATH, handleRepositoryPull], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles],
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],
 ])

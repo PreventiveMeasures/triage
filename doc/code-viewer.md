@@ -38,7 +38,7 @@ Security rules:
 - A non-admin sees only their teams' directory grants and the directories above them needed to reach them.
 - A directory the reader's grants reach only part of lists only its subdirectories to open; reading its files or history is `404 no-directory`.
 - Treemap, Code, Search, Compare, Commits and Replay read a directory only where the grants reach all of it.
-- Issues, Pull requests, Agents, Pulse and Commits' **All branches** need grants that reach the whole repository (`404 no-directory` otherwise).
+- Issues, Pull requests, Agents, Pulse, Commits' **All branches** and a [pull request's changes](#a-pull-requests-changes) need grants that reach the whole repository (`404 no-directory` otherwise).
 - After each GitHub read, both gates are checked again before anything is sent.
 - The server shares what it read from GitHub between readers, but checks each reader's access on every request.
 - When GitHub refuses a later read (the App's permission withdrawn, or the repository or item gone), the shared copy is dropped and the next reader is refused the same way.
@@ -54,7 +54,7 @@ A nonpublic repository is always read with the App's installation.
 | Treemap, Code, Search, Compare, Replay | Works |
 | Commits, a revision's history | Works |
 | Commits, **All branches** and squash merges | Falls back to the revision's own history |
-| Issues, Pull requests, Agents, Pulse | `403 github-token-required` |
+| Issues, Pull requests, Agents, Pulse, a pull request's changes | `403 github-token-required` |
 
 For the App permissions a nonpublic repository needs, see [Issues and pull requests](#issues-and-pull-requests).
 
@@ -108,6 +108,24 @@ Nothing kept is per reader, and every read checks the reader's access before and
 Its Overview lists the files added, removed and changed, and its Code shows them as a diff.
 It shows none of a package's risk, alerts or dependencies.
 Each side picks a branch, a tag or a commit, and **Swap** exchanges them.
+
+## A pull request's changes
+
+`/repo/:repoId/pull/:number` shows a pull request's changes, as GitHub's **Files changed** does, in the viewer an npm package's Review uses, without verdicts or notes.
+No page links to it yet.
+Its header names the repository, the pull request's state, title and number, and links to it on GitHub.
+Above the diff it says who asks to merge how many commits from which branch into which, GitHub's count of lines added and removed, and the comparison's own counts.
+
+It compares the whole repository at two commits:
+
+- The merge base of the pull request's base and head, which GitHub's comparison of the two names (`GET /repos/:repo/compare/:base...:head`, past its first page, so its list of files is not sent).
+- The pull request's head, read from the base repository, so a fork's head opens too, even once the fork is deleted.
+
+`GET /api/admin/repositories/pull?repoId=&number=` answers both commits and what the header shows.
+It needs a grant that reaches the whole repository and a GitHub sign-in, as the Pull requests view does, and on a nonpublic repository the App's Contents and Pull requests read permissions.
+The server stores none of it: it asks GitHub each time, revalidating the answer it last had by its ETag.
+Each commit is then read as Code reads a directory, within the same [limits](#directory-limits), and compared in the browser, which keeps neither once the page is left.
+Within Review's limits (50,000 lines, 2 MiB) every file's diff shows in one scroll; past them, one file at a time.
 
 ## Activity
 

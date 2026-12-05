@@ -7,9 +7,7 @@ import { managedHistory } from './managed-history.js'
 import { showToast } from './toast.js'
 import { allowedReviewVerdicts, isReviewableFile, needsPackageJsonReview, summarizeReview } from '../../common/dependency-reviews.js'
 import { bundleComparisonDiff } from './bundle-comparison.js'
-import { comparisonFileList, withinComparisonLimits } from './bundle-compare-files.js'
-import { buildBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
-import { unifiedSections } from './bundle-compare-unified.js'
+import { reviewLayout } from './review-layout.js'
 import { reviewTitle, sameReviewContext, selectReviewOnOpen, takeReviewSelection } from './npm-review-presentation.js'
 import { renderReview } from './npm-review-view.js'
 import { reviewView } from './bundle-compare-prefs.js'
@@ -19,7 +17,6 @@ import './mode-switch.js'
 // A review's entries where none is shown, the same each time (`_summary`).
 const NO_ENTRIES = Object.freeze([])
 
-export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
 export const EMPTY_REVIEW_BASE = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
 // A review's context: its version, as `patch` changes it where given,
 // against `base` or none, each as its patch changes it where it is so
@@ -194,15 +191,13 @@ export const ReviewTab = Base => class extends Base {
     if (key === this._key) return
     this._restart()
     this._context = context; this._diff = diff
-    const files = comparisonFileList(base, this._other, this._diff)
-    this._files = orderedComparisonFiles(buildBundleSourceTree(files.map(file => file.path)))
+    const { files, order, sections, mode } = reviewLayout(base, this._other, this._diff)
+    this._files = order
     const nonText = new Set(files.filter(file => !isReviewableFile(file.before, file.after)).map(file => file.path))
     this._nonTextFiles = this._files.filter(path => nonText.has(path))
-    // The whole diff in the tree's order, where it is of text alone, as the
-    // Files rail copies it: its sections, and its text once it is asked for.
-    const byPath = new Map(files.map(file => [file.path, file]))
-    this._unified = unifiedSections(this._files.map(path => byPath.get(path))); this._unifiedText = null
-    this._mode = withinComparisonLimits(files, REVIEW_DISPLAY_LIMITS) ? 'diff' : 'code'
+    // The whole diff's sections, and its text once the Files rail copies it.
+    this._unified = sections; this._unifiedText = null
+    this._mode = mode
     this._key = key; this._teams = []; this._reviews = []; this._selectedTeams = new Set(); this._additionalTeams = new Map()
     this._selectedReview = null; this._continuation = null; this._editors.clear(); this._path = this._files[0] ?? null; this._panel = null; this._notice = ''
     this._resetEditor(this._path); this._saving = false

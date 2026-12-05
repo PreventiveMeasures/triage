@@ -30,13 +30,13 @@ import { createClient } from '@preventive/upstream/github.js'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { USER_AGENT, githubJson, repoApi } from './github-requests.ts'
 import { branchName } from './bundle-build.ts'
-import { SHA } from './github-values.ts'
 import { compareVersions, isExactVersion } from '@preventive/upstream/semver.js'
 import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
 import { eachOf } from './queue.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
+import { mergeBaseOf, readPull } from './repository-pull.ts'
 
 // The files of a pull request read from its own list past those compared,
 // FILES_PAGE a page, as many as GitHub lists (3,000).
@@ -163,14 +163,7 @@ export interface PullCommits extends PullRefs { base: string; head: string }
 export const pullRefs = (base: unknown, head: unknown, fork?: unknown): PullRefs =>
   ({ ...branchName(base) ? { baseRef: base } : {}, ...branchName(head) ? { headRef: head } : {}, ...fork === true ? { fork } : {} })
 async function pullCommits(fullName: string, token: string, number: number, fetchImpl: typeof fetch): Promise<PullCommits> {
-  const pull = await githubJson(`${repoApi(fullName)}/pulls/${number}`, token, fetchImpl) as
-    { number?: unknown; state?: unknown; base?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null }
-      head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null } } | null
-  const base = pull?.base?.sha, head = pull?.head?.sha, repo = pull?.base?.repo?.full_name
-  if (pull?.number !== number || typeof base !== 'string' || !SHA.test(base) || typeof head !== 'string' || !SHA.test(head)
-    || typeof repo !== 'string' || repo.toLowerCase() !== fullName.toLowerCase()) throw new GithubApiError(502, 'github-malformed')
-  const from = pull.head?.repo?.full_name
-  const own = typeof from === 'string' && from.toLowerCase() === repo.toLowerCase()
+  const { pull, base, head, own } = await readPull(fullName, token, number, fetchImpl)
   return { base, head, ...pullRefs(pull.base?.ref, own ? pull.head?.ref : undefined, pull.state === 'open' && !own) }
 }
 
@@ -182,8 +175,7 @@ async function pullCommits(fullName: string, token: string, number: number, fetc
 async function pullFiles(fullName: string, token: string, number: number, base: string, head: string, fetchImpl: typeof fetch,
   current: () => Promise<boolean>) {
   const compared = await githubJson(`${repoApi(fullName)}/compare/${base}...${head}?per_page=1`, token, fetchImpl) as { merge_base_commit?: { sha?: unknown } } | null
-  const mergeBase = compared?.merge_base_commit?.sha
-  if (typeof mergeBase !== 'string' || !SHA.test(mergeBase)) throw new GithubApiError(502, 'github-malformed')
+  const mergeBase = mergeBaseOf(compared)
   const { files, more } = commitChanges(compared)
   if (!more) return { mergeBase, files, cut: false }
   if (!await current()) return null

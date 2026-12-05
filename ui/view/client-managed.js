@@ -78,6 +78,7 @@ export async function prefetchActivity(repoId, tab, options) {
 export function fetchRepositoryAgents(...args) { return callKnowing('fetchRepositoryAgents', args) }
 export function fetchRepositoryIssues(...args) { return callKnowing('fetchRepositoryIssues', args) }
 export function fetchRepositoryItem(...args) { return callKnowing('fetchRepositoryItem', args) }
+export function fetchRepositoryPull(...args) { return callKnowing('fetchRepositoryPull', args) }
 export function fetchPullDependencies(...args) { return call('fetchPullDependencies', args) }
 export function fetchPullDependenciesOf(...args) { return call('fetchPullDependenciesOf', args) }
 export function fetchBundleDependencyReview(...args) { return call('fetchBundleDependencyReview', args) }

@@ -89,6 +89,7 @@ Build the UI with `pnpm build` before starting a managed or combined server.
 | `/team/:team/bundle/:bundle[/:tab]` | A team's bundle |
 | `/manage/bundle/:bundle[/:tab]` | A bundle with no accessible team (manager or admin) |
 | `/repo/:repoId[/:commit[/:tab[/:subtab]]][?path=:dir]` | A repository directory at its default branch or a commit, on Code, Search, Treemap, Compare, or an Activity view (`commits`, `issues`, `pulls`, `agents`, `pulse`, `replay`); a view's pick past its first is a sub-tab: `issues/closed`, `pulls/closed`, `agents/:agent`, `pulse/{week,quarter,year}`, `replay/{100,1000}` |
+| `/repo/:repoId/pull/:number` | A pull request's changes, from where it left its base to its head (not linked from other pages yet) |
 | `/npm[/:name[@:version][/:tab]]` | npm package lookup, or a version; `:version` may be a dist-tag |
 | `/npm/:name@:version/review[/:base@:baseVersion]` | Review a package, or an update from a base version |
 | `/manage[/{bundle,scans,report,history}]` | Manage overview, Bundles, Scans, Reports, Activity history (`?actor=:login` filters it) |
@@ -98,7 +99,7 @@ Build the UI with `pnpm build` before starting a managed or combined server.
 | `/my/{profile,reviews}` | Profile and linked GitHub accounts, My reviews |
 
 On bundle, repository and npm version pages, `…/code/:file` opens Code at a file, and `…/compare[/:other[/code]]` opens Compare with another bundle, commit or version.
-A review's URL also says how its diff is drawn: `?hide=whitespace`, `?hide=type-only` or `?hide=whitespace,type-only` hides those changes, and `?pretty=on` pretty-prints, or `?pretty=folded` for JSON's folded layout, which then folds every JSON file, offered by its toggle or not.
+A review's URL, and a pull request's changes', also says how its diff is drawn: `?hide=whitespace`, `?hide=type-only` or `?hide=whitespace,type-only` hides those changes, and `?pretty=on` pretty-prints, or `?pretty=folded` for JSON's folded layout, which then folds every JSON file, offered by its toggle or not.
 Pressing a toggle replaces the URL, the review's own pickers and the Review tab keep the settings, and a review URL without them opens with them off.
 A value the page doesn't know is left out rather than refusing the link.
 Older names still open: `/diff` opens Code, `history` opens Commits, `/manage/code/` links open the `/repo/` page, and `/manage/risk` and `/manage/repositories/risk` open `/manage/risk/team`.
