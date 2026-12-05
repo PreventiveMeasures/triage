@@ -1,8 +1,5 @@
-// Aggregated entry point for `/ui` consumers — the UI layer imports
-// every client API through here so the module boundary is one line in
-// `index.js` instead of dozens of deep reaches into individual files.
-// Only the exports actually used by `/ui` are re-exported; tests and
-// sibling client modules keep importing the source modules directly.
+// The UI's single entry point into client/. Only what `/ui` uses is
+// re-exported; tests and client modules import the source modules directly.
 
 export {
   bundleFindingsWalk,

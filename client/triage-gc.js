@@ -1,53 +1,15 @@
-// Triage garbage collection + pre-deletion impact analysis. Split
-// from `client/triage.js` so the persistence + cross-tab-sync core
-// stays focused on the load/save path; the report-delete flows reach
-// here for the analyzer + the GC pass.
-//
-// Surface:
-//   - analyzeTriageImpact(deletedReportNames) → { orphanedCount, sharedCount }
-//     Pre-deletion question: of the persisted triage entries
-//     attached to the to-be-deleted reports, how many won't be
-//     reachable from any remaining report (orphaned) vs. would
-//     survive via another report (shared). Drives the leave-
-//     workspace / delete-report dialogs' triage section.
-//   - pruneOrphanTriage() → void
-//     GC pass: walks every OPFS report, builds the reachable
-//     id set, drops any persisted triage entry (markers /
-//     triageState / comments / fixes / per-report ignores)
-//     whose id isn't in the set. Persists via saveTriage when
-//     anything changed.
+// Triage garbage collection and the pre-deletion impact analysis, for the
+// report-delete flows.
 import { state } from './state.ts'
 import { bucketOf, isReportIgnored, patchEntry, setReportIgnored } from './triage-entry.ts'
 import { SESSION_ID_RE, saveTriage } from './triage.js'
 import { listFiles, readFile } from './storage.js'
 import { loadFindings } from '@preventive/report'
 
-// Walk every OPFS-stored report in `names`, parse it, and return
-// the union of finding ids reachable from those reports. Reads through
-// the report library (`loadFindings`: native JSON with the markdown
-// fallbacks, dedup-group entries flattened, and findings without an
-// exporter-stamped `id` given one derived from the same fingerprint
-// the analyzer would compute, so triage stamped during a previous
-// session keeps matching).
-//
-// A `readFile` failure is propagated rather than swallowed —
-// `pruneOrphanTriage` keys its destructive decision on this set,
-// and silently treating an unreadable file as "empty" would
-// over-classify every triage id on that report as orphaned and
-// wipe it on the next prune. Caller-side `try/catch` lets the
-// dialog flow surface the error or skip the GC pass instead of
-// committing a partial wipe.
-//
-// Exception: a "file not found" error is treated as a benign race
-// (e.g., a sibling tab's `deleteFile` landing between our
-// `listFiles` enumeration and the `readFile` for that entry).
-// Skip the name and keep going — the missing file genuinely has
-// no findings reachable from it, so dropping it from the
-// reachable-id walk is correct. Other I/O errors (corrupt blob,
-// decompression failure, permission issues) still propagate.
+// Read failures propagate: pruning keys a destructive decision on these ids,
+// and an unreadable report would orphan all of its triage. Only a file
+// deleted since `listFiles` (say, by a sibling tab) is skipped.
 function isReadFileNotFound(err) {
-  // OPFS path → DOMException with name 'NotFoundError'.
-  // localStorage fallback → plain Error('File not found: <name>').
   return err?.name === 'NotFoundError'
     || (typeof err?.message === 'string' && err.message.startsWith('File not found:'))
 }
@@ -62,10 +24,7 @@ async function collectReachableIds(names) {
       throw new Error(`Failed to read ${name}: ${err.message}`, { cause: err })
     }
     if (content == null) continue
-    // A report the library can't read (malformed list, not a report)
-    // is skipped, not fatal: this set keys pruneOrphanTriage's
-    // destructive decision and the delete-report dialog, and one bad
-    // file on disk must not block either.
+    // A file that isn't a report is skipped, so it can't block deletion.
     const report = await loadFindings(content)
     if (!report) continue
     for (const f of report.findings) if (f.id) ids.add(f.id)
@@ -73,13 +32,7 @@ async function collectReachableIds(names) {
   return ids
 }
 
-// Snapshot the persisted ids carried by the in-memory state.
-// "Persisted" here = anything that round-trips through
-// localStorage on saveTriage (markers / triageState / comments /
-// fixes / per-report ignores), keyed by the finding's stable
-// uuid. Session-only numeric `_id`s are excluded because they
-// don't survive a reload and shouldn't drive the analyze /
-// prune decisions.
+// Session-only ids don't survive a reload, so they never count.
 function collectPersistedTriageIds() {
   const ids = new Set()
   for (const id of state.triage.keys()) {
@@ -88,33 +41,15 @@ function collectPersistedTriageIds() {
   return ids
 }
 
-// Pre-deletion impact analysis: count how many persisted triage
-// entries are attached to the to-be-deleted reports AND categorize
-// each as either "orphaned" (won't be reachable from any remaining
-// report) or "shared" (also lives on a report we're keeping).
-// Drives the leave-workspace / delete-report dialogs' triage
-// section — "no triage attached" / "all shared" / "ask what to do
-// with orphans".
-//
-// Optimization: short-circuits when there's no persisted triage at
-// all, or when none of the persisted ids match the deleted reports
-// — both common cases skip the (potentially large) kept-side parse.
-//
-// Throws on `listFiles` / `readFile` failure. Pre-fix, a transient
-// OPFS error swallowed the kept-side parse and silently treated
-// every overlapping id as orphaned — the dialog would then offer a
-// "wipe N orphans" choice that didn't reflect reality, and a
-// follow-up `pruneOrphanTriage` would commit a destructive wipe
-// against an empty reachable set. Surface the failure so the
-// sidebar handler can alert the user and refuse to open the
-// dialog instead.
+// Of the persisted triage on the reports to delete, how much no kept report
+// reaches (orphaned) and how much one does (shared). Throws on read failure,
+// so the dialog never offers to wipe orphans it miscounted.
 export async function analyzeTriageImpact(deletedReportNames) {
   const persisted = collectPersistedTriageIds()
   if (persisted.size === 0) return { orphanedCount: 0, sharedCount: 0 }
   const deletedIds = await collectReachableIds(deletedReportNames)
-  const persistedInDeleted = new Set()
-  for (const id of persisted) if (deletedIds.has(id)) persistedInDeleted.add(id)
-  if (persistedInDeleted.size === 0) return { orphanedCount: 0, sharedCount: 0 }
+  const persistedInDeleted = [...persisted].filter((id) => deletedIds.has(id))
+  if (persistedInDeleted.length === 0) return { orphanedCount: 0, sharedCount: 0 }
   const allFiles = await listFiles()
   const deletedSet = new Set(deletedReportNames)
   const keptFiles = allFiles.filter((n) => !deletedSet.has(n))
@@ -128,51 +63,11 @@ export async function analyzeTriageImpact(deletedReportNames) {
   return { orphanedCount, sharedCount }
 }
 
-// GC the persisted triage blob: drop any entry whose finding-id no
-// longer matches a finding in any OPFS-stored report (and any
-// per-report ignore whose report file is gone OR whose id is
-// otherwise unreachable). Called by the report-delete flows
-// (`deleteCurrent` and `leaveWorkspace` in delete mode, only when
-// the user picked "wipe") AFTER the OPFS removal lands so the
-// union of remaining files reflects the post-deletion state.
-//
-// Session-only numeric ids are left alone in every collection —
-// those belong to the currently-loaded report's id-less findings
-// (which never round-trip to localStorage anyway) and the legacy
-// pre-uuid migration path; touching them here would wipe the
-// active tab's in-flight triage.
-//
-// Two correctness guards that the audit flagged (round-1 review):
-//
-//   * Throws on `listFiles` / `readFile` failure rather than
-//     falling through to an empty `reachable` set. Pre-fix, a
-//     transient OPFS error wiped every persisted triage entry and
-//     propagated the loss to peers via `saveTriage`'s
-//     `triageSync.notify()`. Surface the failure so the caller
-//     can warn the user; orphans get to stay until the next clean
-//     prune.
-//
-//   * Snapshots the persisted keys synchronously BEFORE any await,
-//     and only deletes entries whose key was IN the snapshot.
-//     Concurrent saveTriage calls (own-tab user actions, or
-//     cross-tab `storage` events that hit `reloadTriageFromStorage`
-//     → `applyTriageEntries`) can add fresh entries to `state.*`
-//     during the OPFS walk; without the snapshot guard those new
-//     entries would race the reachable-id set we computed seconds
-//     earlier (their id may not be in `reachable`) and the prune
-//     would wipe them. The snapshot pins what THIS prune saw and
-//     leaves anything added since alone — that entry will be
-//     re-evaluated by the next prune against a fresh reachable
-//     set.
-//
-// No-op when nothing was orphaned; saveTriage is the single write
-// point (notifies the cross-tab `storage` listener AND the sync
-// layer, same as a user-driven triage edit).
+// Drops triage (and report ignores) no stored report reaches, after the
+// delete lands. Session-only ids stay. Throws on read failure, as an empty
+// reachable set would wipe every entry and sync the loss to peers.
 export async function pruneOrphanTriage() {
-  // Snapshot synchronously BEFORE the await. See doc-block above.
-  // `snapIds` pins the per-finding fields; `snapIgnored` pins the
-  // (id, reportName) ignore pairs so the per-report prune below only
-  // touches what THIS pass saw.
+  // Snapshot before awaiting: entries added meanwhile wait for the next prune.
   const snapIds = new Set(state.triage.keys())
   const snapIgnored = []
   for (const [id, entry] of state.triage) {
@@ -187,17 +82,9 @@ export async function pruneOrphanTriage() {
   for (const id of snapIds) {
     if (SESSION_ID_RE.test(id)) continue
     if (reachable.has(id)) continue
-    // Re-read so a cross-tab storage event that already dropped the
-    // entry between our snapshot and our mutation is a no-op — and
-    // `patchEntry`'s own value-change gate keeps `changed` honest so
-    // a pure-no-op prune doesn't pointlessly persist. The per-finding
-    // fields go; any ignoredReports for an unreachable id are cleared
-    // by the per-report pass below (reachable.has(id) is false there).
+    // Re-read: another tab may have dropped it since. Ignores go below.
     const cur = state.triage.get(id)
-    // `flagged !== undefined` so a flag-only orphan (true OR the false
-    // tombstone) is detected as prunable. The tombstone is kept while
-    // the finding is reachable, but an orphaned id is gone for good, so
-    // collecting it matches how color/comment/fix orphans are pruned.
+    // A flag-only orphan counts too, `false` tombstone included.
     if (!cur || !(cur.color || bucketOf(cur) || cur.comment || cur.fix || cur.flagged !== undefined)) continue
     if (patchEntry(state.triage, id, { color: undefined, triage: undefined, comment: undefined, fix: undefined, flagged: undefined, deleted: undefined })) {
       changed = true
@@ -209,6 +96,5 @@ export async function pruneOrphanTriage() {
     if (!isReportIgnored(state.triage, id, report)) continue
     if (setReportIgnored(state.triage, id, report, false)) changed = true
   }
-  if (!changed) return
-  await saveTriage()
+  if (changed) await saveTriage()
 }

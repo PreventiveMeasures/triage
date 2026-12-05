@@ -1,31 +1,14 @@
 import { state } from './state.ts'
 
-// Helpers that build per-finding metadata maps for conflict-resolution
-// dialogs (workspace-import + the report-attach hydration path). The
-// dialog UI itself lives in `ui/view/triage-conflict-dialog.js`; this
-// module is the headless data-shaping side so the same logic is
-// reachable from tests and from any future non-DOM consumer.
+// Per-finding metadata for the triage conflict dialogs.
 
-// First non-empty trimmed line of a description — the dialog shows
-// it as a one-line preview per finding so the user can identify the
-// row at a glance.
 export function firstDescriptionLine(text) {
   if (!text) return ''
-  for (const line of text.split('\n')) {
-    if (line.trim()) return line.trim()
-  }
-  return ''
+  return text.split('\n').find((line) => line.trim())?.trim() ?? ''
 }
 
-// Build `id → { severity, file, line, description }` for the
-// conflicting ids by walking every report loaded into `state.reports`.
-// Used by the hydration-conflict path: `state.reports` is already
-// populated when a report-attach surfaces a conflict, so re-parsing
-// raw report content (the workspace-import side) isn't needed.
-//
-// Terminates early once every wanted id has a lookup entry — most
-// reports won't contribute, so a large workspace doesn't pay for
-// unnecessary walks.
+// `id → { severity, file, line, description }` for the conflicting ids,
+// from the reports already loaded.
 export function buildFindingLookupForLoadedReports(conflicts) {
   const wanted = new Set(conflicts.map((c) => c.id))
   const lookup = new Map()
@@ -40,7 +23,6 @@ export function buildFindingLookupForLoadedReports(conflicts) {
           line: f.line,
           description: firstDescriptionLine(f.description),
         })
-        // Returning here unwinds all three nested loops at once.
         if (lookup.size === wanted.size) return lookup
       }
     }

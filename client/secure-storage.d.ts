@@ -1,6 +1,4 @@
-// Hand-written type surface for `client/secure-storage.js`. Mirrors
-// the `triage.d.ts` / `workspaces.d.ts` pattern so the JS source
-// stays untouched while TypeScript consumers (state.ts) get types.
+// Hand-written types for `client/secure-storage.js`.
 
 export const SECURE_KEYS: readonly string[]
 

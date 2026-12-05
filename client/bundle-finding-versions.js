@@ -1,35 +1,10 @@
-// Per-version sub-bucket helpers for the cross-report Packages
-// view. Each package bucket in `bundle-finding-index.js` carries a
-// `byVersion: Map<version | null, subBucket>` so the same package
-// installed at multiple versions (pnpm's `.pnpm/<name>@<version>/`
-// shape) surfaces as separate rows in the UI. `null` is the
-// "unknown" slot — used for plain `node_modules/<pkg>/` paths
-// where pnpm's version-encoded directory is absent.
-//
-// The helpers below own all reads / writes of `byVersion`. They
-// live in their own module so the main index file (already at the
-// lint line ceiling) can focus on the top-level hash / package /
-// repo book-keeping; `findingDedupeKey` is threaded in from the
-// index module to avoid a circular import. This module also hosts
-// `isPlaceholderNpmPackage` — the shared npm-stamp sentinel check used
-// by `packageVersionOf` here and `packageOf` in the index, and
-// re-exported to the finding card via `#client/index.js`.
+// Bucket and per-version helpers for bundle-finding-index.js. Each package
+// bucket's `byVersion` maps a version (null when unknown) to a sub-bucket.
+// `keyOf` (the index's dedupe key) is passed in to avoid a circular import.
 
-// The analyzer stamps `package.npm = { name: 'solidity-bundle', version:
-// '0.0.0' }` as a synthetic placeholder on findings whose upstream npm
-// package it couldn't determine. It's not a real registry entry, so
-// callers treat a placeholder stamp as if it were absent: the Packages
-// view falls back to file-path extraction (and drops the finding when
-// the path is own-source) instead of opening a `solidity-bundle` row,
-// and the finding card's npm chip renders nothing instead of linking to
-// a 404 npm page.
-//
-// `solidity-bundle` is the sentinel NAME; the version is the analyzer's
-// `0.0.0` default, but `package.npm.version` is documented optional (see
-// the finding shape note in the index), so an absent / empty version
-// under that name is treated as the placeholder too. A genuine
-// `solidity-bundle` release at a real, concrete version is NOT
-// suppressed — only the can't-determine sentinel is.
+// `solidity-bundle@0.0.0` (or with no version) is the analyzer's "couldn't
+// determine the package" stamp, treated as absent. A real release of that
+// name at a concrete version is not.
 const PLACEHOLDER_NPM_NAME = 'solidity-bundle'
 const PLACEHOLDER_NPM_VERSION = '0.0.0'
 export function isPlaceholderNpmPackage(npm) {
@@ -38,21 +13,9 @@ export function isPlaceholderNpmPackage(npm) {
   return !version || version === PLACEHOLDER_NPM_VERSION
 }
 
-// Version extractor — prefers the analyzer-stamped
-// `f.package.npm.version` (the report finding shape carries
-// `package: { npm: { name, version? } }` when the analyzer can
-// identify the upstream package), unless that stamp is the
-// "couldn't determine" placeholder above. Falls back to pnpm's
-// `.pnpm/<encoded-name>@<version>/node_modules/<name>/...` shape on
-// `f.file`. Scoped names are encoded with `+` (e.g. `@scope/name` →
-// `@scope+name`), and a `_<peer-deps>` suffix may follow the version
-// when pnpm pinned a peer-dep variant (e.g. `foo@1.2.3_react@18.0.0`).
-// Peer-dep stripping has to happen BEFORE the last-`@` split —
-// otherwise `lastIndexOf('@')` finds the peer's own `@`, not the
-// package's, and the version comes back as the peer-dep major.
-// Returns null when neither signal is available (plain
-// `node_modules/<pkg>/` paths with no stamped version); the Packages
-// view treats null as a single unversioned bucket.
+// The stamped `package.npm.version` (unless placeholder), else the version in
+// pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null.
+// The peer-dep suffix is cut first, or the last `@` would be the peer's.
 export function packageVersionOf(f) {
   const npm = f?.package?.npm
   const stamped = npm?.version
@@ -70,23 +33,14 @@ export function packageVersionOf(f) {
   return version || null
 }
 
-// Shared bucket primitives. The package, repo, and per-version buckets
-// all carry the same `{ keys, findings, files, reports, _keyReports }`
-// shape: `keys`/`findings`/`files` are the public index, `_keyReports`
-// maps each dedupe key to the set of reports that contributed it (so a
-// prune can drop a key precisely), and `reports` is the recomputed
-// union. Centralised here so the index module and this one share one
-// implementation. (The byHash bucket has a different shape and is not
-// covered.)
+// Package, repo and per-version buckets: `_keyReports` maps each dedupe key
+// to its contributing reports, and `reports` is their recomputed union.
 export function newBucket() {
   return { keys: new Set(), findings: [], files: new Map(), reports: new Set(), _keyReports: new Map() }
 }
 
-// Add finding `f` (dedupe `key`, from report `name`) to `bucket`.
-// Returns `wasNewReport` — whether `name` is a freshly contributing
-// report for `key` — so callers can fire a repaint even when the key
-// itself already existed. The finding / file lists only grow on a
-// genuinely new key. Audit round-12 M-A.
+// True when `name` newly contributes `key`, even if the key already existed,
+// so callers repaint on new attribution too.
 export function addFindingToBucket(bucket, key, name, f) {
   bucket.reports.add(name)
   let krSet = bucket._keyReports.get(key)
@@ -101,10 +55,7 @@ export function addFindingToBucket(bucket, key, name, f) {
   return wasNewReport
 }
 
-// Remove dedupe `key` (contributed from `file`) from `bucket`'s public
-// index — `_keyReports`, `keys`, `findings`, and the per-file list.
-// `keyOf` resolves a finding back to its dedupe key. The caller decides
-// whether the bucket is now empty and recomputes `reports`.
+// The caller decides whether the bucket is now empty and recomputes `reports`.
 export function dropKeyFromBucket(bucket, key, file, keyOf) {
   bucket._keyReports.delete(key)
   bucket.keys.delete(key)
@@ -117,9 +68,7 @@ export function dropKeyFromBucket(bucket, key, file, keyOf) {
   if (fileList.length === 0) bucket.files.delete(file)
 }
 
-// Recompute a bucket's public `reports` set as the union of every
-// surviving `_keyReports` entry. Cheaper to recompute on prune than to
-// maintain a refcount.
+// Cheaper to recompute on prune than to maintain a refcount.
 export function recomputeBucketReports(bucket) {
   const stillContributing = new Set()
   for (const set of bucket._keyReports.values()) {
@@ -128,30 +77,15 @@ export function recomputeBucketReports(bucket) {
   bucket.reports = stillContributing
 }
 
-// Per-version sub-bucket update — independent dedup so the same
-// finding observed against two different installations (pnpm picked
-// v1 in one report, v2 in another) surfaces under each version
-// instead of collapsing. The top-level `keys` Set in the parent
-// `indexFindingByPackage` still dedupes the aggregate; in practice
-// file paths differ across versions (`.pnpm/foo@1.0.0/...` vs
-// `.pnpm/foo@2.0.0/...`) so the two counts align.
+// Deduped per version, so one finding seen at two installed versions shows
+// under each.
 export function indexFindingByVersion(pBucket, version, f, key, name) {
   let vBucket = pBucket.byVersion.get(version)
-  if (!vBucket) {
-    vBucket = newBucket()
-    pBucket.byVersion.set(version, vBucket)
-  }
+  if (!vBucket) pBucket.byVersion.set(version, vBucket = newBucket())
   addFindingToBucket(vBucket, key, name, f)
 }
 
-// Drop one `(version, key, file, report)` slice from a package's
-// per-version sub-bucket. An emptied slot is removed entirely so
-// the Packages view doesn't surface a phantom version with zero
-// findings; otherwise the public `reports` Set is recomputed
-// against the surviving `_keyReports` entries. `keyOf` resolves a
-// finding back to its dedupe key — passed in from the parent
-// module so this file doesn't reach back into the index's private
-// helpers.
+// An emptied version slot is removed, so no phantom zero-finding version shows.
 export function pruneVersionSlot(pBucket, version, key, file, name, keyOf) {
   const vBucket = pBucket.byVersion.get(version)
   if (!vBucket) return
@@ -167,14 +101,9 @@ export function pruneVersionSlot(pBucket, version, key, file, name, keyOf) {
   recomputeBucketReports(vBucket)
 }
 
-// Semver-ish descending comparator — `1.10.0` ranks above `1.2.0`
-// (numeric segments compare numerically), versions WITHOUT a
-// pre-release tag rank above those WITH one (so `1.0.0` beats
-// `1.0.0-beta.2`), and `null` (unknown version from a plain
-// `node_modules/<pkg>/` install) sorts last. Non-numeric segments
-// fall back to localeCompare so weird tags still order
-// deterministically. Used by the Packages view to pick the
-// "latest" row for a multi-version package.
+// Semver-ish, descending: numeric segments compare numerically, a release
+// beats its pre-releases, null (unknown) sorts last, and anything else falls
+// back to localeCompare.
 export function compareVersionsDesc(a, b) {
   if (a === b) return 0
   if (a === null) return 1
