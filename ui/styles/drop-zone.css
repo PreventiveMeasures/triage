@@ -359,11 +359,12 @@
 
 /* Its main button, its findings, at its end, set apart from its other
    links: opened from anywhere on the card but those. As wide on every card,
-   its progress under its name and count where it was read, the chevron
-   beside both. As tall as the card's content and its links' columns,
-   reaching as they do into its padding, so the card is no taller for it. */
+   its findings' progress at the end of its name and count where it was read,
+   its issues' and pull requests' under them, the chevron beside both. As
+   tall as the card's content and its links' columns, reaching as they do
+   into its padding, so the card is no taller for it. */
 .managed-team-findings {
-  display: grid; grid-template-columns: auto 1fr auto; align-content: center; align-items: center; gap: 0 .45rem;
+  display: grid; grid-template-columns: auto 1fr auto auto; align-content: center; align-items: center; gap: 0 .45rem;
   flex-shrink: 0; align-self: stretch;
   width: 17.5rem;
   margin-block: -.375rem; margin-left: 1.9375rem;
@@ -374,24 +375,24 @@
 
   &::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius, 10px); }
   & > .n { justify-self: start; padding: .2rem .45rem; font-size: .6875rem; }
-  & > svg { grid-area: 1 / 3 / span 2; color: var(--muted); }
+  & > .managed-progress-item { grid-area: 1 / 3; }
+  & > svg { grid-area: 1 / 4 / span 2; color: var(--muted); }
 }
 
-/* Its progress: a kind each, its icon, its meter and its done of its total,
-   on one line, apart by its margin, not a gap, so a button of none centers
-   its name as before. */
+/* Its issues' and pull requests' progress: a kind each, its icon, its meter
+   and its done of its total, on one line, apart by its margin, not a gap,
+   so a button of none centers its name as before. */
 .managed-team-progress {
   display: flex; align-items: center; gap: .875rem;
-  grid-area: 2 / 1 / auto / span 2;
+  grid-area: 2 / 1 / auto / span 3;
   min-width: 0; overflow: hidden;
   margin-top: .4375rem;
-  color: var(--muted);
-  font-size: .6875rem; font-weight: 500; line-height: 1.2;
 }
 
 .managed-progress-item {
   display: inline-flex; align-items: center; gap: .3125rem;
-  white-space: nowrap;
+  color: var(--muted);
+  font-size: .6875rem; font-weight: 500; line-height: 1.2; white-space: nowrap;
 
   & .managed-progress-meter { width: 1.25rem; flex-shrink: 0; }
   & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }

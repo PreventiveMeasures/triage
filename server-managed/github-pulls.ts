@@ -1,7 +1,9 @@
-import { type GithubFixRef, type GithubFixResult, type GithubFixStatus, githubIssueClosedReason, isGithubRepoName, parseGithubFixUrl } from '../common/github-pr.ts'
+import { type GithubFixRef, type GithubFixResult, type GithubFixStatus, githubIssueClosedReason, parseGithubFixUrl } from '../common/github-pr.ts'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { ManagedIssue } from './managed-issues.ts'
+import type { RepositoryAlias } from './repository-aliases.ts'
+import { allowedRepositories, workspaceRepositories } from './workspace-repositories.ts'
 import { type GithubMetadata, type GithubRepositoryVisibility, githubFixKey } from './github-metadata.ts'
 import { ensureUserAccessToken } from './github-oauth.ts'
 import { GITHUB_API, githubHeaders, repoApi } from './github-requests.ts'
@@ -30,10 +32,6 @@ type RepositoryAccessContext = {
   includePrivateList?: boolean
 }
 
-// The workspace's repositories GitHub can name, by their lowercased names.
-export function allowedRepositories(snapshot: TeamReportAccessSnapshot): Map<string, Repository> {
-  return new Map(snapshot.repositories.filter(repo => isGithubRepoName(repo.github)).map(repo => [repo.github.toLowerCase(), repo]))
-}
 
 // `fetchImpl`, each request of it cut short at `signal`, and none started past it.
 export function deadlineFetch(fetchImpl: typeof fetch, signal: AbortSignal): typeof fetch {
@@ -182,7 +180,7 @@ function readsOf<Entry extends [string, GithubFixRef]>(entries: Entry[], metadat
 // Shared private metadata also requires this viewer's live GitHub access,
 // including for admins. Only recently verified public repos skip that check.
 export async function lookupFixes(config: ManagedConfig, db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: string[], fetchImpl: typeof fetch = globalThis.fetch): Promise<GithubFixResult[]> {
-  const allowed = allowedRepositories(snapshot)
+  const allowed = await workspaceRepositories(db, snapshot)
   const jobs = new Map<string, GithubFixRef>()
   const keys = urls.map(url => {
     const found = allowedFixRef(allowed, url)
@@ -262,19 +260,26 @@ function allowedFixRef(allowed: Map<string, Repository>, url: string | null) {
 export type CachedFixStatus = { kind: GithubFixRef['kind']; status: GithubFixStatus }
 
 // The status each of `urls` naming a workspace repository's issue or pull
-// request had when GitHub was last read for it (lookupFixes), by its cache
-// key, so that one item linked by several URLs or teams is one; GitHub is not
-// asked, and an item never read is left out. Only the status is told, never
-// a title or description.
-export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly string[]): Promise<Map<string, CachedFixStatus>> {
-  const allowed = allowedRepositories(snapshot)
-  const kinds = new Map<string, GithubFixRef['kind']>()
+// request (under any of its names, allowedRepositories with `aliases`) had
+// when GitHub was last read for it (lookupFixes), by the item: its
+// repository's ID and its number, which an issue and a pull request share,
+// so that one item linked by several URLs, findings or teams is one, a pull
+// request's read where it was read as either. GitHub is not asked, and an
+// item never read is left out. Only the status is told, never a title or
+// description.
+export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly string[], aliases: readonly RepositoryAlias[] = []): Promise<Map<string, CachedFixStatus>> {
+  const allowed = allowedRepositories(snapshot, aliases)
+  const items = new Map<string, { item: string; kind: GithubFixRef['kind'] }>()
   for (const url of urls) {
     const found = allowedFixRef(allowed, url)
-    if (found) kinds.set(found.key, found.ref.kind)
+    if (found) items.set(found.key, { item: `${found.repo.repoId}#${found.ref.number}`, kind: found.ref.kind })
   }
-  const cached = await db.listGithubMetadata([...kinds.keys()])
-  return new Map(cached.map(entry => [entry.key, { kind: kinds.get(entry.key)!, status: entry.status }]))
+  const statuses = new Map<string, CachedFixStatus>()
+  for (const entry of await db.listGithubMetadata([...items.keys()])) {
+    const { item, kind } = items.get(entry.key)!
+    if (kind === 'pull' || !statuses.has(item)) statuses.set(item, { kind, status: entry.status })
+  }
+  return statuses
 }
 
 export function storedFixUrls(fixes: readonly (string | null)[]): string[] {

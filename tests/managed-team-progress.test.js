@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { allowedRepositories } from '../server-managed/workspace-repositories.ts'
 
 const config = {
   port: 8765, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -111,4 +112,30 @@ test('Fix links a user entered count whether they name an issue or a pull reques
   await f.cache([['7:issue:1', 'open'], ['7:pull:2', 'merged'], ['8:pull:3', 'merged']])
   assert.deepEqual((await f.send()).body.teams.team, { ...none, issues: { open: 1, closed: 0 }, pulls: { open: 0, merged: 1 } },
     'another repository\'s, or one not on GitHub, counts in none')
+})
+
+test('a link naming a repository as GitHub named it before a rename counts as it, and an item counts once however many links and findings name it', async t => {
+  const f = await fixture(t)
+  assert.ok(await f.db.renameRepository({ repoId: 7, fullName: 'NewOrg/NewRepo', htmlUrl: 'https://github.com/NewOrg/NewRepo' }, repo, true))
+  const renamed = number => `https://github.com/neworg/newrepo/pull/${number}`
+  await f.db.setTriageEntries([
+    ['a', { fix: pull(1) }], ['b', { fix: `${renamed(1)}/files` }], ['c', { fix: issue(1) }], ['d', { fix: 'https://github.com/NewOrg/NewRepo/issues/2' }],
+    ['e', { fix: issue(2) }],
+  ], f.session.userId, 'alice', Date.now())
+  // Pull request 1 read as one and as an issue: one item, GitHub's numbers
+  // being an issue's and a pull request's both.
+  await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open'], ['7:issue:2', 'closed', 'completed']])
+  const { body } = await f.send()
+  assert.deepEqual(body.teams.team, { ...none, issues: { open: 0, closed: 1 }, pulls: { open: 0, merged: 1 } })
+  assert.deepEqual(body.total, { ...none, issues: { open: 0, closed: 1 }, pulls: { open: 0, merged: 1 } })
+})
+
+test('a workspace\'s repositories go by their names now and by those of whole-repository aliases, not by an alias of a directory or into one', () => {
+  const snapshot = { repositories: [{ repoId: 7, github: 'NewOrg/NewRepo', path: 'src' }, { repoId: 8, github: 'Org/Other', path: null }] }
+  const alias = (oldRepo, repoId, oldPath = '', newPath = '') => ({ id: oldRepo, oldRepo, oldPath, repoId, newPath })
+  const allowed = allowedRepositories(snapshot, [alias('oldorg/oldrepo', 7), alias('org/mono', 7, 'packages/a'), alias('org/split', 8, '', 'lib'),
+    alias('org/elsewhere', 9), alias('neworg/newrepo', 8)])
+  assert.deepEqual([...allowed].map(([name, { repoId }]) => [name, repoId]).toSorted(), [['neworg/newrepo', 7], ['oldorg/oldrepo', 7], ['org/other', 8]],
+    'an alias of a repository outside the workspace names none of it, and a repository\'s own name wins over an alias of it')
+  assert.deepEqual([...allowedRepositories(snapshot).keys()], ['neworg/newrepo', 'org/other'])
 })

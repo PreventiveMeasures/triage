@@ -2,7 +2,7 @@ import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
 import { styleMap } from './style-map.js'
-import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, PROGRESS_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
@@ -28,10 +28,10 @@ const countPill = count => count == null ? nothing : html` <span class="n">${num
 // What a team's progress (fetchTeamProgress) counts, or all teams', each
 // kind its done of its total, the rest open: its findings Fixed of those In
 // progress or Fixed, and the issues closed and pull requests merged of those
-// linked to them, open or so. Each by its icon, its meter in its color:
-// triage's Fixed (toolbar.css), GitHub's closed and merged.
+// linked to them, open or so. Each, but findings, by its icon; its meter in
+// its color: triage's Fixed (toolbar.css), GitHub's closed and merged.
 const KINDS = [
-  { kind: 'findings', label: 'Findings', icon: PROGRESS_ICON_SVG, one: 'finding', doneWord: 'fixed', openWord: 'in progress',
+  { kind: 'findings', label: 'Findings', one: 'finding', doneWord: 'fixed', openWord: 'in progress',
     counts: progress => [progress.fixed, progress.inprogress] },
   { kind: 'issues', label: 'Issues', icon: ISSUE_ICON_SVG, one: 'issue', doneWord: 'closed', openWord: 'open',
     counts: progress => [progress.issues.closed, progress.issues.open] },
@@ -51,14 +51,18 @@ const described = ({ one, doneWord, openWord, done, open, total }) =>
 const meter = ({ done, total }) => html`<span class="managed-progress-meter" aria-hidden="true"
   style=${styleMap({ '--done': `${total > 0 ? Math.round(1000 * done / total) / 10 : 0}%` })}></span>`
 
-// A team's progress, a line of its Findings button under its name, a kind
-// each it counts any of: its icon, its meter, and its done of its total,
-// told in full to a screen reader; none where it counts nothing.
+// A kind a team counts any of: its icon, its meter, and its done of its
+// total, told in full to a screen reader.
+const progressItem = kind => html`<span class="managed-progress-item" data-kind=${kind.kind}>${kind.icon ? appMarkup(kind.icon) : nothing}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`
+
+// A team's progress in its Findings button: its findings' beside its name
+// and count, its issues' and pull requests' a line under them; none of a
+// kind it counts nothing of.
 function teamProgressTemplate(progress) {
   const kinds = progress ? kindsOf(progress).filter(kind => kind.total > 0) : []
-  if (kinds.length === 0) return nothing
-  return html`<span class="managed-team-progress">${kinds.map(kind =>
-    html`<span class="managed-progress-item" data-kind=${kind.kind}>${appMarkup(kind.icon)}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`)}</span>`
+  const findings = kinds.find(kind => kind.kind === 'findings'), github = kinds.filter(kind => kind !== findings)
+  return [findings ? progressItem(findings) : nothing,
+    github.length > 0 ? html`<span class="managed-team-progress">${github.map(progressItem)}</span>` : nothing]
 }
 
 // All teams' progress, figures set in the landing's heading, not buttons:
@@ -68,7 +72,7 @@ function progressTotalsTemplate(total) {
   if (!total) return nothing
   return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">${kindsOf(total).map(kind => html`
     <dl class="managed-progress-figure" data-kind=${kind.kind}>
-      <dt>${appMarkup(kind.icon)}<span>${kind.label}</span></dt>
+      <dt>${kind.icon ? appMarkup(kind.icon) : nothing}<span>${kind.label}</span></dt>
       <dd>
         <span class="managed-progress-value" aria-hidden="true"><b>${numberOf(kind.done)}</b>${kind.total > 0 ? html`<span> / ${numberOf(kind.total)}</span>` : nothing} ${kind.doneWord}</span>
         ${kind.open > 0 ? html`<span class="managed-progress-aside" aria-hidden="true">${numberOf(kind.open)} ${kind.openWord}</span>` : nothing}

@@ -1,6 +1,8 @@
 import type { ManagedSql } from './sql.ts'
 import type { TeamReportAccessSnapshot } from './db.ts'
 import { parseGithubIssueUrl, parseGithubPrUrl } from '../common/github-pr.ts'
+import type { RepositoryAlias } from './repository-aliases.ts'
+import { allowedRepositories } from './workspace-repositories.ts'
 
 // One immutable reference per finding, shared across reports and teams. Keep
 // reservations across crashes/uncertain GitHub responses to prevent duplicates.
@@ -47,10 +49,13 @@ export interface ManagedIssueStore {
 }
 
 // A repeated finding ID never grants access to another team's repository.
-export function visibleManagedIssues(issues: ManagedIssue[], snapshot: TeamReportAccessSnapshot) {
+// Its fixing pull request and its duplicate are kept where they name one of
+// the workspace's repositories, under any of its names (allowedRepositories
+// with `aliases`).
+export function visibleManagedIssues(issues: ManagedIssue[], snapshot: TeamReportAccessSnapshot, aliases: readonly RepositoryAlias[] = []) {
   if (snapshot.user.id.startsWith('share:')) return []
   const repos = new Set(snapshot.repositories.map(repo => repo.repoId))
-  const names = new Set(snapshot.repositories.map(repo => repo.github.toLowerCase()))
+  const names = new Set(allowedRepositories(snapshot, aliases).keys())
   const inTeam = (url: string | null, parse: typeof parseGithubPrUrl) => {
     const ref = parse(url)
     return ref && names.has(ref.repo.toLowerCase()) ? url : null

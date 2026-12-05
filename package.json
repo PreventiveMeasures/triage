@@ -255,6 +255,7 @@
     "server-managed/upstream-cache.ts",
     "server-managed/worker-turns.ts",
     "server-managed/workspace-shares.ts",
+    "server-managed/workspace-repositories.ts",
     "server-common/database-config.ts",
     "server-common/initialize.ts",
     "server-common/reap.ts",
