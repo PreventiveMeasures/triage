@@ -100,6 +100,10 @@ const ERRORS = {
   'github-token-required': 'GitHub sign-in required',
 }
 const errorText = code => ERRORS[code] ?? code
+// Why a lockfile's npm audit failed (bundle-advisories.ts AuditFailure),
+// beside how, which service answered what, in its detail.
+const AUDIT_FAILED = 'npm’s advisories couldn’t be had'
+const AUDIT_ERRORS = { 'upstream-timeout': 'Timed out', 'upstream-busy': 'Refused as busy', 'upstream-unavailable': 'Failed' }
 const failure = ({ error, detail }) => html`<span class="risk-error" data-tooltip=${detail ?? nothing}>${errorText(error)}</span>`
 const START_ERRORS = { 401: 'Sign in again to scan repositories.', 403: 'Only admins can scan repositories.',
   404: 'That team or repository is no longer connected. Choose again.' }
@@ -864,9 +868,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const lockfile = repo?.lockfiles?.get(line.path)
     if (!lockfile) return
     lockfile.advisoriesKept = line.kept
-    if (line.error) { lockfile.advisoriesError = line.error; return }
+    if (line.error) { Object.assign(lockfile, { advisoriesError: line.error, advisoriesDetail: typeof line.detail === 'string' ? line.detail : null }); return }
     const before = lockfile.advisories
-    Object.assign(lockfile, { advisories: line.advisories, advisoriesError: null })
+    Object.assign(lockfile, { advisories: line.advisories, advisoriesError: null, advisoriesDetail: null })
     if (!before && !this._alerted()) this._advise(`${repo.fullName}/${line.path}`, line.advisories)
     else if (JSON.stringify(before) !== JSON.stringify(line.advisories)) this._readvise()
   }
@@ -1564,8 +1568,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
     const rows = this._advisoryRows()
-    const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []]
-      .filter(lockfile => lockfile.advisoriesError).map(lockfile => `${repo.fullName}/${lockfile.path}`))
+    const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []].filter(lockfile => lockfile.advisoriesError)
+      .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown()
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
       stasis: 'the versions Stasis builds install' }[kind]
@@ -1575,7 +1579,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._hasStasis()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(kind === 'stasis' ? this._stasisNote() : nothing, this._dependabotStatus())}
-      ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failed.join('\n')}>${failed.length === 1 ? failed[0] : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
+      ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
+        failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
         row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner))}
     </section>`

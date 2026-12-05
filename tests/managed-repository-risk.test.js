@@ -1029,6 +1029,33 @@ test('a lockfile whose advisories npm doesn’t answer is told so, and the scan 
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
+test('why npm’s advisories couldn’t be had for a lockfile is told with it', async () => {
+  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound))
+  source.advisories = () => Promise.reject(new NpmRiskError('upstream-timeout', 'No answer from npm’s registry and OSV within 30 s'))
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual(lines.find(line => line.type === 'advisories'),
+    { type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', error: 'upstream-timeout', detail: 'No answer from npm’s registry and OSV within 30 s' })
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+test('a lockfile’s npm audit isn’t held up by other lockfiles’ repositories’ advisories being looked up', async t => {
+  const paths = ['a', 'b', 'c', 'd', 'e', 'f'].map(dir => `${dir}/pnpm-lock.yaml`)
+  const source = sourceOf({ 1: { fullName: 'org/one', lockfiles: paths.map(path => ({ path, format: 'pnpm' })), files: Object.fromEntries(paths.map(path => [path, pnpmLockfile])) } },
+    () => Promise.resolve(noneFound))
+  const looking = Promise.withResolvers()
+  t.after(looking.resolve)
+  let looked = 0
+  source.repositories = async () => { looked++; await looking.promise; return { advisories: [], again: false } }
+  const lines = Array.fromAsync(scan(source))
+  for (let wait = 0; wait < 200 && source.audited.length < paths.length; wait++) await delay(5)
+  assert.equal(source.audited.length, paths.length, 'every lockfile’s npm audit asked while repositories are still looked up')
+  assert.equal(looked, 4, 'those looked up four at a time')
+  looking.resolve()
+  const told = await lines
+  assert.deepEqual(told.filter(line => line.type === 'advisories').map(line => line.path), paths)
+  assert.deepEqual(told.at(-1), { type: 'done' })
+})
+
 test('a lockfile’s advisories are told with its repositories’ as known, again as GitHub answers while packages are still assessed, and once more once the rest is done where changed', async () => {
   // Packages assessed once web's lockfile is told again, or a while on, lest it hang.
   const assessing = Promise.withResolvers()

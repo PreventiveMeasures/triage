@@ -16,6 +16,7 @@ import { isNpmPackageName } from '../common/managed/npm-packages.js'
 import type { LockedPackage } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
+import { inTurns } from './queue.ts'
 import { RISK_KEPT_MS, type RiskFailure, failureOf } from './repository-risk-assess.ts'
 
 export type AdvisoryRow = Omit<Advisory, 'malware'> & { malware: boolean }
@@ -48,24 +49,41 @@ const AUDIT_FAILED_KEPT_MS = 10 * 60_000
 // RISK_KEPT_MS, why they couldn't be had within AUDIT_FAILED_KEPT_MS.
 const isFresh = ({ at, audit }: { at: number; audit: Audit }) => Date.now() - at < (Array.isArray(audit) ? RISK_KEPT_MS : AUDIT_FAILED_KEPT_MS)
 
-// The audits of lockfiles, each of its `packages` by its `key` (auditLockfile),
-// `inTurn` with others, asked at once: each null where it has none to ask
-// of, or once `signal` aborts. Each is the caller's to tell once it may.
+// The turns a scan's lockfiles' audits take, `atOnce` of each at once:
+// npm's (`npm`), and once each is had, its repositories' looked up in turns
+// of their own (`repositories`), so that none holds up another lockfile's
+// npm audit, nor the database reads of its repositories' an npm audit.
+type Turns = ReturnType<typeof inTurns>
+export type AuditTurns = { npm: Turns; repositories: Turns }
+export const auditTurns = (atOnce: number): AuditTurns => ({ npm: inTurns(atOnce), repositories: inTurns(atOnce) })
+
+// The audits of lockfiles, each of its `packages` by its `key` (npmAudit),
+// in `turns` with others, asked at once, told with their repositories'
+// (withRepositories): each null where it has none to ask of, or once
+// `signal` aborts. Each is the caller's to tell once it may.
 export function auditLockfiles(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal,
-  lockfiles: { key: string; packages: readonly LockedPackage[] | null }[], inTurn: <T>(work: () => Promise<T>) => Promise<T>): Promise<ToldAudit | null>[] {
+  lockfiles: { key: string; packages: readonly LockedPackage[] | null }[], turns: AuditTurns): Promise<ToldAudit | null>[] {
   return lockfiles.map(({ key, packages }) => {
-    const audit = packages ? inTurn(() => (signal.aborted ? Promise.resolve(null) : auditLockfile(source, memory, signal, key, packages))) : Promise.resolve(null)
+    const audit = packages ? turns.npm(() => (signal.aborted ? Promise.resolve(null) : npmAudit(source, memory, signal, key, packages)))
+      .then(had => had && !signal.aborted ? turns.repositories(() => withRepositories(source, had.audit, had.asked, signal)) : null) : Promise.resolve(null)
     // One no longer waited on, as the scan stopped, fails alone.
     audit.catch(() => {})
     return audit
   })
 }
 
-// The audit of a lockfile's `packages`, by its `key` as kept (`memory`, then
-// the source's), else asked and kept, told with its repositories'; null
-// where it locks none to ask of, or once `signal` aborts.
+// The audit of a lockfile's `packages` (npmAudit), told with its repositories'.
 async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, key: string,
   packages: readonly LockedPackage[]): Promise<ToldAudit | null> {
+  const had = await npmAudit(source, memory, signal, key, packages)
+  return had && await withRepositories(source, had.audit, had.asked, signal)
+}
+
+// The npm audit of a lockfile's `packages`, by its `key` as kept (`memory`,
+// then the source's), else asked and kept, with the versions it asked of;
+// null where it locks none to ask of, or once `signal` aborts.
+async function npmAudit(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, key: string,
+  packages: readonly LockedPackage[]): Promise<{ audit: Audit; asked: AskedVersions } | null> {
   const versions = new Map<string, Set<string>>()
   for (const { name, version, source: from } of packages) {
     if ((from !== 'registry' && from !== 'mirror') || !isNpmPackageName(name) || !isExactVersion(version)) continue
@@ -79,7 +97,7 @@ async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audi
     const stored = await source.audits?.read(key)
     kept = stored ? { at: stored.at, audit: stored.value } : undefined
   }
-  if (kept && isFresh(kept)) { memory.set(key, kept); return await withRepositories(source, kept.audit, asked, signal) }
+  if (kept && isFresh(kept)) { memory.set(key, kept); return { audit: kept.audit, asked } }
   let audit: Audit
   try {
     audit = (await source.advisories(asked, signal)).map(advisory => ({ ...advisory, malware: advisory.malware === true }))
@@ -90,7 +108,7 @@ async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audi
   const now = Date.now()
   memory.set(key, { at: now, audit })
   await source.audits?.write(key, audit, now)
-  return await withRepositories(source, audit, asked, signal)
+  return { audit, asked }
 }
 
 const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Number(a.name < b.name)

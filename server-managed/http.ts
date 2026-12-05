@@ -3916,14 +3916,15 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // As a bundle's advisories are asked (bundle-advisories.ts), npm's registry
     // and, for packages anyone may read, OSV: repositories' apart. Each lockfile's
     // audit is bounded on its own, for one npm doesn't answer to fail alone and
-    // the scan to carry on.
+    // the scan to carry on, told why it failed (failureOf).
     async advisories(asked, scanning) {
       const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = asked.map(pkg => ({ ecosystem: 'npm' as const, ...pkg }))
       const audited = await fetchBundleAdvisories(packages, signal,
         { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
-      if (audited.status !== 200) throw new NpmPackageError(502, audited.body.error)
-      return audited.body
+      if (audited.status === 200) return audited.body
+      const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
+      throw new NpmRiskError(error, detail)
     },
     // And those their repositories publish (bundle-advisories.ts), each
     // package's as its versions' kept documents name it, as known, GitHub
