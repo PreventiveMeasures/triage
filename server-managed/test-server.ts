@@ -1,15 +1,8 @@
-// Small fixture server for exercising the managed UI locally.
-//
-// This deliberately does not implement managed auth, persistence, OAuth, or
-// report administration. It only advertises `mode: managed` and answers the
-// requests the UI makes with deterministic fixture data and in-memory triage. Run it
-// beside `node build.js serve`:
-//
+// Fixture server for the managed UI: no auth, persistence or OAuth, just fixture
+// data and in-memory triage. Run beside `node build.js serve`:
 //   node server-managed/test-server.ts
 //   BACKEND_PORT=8766 PROXY_PORT=8016 node build.js serve
-//
-// Defaults to admin so all management pages are available. Set MANAGED_TEST_ROLE=view
-// to preview the team landing, or manage to exercise the content-management role.
+// MANAGED_TEST_ROLE (default admin): view previews the team landing, manage the content role.
 /* eslint-disable max-lines */
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
@@ -503,9 +496,8 @@ function handleAdminCatalog(url: URL, method: string, res: ServerResponse): bool
   return false
 }
 
-// A repository's history for the History tab: main merging a feature and a
-// fix, develop merging main back, a branch still open, tags on main, and a
-// long line of older commits under them. main's head is the code fixture's
+// History tab: main merging a feature and a fix, develop merging main back, an
+// open branch, tags, and many older commits. main's head is the code fixture's
 // `a…`, develop's its `b…`.
 const HISTORY_FIXTURE: [string, string, string[], number, string][] = [
   ['main', 'Merge pull request #42 from org/feature/code-viewer', ['m9', 'cv3'], 2, 'Ada Lovelace'],
@@ -592,14 +584,9 @@ function issuesFixture(url: URL, res: ServerResponse): void {
     more: end < listed.length, after: end < listed.length ? `page_${end}` : null, users: REVIEW_USERS })
 }
 
-// An open pull request's reviews, as server-managed/pull-reviews.ts reads
-// them, one of six ways by `index`: Codex done on the latest commit; Codex
-// and an approval on an earlier one, a P1 open; Codex asked again, changes
-// requested, P2s open and some resolved; none yet, a user, a team and
-// Copilot's code review asked;
-// Codex, an approval and an agentic workflow's (gh-aw's, as GitHub Actions)
-// on the latest, a question open; Codex failed, a
-// comment. Its popup's (`detail`) lists its open threads.
+// An open pull request's reviews (pull-reviews.ts), one of six shapes by
+// `index`: Codex done, approvals, changes requested, requested reviewers, an
+// agentic workflow's, Codex failed. The popup's (`detail`) lists open threads.
 const CODEX_ACCOUNT = { login: 'chatgpt-codex-connector', id: 199175422 }
 const REVIEW_USERS = { 'chatgpt-codex-connector': { agent: 'codex' }, 'Copilot': { agent: 'copilot' }, 'github-actions': { agent: 'actions' } }
 function reviewsFixture(index: number, number: number, now: number, detail = false) {
@@ -688,16 +675,9 @@ function itemFixture(url: URL, res: ServerResponse): void {
   sendJson(res, 404, { error: 'github-not-found' })
 }
 
-// A repository's pulse, for its Pulse tab: a year of weeks, busier lately and
-// quiet over the holidays, a few contributors doing most of it, agents taking
-// part in more of their commits as the year goes, commits on weekdays'
-// working hours, and the pull requests and issues the Issues and
-// Pull requests tabs list, in the last `weeks` weeks and the same days a
-// period earlier.
-// Repository 102's year is read over its first three answers, as one whose
-// commits are not kept yet is, a few pages of GitHub's an answer. Narrowed
-// (`narrowed`, /pulse/items), the pull requests and issues of the days `from`
-// to `to` and of any of `authors` alone.
+// Pulse tab: a year busier lately and quiet over the holidays, agents in more
+// commits as it goes. Repository 102's year is read over its first three answers,
+// as one with no commits kept yet is.
 let pulseReads = 0
 const WEEK_MS = 7 * 86_400_000
 
@@ -735,15 +715,9 @@ function pulseFixture(url: URL, res: ServerResponse, narrowed = false): void {
   sendJson(res, 200, { weeks, ...activity, stats: pulseStats(now, weeks), reading: null, pending: false })
 }
 
-// The default branch's statistics over the year to `now`, as
-// repository-pulse.ts commitStats counts them and periodStats answers them
-// for a period of `span` weeks: each day's lines, the commits agents made or
-// co-authored, the releases (every other week one of Linus's), the commits
-// pushed directly (Margaret's, with agents or not, and the releases) and
-// each contributor's days
-// too, and when the period's commits
-// are made: the agents' own all theirs, a share of everyone else's, a tenth
-// at the year's start, over half by its end.
+// The year's statistics as commitStats counts them and periodStats answers them for
+// `span` weeks: releases every other week (Linus's), direct pushes (Margaret's), and
+// agents in a tenth of others' commits at the year's start, over half by its end.
 function pulseStats(now: number, span: number) {
   let seed = 7
   const random = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647
@@ -827,12 +801,9 @@ function pulseStats(now: number, span: number) {
     directCommits: directCommits.filter(item => item.at >= since && item.at <= now).toSorted((a, b) => b.at - a.at).slice(0, 500) }
 }
 
-// What a repository's agents left, for its Agents tab: Claude Code sessions,
-// one holding several pull requests and commits pushed to main, one the
-// Claude GitHub App ran for an issue; Codex tasks on branches of their own, one
-// a Codex cloud task linked; Neo's pull requests, a session each, one of them
-// Claude Code's too, and a branch of its; Copilot's; Dependabot's; work no agent touched; read ten pull requests
-// and twenty commits at a time, as the server answers, its texts read.
+// Agents tab: Claude Code sessions, Codex tasks, Neo's, Copilot's and Dependabot's
+// pull requests, and work no agent touched; ten pull requests and twenty commits
+// a page, as the server answers.
 const AGENT_FIXTURE_PAGE = { pulls: 10, commits: 20 }
 
 function agentsFixture(url: URL, res: ServerResponse): void {
@@ -971,12 +942,9 @@ function historyFixture(url: URL, res: ServerResponse): void {
     ...path ? {} : { ...squashedInto(answered), ...page === 1 ? { openPulls } : {} } })
 }
 
-// What each history fixture commit changes, for Replay: a repository
-// growing from its oldest commit, each commit adding files, more of them
-// early on, modifying those there, now and then removing or renaming one,
-// as a few random draws seeded by its id pick them; a pull request's own
-// commits modify a file or two; and the files each holds after it. Within
-// the directory asked of, as the server answers.
+// What each history commit changes, for Replay: files added (more early on),
+// modified, now and then removed or renamed, by draws seeded by its id; and the
+// files each holds after it, within the directory asked of.
 const REPLAY_TREE = ['src/index.ts', 'src/app.tsx', 'src/view/render.ts', 'src/view/tree.ts', 'src/view/canvas.ts', 'src/view/styles.css',
   'src/view/icons.svg', 'src/server/http.ts', 'src/server/db.ts', 'src/server/auth.ts', 'src/server/routes/history.ts', 'src/server/routes/pulse.ts',
   'src/server/routes/issues.ts', 'src/utils/format.js', 'src/utils/types.d.ts', 'src/utils/time.js', 'src/workers/scan.js', 'src/workers/build.js',
@@ -1517,7 +1485,6 @@ async function readBody(req: IncomingMessage, res: ServerResponse, max: number):
   return Buffer.concat(chunks).toString()
 }
 
-// A request's body read as JSON.
 async function readJson(req: IncomingMessage): Promise<unknown> {
   let raw = ''
   for await (const chunk of req) raw += String(chunk)
@@ -1666,7 +1633,6 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
 }
 
 const fixtureFeeds = new Set<ServerResponse>()
-// The feed's event telling the team catalog's revision.
 const teamsEvent = () => `event: teams\ndata: ${JSON.stringify({ revision: teamCatalogRevision(currentTeams()) })}\n\n`
 
 // Keep the fixture feed open and publish catalog changes after visibility edits.

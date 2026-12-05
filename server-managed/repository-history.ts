@@ -1,14 +1,6 @@
-// The commit history the code viewer's History tab draws
-// (GET /api/admin/repositories/history), as `git log --oneline --decorate
-// --graph` shows it: each commit's id, parents, subject, author and time, and
-// the branches and tags pointing at commits. From a revision, a page at a
-// time, of the whole repository or of the commits touching a directory, as
-// GitHub's REST API lists them, for any reader; or, as `--all`, across the
-// repository's most recently committed to branches at once, then on from where
-// those stop, in GraphQL queries, which need a token. A whole repository's is
-// read a page from a commit at a time, each page kept by the commit it starts
-// at (historyFrom): a commit's history never changes, and where a commit read
-// starts a page kept, that page glues on, and those after it.
+// The code viewer's History tab (GET /api/admin/repositories/history), as `git log
+// --oneline --decorate --graph` draws it: REST pages for any reader, or `--all` with
+// GraphQL (a token). Pages are kept by their first commit, whose history never changes.
 import { type AgentSignals, agentSignals } from '../common/managed/agent-tasks.ts'
 import { githubAgent } from '../common/managed/github-agents.ts'
 import { AGENT_MARKS_READ, APP_AGENTS } from './app-agents.ts'
@@ -23,9 +15,8 @@ import { inTurns } from './queue.ts'
 export const HISTORY_PAGE = 100
 // The deepest page read, as far as Older commits goes.
 export const MAX_HISTORY_PAGE = 100
-// `--all`: the branches most recently committed to, of as many as fifty
-// pages of them list, the latest commits of each (as many as a GraphQL connection
-// gives), and the latest tags.
+// `--all`: the branches most recently committed to, the latest commits of each,
+// and the latest tags.
 export const ALL_BRANCHES = 25
 const MAX_HEAD_PAGES = 50
 const ALL_DEPTH = 100
@@ -34,16 +25,9 @@ const REF_TIPS = 100
 const MAX_PARENTS = 8
 const MAX_SUBJECT = 1000
 
-// A commit, its author by name, address (`authorEmail`) and their account's
-// login and numeric id (`authorId`), and who it names beside them
-// (commit-coauthors.ts coauthorFacts), each absent from pages kept before it
-// was read, with the lines it adds and removes and when it was authored in
-// its author's own time zone (`authorZone`, minutes east of UTC), where
-// GitHub's GraphQL API tells them (null where its REST API lists it); and the
-// marks an agent left in its message, where any (messageMarks), by the rules
-// they were read by (`marked`, AGENT_MARKS_READ; absent from pages kept
-// before). What of them is an agent's is told as they are answered
-// (coauthorsOf, historyMarks), never kept.
+// Optional fields are absent from pages kept before they were read. Lines and
+// author time (`authorZone`: minutes east of UTC) are GraphQL's, null from REST.
+// What is an agent's is worked out per answer (historyMarks), never kept.
 export interface HistoryCommit extends CommitFacts { sha: string; parents: string[]; subject: string; committedAt: number | null; additions?: number | null
   deletions?: number | null; authoredAt?: number | null; authorZone?: number | null; marks?: AgentSignals; marked?: number }
 interface HistoryRef { name: string; sha: string }
@@ -53,24 +37,20 @@ const CLAUDE_EMAIL = 'noreply@anthropic.com'
 
 const marking = (marks: AgentSignals) => marks.claude || marks.codex || marks.agents.length > 0 || marks.sessions.length > 0 || marks.tasks.length > 0
 
-// The marks an agent left in a commit's message (agent-tasks.ts
-// agentSignals: sessions' and tasks' links, agents' lines and fingerprints),
-// as its history keeps them; null for one none marked.
+// Null for a message no agent marked.
 export function messageMarks(message: unknown): AgentSignals | null {
   const marks = agentSignals([message], APP_AGENTS)
   return marking(marks) ? marks : null
 }
 
-// The marks an agent left on a commit, as the Agents tab tells them: its
-// message's (`marks`, messageMarks), its author an app agent's account, by
-// the agents the app knows now, or Claude's address; null for one none marked.
+// Its message's marks, plus its author: an app agent's account, by the agents
+// the app knows now, or Claude's address; null for one none marked.
 export function commitMarks(marks: AgentSignals | null | undefined, { email, account }: Maker): AgentSignals | null {
   const authored = account.login !== null && account.id !== null ? githubAgent(account.login, account.id) : null
   const all = { sessions: marks?.sessions ?? [], tasks: marks?.tasks ?? [], claude: (marks?.claude ?? false) || email === CLAUDE_EMAIL, codex: marks?.codex ?? false,
     agents: APP_AGENTS.flatMap(({ id }) => marks?.agents.includes(id) || authored === id ? [id] : []) }
   return marking(all) ? all : null
 }
-// A commit's marks as its history keeps it (commitMarks).
 export const historyMarks = (commit: HistoryCommit) => commitMarks(commit.marks,
   { name: commit.authorName, email: commit.authorEmail, account: { login: commit.authorLogin, id: commit.authorId ?? null } })
 
@@ -82,12 +62,8 @@ const zoneOf = (value: unknown) => {
   return zone[1] ? (zone[1] === '-' ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) : 0
 }
 
-// A commit as the Commits tab reads it, its subject the message's first
-// line, as `--oneline` shows, its author by name and account, and its
-// co-authors (coauthorsOf, `listed` as GitHub's GraphQL API lists them), and
-// the marks an agent left on it, as the Agents tab reads them from the pages
-// kept (commitMarks); null for one GitHub names no commit id for. With
-// `stats`, the GraphQL API's, its lines and its author's time.
+// Null for one GitHub names no commit id for. `stats` (GraphQL's) give its lines
+// and author time; `listed`, its co-authors as GraphQL lists them.
 function historyCommit(sha: unknown, parents: unknown[], message: unknown, author: Maker, committedAt: unknown,
   stats: { additions?: unknown; deletions?: unknown; authoredAt?: unknown } | null = null, listed: Maker[] | null = null): HistoryCommit | null {
   if (typeof sha !== 'string' || !SHA.test(sha)) return null
@@ -117,11 +93,8 @@ const restCommit = (item: RestCommit, listed: Maker[] | null = null) => historyC
   item?.commit?.message, { name: item?.commit?.author?.name, email: item?.commit?.author?.email, account: accountOf(item?.author) }, item?.commit?.committer?.date,
   null, listed)
 
-// A page of the commits `commit` reaches, newest first as GitHub lists them,
-// those touching `path` alone where it names a directory; `more` where a
-// full page leaves some for the next, one that may be read. GitHub links
-// each's author to its account; with a token, its co-authors by GitHub's older
-// no-reply address too (linkNoreplyUsers).
+// GitHub links each author to its account; with a token, co-authors by GitHub's
+// older no-reply address too (linkNoreplyUsers).
 export async function repositoryHistory(fullName: string, token: string | null, commit: string, path: string, page: number, fetchImpl: typeof fetch = globalThis.fetch) {
   const params = new URLSearchParams({ sha: commit, per_page: String(HISTORY_PAGE), page: String(page), ...path ? { path } : {} })
   const data = await githubJson(`${repoApi(fullName)}/commits?${params}`, token, fetchImpl)
@@ -173,9 +146,7 @@ export const HISTORY_GLUED = 2000
 const MAX_GLUE_ROUNDS = 20
 const GLUE_LOOKUP = 50
 
-// The pages of a repository's history kept, each by the commit it starts at
-// (its top): the first page of the history from that commit, which never
-// changes.
+// Pages kept by the commit they start at (their top).
 export interface HistoryPages {
   read(tops: string[]): Promise<Map<string, HistoryCommit[]>>
   // The pages kept of `first`; where none is, those of `then`, in one read
@@ -211,17 +182,11 @@ type GraphRef = { name?: unknown; target?: GraphTarget | null }
 type HeadsPage = { repository?: { defaultBranchRef?: GraphRef | null; branches?: Connection<GraphRef>; tags?: { nodes?: GraphRef[] } } | null }
 type Histories = { repository?: Record<string, { history?: { pageInfo?: { hasNextPage?: unknown }; nodes?: GraphCommit[] } } | null> | null }
 
-// A page of a connection, as GitHub's GraphQL API answers one: whether
-// another follows and where, and its nodes.
 export type Connection<T> = { pageInfo?: { hasNextPage?: unknown; endCursor?: unknown }; nodes?: (T | null)[] }
-// Where a connection's next page starts, as its page tells it; null where
-// none follows.
 export const nextCursor = (page: { hasNextPage?: unknown; endCursor?: unknown } | null | undefined) =>
   page?.hasNextPage === true && typeof page.endCursor === 'string' ? page.endCursor : null
 
-// The repository's branches, as many as MAX_HEAD_PAGES of them list, each
-// with its tip's time, its default branch and latest tags (an annotated tag
-// by the commit it tags), and whether any branch is left out.
+// `cut` where branches past MAX_HEAD_PAGES are left out.
 async function repositoryHeads(owner: string, name: string, token: string, fetchImpl: typeof fetch) {
   const heads: (HistoryRef & { at: number | null })[] = []
   let first: HeadsPage['repository'] = null
@@ -247,10 +212,7 @@ async function repositoryHeads(owner: string, name: string, token: string, fetch
 export const PAGES_PER_QUERY = 5
 export const PAGES_PARALLEL = 5
 
-// The first page of the history from each of `tops`, by its top, each told
-// to `keep` as it is read, so those read stay kept where another fails: with
-// a token, in GraphQL queries of PAGES_PER_QUERY (inBatches); without, a
-// REST list each.
+// Each page is kept as it is read, so those read stay kept where another fails.
 async function readPages(fullName: string, token: string | null, tops: string[], fetchImpl: typeof fetch,
   keep: (top: string, commits: HistoryCommit[]) => Promise<void>) {
   const read = new Map<string, HistoryCommit[]>()
@@ -277,18 +239,9 @@ export const graphCommit = (node: GraphCommit | null | undefined) => historyComm
   { additions: node?.additions, deletions: node?.deletions, authoredAt: node?.author?.date },
   Array.isArray(node?.authors?.nodes) ? node.authors.nodes.slice(1).map(actor => ({ name: actor?.name, email: actor?.email, account: commitAccount(actor) })) : null)
 
-// The history from each of `starts`, a page of each, kept (`pages`), or read
-// and then kept by its top; glued on to it, the pages kept that start at a
-// parent of a commit listed not listed, each adding commits none listed has,
-// and, where any of those has none kept and readable, at a commit listed, the
-// oldest first (where each goes on furthest; a page at a commit listed lists
-// mostly commits listed already), GLUE_LOOKUP of each looked up at a time, in
-// one read where none of those parents' is kept, else two, and
-// those that start where those go on, till HISTORY_GLUED are listed. The
-// pages from `starts` are listed whole, however many that is (all branches'
-// first, as many as ALL_BRANCHES of them): the cap is gluing's. Each commit
-// once, whether any goes on past those listed (`more`), and how many pages
-// were read of GitHub (`read`).
+// A page from each of `starts` (kept, else read and kept), listed whole, then
+// kept pages glued on at unlisted parents, or else at listed commits oldest first
+// (where each goes on furthest), until HISTORY_GLUED are listed.
 export async function historyFrom(fullName: string, token: string | null, starts: string[], pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch) {
   const kept = await pages.read(starts)
   const unread = starts.filter(top => !kept.has(top))
@@ -326,10 +279,8 @@ export async function historyFrom(fullName: string, token: string | null, starts
 
 export type AllHeads = { heads: (HistoryRef & { at: number | null })[]; defaultBranch: string | null; tags: HistoryRef[]; cut: boolean }
 
-// `--all`'s branches: the repository's, as many as MAX_HEAD_PAGES of them
-// list, each with its tip's time, its default branch among them wherever its
-// name sorts; its latest tags, each by the commit it tags; and whether
-// branches past those listed are left out (`cut`).
+// `--all`'s branches, the default one among them wherever its name sorts, and
+// the latest tags, each by the commit it tags.
 export async function repositoryAllHeads(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<AllHeads> {
   const [owner, name] = fullName.split('/') as [string, string]
   const { heads, repository, cut } = await repositoryHeads(owner, name, token, fetchImpl)
@@ -350,12 +301,8 @@ export async function repositoryAllHeads(fullName: string, token: string, fetchI
   return { heads, defaultBranch, tags, cut }
 }
 
-// `--all`: the latest commits of the most recently committed to of `heads`
-// (repositoryAllHeads), the default branch's among them, each commit once
-// (historyFrom); the branches naming them and the latest tags; the branches
-// not read, newest first, whose tips none of those is (`unread`), where
-// reading on goes; whether branches past those listed are left out, never to
-// be read (`cut`); and whether any is left out (`more`).
+// `--all`: the default and most recently committed to branches' latest commits;
+// `unread` the branches left, newest first, where reading on goes.
 export async function repositoryAllHistory(fullName: string, token: string, { heads, defaultBranch, tags, cut }: AllHeads, pages: HistoryPages,
   fetchImpl: typeof fetch = globalThis.fetch) {
   const newest = heads.toSorted((a, b) => Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || (b.at ?? 0) - (a.at ?? 0))
@@ -373,11 +320,8 @@ const chunked = <T>(items: T[], size: number) => Array.from({ length: Math.ceil(
 // GitHub stopping a query past its time: in its answer's errors, or as a 502
 // or 504 of its own.
 const SLOW = new Set(['github-timeout', 'github-status-502', 'github-status-504'])
-// A page asked for (`ask`, as deep as it is asked) ALL_DEPTH deep, else,
-// GitHub stopping it past its time though asked alone (inBatches), as deep as
-// each of SHORTER_PAGES in turn: its commits' lines are what GitHub takes
-// long on, as a commit changing many large files makes it. A page read
-// shorter is kept so, those beneath it read on from its last as any are.
+// A page GitHub stops past its time even alone is asked shallower in turn:
+// counting a commit's lines is what takes long, as for one changing many large files.
 const SHORTER_PAGES = [50, 20, 5, 1]
 async function shorter<T>(ask: (depth: number) => Promise<T>, depths = [ALL_DEPTH, ...SHORTER_PAGES]): Promise<T> {
   try {
@@ -388,19 +332,14 @@ async function shorter<T>(ask: (depth: number) => Promise<T>, depths = [ALL_DEPT
   }
 }
 
-// `run` for `items` in batches of `size`, as many at once as `parallel`; a
-// batch GitHub stops past its time run again in halves, down to one alone,
-// so that one too slow to read fails alone, the others read. The halves
-// wait their turn with the rest, and as many batches are halved as run at
-// once twice over at most, GitHub slow throughout past that. Where one
-// fails, none more is run, those running done before its error is thrown,
-// so that what they read is kept.
+// A batch GitHub stops past its time is run again in halves (2 × `parallel`
+// halvings at most), so one too slow fails alone. After a failure none more is
+// run, and those running finish first, so what they read is kept.
 export async function inBatches<T>(items: T[], size: number, parallel: number, run: (batch: T[]) => Promise<void>) {
   const failed: unknown[] = []
   const inTurn = inTurns(parallel)
   let halved = 0
   const attempt = async (batch: T[]): Promise<void> => {
-    // Whether it is run again in halves, once its turn is done.
     const halve = await inTurn(async () => {
       try {
         if (failed.length === 0) await run(batch)

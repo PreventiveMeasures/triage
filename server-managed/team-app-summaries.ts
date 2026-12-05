@@ -1,14 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { ManagedSql } from './sql.ts'
 
-// Each team's catalog summary (team-app.ts), kept for every instance: working
-// one out builds the team's whole workspace, which an instance would otherwise
-// do for the first catalog it serves. Keyed by the catalog's own content key
-// (team-app.ts teamAppKey), hashed: the published reports, their content and
-// what the reader is allowed of each (its role, its dependency and security
-// permissions, the team's scopes and links), so readers whose workspaces
-// differ never share one. A change to any of them is a new key, as is a new
-// deployment; one no longer asked for goes once it is old (index.ts reap).
+// Team catalog summaries (team-app.ts), stored for every instance since working
+// one out builds the whole workspace. Keyed by the hashed catalog content key, so
+// readers whose workspaces differ never share one; old ones are reaped (index.ts).
 export const TEAM_APP_SUMMARY_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_team_app_summary (
   summary_key TEXT PRIMARY KEY,
@@ -25,12 +20,8 @@ export interface TeamAppSummaryStore {
   deleteTeamAppSummaries(before: number): Promise<number>
 }
 
-// How a summary is worked out (common/workspace-app.js, team-app.js), which a
-// deployment may change: one stored by another deployment, or before this
-// is raised, is worked out again.
-// 2: a report that opens as an App view on its own holds its team off it with
-// none of its findings (common/managed/team-app.js).
-// 3: how many findings each report shows (team-reports.ts).
+// Raise when how a summary is worked out changes: summaries stored by another
+// deployment or version are worked out again.
 const SUMMARY_VERSION = 3
 const DEPLOYMENT = process.env['VERCEL_DEPLOYMENT_ID'] ?? null
 

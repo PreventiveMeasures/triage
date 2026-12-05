@@ -1,16 +1,6 @@
-// What the landing counts of each of a reader's teams, and of all of them
-// together: the rows of findings triaged In progress and Fixed, each row as
-// its findings view merges it (common/managed/team-app.js findingRows) and in
-// the bucket it shows in, its findings' triage rolled up as the view rolls it
-// up (rowTriage), however many findings it holds; and the GitHub issues
-// (open, closed) and pull requests (open, merged) linked to its findings, as
-// GET /api/teams/<id>/fixes reads them (github-pulls.ts workspaceFixUrls), by
-// their status as last read of GitHub (cachedFixStatuses), a link naming a
-// repository as it was named before GitHub renamed it (an alias of the whole
-// of it) counting as one naming it now. GitHub is never asked: an item not
-// read yet counts in neither, as does a pull request closed unmerged. An item
-// counts once however many links name it, whichever findings they are on; a
-// row or item several teams share, once in the total (mergeRows).
+// The landing's counts per team and in total: rows triaged In progress and Fixed,
+// as the findings view merges and rolls them up, and linked issues and pull requests
+// by their status as last read (GitHub is never asked). Shared ones count once in the total.
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb } from './db.ts'
@@ -29,19 +19,15 @@ export interface TeamProgress {
 }
 // A finding's triage as its row reads it: its bucket and its color.
 type Annotation = { triage: string | null; color: string | null }
-// A team's rows any of whose findings is triaged or colored, the triage of
-// their findings by ID, and its linked items' statuses, by the item
-// (cachedFixStatuses): what its progress counts, and the total counts each
-// once.
+// `rows`: those with any finding triaged or colored.
 interface Tally {
   rows: readonly FindingRow[]
   triage: Map<string, Annotation>
   items: Map<string, CachedFixStatus>
 }
 
-// A team's, as its reader's workspace of it shows it (teamWorkspaceRows);
-// null where it shows none now: too large or unreadable, or changed while it
-// was read. A session ended while it is read ends the request.
+// Null where the workspace shows none now (too large, unreadable, or changed
+// while read); a session ended meanwhile ends the request.
 async function tallyTeam(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, aliases: readonly RepositoryAlias[]): Promise<Tally | null> {
   try {
     const snapshot = await teamSnapshot(db, sessionId, teamId)

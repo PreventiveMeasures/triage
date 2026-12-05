@@ -7,14 +7,9 @@ import type { Audit } from './repository-risk-audit.ts'
 import type { ListedLockfile, LockfileRead } from './repository-risk-read.ts'
 import type { RiskLine } from './repository-risk.ts'
 
-// What scans keep between them, in this instance's memory: a repository's
-// lockfiles as listed at a commit, and a lockfile's packages by its blob,
-// neither of which changes; a lockfile's advisories, asked again after
-// RISK_KEPT_MS, as npm publishes advisories; and a package's risk line,
-// told stale after RISK_KEPT_MS and assessed again, as risk tells again what
-// of a package changes in time (a deprecation, its age, its downloads). A
-// lockfile's, and its packages' lines, are told only once access to its
-// repository is checked as when it was read.
+// Listings by commit and lockfile packages by blob never change; advisories and
+// risk lines go stale after RISK_KEPT_MS. A lockfile's lines are told only once
+// its repository's access is checked as when it was read.
 export interface RiskCaches {
   listings: Lru<ListedLockfile[]>
   lockfiles: Lru<LockfileRead>
@@ -37,11 +32,9 @@ export const riskCaches = (): RiskCaches => ({
   actionAnswers: lru(200_000, answerWeight),
 })
 
-// How many kept risk lines are read of a source's `risks` at once.
 const KEPT_READ = 500
 
-// Risk lines kept of `keys`, by key: in this instance's memory (`caches`),
-// else a source's `risks`, KEPT_READ at a time, held in memory then.
+// From memory, else from `risks`, keeping what it reads in memory.
 export async function keptRiskLines(caches: RiskCaches, risks: KeptStore<RiskLine> | undefined, keys: string[]) {
   const kept = new Map<string, { at: number; line: RiskLine }>()
   const left = keys.filter(key => { const hit = caches.risks.get(key); if (hit) kept.set(key, hit); return !hit })

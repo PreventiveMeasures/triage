@@ -1,10 +1,6 @@
-// What a repository risk scan knows of Stasis's builds (repository-risk.ts):
-// the versions those made install (versionKey), Stasis's wherever they are
-// locked, as the page tells them apart (repository-risk.js stasisReach),
-// assessed before the rest; the packages seen of each version, to move up
-// once it is told Stasis's; and the builds still to be made as their
-// repositories were read, watched: asked again every STASIS_AGAIN_MS what
-// Stasis has made of them, as their page asks, none ever waited for.
+// What a risk scan knows of Stasis builds: the versions they install (assessed
+// first), the packages seen of each version (moved up once it is Stasis's), and
+// pending builds, polled every STASIS_AGAIN_MS as their page does, never awaited.
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AssessedPackage } from './repository-risk-assess.ts'
 import { versionKey } from './repository-risk-read.ts'

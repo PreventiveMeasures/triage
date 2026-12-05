@@ -20,43 +20,29 @@ import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.t
 import { ourRepoSlugs } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
-// `confirmedDefault` where a manager switched the report to open on Confirmed,
-// and `opensAsApp` where it opens as an App view on its own, so switched or by
-// its rows (common/managed/team-app.js), which its team's view counts as
-// holding it off Confirmed none of its findings (common/finding-filters.js
-// confirmedCoverage); each left out otherwise.
+// `confirmedDefault` where a manager switched the report to open on Confirmed;
+// `opensAsApp` where it opens as an App view on its own (common/managed/team-app.js).
 type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true; opensAsApp?: true }
 type ReportVisibility = { ids: Set<string>; sourcePaths: Set<string> }
-// What a reader's workspace shows: each report's findings and source paths,
-// by its ID, and its rows as its findings view merges them (`rows`,
-// common/managed/team-app.js managedTeamView findingRows).
+// `rows`: as the findings view merges them (common/managed/team-app.js).
 type Visibility = { reports: Map<string, ReportVisibility>; rows: readonly FindingRow[] }
 const VISIBILITY_CACHE_MAX_ITEMS = 250_000
 const VISIBILITY_CACHE_MAX_SNAPSHOTS = 32
 const caches = new WeakMap<ManagedDb, Map<string, Visibility>>()
 const REPORT_CACHE_BYTES = 16 * 1024 * 1024
-// A workspace's encoded reports, the same without their findings' detail for
-// the board (`lite`), its reports' file trees apart, and its team's catalog
-// summary (team-app.ts).
+// `lite`: the reports without their findings' detail, for the board.
 type EncodedWorkspace = { reports: Buffer; lite: Buffer; trees: Buffer; summary: TeamWorkspaceSummary }
-// One as kept: without its whole reports where they would not fit
-// (retainReports).
 type RetainedWorkspace = Omit<EncodedWorkspace, 'reports'> & { reports?: Buffer }
 export type TeamResponsePart = 'reports' | 'lite' | 'trees'
-// The part a team's `reports` or `trees` route asks for.
 export const teamResponsePart = (route: string, url: URL): TeamResponsePart =>
   route === 'trees' ? 'trees' : url.searchParams.get('lite') === '1' ? 'lite' : 'reports'
 const reportCaches = new WeakMap<ManagedDb, Map<string, RetainedWorkspace>>()
 const encodedBytes = ({ reports, lite, trees }: RetainedWorkspace) => (reports?.length ?? 0) + lite.length + trees.length
-// A workspace's report reads at once. Its reports' sizes are bounded together
-// before any is read, and each is held parsed till the build ends, so more at
-// once costs only the raw bytes in flight: a cold build of a team's reports
-// is so many storage round trips one after another.
+// Sizes are bounded together before any read and each report is held parsed
+// till the build ends, so more at once costs only the raw bytes in flight.
 const WORKSPACE_READS_AT_ONCE = 16
-// Its whole reports, by far its largest part, are kept with the rest where
-// they fit, and left out where they do not: the board's copy and the trees,
-// which a team's view opens on, are kept all the same, so that opening it
-// again reads none of its reports, its whole reports built again apart.
+// Whole reports, by far the largest part, are left out where they don't fit:
+// the board's copy and the trees, which a team's view opens on, are kept anyway.
 function retainReports(db: ManagedDb, key: string, encoded: EncodedWorkspace) {
   let kept: RetainedWorkspace = encoded
   if (encodedBytes(kept) > REPORT_CACHE_BYTES) { const { reports: _reports, ...rest } = encoded; kept = rest }
@@ -98,10 +84,8 @@ export class TeamReportsError extends Error {
 export function teamSnapshotKey(snapshot: TeamReportAccessSnapshot): string {
   return JSON.stringify([snapshot.user.id, snapshot.user.role, snapshot.teamId, snapshot.hiddenReportId ?? null, snapshot.reports, snapshot.repositories, snapshot.linkRevision])
 }
-// What a built workspace is kept by: everything its build reads, and nothing
-// of who asked. A user's role and grants decide which reports (and which
-// hidden preview) their snapshot holds and each one's permissions, all of it
-// in the key, so members whose snapshots agree share one build.
+// Everything the build reads and nothing of who asked (role and grants show in
+// the snapshot's reports and permissions), so members whose snapshots agree share one.
 function workspaceKey(snapshot: TeamReportAccessSnapshot): string {
   return JSON.stringify([snapshot.teamId, snapshot.hiddenReportId ?? null, snapshot.reports, snapshot.repositories, snapshot.linkRevision])
 }
@@ -132,12 +116,9 @@ function linksOf(data: unknown): string[][] | null {
   if (!record.links.every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string'))) throw new TeamReportsError(422, 'unreadable-links')
   return record.links
 }
-// A report's file tree goes apart, asked for by its graph or Files alone
-// (loadTeamTreesResponse). The report tells in its place how many files it
-// holds (`treeFiles`) and the dependency directory it names
-// (`treeDependencies`), which classifies findings as the tree itself would
-// (client/dependency-paths.js). Each file's is sent without the hash of its
-// tree (`treeHash`), which no team view reads.
+// A report's file tree goes apart, asked for by its graph or Files alone; in its
+// place `treeFiles` and `treeDependencies`, which classifies findings as the tree
+// would (client/dependency-paths.js). No team view reads `treeHash`.
 function withoutTree(report: TeamReport): string | null {
   const tree = (report.data as { tree?: unknown } | null)?.tree
   if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return null
@@ -151,8 +132,6 @@ function withoutTree(report: TeamReport): string | null {
   })
   return `${JSON.stringify(report.id)}:${JSON.stringify(Object.fromEntries(files))}`
 }
-// The snapshot's reports, read WORKSPACE_READS_AT_ONCE at a time, in its
-// order, their findings' IDs backfilled.
 async function readWorkspaceReports(store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamReport[]> {
   const reports: TeamReport[] = []
   let inputBytes = 0, next = 0
@@ -205,9 +184,7 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
       // Preserve linked security classification for the UI lens, including a
       // linked component that a dependency permission will hide from the UI.
       finding['isSecurity'] = securityIds.has(String(finding['id']))
-      // The hash of its file's tree, the fingerprint its ID was derived from,
-      // whether its run thought and the repository its report named, which
-      // nothing a team view reads, nor an export (@preventive/report
+      // Nothing a team view reads, nor an export (@preventive/report
       // write-md-finding.js) writes.
       delete finding['treeHash']
       delete finding['_idBasis']
@@ -225,9 +202,7 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
   }
   const trees = Buffer.from(`{"trees":{${reports.map(withoutTree).filter(tree => tree !== null).join(',')}}}`)
   const links = mergeLinkGroups(globalLinks, allIds)
-  // Its rows read once (common/managed/team-app.js managedTeamView) for both
-  // what its catalog entry tells and the board's copy: its findings without
-  // their detail, and in App mode its rows as the App view shows them
+  // Rows read once for both the catalog entry and the board's copy
   // (common/managed/finding-detail.js).
   const view = managedTeamView(Object.assign(reports.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links }))
   // As the reader's own grants leave each report, which they would open alone.
@@ -249,13 +224,8 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
   retainReports(db, workspaceKey(snapshot), encoded)
   return { ...encoded, visible: kept }
 }
-// `{ reports, links }` as a response sends them, `spent` bytes already
-// counted against the bound; `folded` and its `lens` where the board's copy
-// left out rows App mode does not show (common/managed/finding-detail.js).
-// The values its reports and their findings tell again and again (their
-// severity, file, model, repository and so on) are sent once each, in
-// `values`, and its findings' field names once for each shape of them, in
-// `keys` (common/managed/finding-values.js).
+// `spent` bytes are already counted against the bound. Repeated values and
+// field names go once each in `values` and `keys` (common/managed/finding-values.js).
 function encodeReports(reports: readonly TeamReport[], links: readonly string[][], spent: number,
   { folded = false, lens = null }: { folded?: false | 'rows' | 'app'; lens?: unknown } = {}): Buffer {
   let outputBytes = spent + 14
@@ -287,14 +257,11 @@ async function loadTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Team
 }
 // Treat the encoded body as immutable and recheck access before sending it.
 // Warm HTTP reads need neither a parsed copy nor another serialization pass.
-// Its `lite` reports and its `trees`, by report ID (withoutTree), are of the
-// same snapshot and take the same recheck.
 export async function loadTeamReportsResponse(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot,
   part: TeamResponsePart = 'reports'): Promise<Buffer> {
   const cached = reportCaches.get(db)?.get(workspaceKey(snapshot))
   return cached?.[part] ?? (await loadTeamWorkspace(db, store, snapshot))[part]
 }
-// A team's catalog summary (team-app.ts), as its workspace was built.
 export async function loadTeamSummary(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamWorkspaceSummary> {
   return reportCaches.get(db)?.get(workspaceKey(snapshot))?.summary ?? (await loadTeamWorkspace(db, store, snapshot)).summary
 }
@@ -320,11 +287,8 @@ export async function teamWorkspaceRows(db: ManagedDb, store: BlobStore, snapsho
   return { ids: findingIdsOf(visible.reports), rows: visible.rows }
 }
 
-// What a focused team's annotations are at, for the snapshot reading them, as
-// its feed tells it (team-feed.ts serveUserTeamFeed) and its annotations
-// answer it (loadTeamAnnotations): the snapshot's key and the revision of
-// every visible finding's annotations (getAnnotationRevision), its workspace's
-// findings being `ids` (teamWorkspaceFindingIds).
+// Shared by the team feed and loadTeamAnnotations, so a client holding one
+// answer knows the other tells nothing new.
 export async function teamAnnotationRevision(db: ManagedDb, snapshot: TeamReportAccessSnapshot, ids: readonly string[]): Promise<string> {
   return JSON.stringify([teamSnapshotKey(snapshot), await db.getAnnotationRevision(ids)])
 }
@@ -337,10 +301,8 @@ export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snap
   const visible = await teamVisibility(db, store, snapshot)
   return visible.reports.get(reportId)!
 }
-// A report's visibility for the session's current snapshot. A workspace built
-// (or waited for) here outlives that snapshot's read, so the team's access is
-// read again after it; one kept is answered with no read in between, which
-// leaves nothing for another snapshot read to guard.
+// A workspace built (or waited for) here outlives the snapshot's read, so access
+// is read again after it; a kept one is answered with no read in between.
 async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility> {
   const snapshot = await teamSnapshot(db, sessionId, teamId, reportId)
   const kept = caches.get(db)?.get(workspaceKey(snapshot))?.reports.get(reportId)
@@ -356,12 +318,9 @@ export async function teamSourcePaths(db: ManagedDb, store: BlobStore, sessionId
   return (await sessionReportVisibility(db, store, sessionId, teamId, reportId)).sourcePaths
 }
 
-// Serialize shared annotation bodies once. Reports carry only the annotated
-// finding IDs visible in that report; callers revalidate access before sending.
-// With them, the digest of the revision the whole workspace's are at, as the
-// team's feed tells it (`revision`), read before them: a write between leaves
-// it older than what is sent, so the feed's next differs and the client reads
-// again, never the reverse.
+// Callers revalidate access before sending. `revision` is read before the
+// annotations, so a write between makes the feed's next differ and the client
+// reads again, never the reverse.
 export async function loadTeamAnnotations(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot, reportId: string | null = null) {
   // Restrict annotation reads only after classifying the complete workspace:
   // links and findings in other reports can affect this report's visibility.

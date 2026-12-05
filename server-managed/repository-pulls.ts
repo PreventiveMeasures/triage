@@ -1,21 +1,6 @@
-// A repository's pull requests and its issues, the most recently updated
-// first, each kept once for all of those that read them so (http.ts
-// keptList): the Pulse, telling whose its year's commits are by the pull
-// requests merged (agent-merges.ts agentMerges) and counting those of a
-// period (repository-pulse.ts listedActivity), and the Agents tab, its pages
-// of pull requests (repository-agents.ts agentPulls) and its latest issues.
-// Those updated since the Pulse's year's start, a few queries an answer, the
-// rest read by the next, and those updated since read as they are. An issue
-// kept as both show it; a pull request as the Agents tab shows it
-// (repository-agents.ts pull: the marks an agent left in its texts, never
-// the texts) and, one merged, what it brought the default branch, as the
-// Pulse tells it: an agent that
-// commits as whoever ran it (Codex's own) leaves its commits no mark, its
-// pull request's branch alone naming it (app-agents.ts
-// AGENT_BRANCH_PREFIXES), or a label one who ran it gave it naming the agent
-// (agent-tasks.ts labelAgents), as the Agents tab tells an agent's work; or
-// its author, an account agents work as (github-agents.ts AGENT_OPERATED),
-// or any GitHub App's bot.
+// A repository's pull requests and issues updated since the Pulse's year start,
+// newest first, kept once for the Pulse and the Agents tab (http.ts keptList); a
+// few queries an answer, the rest read by the next.
 import { type AgentIssue, type AgentPull, labelAgents } from '../common/managed/agent-tasks.ts'
 import { GITHUB_AGENTS, agentOperated } from '../common/managed/github-agents.ts'
 import { AGENT_BRANCH_PREFIXES } from './app-agents.ts'
@@ -25,52 +10,28 @@ import { SHA, count, timeOf } from './github-values.ts'
 import { type Connection, nextCursor } from './repository-history.ts'
 import { ISSUE_REASONS, type IssueReason } from './repository-issues.ts'
 
-// What the pull requests kept are read by, its version: bumped as what a
-// page reads, or how one is told, changes, its pull requests read again
-// (http.ts keptList keys them by AGENTS_READ_VERSION and the Pulse's
-// PULSE_YEAR_VERSION too, as either changes how it tells an agent's); and
-// the issues kept.
+// Bump when what a page reads, or how a row is told, changes: kept lists are
+// then read again (http.ts keptList).
 export const PULLS_READ_VERSION = 2
 export const ISSUES_LIST_READ_VERSION = 1
-// The pull requests or issues read an answer, a page a query, as many
-// queries as LIST_QUERIES, the rest left for the next to ask; of each pull
-// request merged, as many of its latest commits as MERGED_COMMITS. Those
-// updated since the newest read, few as they mostly are, read TOP_UP_PAGE
-// first, the rest LIST_PAGE a page (GitHub reading on from a page's end
-// whatever its size).
+// Those updated since the newest read, few as they mostly are, are topped up
+// TOP_UP_PAGE first (GitHub reads on from a page's end, whatever its size).
 const LIST_PAGE = 100
 const TOP_UP_PAGE = 10
 const LIST_QUERIES = 5
 const MERGED_COMMITS = 100
 const LABEL_AGENTS = Object.keys(GITHUB_AGENTS)
 
-
-// A pull request as read: its row on the Agents tab, whether a GitHub App's
-// bot opened it (`bot`, GitHub's GraphQL API naming one by its app's login
-// alone), and one merged, what it brought the default branch (`merged`).
+// `bot`: a GitHub App's bot opened it (GraphQL names one by its app's login alone).
 export type KeptPull = AgentPull & { bot?: true; merged?: Merged }
-// What a merged pull request brought: its merge commit (`sha`), when it was
-// merged (`at`) and whether it was an agent's (agentPull); an agent's merged
-// with a merge commit, which a year counts none of, its own commits too
-// (`own`, its latest MERGED_COMMITS); and of one of more commits whose merge
-// commit has one parent, its commits' subjects, the oldest first, for those
-// it was rebased as to be told by (agent-merges.ts agentCommits), those of
-// its empty commits left out, as a rebase leaves them, and how many more it
-// had than those read (`more`).
+// `own`: an agent's commits where merged with a merge commit, which a year counts
+// none of. `subjects`: for a possible rebase, its non-empty commits' subjects,
+// oldest first (agent-merges.ts agentCommits), `more` where it had more.
 export interface Merged { sha: string; at: number; agent: boolean; own?: string[]; subjects?: string[]; more?: number }
-// An issue as read: as the Agents tab shows it, whether a bot opened it
-// (`bot`, as a pull request's), when it was closed, and why (`reason`, as
-// GitHub tells it: completed, not planned or a duplicate).
 export type KeptIssue = AgentIssue & { bot?: true; closedAt: number | null; reason: IssueReason | null }
-// The pull requests or issues updated since a year's start (`since`) as
-// read so far (readList), the most recently updated first (`rows`); when the
-// newest read was last updated, those updated since read again (`through`,
-// null till all are read once), and where those read reach back no further
-// than was needed, when the oldest of them was updated (`reach`); whether
-// every one the repository has is read (`all`); and a read not finished:
-// where it goes on (`after`), when the newest it began with was updated
-// (`from`), the oldest it reads to (`stop`), how many it has read (`read`)
-// and when the oldest of them was updated (`to`).
+// `through`: when the newest read was updated (null till all are read once);
+// `reach`: the oldest update read where reading stopped short of `since`;
+// `next`: a read not finished, going on `after` a cursor down to `stop`.
 export interface Listed<Row> { rows: Row[]; since: number; through: number | null; reach?: number; all?: true
   next: { after: string; from: number; stop: number; read: number; to?: number } | null }
 export type PullList = Listed<KeptPull>
@@ -105,14 +66,12 @@ const botOf = (author: { __typename?: unknown } | null | undefined) => author?._
 type ListPage<Node> = { repository?: Record<string, Connection<Node> | null> | null }
 
 const agentBranch = (name: unknown) => typeof name === 'string' && AGENT_BRANCH_PREFIXES.some(prefix => name.startsWith(prefix))
-// Whether a pull request is an agent's: by its branch, a label naming one,
-// or its author, an account agents work as or a bot (GitHub's GraphQL API
-// naming a bot by its app's login alone, its type telling it).
+// An agent committing as whoever ran it leaves no mark on its commits: its
+// branch, a label, or its author (an agent-operated account or a bot) tells it.
 const agentPull = ({ headRefName, labels, author }: MergedNode) => agentBranch(headRefName)
   || labelAgents((labels?.nodes ?? []).map(label => label?.name), LABEL_AGENTS).length > 0 || author?.__typename === 'Bot'
   || agentOperated(typeof author?.login === 'string' ? author.login : null, Number.isSafeInteger(author?.databaseId) ? author!.databaseId as number : null)
 
-// What a pull request merged brought (Merged); null for one not merged.
 function mergedOf(node: MergedNode): Merged | null {
   const [at, sha] = [timeOf(node.mergedAt), node.mergeCommit?.oid]
   if (at === null || typeof sha !== 'string' || !SHA.test(sha)) return null
@@ -128,19 +87,14 @@ function mergedOf(node: MergedNode): Merged | null {
   return { sha, at, agent, ...own.length > 0 ? { own } : {}, ...subjects ? { subjects, ...more > 0 ? { more } : {} } : {} }
 }
 
-// What an issue closed tells beside its row (KeptIssue).
 function closedOf(node: ClosedNode): KeptIssue | null {
   const row = issue(node)
   return row ? { ...row, ...botOf(node.author), closedAt: timeOf(node.closedAt), reason: ISSUE_REASONS[String(node.stateReason)] ?? null } : null
 }
 
-// The most recently updated first, the higher number first of those
-// updated together.
 const newestFirst = (a: { number: number; updatedAt: number | null }, b: { number: number; updatedAt: number | null }) =>
   (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.number - a.number
 
-// How a list is read: the query of its pages, the repository's connection
-// they are of, and what each of them is kept as.
 interface ListSpec<Node, Row> { query: string; connection: 'pullRequests' | 'issues'; row(node: Node): Row | null }
 const PULLS: ListSpec<MergedNode, KeptPull> = { query: PULLS_QUERY, connection: 'pullRequests', row: node => {
   const row = pull(node)
@@ -149,23 +103,14 @@ const PULLS: ListSpec<MergedNode, KeptPull> = { query: PULLS_QUERY, connection: 
 } }
 const ISSUES: ListSpec<ClosedNode, KeptIssue> = { query: ISSUES_QUERY, connection: 'issues', row: closedOf }
 
-// The pull requests updated since `since` (readList), and what each merged
-// brought.
 export const readPulls = (fullName: string, token: string, since: number, kept: PullList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since) =>
   readList(PULLS, fullName, token, since, kept, fetchImpl, need)
-// The issues updated since `since` (readList), and when and why each closed was.
 export const readIssues = (fullName: string, token: string, since: number, kept: IssueList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since) =>
   readList(ISSUES, fullName, token, since, kept, fetchImpl, need)
 
-// Those of a list (`spec`) updated since `since`, read the most recently
-// updated first (a pull request is updated when merged, or after, an issue
-// when closed), on from what was `kept`: till one updated before the year,
-// or before the newest read before was, as many queries an answer as
-// LIST_QUERIES, a read not finished going on from where it was left by the
-// next, or once those updated since `need` are all read; where those read
-// reached no further back than they needed, and `need` is further, read
-// again from the newest on, as far back as it needs. Each kept as last read,
-// one updated before the year forgotten.
+// Reads on from `kept`, newest first (merging or closing updates one), until one
+// updated before `stop`, LIST_QUERIES an answer, or until all since `need` are
+// read; a list kept short of a further `need` is read again from the newest.
 async function readList<Node extends { updatedAt?: unknown }, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
   fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number): Promise<Listed<Row>> {
   const [owner, name] = fullName.split('/') as [string, string]

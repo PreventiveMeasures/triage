@@ -1,17 +1,6 @@
-// What the code viewer's Pulse tab shows of a repository
-// (GET /api/admin/repositories/pulse): how its default branch moves, week by
-// week over the last year: its commits each day, the lines they add and
-// remove, those an agent made or co-authored, who made them and when in the
-// week, counted from its commits as the Commits tab reads and keeps them
-// (repository-history.ts historyFrom), so that only those not kept yet are
-// read of GitHub, a few queries a part, each going on from what the last
-// walked (pulse-walk.ts); a year past YEAR_COMMITS is counted by GitHub's statistics instead,
-// which GitHub computes when first asked and again once the default branch
-// moves, answering 202 till they are (told pending, StatsPending, for the
-// client to ask again). And, since
-// the start of the week `weeks` weeks back, and over the same days of the
-// week `weeks` weeks earlier, the pull requests merged and opened and the
-// issues closed and opened, how many and the latest of each.
+// The code viewer's Pulse tab (GET /api/admin/repositories/pulse): the default
+// branch's last year, counted from kept commits (pulse-walk.ts), or past YEAR_COMMITS
+// by GitHub's statistics (202 while computing: StatsPending); and recent activity.
 import { agentOperated, githubAgent } from '../common/managed/github-agents.ts'
 import { ACTOR, type GraphAccount, accountOf } from './github-accounts.ts'
 import { GithubApiError } from './github-errors.ts'
@@ -37,41 +26,24 @@ export const LISTED = 10
 // updated, GitHub sorting by no merge or close: as many as this are read, and
 // the latest merged or closed of them listed.
 const SEARCHED = 50
-// GitHub still computing a statistic.
 export class StatsPending extends Error {
   constructor() { super('github-stats-pending') }
 }
 
-// A week: its commits each day (Sunday first) and in all, the lines they
-// added and removed, and, counted from its commits, each day's lines
-// (`dayLines`, `[added, removed]`), the commits that release the repository
-// each day (`releaseDays`, release-commits.ts) and, of the rest, those an
-// agent made or co-authored (`agentDays`), and those pushed to the branch
-// directly (`directDays`, agent-merges.ts directCommits), which GitHub's
-// statistics don't count.
+// `days` Sunday first. Counted from commits only: `dayLines` (`[added, removed]`),
+// `releaseDays`, of the rest `agentDays`, and `directDays` (pushed directly).
 interface PulseWeek { week: number; days: number[]; commits: number; additions: number | null; deletions: number | null; dayLines?: [number, number][]
   agentDays?: number[]; releaseDays?: number[]; directDays?: number[] }
-// A contributor, by their login and their account's numeric id (`id`, where
-// GitHub named it), else by the name their commits carry, and their weeks,
-// each `[week, commits, additions, deletions]`, those with any; counted from
-// their commits, their days too, each `[day, commits, additions, deletions,
-// agents, releases, direct]`, `releases` those that release the repository,
-// `agents`, of the rest, those an agent took part in (withAgent), and
-// `direct` those pushed to the branch directly.
+// `weeks`: `[week, commits, additions, deletions]`; counted from commits, `days`
+// too: `[day, commits, additions, deletions, agents, releases, direct]`.
 interface PulseContributor { login: string | null; id?: number | null; name: string | null; weeks: [number, number, number, number][]
   days?: [number, number, number, number, number, number, number][] }
-// A commit pushed to the branch directly, as Pulse lists it: its id, when it
-// was committed, its subject, its author, by account, else name, and what it
-// is: a release, else one an agent took part in, else one without.
+// A commit pushed to the branch directly.
 interface PulseCommit { sha: string; at: number; subject: string; login: string | null; id: number | null; name: string | null
   kind: 'agent' | 'without' | 'release' }
-// Commits by day of the week and hour (`punch[day][hour]`, Sunday first), in
-// each commit's own time zone, and, counted from its commits, each period's
-// (`punches`, by its weeks); `lines` false where GitHub counts none, null
-// while it is counting them; counted from its commits, the latest pushed to
-// the branch directly (`directCommits`, as many as DIRECT_LISTED); and,
-// counted from its commits read no further back than a period needed, when
-// from it is counted whole (`from`), absent for the year whole.
+// `punch[day][hour]` (Sunday first) in each commit's own time zone, `punches` per
+// period; `lines` false where GitHub counts none, null while it counts; `from`
+// where commits were read only as far back as a period needed.
 export interface PulseStats { weeks: PulseWeek[]; contributors: PulseContributor[]; punch: number[][]; punches?: Record<number, number[][]>; lines: boolean | null
   directCommits?: PulseCommit[]; from?: number }
 // The lines added and removed a week, and each contributor's, as GitHub's
@@ -111,8 +83,6 @@ async function readStatistic(fullName: string, token: string | null, kind: strin
   }
 }
 
-// `kinds` of GitHub's statistics, each asked once, together; any still
-// computed, StatsPending.
 async function statistics(fullName: string, token: string | null, kinds: string[], fetchImpl: typeof fetch) {
   const read = await Promise.all(kinds.map(kind => statistic(fullName, token, kind, fetchImpl)))
   if (read.includes('pending')) throw new StatsPending()
@@ -122,12 +92,7 @@ async function statistics(fullName: string, token: string | null, kinds: string[
 type ActivityRow = { week?: unknown; days?: unknown; total?: unknown }
 type ContributorRow = { author?: { login?: unknown; id?: unknown } | null; weeks?: { w?: unknown; a?: unknown; d?: unknown; c?: unknown }[] }
 
-// The default branch's commits over the last year as GitHub's statistics
-// count them, for a year past YEAR_COMMITS: a week a row, the oldest first,
-// its commits each day (Sunday first) and in all; its contributors (as many
-// as MAX_CONTRIBUTORS, the most commits that year first) and their weeks;
-// and its commits by day of the week and hour, in each commit's own time
-// zone. Lines are GitHub's to count apart (repositoryLines).
+// For a year past YEAR_COMMITS; lines are counted apart (repositoryLines).
 export async function repositoryStats(fullName: string, token: string | null, fetchImpl: typeof fetch = globalThis.fetch): Promise<PulseStats> {
   const [activityRows = null, contributorRows = null, punchRows = null] = await statistics(fullName, token, ['commit_activity', 'contributors', 'punch_card'], fetchImpl)
   const weeks = ((activityRows ?? []) as ActivityRow[]).flatMap(row => {
@@ -153,10 +118,8 @@ export async function repositoryStats(fullName: string, token: string | null, fe
   return { weeks, contributors, punch, lines: null }
 }
 
-// The lines added and removed each week since `since`, and each
-// contributor's, as GitHub's statistics count them; none, `lines` false,
-// where it counts none (past 10,000 commits, where it counts each
-// contributor's as none too).
+// `lines` false where GitHub counts none (past 10,000 commits, where it counts
+// each contributor's as none too).
 export async function repositoryLines(fullName: string, token: string | null, since: number, fetchImpl: typeof fetch = globalThis.fetch): Promise<PulseLines> {
   const [frequency = null, contributorRows = null] = await statistics(fullName, token, ['code_frequency', 'contributors'], fetchImpl)
   if (frequency === null) return { weeks: [], contributors: [], lines: false }
@@ -181,33 +144,25 @@ export async function defaultHead(fullName: string, token: string, fetchImpl: ty
   return typeof oid === 'string' && SHA.test(oid) ? oid : null
 }
 
-// Whether an author is a GitHub App's bot: by its login (`<app>[bot]`, as a
-// commit's no-reply address names it, github-accounts.ts commitAccount),
-// else, for one GitHub names no account for, by the name it commits as.
+// By login (`<app>[bot]`, github-accounts.ts commitAccount), else, with no
+// account, by the name it commits as.
 const bot = (login: string | null | undefined, name: string | null | undefined) => /\[bot\]$/iu.test(login ?? name ?? '')
 
-// Whether an agent made `commit` or co-authored it: its author one of
-// GitHub's agents (common/managed/github-agents.ts githubAgent), or any of
-// its co-authors an agent (commit-coauthors.ts coauthorsOf), as Commits
-// marks them, or any bot, whichever GitHub App's; or one an agent's pull request brought (`merges`,
-// agent-merges.ts agentCommits); or one an account agents work as pushed to
-// the branch directly (`direct`, github-agents.ts agentOperated).
+// An agent or bot authored or co-authored it, an agent's pull request brought it
+// (`merges`), or an agent-operated account pushed it directly (`direct`).
 const withAgent = (commit: HistoryCommit, merges: ReadonlySet<string>, direct: ReadonlySet<string>) => merges.has(commit.sha)
   || (direct.has(commit.sha) && agentOperated(commit.authorLogin, commit.authorId ?? null))
   || githubAgent(commit.authorLogin, commit.authorId ?? null, commit.authorName) !== null || bot(commit.authorLogin, commit.authorName)
   || coauthorsOf(commit).some(coauthor => Boolean(coauthor.agent) || bot(coauthor.login, coauthor.name))
 
-// A contributor as commitStats counts them: by the login, id and name the
-// first of their commits listed names, every login they committed as
-// (`logins`), and their commits' counts, by week and by day, to which
-// addCounts adds those `made` at `at`.
+// Named as the first (newest) of their commits listed names them; `logins`: every
+// login they committed as.
 type Counts = Map<number, number[]>
 type Person = { login: string | null; logins: Set<string>; id: number | null; name: string | null; weeks: Counts; days: Counts; commits: number }
 const addCounts = (counts: Counts, at: number, made: number[]) => counts.set(at, made.map((value, index) => (counts.get(at)?.[index] ?? 0) + value))
 
-// A login one account committed as, those of its commits read before ids
-// were that account's; one more did, theirs apart, no one's. Those of
-// `people` counted so, out of it, each by its key the account it is.
+// Folds a login's commits read before ids were known into the one account that
+// committed as it (none where several did); answers those folded, by their old key.
 function mergedLogins(people: Map<string, Person>) {
   const merged = new Map<string, Person>()
   const accounts = Map.groupBy([...people.values()].filter(person => person.id !== null).flatMap(person => [...person.logins].map(login => ({ login, person }))),
@@ -225,23 +180,9 @@ function mergedLogins(people: Map<string, Person>) {
   return merged
 }
 
-// The year from `first` (pulseSince(52, …)) of `commits`, as GitHub's
-// statistics count them, merges left out: a week a row, its commits each day
-// (UTC) and in all and the lines they added and removed, in all and each day,
-// those that release the repository (`releases`, release-commits.ts) and,
-// of the rest, those an agent made or co-authored, merged from an agent's
-// pull request (`merges`) or pushed directly as an account agents work as
-// (`direct`, withAgent), each day;
-// its contributors,
-// by account (its id, by the login it committed as first listed, the newest,
-// whatever it was renamed from; a login's commits read before ids were, the
-// one account's that committed as it, where only one did), else login, each
-// matched as GitHub matches logins, regardless of case, else name (as many
-// as MAX_CONTRIBUTORS, the most commits first),
-// and their weeks and days, each day's releases and commits with agents too;
-// and its commits by day of the week and hour, in each author's own time
-// zone (else UTC, where GitHub told none), the year's and each period's
-// (PULSE_WEEKS, its last weeks).
+// The year from `first` (pulseSince(52, …)) as GitHub's statistics count it, merges
+// left out. Contributors by account, else login regardless of case (as GitHub
+// matches them), else name; punch cards in each author's own time zone, else UTC.
 export function commitStats(commits: HistoryCommit[], first: number, merges: ReadonlySet<string> = new Set(), releases: ReadonlySet<string> = new Set(),
   direct: ReadonlySet<string> = new Set()): PulseStats {
   const weeks = Array.from({ length: 52 }, (_, at) => ({ week: first + at * WEEK_MS, days: Array.from({ length: 7 }, () => 0), commits: 0, additions: 0, deletions: 0,
@@ -249,7 +190,6 @@ export function commitStats(commits: HistoryCommit[], first: number, merges: Rea
     directDays: Array.from({ length: 7 }, () => 0) }))
   const people = new Map<string, Person>()
   const punches = Object.fromEntries(PULSE_WEEKS.map(span => [span, emptyPunch()]))
-  // Each commit's author, by the key their commits are counted by.
   const keys = new Map<string, string>()
   for (const commit of commits) {
     if (commit.parents.length > 1 || commit.committedAt === null || commit.committedAt < first) continue
@@ -300,10 +240,8 @@ export function commitStats(commits: HistoryCommit[], first: number, merges: Rea
   return { weeks, contributors, punch: punches[52]!, punches, lines: true, directCommits }
 }
 
-// The year's statistics as a period of `weeks` weeks shows them: when its
-// commits are made, the period's where they were counted from its commits
-// (`periodPunch`), else the year's or more, as GitHub's statistics count it;
-// the commits pushed to the branch directly, the period's alone.
+// The period's punch card where counted from commits (`periodPunch`), else the
+// year's; direct commits of the period alone.
 export function periodStats(stats: PulseStats, weeks: number) {
   const { punches, directCommits, ...rest } = stats
   const punch = punches?.[weeks]
@@ -311,9 +249,7 @@ export function periodStats(stats: PulseStats, weeks: number) {
   return { ...rest, punch: punch ?? rest.punch, periodPunch: Boolean(punch), ...directCommits ? { directCommits: directCommits.filter(commit => commit.at >= since) } : {} }
 }
 
-// GitHub's statistics of a year past YEAR_COMMITS (repositoryStats) with
-// its `lines` added in, each week's and each contributor's, by login; null
-// while GitHub is counting them, `lines` null.
+// `lines` null while GitHub is counting them.
 export function withLines(stats: PulseStats, lines: PulseLines | null): PulseStats {
   if (!lines) return { ...stats, lines: null }
   if (!lines.lines) return { ...stats, lines: false }
@@ -370,17 +306,9 @@ function listed(node: SearchNode, at: unknown) {
     : { ...common, kind: 'pulls', ...pullState(node.pullState, node.isDraft) }
 }
 
-// The pull requests merged and opened and the issues closed and opened since
-// the start of the week `weeks` weeks back (`since`), and over the same days
-// of the week `weeks` weeks earlier (`previous`, its count: a week's Sunday to
-// Thursday beside the week before's, not the days just before, whose days of
-// the week differ), the latest of each listed, as many as LISTED: those
-// opened as GitHub sorts them, those merged or closed the latest of the
-// SEARCHED most recently updated, which are the latest of all where the
-// period holds no more, or the last listed was merged or closed after the
-// SEARCHED-th was last updated. A search counts by the day (UTC). Narrowed
-// (`narrowing`), those of its days from `from` to `to` (both days, UTC;
-// none, on), and those its `authors` (GitHub logins) opened, any of them.
+// Pull requests merged and opened and issues closed and opened since `weeks` weeks
+// back, beside the same weekdays of the period before (`previous`, so days of the
+// week match), the latest LISTED of each. A search counts by the day (UTC).
 export async function repositoryActivity(fullName: string, token: string, weeks: number, now: number = Date.now(), fetchImpl: typeof fetch = globalThis.fetch,
   narrowing: PulseNarrowing | null = null) {
   const since = pulseSince(weeks, now)

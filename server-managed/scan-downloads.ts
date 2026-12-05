@@ -1,13 +1,6 @@
-// A scan's packages' downloads, as risk asks them, readied before the
-// packages are assessed (repository-risk.ts), so that no assessment waits on
-// npm's downloads API, which answers some 40 lookups a minute: a package is
-// given to the assessors once its downloads are kept (npm-risk.ts
-// npmReadyScanDownloads), those that can be readied at once (kept already,
-// and unscoped ones, asked in bulk) first, each lockfile's as it is read, and
-// the rest (scoped ones, which npm answers only one by one) one at a time,
-// at the pace npm allows, while the assessors go on with the others. In
-// each, those of packages given `first` (a scan's Stasis's) go before the
-// others, and so do those hurried once given.
+// Readies a scan's npm download counts before assessment, so no assessment waits
+// on npm's downloads API (~40 lookups a minute): kept and unscoped names in bulk
+// per lockfile, then scoped ones one by one; `first` and hurried ones go ahead.
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Queue, queue } from './queue.ts'
 

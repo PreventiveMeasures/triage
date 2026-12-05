@@ -1,6 +1,6 @@
-// What a repository risk scan (repository-risk.ts) told of each repository,
-// but its Dependabot alerts, kept gzipped for its reader (riskKeptStore), for
-// a scan to tell first as it opens; one failing, or archived, kept no more.
+// A risk scan's lines per repository (except Dependabot alerts), kept gzipped
+// per reader so the next scan can tell them first as it opens; a repository that
+// fails or is archived is no longer kept.
 import { gunzipBytes, gzipText } from '../common/gzip.js'
 import { decodeUtf8 } from '../common/utf8.js'
 import type { LockedPackage } from './locked-packages.ts'
@@ -29,7 +29,6 @@ const KEPT_BYTES = 8 * 1024 * 1024
 const KEPT_TEXT_BYTES = 128 * 1024 * 1024
 const VERSION = 1
 
-// What is kept in `store` for reader `user` (their id and role).
 export function keptRepositories(store: KeptStore<string>, user: { id: string; role: string }): KeptRepositories {
   const keyOf = (repo: RepositoryRiskRepo) => JSON.stringify([VERSION, user.id, user.role, repo.repoId, repo.paths ?? null])
   const valueOf = async (packed: unknown): Promise<KeptRepository | null> => {
@@ -64,8 +63,8 @@ export function keptRepositories(store: KeptStore<string>, user: { id: string; r
 interface Telling { signal: AbortSignal; readable(repo: RepositoryRiskRepo): Promise<boolean>; tell(line: KeptLine): void
   reseed(told: { stasis: string[]; packages: LockedPackage[][]; refs: ActionRef[] }): void }
 
-// What is kept of `repos` told, each line marked when it was read (`kept`),
-// of each with the name it had then that its reader may still read.
+// Only repositories still named as when kept, and still readable by the reader,
+// are told; each line marked with when it was kept.
 const READ_AT_ONCE = 20
 const READABLE_AT_ONCE = 6
 export async function tellKept(kept: KeptRepositories, repos: RepositoryRiskRepo[], to: Telling) {

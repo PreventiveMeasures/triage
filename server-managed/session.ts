@@ -1,10 +1,6 @@
-// Session + cookie plumbing for the managed auth server. The raw session
-// token lives ONLY in the cookie; the DB row id is its SHA-256 (see crypto.ts)
-// so a DB read can't reconstruct a live cookie. A double-submit CSRF token is
-// minted per session and returned to the client (echoed back on mutations).
-//
-// Async throughout — the store (db.ts) is async so a future non-SQLite
-// backend slots in without touching these helpers.
+// The raw session token lives ONLY in the cookie; the DB row id is its SHA-256
+// (crypto.ts), so a DB read can't reconstruct a live cookie. A per-session
+// double-submit CSRF token is echoed back on mutations.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, ManagedSession, ManagedUser, StoredUser } from './db.ts'
@@ -39,7 +35,6 @@ export function buildCookie(
   return parts.join('; ')
 }
 
-// Expire a cookie now (Max-Age=0).
 export function clearCookie(name: string, secure: boolean): string {
   return buildCookie(name, '', { maxAgeS: 0, secure })
 }
@@ -56,10 +51,7 @@ export function parseCookies(header: string | undefined): Map<string, string> {
   return out
 }
 
-// Mint a session for a freshly-authenticated user. Upserts the identity, then
-// stores the session keyed by the cookie token's hash. Returns the cookie to
-// set and the CSRF token (also persisted on the row), or null for an account
-// a user linked to theirs, which can neither sign in nor register.
+// Null for an account a user linked to theirs, which can neither sign in nor register.
 export async function createSession(
   config: ManagedConfig, db: ManagedDb, user: ManagedUser, now: number,
 ): Promise<{ setCookie: string; csrfToken: string; userId: string } | null> {
@@ -74,13 +66,9 @@ export async function createSession(
   return { setCookie, csrfToken, userId }
 }
 
-// A request's sign-in, whose presence its first read to find it records.
-// Every read after it in that request (the rechecks after its reads of
-// storage, GitHub or npm among them) only reads: last_seen_at was written a
-// moment before, by the read that let the request in. What the router's
-// gate read is handed to the read after it that says nothing was read
-// between them (`handed`), asking nothing again; once only, and to none
-// once another read came first.
+// Only a request's first session read records presence (last_seen_at); later
+// ones only read. The router gate's read is handed, once, to the next read that
+// asks for it (`handed`), unless another read came between.
 type SessionRead = { session: ManagedSession; user: StoredUser }
 const requests = new AsyncLocalStorage<{ seen: boolean; handed: { cookieHeader: string | undefined; read: SessionRead } | null }>()
 export function runRequestPresence<T>(work: () => T): T {
@@ -91,11 +79,8 @@ export function handOverSession(cookieHeader: string | undefined, read: SessionR
   if (request) request.handed = { cookieHeader, read }
 }
 
-// Resolve the current session (+ user) from the request's cookies, or null.
-// A view cookie resolves only to that admin's view as another user: a view
-// that has ended never falls back to the admin's own session. `own` skips the
-// view and reads the signed-in session itself. `handed` takes the gate's
-// read, where it is this read's first since (handOverSession).
+// A view cookie resolves only to that admin's view as another user: an ended
+// view never falls back to the admin's own session. `own` skips the view.
 export async function readSession(
   config: ManagedConfig, db: ManagedDb, cookieHeader: string | undefined, now: number, { own = false, handed = false } = {},
 ): Promise<SessionRead | null> {
@@ -113,9 +98,8 @@ export async function readSession(
   return s
 }
 
-// The sessions the request's cookies name, as readSession reads them: the
-// one acting (`id`), a view where an admin views as another user, with the
-// admin's own it is a view of (`viewer`); none signed out.
+// `id` is the acting session (the view, while an admin views as another user),
+// `viewer` the admin's own session.
 export function sessionIds(config: ManagedConfig, cookieHeader: string | undefined, { own = false } = {}): { id: string; viewer: string | null } | null {
   const cookies = parseCookies(cookieHeader)
   const token = cookies.get(config.sessionCookieName)
