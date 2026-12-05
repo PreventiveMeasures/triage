@@ -28,18 +28,37 @@ export async function scheduleUsers(db) {
   return users
 }
 
+export const head = 'a'.repeat(40)
+// GitHub as org/repo1, public, its default branch at `head`, as it is read of:
+// `route` answers any other read (else 404). What was asked.
+export function github(t, route = () => null) {
+  const asked = []
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url)
+    asked.push(`${url.pathname}${url.search}`)
+    if (url.pathname === '/repos/org/repo1') return Promise.resolve(Response.json({ id: 1, full_name: 'org/repo1', private: false, visibility: 'public', default_branch: 'main' }))
+    if (url.pathname === '/graphql' && JSON.parse(init.body).query.includes('defaultBranchRef')) {
+      return Promise.resolve(Response.json({ data: { repository: { defaultBranchRef: { target: { oid: head } } } } }))
+    }
+    return Promise.resolve(route(url) ?? Response.json({ message: 'Not Found' }, { status: 404 }))
+  })
+  return asked
+}
+
 export async function checkScanSchedules(db) {
   const users = await scheduleUsers(db)
   const now = Date.parse('2026-12-05T11:30:00Z')
   const mine = await db.saveScanSchedule(users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }, { repoId: 2, path: 'web/stasis.lock.json' }]), now)
   assert.deepEqual({ ...mine, id: undefined }, { id: undefined, name: 'Nightly', enabled: true, cadence: { every: 'day', hour: 6 }, onlyChanged: true,
-    targets: [{ repoId: 1, path: 'stasis.lock.json', fullName: 'org/repo1' }, { repoId: 2, path: 'web/stasis.lock.json', fullName: 'org/repo2' }], hiddenTargets: 0,
+    targets: [{ repoId: 1, path: 'stasis.lock.json', fullName: 'org/repo1', result: null }, { repoId: 2, path: 'web/stasis.lock.json', fullName: 'org/repo2', result: null }],
+    hiddenTargets: 0,
     scans: [scheduleScan], owner: { id: users.admin.userId, login: 'admin' }, mine: true, nextRunAt: Date.parse('2026-12-06T06:00:00Z'), lastRunAt: null,
     createdAt: now, updatedAt: now })
 
   // A manager's, of their team's directory alone.
   const theirs = await db.saveScanSchedule(users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name: 'apps', enabled: false }), now)
-  assert.deepEqual([theirs.targets, theirs.nextRunAt, theirs.mine], [[{ repoId: 1, path: 'apps/web/stasis.lock.json', fullName: 'org/repo1' }], null, true], 'paused: no next run')
+  assert.deepEqual([theirs.targets, theirs.nextRunAt, theirs.mine], [[{ repoId: 1, path: 'apps/web/stasis.lock.json', fullName: 'org/repo1', result: null }], null, true],
+    'paused: no next run')
   await assert.rejects(db.saveScanSchedule(users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), now), /target-scope/u, 'above their directory')
   await assert.rejects(db.saveScanSchedule(users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'appsx/stasis.lock.json' }]), now), /target-scope/u, 'a sibling named alike')
   await assert.rejects(db.saveScanSchedule(users.manager.sid, null, scheduleInput([{ repoId: 2, path: 'stasis.lock.json' }]), now), /no-repository/u, 'a repository none of theirs')
@@ -86,4 +105,82 @@ export async function checkScanSchedules(db) {
   await db.deleteScanSchedule(users.admin.sid, theirs.id)
   assert.deepEqual((await db.listScanSchedules(users.admin.sid)).map(schedule => schedule.id), [mine.id])
   await assert.rejects(db.deleteScanSchedule(users.admin.sid, theirs.id), /no-schedule/u)
+}
+
+const due = Date.parse('2026-12-06T06:00:00Z')
+const built = { state: 'built', commit: head, error: null, scanStatus: 'unsupported' }
+const resultsOf = async (db, sid, id) => Object.fromEntries((await db.listScanSchedules(sid)).find(schedule => schedule.id === id).targets.map(target => [target.path, target.result]))
+
+// What the runner (scan-schedule-runner.ts) asks of the store: each due run
+// queued once, each target taken by one runner at a time, its result kept.
+export async function checkScheduledRuns(db) {
+  const users = await scheduleUsers(db)
+  const now = Date.parse('2026-12-05T11:30:00Z')
+  const mine = await db.saveScanSchedule(users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }, { repoId: 2, path: 'web/stasis.lock.json' }]), now)
+  const theirs = await db.saveScanSchedule(users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'apps/stasis.lock.json' }], { name: 'Apps', enabled: false }), now)
+  assert.equal(await db.queueDueScanSchedules(due - 1), 0, 'none due yet')
+  assert.equal(await db.queueDueScanSchedules(due + 60_000), 1, 'a paused one is never due')
+  assert.equal(await db.queueDueScanSchedules(due + 120_000), 0, 'nor one already queued')
+  const queued = (await db.listScanSchedules(users.admin.sid)).find(schedule => schedule.id === mine.id)
+  assert.deepEqual([queued.nextRunAt, queued.lastRunAt, queued.updatedAt], [due + 86_400_000, due + 60_000, now], 'its next run moved on')
+  assert.deepEqual(Object.values(await resultsOf(db, users.admin.sid, mine.id)), Array.from({ length: 2 }, () =>
+    ({ state: 'queued', runAt: due, at: due + 60_000, commit: null, error: null, scanStatus: null })))
+
+  // One runner at a time: a target taken is another's till its claim lapses.
+  const at = due + 180_000
+  const first = await db.claimScheduledTarget(at, 'one', at + 1000, 3)
+  assert.deepEqual({ ...first, scans: undefined }, { scheduleId: mine.id, owner: { id: users.admin.userId, login: 'admin' }, onlyChanged: true,
+    scans: undefined, repoId: 1, path: 'stasis.lock.json', builtCommit: null, claim: 'one' })
+  assert.deepEqual(first.scans, [scheduleScan])
+  const second = await db.claimScheduledTarget(at, 'two', at + 1000, 3)
+  assert.equal(second.path, 'web/stasis.lock.json')
+  assert.equal(await db.claimScheduledTarget(at, 'three', at + 1000, 3), null, 'each taken')
+  assert.equal(await db.finishScheduledTarget({ ...first, claim: 'two' }, built, at), false, 'another\'s claim finishes none')
+  assert.equal(await db.finishScheduledTarget(first, built, at + 500), true)
+  assert.equal(await db.finishScheduledTarget(first, built, at + 500), false, 'nor finishes it twice')
+  assert.equal(await db.finishScheduledTarget(second, null, at + 500), true, 'its build slot another\'s: queued again')
+  const again = await db.claimScheduledTarget(at + 600, 'four', at + 1600, 3)
+  assert.deepEqual([again.path, again.claim], ['web/stasis.lock.json', 'four'])
+  assert.deepEqual((await resultsOf(db, users.admin.sid, mine.id))['stasis.lock.json'],
+    { state: 'built', runAt: due, at: at + 500, commit: head, error: null, scanStatus: 'unsupported' })
+
+  // A runner that never finishes (one whose build ended its process) has its
+  // target taken again once its claim lapses, and given up on its third try.
+  assert.equal((await db.claimScheduledTarget(at + 1600, 'five', at + 2600, 3)).claim, 'five')
+  assert.equal(await db.finishScheduledTarget(again, built, at + 1700), false, 'a lapsed claim finishes none')
+  assert.equal(await db.claimScheduledTarget(at + 2600, 'six', at + 3600, 2), null, 'tried twice already')
+  assert.deepEqual((await resultsOf(db, users.admin.sid, mine.id))['web/stasis.lock.json'],
+    { state: 'failed', runAt: due, at: at + 2600, commit: null, error: 'gave-up', scanStatus: null })
+
+  // The next run is queued afresh, telling the commit last built; a save
+  // keeps the results of the targets it keeps.
+  const next = due + 86_400_000
+  assert.equal(await db.queueDueScanSchedules(next), 1)
+  const rebuilt = await db.claimScheduledTarget(next, 'seven', next + 1000, 3)
+  assert.deepEqual([rebuilt.path, rebuilt.builtCommit], ['stasis.lock.json', head])
+  await db.finishScheduledTarget(rebuilt, { state: 'unchanged', commit: head, error: null, scanStatus: null }, next + 1)
+  await db.saveScanSchedule(users.admin.sid, mine.id, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }, { repoId: 1, path: 'b/stasis.lock.json' }]), next + 2)
+  assert.deepEqual(await resultsOf(db, users.admin.sid, mine.id), {
+    'b/stasis.lock.json': null, 'stasis.lock.json': { state: 'unchanged', runAt: next, at: next + 1, commit: head, error: null, scanStatus: null } })
+  const kept = await db.queueDueScanSchedules(next + 86_400_000) && await db.claimScheduledTarget(next + 86_400_000, 'eight', next + 86_401_000, 3)
+  assert.deepEqual([kept.path, kept.builtCommit], ['b/stasis.lock.json', null], 'one never built has no commit built before')
+  const unchanged = await db.claimScheduledTarget(next + 86_400_000, 'nine', next + 86_401_000, 3)
+  assert.deepEqual([unchanged.path, unchanged.builtCommit], ['stasis.lock.json', head])
+
+  // A paused schedule's targets wait, queued, till it is resumed.
+  await db.setScanScheduleEnabled(users.manager.sid, theirs.id, true, due)
+  assert.equal(await db.queueDueScanSchedules(next + 86_400_000), 1)
+  await db.setScanScheduleEnabled(users.manager.sid, theirs.id, false, due)
+  assert.equal(await db.claimScheduledTarget(next + 86_400_000, 'ten', next + 86_401_000, 3), null)
+  await db.setScanScheduleEnabled(users.manager.sid, theirs.id, true, due)
+  assert.equal((await db.claimScheduledTarget(next + 86_400_000, 'ten', next + 86_401_000, 3)).path, 'apps/stasis.lock.json')
+
+  // A bundle kept as its uploader may keep it now: a manager's within their grants alone.
+  const bundle = (id, repoDirectory) => ({ id, integrity: id, filename: `${id}.stasis.code.br`, kind: 'stasis', byteSize: 1, uploadedBy: users.manager.userId,
+    uploadedByLogin: 'manager', repoId: 1, repoDirectory, provenance: 'build' })
+  await db.insertBundle(bundle('inside', 'apps/web'), now, { asUploader: true })
+  await assert.rejects(db.insertBundle(bundle('outside', ''), now, { asUploader: true }), /repo-forbidden/u)
+  await db.setUserRole(users.manager.userId, 'triage')
+  await assert.rejects(db.insertBundle(bundle('demoted', 'apps/web'), now, { asUploader: true }), /forbidden/u)
+  await assert.rejects(db.insertBundle({ ...bundle('nobody', 'apps/web'), uploadedBy: null }, now, { asUploader: true }), /unauthenticated/u)
 }

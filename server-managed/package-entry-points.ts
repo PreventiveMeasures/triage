@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
-import { buildableEntry } from './bundle-build.ts'
+import { BundleBuildError, buildableEntry } from './bundle-build.ts'
+import { GithubApiError } from './github-errors.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.ts'
 
@@ -59,33 +60,41 @@ const treeNames = (tree: unknown) => listingEntries(tree).flatMap(entry =>
 
 // The directories a stasis.config.json's patterns are matched in: its own from `listing`, each
 // below as the tree its parent names, read once, at most MAX_PATTERN_LISTINGS of them. One past
-// those, or whose tree can't be read, lists none.
-function patternListings(directory: string, listing: unknown, read: (suffix: string) => Promise<unknown>): (path: string) => Promise<ConfigListing | null> {
+// those, or whose tree can't be read, lists none; with `strict`, it throws instead.
+function patternListings(directory: string, listing: unknown, read: (suffix: string) => Promise<unknown>, strict: boolean): (path: string) => Promise<ConfigListing | null> {
   const listed = new Map<string, Promise<ListedName[] | null>>([['', Promise.resolve(contentsNames(listing, directory))]])
   const list = (path: string): Promise<ListedName[] | null> => {
     const known = listed.get(path)
     if (known) return known
     const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
     const name = path.slice(parent ? parent.length + 1 : 0)
-    const reading = listed.size >= MAX_PATTERN_LISTINGS ? Promise.resolve(null) : list(parent).then(async names => {
+    const reading = listed.size >= MAX_PATTERN_LISTINGS ? (strict ? Promise.reject(tooMany()) : Promise.resolve(null)) : list(parent).then(async names => {
       const tree = names?.find(entry => entry.name === name && entry.directory)?.sha
       return tree ? treeNames((await read(`/git/trees/${tree}`) as { tree?: unknown } | null)?.tree) : null
-    }).catch(() => null)
+    }).catch((error: unknown) => { if (strict) throw error; return null })
     listed.set(path, reading)
     return reading
   }
   return list
 }
 
+// A config whose entries a build can't take whole, for `strict` reads.
+const tooMany = () => new BundleBuildError(422, 'too-many-entries')
+
 // The entries a stasis.config.json in `directory` lists, as repository paths a server build
 // takes. A pattern's are the files it matches, as `list` lists the directories below the
-// file's ('' for its own).
-export async function configEntryPoints(text: string, directory: string, list: (path: string) => Promise<ConfigListing | null> = () => Promise.resolve(null)): Promise<string[]> {
+// file's ('' for its own). Past MAX_ENTRY_POINTS, the first, and none of a pattern not
+// expanded here (`**`); with `strict`, either throws instead.
+export async function configEntryPoints(text: string, directory: string, list: (path: string) => Promise<ConfigListing | null> = () => Promise.resolve(null),
+  strict = false): Promise<string[]> {
   const config = parseStasisConfig(text, directory)
+  if (strict && config && config.unexpanded.length > 0) throw new BundleBuildError(422, 'config-patterns')
   const paths: string[] = []
   for (const key of config ? await configEntries(config, list) : []) {
     const path = directory ? `${directory}/${key}` : key
-    if (buildableEntry(path) && paths.length < MAX_ENTRY_POINTS) paths.push(path)
+    if (!buildableEntry(path)) continue
+    if (paths.length === MAX_ENTRY_POINTS) { if (strict) throw tooMany(); break }
+    paths.push(path)
   }
   return paths
 }
@@ -113,12 +122,15 @@ export async function readPackageEntryPoints(sha: string, directory: string, rea
 
 // A stasis.config.json whose entries Stasis can't tell lists none here; building them reports
 // why (config-invalid). Its patterns are matched in `listing`, its directory's contents, and the
-// trees below it.
-export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = []): Promise<string[]> {
+// trees below it. With `strict`, for a build, entries it can't tell all of throw (GitHub's
+// failure to read them, too-many-entries or config-patterns) rather than listing some or none.
+export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = [],
+  strict = false): Promise<string[]> {
   try {
     const text = await readBlobText(sha, read, MAX_STASIS_CONFIG_BYTES)
-    return text === null ? [] : await configEntryPoints(text, directory, patternListings(directory, listing, read))
-  } catch {
+    return text === null ? [] : await configEntryPoints(text, directory, patternListings(directory, listing, read, strict), strict)
+  } catch (error) {
+    if (strict && (error instanceof GithubApiError || error instanceof BundleBuildError)) throw error
     return []
   }
 }

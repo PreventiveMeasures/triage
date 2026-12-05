@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 
-let fail = false, opened = 0, sessions = 0, uploads = 0
+let fail = false, opened = 0, queued = 0, sessions = 0, uploads = 0
 mock.module('../server-managed/storage.ts', { namedExports: { openManagedStorage: () => {
   opened++
   if (fail) return Promise.reject(new Error('cold start failed'))
   return Promise.resolve({
-    db: { deleteExpiredSessions: () => { sessions++; return Promise.resolve(3) }, deleteTeamAppSummaries: () => Promise.resolve(0) },
+    db: { deleteExpiredSessions: () => { sessions++; return Promise.resolve(3) }, deleteTeamAppSummaries: () => Promise.resolve(0),
+      queueDueScanSchedules: () => { queued++; return Promise.resolve(1) }, claimScheduledTarget: () => Promise.resolve(null) },
     reapUploads: () => { uploads++; return Promise.resolve(0) },
   })
 } } })
 mock.module('../server-managed/static.ts', { namedExports: { loadManagedStatic: () => () => false } })
 
-async function request(handler, authorization, method = 'GET') {
+async function request(handler, authorization, method = 'GET', url = '/api/reap') {
   const res = { statusCode: 200, headers: {}, writeHead(status, headers) { this.statusCode = status; this.headers = headers }, end(body) { this.body = body } }
-  await handler({ url: '/api/reap', method, headers: { authorization } }, res)
+  await handler({ url, method, headers: { authorization } }, res)
   return res
 }
 
@@ -52,4 +53,10 @@ test('managed function owns /api/reap and authenticates before initializing the 
   assert.equal(opened, 2, 'retry initializes once and later requests reuse the app')
   assert.equal(sessions, 2)
   assert.equal(uploads, 2)
+  // The hourly cron (vercel.managed.json) runs due scan schedules in the same app.
+  assert.equal((await request(handler, 'Bearer wrong', 'GET', '/api/cron/scan-schedules')).statusCode, 401)
+  const scheduled = await request(handler, 'Bearer secret', 'GET', '/api/cron/scan-schedules')
+  assert.equal(scheduled.statusCode, 200)
+  assert.deepEqual({ ...JSON.parse(scheduled.body), ms: 0 }, { ok: true, queued: 1, more: false, built: 0, unchanged: 0, skipped: 0, failed: 0, ms: 0 })
+  assert.deepEqual([opened, queued], [2, 1], 'the app already open')
 })

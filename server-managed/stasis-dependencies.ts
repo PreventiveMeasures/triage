@@ -1,7 +1,7 @@
 // The npm versions a repository's stasis.config.json files have Stasis reach
 // (bundle-build-worker.js buildStasisLockfile), kept by repository, commit and path.
 // A build takes minutes, so none is awaited: one at a time behind answers, by priority.
-import { BundleBuildError, type LockfileInput, type StasisDependency, type StasisReached } from './bundle-build.ts'
+import { BundleBuildError, type LockfileInput, type StasisDependency, type StasisReached, deferredBuild } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
 import type { LockedPackage } from './locked-packages.ts'
@@ -110,7 +110,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       const refused = err instanceof BundleBuildError
       const code = refused ? err.code : 'build-failed'
       // Its slot another's, or given up to a build asked for: built when asked for again.
-      if (code === 'build-busy' || code === 'build-yielded') { busyTill = Date.now() + BUSY_MS; return }
+      if (deferredBuild(err)) { busyTill = Date.now() + BUSY_MS; return }
       if (!refused) console.warn('managed: stasis dependencies build failed:', err)
       const transient = !refused || TRANSIENT.has(code)
       hold(job.key, { status: 'failed', error: code, transient }, Date.now() + (transient ? TRANSIENT_HELD_MS : FAILED_HELD_MS))

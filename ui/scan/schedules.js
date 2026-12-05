@@ -9,7 +9,7 @@ import './regime-editor.js'
 import './schedule-lockfiles.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
-import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, localTime, nextRun, promptDraft, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
+import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, lastRunSummary, localTime, nextRun, promptDraft, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 const errorText = err => err?.code || err?.status ? scheduleErrorMessage(err.code, err.status) : String(err?.message ?? err)
@@ -123,6 +123,7 @@ export class ScanSchedules extends LitElement {
         <div class="scan-title"><strong data-tooltip-truncated data-tooltip=${schedule.name}>${schedule.name}</strong><span class=${`status ${schedule.enabled ? 'running' : 'stopped'}`}>${schedule.enabled ? 'Active' : 'Paused'}</span></div>
         <span class="scan-meta">${cadenceLabel(schedule.cadence)}${schedule.onlyChanged ? ' · when changed' : ''} · ${count(schedule.targets.length, 'lockfile', 'lockfiles')} · ${count(schedule.scans.length, 'scan', 'scans')} · ${next}${schedule.mine ? '' : ` · Owner ${schedule.owner.login}`}</span>
         ${targets.length > 0 ? html`<span class="scan-meta targets" data-tooltip-truncated data-tooltip=${targets.join('\n')}>${targets.join(', ')}</span>` : nothing}
+        ${this._lastRun(schedule, targets)}
         ${schedule.hiddenTargets > 0 ? html`<span class="scan-meta warn">${count(schedule.hiddenTargets, 'lockfile is', 'lockfiles are')} in a repository or directory you can no longer read.</span>` : nothing}
       </div>
       <span class="scan-actions">
@@ -130,6 +131,14 @@ export class ScanSchedules extends LitElement {
         ${schedule.mine ? html`<button type="button" class="action" ?disabled=${busy} @click=${() => this._edit(schedule)}>Edit</button>` : nothing}
         <button type="button" class="action danger" ?disabled=${busy} @click=${() => void this._remove(schedule)}>Delete</button>
       </span></div>`
+  }
+
+  // Each lockfile's own result in its tooltip, `targets` naming them.
+  _lastRun(schedule, targets) {
+    if (schedule.lastRunAt == null) return nothing
+    const summary = lastRunSummary(schedule.targets)
+    const results = schedule.targets.map((target, i) => `${targets[i]}: ${resultLabel(target.result)}`)
+    return html`<span class="scan-meta last-run" data-tooltip=${results.join('\n')}>Last run ${localTime(schedule.lastRunAt)}${summary ? `: ${summary}` : ''}</span>`
   }
 
   _editor(draft) {

@@ -5,7 +5,8 @@ import { describe, test } from 'node:test'
 import './_polyfills.js'
 import { templateText } from './_lit.js'
 import { parseScheduleInput } from '../common/managed/scan-schedule.ts'
-import { cadenceLabel, localTime, nextRun, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, scheduleScan } from '../ui/scan/schedule-format.js'
+import { cadenceLabel, lastRunSummary, localTime, nextRun, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, scheduleScan }
+  from '../ui/scan/schedule-format.js'
 import { ScheduleLockfiles } from '../ui/scan/schedule-lockfiles.js'
 import { ScanSchedules } from '../ui/scan/schedules.js'
 import { ScanPage } from '../ui/scan/page.js'
@@ -66,6 +67,19 @@ describe('Schedule drafts', () => {
     assert.equal(localTime(Date.parse('2026-12-06T06:00:00Z'), { locale: 'en-US', timeZone: 'UTC' }), 'Sun, Dec 6, 6:00 AM')
     assert.equal(scheduleErrorMessage('target-scope', 403), 'A chosen stasis.lock.json is outside the directories you can read.')
     assert.equal(scheduleErrorMessage('surprise', 500), 'HTTP 500: surprise')
+  })
+
+  test('labels: what a run made of each lockfile, and of them all', () => {
+    const result = (state, more = {}) => ({ state, runAt: 0, at: 0, commit: 'abcdef0123'.padEnd(40, '0'), error: null, scanStatus: null, ...more })
+    assert.equal(resultLabel(result('built', { scanStatus: 'unsupported' })), 'Built at abcdef0 · scans not sent: no scan service is connected yet')
+    assert.equal(resultLabel(result('unchanged')), 'Unchanged at abcdef0')
+    assert.equal(resultLabel(result('skipped', { error: 'no-entries' })), 'Skipped: no stasis.config.json beside it lists entries')
+    assert.equal(resultLabel(result('failed', { error: 'build-timeout' })), 'Failed: build-timeout', 'a build\'s own code as it is')
+    assert.equal(resultLabel(result('queued', { commit: null })), 'Waiting')
+    assert.equal(resultLabel(null), 'Not run yet')
+    assert.equal(lastRunSummary([{ result: result('failed') }, { result: null }, { result: result('built') }, { result: result('built') }, { result: result('running') }]),
+      '1 building · 2 built · 1 failed')
+    assert.equal(lastRunSummary([{ result: null }]), '')
   })
 })
 
@@ -142,6 +156,20 @@ describe('Schedules tab', () => {
     assert.match(text, /2 lockfiles are in a repository or directory you can no longer read/u)
     assert.equal(text.match(/>Edit</gu)?.length, 1, 'only its owner edits one')
     assert.equal(text.match(/>Delete</gu)?.length, 2)
+    assert.doesNotMatch(text, /Last run/u, 'none run yet')
+  })
+
+  test('tells a schedule\'s last run: each lockfile\'s result in its tooltip', async () => {
+    const element = new ScanSchedules()
+    const ran = Date.parse('2026-12-05T06:00:00Z')
+    element.host = host([listed({ lastRunAt: ran, targets: [
+      { repoId: 1, path: 'stasis.lock.json', fullName: 'org/one', result: { state: 'built', runAt: ran, at: ran, commit: 'a'.repeat(40), error: null, scanStatus: 'unsupported' } },
+      { repoId: 1, path: 'cli/stasis.lock.json', fullName: 'org/one', result: { state: 'skipped', runAt: ran, at: ran, commit: null, error: 'no-entries', scanStatus: null } },
+    ] })])
+    await element._load()
+    const text = templateText(element.render())
+    assert.match(text, new RegExp(`Last run ${localTime(ran)}: 1 built · 1 skipped`, 'u'))
+    assert.match(text, /org\/one\/stasis\.lock\.json: Built at aaaaaaa · scans not sent[^\n]*\norg\/one\/cli\/stasis\.lock\.json: Skipped: no stasis\.config\.json/u)
   })
 
   test('creates, pauses and deletes, telling the server’s refusals', async () => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MAX_PACKAGE_BYTES, configEntryPoints, packageEntryPoints, readConfigEntryPoints, readPackageEntryPoints } from '../server-managed/package-entry-points.ts'
 import { MAX_STASIS_CONFIG_BYTES } from '../server-managed/stasis-config.ts'
+import { GithubApiError } from '../server-managed/github-errors.ts'
 
 test('package declarations support main, nested conditional exports, arrays, and binary maps', () => {
   assert.deepEqual(packageEntryPoints({
@@ -50,6 +51,16 @@ test('stasis.config.json suggests the entries it lists that a build takes, as re
   await assert.rejects(configEntryPoints(JSON.stringify({ entries: { '../index.js': {} } }), ''), /within it/u)
   const many = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`src/${i}.js`, {}]))
   assert.equal((await configEntryPoints(JSON.stringify({ entries: many }), '')).length, 100)
+  // A build's (strict): all, or none built.
+  await assert.rejects(configEntryPoints(JSON.stringify({ entries: many }), '', undefined, true), /too-many-entries/u)
+  const most = Object.fromEntries(Object.entries(many).slice(0, 100))
+  assert.equal((await configEntryPoints(JSON.stringify({ entries: most }), '', undefined, true)).length, 100)
+  // Nor some of them, for a pattern not expanded here.
+  for (const pattern of ['src/**/*.ts', 'src/*.{js,ts}']) {
+    const globbed = JSON.stringify({ entries: { 'index.js': {}, [pattern]: {} } })
+    assert.deepEqual(await configEntryPoints(globbed, ''), ['index.js'], pattern)
+    await assert.rejects(configEntryPoints(globbed, '', undefined, true), /config-patterns/u, pattern)
+  }
 })
 
 test('a stasis.config.json’s patterns suggest the files they match, read from its listing and the trees it names, never the pattern', async () => {
@@ -92,6 +103,14 @@ test('a stasis.config.json’s patterns suggest the files they match, read from 
   // Each directory read is the config’s own listing beside at most 19 trees.
   assert.deepEqual(await readConfigEntryPoints(sha, '', fanning, many), many.slice(0, 19).map(({ name }) => `${name}/index.js`))
   assert.equal(fanned.length, 20)
+
+  // A build's (strict) has them all: more directories, or a tree GitHub failed to read, fail it.
+  await assert.rejects(readConfigEntryPoints(sha, '', fanning, many, true), /too-many-entries/u)
+  // Its config without the `**` a build's refuses (config-patterns).
+  const failing = suffix => suffix === `/git/trees/${tree('d')}` ? Promise.reject(new GithubApiError(502, 'github-unreachable'))
+    : suffix === `/git/blobs/${sha}` ? Promise.resolve(blobOf(JSON.stringify({ entries: { '*/index.js': {} } }))) : read(suffix)
+  await assert.rejects(readConfigEntryPoints(sha, 'pkg', failing, listing('pkg/'), true), /github-unreachable/u)
+  assert.deepEqual(await readConfigEntryPoints(sha, 'pkg', failing, listing('pkg/')), ['pkg/bin/index.js'], 'browsing lists those it read')
 })
 
 test('config reads use the listed immutable blob and list none where Stasis can’t tell its entries', async () => {

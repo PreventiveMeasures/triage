@@ -32,7 +32,8 @@ import type { BlobStore, OpenedBlob } from './blob-store.ts'
 import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundleHashes } from './bundle.ts'
 import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
 import type { ManagedConfig } from './config.ts'
-import type { AdminTeam, BundleBuildConditions, BundleProvenance, BundleReuse, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo, StoredUser, TriageEventRow } from './db.ts'
+import type { AdminTeam, BundleBuildConditions, BundleInput, BundleProvenance, BundleReuse, BundleUploader, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo,
+  StoredUser, TriageEventRow } from './db.ts'
 import type { OriginGate } from '../server-common/origin.ts'
 import { isRole, roleAtLeast } from '../common/managed/roles.ts'
 import { VISIBILITY_PERMISSIONS, parseTeamUserPermissions } from '../common/managed/permissions.ts'
@@ -96,7 +97,9 @@ import { hashToken, randomToken, safeEqual } from './crypto.ts'
 import { canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
-import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
+import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, buildScheduledBundle, deferredBuild, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
+import { type RunScheduledTarget, submitScheduledScans } from './scan-schedule-runner.ts'
+import type { ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
 import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmListedVersions, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmPackument, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
@@ -1523,7 +1526,7 @@ function repositoryAccessIn({ access, repos }: Awaited<ReturnType<typeof reposit
   const repo = repos.find(item => item.repoId === repoId)
   if (!repo) return null
   const scopes = access.scopes == null ? [null] : access.scopes.filter(scope => scope.repoId === repoId).map(scope => scope.path)
-  return { repo, virtualEntries: scopedDirectory(path, scopes) }
+  return { repo, scopes, virtualEntries: scopedDirectory(path, scopes) }
 }
 
 // Ignores the shared default branch hint, which a read may refresh meanwhile
@@ -2464,6 +2467,85 @@ async function handleScanSchedules(req: IncomingMessage, res: ServerResponse, de
   const parsed = parseScheduleInput(body, MANAGED_SCAN_MODELS)
   if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return }
   sendJson(res, id ? 200 : 201, await deps.db.saveScanSchedule(s.session.id, id ?? null, parsed.schedule, Date.now()))
+}
+
+// A target built behind no request, as handleCreateBundle builds one: with the
+// entries its stasis.config.json lists, at the default branch head, with the
+// owner's own GitHub access. The owner's access is checked as saving checks it,
+// before the build and again before the bundle is kept.
+export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget {
+  return async (target, signal) => {
+    let commit: string | null = null
+    const ended = (state: ScheduledOutcome['state'], error: string | null): ScheduledOutcome => ({ state, commit, error, scanStatus: null })
+    const directory = lockfileDirectory(target.path)
+    const authorize = async () => {
+      const owner = await deps.db.getUser(target.owner.id)
+      if (!owner || !roleAtLeast(owner.role, 'manage')) return { refused: 'owner-role' as const }
+      const access = repositoryAccessIn(await repositoryGrants(deps, owner), target.repoId, directory)
+      if (!access) return { refused: 'no-repository' as const }
+      if (access.virtualEntries !== null) return { refused: 'target-scope' as const }
+      return { refused: null, owner, repo: access.repo, scopes: access.scopes }
+    }
+    try {
+      const access = await authorize()
+      if (access.refused !== null) return ended('skipped', access.refused)
+      const user = await repositoryBrowserUser(deps, target.owner.id)
+      if (!user.token) return ended('skipped', 'github-token-required')
+      const reader = await repositoryBrowser(deps, user).reader(access.repo)
+      commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
+      if (!commit) return ended('failed', 'no-head')
+      if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
+      // Not kept: a listing whose config GitHub failed to read is kept as listing no entries.
+      const listing = await reader.directory(directory, commit, true)
+      if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
+      const entries = listing.configEntryPoints ?? []
+      if (entries.length === 0) return ended('skipped', 'no-entries')
+      const input = parseBundleBuild({ repoId: target.repoId, commit, entries, ...reader.defaultBranch ? { branch: reader.defaultBranch } : {} })
+      signal.throwIfAborted()
+      const commitCached = cacheCommitDetails(deps.db, reader, target.repoId, commit)
+      const built = await buildScheduledBundle(deps.db, {
+        input, github: access.repo.fullName, token: reader.readToken(), maxBytes: deps.config.maxBundleBytes, scopes: access.scopes,
+        cacheDir: deps.config.upstreamCacheDir ?? null,
+      }, signal)
+      await commitCached
+      await reader.recheckAccess()
+      const current = await authorize()
+      if (current.refused !== null) return ended('skipped', current.refused)
+      if (!sameRepository(current.repo, access.repo)) return ended('skipped', 'repository-changed')
+      if (scopedDirectory(built.directory, current.scopes) !== null) return ended('skipped', 'build-scope')
+      const bundleId = await keepScheduledBundle(deps, target, current.owner, built, input.conditions)
+      if (bundleId === null) return ended('skipped', 'bundle-conflict')
+      return { state: 'built', commit, error: null, scanStatus: await submitScheduledScans(bundleId, target) }
+    } catch (error) {
+      // Not run now where its slot was another's, or the server is stopping.
+      if (signal.aborted || deferredBuild(error)) return null
+      if (error instanceof BundleBuildError) return ended('failed', error.code)
+      if (error instanceof ManagedMutationError) return ended('skipped', error.message)
+      if (error instanceof GithubApiError) return ended(refusedRead(error) ? 'skipped' : 'failed', error.message)
+      throw error
+    }
+  }
+}
+
+// As storeUploadedBundle keeps a build, authorized as its uploader, the
+// schedule's owner, has access as it is stored. An identical bundle already
+// kept keeps its name, which is its uploader's to change, and is none (null)
+// where the owner can't read it, as sendUploadedBundle's bundle-conflict.
+async function keepScheduledBundle(deps: ManagedHttpDeps, target: ScheduledTarget, owner: StoredUser,
+  built: { bytes: Buffer; directory: string; filename: string }, buildConditions: BundleBuildConditions | null): Promise<string | null> {
+  const id = randomUUID(), integrity = bundleIntegrity(built.bytes), kind = bundleKind(built.filename)
+  const existing = await deps.db.getBundleByIntegrity(integrity) ?? await insertBundleBytes(deps, {
+    id, integrity, filename: built.filename, kind, provenance: 'build', buildConditions,
+    uploadedBy: target.owner.id, uploadedByLogin: target.owner.login, repoId: target.repoId, repoDirectory: built.directory,
+  }, built.bytes, { asUploader: true })
+  if (existing) {
+    await deps.db.reuseBundle(existing.id, { provenance: 'build', filename: built.filename, kind, rename: false, buildConditions })
+    if (!(await canAccessBundle(deps, owner, existing.id))) return null
+  }
+  const kept = existing?.id ?? id
+  await deps.db.linkReportsToBundle(integrity, kept, owner.role === 'admin' ? undefined : owner.id)
+  prebuildBundle(deps, kept)
+  return kept
 }
 
 // One ndjson stream for a team's Dependencies tab: per repository `{ repoId, branch, pulls }`
@@ -3646,33 +3728,38 @@ async function handleUploadBundle(req: IncomingMessage, res: ServerResponse, dep
 async function storeUploadedBundle(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined,
   s: UserSession, bytes: Buffer, repoId: number | null, directory: string, filename: string,
   provenance: BundleProvenance, integrity: string, buildConditions: BundleBuildConditions | null, absent = false): Promise<void> {
-  const kind = bundleKind(filename)
-  const reuse = { provenance, filename, kind, buildConditions }
-  const existing = absent ? null : await deps.db.getBundleByIntegrity(integrity)
-  if (existing) { await sendUploadedBundle(req, res, deps, cookie, existing, reuse); return }
-  const id = randomUUID()
-  const dataKey = await deps.bundleStore.put(id, bytes, kind)
-  try {
-    await deps.db.insertBundle({
-      id, integrity, filename, kind, dataKey, provenance, buildConditions,
-      byteSize: bytes.length, uploadedBy: s.user.id, uploadedByLogin: s.user.login, repoId, repoDirectory: directory,
-    }, Date.now(), s.session.id)
-  } catch (err) {
-    // A concurrent upload of identical bytes is a dedup, not a 500.
-    let raced: ManagedBundle | null
-    try { raced = await deps.db.resolveBundleUpload(integrity) }
-    catch (lookup) { throw new AggregateError([err, lookup], 'Bundle upload reconciliation failed', { cause: lookup }) }
-    // Preserve a committed candidate after a lost acknowledgement. If this
-    // read fails too, leave the bytes for later reconciliation.
-    if (raced?.id !== id) await deps.bundleStore.delete(id).catch(() => {})
-    if (err instanceof ManagedMutationError) throw err
-    if (!raced) throw err
-    if (raced.id !== id) { await sendUploadedBundle(req, res, deps, cookie, raced, reuse); return }
-    // Our insert committed: continue with the ordinary creation response.
-  }
+  const id = randomUUID(), kind = bundleKind(filename)
+  const existing = (absent ? null : await deps.db.getBundleByIntegrity(integrity)) ?? await insertBundleBytes(deps, {
+    id, integrity, filename, kind, provenance, buildConditions, uploadedBy: s.user.id, uploadedByLogin: s.user.login, repoId, repoDirectory: directory,
+  }, bytes, s.session.id)
+  if (existing) { await sendUploadedBundle(req, res, deps, cookie, existing, { provenance, filename, kind, buildConditions }); return }
   const stored = await deps.db.getBundle(id)
   if (!stored) { sendJson(res, 404, { error: 'no-bundle' }); return }
   await sendUploadedBundle(req, res, deps, cookie, stored)
+}
+
+// Stores `bytes` as the new bundle `bundle.id`, its insert authorized `by`
+// (insertBundle). Answers the bundle an identical upload kept meanwhile, to be
+// reused instead, or null.
+async function insertBundleBytes(deps: ManagedHttpDeps, bundle: Omit<BundleInput, 'byteSize' | 'dataKey'>, bytes: Buffer,
+  by: string | BundleUploader): Promise<ManagedBundle | null> {
+  const dataKey = await deps.bundleStore.put(bundle.id, bytes, bundle.kind)
+  try {
+    await deps.db.insertBundle({ ...bundle, dataKey, byteSize: bytes.length }, Date.now(), by)
+  } catch (err) {
+    // A concurrent upload of identical bytes is a dedup, not a 500.
+    let raced: ManagedBundle | null
+    try { raced = await deps.db.resolveBundleUpload(bundle.integrity) }
+    catch (lookup) { throw new AggregateError([err, lookup], 'Bundle upload reconciliation failed', { cause: lookup }) }
+    // Preserve a committed candidate after a lost acknowledgement. If this
+    // read fails too, leave the bytes for later reconciliation.
+    if (raced?.id !== bundle.id) await deps.bundleStore.delete(bundle.id).catch(() => {})
+    if (err instanceof ManagedMutationError) throw err
+    if (!raced) throw err
+    // Where our insert committed, as if it had answered.
+    if (raced.id !== bundle.id) return raced
+  }
+  return null
 }
 
 // Sourcemaps are stored Brotli-encoded; HTTP decoding restores the uploaded bytes.

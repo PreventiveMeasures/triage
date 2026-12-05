@@ -284,6 +284,9 @@ export type BundleInput = Omit<ManagedBundle, 'uploadedAt' | 'slug' | 'repoDirec
   buildConditions?: BundleBuildConditions | null
 }
 
+// Authorizes an insert as the bundle's uploader has access now, for work no session asked for.
+export interface BundleUploader { asUploader: true }
+
 // A repeated upload or build of stored bytes (see reuseBundle).
 export interface BundleReuse { provenance: BundleProvenance; filename: string; kind: string | null; rename: boolean; buildConditions?: BundleBuildConditions | null }
 
@@ -494,7 +497,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // reuseBundle records a repeated upload or build: a build marks the row built and
   // records its conditions where it has none; with `rename` (authorized by the
   // caller, see reuseBundleUpload) an uploaded row takes the new filename/kind.
-  insertBundle(bundle: BundleInput, now: number, sessionId?: string): Promise<void>
+  insertBundle(bundle: BundleInput, now: number, by?: string | BundleUploader): Promise<void>
   reuseBundle(id: string, reuse: BundleReuse): Promise<boolean>
   getBundleByIntegrity(integrity: string): Promise<ManagedBundle | null>
   resolveBundleUpload(integrity: string): Promise<ManagedBundle | null>
@@ -1276,16 +1279,24 @@ const accessRecord = (row: AccessRow, whole: boolean): ReportAccessRecord => ({
 })
 
 // Byte storage may outlast a logout or grant change. HTTP uploads reauthorize
-// inside the metadata writer transaction after their bytes have been stored.
-async function authorizeUpload(stmts: ReturnType<typeof prepareStatements>, sessionId: string | undefined,
+// inside the metadata writer transaction after their bytes have been stored;
+// a scheduled build, which has no session, as its uploader (BundleUploader).
+async function authorizeUpload(stmts: ReturnType<typeof prepareStatements>, by: string | BundleUploader | undefined,
   item: { uploadedBy: string | null; repoId: number | null; repoDirectory?: string }) {
-  if (sessionId === undefined) return // Trusted imports and fixtures use the raw store API.
-  const user = await stmts.selectOwnSessionStmt.get(sessionId, Date.now()) as SessionRow | undefined
+  if (by === undefined) return // Trusted imports and fixtures use the raw store API.
+  const user = typeof by === 'string' ? await stmts.selectOwnSessionStmt.get(by, Date.now()) as SessionRow | undefined
+    : await uploaderRow(stmts, item.uploadedBy)
   if (!user) throw new ManagedMutationError(401, 'unauthenticated')
   if (user.uid !== item.uploadedBy || !roleAtLeast(user.role, 'manage')) throw new ManagedMutationError(403, 'forbidden')
   if (item.repoId === null) return
   if (!(await stmts.selectReposStmt.all() as RepoRow[]).some(repo => repo.repoId === item.repoId)) throw new ManagedMutationError(400, 'repo-not-selected')
   if (user.role !== 'admin' && !await stmts.selectRepoPathReadableStmt.get(item.repoDirectory ?? '', item.repoId, user.uid)) throw new ManagedMutationError(403, 'repo-forbidden')
+}
+
+async function uploaderRow(stmts: ReturnType<typeof prepareStatements>, uploadedBy: string | null): Promise<Pick<SessionRow, 'uid' | 'role'> | undefined> {
+  if (uploadedBy === null) return undefined
+  const user = await stmts.selectUserStmt.get(uploadedBy) as { id: string; role: Role } | undefined
+  return user && { uid: user.id, role: user.role }
 }
 
 function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
@@ -1532,8 +1543,8 @@ function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
     return row == null ? null : mapBundle(row)
   }
   return {
-    async insertBundle(bundle: BundleInput, now: number, sessionId?: string): Promise<void> {
-      await authorizeUpload(stmts, sessionId, bundle)
+    async insertBundle(bundle: BundleInput, now: number, by?: string | BundleUploader): Promise<void> {
+      await authorizeUpload(stmts, by, bundle)
       await validateStorageUpload(db, key, 'bundle', bundle.id, bundle.dataKey)
       await insertBundleStmt.run(
         bundle.id, preferredSlug(bundle.id), bundle.integrity, bundle.filename, bundle.kind,

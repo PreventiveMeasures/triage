@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { isScheduleLockfile, lockfileDirectory, nextScheduleRun, parseScheduleInput, parseScheduleScans, parseScheduleTargets } from '../common/managed/scan-schedule.ts'
-import { checkScanSchedules, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
+import { checkScanSchedules, checkScheduledRuns, github, head, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
 import { routes } from './_managed-mutation-safety.js'
 
 const at = iso => Date.parse(iso)
@@ -79,6 +79,12 @@ test('SQLite scan schedules: each its owner\'s, its targets held to grants as th
   await checkScanSchedules(db)
 })
 
+test('SQLite queues each due run once, and has one runner at a time take each of its lockfiles', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  await checkScheduledRuns(db)
+})
+
 // The app's routes, as `users[who]` asks them, a mutation with its CSRF token unless `csrf` is false.
 async function api(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -132,30 +138,14 @@ test('schedules are kept through their endpoints: created, listed, paused, repla
   assert.deepEqual((await ask('GET', path)).json().schedules.map(schedule => schedule.name), ['Weekly'])
 })
 
-const head = 'a'.repeat(40)
-// GitHub, as a repository's default branch and its files there are read of
-// it: org/repo1 public, its head `head` listing `files`; what was asked.
-function github(t, files) {
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    asked.push(`${url.pathname}${url.search}`)
-    if (url.pathname === '/repos/org/repo1') return Promise.resolve(Response.json({ id: 1, full_name: 'org/repo1', private: false, visibility: 'public', default_branch: 'main' }))
-    if (url.pathname === '/graphql' && JSON.parse(init.body).query.includes('defaultBranchRef')) {
-      return Promise.resolve(Response.json({ data: { repository: { defaultBranchRef: { target: { oid: head } } } } }))
-    }
-    if (url.pathname === `/repos/org/repo1/git/trees/${head}`) {
-      return Promise.resolve(Response.json({ sha: head, truncated: false, tree: files.map(path => ({ path, type: 'blob', mode: '100644', sha: 'b'.repeat(40), size: 10 })) }))
-    }
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-  })
-  return asked
-}
+// The head's tree, listing `files`.
+const tree = files => url => url.pathname === `/repos/org/repo1/git/trees/${head}`
+  ? Response.json({ sha: head, truncated: false, tree: files.map(path => ({ path, type: 'blob', mode: '100644', sha: 'b'.repeat(40), size: 10 })) }) : null
 
 test('a repository\'s stasis.lock.json files at its default branch\'s head, in directories the reader may read, each told whether a stasis.config.json is beside it', async t => {
   const { ask } = await api(t)
-  const asked = github(t, ['stasis.lock.json', 'stasis.config.json', 'apps/web/stasis.lock.json', 'apps/web/stasis.config.json', 'apps/cli/stasis.lock.json',
-    'apps/node_modules/dep/stasis.lock.json', 'libs/stasis.lock.json', 'docs/stasis.lock.json.md', 'package.json'])
+  const asked = github(t, tree(['stasis.lock.json', 'stasis.config.json', 'apps/web/stasis.lock.json', 'apps/web/stasis.config.json', 'apps/cli/stasis.lock.json',
+    'apps/node_modules/dep/stasis.lock.json', 'libs/stasis.lock.json', 'docs/stasis.lock.json.md', 'package.json']))
   const path = '/api/admin/scan-schedules/lockfiles'
   const all = await ask('GET', `${path}?repoId=1`)
   assert.deepEqual(all.json(), { repoId: 1, head, cut: false, lockfiles: [{ path: 'apps/cli/stasis.lock.json', configured: false }, { path: 'apps/web/stasis.lock.json', configured: true },

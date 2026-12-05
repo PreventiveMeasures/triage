@@ -36,8 +36,8 @@ export async function init(mode: 'managed+e2e' | 'e2e+managed', { ui = true }: {
   })
   e2e.onShutdown(managed.close)
   e2e.httpServer.removeListener('request', next)
-  e2e.httpServer.on('request', withReap(managed.handleRequest,
-    { e2e: e2e.reap, managed: managed.reap }, { isShuttingDown: e2e.isShuttingDown }))
+  e2e.httpServer.on('request', withReap(managed.handleRequest, { e2e: e2e.reap, managed: managed.reap }, { isShuttingDown: e2e.isShuttingDown },
+    { 'scan-schedules': managed.runScanSchedules }))
   e2e.httpServer.once('listening', () => { logManagedStartup(config, e2e.httpServer, mode) })
   return e2e.httpServer
 }
