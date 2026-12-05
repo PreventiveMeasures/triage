@@ -1,7 +1,5 @@
-// A lockfile as the bundle graph viewer's prep (buildGraphFromPrep in ui/graph.js),
-// each installed copy a member node of its package. The lockfile is
-// { id, importers: { [dir]: { version?, dependencies } }, packages: { [key]: { name, version?, dependencies } } };
-// dependencies are a key of `packages` or `link:` and an importer's dir, others left out.
+// A lockfile as lockfile-read.js reads it, plus an `id`, as the bundle graph viewer's prep
+// (buildGraphFromPrep in ui/graph.js), each installed copy a member node of its package.
 
 // An importer's node is the target linking to it; its package is its directory.
 const importerNode = dir => `link:${dir}`

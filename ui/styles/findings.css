@@ -634,9 +634,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
 }
 
 /* ── Same-column rail ───────────────────────────────────────────────
-   Fixed, not a grid item: the backdrop's 1rem padding would keep it off the
-   screen edge. It stays above the dim without a z-index (positioned, later
-   in the markup). */
+   Fixed, not a grid item, as the backdrop's 1rem padding would keep it off the
+   screen edge. Positioned and later in the markup, it tops the dim unaided. */
 .kanban-detail-side {
   position: fixed;
   inset: 0 0 0 auto;
@@ -841,9 +840,8 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
 }
 
 /* ── Focus view ─────────────────────────────────────────────────────
-   One finding in full beside an "up next" queue. The flex chain
-   (#report → .findings-content.with-focus) bounds it to the viewport so the
-   panes scroll independently. */
+   One finding beside an "up next" queue. The flex chain (#report →
+   .findings-content.with-focus) bounds it so the panes scroll independently. */
 .focus-view {
   display: grid;
   /* A 240px queue keeps the main pane wide; it stacks below on narrow

@@ -1,10 +1,6 @@
 // `<bundle-compare>`: the Compare slide, what changed from a picked bundle (before) to
 // the open one (after). The selection lives here, so a re-render from elsewhere keeps it;
 // a new base (`integrity`) resets it.
-//
-// `source`, when set (npm-package.js npmCompareSource), offers what to compare with in
-// place of the bundles on hand; its ids stand where integrities do, and its
-// `dependencies` replace Packages.
 import { LitElement, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
@@ -55,6 +51,8 @@ class BundleCompare extends LitElement {
     integrity: { attribute: false },
     // `{ bundle, target, mode }`: compare `bundle` (when it's the one open) with `target`, in `mode`.
     request: { attribute: false },
+    // npm-package.js npmCompareSource: offers what to compare with in place of the bundles
+    // on hand; its ids stand where integrities do, and its `dependencies` replace Packages.
     source: { attribute: false },
     // The one picked to compare with (null: none yet), its parsed details, and their load status.
     _targetIntegrity: { state: true },

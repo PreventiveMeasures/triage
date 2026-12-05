@@ -1,7 +1,6 @@
-// A bundle loaded on first use. The path is a runtime string, so esbuild
-// leaves the import to the browser, which resolves it beside the bundle.
-// The browser caches a failed module for the page's life, so a retry asks
-// for it under a URL of its own (static servers ignore the query).
+// A bundle loaded on first use; a runtime path leaves the import to the browser, beside the
+// bundle. A failed module stays cached for the page's life, so a retry asks under a URL of
+// its own (static servers ignore the query).
 export function lazyEntry(path) {
   let promise = null
   let failures = 0

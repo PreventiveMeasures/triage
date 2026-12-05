@@ -2,9 +2,8 @@
 // so the click delegates run as for the mouse.
 export const KEY_CLICK_TARGETS = '.kanban-card[role="button"], finding-row, .tree-table-row[data-tree-select]'
 
-// The element a keydown activates, else null. `composedPath()[0]` is the
-// focused element even inside a shadow root, so keys from controls within a
-// card or row stay theirs. App dialogs open in Lit shadow roots, out of the
+// `composedPath()[0]` is the focused element even in a shadow root, so keys from controls
+// within a card or row stay theirs. App dialogs open in Lit shadow roots, out of
 // querySelector's sight, but showModal() traps focus so they are on the path.
 export function keyClickTarget(e, selector = KEY_CLICK_TARGETS, doc = document) {
   if (e.key !== 'Enter' && e.key !== ' ') return null

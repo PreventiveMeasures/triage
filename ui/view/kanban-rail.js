@@ -1,8 +1,6 @@
 // `<kanban-rail>`: the finding dialog's same-column rail, virtualized as a
 // column holds thousands of findings. Undrawn cards' heights are guessed at the
 // measured average; the rail anchors scroll by hand, as Safari has none.
-// Light DOM, so the page's card styles and click delegates reach the cards.
-// `renderItem` gives each item exactly one element.
 import { LitElement, html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 
@@ -48,6 +46,7 @@ class KanbanRail extends LitElement {
     items: { attribute: false },
     activeKey: { attribute: false },
     keyOf: { attribute: false },
+    // Must give each item exactly one element.
     renderItem: { attribute: false },
   }
 
@@ -80,6 +79,7 @@ class KanbanRail extends LitElement {
     }, { passive: true })
   }
 
+  // Light DOM, so the page's card styles and click delegates reach the cards.
   createRenderRoot() { return this }
 
   connectedCallback() {

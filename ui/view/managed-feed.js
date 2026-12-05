@@ -41,10 +41,9 @@ globalThis.document?.addEventListener('visibilitychange', () => {
   startManagedTeamFeed()
 })
 
-// Start reads after the feed's initial invalidation, so it supplies the loading
-// baseline instead of immediately repeating the same HTTP reads. A delayed or
-// unavailable stream must not prevent HTTP loading; if that fallback wins, the
-// eventual feed event still refreshes changes made since those reads began.
+// Reads start after the feed's initial invalidation, so it supplies the loading baseline
+// without repeating the same HTTP reads. A slow or missing stream must not block HTTP loading;
+// if that fallback wins, the later feed event still refreshes changes made since the reads began.
 function initialHydration(hydrate, signal, current) {
   const { promise, resolve } = Promise.withResolvers()
   let started = false

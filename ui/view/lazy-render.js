@@ -1,7 +1,6 @@
-// Viewport-proximity gate for the long lists' heavy items: building every
-// card's DOM cost seconds, so they render an empty shell until a screen away.
-// The observer root must be the container that actually scrolls: `rootMargin`
-// extends the ROOT's box, and a nested scroller clips before the margin applies.
+// Long lists' heavy items render an empty shell until a screen away (building every card cost
+// seconds). The observer root must be the container that scrolls: `rootMargin` extends the
+// ROOT's box, and a nested scroller clips before the margin applies.
 
 const MARGIN = '100% 0px'
 

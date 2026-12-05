@@ -1,7 +1,6 @@
-// A lockfile's text read by @preventive/lockfile into the viewer's shape:
-// `importers` by directory (`.` for the project), each { version?, dependencies },
-// and `packages` by key, each { name, version?, dependencies }. A dependency is
-// a key of `packages`, or `link:` and an importer's directory.
+// A lockfile's text read by @preventive/lockfile into the viewer's shape: `importers` by dir
+// (`.` the project) and `packages` by key, each { name (packages only), version?, dependencies };
+// a dependency is a key of `packages`, or `link:` and an importer's dir.
 
 const mapValues = (record, map) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
 const targets = (...lists) => lists.flatMap(list => Object.values(list))

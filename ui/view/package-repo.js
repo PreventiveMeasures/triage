@@ -1,9 +1,8 @@
 import { isValidRepoField } from '@exodus/stasis-core/bundle'
 
-// Stasis's `packageRepo` (@exodus/stasis-core/bundle-util): the `repo` a
-// build records for a dependency from its parsed package.json. That module
-// also reads the disk and can't load in the browser, so its rule is mirrored
-// here line for line; tests hold the two equal.
+// Stasis's `packageRepo` (@exodus/stasis-core/bundle-util), the `repo` a build records for a
+// dependency, mirrored here line for line: that module also reads the disk and can't load in
+// the browser. Tests hold the two equal.
 
 // `owner/name` from a `repository` URL or shorthand, else null.
 function parseGithubRepository(url) {

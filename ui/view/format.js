@@ -14,9 +14,8 @@ export { PARTIAL_MODES, REVALIDATE_FILTERS, revalidateFilterKinds, revalidateFil
 export { SEVERITIES, SEVERITY_ORDER, correctedVariants, descriptionSections, displayedSeverity, effectiveSeverity, evidenceNote, findingDisplayName, findingTitle, hasSeverityCorrection, isHttpUrl, locationLabel, prettyModel, splitDescription, stripExportMarker, titledDescription }
 
 // ── Revalidation layer ───────────────────────────────────────────────
-// The toolbar's "App" switch takes the whole layer off: `revalidateKind`
-// then answers '' for every row. Set per render; ON by default so a helper
-// reached before the first render sees the default app view.
+// Set per render; the toolbar's "App" switch turns it off (`revalidateKind` answers '').
+// ON by default so a helper reached before the first render sees the default app view.
 let revalidationOn = true
 
 // Upstream findings describe the dependency itself, so app-specific verdicts
@@ -69,9 +68,8 @@ export function reachableRevalidateFilters(kinds, unrevalidated = false) {
 }
 
 // ── Dependency directory ─────────────────────────────────────────────
-// ONE deps dir is active, chosen from the whole loaded set, as `vendor/` or
-// `dependencies/` may be ordinary source dirs elsewhere. The matchers are
-// rebuilt only when it changes, so the hot `isModule` is a single test.
+// ONE deps dir is active, chosen from the whole loaded set, as `vendor/` or `dependencies/`
+// may be source dirs elsewhere; matchers rebuild only when it changes, so `isModule` stays cheap.
 
 function depsSegRe(dir) { return new RegExp(`(^|/)${dir}/`, 'u') }
 // Captures `<rest>` of `<dir>/<pkg or @scope/pkg>/<rest>`; greedy, so the
@@ -374,9 +372,8 @@ function fenceSplit(text, ranges) {
 }
 
 // ── Reflow ───────────────────────────────────────────────────────────
-// Reports hard-wrap their markdown, which renders ragged in a wider card, so
-// a paragraph is joined into one run unless a line opens a block, whose
-// breaks carry meaning (`.desc` renders `pre-wrap`).
+// Hard-wrapped report markdown renders ragged in a wider card, so a paragraph is joined into
+// one run unless a line opens a block, whose breaks carry meaning (`.desc` renders `pre-wrap`).
 const BLOCK_LINE_RE = /^(?:\s+\S|[-*+] |\d+[.)] |>|#{1,6}(?:[ \t]|$)|\||`{3}|~{3})/u
 
 function flowParagraphs(text) {
@@ -408,9 +405,8 @@ export function flowText(raw) {
 }
 
 // ── Fenced code blocks ───────────────────────────────────────────────
-// Prose strings and `{ lang, code }` blocks, paired as fenceRanges pairs. The
-// newlines between a block and its prose go with the fences, or `pre-wrap`
-// would print them as blank lines around every block.
+// Prose strings and `{ lang, code }` blocks, paired as fenceRanges pairs. Newlines between a
+// block and its prose go with the fences, or `pre-wrap` prints blank lines around every block.
 const FENCE_LINE_RE = /^( *)(`{3,}|~{3,})(.*)$/u
 const LANG_TAG_RE = /^[a-z0-9+#._-]{1,20}$/u
 
@@ -553,9 +549,8 @@ export function lineBlockSegments(text) {
 }
 
 // ── Block quotes and alerts ──────────────────────────────────────────
-// Prose runs and `{ quote: true, alert, body }` quotes, `alert` GitHub's
-// `[!NOTE]` etc. on the first line alone. `alerts: false` reads every quote
-// as plain, as GitHub draws alerts only at the top level.
+// Prose runs and `{ quote: true, alert, body }` quotes, `alert` GitHub's `[!NOTE]` etc. on the
+// first line alone. `alerts: false` reads every quote as plain: GitHub draws alerts only at top level.
 const QUOTE_LINE_RE = /^ {0,3}>/u
 const QUOTE_MARKER_RE = /^ {0,3}> ?/u
 const ALERT_MARKER_RE = /^[ \t]*\[!(note|tip|important|warning|caution)\][ \t]*$/iu
@@ -889,9 +884,8 @@ export function githubIssueUrl(repo, { title, body, labels = [] } = {}) {
 }
 
 // ── Comment references ───────────────────────────────────────────────
-// Only strictly validated GitHub refs and self-links become links, so none
-// 404s or leaves github.com. The validators spell out ASCII cases instead of
-// `/iu`: Unicode case-folding would pull homoglyphs (U+017F ſ) into `[a-z]`.
+// Only strictly validated GitHub refs and self-links become links, so none 404s or leaves
+// github.com. ASCII cases, not `/iu`: Unicode case-folding pulls homoglyphs (U+017F ſ) into `[a-z]`.
 
 // Login: alphanumerics and single inner hyphens (≤39, checked apart).
 const GH_OWNER_RE = /^[a-zA-Z\d](?:-?[a-zA-Z\d])*$/u

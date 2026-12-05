@@ -122,10 +122,9 @@
   }
 }
 
-/* WCO: the header is the OS window controls' strip — as tall as the title
-   bar, the wordmark clear of the macOS traffic lights (`titlebar-area-x`
-   is 0 elsewhere) — and a drag handle its controls opt out of. The menu
-   button hides: collapsing would strand the close button. */
+/* WCO: the header is the window controls' strip and a drag handle its controls opt out of,
+   the wordmark clear of the macOS traffic lights (`titlebar-area-x` is 0 elsewhere). The
+   menu button hides: collapsing would strand the close button. */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
   .sidebar-header {

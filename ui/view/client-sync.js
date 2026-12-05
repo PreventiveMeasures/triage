@@ -1,9 +1,6 @@
 // Lazy loader for the sync surface (`ui/client-sync.js`), loaded on online intent only,
 // never at boot. Boot-time wiring only queues, drained into the real module once it
 // loads; until then the UI reads "sync is off".
-//
-// `applyDefaultSyncHost` must come from the main bundle: installed from the chunk, its
-// duplicated `client/triage.js` would get the notifier and no change would fan out.
 
 import { getSecureItem, readCachedServerInfo, state } from '#client/index.js'
 import { applyDefaultSyncHost } from '#client/sync-host.js'
@@ -40,6 +37,8 @@ export function loadSync() {
     const path = './client-sync.js'
     try {
       const mod = await import(path)
+      // From the main bundle: installed from the chunk, its duplicated `client/triage.js`
+      // would get the notifier and no change would fan out.
       applyDefaultSyncHost(mod)
       realModule = mod
       drainPending()

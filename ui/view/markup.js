@@ -1,10 +1,6 @@
-// The one way markup written as a string reaches the page, checked against an
-// allowlist of the markup this app writes. Anything else is drawn as text and
-// reported, so a report's or GitHub's text handed over as markup stays text.
-//
-// Rejecting rather than cleaning keeps this small, and nothing is parsed, so
-// what is checked is what the browser reads: lowercase names, double-quoted
-// values, the HTML parser's whitespace, and no comments or declarations.
+// The one way string markup reaches the page: off the allowlist of what this app writes, it's
+// drawn as text and reported, so report or GitHub text stays text. Rejecting, never parsing, it
+// checks what the browser reads: lowercase names, double-quoted values, no comments or declarations.
 import { nothing } from 'lit'
 import { unsafeHTML } from 'lit/directives/unsafe-html.js'
 

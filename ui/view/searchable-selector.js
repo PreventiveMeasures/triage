@@ -1,10 +1,9 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 
-// The option the arrow `key` moves to from `options[index]`: in a list, the
-// next or the previous; in rows of as many as the first row holds, the one
-// beside it, or in line with it on the row below or above (the last where
-// the row below is short). Up from the first row is -1, the search field.
+// The option the arrow `key` moves to from `options[index]`: the one beside it, or in rows as
+// wide as the first, the one in line on the row below or above (the last where that row is
+// short). Up from the first row is -1, the search field.
 function besideOption(options, index, key) {
   const top = options[0].getBoundingClientRect().top
   let columns = 1

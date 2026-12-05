@@ -1,10 +1,5 @@
 // `<bundle-treemap>`: a squarified treemap (or sunburst) of a bundle's files by their
 // bytes. The layout depends on the plot's aspect ratio, so it lays out again on resize.
-// Light DOM, so file cells' clicks reach events.js's `[data-bundle-view-source]` delegate.
-//
-// Cells are plain `<div>`s with no `:hover` style: a treemap can hold thousands, and
-// focusable buttons bloated the accessibility tree while per-cell hover repaints janked
-// big trees. Keyboard users have the Files and Code tabs.
 import { LitElement, html, render as litRender, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { classMap } from 'lit/directives/class-map.js'
@@ -241,6 +236,7 @@ class BundleTreemap extends LitElement {
     _kind: { state: true },
   }
 
+  // Light DOM, so file cells' clicks reach events.js's `[data-bundle-view-source]` delegate.
   createRenderRoot() { return this }
 
   constructor() {
@@ -505,6 +501,8 @@ class BundleTreemap extends LitElement {
     const block = kind !== 'file'
     const pos = { left: `${c.x}px`, top: `${c.y}px`, width: `${c.w}px`, height: `${c.h}px` }
     const { color, label } = dir ? {} : this._paint(node)
+    // Plain divs, no `:hover`: thousands of focusable buttons bloated the accessibility tree
+    // and per-cell hover repaints janked big trees. Keyboard users have the Files and Code tabs.
     return keyed(dir, html`<div
       class=${`bundle-treemap-node bundle-treemap-${dir ? 'dir' : `leaf bundle-treemap-${kind}`}`}
       style=${styleMap(dir ? pos : { ...pos, background: color, color: readableTextOn(color) })}

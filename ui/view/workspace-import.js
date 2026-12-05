@@ -11,10 +11,9 @@ import { openWorkspaceUnlockBundleDialog } from './lazy-dialogs.js'
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { resolveTriageConflicts } from './dialogs/triage-conflict-dialog.js'
 
-// A dropped `.gz` / `.enc` export, around the import pipeline (client/):
-//   { kind: 'workspace', workspace }  a bundle, merged in (unlocked first)
-//   { kind: 'reports', reports }      a raw reports export, for the caller to import
-//   null                              the unlock prompt was closed
+// A dropped `.gz` / `.enc` export: a bundle merged in (unlocked first) as `{ kind: 'workspace',
+// workspace }`, a raw reports export left to the caller as `{ kind: 'reports', reports }`, or
+// null where the unlock prompt was closed.
 export async function importWorkspaceFromGzip(file) {
   const bytes = await readBundleBytes(file)
   const found = await classifyGzipExport(bytes)

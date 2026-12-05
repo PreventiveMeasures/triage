@@ -1,7 +1,6 @@
-// `<npm-delta>`: the lines a version wanting review changes, as the server
-// counts them, against `base` (of package `baseName`) or the whole package
-// (`(empty)`). Rows near the viewport ask within a frame together, held for
-// the session; a failure is asked again after RETRY_MS.
+// `<npm-delta>`: the lines a version wanting review changes, as the server counts them, against
+// `base` (of package `baseName`) or the whole package (`(empty)`). Rows near the viewport ask
+// within a frame together, held for the session; a failure is asked again after RETRY_MS.
 import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'

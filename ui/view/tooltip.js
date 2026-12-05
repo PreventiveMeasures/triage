@@ -1,10 +1,6 @@
 // The shared styled tooltip: one fixed-position popover on <body>, driven by a
 // target's `[data-tooltip]` and `data-tooltip-*` details. A shadow root installs
 // its own listener, as events don't cross the boundary with their target.
-//
-// A target may add `prepareTooltip(el)`, filling in details once the hover delay
-// ends, or a lit `tooltipContent` shown in place of the text, which dispatches a
-// bubbling `tooltip-content-change` as it redraws, so the tooltip is placed again.
 import { render } from 'lit'
 import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, GITHUB_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { trustedHTML } from './trusted-types.js'
@@ -134,6 +130,7 @@ export function showTooltip(el, { placement = 'cursor' } = {}) {
   clearTimeout(showTimer)
   showTimer = null
   pendingTarget = null
+  // A target's hook to fill in its details once the hover delay ends.
   el.prepareTooltip?.(el)
   placement = el.dataset.tooltipPlacement ?? placement
   const node = ensureEl()
@@ -151,6 +148,8 @@ export function showTooltip(el, { placement = 'cursor' } = {}) {
   const files = el.dataset.tooltipFiles ?? ''
   const loc = el.dataset.tooltipLoc ?? ''
   const size = el.dataset.tooltipSize ?? ''
+  // A target's lit template, shown in place of the text; as it redraws it must dispatch a
+  // bubbling `tooltip-content-change`, so the tooltip is placed again.
   const rich = el.tooltipContent ?? null
   const content = rich ?? JSON.stringify([text, textIcon, repo, commit, commitInfo, bundle, stats, built, packageName, ecosystem, version, files, loc, size])
   if (!text) { hideTooltip(); return }

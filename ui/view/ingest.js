@@ -177,10 +177,9 @@ function stripDownloadDup(name) {
   return name.replace(/ \(\d+\)(?=\.[^.]*$)/u, '')
 }
 
-// Persists one dropped report; a same-name collision with other content asks
-// to Replace, Rename or Cancel (null). Replace re-uploads only to workspaces
-// whose remote ALREADY holds it: another would prompt for a password for a
-// report the user thinks local. `existingNames` is kept current for the drop.
+// A same-name collision with other content asks to Replace, Rename or Cancel (null). Replace
+// re-uploads only where the remote ALREADY holds it: elsewhere it would prompt for a password
+// for a report the user thinks local. `existingNames` is kept current for the drop.
 async function importReportContent({ name, content, existingNames }) {
   const saveAs = async (as) => {
     await saveFile(as, content)
