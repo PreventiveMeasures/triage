@@ -660,6 +660,118 @@ test('invalid package JSON leaves the authorized file listing usable', async t =
   assert.equal(calls.at(-1), '/repos/org/repo', 'optional reads still finish with the live access check')
 })
 
+// GitHub as browsing src/allowed reads it: `state.listing`, and the blobs and
+// trees its entries name, by their ids. A read `failing` names by its path is
+// answered once with that status.
+function suggestionsGithub(t) {
+  const blobs = new Map(), calls = [], failing = new Map(), state = { listing: [] }, trees = new Map()
+  t.mock.method(globalThis, 'fetch', url => {
+    const { pathname } = new URL(url)
+    calls.push(pathname)
+    if (pathname === '/repos/org/repo') return Response.json(publicMetadata)
+    const status = failing.get(pathname)
+    if (status !== undefined) {
+      failing.delete(pathname)
+      return new Response('{}', { status })
+    }
+    if (pathname === '/repos/org/repo/contents/src/allowed') return Response.json(state.listing)
+    const [kind, id] = pathname.split('/').slice(-2)
+    const found = (kind === 'blobs' ? blobs : trees).get(id)
+    assert.ok(found, pathname)
+    return Response.json(found)
+  })
+  const sha = (...parts) => createHash('sha1').update(JSON.stringify(parts)).digest('hex')
+  const file = (name, text) => {
+    const id = sha(name, text)
+    blobs.set(id, { encoding: 'base64', size: Buffer.byteLength(text), content: Buffer.from(text).toString('base64') })
+    return { name, path: `src/allowed/${name}`, type: 'file', size: Buffer.byteLength(text), sha: id }
+  }
+  const dir = (name, tree) => {
+    const id = sha(name, tree)
+    trees.set(id, { tree, truncated: false })
+    return { name, path: `src/allowed/${name}`, type: 'dir', sha: id }
+  }
+  // How many times the listing itself was read of GitHub.
+  const listed = () => calls.filter(path => path.includes('/contents/')).length
+  return { state, blobs, failing, file, dir, listed }
+}
+
+// The suggestions a browse answered, by their names.
+const suggested = body => Object.fromEntries(Object.entries(body).filter(([key]) => key.endsWith('EntryPoints')))
+
+const pkgText = JSON.stringify({ main: './index.js' })
+const suggestionReads = {
+  // Its blob failed: the guesses are read in its place.
+  config: github => {
+    const configFile = github.file('stasis.config.json', JSON.stringify({ entries: { 'src/main.ts': {} } }))
+    github.state.listing = [configFile, github.file('package.json', pkgText)]
+    return { fails: `/repos/org/repo/git/blobs/${configFile.sha}`, partly: { packageEntryPoints: ['src/allowed/index.js'] }, whole: { configEntryPoints: ['src/allowed/src/main.ts'] } }
+  },
+  // The tree its pattern is matched in failed: the entries it names alone.
+  'config pattern': github => {
+    const bin = github.dir('bin', [{ path: 'cli.js', type: 'blob' }])
+    github.state.listing = [github.file('stasis.config.json', JSON.stringify({ entries: { 'main.ts': {}, 'bin/*.js': {} } })), bin]
+    return { fails: `/repos/org/repo/git/trees/${bin.sha}`, partly: { configEntryPoints: ['src/allowed/main.ts'] },
+      whole: { configEntryPoints: ['src/allowed/main.ts', 'src/allowed/bin/cli.js'] } }
+  },
+  package: github => {
+    const pkg = github.file('package.json', pkgText)
+    github.state.listing = [pkg]
+    return { fails: `/repos/org/repo/git/blobs/${pkg.sha}`, partly: { packageEntryPoints: [] }, whole: { packageEntryPoints: ['src/allowed/index.js'] } }
+  },
+  Solidity: github => {
+    const contracts = github.dir('contracts', [{ path: 'Token.sol', type: 'blob', mode: '100644' }])
+    github.state.listing = [contracts]
+    return { fails: `/repos/org/repo/git/trees/${contracts.sha}`, partly: {}, whole: { solidityEntryPoints: ['src/allowed/contracts/Token.sol'] } }
+  },
+}
+
+for (const [read, status] of [['config', 429], ['config', 503], ['config pattern', 429], ['config pattern', 500], ['package', 429], ['package', 502],
+  ['Solidity', 429], ['Solidity', 503]]) {
+  test(`a listing whose ${read} read GitHub failed (${status}) answers what was read, and is read again by the next browse, not kept`, async t => {
+    const { request } = await fixture(t, { tokens: userTokens })
+    const github = suggestionsGithub(t)
+    const { fails, partly, whole } = suggestionReads[read](github)
+    github.failing.set(fails, status)
+    const at = { repoId: '1', ref: commit, path: 'src/allowed' }
+    const first = await request(at)
+    assert.equal(first.status, 200)
+    assert.deepEqual(suggested(first.body), partly, 'browsing answers the suggestions it read')
+    assert.equal('degraded' in first.body, false, 'the response is as it was')
+    assert.equal(github.failing.size, 0)
+    const second = await request(at)
+    assert.equal(second.status, 200)
+    assert.deepEqual(suggested(second.body), whole)
+    assert.equal(github.listed(), 2, 'read again, at the same commit')
+    assert.deepEqual((await request(at)).body, second.body)
+    assert.equal(github.listed(), 2, 'kept once read whole')
+  })
+}
+
+test('a listing whose stasis.config.json is malformed, too large or not JSON is kept as listing none of it', async t => {
+  const { request } = await fixture(t, { tokens: userTokens })
+  const github = suggestionsGithub(t)
+  const reads = []
+  for (const [i, broken] of [
+    configFile => { github.blobs.set(configFile.sha, { encoding: 'utf8', size: configFile.size, content: '{}' }) },
+    configFile => { github.blobs.set(configFile.sha, { ...github.blobs.get(configFile.sha), size: 512 * 1024 }) },
+    () => {},
+  ].entries()) {
+    const configFile = github.file('stasis.config.json', i === 2 ? '{"entries": ' : JSON.stringify({ entries: { [`src/${i}.ts`]: {} } }))
+    broken(configFile)
+    github.state.listing = [configFile]
+    // Each at a commit of its own, its listing not yet kept.
+    const at = { repoId: '1', ref: String(i + 1).repeat(40), path: 'src/allowed' }
+    const first = await request(at)
+    assert.equal(first.status, 200)
+    assert.deepEqual(first.body.entries, [{ name: 'stasis.config.json', path: 'src/allowed/stasis.config.json', type: 'file' }])
+    assert.deepEqual(suggested(first.body), {})
+    assert.deepEqual((await request(at)).body, first.body)
+    reads.push(github.listed())
+  }
+  assert.deepEqual(reads, [1, 2, 3], 'each listed once, at its commit')
+})
+
 test('Solidity tree discovery stays inside pinned authorized listings and rechecks access after reads', async t => {
   const { request, db, userId } = await fixture(t, { tokens: userTokens })
   const treeSha = 'c'.repeat(40)

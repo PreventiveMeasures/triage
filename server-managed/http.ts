@@ -1589,7 +1589,8 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
 // once the reader's own access has named the commit.
 const REPOSITORY_TREES_KEPT = 4096
 const REPOSITORY_LISTINGS_HELD = 256
-const LISTING_READ = 1
+// 2: listings GitHub failed a suggestion's read for are no longer kept.
+const LISTING_READ = 2
 type TreeFiles = Awaited<ReturnType<typeof repositoryTreeFiles>>
 const repositoryTrees = new WeakMap<ManagedDb, { ids: Lru<string>; files: Lru<TreeFiles>; listings: Lru<DirectoryListing> }>()
 const treeId = (value: unknown): value is string => typeof value === 'string' && SHA.test(value)
@@ -1603,11 +1604,18 @@ function repositoryTreesOf(deps: ManagedHttpDeps) {
   return {
     id: (key: string, read: () => Promise<string>) => keptTree(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, treeId, read),
     files: (key: string, read: () => Promise<TreeFiles>) => keptTree(files, codeTreeStore<TreeFiles>(deps.db, 'tree-files', deps.config.debug), key, treeFiles, read),
-    listing: (key: string, read: () => Promise<DirectoryListing>) =>
-      keptTree(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, directoryListing, read),
+    // A listing GitHub failed a suggestion's read for (degraded) is answered
+    // with what was read, but neither held nor kept: the next asks again.
+    listing: async (key: string, read: () => Promise<DirectoryListing>): Promise<DirectoryListing> => {
+      const { degraded: _degraded, ...listing } = await keptTree(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, directoryListing, read,
+        value => !value.degraded)
+      return listing
+    },
   }
 }
-async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kept: (value: unknown) => value is T, read: () => Promise<T>): Promise<T> {
+// What `read` answers is held and kept unless `keep` refuses it.
+async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kept: (value: unknown) => value is T, read: () => Promise<T>,
+  keep: (value: T) => boolean = () => true): Promise<T> {
   const held = memory.get(key)
   if (held !== undefined) return held
   const stored = await store.read(key)
@@ -1615,6 +1623,7 @@ async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kep
   if (stored && kept(stored.value)) value = stored.value
   else {
     value = await read()
+    if (!keep(value)) return value
     await store.write(key, value, Date.now())
   }
   memory.set(key, value)
@@ -2495,7 +2504,8 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
       if (!commit) return ended('failed', 'no-head')
       if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
-      // Not kept: a listing whose config GitHub failed to read is kept as listing no entries.
+      // Strict, and not the browser's kept listing: the config's entries alone, all of them,
+      // the listing failing where GitHub fails any of its reads.
       const listing = await reader.directory(directory, commit, true)
       if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
       const entries = listing.configEntryPoints ?? []
