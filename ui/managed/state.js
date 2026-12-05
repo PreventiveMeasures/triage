@@ -44,10 +44,10 @@ export class ManagedAppState {
       (team.bundles ?? []).map(bundle => [bundle.id, bundle.filename, bundle.repoFullName, bundle.repoDirectory ?? '']).toSorted(),
     ])]))
     const changedTeams = new Set(changedIds(this.teamCatalog, teamCatalog).map(id => `team:${id}`))
+    const teamContent = 'reports:content:team:'
     for (const key of this.resources.keys()) {
-      const prefix = 'reports:content:team:'
-      if (key.startsWith(prefix)) {
-        const [teamId] = key.slice(prefix.length).split(':')
+      if (key.startsWith(teamContent)) {
+        const [teamId] = key.slice(teamContent.length).split(':')
         if (!teamCatalog.has(teamId) || this.teamCatalog?.get(teamId) !== teamCatalog.get(teamId)) this.invalidate([key])
       }
     }
@@ -56,7 +56,7 @@ export class ManagedAppState {
     const changed = new Set([...changedTeams, ...changedIds(this.reportCatalog, next)])
     this.reportCatalog = next
     for (const key of this.resources.keys()) {
-      if (!key.startsWith('reports:content:') || key.startsWith('reports:content:team:')) continue
+      if (!key.startsWith('reports:content:') || key.startsWith(teamContent)) continue
       const id = key.slice('reports:content:'.length)
       if (!next.has(id) || changed.has(id)) {
         this.invalidate([key])

@@ -1,24 +1,26 @@
-// A lockfile's text as the lockfile viewer takes it (lockfile-graph-inputs.js),
-// read by @preventive/lockfile's reader of its format, as the server reads an
-// npm one for its packages (server-managed/locked-packages.ts). Loaded the
-// first time a lockfile is viewed (lockfile-view.js); each format's reader,
-// most of the weight, the first time a lockfile of that format is.
-//
-// What the viewer takes: `importers`, the project and its workspaces by
-// directory, `.` for the project, each { version?, dependencies }; and
-// `packages`, each copy installed by a key, { name, version?, dependencies }.
-// A dependency is a key of `packages`, or `link:` and an importer's directory.
+// A lockfile's text read by @preventive/lockfile into the viewer's shape: `importers` by dir
+// (`.` the project) and `packages` by key, each { name (packages only), version?, dependencies };
+// a dependency is a key of `packages`, or `link:` and an importer's dir.
 
 const mapValues = (record, map) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
 const targets = (...lists) => lists.flatMap(list => Object.values(list))
 const unique = list => [...new Set(list)]
+const edgeTargets = edges => Object.values(edges).map(edge => edge.target).filter(target => target !== undefined)
 
-// The project, where a lockfile names nothing it asks for itself: it asks for
-// what nothing else does, and of a cycle nothing outside it asks for, for each
-// package in it, so that every package locked is reached from the project.
-// Cycles are found as strongly connected components (Kosaraju's): the finish
-// order of a walk along dependencies, then what reaches each package back,
-// in reverse of that order.
+// A manifest's JSON object; null where it isn't one.
+function manifestObject(manifest) {
+  if (typeof manifest !== 'string') return null
+  try {
+    const json = JSON.parse(manifest)
+    return json && typeof json === 'object' && !Array.isArray(json) ? json : null
+  } catch {
+    return null
+  }
+}
+
+// The project, where a lockfile names nothing it asks for: it asks for what
+// nothing else does, and for each package of a cycle nothing outside asks for,
+// so every package is reached. Cycles are found by Kosaraju's algorithm.
 function inferredProject(packages) {
   const keys = Object.keys(packages)
   const depsOf = key => packages[key].dependencies.filter(dep => dep !== key && Object.hasOwn(packages, dep))
@@ -50,10 +52,9 @@ function inferredProject(packages) {
   return { '.': { dependencies: keys.filter(key => !asked.has(component.get(key))) } }
 }
 
-// What each package depends on where extras turn on more of it: the extras
-// every edge to it asks for, settled through the edges those add in turn.
-// `edgesOf(key, extras)` gives a package's edges with those of its extras on,
-// each { to: [keys], extras }.
+// What each package depends on where extras turn on more of it, settled to a
+// fixed point. `edgesOf(key, extras)` gives a package's edges with those
+// extras on, each { to: [keys], extras }.
 function settledDependencies(keys, edgesOf) {
   const asked = new Map(keys.map(key => [key, new Set()]))
   for (let changed = true; changed;) {
@@ -88,22 +89,14 @@ const pythonName = name => name.toLowerCase().replaceAll(/[-_.]+/gu, '-')
 
 // The project's package.json, where it reads as one of no workspaces.
 function yarnProject(manifest) {
-  if (typeof manifest !== 'string') return null
-  try {
-    const project = JSON.parse(manifest)
-    return project && typeof project === 'object' && !Array.isArray(project) && project.workspaces === undefined ? project : null
-  } catch {
-    return null
-  }
+  const project = manifestObject(manifest)
+  return project?.workspaces === undefined ? project : null
 }
 
-// What npm 6's project asks for, by its package.json: each where npm finds it
-// from the project; null without one that parses.
+// What npm 6's project asks for, by its package.json; null without one that parses.
 function npmLegacyProject(manifest, packages, links) {
-  if (typeof manifest !== 'string') return null
-  let project
-  try { project = JSON.parse(manifest) } catch { return null }
-  if (!project || typeof project !== 'object' || Array.isArray(project)) return null
+  const project = manifestObject(manifest)
+  if (!project) return null
   const names = ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap(field => project[field] && typeof project[field] === 'object' ? Object.keys(project[field]) : [])
   return unique(names.map(name => `node_modules/${name}`).flatMap(at => {
     if (Object.hasOwn(packages, at)) return [at]
@@ -116,7 +109,7 @@ function npmLegacyProject(manifest, packages, links) {
 async function yarn4(text, manifest, yarnrc) {
   const [{ parseYarn4Lockfile }, { parseYaml }] = await Promise.all([import('@preventive/lockfile/yarn4.js'), import('@preventive/lockfile/yaml.js')])
   const parsed = what => { try { return what() } catch { return null } }
-  const config = typeof yarnrc === 'string' ? parsed(() => parseYaml(yarnrc)) : null, root = parsed(() => JSON.parse(manifest))
+  const config = typeof yarnrc === 'string' ? parsed(() => parseYaml(yarnrc)) : null, root = manifestObject(manifest)
   const strings = value => value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(each => typeof each === 'string')
   const { workspaces, packages } = parseYarn4Lockfile(text, { checkVersions: false, ...strings(root?.resolutions) && { resolutions: root.resolutions },
     ...strings(config?.catalog) && { catalog: config.catalog },
@@ -132,9 +125,8 @@ async function yarn4(text, manifest, yarnrc) {
   }
 }
 
-// What composer.json requires, dev included: the packages locked that meet
-// each requirement (`meeting`, by the lowercase name Composer goes by); null
-// without one that reads.
+// The packages locked that meet composer.json's requirements, dev included
+// (`meeting`, by lowercase name); null without one that reads.
 function composerRequires(manifest, meeting) {
   if (typeof manifest !== 'string') return null
   try {
@@ -147,36 +139,31 @@ function composerRequires(manifest, meeting) {
   }
 }
 
-// Each format's reading, by lockfileFormat's names. Versions go unchecked
-// against ranges, as only what is locked is drawn.
+// By lockfileFormat's names. Versions go unchecked against ranges, as only
+// what is locked is drawn.
 const READERS = {
   // A dependency npm finds nowhere, or one a package bundles, has no target.
-  // npm 6's names neither what the project asks for, which its package.json
-  // does (else inferredProject), nor a tarball's or repository's package,
-  // named by its folder.
+  // npm 6's names neither what the project asks for (its package.json does)
+  // nor a tarball's or repository's package, named by its folder.
   async npm(text, manifest) {
     const { parseNpmLockfile } = await import('@preventive/lockfile/npm.js')
     const read = parseNpmLockfile(text, { checkVersions: false })
     if (read.lockfileVersion === 1) {
-      const required = holder => Object.values(holder.requires).map(edge => edge.target).filter(target => target !== undefined)
       const packages = Object.fromEntries(Object.entries(read.packages).map(([at, pkg]) => [at, {
-        name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: required(pkg) }]))
+        name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: edgeTargets(pkg.requires) }]))
       const project = npmLegacyProject(manifest, read.packages, read.links) ?? inferredProject(packages)['.'].dependencies
-      return { importers: { ...mapValues(read.importers, importer => ({ dependencies: required(importer) })),
+      return { importers: { ...mapValues(read.importers, importer => ({ dependencies: edgeTargets(importer.requires) })),
         '.': { ...read.version !== undefined && { version: read.version }, dependencies: project } }, packages }
     }
-    const dependencies = holder => Object.values(holder.edges).map(edge => edge.target).filter(target => target !== undefined)
-    const { importers, packages } = read
     return {
-      importers: mapValues(importers, importer => ({ version: importer.version, dependencies: dependencies(importer) })),
-      packages: mapValues(packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: dependencies(pkg) })),
+      importers: mapValues(read.importers, importer => ({ version: importer.version, dependencies: edgeTargets(importer.edges) })),
+      packages: mapValues(read.packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: edgeTargets(pkg.edges) })),
     }
   },
 
-  // The env document, pnpm 11's config dependencies and package manager, is
-  // no part of the project's graph; but where `env` is asked (a risk scan's
-  // page, as the scan reads its packages too), its packages are, the
-  // project's own, by keys of their own (`env:`).
+  // pnpm 11's env document (config dependencies, package manager) is no part
+  // of the project's graph; with `env` (a risk scan's page) its packages join
+  // the project's, keyed `env:`.
   async pnpm(text, _manifest, { env: withEnv = false } = {}) {
     const { parsePnpmLockfile } = await import('@preventive/lockfile/pnpm.js')
     const { lockfile, env } = parsePnpmLockfile(text)
@@ -198,10 +185,8 @@ const READERS = {
     return read
   },
 
-  // A yarn.lock's importers come from the project's package.json (`manifest`,
-  // its text), which alone says what the project asks for; without one, or of
-  // a project with workspaces, whose package.json files aren't looked for, it
-  // has none.
+  // Only the project's package.json says what it asks for; without one, or
+  // with workspaces (whose package.json files aren't looked for), there are no importers.
   async yarn(text, manifest, { yarnrc } = {}) {
     // Yarn 2 and later write another format, which only the text tells apart.
     if (/^__metadata:/mu.test(text)) return await yarn4(text, manifest, yarnrc)
@@ -224,10 +209,8 @@ const READERS = {
     }
   },
 
-  // The Gemfile asks for gems by name, as gems ask for each other: each is
-  // locked once for every platform Bundler locked it for, a copy each, at its
-  // version and platform as RubyGems names it. Bundler itself is locked as
-  // no gem, nor is a gem for a platform that isn't.
+  // Gems ask for each other by name, each locked once per platform, a copy
+  // each, at its version and platform as RubyGems names it.
   async bundler(text) {
     const { parseGemfileLock } = await import('@preventive/lockfile/bundler.js')
     const { specs, gems, dependencies } = parseGemfileLock(text)
@@ -239,9 +222,8 @@ const READERS = {
     }
   },
 
-  // A crate of no source is the workspace's own, or a path dependency of it:
-  // an importer, by its name, which a Cargo.lock names no directory of, or
-  // its key where two share one. Every dependency kind counts.
+  // A crate of no source is the workspace's own: an importer by its name (a
+  // Cargo.lock names no directories), or its key where two share one.
   async cargo(text) {
     const { parseCargoLock } = await import('@preventive/lockfile/cargo.js')
     const entries = Object.entries(parseCargoLock(text).packages)
@@ -257,9 +239,8 @@ const READERS = {
     }
   },
 
-  // The Podfile asks for pods, a subspec (`Firebase/Core`) a copy of its
-  // root's package. A podspec lists what it depends on for every platform,
-  // and may name a pod not installed for this one, which is left out.
+  // A subspec (`Firebase/Core`) is a copy of its root's package. A podspec's
+  // dependencies cover every platform, so pods not installed are left out.
   async cocoapods(text) {
     const { parsePodfileLock } = await import('@preventive/lockfile/cocoapods.js')
     const { pods, dependencies } = await parsePodfileLock(text)
@@ -270,18 +251,15 @@ const READERS = {
     }
   },
 
-  // What the project requires is in its composer.json (`manifest`), not the
-  // lockfile; without one, it requires what nothing else does. A platform
-  // requirement (PHP, an extension) is met by no package.
+  // What the project requires is in its composer.json, not the lockfile. A
+  // platform requirement (PHP, an extension) is met by no package.
   async composer(text, manifest) {
     const { parseComposerLock } = await import('@preventive/lockfile/composer.js')
     const locked = parseComposerLock(text).packages
     const packages = mapValues(locked, pkg => ({ name: pkg.name, version: pkg.version,
       dependencies: unique(Object.values(pkg.require).flatMap(require => require.targets)) }))
-    // As Composer meets one of the project's requirements: by the package of
-    // its name, else by each that provides it (a virtual package, such as
-    // psr/log-implementation) or replaces it (laravel/framework its
-    // illuminate/* packages).
+    // As Composer does: by the package of its name, else by each that
+    // provides it (psr/log-implementation) or replaces it (illuminate/*).
     const providers = new Map()
     for (const [key, pkg] of Object.entries(locked)) {
       for (const name of [...Object.keys(pkg.provide), ...Object.keys(pkg.replace)]) providers.set(name, [...providers.get(name) ?? [], key])
@@ -290,9 +268,8 @@ const READERS = {
     return { importers: required ? { '.': { dependencies: required } } : inferredProject(packages), packages }
   },
 
-  // What the project asks for is in its pyproject.toml, not the lockfile: it
-  // asks for what nothing else does. A dependency marked optional is one only
-  // an extra a dependent asks for turns on.
+  // What the project asks for is in its pyproject.toml, not the lockfile. An
+  // optional dependency is turned on only by an extra a dependent asks for.
   async poetry(text) {
     const { parsePoetryLock } = await import('@preventive/lockfile/poetry.js')
     const list = parsePoetryLock(text).packages
@@ -310,9 +287,8 @@ const READERS = {
     return { importers: inferredProject(packages), packages }
   },
 
-  // The workspace's own packages are its importers, by the directory each is
-  // in, `.` for the project at its root, and with every extra and group of
-  // theirs on; another package's extras are those its dependents ask for.
+  // The workspace's own packages are importers by directory, with every extra
+  // and group on; another package's extras are those its dependents ask for.
   async uv(text) {
     const { parseUvLock } = await import('@preventive/lockfile/uv.js')
     const { packages: locked, members } = parseUvLock(text)
@@ -363,11 +339,8 @@ const READERS = {
   },
 }
 
-// A lockfile of `format` (lockfileFormat's), with the manifest beside it that
-// the format's project is named by, its text, where it has one
-// (lockfileManifest), and Yarn 4's `.yarnrc.yml` (`yarnrc`); and, with `env`,
-// pnpm's env document's packages. A format not read rejects, as a lockfile
-// not read does.
+// `manifest` and `yarnrc` are the texts lockfileManifest and lockfileConfig
+// name; `env` adds pnpm's env document's packages.
 export async function readLockfile(format, text, { manifest, yarnrc, env = false } = {}) {
   if (!Object.hasOwn(READERS, format)) throw new TypeError(`readLockfile: ${format} lockfiles are not read`)
   return await READERS[format](text, manifest, { env, yarnrc })

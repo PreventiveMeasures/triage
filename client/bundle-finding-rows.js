@@ -6,30 +6,9 @@ import { isManagedUiMode } from './state.ts'
 import { managedRowsCitingIds, managedRowsForIds, managedTitleForId } from './managed/workspace.js'
 import { revalidationLinks } from '../common/security-links.js'
 
-// Finding id → `{ reports }`, a Map of report name → { title, rows }.
-// Rows retain member ids/titles and source/revalidation metadata, shared by every member's index entry;
-// they preserve the report's card boundaries without retaining its full parse.
-// Unlike the hash, package and repository buckets this one is
-// keyed by the finding's OWN id rather than by something about its
-// file, so it answers for every finding an id could name — including
-// the ones with no `fileHash` and no package path, which the other
-// indexes have nothing to file under. The Links view asks it where the
-// findings a links file names actually live, and what they are CALLED,
-// which are questions about ids and nothing else.
-//
-// The title is stored as a string rather than by holding the finding:
-// keeping a reference to every finding on disk would pin every
-// report's whole parse in memory for the sake of one heading.
-//
-// It hangs off the REPORT rather than the id, even though one title
-// per id would be smaller, because a title has to be one some report
-// on this device actually wrote. An explicit `title` is not part of
-// what the id is derived from, so two reports carrying the same id can
-// word it differently — and pinning the first one seen would leave the
-// Links view printing a heading no report still holds once that report
-// is deleted or overwritten. Keyed this way the question can't arise:
-// a title is dropped by the same `reports.delete` that drops the
-// report it came from.
+// Finding id → `{ reports }`, a Map of report name → { title, rows }. Titles
+// are strings (a finding would pin its report's parse), kept per report since
+// reports may word one id differently.
 const byId = new Map()
 // Input id → report name → the rows whose App findings name that id in
 // `revalidateInputs`. The security lens reaches an App row citing a loaded
@@ -38,24 +17,12 @@ const byInput = new Map()
 // Report name → the ids and cited inputs it filed, for the prune.
 const keysByName = new Map()
 
-// The OPFS reports carrying the finding with this id, by name. Takes
-// an ID, not a finding object, because its caller (the Links view)
-// holds nothing but ids — a links file names findings and describes
-// none of them. Empty when the id names nothing the user has, which
-// is exactly what that view has to be able to say out loud.
+// The names of the reports carrying the finding with this id.
 export function reportsForFindingId(id) {
   return isManagedUiMode() ? [...new Set(managedRowsForIds([id]).map(row => row.report))] : [...byId.get(id)?.reports.keys() ?? []]
 }
 
-// What the finding with this id is called — its own `title`, or the
-// first line of its description where the report wrote no title
-// (`findingTitle`, the same reading every other surface names a
-// finding by). Empty string when no report on this device carries it,
-// so a caller can print it unguarded.
-//
-// The first non-empty one across the reports holding it: they normally
-// agree, and where they don't, any of them is a heading some report
-// here really wrote, which is the property that matters.
+// The first non-empty `findingTitle` among the reports holding this id, or ''.
 export function findingTitleForId(id) {
   if (isManagedUiMode()) return managedTitleForId(id)
   for (const { title } of byId.get(id)?.reports.values() ?? []) if (title) return title
@@ -120,11 +87,8 @@ export function indexReportRow(name, row) {
   return added
 }
 
-// Id index — flat, so the prune is too: drop this report from each
-// id it contributed, and drop the id itself once no report carries
-// it any more (an id nobody holds must read as "not in any of your
-// reports", not as an empty set of holders). Its title and original
-// row memberships are dropped with the report. True when anything went.
+// An id no report holds any more is dropped, so it reads as "not in any of
+// your reports" rather than as an empty set. True when anything went.
 export function dropReportRows(name) {
   const keys = keysByName.get(name)
   keysByName.delete(name)

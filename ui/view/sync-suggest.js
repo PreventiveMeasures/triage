@@ -1,31 +1,18 @@
-// When the "Reports out of sync" suggestion (`<sync-suggest-dialog>`) opens.
-// The sync badge calls `suggestSync` on every render of a workspace whose
-// reports differ from their cloud copies; the dialog opens:
-//   - until closed for that workspace (Not now, ×, Esc, or Sync) — in
-//     memory only, as a reload is a fresh look, and the badge's "N differ"
-//     keeps saying it meanwhile;
-//   - one at a time, though renders fire often;
-//   - not over another modal: it asks for a re-render a little later and
-//     tries again while the reports still differ. Checked up front, as
-//     `showModal()` stacks rather than refuses; the helper's `{ shown:
-//     false }` is only the fallback (review r4099184485).
-// Always off the render path (a `setTimeout`). A factory over the dialog's
-// open helper, which render.js passes in, so the policy tests without it.
-
+// When the "Reports out of sync" suggestion opens, as the sync badge asks on
+// every render: once per workspace until closed (in memory only), one at a time,
+// and never over another modal (`showModal()` stacks), retrying a little later.
 import { hasOpenModal } from './open-modal.js'
 
 export { hasOpenModal }
 
 const RETRY_AFTER_CONFLICT_MS = 1500
 
-// `open(names)` → `{ shown, sync }`; `later(fn, ms)` schedules; `modalOpen()`
-// says whether another dialog is up. Injectable for tests.
-export function createSyncSuggester({ open, later = (fn, ms) => setTimeout(fn, ms), modalOpen = () => hasOpenModal() }) {
+// `open(names)` → `{ shown, sync }`; `later` and `modalOpen` injectable for tests.
+export function createSyncSuggester({ open, later = (fn, ms) => setTimeout(fn, ms), modalOpen = hasOpenModal }) {
   const closedFor = new Set()
   let showing = false
 
-  // `onSync()` runs when the user picks "Sync"; `retry()` re-renders so
-  // the badge calls back in after a modal conflict.
+  // `retry()` re-renders, so the badge calls back in after a modal conflict.
   function suggestSync(workspaceId, names, { onSync, retry } = {}) {
     if (!workspaceId || !Array.isArray(names) || names.length === 0) return
     if (showing || closedFor.has(workspaceId)) return

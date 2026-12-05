@@ -48,10 +48,9 @@ export async function putUploadPart(store: BlobStore, session: string, kind: Upl
 // Parts read at once while an upload is put together.
 const PARTS_READ_AT_ONCE = 6
 
-// The staged upload `req` names, its parts read a few at a time into the one
-// buffer it fills, each as long as its place in it. Its parts are deleted
-// once read, or once it fails: awaited, unless `behind` takes that cleanup to
-// go on past the response (http.ts), which staging maintenance backs up.
+// Reads the staged upload `req` names, a few parts at a time, into one buffer.
+// Parts are deleted afterwards, success or not: awaited, unless `behind` lets
+// cleanup outlive the response (http.ts); staging maintenance backs it up.
 export async function readUpload(store: BlobStore, req: IncomingMessage, session: string, kind: UploadKind, maxBytes: number,
   behind?: (cleanup: Promise<void>) => void): Promise<Buffer> {
   const id = req.headers['x-upload-id']
@@ -60,8 +59,7 @@ export async function readUpload(store: BlobStore, req: IncomingMessage, session
   try {
     if (!Number.isSafeInteger(size) || size <= 0 || count !== Math.ceil(size / UPLOAD_CHUNK_BYTES)) throw new Error('bad-upload')
     if (size > maxBytes || size > MAX_STAGED_BYTES) throw new Error('too-large')
-    // Every byte of it is written below before it is returned: each part
-    // must fill its place exactly, or the upload fails.
+    // Unsafe allocation is fine: each part must fill its place exactly.
     const body = Buffer.allocUnsafe(size)
     let failed = false, next = 0
     const readParts = async () => {

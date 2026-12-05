@@ -1,24 +1,20 @@
-// GitHub as a risk scan resolves actions with (risk ActionsSource), read with
-// an admin's own token, or none for public repositories alone: what GitHub
-// has none of reads as none, anything else is thrown as a GithubApiError.
+// A risk scan's ActionsSource, read with an admin's own token (or none, for
+// public repositories): what GitHub has none of reads as null, other failures
+// are thrown as GithubApiError.
 import { createClient } from '@preventive/upstream/github.js'
 import type { ActionsSource } from '../risk/index.js'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { encodedPath, githubJson, repoApi } from './github-requests.ts'
 import { SHA } from './github-values.ts'
 
-// How many pages of 100 tags are listed; a repository with more is told by
-// its tags one at a time.
+// Pages of 100 tags listed; a repository with more is asked of its tags one at a time.
 const MAX_TAG_PAGES = 10
 const BRANCHES_PAGE = 100
 
-
-// Whether upstream refused what it was asked before asking GitHub, as a ref
-// git wouldn't take: its arguments' checks say what each must be.
+// Upstream's argument checks refuse some requests (as a ref git wouldn't take)
+// before asking GitHub.
 const isRefused = (error: unknown) => error instanceof Error && error.name === 'AssertionError' && / must be /u.test(error.message)
 
-// What `read` answers, null where GitHub has none (a 404), or upstream
-// refused to ask.
 async function orNone<T>(read: () => Promise<T>): Promise<T | null> {
   try {
     return await upstreamGithub(() => read().catch((error: unknown) => { throw isRefused(error) ? new GithubApiError(404, 'github-not-found') : error }))
@@ -41,7 +37,7 @@ export function githubActionsSource(token: string | null, fetchImpl: typeof fetc
         fork: info.fork === true ? (typeof info.parent?.full_name === 'string' ? info.parent.full_name : '') : null }
     },
     tags(name) {
-      // More than MAX_TAG_PAGES pages, which upstream refuses to list whole.
+      // Upstream refuses to list more than MAX_TAG_PAGES pages.
       return upstreamGithub(() => client.listRepoTags({ repo: name, maxPages: MAX_TAG_PAGES })
         .catch((error: unknown) => { if (error instanceof Error && /more than \d+ pages/u.test(error.message)) return null; throw error }))
     },

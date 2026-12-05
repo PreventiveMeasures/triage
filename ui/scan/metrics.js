@@ -14,11 +14,9 @@ export function sourceMetrics(files) {
   }), { bytes: 0, lines: 0 })
 }
 
-// Source panel counts. Until a bundle's inventory loads, its catalogue
-// summary (the counts the bundle picker already shows) stands in, so a
-// selection doesn't blank them while metadata is fetched. Code counts only
-// Code inputs, as codeScanFiles does. Packages need the inventory itself;
-// unknown counts are null.
+// Until a bundle's inventory loads, its catalogue summary stands in, so a
+// selection doesn't blank the counts; Code counts only Code inputs, as
+// codeScanFiles does. Packages need the inventory; unknown counts are null.
 export function sourceStats(bundle, files, mode) {
   if (Array.isArray(bundle?.files)) {
     return { files: files.length, lines: sourceMetrics(files).lines, packages: new Set(files.map(file => file.module)).size }

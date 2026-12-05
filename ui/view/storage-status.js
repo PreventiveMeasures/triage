@@ -1,46 +1,22 @@
-// The sidebar's storage-status line: the browser evicting best-effort
-// storage is the main way a user "loses" reports without touching a delete
-// button (client/persistence.js has the per-engine rules), so it shows.
-//   1. Warning only: it paints solely with local data to lose (reports or
-//      bundles) in a bucket confirmed best-effort. An empty profile, a
-//      granted or an unknowable state paints nothing — no "all fine"
-//      ornament, no warning about data that doesn't exist.
-//   2. Persistent storage is requested once per session, and only once
-//      there is data to protect: Firefox prompts on persist(), rude to a
-//      first-time visitor with an empty workspace (Chromium and Safari
-//      answer silently). Asked at the boot probe and on saves, so the first
-//      import triggers it.
-//   3. A click asks again under a user gesture: Chromium's silent grant is
-//      engagement-based (bookmark, repeat use, install, notifications), so
-//      a later ask can succeed where boot's failed.
-// Safari can't be helped from script — persist() doesn't exempt a regular
-// tab from ITP's 7-day cleanup, only Home Screen / Dock installs — and the
-// tooltip says so there rather than pretend the click helps.
-
+// The sidebar's storage-at-risk warning, only with local data in a bucket
+// confirmed best-effort. Persistence is asked once a session once there is data
+// (Firefox prompts); a click asks again under a gesture, which Chromium may grant.
 import { getStorageInfo, hasAnyBundles, isManagedUiMode, listFiles, onFileMutated, requestPersistentStorage } from '#client/index.js'
 import { ensureClientMode } from './sidebar.js'
 import { openStoragePersistDialog } from './lazy-dialogs.js'
 
-// The sidebar's button, once initStorageStatus hands it over.
 let button = null
 // The getStorageInfo snapshot painted; null until the first refresh.
 let info = null
-// Whether local reports / bundles exist, refreshed with `info`; false until
-// then, so the banner can't flash on an empty profile.
+// False until the first refresh, so the banner can't flash on an empty profile.
 let hasLocalData = false
-// Guards the one auto-request (and Firefox's prompt) per session.
 let autoRequested = false
-// A trailing 1s debounce: renderSidebar fires on every mutation burst.
+// A trailing debounce: renderSidebar fires on every mutation burst.
 let refreshTimer = 0
 
-// Which grant model this browser follows. Every iOS/iPadOS browser is
-// WebKit (CriOS / FxiOS / EdgiOS included) and desktop Safari carries no
-// Blink token, so "AppleWebKit and not Blink" is the ITP-governed population;
-// the Blink tokens are slash-anchored where a WebKit sibling shares the
-// prefix (EdgiOS vs Edg/, OPT vs OPR/). Desktop Firefox alone prompts (FxiOS
-// is WebKit, without `Firefox/`); the rest is Chromium's silent heuristics.
-// UA sniffing is fine at instruction-copy stakes; the instructions dialog
-// reads the same answer, so the copy can't drift apart.
+// Which grant model this browser follows: "AppleWebKit and not Blink" is every
+// iOS browser and Safari (ITP); Blink tokens are slash-anchored where a WebKit
+// sibling shares the prefix (EdgiOS vs Edg/). Only desktop Firefox prompts.
 export function persistGrantFlavor() {
   const ua = navigator.userAgent
   if (/AppleWebKit/u.test(ua) && !/Chrome\/|Chromium|Edg\/|OPR\/|Android/u.test(ua)) return 'webkit'
@@ -78,12 +54,9 @@ function paint() {
     + usageDetail
 }
 
-// Chromium's denial is silent, so the breadcrumb says why and what would
-// flip it. Plain `localhost` is structural, not a heuristic shortfall:
-// Chromium ranks site importance by registerable domain, falling back to the
-// host only for IP literals (ImportantSitesUtil::
-// GetRegisterableDomainOrIPFromHost), so localhost's signals are all dropped
-// and persist() can never be granted there; 127.0.0.1 can pass.
+// Chromium's denial is silent, so the log says why. It ranks site importance by
+// registerable domain or IP literal, so persist() is never granted on plain
+// `localhost` (127.0.0.1 can pass).
 function logRequestOutcome(granted, viaGesture) {
   const suffix = viaGesture ? ' (user gesture)' : ''
   if (granted) {
@@ -105,9 +78,8 @@ function logRequestOutcome(granted, viaGesture) {
 async function refreshStorageStatus() {
   await ensureClientMode()
   if (!button || isManagedUiMode()) { paint(); return }
-  // Both halves together, so the banner can't pair stale ones (a warning
-  // after the last report went). A failed enumeration reads as no data:
-  // for a warning-only surface, failing quiet beats failing loud.
+  // Both halves together, so the banner can't pair stale ones. A failed
+  // enumeration reads as no data: a warning-only surface fails quiet.
   const [nextInfo, nextHasData] = await Promise.all([
     getStorageInfo(),
     (async () => {
@@ -127,27 +99,25 @@ export function scheduleStorageStatusRefresh() {
   }, 1000)
 }
 
-// The once-per-session auto-request. Re-checked after the await, so a save
-// burst can't ask twice; a failed enumeration (no data) doesn't burn it.
+// Re-checked after the await, so a save burst can't ask twice; a failed
+// enumeration (no data) doesn't burn the one auto-request.
 async function maybeAutoRequest() {
   if (autoRequested) return
   await refreshStorageStatus()
   if (isManagedUiMode() || info?.persisted !== false || !hasLocalData || autoRequested) return
   autoRequested = true
   const granted = await requestPersistentStorage()
-  // Either way: debugging "reports vanished" needs to know whether this
-  // profile's bucket was ever protected.
+  // Logged either way, for debugging "reports vanished".
   logRequestOutcome(granted, false)
   await refreshStorageStatus()
 }
 
 async function onClick() {
-  if (info && info.persisted === false) {
+  if (info?.persisted === false) {
     autoRequested = true // a manual ask supersedes the auto one
     const granted = await requestPersistentStorage()
     logRequestOutcome(granted, true)
-    // A click that visibly does nothing reads as a bug: open the per-engine
-    // instructions (whose Try again can itself succeed).
+    // A click that visibly does nothing reads as a bug: show the instructions.
     if (!granted) await openStoragePersistDialog()
   }
   await refreshStorageStatus()
@@ -157,8 +127,7 @@ export function initStorageStatus(el) {
   button = el
   if (!button) return
   button.addEventListener('click', () => { void onClick() })
-  // Each save is a chance at fresher numbers and the one auto-request now
-  // that data exists; deletes just refresh.
+  // A save may be the first data, so the moment for the auto-request.
   onFileMutated((_name, kind) => {
     scheduleStorageStatusRefresh()
     if (kind === 'save') void maybeAutoRequest()

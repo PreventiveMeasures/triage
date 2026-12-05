@@ -51,11 +51,8 @@ svg .dotted { stroke-dasharray: 1 2.2; }
 }
 .is-added { color: var(--green); }
 .is-deleted { color: var(--critical); }
-/* The lines a version wanting reviews changes (npm-delta.js), beside its
-   review: added green, removed red, those as published after them, muted;
-   kept whole, as the row shortens its name.
-   Its element a box, however narrow, as its viewport's observer sees only
-   one, while it shows nothing till then. */
+/* The lines a version wanting reviews changes (npm-delta.js), kept whole. Its
+   element stays a box even while empty, as its viewport observer needs one. */
 npm-delta { display: inline-block; flex: none; min-width: 1px; min-height: 1em; }
 .npm-delta { flex: none; color: var(--muted); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .npm-delta-published { margin-left: .35em; opacity: .8; }

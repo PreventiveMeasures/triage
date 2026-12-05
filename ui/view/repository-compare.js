@@ -1,10 +1,6 @@
-// A repository directory's Compare (render-bundle.js): the same directory at
-// another revision, compared as npm versions are (bundle-compare.js
-// `source`), without a package's risk, alerts or dependencies. Each side is
-// picked as the header picks a revision; a pick on the second opens the
-// directory there against the same first. The other side is read as the
-// directory is (GET /api/admin/repositories/code), then named by the commit
-// read, as the route does: `/compare/<commit>`.
+// A repository directory's Compare: the same directory at another revision,
+// compared as npm versions are, without a package's risk, alerts or
+// dependencies. The other side is named by the commit read, as the route is.
 import { LitElement, html } from 'lit'
 import { fetchRepositoryCode } from './client-managed.js'
 import { navigateToRepositoryCode, rememberRevision, repositoryCodeDetails, repositoryCodeEntry, repositoryRefs, revisionNamed, revisionPicked,
@@ -74,9 +70,8 @@ export function repositoryCompareSource(entry) {
   }
 }
 
-// One side of a repository's Compare, picked as the header picks a
-// revision, what is typed kept till one is picked (`revision-pick`) or
-// another shown.
+// One side of a repository's Compare: what is typed is kept till a revision
+// is picked (`revision-pick`) or another shown.
 class RepositoryRevisionPick extends LitElement {
   static properties = { refs: { attribute: false }, revision: { attribute: false }, label: {}, _edit: { state: true } }
 

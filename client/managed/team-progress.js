@@ -14,10 +14,9 @@ export function teamProgressFrom(value) {
   return { inprogress, fixed, issues: { open: issuesOpen, closed: issuesClosed }, pulls: { open: pullsOpen, merged: pullsMerged } }
 }
 
-// GET /api/teams/progress → the landing's counts: `teams`, by team ID (one
-// the server counted none of absent), and `total`, of them all, each finding
-// and item once. Null where they could not be read, or for a public link,
-// which has no landing of teams.
+// The landing's counts: `teams` by team ID (absent where the server counted
+// none) and a `total` counting each finding and item once. Null if unreadable,
+// or for a public link, which has no team landing.
 export async function fetchTeamProgress(signal) {
   if (getPublicShare()) return null
   const body = await getJson('/api/teams/progress', null, { signal })

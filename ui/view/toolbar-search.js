@@ -1,11 +1,6 @@
-// `<toolbar-search>` — the icon-prefixed search field of the findings
-// toolbar (`kind="findings"`, state.filterInclude) and the Files tab
-// (`kind="files"`, state.filesSearch), emitting `search-input`. The findings
-// field also shows a negate toggle while it has a query, emitting
-// `search-negate-toggle`. The value binds through `live()`: resetFilters()
-// and the graph's "jump to findings" rewrite the findings slice after the
-// user has typed in the field. The `.search-row` around it and its
-// `.result-count` stay in the parent template.
+// `<toolbar-search>`: the search field of the findings toolbar and the Files
+// tab, with a negate toggle for findings while it has a query. The value binds
+// through `live()`, as resetFilters() can rewrite it after the user typed.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
@@ -39,8 +34,7 @@ class ToolbarSearch extends StateElement {
 
   constructor() {
     super()
-    // No default: a missing kind warns (kindConfig) rather than silently
-    // routing to one.
+    // No default: a missing kind warns (kindConfig) rather than routing to one.
     this.kind = ''
   }
 

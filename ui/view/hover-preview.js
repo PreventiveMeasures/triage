@@ -104,5 +104,4 @@ export class HoverPreviewElement extends StateElement {
     preview.style.left = `${left}px`
     preview.style.top = `${top}px`
   }
-
 }

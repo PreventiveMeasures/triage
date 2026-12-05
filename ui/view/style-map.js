@@ -1,10 +1,6 @@
-// `styleMap` for pages that take no inline style. Lit's own sets an
-// element's first styles as a `style` attribute string, which
-// `style-src 'self'` refuses, and writes through the CSSOM only on the
-// renders after; this one writes through the CSSOM from the first, so the
-// first paint is styled too. Used as Lit's is: `style=${styleMap({ … })}`,
-// the whole of the attribute; a null or undefined value removes its
-// property, a value ending in `!important` sets it important.
+// `styleMap` under `style-src 'self'`: Lit's sets the first styles as a `style`
+// attribute string, which the CSP refuses; this one always writes through the
+// CSSOM. Null removes a property; a value ending in `!important` sets it so.
 import { noChange } from 'lit'
 import { Directive, PartType, directive } from 'lit/directive.js'
 

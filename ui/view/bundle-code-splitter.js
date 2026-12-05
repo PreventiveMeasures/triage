@@ -1,14 +1,8 @@
-// Drag-to-resize handles of the Code view: <bundle-code-splitter> between
-// the file tree and the code, by the tree's width, and <bundle-code-terminal-
-// splitter> between the code and the terminal pane under it, by the pane's
-// height. Each size is shared across Code-view mounts, but deliberately reset
+// Drag-to-resize handles of the Code view: the file tree's width and the terminal
+// pane's height. Each size is shared across Code-view mounts, but deliberately reset
 // on page reload.
 
-// What a handle resizes: the pane, the container it is measured in, the
-// custom property its size reaches the layout through, and the axis it moves
-// along — `grow` saying which way along it the pane gets bigger. `initial` is
-// the size before any is chosen, from the container's; `preferred` the one
-// chosen since.
+// `grow` says which way along `axis` the pane gets bigger; `preferred` is the size chosen.
 const RAIL = {
   view: '.bundle-code-view', pane: '.bundle-code-rail', property: '--bundle-code-rail-width',
   // The pane before the handle: dragging right widens it.
@@ -101,11 +95,8 @@ class BundleCodeSplitter extends HTMLElement {
   _startDrag(e) {
     if (e.button !== 0 || !e.isPrimary || this._drag || !this._view) return
     e.preventDefault()
-    // The whole Code view keeps the drag's cursor and selects nothing
-    // until it ends (report.css). A class rather than `:has()` there:
-    // `.bundle-code-view:has(…) *` had Chrome restyle every element on
-    // the page at each DOM change anywhere — over a second to open a
-    // finding on a board of two thousand.
+    // A class rather than `:has()` in report.css: `.bundle-code-view:has(…) *` had
+    // Chrome restyle every element on the page at each DOM change anywhere.
     this._drag = { id: e.pointerId, at: this._client(e), size: this._paneSize(), view: this.closest('.bundle-code-view') }
     this.setPointerCapture(e.pointerId)
     this.classList.add('dragging')

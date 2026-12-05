@@ -4,13 +4,8 @@ import { SearchableSelector, matchingChoices } from './searchable-selector.js'
 import { BUNDLE_ICON_SVG, NPM_ICON_SVG } from './icons.js'
 import { sourceMetrics } from '../scan/metrics.js'
 
-// Match the format dispatch in bundle-load.js and the landing page's icons:
-// .map files are sourcemaps; the other supported bundle format is Stasis.
-// An npm package version (npm-package.js npmCompareSource) names its
-// dist-tags as its detail, its number alone as `displayLabel`, how the list
-// names it, and the day it was published (`date`) under it, flagged where
-// it has a `dateWarning`, which its tooltip says; its tags marked where it
-// has a `detailNote`, which theirs says.
+// Match the format dispatch in bundle-load.js: .map files are sourcemaps; the
+// other supported bundle format is Stasis. An npm version's detail is its dist-tags.
 export function bundleOptions(bundles) {
   return bundles.map(bundle => {
     const format = bundle.format === 'npm' ? 'npm'
@@ -35,10 +30,8 @@ export function bundleOptions(bundles) {
 // What the list names an option.
 const shownLabel = option => option.displayLabel ?? option.label
 
-// `noun` names what it picks ('bundle' unless set). With `versions`, the
-// options keep the order given (newest first) and sit several to a row, a
-// version's tags beside it, or under it where they don't fit. Options come
-// from `bundles` (bundleOptions) or as `options`; one with no format has no icon.
+// With `versions`, the options keep the order given (newest first) and sit
+// several to a row. Options come from `bundles` (bundleOptions) or as `options`.
 class BundleSelector extends SearchableSelector {
   static properties = { bundles: { attribute: false }, noun: {}, versions: { type: Boolean, reflect: true } }
   static styles = [SearchableSelector.styles, css`
@@ -51,9 +44,8 @@ class BundleSelector extends SearchableSelector {
     .option .name { line-height: 1.3; }
     .option .bundle-icon { flex-basis: 1.35rem; width: 1.35rem; height: 1.35rem; margin-right: .15rem; }
     .secondary { line-height: 1.25; font-variant-numeric: tabular-nums; }
-    /* A column fits the longest number and the longest line under it, set in
-       .76em, so its characters are .76 of the number's wide, and the longest
-       marked tag, a pill's. */
+    /* A column fits the longest number, the longest line under it (set in .76em)
+       and the longest marked tag's pill. */
     :host([versions]) .group {
       display: grid; gap: .1rem; font-size: .76rem;
       grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(max(var(--option-width, 6ch), var(--secondary-width, 0ch) * .76, var(--note-width, 0ch) * .8 + .7rem) + 1rem)), 1fr));
@@ -63,9 +55,7 @@ class BundleSelector extends SearchableSelector {
     :host([versions]) .option > svg, :host([versions]) .option .bundle-icon { display: none; }
     :host([versions]) .option-copy { flex: 0 1 auto; }
     :host([versions]) .option .detail { font-size: .62rem; line-height: 1.6; }
-    /* The version shown stays whole where it can: its tags take what room
-       is left, at the end, cut short where that's too little (whole in
-       their tooltip). */
+    /* The version shown stays whole where it can; its tags take what room is left. */
     :host([versions]) .trigger .name:has(+ .detail) { flex: 0 1 auto; }
     :host([versions]) .trigger .detail { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     :host([versions]) .trigger .detail.is-noted { flex: none; margin-left: auto; }

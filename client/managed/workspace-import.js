@@ -88,10 +88,9 @@ export function workspaceImportApi(request, session, signal) {
   return { send }
 }
 
-// Deduplication preserves the stored bundle's repository, ignoring the upload's
-// repository header. Resolve access from the stored rows, including references
-// whose bytes were omitted from the export. Keep active assignments; inactive
-// repositories cannot be granted to teams, so use the selected fallback there.
+// Uses the stored bundle rows (deduplication ignores the upload's repository
+// header), references omitted from the export included. Inactive repositories
+// can't be granted to teams, so those bundles move to the fallback.
 async function grantWorkspaceBundles(plan, defaultRepo, api, step, knownBundles, activeRepos) {
   if (plan.bundles.length === 0 && plan.references.length === 0) return
   const bundles = knownBundles ?? (await api.send('/api/admin/bundles')).bundles

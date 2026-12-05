@@ -50,10 +50,9 @@ export const COMMENT_SCHEMA = `
 export function initCommentMethods(db: DatabaseSync): void {
   db.exec(COMMENT_SCHEMA)
   migrateCommentDates(db)
-  // updated_by belongs to the whole triage row, not necessarily its comment.
-  // Preserve legacy text without guessing an author. Clearing the old column
-  // in the same transaction makes the migration safe to restart. Use a fresh
-  // ID so a later legacy-server write cannot collide with an earlier import.
+  // Legacy comments get no author: updated_by belongs to the whole triage row.
+  // Clearing the old column in the same transaction makes this restartable; fresh
+  // IDs keep a later legacy-server write from colliding with an earlier import.
   sqliteTransaction(db, 'BEGIN', () => db.exec(`INSERT INTO managed_finding_comment (id, finding_id, body, created_at, updated_at)
       SELECT 'legacy:' || lower(hex(randomblob(16))), finding_id, comment, updated_at, updated_at
       FROM managed_finding_triage WHERE comment IS NOT NULL AND comment != '';

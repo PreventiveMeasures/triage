@@ -1,10 +1,6 @@
-// Before a workspace's "Export workspace" download, in two tabs:
-//   Export workspace   — the portable workspace (reports, triage, repo URLs,
-//     bundle pointers, the private key), password-encrypted unless explicitly
-//     opted out, which warns and relabels the action.
-//   Raw reports export — the report documents (with the repository named for
-//     each), gzipped and never encrypted, warning what the file leaves behind.
-//     Dropped back in, it imports as those reports (client/raw-reports-import.js).
+// Before a workspace's "Export workspace" download, in two tabs: the portable
+// workspace (with its private key), password-encrypted unless opted out; or the
+// raw report documents, gzipped and never encrypted.
 import { html, nothing, unsafeCSS } from 'lit'
 import { buildRawReportsExportGzip, buildWorkspaceExportBundle } from '#client/index.js'
 import { downloadBlob } from '../dom.js'

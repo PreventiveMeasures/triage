@@ -1,12 +1,6 @@
-// npm's provenance for a public version (npm-packages.ts npmManifest marks
-// one that has it): the SLSA statement npm's registry keeps beside it,
-// saying where the version was built: from which repository and commit, by
-// which workflow, on which builder, in which run, with its entry in
-// Sigstore's transparency log. Only a statement naming this version's
-// tarball (its name, version and sha512 digest) is read; its signature isn't
-// checked here, as npm checks it when the version is published. npm is asked
-// without the server's token, and only about a version it answers for
-// without one (http.ts), each answer kept as npm-insights.ts keeps its own.
+// npm's provenance for a public version: the SLSA statement npm's registry keeps beside it.
+// Only a statement naming this version's tarball (name, version and sha512 digest) is read; its
+// signature isn't checked here, as npm checks it at publish. npm is asked without the server's token.
 import { Buffer } from 'node:buffer'
 import { SHA } from './github-values.ts'
 import { kept } from './kept.ts'
@@ -19,12 +13,9 @@ const ATTESTATIONS_BYTES = 1024 * 1024
 const SLSA = /^https:\/\/slsa\.dev\/provenance\/v(?:1|0\.2)$/u
 const GITHUB_REPOSITORY = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/u
 
-// Where a version was built: its source `repository` (an https URL) and
-// `commit`, the `workflow` file and the `ref` it ran on, the `builder` and
-// the `run` (an https URL), its transparency log entry (`logIndex`), and
-// whose runner built it (`runner`: `github-hosted`, `gitlab-hosted` or
-// `self-hosted`, as its signing certificate says); each null where they
-// don't say.
+// Where a version was built; `repository` and `run` are https URLs, `logIndex` its transparency
+// log entry, `runner` `github-hosted`, `gitlab-hosted` or `self-hosted` as its signing certificate
+// says. Each null where the statement doesn't say.
 export interface NpmProvenance {
   repository: string; commit: string | null; workflow: string | null; ref: string | null
   builder: string | null; run: string | null; logIndex: number | null; runner: string | null
@@ -34,6 +25,10 @@ const text = (value: unknown) => typeof value === 'string' && value !== '' && va
 const https = (value: unknown) => {
   const url = text(value)
   try { return url && new URL(url).protocol === 'https:' ? url : null } catch { return null }
+}
+const commitOf = (value: unknown) => {
+  const commit = text(value)
+  return commit && SHA.test(commit) ? commit : null
 }
 // `git+https://github.com/org/repo@refs/heads/main` → the repository and
 // ref; GitLab's names no ref (`git+https://gitlab.com/group/project`).
@@ -56,34 +51,32 @@ function readStatement(predicateType: string, predicate: unknown): NpmProvenance
   if (predicateType.endsWith('v1')) {
     const workflow = field(predicate, 'buildDefinition', 'externalParameters', 'workflow')
     const source = field(predicate, 'buildDefinition', 'resolvedDependencies', '0')
-    const repository = https(field(workflow, 'repository')) ?? sourceOf(field(source, 'uri')).repository
+    const sourceUri = sourceOf(field(source, 'uri'))
+    const repository = https(field(workflow, 'repository')) ?? sourceUri.repository
     if (!repository) return null
-    const commit = text(field(source, 'digest', 'gitCommit'))
     return {
-      repository, commit: commit && SHA.test(commit) ? commit : null, workflow: text(field(workflow, 'path')),
-      ref: text(field(workflow, 'ref')) ?? sourceOf(field(source, 'uri')).ref, builder: https(field(predicate, 'runDetails', 'builder', 'id')),
+      repository, commit: commitOf(field(source, 'digest', 'gitCommit')), workflow: text(field(workflow, 'path')),
+      ref: text(field(workflow, 'ref')) ?? sourceUri.ref, builder: https(field(predicate, 'runDetails', 'builder', 'id')),
       run: https(field(predicate, 'runDetails', 'metadata', 'invocationId')), logIndex: null, runner: null,
     }
   }
   const config = field(predicate, 'invocation', 'configSource')
   const { repository, ref } = sourceOf(field(config, 'uri'))
   if (!repository) return null
-  const commit = text(field(config, 'digest', 'sha1'))
   // Its run: GitLab's job URL, or GitHub's as `<run id>-<attempt>`.
   const invocation = field(predicate, 'metadata', 'buildInvocationId')
   const run = /^(\d+)-(\d+)$/u.exec(text(invocation) ?? '')
   const github = GITHUB_REPOSITORY.exec(repository)?.[1]
   return {
-    repository, commit: commit && SHA.test(commit) ? commit : null, workflow: text(field(config, 'entryPoint')), ref,
+    repository, commit: commitOf(field(config, 'digest', 'sha1')), workflow: text(field(config, 'entryPoint')), ref,
     builder: https(field(predicate, 'builder', 'id')),
     run: https(invocation) ?? (run && github ? `https://github.com/${github}/actions/runs/${run[1]}/attempts/${run[2]}` : null), logIndex: null, runner: null,
   }
 }
 
-// Fulcio's Runner Environment extension (1.3.6.1.4.1.57264.1.11) in the
-// certificate that signed it: its OID, then its value, a short UTF8String
-// in an OCTET STRING, as the CI's token gave it. A builder's id doesn't
-// tell GitLab's own runners from a project's.
+// Fulcio's Runner Environment extension (1.3.6.1.4.1.57264.1.11) in the signing certificate: its
+// OID, then a short UTF8String in an OCTET STRING. A builder's id doesn't tell GitLab's own
+// runners from a project's.
 const RUNNER_ENVIRONMENT = Buffer.from('060a2b0601040183bf30010b', 'hex')
 function runnerOf(bundle: unknown): string | null {
   const raw = field(bundle, 'verificationMaterial', 'certificate', 'rawBytes') ?? field(bundle, 'verificationMaterial', 'x509CertificateChain', 'certificates', '0', 'rawBytes')

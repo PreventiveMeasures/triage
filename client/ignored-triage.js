@@ -2,6 +2,8 @@ import { inheritReportMeta, isAppFinding, loadFindings } from '@preventive/repor
 import { dependencyDirectory, isDependencyFile } from './dependency-paths.js'
 import { bucketOf, isReportIgnoreScoped, patchEntry, setReportIgnored } from './triage-entry.ts'
 
+const findingId = (finding) => finding.id ?? String(finding._id)
+
 // The aggregate index does not use ingest's stamped copies.
 export function stampIndexedFindings(findings, data) {
   const directory = dependencyDirectory([{ groups: [findings], tree: data.tree, treeDependencies: data.treeDependencies }])
@@ -25,7 +27,7 @@ export function sharedFindingTriage(finding, entry, directory) {
 }
 
 export function setFindingTriage(map, finding, target, directory) {
-  const id = finding.id ?? String(finding._id)
+  const id = findingId(finding)
   const report = finding._reportName ?? ''
   const perReport = usesReportIgnore(finding, directory)
   if (perReport && (target === 'ignored' || target === 'untriaged')) {
@@ -40,14 +42,9 @@ export function setFindingTriage(map, finding, target, directory) {
   }
 }
 
-// Only migrate a named report's occurrence once we have its classification.
-// Unknown/deleted reports retain their keys; another saved bucket always wins.
-//
-// The names an ignore holds that are not settled yet: not scoped to their
-// report, or held twice, which the second pass folds. Neither pass changes
-// an entry over a settled name, and neither unsettles one, so a report
-// none of whose findings is filed under an unsettled name is passed by —
-// and the render that asks this every time walks nothing once all are.
+// Migrates an occurrence only once its report is classified: unknown/deleted
+// reports keep their keys, and another saved bucket always wins. Only reports
+// under unsettled names are walked, so once all are settled a call returns at once.
 export function migrateIgnoredReports(map, reports) {
   const unsettled = new Set()
   for (const entry of map.values()) {
@@ -60,13 +57,14 @@ export function migrateIgnoredReports(map, reports) {
   let changed = false
   for (const report of reports) {
     const findings = (report.groups ?? []).flat()
-    if (!findings.some(finding => unsettled.has(finding._reportName ?? report.name ?? report.fileName ?? ''))) continue
+    const nameOf = finding => finding._reportName ?? report.name ?? report.fileName ?? ''
+    if (!findings.some(finding => unsettled.has(nameOf(finding)))) continue
     const directory = dependencyDirectory([report])
     const classified = finding => ({ ...finding, _source: finding._source ?? finding.source ?? report.source })
-    const dependencyIds = new Set(findings.filter(f => usesReportIgnore(classified(f), directory)).map(f => f.id ?? String(f._id)))
+    const dependencyIds = new Set(findings.filter(f => usesReportIgnore(classified(f), directory)).map(findingId))
     for (const finding of findings) {
-      const id = finding.id ?? String(finding._id)
-      const name = finding._reportName ?? report.name ?? report.fileName ?? ''
+      const id = findingId(finding)
+      const name = nameOf(finding)
       const entry = map.get(id)
       if (!entry?.ignoredReports?.includes(name)) continue
       if (isReportIgnoreScoped(entry, name)) continue
@@ -80,8 +78,8 @@ export function migrateIgnoredReports(map, reports) {
     // the next render, save, reload, or import.
     for (const finding of findings) {
       if (!usesReportIgnore(classified(finding), directory)) continue
-      const id = finding.id ?? String(finding._id)
-      const name = finding._reportName ?? report.name ?? report.fileName ?? ''
+      const id = findingId(finding)
+      const name = nameOf(finding)
       if (map.get(id)?.ignoredReports?.includes(name)) changed = setReportIgnored(map, id, name, true, true) || changed
     }
   }

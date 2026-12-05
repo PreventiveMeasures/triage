@@ -232,11 +232,9 @@ button.repo-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* The teams a connected repository is in (pages.js _teams), within the row's
-   height, in a column past the longest name of a repository in one
-   (_alignTeams), at most nearly half the row: one as a label of its icon and
-   name, as the sidebar's row; more each by its icon over two letters, as the
-   collapsed sidebar's rail. */
+/* A connected repository's teams, in a column past the longest repository
+   name (pages.js _alignTeams), at most nearly half the row; several each show
+   as an icon over two letters, as the collapsed sidebar's rail. */
 .repo-copy:has(> .repo-teams) > .repo-name {
   flex: none;
   width: var(--repo-team-column, auto);
@@ -347,9 +345,7 @@ a.btn {
   font-size: .8rem;
 }
 /* A repository's settings and stored data scroll in a pane of their own
-   under its title, as a list's rows do (common.css .manage-list), none of
-   them under the page's header: its first section flush with the pane's
-   top, its last with room under it. */
+   under its title, as a list's rows do (common.css .manage-list). */
 .repository-detail {
   padding-bottom: 1.5rem;
   & > :first-child { margin-top: 0; }
@@ -369,8 +365,7 @@ a.btn {
   font-size: .85rem;
   font-weight: 600;
 }
-/* A section's heading with its switch at the right, the section all of it
-   while off. */
+/* A section's heading with its switch at the right; all of the section while off. */
 .section-head {
   display: flex;
   align-items: center;
@@ -405,9 +400,8 @@ a.btn {
 .settings-row + .settings-row {
   border-top: 1px solid var(--border);
 }
-/* A repository's dependency review: its two settings beside each other, a
-   commit id as wide as its 40 characters, then Save, and under them what the
-   commit means. */
+/* A repository's dependency review: its two settings side by side, a commit
+   id as wide as its 40 characters, then Save, with the hint beneath. */
 .dependency-review-settings {
   flex-wrap: wrap;
   align-items: end;
@@ -431,8 +425,7 @@ a.btn {
 .dependency-review-settings input[type='number'] { width: 5rem; }
 .dependency-review-since { flex: 1; min-width: min(100%, 22rem); }
 .dependency-review-since input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* The lockfiles it holds to: which, then, but for every one, the default
-   branch's to check, a path to add, and what they mean, a row of their own. */
+/* The lockfiles it checks, on a row of their own. */
 .dependency-review-lockfiles {
   display: flex;
   flex-basis: 100%;

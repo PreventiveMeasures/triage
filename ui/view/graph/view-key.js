@@ -1,11 +1,8 @@
 import { graph2 } from './state.js'
 
-// What a canvas attachment shows: the data it came from (`graph.viewId`,
-// e.g. the bundle's integrity, so two builds with the same file list
-// stay apart), the node set (hashed, so a long file list costs one pass
-// rather than a stored copy) and every view switch that changes
-// positions. Equal keys mean a re-attach may keep the previous pan and
-// zoom (see attachGraph2Interaction).
+// Equal keys mean a re-attach may keep the previous pan and zoom. `viewId`
+// (e.g. the bundle's integrity) keeps two builds with the same file list
+// apart; the file list is hashed rather than stored.
 export function graphViewKey(graph) {
   let hash = 0x811c9dc5
   for (const file of graph.files) {

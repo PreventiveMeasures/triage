@@ -1,25 +1,13 @@
-// The issues and pull requests the code viewer's Issues and Pull requests
-// tabs show (GET /api/admin/repositories/issues): those open, or those
-// closed (a pull request's merged among them), the most recently updated
-// first, a page at a time, each as one tile has room for, with how many are
-// open and closed. A pull request's tile names its branches, its size, its
-// review and its checks, which GraphQL alone gives, so it needs a token; an
-// open one's, and its popup's, whether it changes a lockfile whose new
-// packages are told (pull-dependencies.ts touchesLockfile), and its reviews
-// (pull-reviews.ts), each reviewer's; and an open one's base's and head's
-// commits, kept with its page but never told, by which what its lockfiles
-// add is read for its tile (http.ts keptPullCommits). A team's Dependencies
-// reads the open ones in pages of its own, of less each (repositoryOpenPulls).
-// A nonpublic repository's
-// are read with its GitHub App's installation, which reads pull requests only
-// with their own permission (doc/code-viewer.md).
+// The code viewer's Issues and Pull requests tabs (GET /api/admin/repositories/issues),
+// newest updated first, a page at a time. Pull request tiles need GraphQL, so a token;
+// a nonpublic repository's App reads pull requests only with their own permission.
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
 import { GithubApiError } from './github-errors.ts'
 import { type GraphqlError, githubGraphql } from './github-graphql.ts'
 import { SHA, count, nameOf, timeOf } from './github-values.ts'
 import { pullRefs, touchesLockfile } from './pull-dependencies.ts'
 import { ITEM_THREADS, type ReviewNode, TILE_THREADS, pullReviews, reviewFields, reviewsRefused } from './pull-reviews.ts'
-import type { Connection } from './repository-history.ts'
+import { type Connection, nextCursor } from './repository-history.ts'
 
 const ISSUES_PAGE = 50
 // What a kept page or item was read as: kept ones read before differ.
@@ -27,10 +15,13 @@ export const ISSUES_READ_VERSION = 4
 const MAX_LABELS = 20
 const MAX_TITLE = 1000
 const COLOR = /^[a-f\d]{6}$/iu
-// A page's cursor as GitHub gives it, to read on from: opaque, base64 or
-// base64url as it is now (`…rOrK_u7Q==`), passed back to GitHub alone, so any
-// printable one is, but none with spaces or control characters.
+// GitHub's opaque page cursor (base64 or base64url now), passed back to GitHub
+// alone: any printable one, none with spaces or control characters.
 export const ISSUES_CURSOR = /^[!-~]{1,256}$/u
+const pageCursor = (info: Connection<unknown>['pageInfo']) => {
+  const cursor = nextCursor(info)
+  return cursor !== null && ISSUES_CURSOR.test(cursor) ? cursor : null
+}
 
 type IssuesKind = 'issues' | 'pulls'
 type IssuesState = 'open' | 'closed'
@@ -48,9 +39,6 @@ const files = `files(first: ${LISTED_FILES}) { totalCount nodes { path } }`
 const connection = { issues: 'issues', pulls: 'pullRequests' }
 const states = { issues: { open: '[OPEN]', closed: '[CLOSED]' }, pulls: { open: '[OPEN]', closed: '[CLOSED, MERGED]' } }
 
-// A page of `kind`, those in `state`, after the page `after` ends, and how
-// many of each state there are; open pull requests with their commits and
-// their reviews.
 const pageQuery = (kind: IssuesKind, state: IssuesState) => `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     open: ${connection[kind]}(states: ${states[kind].open}) { totalCount }
@@ -71,25 +59,18 @@ type Page = { repository?: { open?: { totalCount?: unknown }; closed?: { totalCo
 
 const REVIEWS: Record<string, string> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' }
 const CHECKS: Record<string, string> = { SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' }
-// Why an issue was closed, as GitHub tells it: completed, not planned or a duplicate.
 export type IssueReason = 'completed' | 'not-planned' | 'duplicate'
 export const ISSUE_REASONS: Record<string, IssueReason> = { COMPLETED: 'completed', NOT_PLANNED: 'not-planned', DUPLICATE: 'duplicate' }
 
-// An issue or pull request by its number, title and author, as its tile and
-// the Pulse's lists (repository-pulse.ts) name it; null for one GitHub names
-// no number for.
+// Null for one GitHub names no number for.
 export function itemOf(node: { number?: unknown; title?: unknown; author?: GraphAccount } | null) {
   if (!node || !Number.isSafeInteger(node.number) || (node.number as number) <= 0) return null
   const author = actorOf(node.author)
   return { number: node.number as number, title: nameOf(node.title, MAX_TITLE) ?? '', author: author.login, authorId: author.id }
 }
-// An issue's state as a tile tells it, and why it was closed; a pull
-// request's, and whether it is a draft.
 export const issueState = (state: unknown, reason: unknown) => ({ state: state === 'OPEN' ? 'open' : 'closed', reason: ISSUE_REASONS[String(reason)] ?? null })
 export const pullState = (state: unknown, draft: unknown) => ({ state: state === 'MERGED' ? 'merged' : state === 'OPEN' ? 'open' : 'closed', draft: draft === true })
 
-// An issue or pull request as a tile shows it; null for one GitHub names no
-// number for.
 function item(kind: IssuesKind, node: Node | null) {
   const named = itemOf(node)
   if (!node || !named) return null
@@ -105,29 +86,23 @@ function item(kind: IssuesKind, node: Node | null) {
     review: REVIEWS[String(node.reviewDecision)] ?? null, checks: CHECKS[String(checks)] ?? null, additions: count(node.additions), deletions: count(node.deletions),
     head: nameOf(node.headRefName), base: nameOf(node.baseRefName), ...lockfileTouched(node) }
 }
-// Whether a pull request changes a lockfile read (touchesLockfile), by the
-// files of it listed; untold where GitHub lists none of them.
+// Untold where GitHub lists none of its files.
 function lockfileTouched(node: Node) {
   const listed = node.files?.nodes
   const paths = Array.isArray(listed) ? listed.flatMap(file => typeof file?.path === 'string' ? [file.path] : []) : null
   return paths ? { touchesLockfile: touchesLockfile(paths, count(node.files?.totalCount)) } : {}
 }
 
-// A pull request's checks, which a GitHub App reads only with the Checks and
-// Commit statuses permissions, refused: its tile then shows none; or its
-// files, whose lockfiles' new packages it then tells none of. Any other
-// field refused, the list is, as one without Pull requests: read is.
+// A GitHub App reads checks only with the Checks and Commit statuses permissions:
+// refused, a tile shows none (or, for files, tells no lockfile change). Any other
+// field refused fails the list.
 const checksRefused = (error: GraphqlError) => error?.type === 'FORBIDDEN' && Array.isArray(error.path)
   && (error.path.includes('statusCheckRollup') || error.path.includes('files'))
 const partRefused = (error: GraphqlError) => checksRefused(error) || reviewsRefused(error)
 
-// One issue or pull request, as its popup shows it (GET
-// /api/admin/repositories/item): as its tile does, with its description, its
-// Markdown as written (never GitHub's HTML of it); an issue's pull requests closing
-// it, a pull request's issues it closes, its commits and files changed, and
-// who merged it. Its state, of a different type each, named apart. A
-// description longer than MAX_BODY is shortened (`bodyShortened`), and the
-// linked past the first LINKED counted (`moreLinked`), the rest on GitHub.
+// An item's popup (GET /api/admin/repositories/item): its description's Markdown
+// as written (never GitHub's HTML). Issue and pull request states are of different
+// types, so aliased apart.
 const MAX_BODY = 20_000
 const LINKED = 10
 const ITEM_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
@@ -149,14 +124,11 @@ type ItemNode = Node & { __typename?: unknown; issueState?: unknown; pullState?:
   closedByPullRequestsReferences?: Links; closingIssuesReferences?: Links }
 type Links = { totalCount?: unknown; nodes?: Linked[] } | null
 
-// The issues or pull requests an item names, each by its number, title and
-// state, as `kind`'s tile names one.
 const linked = (kind: IssuesKind, nodes: Linked[] | undefined) => (nodes ?? []).flatMap(node => {
   const tile = item(kind, node ? { number: node.number, title: node.title, state: node.issueState ?? node.pullState, stateReason: node.stateReason, isDraft: node.isDraft } : null)
   return tile ? [{ number: tile.number, title: tile.title, state: tile.state, ...'reason' in tile ? { reason: tile.reason } : { draft: tile.draft } }] : []
 })
 
-// The issue or pull request numbered `number`, its `kind` with it.
 export async function repositoryItem(fullName: string, token: string, number: number, fetchImpl: typeof fetch = globalThis.fetch) {
   const [owner, name] = fullName.split('/') as [string, string]
   const data = await githubGraphql(ITEM_QUERY, { owner, name, number }, token, fetchImpl, partRefused) as { repository?: { item?: ItemNode | null } | null }
@@ -176,11 +148,8 @@ export async function repositoryItem(fullName: string, token: string, number: nu
       mergedBy: merger.login, mergedById: merger.id, reviews: pullReviews(node, tile.author, true) }
 }
 
-// An open pull request's base's and head's commits, by its number, as GitHub
-// has them now: those its REST API names `base.sha` and `head.sha`
-// (pull-dependencies.ts pullCommits), with the branches they are of
-// (pullRefs), its head's where it is no fork's, and that it is one's where
-// it is. None where either isn't a commit's id.
+// An open pull request's base and head commits (REST's `base.sha`, `head.sha`)
+// with their branches, the head's only where it is no fork's; none where either isn't a commit id.
 const commitsOf = (number: number, { baseRefOid: base, headRefOid: head, baseRefName, headRefName, isCrossRepository }: Node) =>
   typeof base === 'string' && SHA.test(base) && typeof head === 'string' && SHA.test(head)
     ? [{ number, base, head, ...pullRefs(baseRefName, isCrossRepository === false ? headRefName : undefined, isCrossRepository) }] : []
@@ -192,9 +161,7 @@ export const DEPENDENCIES_LABEL = 'dependencies'
 const LABEL_QUERY = `query($owner: String!, $name: String!, $label: String!) { repository(owner: $owner, name: $name) { label(name: $label) { name } } }`
 const labelRefused = (error: GraphqlError) => error?.type === 'FORBIDDEN' && Array.isArray(error.path) && error.path.includes('label')
 
-// The repository's label named `label`, by its name as the repository has
-// it, which its pull requests are read by; null where it has none, or GitHub
-// refuses to tell.
+// The label as the repository spells it; null where it has none or GitHub refuses.
 export async function repositoryLabel(fullName: string, token: string, label: string, fetchImpl: typeof fetch = globalThis.fetch) {
   const [owner, name] = fullName.split('/') as [string, string]
   const data = await githubGraphql(LABEL_QUERY, { owner, name, label }, token, fetchImpl, labelRefused) as { repository?: { label?: { name?: unknown } | null } | null }
@@ -202,18 +169,14 @@ export async function repositoryLabel(fullName: string, token: string, label: st
   return { label: typeof named === 'string' && named !== '' ? named : null }
 }
 
-// A page of the repository's issues or pull requests in `state`, after the
-// page `after` ended (null for the first): its `items`, how many are open and
-// closed (`counts`), and, where more follow, the cursor reading them
-// (`after`); open pull requests' commits (`commits`, commitsOf) too, which
-// the code viewer is never told (http.ts handleRepositoryIssues).
+// Open pull requests' `commits` are never told to the code viewer (http.ts
+// handleRepositoryIssues).
 export async function repositoryIssues(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, fetchImpl: typeof fetch = globalThis.fetch) {
   const [owner, name] = fullName.split('/') as [string, string]
   const data = await githubGraphql(pageQuery(kind, state), { owner, name, after }, token, fetchImpl, partRefused) as Page
   const repository = data?.repository
   if (!repository) throw new GithubApiError(404, 'github-not-found')
-  const info = repository.page?.pageInfo
-  const next = info?.hasNextPage === true && typeof info.endCursor === 'string' && ISSUES_CURSOR.test(info.endCursor) ? info.endCursor : null
+  const next = pageCursor(repository.page?.pageInfo)
   const open = kind === 'pulls' && state === 'open'
   const tiles = (repository.page?.nodes ?? []).flatMap(node => {
     const tile = item(kind, node)
@@ -227,16 +190,9 @@ export async function repositoryIssues(fullName: string, token: string, kind: Is
   }
 }
 
-// A page of the open pull requests a team's Dependencies reads (http.ts
-// teamOpenPulls), those carrying `$labels` alone where it names some: each by
-// what its card there and its popup's heading tell (its number, title and
-// author, when it was opened and last updated, whether it is a draft, the
-// branch it is to merge into), the files by which whether it changes a
-// lockfile is told, and its base's and head's commits, by which what its
-// lockfiles add is read, with the branches they are of (commitsOf); and the
-// repository's default branch, by its name. Nothing else a tile shows (its labels, comments,
-// size, checks, reviews, threads and comments), which GitHub is slow enough
-// to gather for fifty of a large repository's to fail the page.
+// The open pull requests a team's Dependencies reads (http.ts teamOpenPulls): only
+// what its cards need, as GitHub is slow enough gathering the rest of a tile (reviews,
+// checks, threads) for fifty of a large repository's to fail the page.
 const openPullsQuery = (labelled: boolean) => `query($owner: String!, $name: String!, $first: Int!, $after: String${labelled ? ', $labels: [String!]' : ''}) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { name }
@@ -256,14 +212,8 @@ export const OPEN_PULLS_SIZES = [ISSUES_PAGE, 20, 5]
 const SLOW = new Set(['github-status-502', 'github-status-504', 'github-timeout', 'github-unreachable'])
 const tooSlow = (err: unknown) => err instanceof GithubApiError && SLOW.has(err.message)
 
-// A page of the repository's open pull requests, the latest updated first,
-// after the page `after` ended (null for the first), those carrying `label`
-// alone where it names one: its `items`, their commits (`commits`, commitsOf),
-// the repository's default branch (`defaultBranch`, null where it tells none)
-// and, where more follow, the cursor reading them (`after`). As many as
-// `size` asked for, then, GitHub too slow to answer, as many as each smaller
-// of OPEN_PULLS_SIZES, the last one's failure the read's; how many were
-// asked for (`size`) told, for the pages after it to ask no more.
+// Asks `size`, then each smaller of OPEN_PULLS_SIZES while GitHub is too slow;
+// the `size` answered is told so the pages after it ask no more.
 export async function repositoryOpenPulls(fullName: string, token: string, after: string | null, label: string | null, size: number = ISSUES_PAGE,
   fetchImpl: typeof fetch = globalThis.fetch) {
   const fitting = OPEN_PULLS_SIZES.filter(one => one <= size)
@@ -280,8 +230,7 @@ async function openPullsPage(fullName: string, token: string, after: string | nu
   const data = await githubGraphql(openPullsQuery(label !== null), { owner, name, first, after, ...label === null ? {} : { labels: [label] } }, token, fetchImpl, checksRefused) as Page
   const repository = data?.repository
   if (!repository) throw new GithubApiError(404, 'github-not-found')
-  const info = repository.page?.pageInfo
-  const next = info?.hasNextPage === true && typeof info.endCursor === 'string' && ISSUES_CURSOR.test(info.endCursor) ? info.endCursor : null
+  const next = pageCursor(repository.page?.pageInfo)
   const pulls = (repository.page?.nodes ?? []).flatMap(node => {
     const named = itemOf(node)
     const base = nameOf(node?.baseRefName)

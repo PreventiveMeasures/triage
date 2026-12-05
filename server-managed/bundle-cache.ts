@@ -30,8 +30,7 @@ export async function readBundleDetails(record: BundleCacheRecord, store: Bundle
   return (await readSizedBundleDetails(record, store))?.details ?? null
 }
 
-// As readBundleDetails, with the bytes the bundle decoded to: about what
-// holding its details takes. A Stasis bundle's name tells a .stasis.tgz's.
+// `decodedBytes` approximates what holding the details takes.
 export async function readSizedBundleDetails(record: BundleCacheRecord, store: BundleStore) {
   const bytes = await store.get(record.id, record.kind)
   if (!bytes) return null
@@ -53,13 +52,13 @@ export interface BundleCacheStorage {
 }
 
 const filename = `v${BUNDLE_METADATA_VERSION}-metadata.json.br`
-// A .stasis.tgz's bundle as a stasis.code.br holds it: its JSON, as Brotli.
+// A .stasis.tgz's bundle as a stasis.code.br holds it: JSON, as Brotli.
 const contentsFilename = 'v1-contents.json.br'
 const packagesFilename = 'v8-advisory-inventory.json'
 
-// An entry point's inventory is rows of the bundle's own, a package's versions
-// in order and then the skipped: kept as a 0 or 1 for each, since spelled out,
-// as a reason's is, many entry points' would not fit the budget.
+// An entry point's inventory is kept as a 0 or 1 per row of the whole bundle's
+// (versions in order, then the skipped): spelled out, as a reason's is, many
+// entry points' would not fit the budget.
 const rowKeys = ({ packages, skipped }: BundleAdvisoryInventory) => [
   ...packages.flatMap(pkg => pkg.versions.map(version => JSON.stringify([pkg.ecosystem, pkg.ecosystem === 'github' ? pkg.name.toLowerCase() : pkg.name, version]))),
   ...skipped.map(pkg => JSON.stringify([pkg.ecosystem, pkg.name, pkg.version, 'skipped']))]
@@ -81,8 +80,7 @@ function encodePackageInventory(details: BundleDetails): Buffer {
     parts.push(part)
     return true
   }
-  // `items` as `write` writes each, a comma apart, between `open` and
-  // `close`: false once past the budget, as `append` is.
+  // False once past the budget, as `append` is.
   function list<T>(open: string, items: Iterable<T>, write: (item: T) => boolean, close: string) {
     if (!append(open)) return false
     let first = true
@@ -120,24 +118,20 @@ export function bundleSummary(details: BundleDetails, metadata?: Parameters<type
   return { ...summary, versionedPackages: packages.reduce((count, pkg) => count + pkg.versions.length, 0) + skipped.length }
 }
 
-// A sourcemap's edges, read with the parser (edges.js) that the client goes
-// without: every map's, where the client reads Metro's alone. Without it,
-// the metadata keeps what the client would read. A map with no
-// sourcesContent has no source to read them from.
+// With the parser (edges.js) the client goes without, as it reads Metro's maps'
+// alone. A map with no sourcesContent has no source to read them from.
 function readSourcemapEdges(details: BundleDetails) {
   if (details.kind !== 'sourcemap' || !details.map?.files.some(file => file.content !== null)) return
   try { details.edges = sourcemapEdges(details.map, bundleEdges) }
   catch (err) { console.warn('managed: sourcemap edges failed:', err) }
 }
 
-// As readBundleDetails, thrown where the bundle's bytes are gone.
 async function storedDetails(record: BundleCacheRecord, store: BundleStore) {
   const read = await readSizedBundleDetails(record, store)
   if (!read) throw new Error('Bundle bytes unavailable')
   return read
 }
 
-// A .stasis.tgz's contents (contentsFilename), of its bundle as read.
 const encodeContents = (details: BundleDetails) => encodeBrotli((details.bundle as { serializedBytes(): Uint8Array }).serializedBytes())
 
 // What a build wrote is removed where another instance deleted the row
@@ -163,8 +157,6 @@ async function build(record: BundleCacheRecord, storage: BundleCacheStorage, db:
     ...tgz ? [encodeContents(details).then(contents => storage.put(record.id, contentsFilename, contents))] : [],
     storage.put(record.id, SUMMARY_FILENAME, Buffer.from(JSON.stringify(summary))),
   ])
-  // A different instance may have deleted the row while these writes ran.
-  // Reconcile after publishing so its cleanup cannot be undone by us.
   await reconcile(record, storage, db)
   const failed = written.find(result => result.status === 'rejected')
   if (failed) throw failed.reason
@@ -189,8 +181,7 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     pending.set(record.id, job)
     try { await job } finally { if (pending.get(record.id) === job) pending.delete(record.id) }
   }
-  // A .stasis.tgz's contents as cached, else made from it, as a build of
-  // the rest makes them beside its metadata, each made once at a time.
+  // Made once at a time where not cached yet.
   async function openContents(record: BundleCacheRecord) {
     try { return await storage.open(record.id, contentsFilename) }
     catch (error) { if (!(error instanceof CacheMissError)) throw error }
@@ -223,7 +214,6 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     async open(record: ManagedBundle, part: BundleCachePart) {
       if (part === 'contents') {
         if (record.kind !== 'stasis' && record.kind !== 'sourcemap') throw new Error('Unsupported bundle')
-        // A .stasis.tgz's: its bundle's JSON in its place.
         if (record.kind === 'stasis' && isStasisTgzName(record.filename)) return openContents(record)
         const stored = await store.open(record.id, record.kind)
         if (!stored) throw new Error('Bundle bytes unavailable')
@@ -231,13 +221,13 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
       }
       return openCached(record, filename)
     },
-    // A sourcemap's edges as its metadata keeps them, read with the parser
-    // once, for a derivative that reads the bundle itself (report previews).
+    // As the metadata keeps them, for derivatives reading the bundle itself
+    // (report previews).
     async sourcemapEdges(record: ManagedBundle): Promise<BundleDetails['edges']> {
       const decoded = await decompress(await readBytes(await openCached(record, filename)), { maxOutputLength: MAX_DECODED_BYTES })
       return parseBundleMetadata(JSON.parse(decodeUtf8(decoded)), record.integrity).edges
     },
-    // The whole bundle's, one `reason`'s, or one `entry` point's instead: undefined for one it has none of.
+    // The whole bundle's, one `reason`'s, or one `entry` point's: undefined for one it has none of.
     async advisoryInventory(record: ManagedBundle, reason = '', entry = ''): Promise<BundleAdvisoryInventory | null | undefined> {
       if (record.kind !== 'stasis') return { packages: [], skipped: [] }
       const cached = await openCached(record, packagesFilename)

@@ -1,12 +1,6 @@
-// `<severity-chips>` — the severity filter chips: one per tier with a
-// finding in the current load (swatch, name, count), multi-select.
-//
-// kind="findings" (default) reads `state.filterSeverities` through the
-// StateElement autorun; kind="graph" reads the `selected` property, as
-// `graph2.*` lives outside the observed store — events.js pushes a fresh
-// array into `el.selected` on every toggle, so DO NOT drop that push.
-// `severity-toggle(detail: { severity, kind })` lets events.js route to
-// the full re-render or the graph's surgical redraw.
+// `<severity-chips>`: a chip per severity tier present, a click emitting
+// `severity-toggle`. kind="graph" reads `selected` (`graph2.*` isn't observed):
+// events.js pushes a fresh array into it on every toggle — DO NOT drop that push.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'

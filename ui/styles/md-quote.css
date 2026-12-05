@@ -1,7 +1,5 @@
-/* A `>` quote and a GitHub alert in rendered prose (render-finding.js
-   quoteTemplate); adopted by each shadow root that shows prose, as
-   code-tokens.css is. A quote takes the paragraphs' gap from its neighbors
-   and none at its own edges. */
+/* `>` quotes and GitHub alerts in rendered prose; adopted by each shadow root
+   that shows prose, as code-tokens.css is. */
 .md-quote,
 .md-alert {
   margin: 0;
@@ -12,8 +10,8 @@
   & > :last-child { margin-bottom: 0; }
 }
 
-/* A plain quote: GitHub's left bar and faded text, off `currentColor` so it
-   follows its block's color; nested quotes don't fade again. */
+/* Off `currentColor` so it follows its block's color; nested quotes don't
+   fade again. */
 .md-quote {
   padding-inline-start: .85em;
   border-inline-start: .25em solid rgb(from currentcolor r g b / .3);
@@ -22,9 +20,7 @@
   & .md-quote { color: inherit; }
 }
 
-/* An alert: bar and title in GitHub's color for its kind, off theme tokens
-   (a note takes `--info`, blue in every theme, unlike `--accent`); its text
-   keeps the prose color. */
+/* A note takes `--info`, blue in every theme, unlike `--accent`. */
 .md-alert {
   --md-alert: var(--info);
   padding: .35lh .85em;

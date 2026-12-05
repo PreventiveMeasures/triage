@@ -26,10 +26,8 @@ export function isPatchHash(value) {
   return typeof value === 'string' && PATCH_HASH.test(value)
 }
 
-// A path as GitHub's contents take it, as a pnpm patch's file is read
-// (server-managed/npm-patch.ts) and a file of the package it changes is
-// named: names with no empty, `.` or `..` one among them, nor control
-// characters or backslashes.
+// A path as GitHub's contents API takes it: no empty, `.` or `..` segment,
+// nor control characters or backslashes.
 export function isPatchPath(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\p{Cc}\\]/u.test(value)
     && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
@@ -50,12 +48,9 @@ export function normalizeNpmScope(value) {
   return scope.length <= 214 && SCOPE.test(scope) ? scope : null
 }
 
-// The version a pull request's, default branch's or bundle's version wanting
-// reviews is reviewed against, `{ name, version }`, null for its whole
-// package: the one the host names (`review.reviewedBases`), else one it was,
-// a patched one's the version it patches where it was that. Its rows count
-// its lines against it (ui/view/npm-delta.js), and the server tells those
-// counted already with it (http.ts teamDeltas).
+// The version a version wanting review is reviewed against, null for its
+// whole package: the host's (`review.reviewedBases`), else one it was, a
+// patched one's the version it patches where it was that.
 export function reviewBase(pkg, review) {
   if (review?.reviewedBases) return pkg.base ?? null
   const was = pkg.patch && pkg.was?.includes(pkg.version) ? pkg.version : pkg.was?.find(prior => prior !== pkg.version)

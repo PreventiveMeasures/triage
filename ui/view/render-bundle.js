@@ -1,7 +1,6 @@
+// The bundle view: graph data prep, the bundle slide and its tabs, the source viewer modal, and
+// `renderIssuesGroupedByFile` (shared with the package and repository Issues slides).
 import { sharedFindingTriage, usesReportIgnore } from '../../client/ignored-triage.js'
-// The bundle view: graph data prep, the bundle slide and its tabs, the source
-// viewer modal, and `renderIssuesGroupedByFile` (shared with the package and
-// repository Issues slides). render.js keeps the `bundles` view dispatch.
 import { html, nothing } from 'lit'
 import { store } from '@rray/frontend/state-management'
 import { getPublicShare } from '../../client/managed/public-share.js'
@@ -88,8 +87,7 @@ import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, NEXT_ICON, PREV_ICON, TE
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
 
-// The bundle Graph tab's prep (buildBundleGraphData), which the refresh
-// helpers below hand lazy ui/graph.js again on each chip click.
+// The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
 let _currentBundlePrep = null
 
 const triageOf = f => sharedFindingTriage(f, state.triage.get(tabKey(f)))
@@ -101,11 +99,8 @@ const keep = (cache, key, make) => {
   return cache.get(key)
 }
 
-// The bundle as buildGraph (graph/data.js) takes an analyzer's tree dump:
-// keyed by paths with their shared prefix stripped, so graph nodes and the
-// package buckets drawn from them are compact, sized by UTF-8 bytes, imports
-// out of the bundle dropped. `origToStripped` maps each original path to its
-// key. Kept a bundle.
+// The bundle as buildGraph (graph/data.js) takes an analyzer's tree dump: keyed by paths with
+// their shared prefix stripped (`origToStripped`), sized by UTF-8 bytes, outside imports dropped.
 const bundleTrees = new WeakMap()
 const buildBundleTree = details => keep(bundleTrees, details, () => {
   const sizes = bundleSourceSizes(details)
@@ -134,12 +129,9 @@ export function countBundleTriageBuckets(details, sourcePaths = null) {
   return counts
 }
 
-// Every indexed finding matched to a bundle file by its hash, Map<file,
-// Finding[]>: from the OPFS-wide bundle-finding-index as cached now, so a
-// bundle matches every report ever dropped, not just the one open. 'graph'
-// keeps those in state.shownTriage's bucket; 'issues' (the Issues list, the
-// source viewer) all but invalid and deleted ones, as a bundle built before a
-// fix, or under a per-report ignore, is still affected.
+// Indexed findings matched to a bundle's files by hash, Map<file, Finding[]>, from every report
+// ever dropped. 'graph' keeps state.shownTriage's bucket; 'issues' all but invalid and deleted,
+// as a bundle built before a fix, or under a per-report ignore, is still affected.
 function bundleFindingsByFile(fileHashes, mode = 'graph') {
   const result = new Map()
   for (const [file, hash] of fileHashes ?? []) {
@@ -152,13 +144,9 @@ function bundleFindingsByFile(fileHashes, mode = 'graph') {
   return result
 }
 
-// The bundle's graph as lazy ui/graph.js builds it (buildGraphFromPrep): the
-// files of the chosen scope, a reason's or an entry point's (bundleScopes),
-// keyed as buildBundleTree keys them, with the findings their hashes match
-// (none until the hashes are computed: every node is clean). The files are
-// kept for the scope (bundleGraphScope) and for a focused package, so a
-// render changing neither hands the canvas the same array, which keeps its
-// layout for it (graph/canvas.js).
+// The graph's prep for lazy ui/graph.js: the chosen scope's files with their findings. The file
+// arrays are kept per scope and focused package, so a render changing neither hands the canvas
+// the same array, which keeps its layout (graph/canvas.js).
 export function buildBundleGraphData(details) {
   const full = buildBundleTree(details)
   const reasons = bundleScopes(details, full.origToStripped.keys())
@@ -176,10 +164,8 @@ export function buildBundleGraphData(details) {
     ? new Map([...details.fileHashes].flatMap(([orig, hash]) => origToStripped.has(orig) ? [[origToStripped.get(orig), hash]] : []))
     : null
   const findingsByFile = bundleFindingsByFile(strippedHashes)
-  // The topbar's Issues switch decides whether findings reach the graph. It
-  // is offered for matches anywhere in the bundle, not just the scope, and
-  // in any triage bucket: its row carries the status filter, the only way to
-  // a bundle whose findings are all triaged.
+  // The Issues switch shows for matches anywhere in the bundle, in any triage bucket: its row
+  // carries the status filter, the only way to a bundle whose findings are all triaged.
   const hasIssues = findingsByFile.size > 0
     || [...(details.fileHashes ?? [])].some(([orig, hash]) => full.origToStripped.has(orig) && findingsForFileHash(hash).length > 0)
   const issuesShown = hasIssues && graph2.bundleIssues
@@ -250,8 +236,7 @@ export function buildBundleGraphData(details) {
   }
 }
 
-// The bundle's tree for a scope (null for every file), its files, and each
-// focused package's of them, kept by the full tree (one a bundle).
+// A scope's tree (null: every file), its files and each focused package's, kept by the full tree.
 const bundleGraphScopes = new WeakMap()
 function bundleGraphScope(full, reasons, requested) {
   const selected = reasons.has(requested) ? requested : null
@@ -274,10 +259,8 @@ export function refreshBundleGraphTopPkgs() {
 export function setCurrentBundleGraphPrep(prep) {
   _currentBundlePrep = prep
 }
-// The Overview's Packages column: a stacked bar of each package's share of
-// the bytes, then a row for each, in `pkgColor`'s hues, so a package reads
-// the same here as on the graph's canvas. `dist` the packages' sizes
-// (overviewFiles), sorted here by `sort` once for each.
+// The Overview's Packages column: a stacked bar of each package's share of the bytes, then a row
+// each, in `pkgColor`'s hues so a package reads the same as on the graph's canvas.
 function renderBundleSizeDistribution(dist, sort, details) {
   const { totalByPkg, whyQueries, total } = dist
   if (total === 0) return nothing
@@ -324,15 +307,9 @@ function openBundleWhy(details, query) {
     && (state.managedSession && store(state.managedSession)) === session })
 }
 
-// What the Overview makes of its files: their shared prefix and their paths
-// without it, their packages (by original paths and recorded Stasis package
-// directories, so workspace packages bucket apart from their parent), their
-// orders by name and by size, and `dist`: each package's size where known
-// (0 or null is not), the query naming it for the why dialog (bundleWhyQuery),
-// and its orders as asked for (renderBundleSizeDistribution). Made once, not
-// on every render (an npm answer arriving renders the Overview again): kept
-// by the files' array, which its details keep, with the sizes, package
-// directories and details made of.
+// What the Overview makes of its files: prefix, stripped paths, packages, orders by name and size,
+// and `dist`, each package's known size and why-dialog query. Kept by the files' array, as an npm
+// answer arriving renders the Overview again.
 const _overviewFiles = new WeakMap()
 function overviewFiles(sources, sizes, packageDirs, details) {
   const kept = _overviewFiles.get(sources)
@@ -353,33 +330,19 @@ function overviewFiles(sources, sizes, packageDirs, details) {
   return facts
 }
 
-// A report's chip, opening it (`data-bundle-issue-report`, events.js), with
-// its group's sticker from `icons`; `after` follows its label.
+// A report's chip, opening it (events.js), with its group's sticker from `icons`.
 const reportChip = (name, className, icons = REPORT_LOGOS, after = nothing) => html`<button type="button" class="${className}" data-bundle-issue-report=${name}>${appMarkup(icons[groupOf(name)] ?? icons.default)}<span class="report-chip-label" data-tooltip-truncated data-tooltip=${name}>${displayName(name)}</span>${after}</button>`
 
-// An Overview column's empty state.
 const columnEmpty = text => html`<p class="bundles-overview-col-empty">${text}</p>`
 
-// An Overview column head's order buttons, `[value, label]` each, `value`
-// the one pressed, `pick` choosing another.
+// An Overview column head's order buttons, `options` `[value, label]` each.
 const orderButtons = (label, options, value, pick) => html`<span class="bundles-overview-sort" role="group" aria-label="${label}">
   ${options.map(([option, text]) => html`<button type="button" aria-pressed=${String(value === option)} @click=${() => { pick(option); render() }}>${text}</button>`)}
 </span>`
 
-// The Overview of a bundle's sources or an npm version's files: its facts
-// (`renderMeta(prefix)`, then `extras` and the build's), the exports column
-// (`exportsCol`), the matched findings by severity, and Packages / Files /
-// Reports columns, Reports only where some OPFS report matches. `sources`
-// and `sizes` are parallel, a size null where unknown. `resources` (Stasis
-// assets, an npm version's binaries) weigh in Packages and list among Files,
-// but count apart from Sources and open no viewer. Unpacked is what every
-// file of a known size adds up to, `lines` their lines of code. `leadColumn`
-// replaces Packages, `trailColumns` follow Files, `summaryExtra` follows the
-// facts, `overviewClass` names the layout; `fileIcon` and `fileTag` render
-// around each Files row's path, `fileFlags` gives a file's flags as its tags
-// show them (file-flags.js), and `fileFilter`, `{ label, keeps, clear }`,
-// narrows the Files list alone, its label in the column's head with a way
-// back to every file.
+// The Overview of a bundle's sources or an npm version's files. `sources` and `sizes` are
+// parallel, a size null where unknown. `resources` (Stasis assets, npm binaries) weigh in
+// Packages and list among Files, but count apart from Sources and open no viewer.
 function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDirs, exportsCol, {
   bundleSize = null, resources = null, details = null, leadColumn = null, trailColumns = nothing, summaryExtra = nothing,
   fileTag = null, fileIcon = null, fileFlags = null, overviewClass = '', fileFilter = null, lines = null, sized = (measure, value, text) => text,
@@ -388,8 +351,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   const { prefix, stripped, packages } = facts
   const known = sizes.filter((size) => typeof size === 'number')
   const unpackedSize = known.length > 0 ? known.reduce((sum, size) => sum + size, 0) : null
-  // Files by name, or by size, largest first and unknown last, name breaking
-  // ties; by flags too where any file listed is flagged (file-flags.js byFlags).
+  // Files by name, size or, where any listed is flagged, flags.
   const shown = stripped.map((_, i) => i).filter((i) => !fileFilter || fileFilter.keeps(sources[i]))
   const flagsOf = (i) => fileFlags?.(sources[i]) ?? []
   const flagged = shown.some((i) => flagsOf(i).length > 0)
@@ -412,9 +374,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   const issueChips = SEVERITIES
     .filter((s) => issueSummary[s] > 0)
     .map((s) => html`<span class=${`tree-count-chip ${s}`}>${issueSummary[s]} ${s.replaceAll('_', ' ')}</span>`)
-  // A source's row opens the source viewer on its full path, which shows a
-  // placeholder where the bundle carries no content; a resource's, with no
-  // source to show, is plain.
+  // A source's row opens the source viewer; a resource's, with no source to show, is plain.
   const filesTpl = sources.length > 0 ? html`<ul class="bundles-sources-list">
     ${listed.map((i) => {
       const src = sources[i]
@@ -465,19 +425,15 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   </div>`
 }
 
-// Highlighted sources, by integrity, path and whether pretty-printed: the
-// text colored and its HTML, or null where prism has no language for it or
-// failed, drawn only over that text, as a JSON file's copies indented and
-// folded share a key. The files opened last, BUNDLE_HIGHLIGHTS_KEPT of them,
-// so reopening one is instant; a viewer shows one at a time, and each is
-// several times its source's size.
+// Highlighted sources by integrity, path and whether pretty-printed: `{ content, html }`, html null
+// where prism failed. Checked against the text, as a JSON file's indented and folded copies share
+// a key. Only the last few: each is several times its source's size.
 const BUNDLE_HIGHLIGHTS_KEPT = 16
 const _bundleHighlightCache = new Map()
 const _bundleHighlightPending = new Set()
 
-// Whether a source viewer shows `path`: the open bundle's file, or a dropped
-// lockfile, open alone (lockfile-drop.js). Its read or highlight, once ended,
-// re-renders only while it does.
+// Whether a source viewer shows `path`: the open bundle's file, or a dropped lockfile
+// (lockfile-drop.js), so a read or highlight ending re-renders only while it does.
 const shownSource = path => state.bundleSourceFile === path
   || state.currentView === 'lockfile' && state.droppedLockfile?.name === path
 
@@ -486,12 +442,8 @@ const shownSource = path => state.bundleSourceFile === path
 const renderSourceWrapToggle = () => html`<button type="button" class="bundle-source-wrap-toggle" data-bundle-source-wrap hidden
   aria-pressed=${state.bundleSourceWrap ? 'true' : 'false'} aria-label="Wrap lines" data-tooltip="Wrap lines">${WRAP_ICON}</button>`
 
-// Pretty-print toggle for a source viewer's bar, on a minified file the
-// server can format, or JSON (pretty-source.js): busy while its copy is asked
-// for, and saying why where it failed; told where pressing it folds the file
-// (`folds`: prettyFolds). After the wrap toggle, which pressing it can hide;
-// in the Code tab's bar, before the file's stats, which keep room for its
-// copy's (renderBundleCodeMain).
+// Pretty-print toggle for a source viewer's bar (pretty-source.js). After the wrap toggle, which
+// pressing it can hide.
 function renderPrettyToggle(copy, json, folds) {
   const status = copy?.status
   return html`<button type="button" class=${classMap({ 'bundle-source-pretty-toggle': true, 'is-loading': status === 'loading', 'is-error': status === 'error',
@@ -500,12 +452,9 @@ function renderPrettyToggle(copy, json, folds) {
     aria-label="Pretty-print" data-tooltip=${prettyTooltip(copy, json, folds)}>${PRETTY_ICON}</button>`
 }
 
-// The open file as a source viewer shows it, with its findings
-// (bundleViewerFindings, `byFile` passed on): a pretty-printed copy, once it
-// has come, in the file's place, with none of the file's findings, marks or
-// line links, which are on the file's lines; `toggle` the pretty-print button
-// where the file can be formatted. `entry` the managed bundle or npm version
-// the file is of.
+// The open file as a source viewer shows it: a pretty-printed copy, once it has come, in the
+// file's place, without the findings, which are on the file's lines. `entry` the managed bundle
+// or npm version the file is of.
 function viewedSource(details, entry, path, content, byFile = null) {
   const { fileFindings, lineFindings } = bundleViewerFindings(details, path, content, byFile)
   const printable = prettyPrintable(details, entry, path, content)
@@ -515,8 +464,7 @@ function viewedSource(details, entry, path, content, byFile = null) {
     fileFindings: pretty ? [] : fileFindings, lineFindings: pretty ? new Map() : lineFindings }
 }
 
-// The Code tab's View lockfile toggle, on a lockfile the lockfile viewer
-// reads, busy while its read runs and red where that failed (lockfile-view.js).
+// The Code tab's View lockfile toggle (lockfile-view.js).
 function renderLockfileToggle(read) {
   const status = read?.status
   return html`<button type="button" class=${classMap({ 'bundle-source-lockfile-toggle': true, 'is-loading': status === 'loading', 'is-error': status === 'error' })}
@@ -524,9 +472,8 @@ function renderLockfileToggle(read) {
     aria-label="View lockfile" data-tooltip=${lockfileTooltip(read)}>${appMarkup(DEPENDENCIES_ICON_SVG)}</button>`
 }
 
-// Bring the Code rail's selected file row into view once Lit has committed
-// the render under way; `nearest` keeps the rail still where it shows already
-// (tree links carry a scroll-margin for breathing room). events.js's too.
+// Brings the Code rail's selected row into view once Lit has committed the render under way;
+// `nearest` keeps the rail still where it shows already.
 export function revealBundleCodeCurrent() {
   queueMicrotask(() => {
     document.querySelector('.bundle-code-rail-body .bundle-code-tree-link.current')
@@ -534,9 +481,8 @@ export function revealBundleCodeCurrent() {
   })
 }
 
-// Bring a line into the Code pane, two frames on: once its source has laid
-// out, and wrapped lines have resized their rows. A line a link marks to its
-// middle, the line a popup had at its top (its Code button) to its top.
+// Brings a line into the Code pane two frames on: once its source has laid out and wrapped lines
+// have resized their rows.
 export function revealBundleSourceLine(line, block = 'center') {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     document.querySelector(`.bundle-code-main .bundle-source-lineno-row[data-line="${line}"]`)
@@ -549,13 +495,9 @@ function _topSeverityOf(findings) {
   return SEVERITIES.find((sev) => findings.some((f) => f.severity === sev)) ?? findings[0]?.severity ?? null
 }
 
-// Plain text for the source viewer, as Chromium can show it (see
-// source-text.js): text nodes of at most TEXT_NODE_MAX, one line still where
-// it spans several, and a line over LONG_LINE wrapped whether the viewer
-// wraps lines or not, in a block of its own (see `.bundle-source-long-line`).
-// Highlighted sources, 1.5 MiB at most, have no line that long. Control
-// characters show as boxes (control-chars.js). Kept for the next render of
-// the same file: looking for them takes a while over a large one.
+// Plain text for the source viewer as Chromium can show it (source-text.js): text nodes of at most
+// TEXT_NODE_MAX, a line over LONG_LINE wrapped in a block of its own, control characters as boxes.
+// Kept for the next render of the same file: scanning a large one takes a while.
 let _plainSource = { content: '', parts: '' }
 function plainSource(content) {
   if (_plainSource.content === content) return _plainSource.parts
@@ -579,18 +521,13 @@ function plainSource(content) {
   return parts
 }
 
-// A line's gutter row with no finding on it, as most are: a template of its
-// own, its class a plain string and no whitespace between its tags, as a
-// file has one for each of its lines, each held as long as the file is shown.
+// A gutter row with no finding, as most are: a lean template of its own, as a file holds one for
+// each of its lines while shown.
 const gutterRow = (row, ln, link) => html`<div class=${row} data-line=${ln}><span class="bundle-source-dot-placeholder"></span><span class="bundle-source-lineno-num" data-bundle-source-line=${link}>${ln}</span></div>`
 
-// The source viewer's lines: a gutter, a row a line, beside one `<pre>` of
-// the whole source, so prism's highlighted HTML, whose tokens may span lines,
-// goes in as it is; the two share a line height to stay level. A line's
-// findings (`lineFindings`, Map<line, { f, idx }[]>) put a dot in its row;
-// the lines a clicked result opened (state.bundleSourceTargetLine) get a band
-// (`.is-target`), except in a `pretty` copy (pretty-source.js), whose lines
-// are its own.
+// The source viewer's lines: a gutter beside one `<pre>` of the whole source, so prism's HTML,
+// whose tokens may span lines, goes in as it is; the two share a line height to stay level. A
+// `pretty` copy's lines are its own, so it has no target band.
 function renderBundleSourceLines(content, path, details, lineFindings, matchLines, lineLinks, pretty) {
   const lineCount = bundleSourceLines(content)
   const target = state.bundleSourceTargetLine
@@ -601,9 +538,8 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
   const cacheKey = `${details?.integrity ?? ''}\0${path}${pretty ? '\0pretty' : ''}`
   const kept = _bundleHighlightCache.get(cacheKey)
   const colored = kept?.content === content
-  // Highlighted in the background on first sight of this text, rendered
-  // again once done; one highlighted meanwhile of another text under its
-  // key, as the toggle went on, is highlighted again as it lands.
+  // Highlighted in the background on first sight of this text; a result for another text under
+  // the key (the toggle went on meanwhile) is highlighted again as it lands.
   if (lang && !colored && !_bundleHighlightPending.has(cacheKey)) {
     _bundleHighlightPending.add(cacheKey)
     ;(async () => {
@@ -621,9 +557,8 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
     _bundleHighlightCache.delete(cacheKey)
     _bundleHighlightCache.set(cacheKey, kept)
   }
-  // The gutter is drawn again only where anything a row shows changed
-  // (`guard`), each line's dot told by its severity and findings: a large
-  // file has a row for each of many thousand lines.
+  // The gutter is redrawn only where anything a row shows changed: a large file has many
+  // thousand rows.
   const findingIdx = state.bundleSourceFindingIdx
   const dots = [...lineFindings].map(([ln, entries]) => `${ln}:${_topSeverityOf(entries.map((e) => e.f))}:${entries.map((e) => e.idx).join(',')}`).join(' ')
   return html`<div class=${classMap({ 'bundle-source-lines': true, 'is-wrapped': state.bundleSourceWrap })} style=${styleMap({ '--lineno-width': `${digits}ch` })} ${ref(watchSourceWrap)}>
@@ -655,10 +590,8 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
 // findings are not shown there.
 const PANEL_TRIAGE = { fixed: 'Fixed', inprogress: 'In progress', ignored: 'Ignored' }
 
-// The source viewer's finding panel, for the file's finding at
-// state.bundleSourceFindingIdx: its severity, shared triage (a dependency's
-// per-report ignore has no aggregate badge), lines, run (formatRunMeta, as
-// the finding card's), description and the reports it came from.
+// The source viewer's finding panel for state.bundleSourceFindingIdx. Its triage is the shared
+// one: a dependency's per-report ignore has no aggregate badge.
 function renderBundleSourceFindingPanel(findings) {
   const idx = state.bundleSourceFindingIdx
   const f = idx == null ? null : findings[idx]
@@ -693,9 +626,8 @@ function renderBundleSourceFindingPanel(findings) {
   </aside>`
 }
 
-// A file's findings in a source viewer: the list the finding panel indexes,
-// and each line's (renderBundleSourceLines). None until the hashes are
-// computed. `byFile` the bundle's matched findings, where the caller has them.
+// A file's findings in a source viewer: the list the finding panel indexes, and each line's.
+// None until the hashes are computed.
 function bundleViewerFindings(details, path, content, byFile = null) {
   const fileFindings = typeof content === 'string' && details?.fileHashes
     ? [...(byFile ?? bundleFindingsByFile(details.fileHashes, 'issues')).get(path) ?? []] : []
@@ -707,9 +639,7 @@ function bundleViewerFindings(details, path, content, byFile = null) {
   return { fileFindings, lineFindings }
 }
 
-// The title bar of the source viewer modal and the Search tab's sidebar;
-// the modal's offers its file in the Code tab (`openInCode`), where there is
-// one to open.
+// The title bar of the source viewer modal and the Search tab's sidebar.
 function renderBundleSourceBar(path, history = null, prettyToggle = nothing, openInCode = false) {
   return html`<header class="bundle-source-bar">
       <div class="bundle-source-title mono" data-tooltip-truncated data-tooltip=${path}>${path}</div>
@@ -727,8 +657,7 @@ function renderBundleSourceBar(path, history = null, prettyToggle = nothing, ope
     </header>`
 }
 
-// Every source viewer's body: its lines, and the finding panel; `viewed` the
-// file as viewedSource shows it.
+// Every source viewer's body, the file as viewedSource shows it.
 function renderBundleSourceCodeWrap(path, details, { content, fileFindings, lineFindings, pretty }, matchLines = null, lineLinks = false) {
   return html`<div class="bundle-source-code-wrap">
         ${typeof content === 'string'
@@ -738,14 +667,12 @@ function renderBundleSourceCodeWrap(path, details, { content, fileFindings, line
       ${renderBundleSourceFindingPanel(fileFindings)}`
 }
 
-// The source viewer modal, over any view (render.js mounts it in
-// `#bundle-source-overlay-slot`: a finding card's Code opens it from the
-// findings), but the Code and Search tabs, which show the file in place.
+// The source viewer modal shows over any view but the Code and Search tabs, which show the file
+// in place.
 export const bundleSourceModalShown = () => !!state.bundleSourceFile && state.bundleDetailsTab !== 'code' && state.bundleDetailsTab !== 'search'
 
-// Where the popup's file can open in a Code tab: the bundle view's, whose
-// every kind of bundle has one, or a local bundle's from a finding's Code
-// over another view, the sidebar listing it.
+// Whether the popup's file can open in a Code tab: in the bundle view, or a local bundle the
+// sidebar lists.
 const bundleSourceCodeTab = () => state.currentView === 'bundles'
   || !isManagedUiMode() && (state.bundles ?? []).some(bundle => bundle.integrity === state.selectedBundle)
 
@@ -778,9 +705,8 @@ export function renderBundleSourceModal() {
 const _bundleTreeUserOpen = new Map()
 let _bundleTreeMapBundle = null
 let _bundleTreeCurrentPath = null
-// Counts directories opened or closed other than by a click on one, which
-// the browser has toggled already: the tree is drawn again for them
-// (renderBundleCodeFilesPanel).
+// Counts directories opened or closed other than by a click (which the browser has toggled
+// already), so the guarded tree redraws.
 let _bundleTreeOpenings = 0
 
 function openBundleTreeAncestors(path, prefix) {
@@ -804,9 +730,8 @@ function closeBundleTreeDirs(node) {
   }
 }
 
-// The rail's terminal toggle, and the pane's close. Opening puts the caret
-// on the terminal's command line; closing hands focus back to the toggle,
-// as the close button that had it goes with the pane.
+// Closing hands focus back to the rail's toggle, as the close button that had it goes with
+// the pane.
 function showBundleCodeTerminal(open) {
   state.bundleCodeTerminal = open
   render()
@@ -814,9 +739,8 @@ function showBundleCodeTerminal(open) {
   else document.querySelector('[data-bundle-code-terminal-toggle]')?.focus()
 }
 
-// The Code tab's terminal pane, under the code panel and a handle resizing
-// it: the Terminal tab's own terminal, attached into the slot by render.js,
-// so one session carries between the two.
+// The Code tab's terminal pane: the Terminal tab's own terminal, attached into the slot by
+// render.js, so one session carries between the two.
 function renderBundleCodeTerminal() {
   return html`<bundle-code-terminal-splitter role="separator" tabindex="0" aria-orientation="horizontal"
       aria-label="Resize terminal" data-tooltip="Drag to resize · double-click to reset"
@@ -831,10 +755,8 @@ function renderBundleCodeTerminal() {
   </section>`
 }
 
-// What a directory's row tells of the files under it: their findings and
-// the worst severity, for its chip, so issues show while it is collapsed
-// (`issueIndex` is keyed by the original paths the tree's files hold), and
-// whether the file open (`currentPath`) is one of them.
+// A directory's findings count and worst severity, so issues show while it is collapsed, and
+// whether the open file is under it.
 function dirStats(node, issueIndex, currentPath) {
   let count = 0
   let worst = null
@@ -857,11 +779,9 @@ function dirStats(node, issueIndex, currentPath) {
 // A tree row's chip: its findings' count, in the worst one's color.
 const countChip = (count, sev, tooltip) => html`<span class=${`bundle-code-tree-count sev-${sev}`} data-tooltip=${tooltip}>${count}</span>`
 
-// The Code rail's tree. A directory opens as the user left it, else where it
-// is one of the levels that keep the rail short (`opened`,
-// defaultOpenDirectories) or holds the selected file; every one opens while
-// a search filters it (`expandAll`). Files open in the viewer through the
-// `data-bundle-view-source` delegate.
+// The Code rail's tree. A directory opens as the user left it, else where it is one of the
+// levels that keep the rail short (`opened`) or holds the selected file; all while a search
+// filters it (`expandAll`).
 function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null, expandAll = false, formats = null, sources = null, opened = null) {
   const dirs = [...node.dirs.entries()].toSorted(compareDirectoryOrder)
   const files = [...node.files.entries()].toSorted(([a], [b]) => a.localeCompare(b))
@@ -879,9 +799,8 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
       const tooltip = pkg?.variant ? `${compact.node.sourcePath}\nVariant ${pkg.variant}` : compact.node.sourcePath
       const info = child.packageInfo
       const hasDetails = !!info || !!pkg?.variant
-      // Size and LoC read every source in the package, so count them only
-      // when its tooltip shows: after the hover delay, not for a pointer
-      // passing over the row on its way somewhere else.
+      // Size and LoC read every source in the package, so they're counted only once the
+      // tooltip shows.
       const weigh = info && sources ? (el) => {
         const { bytes, loc } = bundlePackageSourceStats(sources, child.sourcePath)
         Object.assign(el.dataset, { tooltipLoc: String(loc), tooltipSize: formatBytes(bytes) })
@@ -933,19 +852,14 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
   </ul>`
 }
 
-// A bundle path as the rail and its lists show it, without the shared
-// `prefix` shown once above them.
+// A path without the shared `prefix` the rail shows once above its lists.
 function stripPathPrefix(p, prefix) {
   return prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p
 }
 
-// The rail's Files mode: the tree, or the tree a query filters (package
-// boundaries and variant labels stay put; paths and package names are both
-// searched), kept for the query. Drawn again only where anything it shows
-// changed (`guard`): the file open, the findings on its files
-// (bundleIssuesKey), a directory opened or closed other than by a click on
-// it. A large bundle's has a row for each of thousands of files, its closed
-// directories' too, which find in page looks through.
+// The rail's Files mode: the tree, or the tree a query filters, kept for the query. Redrawn only
+// where anything it shows changed: a large bundle's has thousands of rows, closed directories'
+// too, which find in page looks through.
 let _filteredSourceTree = { tree: null, query: '', prefix: '', filtered: null }
 function renderBundleCodeFilesPanel(tree, currentPath, query, issueIndex, prefix = '', formats = null, sources = null) {
   const kept = _filteredSourceTree
@@ -960,29 +874,25 @@ function renderBundleCodeFilesPanel(tree, currentPath, query, issueIndex, prefix
     : railEmpty('No files match.'))
 }
 
-// The rail's results in a mode other than its tree: what they are over them,
-// or why there are none.
+// The rail's results in a mode other than its tree, or why there are none.
 const railEmpty = text => html`<div class="bundle-code-search-empty">${text}</div>`
 const railResults = (summary, results) => html`<div class="bundle-code-search-results">
     <div class="bundle-code-search-summary">${summary}</div>
     ${results}
   </div>`
 
-// What the tree's rows show of a bundle's matched findings
-// (bundleFindingsByFile): each file's count and worst severity.
+// What the tree's rows show of the matched findings: each file's count and worst severity.
 function bundleIssuesKey(issueIndex) {
   return [...issueIndex].map(([file, findings]) => `${file}\0${findings.length}\0${_topSeverityOf(findings)}`).join('\n')
 }
 
-// Scan order shared by the Code rail's code search and the Search tab:
-// own source first, then dependencies, each in path order. Cached per
-// sources map, which bundleSourcesAsMap itself caches per bundle.
+// Scan order shared by the Code rail's code search and the Search tab: own source first, then
+// dependencies, each in path order.
 const searchOrderCache = new WeakMap()
 const bundleSearchOrder = (details, sources) => keep(searchOrderCache, sources, () => ownSourceFirst([...sources.keys()].toSorted(), bundlePackageDirs(details)))
 
-// The rail's Largest mode: its sources largest first, sized as the Overview
-// sizes them and filtered by path as Files is. Sorted once a bundle; capped,
-// as rows past the first thousand stop being "largest".
+// The rail's Largest mode, filtered by path as Files is. Capped, as rows past the first thousand
+// stop being "largest".
 const LARGEST_FILES_LIMIT = 1000
 const _largestFiles = new WeakMap()
 function renderBundleCodeLargestResults(details, sources, query, currentPath, prefix = '') {
@@ -1008,12 +918,9 @@ function renderBundleCodeLargestResults(details, sources, query, currentPath, pr
 const MAX_RAIL_HITS_PER_FILE = 20
 const MAX_RAIL_FILES = 100
 
-// The rail's hits for a query: the first MAX_RAIL_FILES files in scan order
-// with a match, the first MAX_RAIL_HITS_PER_FILE of each one's. Read from the
-// Search tab's scan (runBundleSearch), which keeps its recent results and
-// refines one typed on, where that has every hit the rail shows: all it
-// found, or MAX_RAIL_FILES files of them before the last, which it may have
-// stopped in. Else scanned here, to the rail's own caps, kept for the query.
+// The rail's hits: the first MAX_RAIL_FILES matching files in scan order, MAX_RAIL_HITS_PER_FILE
+// each. Read from the Search tab's scan where that has every hit the rail shows, else scanned
+// here to the rail's caps, kept for the query.
 let _railHits = { sources: null, query: '', hits: null }
 function bundleCodeRailHits(details, sources, query) {
   const found = runBundleSearch(details.integrity ?? '', sources, query, false, false, bundleSearchOrder(details, sources))
@@ -1043,10 +950,8 @@ function bundleCodeRailHits(details, sources, query) {
   return _railHits.hits
 }
 
-// The rail's Code mode: the files matching the query as a case-insensitive
-// substring (the Search tab's matcher with both toggles off), own source
-// first, each with its first matching lines, truncated, the matches marked as
-// the Search tab marks them; each hit opens its file on its line.
+// The rail's Code mode: files matching the query as a case-insensitive substring, each with its
+// first matching lines.
 function renderBundleCodeContentResults(details, sources, query, currentPath, prefix = '') {
   if (!query) {
     return html`<div class="bundle-code-search-hint">Type to search across every source in this bundle.</div>`
@@ -1079,10 +984,8 @@ function renderBundleCodeContentResults(details, sources, query, currentPath, pr
     </div>`))
 }
 
-// The rail's Issues mode, offered only where the bundle has matched findings
-// (`issueIndex`): those whose path, severity (as stored or as shown, "high
-// bug") or description holds the query, worst first. Each opens its file on
-// its line with the panel on it, by its index in the file's findings.
+// The rail's Issues mode: matched findings whose path, severity (as stored or as shown, "high
+// bug") or description holds the query, worst first.
 function renderBundleCodeIssuesResults(issueIndex, query, currentPath, prefix = '') {
   const q = query.toLowerCase()
   const flat = [...issueIndex].flatMap(([file, findings]) => findings.map((finding, fileIdx) => ({ file, finding, fileIdx })))
@@ -1115,12 +1018,9 @@ function renderBundleCodeIssuesResults(issueIndex, query, currentPath, prefix = 
     </ul>`)
 }
 
-// The sources the Code tab picks its default file from: a Stasis bundle's
-// own, where it has any. A named app or workspace module is still own source
-// (package grouping is not dependency ownership); node_modules paths are
-// dependencies even in a flat capture, other dependency directories by
-// recorded module boundaries, so an app's own dependencies/ folder stays own.
-// Kept by the sources (bundleSourcesAsMap keeps one map a bundle).
+// The sources the Code tab picks its default file from: a Stasis bundle's own, where it has any.
+// node_modules paths are dependencies even in a flat capture, other dependency directories only
+// by recorded module boundaries, so an app's own dependencies/ folder stays own.
 const _bundleCodeDefaults = new WeakMap()
 function bundleCodeDefaultSources(details, sources) {
   if (details.kind !== 'stasis') return sources
@@ -1133,9 +1033,8 @@ function bundleCodeDefaultSources(details, sources) {
   })
 }
 
-// The Code tab's tree of a bundle's sources, built from paths without the
-// prefix its rail shows over it, the files keeping their full paths; built
-// once a bundle, kept by the sources as the defaults are.
+// The Code tab's tree, built from paths without the prefix its rail shows over it, the files
+// keeping their full paths.
 const _bundleCodeTrees = new WeakMap()
 const bundleCodeTree = (details, sources, allPaths) => keep(_bundleCodeTrees, sources, () => {
   const packageModules = details.kind === 'stasis' ? details.bundle.modules : null
@@ -1143,17 +1042,9 @@ const bundleCodeTree = (details, sources, allPaths) => keep(_bundleCodeTrees, so
   return { prefix, tree: buildBundleSourceTree(allPaths.map(p => stripPathPrefix(p, prefix)), allPaths, packageModules) }
 })
 
-// The file the Code tab opens on where none is picked, of those with text:
-//   1. an npm version's `main`, a repository directory's readme,
-//      package.json or file nearest its top (`npmEntries`: npmPackageEntries,
-//      repositoryCodeEntries);
-//   2. a Stasis bundle's entry point;
-//   3. a bundle's top-most package.json outside node_modules, else its
-//      top-most index.ts, index.js, main.ts or main.js, in that order where
-//      several are as high (shallowestNamed);
-//   4. the largest source, as the main chunk is the most telling left.
-// Findings play no part, so the file doesn't change as they arrive. Null
-// where no file has text.
+// The file the Code tab opens on where none is picked: an npm version's or repository's entry, a
+// Stasis entry point, the top-most package.json or index/main file, else the largest source.
+// Findings play no part, so the file doesn't change as they arrive.
 function pickDefaultBundleCodeFile(details, sources) {
   const entry = [...details.npmEntries ?? [], ...details.kind === 'stasis' && details.bundle ? details.bundle.entries : []]
     .find(file => typeof sources.get(file) === 'string')
@@ -1170,10 +1061,8 @@ function pickDefaultBundleCodeFile(details, sources) {
   return largest
 }
 
-// The Code tab: the rail (a tree, or a search's results) beside the open
-// file (state.bundleSourceFile) in the source viewer's body, its finding
-// panel in place rather than over it. A visit opens on a managed link's file,
-// the file carried from another bundle, or pickDefaultBundleCodeFile's.
+// The Code tab: the rail beside the open file (state.bundleSourceFile), its finding panel in place
+// rather than over it.
 function renderBundleCodeView(details, entry = null) {
   const sources = bundleSourcesAsMap(details)
   if (sources.size === 0) {
@@ -1191,10 +1080,8 @@ function renderBundleCodeView(details, entry = null) {
   // The tree's chips, the open file's dots and whether Issues mode is offered.
   const issueIndex = details.fileHashes ? bundleFindingsByFile(details.fileHashes, 'issues') : new Map()
   let path = state.bundleSourceFile
-  // A managed link's file and lines, now that the sources it numbers have
-  // loaded, or the file open in the bundle before. A number past the last
-  // file, or a path this bundle doesn't have, falls back to the usual pick;
-  // lines past the file's last mark none.
+  // A managed link's file and lines, now that the sources it numbers have loaded. A file it
+  // doesn't name falls back to the usual pick; lines past the file's last mark none.
   const request = state.bundleCodeFileRequest
   if (request?.bundle === state.selectedBundle) {
     state.bundleCodeFileRequest = null
@@ -1223,14 +1110,12 @@ function renderBundleCodeView(details, entry = null) {
     openBundleTreeAncestors(path, prefix)
     _bundleTreeCurrentPath = path
   }
-  // Keep a managed bundle's URL on the file shown, however it was picked,
-  // and the lines marked in it. Its other writers use the same location.
+  // Keeps a managed bundle's URL on the file shown, however it was picked.
   const codeRoute = entry?.managedId ? location => managedBundleRoute(state.managedTeams, entry, state.currentManagedTeam, 'code', location)
     : entry?.npm ? location => npmPackageRoute(entry, 'code', location)
     : entry?.repository ? location => repositoryCodeRoute(entry, 'code', location) : null
   if (path && codeRoute && isManagedUiMode()) managedHistory?.replaceCodeRoute(codeRoute(managedCodeLocation(state)))
-  // Files, Code, Issues and Largest share the query field, Issues offered
-  // only where findings match; a mode not offered falls back to Files.
+  // A mode not offered falls back to Files.
   const searchModes = ['files', 'code', ...issueIndex.size > 0 ? ['issues'] : [], 'largest']
   const searchMode = searchModes.includes(state.bundleCodeSearchMode) ? state.bundleCodeSearchMode : 'files'
   const query = state.bundleCodeSearchQuery
@@ -1293,9 +1178,8 @@ function renderBundleCodeFileNav(history) {
   </span>`
 }
 
-// A text's lines and size, as the Code tab's bar tells a file's. Kept for
-// the last two told, the file and its pretty-printed copy, as the bar tells
-// them on every render and counting a large one takes a while.
+// A text's lines and size for the Code tab's bar. Kept for the last two, the file and its
+// pretty-printed copy, as counting a large one takes a while.
 const _textStats = []
 function textStats(text) {
   const kept = _textStats.find(entry => entry.text === text)
@@ -1307,18 +1191,9 @@ function textStats(text) {
   return stats
 }
 
-// The Code tab's file pane: its bar (history, path, copy, GitHub link where
-// its location is known, Imported by where the bundle records imports, the
-// issue stepper, the wrap, pretty-print and View lockfile toggles, and its
-// stats) over the source viewer's body. The stepper's (idx, line) pairs, in
-// line order, ride in a JSON attribute, so events.js steps the panel without
-// working out the findings again. Where the file can be pretty-printed, its
-// stats keep room for the file's own and three characters more
-// (`.bundle-code-main-stats-room`), right-aligned, so pressing the toggle,
-// whose copy has more lines and bytes, moves neither toggle. A lockfile read
-// (View lockfile) shows in the lockfile viewer in place of its text, with
-// the file's stats and none of the text's toggles and stepper. `single`: the
-// file open alone (renderDroppedLockfile), with no history and a close.
+// The Code tab's file pane. The stepper's (idx, line) pairs ride in a JSON attribute, so events.js
+// steps without working out the findings again. With a pretty-print toggle, the stats keep room
+// for the file's own, so pressing it moves neither toggle. `single`: a dropped lockfile, alone.
 function renderBundleCodeMain(details, path, sourceContent, entry = null, byFile = null, { single = false } = {}) {
   const lockfile = typeof sourceContent === 'string' && lockfileFormat(path) !== null
   const read = lockfile ? viewedLockfile(details, path, sourceContent, bundleSourcesAsMap(details), () => { if (shownSource(path)) render() }) : null
@@ -1377,9 +1252,7 @@ function renderBundleCodeMain(details, path, sourceContent, entry = null, byFile
     </div>`
 }
 
-// A lockfile dropped in local or e2e mode (lockfile-drop.js): an editor of
-// it alone, the Code tab's pane with no file tree. It opens on its packages,
-// as View lockfile shows them, and its text is a toggle away.
+// A lockfile dropped in local or e2e mode (lockfile-drop.js): the Code tab's pane, no file tree.
 export function renderDroppedLockfile({ name, details }) {
   const content = bundleSourcesAsMap(details).get(name)
   return html`<div class="bundle-code-view is-single-file">
@@ -1387,11 +1260,7 @@ export function renderDroppedLockfile({ name, details }) {
   </div>`
 }
 
-// ── Search tab: a full-width search over every source, each match shown
-// with the lines around it, where the Code rail shows one truncated line a
-// hit. Plain queries match as a case-insensitive substring, `.*`
-// (state.bundleSearchRegex) as a regular expression per line. The scan, its
-// caps and the history refining a query typed on are bundle-search-scan.js's.
+// ── Search tab: every match with the lines around it. The scan is bundle-search-scan.js's.
 
 // Rendered lines clip to SEARCH_MAX_LINE characters: minified bundles ship
 // single 100k-char lines.
@@ -1403,9 +1272,7 @@ function searchContextRadius(totalHits) {
   return [[5, 8], [15, 6], [40, 4], [120, 3]].find(([most]) => totalHits <= most)?.[1] ?? 2
 }
 
-// Each hit line (`hits`, by line) widened by `radius`, windows that touch
-// or overlap merged: with context a lone line between two is absorbed;
-// without (radius 0) only adjacent hit lines merge. Inclusive 1-based
+// Each hit line widened by `radius`, windows that touch or overlap merged, as inclusive 1-based
 // `{ start, end }`.
 function buildSearchWindows(hits, lineCount, radius) {
   const windows = []
@@ -1419,9 +1286,8 @@ function buildSearchWindows(hits, lineCount, radius) {
   return windows
 }
 
-// A long line clipped to `max` characters, the window slid to keep its first
-// match in view (minified sources put the only one thousands in): its text,
-// the ranges shifted into it, and whether its head was cut.
+// A long line clipped to `max` characters, the window slid to keep its first match in view
+// (minified sources put the only one thousands in).
 function clipSearchLine(text, ranges, max) {
   if (text.length <= max) return { text, ranges, clipped: false }
   const firstStart = ranges.length > 0 ? ranges[0][0] : 0
@@ -1440,8 +1306,7 @@ function renderSearchRow(text, ln, ranges) {
   </div>`
 }
 
-// A context snippet, opening the source on its first matched line;
-// `hitRanges` the matched lines' spans, by line.
+// A context snippet, opening the source on its first matched line.
 function renderSearchSnippet(path, lines, win, hitRanges, showGap) {
   const { start, end } = win
   const lns = Array.from({ length: end - start + 1 }, (_, i) => start + i)
@@ -1456,8 +1321,7 @@ function renderSearchSnippet(path, lines, win, hitRanges, showGap) {
     >${lns.map((ln) => renderSearchRow(lines[ln - 1] ?? '', ln, hitRanges.get(ln) ?? null))}</button>`
 }
 
-// A file's matches: its header, opening it at its first, over its snippets,
-// highlighted while its source is open in the sidebar.
+// A file's matches: its header over its snippets, highlighted while open in the sidebar.
 function renderSearchFile(fileResult, prefix, radius) {
   const { path, lines, hits } = fileResult
   const windows = buildSearchWindows(hits, lines.length, radius)
@@ -1480,8 +1344,7 @@ function renderSearchFile(fileResult, prefix, radius) {
   </section>`
 }
 
-// The Search tab's results for the query, scanned through the refinement
-// history (bundle-search-scan.js, by the bundle's integrity), grouped by file.
+// The Search tab's results for the query, grouped by file.
 const searchResults = content => html`<div class="bundle-search-results">
       ${content}
     </div>`
@@ -1521,17 +1384,13 @@ function renderBundleSearchResults(details, sources, query, useRegex, caseSensit
   </div>`
 }
 
-// The common prefix of every source's path, kept by the sources, as the
-// scan order is (bundleSearchOrder).
+// The common prefix of every source's path.
 const searchPrefixCache = new WeakMap()
 const bundleSearchPrefix = sources => keep(searchPrefixCache, sources, () => stripCommonPathPrefix([...sources.keys()].toSorted()).prefix)
 
-// The lines (1-based) of `path` the search matches, which its gutter in the
-// sidebar marks: null where the query can't say (empty, no content, a regex
-// that doesn't compile), an empty Set where the file has none. Read from the
-// scan's result where it has every match, else scanned here; kept for the
-// file and the search, so the gutter gets the same lines while neither
-// changes (renderBundleSourceLines).
+// The lines of `path` the search matches, for the sidebar's gutter: null where the query can't
+// say (empty, no content, a bad regex). Kept for the file and the search, so the guarded gutter
+// gets the same Set while neither changes.
 let _searchMatchLines = { content: null, path: null, query: '', useRegex: false, caseSensitive: false, lines: null }
 function searchMatchLines(details, sources, path, query, useRegex, caseSensitive) {
   const content = sources.get(path)
@@ -1547,8 +1406,7 @@ function searchMatchLines(details, sources, path, query, useRegex, caseSensitive
   return out
 }
 
-// The Search tab's sidebar: the clicked result's source (state.bundleSourceFile)
-// in the modal's chrome, its matched lines marked in the gutter (`matchLines`).
+// The Search tab's sidebar: the clicked result's source, its matched lines marked.
 function renderBundleSearchSide(details, sources, matchLines, entry) {
   const path = state.bundleSourceFile
   if (!path) return nothing
@@ -1562,9 +1420,7 @@ function renderBundleSearchSide(details, sources, matchLines, entry) {
   </aside>`
 }
 
-// The Search tab: its bar, with the Context switch beside it, over the
-// results and the sidebar. Its query (state.bundleSearchQuery, ...Regex,
-// ...Case) is its own, apart from the Code rail's.
+// The Search tab. Its query is its own, apart from the Code rail's.
 function renderBundleSearchView(details, entry = null) {
   const sources = bundleSourcesAsMap(details)
   if (sources.size === 0) {
@@ -1575,10 +1431,8 @@ function renderBundleSearchView(details, entry = null) {
   const query = state.bundleSearchQuery
   const useRegex = state.bundleSearchRegex
   const caseSensitive = state.bundleSearchCase
-  // The sidebar closes once its file has dropped out of the results: on a
-  // valid query matching nothing in it, not on an empty one or a regex not
-  // compiling yet (`merge(`), which keep it open, unmarked, rather than lose
-  // the user's place on a passing keystroke.
+  // The sidebar closes once its file drops out of a valid query's results; an empty query or a
+  // regex not compiling yet keeps it open, rather than lose the user's place on a keystroke.
   const openMatchLines = state.bundleSourceFile ? searchMatchLines(details, sources, state.bundleSourceFile, query, useRegex, caseSensitive) : null
   if (openMatchLines?.size === 0) {
     state.bundleSourceFile = null
@@ -1601,36 +1455,29 @@ function renderBundleSearchView(details, entry = null) {
   </div>`
 }
 
-// One button of the bundle slide's tab strip, inert while an npm version
-// opens; `onTab` opening its tab where no bundle is shown to switch.
-// Two templates, so a strip switching between them draws its buttons anew.
+// One tab button; `onTab` opens its tab where no bundle is shown to switch. Two templates, so a
+// strip switching between them draws its buttons anew.
 const bundleTab = (key, label, tab, opening = false, onTab = null) => onTab
   ? html`<button type="button" class=${classMap({ 'bundles-tab': true, active: tab === key })} aria-selected=${String(tab === key)} role="tab"
     @click=${() => { if (key !== tab) onTab(key) }}>${label}</button>`
   : html`<button type="button" class=${classMap({ 'bundles-tab': true, active: tab === key })}
     data-bundle-tab="${key}" aria-selected=${String(tab === key)} role="tab" ?disabled=${opening}>${label}</button>`
 
-// The tabs an npm version shows, each `[key, label]`: Review where the reader
-// publishes dependency reviews to some team, as their session says (an
-// admin's to any), or as one of their teams does, read since.
+// The tabs an npm version shows: Review where the reader publishes dependency reviews to some
+// team, as their session or one of their teams says.
 const npmTabs = () => [['treemap', 'Treemap'], ['code', 'Code'], ['search', 'Search'], ['compare', 'Compare'],
   ...state.managedSession && !state.managedSession.publicShare
     && (state.managedSession.dependencyReview === true || state.managedTeams?.some(team => team.dependencyReview === true)) ? [['review', 'Review']] : [],
   ['overview', 'Overview']]
 
-// The tabs a repository's directory shows (repository-code.js), `tab` the
-// one open: its Activity one, opening on the view of it last shown; and,
-// for an admin, its Risk (canScanRepositoryRisk).
+// The tabs a repository's directory shows, `tab` the one open, as Activity opens on the view of
+// it last shown.
 const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['search', 'Search'], ['compare', 'Compare'], [activityTab(tab), 'Activity'],
   ...canScanRepositoryRisk(state.managedSession) ? [['risk', 'Risk']] : []]
 
-// The body of a tab of a repository's directory reading none of its files
-// (REPOSITORY_FILELESS_TABS): its Commits, Issues, Pull requests, Agents,
-// Pulse or Replay, once their bundle is here (activity-load.js), the view's
-// first read asked for meanwhile, however the view came to show; or its
-// Risk, as Manage's Risk scans one repository (repository-risk.js), the
-// scan started as it shows, an element a repository; its tooltips wired as
-// a team's Risk tab's are (workspace-content.js).
+// The body of a repository tab reading none of its files (REPOSITORY_FILELESS_TABS): an activity
+// view once its bundle is here (activity-load.js), its first read asked for meanwhile; or Risk,
+// an element a repository, as Manage's Risk scans one.
 function repositoryFilelessTab(repository, tab) {
   if (tab === 'risk') {
     return canScanRepositoryRisk(state.managedSession) ? keyed(repository.repoId, html`<managed-admin-repo-risk class="repository-risk" .repo=${repository.repoId}
@@ -1652,17 +1499,12 @@ const breadcrumb = (label, onClick) => html`<span class="bundles-slide-breadcrum
   <span aria-hidden="true">&gt;</span>
 </span>`
 
-// The bundle slide: its header, with the bundle's name, or an npm version's
-// with the package's versions to switch to, and its `tabs`, `tab` the one
-// open; that tab's `body` under it. An npm version opening (`opening`)
-// shows the header it will have, its versions and tabs waiting for it, but
-// where its tabs open by `onTab`, as a repository's directory's do while it
-// opens. Both render through here, so the header stays put as it opens.
+// The bundle slide: its header and tabs over `body`. An npm version or repository directory still
+// `opening` renders through here too, so the header stays put as it opens.
 function bundleSlideView(entry, tab, tabs, body, { overview = false, opening = false, onTab = null } = {}) {
   const { npm } = entry
-  // A repository's directory opening in place of the one shown names it in the
-  // header, its bar running, the one shown dimmed under it until it opens;
-  // its tabs its own, each opening it on that tab as it reads.
+  // A repository directory opening in place of the one shown names it in the header, the one
+  // shown dimmed under it until it opens.
   const pending = entry.repository && !opening ? repositoryCodePending(entry) : null
   const repository = pending ?? entry.repository
   const loading = Boolean(pending) || (opening && Boolean(repository) && !state.repositoryCodeOpening?.error)
@@ -1699,22 +1541,15 @@ function bundleSlideView(entry, tab, tabs, body, { overview = false, opening = f
   </div>`
 }
 
-// An npm version opening (npm-package.js openNpmRoute), `spec` its version
-// or dist-tag as its route names it, `tab` the tab it opens on: its header,
-// and in its body what opens.
+// An npm version opening (npm-package.js openNpmRoute), `spec` its version or dist-tag.
 export function renderNpmOpening({ name, spec, tab }) {
   return bundleSlideView({ npm: { name, version: spec ?? 'latest' } }, tab, npmTabs(),
     html`<div class="bundles-slide-placeholder" role="status">Opening ${npmPackageInput(name, spec)}…</div>`, { opening: true })
 }
 
-// A repository's directory opening (repository-code.js
-// openRepositoryCodeRoute), `tab` the tab it opens on: its header, and in its
-// body what opens, or why it didn't, with the directories it lists to open
-// instead where it has any. Its Commits, which read none of its files,
-// shows at its commit alone (`historyOnly`), or where its files failed to
-// open, its tabs then opening each; and its Treemap, while its files are read
-// or where they are too many to open, drawn from their sizes as its tree
-// lists them (repository-treemap.js).
+// A repository directory opening (repository-code.js openRepositoryCodeRoute), or why it didn't.
+// Fileless tabs show at its commit alone (`historyOnly`) or where its files failed to open; its
+// Treemap draws from the tree's sizes while the files are read or are too many to open.
 export function renderRepositoryCodeOpening(opening) {
   const { repoId, commit, path, tab, repo, revision, error, code, historyOnly = false } = opening
   const what = repo ? repositoryCodeName({ repo, path }) : path || 'the repository'
@@ -1731,11 +1566,8 @@ export function renderRepositoryCodeOpening(opening) {
   { opening: !historyOnly, onTab: key => openRepositoryCodeTab(opening, key) })
 }
 
-// The bundles view: the selected bundle's slide (`state.selectedBundle`, set
-// from the sidebar's list; bundleSlideView), or a pointer back to that list.
-// The slide's body is the active tab's (state.bundleDetailsTab), coerced
-// where the bundle doesn't offer it: an npm version shows NPM_TABS, a
-// repository's directory REPOSITORY_CODE_TABS.
+// The bundles view: the selected bundle's slide, its tab (state.bundleDetailsTab) coerced where
+// the bundle doesn't offer it.
 export function renderBundlesList(bundles) {
   const selected = state.selectedBundle
   const entry = selected ? bundles.find((b) => b.integrity === selected) : null
@@ -1748,27 +1580,22 @@ export function renderBundlesList(bundles) {
   if (npm && !NPM_TABS.has(state.bundleDetailsTab)) state.bundleDetailsTab = 'overview'
   const repository = Boolean(entry.repository)
   if (repository && !REPOSITORY_CODE_TABS.has(state.bundleDetailsTab)) state.bundleDetailsTab = 'code'
-  // Advisories shows while a Stasis bundle parses, so switching between two
-  // doesn't flicker it away, and stays the open tab across a switch or a
-  // link (showAdvisoriesTab); it leads the strip, so its stamping in after a
-  // parse pushes the other tabs right rather than landing under a click.
+  // Advisories leads the strip, so its stamping in after a parse pushes the other tabs right
+  // rather than landing under a click.
   const showAdvisories = !npm && !repository && showAdvisoriesTab(entry, state.bundleDetails, state.bundleDetailsTab === 'advisories')
   if (state.bundleDetailsTab === 'advisories' && !showAdvisories) state.bundleDetailsTab = 'overview'
   // Compare wants another bundle to pick (the same repository's, in managed
   // mode), but stays the open tab, its body saying there is none.
   const canCompare = npm || state.bundleDetailsTab === 'compare'
     || bundleComparisonCandidates(state.bundles ?? [], state.selectedBundle).length > 0
-  // Managed bundles have no Issues tab (Code shows each file's issues); a
-  // repository's Issues are its GitHub issues, another tab of the name.
-  // Elsewhere Issues always shows, so it neither stamps in as hashes come
-  // nor leaves a persisted selection without its button.
+  // Managed bundles have no Issues tab (Code shows each file's issues; a repository's Issues are
+  // its GitHub issues). Elsewhere it always shows, so it neither stamps in as hashes come nor
+  // leaves a persisted selection without its button.
   const showIssues = !isManagedUiMode()
   if (state.bundleDetailsTab === 'issues' && !showIssues && !repository) state.bundleDetailsTab = 'overview'
   const tab = state.bundleDetailsTab
   const overviewActive = tab === 'overview'
-  // Every tab but Overview waits for the bundle parsed (`bundleDetails` null
-  // or still the previous bundle's), its sources where it needs them, and
-  // says why where the parse failed.
+  // Every tab but Overview waits for the bundle parsed, and its sources where it needs them.
   const details = state.bundleDetails
   const detailsReady = Boolean(details && details.integrity === entry.integrity)
   const detailsParsed = detailsReady && !details.error && Boolean(details.json || details.bundle)
@@ -1814,11 +1641,8 @@ export function renderBundlesList(bundles) {
   return bundleSlideView(entry, tab, tabs, body, { overview: overviewActive })
 }
 
-// The OPFS reports a finding showed up in, as chips opening them: two, then
-// ", and N more…". A finding with a `fileHash` finds them by it; one
-// without (a markdown report's: Codex, Claude Security) by the bucket a
-// package or repository slide renders (`ctx.kind`, `ctx.bucketKey`), through
-// its index's `_keyReports` (client/bundle-finding-index.js).
+// The OPFS reports a finding showed up in, as chips: by its `fileHash`, else (a markdown report's
+// finding) by the package or repository bucket the slide renders.
 function bundleIssueReportsTemplate(finding, { kind, bucketKey }) {
   let reports = finding.fileHash ? reportsForFinding(finding.fileHash, finding) : []
   const byBucket = kind === 'package' ? reportsForFindingByPackage : kind === 'repository' ? reportsForFindingByRepo : null
@@ -1831,9 +1655,8 @@ function bundleIssueReportsTemplate(finding, { kind, bucketKey }) {
   </div>`
 }
 
-// A finding's line, "10" or 10, or range, "10-15", as "Line 10" or
-// "Lines 10-15"; a range ending before it starts as its first line, and ''
-// for none.
+// A finding's line or range ("10", "10-15") as "Line 10" or "Lines 10-15", a backwards range as
+// its first line; '' for none.
 function formatFindingLine(line) {
   const s = String(line ?? '')
   const dash = s.indexOf('-')
@@ -1850,10 +1673,7 @@ function renderBundleIssuesEmpty(primary, hint) {
   </div>`
 }
 
-// The Issues tab: the findings matched to the bundle's files by SHA-512
-// hash, grouped by file (renderIssuesGroupedByFile); else why there are
-// none, rendered again as background indexing lands (events.js's finding-
-// index subscription).
+// The Issues tab: the findings matched to the bundle's files by hash, else why there are none.
 function renderBundleIssuesList(details) {
   if (details.managedId) return renderBundleIssuesEmpty('Open a report to review its findings.', 'Bundle metadata includes source hashes; reports are available through your teams.')
   if (!details.fileHashes) {
@@ -1885,7 +1705,7 @@ function renderBundleIssuesList(details) {
   if (matchedAll > 0) {
     return renderBundleIssuesEmpty(
       'All matching issues are dismissed.',
-      `${matchedAll} ${matchedAll === 1 ? 'finding matches' : 'findings match'} this bundle's files, but every one is triaged invalid or deleted.`,
+      `${plural(matchedAll, 'finding matches', 'findings match')} this bundle's files, but every one is triaged invalid or deleted.`,
     )
   }
   return renderBundleIssuesEmpty(
@@ -1898,13 +1718,9 @@ function renderBundleIssuesList(details) {
 // ignore gives a dependency occurrence none, as the aggregate filters have it.
 const LIST_TRIAGE = { fixed: 'FIXED', invalid: 'INVALID', deleted: 'DELETED', inprogress: 'In progress', ignored: 'Ignored' }
 
-// Findings grouped by file, worst file first, then by path, each file's
-// worst first, then by line: the bundle Issues tab's, and the package and
-// repository slides'. A bundle's (`kind` 'bundle') open the source viewer on
-// their file and line; a repository's file heads link to it on GitHub at
-// HEAD (`bucketKey` its URL or slug); a package's are plain, the report chips
-// navigating. `bucketKey` also finds the reports of findings without a
-// `fileHash` (bundleIssueReportsTemplate).
+// Findings grouped by file, worst first: the bundle Issues tab's, and the package and repository
+// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub at HEAD
+// (`bucketKey` its URL or slug); a package's are plain, the report chips navigating.
 export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = {}) {
   // The shared root shows once, in the summary line.
   const allFiles = [...findingsByFile.keys()]
@@ -1985,9 +1801,8 @@ const SPDX_ICON = html`<svg viewBox="0 0 24 24" width="12" height="12" fill="cur
   <path d="M0 0v24H8.222l2.089-2.373 2.09-2.374V13.2H18.978l2.51-2.488L24 8.223V0H12zm5.2 5.2h13.791L12.2 12c-3.735 3.74-6.838 6.8-6.896 6.8-.057 0-.104-3.06-.104-6.8zm8.4 8.8v10H24V14h-5.2z"/>
 </svg>`
 
-// A GitHub-style language bar: lines of source by language, so it tells of
-// the code to read rather than the artifact's bytes; resources have none.
-// Unknown languages get a segment too, named in the bar's tooltip alone.
+// A GitHub-style language bar, by lines of source rather than bytes, so it tells of the code to
+// read; unknown languages get a hashed color.
 const BUNDLE_LANGUAGE_COLORS = Object.freeze({
   javascript: '#f1e05a', jsx: '#f1e05a', typescript: '#3178c6', tsx: '#3178c6',
   json: '#f1e05a', css: '#663399', markup: '#e34c26', yaml: '#cb171e',
@@ -2023,8 +1838,7 @@ function languageBarPointerLeave(e) {
   hideTooltip()
 }
 
-// Its sources' lines, in all and by language: the index's where it has
-// them, else counted once and kept with them.
+// Its sources' lines, in all and by language, counted once and kept on the details.
 const bundleDetailsCodeStats = details => details.codeStats ??= bundleCodeStats(details.npm
   ? new Map([...bundleLineCounts(details)].filter(([path]) => !NPM_LICENSE_FILE.test(path.slice(path.lastIndexOf('/') + 1))))
   : bundleLineCounts(details), bundleFileSizes(details))
@@ -2064,12 +1878,9 @@ async function downloadPublicBundle(entry) {
   catch (error) { alert(error.message) }
 }
 
-// The Overview's exports column, beside its facts: Download bundle, the raw
-// artifact (a local one through events.js's `data-bundle-download`, which
-// asks before an unencrypted download), on every branch, parsed or not; and
-// the SPDX / CycloneDX SBOMs where a parsed Stasis module inventory has a
-// named, versioned component. Its row is wrapped so the column can be a size
-// container (CSS): right-aligned while narrow, left once on a line of its own.
+// The Overview's exports column: Download bundle, parsed or not, and the SBOMs where a parsed
+// Stasis inventory has a named, versioned component. Its row is wrapped so the column can be a
+// size container (CSS).
 function bundleExportsColumn(entry, details) {
   const download = html`${DOWNLOAD_ICON}<span>Download bundle</span>`
   return html`<div class="bundles-overview-exports">
@@ -2087,9 +1898,8 @@ function bundleExportsColumn(entry, details) {
   </div>`
 }
 
-// The Overview without sources to show (loading, failed, not parsed) in the
-// same `.bundles-overview` shell, so its layout and padding apply: the facts,
-// and a `placeholder` line under them.
+// The Overview without sources to show (loading, failed, not parsed), in the same shell so its
+// layout and padding apply.
 function renderBundleOverviewFallback(meta, exportsCol, { placeholder = nothing, overviewClass = '' } = {}) {
   return html`<div class="bundles-overview ${overviewClass}">
     <div class="bundles-overview-summary">
@@ -2099,13 +1909,8 @@ function renderBundleOverviewFallback(meta, exportsCol, { placeholder = nothing,
   </div>`
 }
 
-// The Overview tab: the bundle's facts, known before it parses (until
-// bundle-load.js has read it, `details` is null or a previous bundle's), and
-// once parsed a sourcemap's (version, output, source root, names) or a
-// Stasis bundle's (version, resolution kinds) with its sources
-// (renderBundleSourcesPanel). A managed bundle's facts tell its dependency
-// review where its repository's is in effect (bundle-dependency-review.js),
-// and its validation (bundle-validation.js).
+// The Overview tab: the bundle's facts, known before it parses (until then `details` is null or a
+// previous bundle's), and once parsed its sources.
 function renderBundleDetails(entry, details) {
   if (entry.npm) return renderNpmPackageOverview(entry, details)
   const loaded = details?.integrity === entry.integrity
@@ -2180,20 +1985,15 @@ function renderBundleDetails(entry, details) {
   return renderBundleOverviewFallback(meta('', true), exportsCol, { placeholder: loaded ? placeholder : nothing })
 }
 
-// A stasis bundle's files as its Overview lists them, and those that are
-// resources: kept by its files' kinds (bundleFileKinds keeps those a
-// bundle), so the Overview's facts are kept by them (overviewFiles).
+// A stasis bundle's files as its Overview lists them, and its resources: kept by its files' kinds,
+// so the Overview's facts, kept by the files' array, are too.
 const _stasisOverviewFiles = new WeakMap()
 const stasisOverviewFiles = kinds => keep(_stasisOverviewFiles, kinds, () => {
   const sourceNames = [...kinds.keys()]
   return { sourceNames, resources: new Set(sourceNames.filter((path) => kinds.get(path) === 'resource')) }
 })
-// An npm package version's Overview: its manifest beside the files its
-// tarball holds, with the tarball to download. Its details arrive with it,
-// whole, so there is no loading state to show. The summary lays out as the
-// package's facts, its build's beside them with the download, its figures in
-// a card of their own, and what its files hold under the facts, labelled as
-// they are (report.css .npm-overview).
+// An npm package version's Overview: its manifest beside the files its tarball holds, laid out by
+// report.css .npm-overview.
 function renderNpmPackageOverview(entry, details) {
   const download = `/api/npm/download?${new URLSearchParams({ name: entry.npm.name, version: entry.npm.version })}`
   const downloadButton = html`<a class="bundles-download-btn" href=${download}>${DOWNLOAD_ICON}<span>Tarball</span></a>`

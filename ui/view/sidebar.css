@@ -54,8 +54,8 @@
 :host(.collapsed) #auth-status[data-authed='1'] { padding: .2rem; }
 :host(.collapsed[data-view-as]) #auth-status .user-avatar { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 3px var(--accent); }
 
-/* Collapsed: Home under the menu icon, then the teams or workspaces in the
-   file list's place, each its icon over two letters (railItemTemplate). */
+/* Collapsed: Home under the menu icon, then the rail of teams or workspaces
+   in the file list's place (sidebar.js renderRail). */
 #sidebar-home, #sidebar-rail { display: none; }
 :host(.collapsed) #sidebar-home { display: grid; margin: 0 auto; padding: .3rem 0; }
 :host(.collapsed) #sidebar-rail {
@@ -122,10 +122,9 @@
   }
 }
 
-/* WCO: the header is the OS window controls' strip — as tall as the title
-   bar, the wordmark clear of the macOS traffic lights (`titlebar-area-x`
-   is 0 elsewhere) — and a drag handle its controls opt out of. The menu
-   button hides: collapsing would strand the close button. */
+/* WCO: the header is the window controls' strip and a drag handle its controls opt out of,
+   the wordmark clear of the macOS traffic lights (`titlebar-area-x` is 0 elsewhere). The
+   menu button hides: collapsing would strand the close button. */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
   .sidebar-header {
@@ -147,11 +146,8 @@
 /* stylelint-enable media-feature-name-value-no-unknown, length-zero-no-unit */
 
 /* W95 (styles/w95.css): the header is the window's title bar, pinned across
-   the window's top whatever the sidebar's width — icon, `Triage - local` in
-   white on navy, the lock and toggle as its buttons, room for the theme
-   toggle. With no glass (`--glass-blur: none`) the host is no containing
-   block, so `fixed` places against the viewport; in an installed app it
-   keeps clear of the OS controls. */
+   its top whatever the sidebar's width. With no glass the host is no
+   containing block, so `fixed` places against the viewport. */
 :host-context(body.theme-w95) .sidebar-header {
   position: fixed; z-index: 1;
   top: calc(var(--w95-gap) + var(--w95-frame));
@@ -246,10 +242,8 @@
   &:hover { color: var(--text); background: rgb(from var(--text) r g b / .06); }
 }
 
-/* The lock, left of the menu button (hidden without WebAuthn): open and
-   muted while off, shut in the accent while on; `.locked-pending` (on, but
-   this tab hasn't unlocked) is dashed in the warning hue so a dismissed
-   unlock reads as inaccessible, not empty. */
+/* The lock: `.locked-pending` (on, but this tab hasn't unlocked) is dashed in
+   the warning hue, so a dismissed unlock reads as inaccessible, not empty. */
 #encryption-toggle {
   &.encrypted { color: var(--accent); }
   &.locked-pending {
@@ -299,10 +293,8 @@
   }
 }
 
-/* Packages / Repositories buttons, borderless inside the search row's right
-   edge, a corner count as `.triage-filter .count`. Each
-   `<sidebar-view-button>` host flattens into the row and renders nothing
-   at count 0. */
+/* Packages / Repositories buttons inside the search row's right edge, each
+   `<sidebar-view-button>` host flattened into the row. */
 sidebar-view-button { display: contents; }
 sidebar-view-button[hidden] { display: none !important; }
 
@@ -352,8 +344,8 @@ sidebar-view-button[hidden] { display: none !important; }
   &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 }
 
-/* Section header (REPORTS, CLAUDE SECURITY, …); the first, whichever group
-   survives the search filter, sits closer to the search box. */
+/* Section header (REPORTS, CLAUDE SECURITY, …); the first sits closer to the
+   search box. */
 .file-group-header {
   display: flex; align-items: center; justify-content: space-between;
   padding: .45rem .35rem .2rem .55rem;
@@ -690,8 +682,7 @@ sidebar-delete-current button {
   & .trash-icon { flex-shrink: 0; }
 }
 
-/* Sync status: `data-status` colors the dot (off grey, connecting amber,
-   offline red, online green); collapsed, only the dot shows. */
+/* Sync status: `data-status` colors the dot; collapsed, only the dot shows. */
 #sync-status {
   display: inline-flex; align-items: center; gap: .35rem;
   /* Framed on hover only: the dot and label already read as a status. */
@@ -717,9 +708,8 @@ sidebar-delete-current button {
 #sync-status[data-degraded] .sync-dot {
   box-shadow: 0 0 0 2px var(--medium);
 }
-/* Storage-at-risk banner above the actions row (view/storage-status.js):
-   shown only for local data in an evictable bucket; a click requests
-   persist(). In the search box's gutter, amber as `.locked-pending`. */
+/* Storage-at-risk banner above the actions row (storage-status.js), amber
+   as `.locked-pending`. */
 #storage-status {
   display: flex; align-items: center; gap: .4rem;
   margin: .3rem .55rem .45rem;
@@ -766,8 +756,7 @@ sidebar-delete-current button {
   }
 }
 
-/* Managed account control, visible after login. The user's avatar opens the
-   popover account menu below. */
+/* Managed account control: the avatar opens the account menu below. */
 #auth-status[hidden], #manage-status[hidden] { display: none !important; }
 #auth-status { display: inline-flex; align-items: center; }
 #auth-status[data-authed='1'] {
@@ -817,8 +806,8 @@ sidebar-delete-current button {
 .user-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .user-avatar img.broken { display: none; }
 
-/* Native popover account menu — fixed coords set inline by the beforetoggle
-   listener in mount(); inset:auto + margin:0 zero out popover auto-centering. */
+/* Placed by sidebar.js on open; inset: auto and margin: 0 undo the popover's
+   centering. */
 .user-menu[popover] {
   position: fixed; inset: auto; margin: 0;
   min-width: 11rem;

@@ -1,37 +1,17 @@
-// The bundle Search tab's scan, pure logic (render-bundle.js renders it).
-// Plain queries match as a case-insensitive substring, the `.*` modifier as
-// a regular expression per line.
-//
-// Walking every line of every source is the expensive part, so
-// `runBundleSearch` keeps recent results by bundle tag and modifiers: the
-// same query (case-folded for substrings) replays its result, truncated or
-// not, as the scan is deterministic; a substring query containing an
-// earlier one whose result is exhaustive ("foo" → "food") re-checks only its
-// hit lines, as every line the longer matches the shorter did. A truncated
-// base is missing matches past its cap, and regex containment says nothing
-// of matches (`a|b` contains `a`). Tags are bundle integrities, which
-// content-address the sources, so cached `lines` never go stale.
-//
-// A result is `{ fileResults, totalHits, truncated }`, or `{ error }` for a
-// regex that doesn't compile. `fileResults` follow the caller's `order` (own
-// source first: ownSourceFirst), else sorted paths, so the caps cut its end;
-// each is `{ path, lines, hits }`, `lines` the content split (refinements
-// share their base's), `hits` its matched lines `{ ln, ranges }`, `ln`
-// 1-based, `ranges` [start, end) spans. `totalHits` counts matched lines.
+// The bundle Search tab's scan. Walking every line is the expensive part, so recent
+// results are kept: a substring query containing an earlier exhaustive one ("foo" →
+// "food") re-checks only its hit lines. Tags are integrities, so cached `lines` never go stale.
 
-// Caps a keystroke's work and DOM, as a bare `.` matches almost everything:
-// past them a result is truncated.
+// Caps a keystroke's work and DOM, as a bare `.` matches almost everything.
 export const SEARCH_MAX_TOTAL_HITS = 5000
 export const SEARCH_MAX_FILES = 500
 export const SEARCH_MAX_MARKS_PER_LINE = 50
 
-// Recent results kept, for a typing burst and a few backspaces; each costs
-// its hit list, sharing its `lines` with the result it refined.
+// Enough for a typing burst and a few backspaces.
 const SEARCH_HISTORY_MAX = 8
 
-// A pattern for the regex modifier, `{ re }` or `{ error }`: Unicode mode,
-// else legacy mode for what `u` rejects but a user reasonably types (a bare
-// `{` or `}`, a redundant escape), matching those as literals.
+// Unicode mode, else legacy mode for what `u` rejects but a user reasonably types
+// (a bare `{` or `}`, a redundant escape), matching those as literals.
 function compileSearchRegex(pattern, caseSensitive) {
   const unicodeFlags = caseSensitive ? 'gu' : 'giu'
   const legacyFlags = caseSensitive ? 'g' : 'gi'
@@ -47,9 +27,8 @@ function compileSearchRegex(pattern, caseSensitive) {
   }
 }
 
-// A line matcher: `.ranges(line)` the [start, end) spans matching, capped a
-// line; `{ error }` for a regex that doesn't compile. Zero-width regex
-// matches are skipped, so `^`, `$` or `a*` can't spin.
+// `.ranges(line)` gives the [start, end) spans matching. Zero-width regex matches
+// are skipped, so `^`, `$` or `a*` can't spin.
 export function buildSearchMatcher(query, useRegex, caseSensitive) {
   if (useRegex) {
     const compiled = compileSearchRegex(query, caseSensitive)
@@ -87,7 +66,6 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
   }
 }
 
-// Every line of every text source, in scan order, to the caps.
 function fullSearch(sources, matcher, allPaths) {
   const fileResults = []
   let totalHits = 0
@@ -111,8 +89,7 @@ function fullSearch(sources, matcher, allPaths) {
   return { fileResults, totalHits, truncated }
 }
 
-// The hit lines of an exhaustive result whose query the new one contains,
-// checked again; exhaustive in turn, as a subset of one under the caps.
+// Exhaustive in turn, as a subset of an exhaustive result under the caps.
 function refineSearch(base, matcher) {
   const fileResults = []
   let totalHits = 0
@@ -129,7 +106,7 @@ function refineSearch(base, matcher) {
   return { fileResults, totalHits, truncated: false }
 }
 
-// Results, most recent first, of one tag and modifier set at a time.
+// Most recent first, of one tag and modifier set at a time.
 const history = { tag: null, useRegex: false, caseSensitive: false, entries: [] }
 
 export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, order = null) {
@@ -159,6 +136,7 @@ export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, or
       history.entries.unshift(entry)
       return entry.result
     }
+    // A truncated base misses matches past its cap; regex containment says nothing (`a|b` contains `a`).
     if (useRegex || entry.result.truncated) continue
     if (entryKey.length <= baseLen || !key.includes(entryKey)) continue
     // The longest contained query leaves the fewest lines to check.

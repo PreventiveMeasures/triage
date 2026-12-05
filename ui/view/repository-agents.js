@@ -1,11 +1,6 @@
-// The code viewer's Agents tab (render-bundle.js): the sessions of Claude,
-// Codex and the agents the server knows by their GitHub Apps, reconstructed
-// (common/managed/agent-tasks.ts) from the repository's pull requests, the
-// commits merging them and those pushed to its default branch, its branches
-// and issues (GET /api/admin/repositories/agents), a page at a time as the
-// end of the scroll nears. A session is a tile, as an issue is: its title,
-// opening where it ran, its agent, author and age, its tasks and issues,
-// each opening on GitHub, and its branch.
+// The code viewer's Agents tab: the sessions of Claude, Codex and the agents
+// the server knows by their GitHub Apps, reconstructed (agent-tasks.ts) from
+// the repository's pull requests, commits, branches and issues, a page at a time.
 import { LitElement, html, nothing, svg } from 'lit'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
@@ -64,11 +59,8 @@ export const filterSessions = (sessions, agent, filter) => filtered(sessions.fil
   ...session.issues.flatMap(issue => [`#${issue.number}`, issue.title])])
 
 const TILE_STATES = { open: 'open', merged: 'merged', closed: 'closed', branch: 'draft' }
-// The agents an entry's sessions are picked among, Claude and Codex first,
-// then those the server knows by their apps or accounts that have a session
-// among those read; and counted by, at the bar's end, those first and Claude
-// and Codex last: either way, Claude's and Codex's in their places whatever
-// others there are.
+// The app agents with a session among those read; the picker puts Claude and
+// Codex first, the stats at the bar's end last.
 const appAgentsOf = entry => (entry.agents ?? []).map(agent => agent.id).filter(agent => (entry.sessions ?? []).some(session => session.agents.includes(agent)))
 const agentsOf = entry => ['claude', 'codex', ...appAgentsOf(entry)]
 // What an agent did, by icon: the pull requests it opened, the branches it
@@ -79,10 +71,9 @@ const STATS = [
   ['commits', COMMIT_ICON, 'commit to the default branch without a pull request', 'commits to the default branch without a pull request'],
 ]
 
-// How much of the repository's pull requests those an entry read are, in
-// percent: all, where none are left to read; else as many as are read of the
-// numbers up to the highest read, its issues' among them, each taken for a
-// pull request, which may undercount it, short of all.
+// The percent of the repository's pull requests read: those read of the
+// numbers up to the highest read (issues' among them, so it may undercount),
+// short of 100 while any are left to read.
 export function pullsReadShare(entry) {
   if (!entry.after?.pulls) return 100
   const highest = Math.max(entry.pulls.length, ...entry.pulls.map(pull => pull.number), ...(entry.issues ?? []).map(issue => issue.number))
@@ -127,12 +118,9 @@ class RepositoryAgents extends Shown {
     this.watchMore(() => !this._filter.trim() && !this.list().entry.stalled)
   }
 
-  // What the repository showed, as held, else read (pagedRead): 'loading',
-  // then 'ready' with the artifacts read, the `sessions` they make and the
-  // cursors reading on (`after`), or 'error'. Its next page's pull requests
-  // and commits each once; one adding no session leaves the next to a click
-  // (`stalled`): most may be no agent's, and its button, still near, would
-  // read the whole history on its own.
+  // A page adding no session leaves the next to a click (`stalled`): most
+  // may be no agent's, and the More button, still near, would read the whole
+  // history on its own.
   list() {
     const { repoId } = this.repository
     const ask = after => fetchRepositoryAgents(repoId, after ?? {}).then(checked)
@@ -212,11 +200,8 @@ class RepositoryAgents extends Shown {
     if (this.openPopup(event, { number: itemNumber, preview })) event.stopPropagation()
   }
 
-  // A tile: its agents' marks, a rail beside its lines: its title, opening
-  // its popup (where it ran, as a link); its author, none for an agent's own
-  // account; its age and lines, a single task's beside its chip; its pull
-  // requests, commits and issues, those that fit, each with how many follow
-  // it, seen only past the last shown (report.css); and its branch.
+  // A single task's age and lines sit beside its chip; each chip carries how
+  // many follow it, seen only past the last shown (report.css).
   renderSession(session) {
     const repo = this.repo ?? this.repository.repo
     const link = sessionLink(session, repo)

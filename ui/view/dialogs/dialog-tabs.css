@@ -1,9 +1,5 @@
-/* The header tab strip of the dialogs that open on more than one thing
-   (workspace export, export confirm); view.css imports it too, for a
-   team's Dependencies sub-tabs. The strip is the header, so it carries
-   title weight, the first tab flush with the body. Selection comes from
-   `aria-selected` alone. Restates the report's `.bundles-tabs`, which a
-   shadow tree can't see. */
+/* The header tab strip of the dialogs with tabs (view.css imports it too).
+   Restates the report's `.bundles-tabs`, which a shadow tree can't see. */
 .dlg-tabs {
   display: flex; gap: .1rem;
   /* Collapses with the panel's own top margin. */

@@ -1,23 +1,6 @@
-// Manage → Risk, for admins: the npm lockfiles of every connected repository
-// (or a team's, or one), their packages and what risk finds of each (GET
-// /api/admin/repositories/risk, repository-risk.ts). Each scope is a page of
-// its own (common/managed/risk-routes.js). A team's Risk tab, for its
-// managers and admins, is the same page of that team alone (`team`), with
-// neither Manage's navigation nor a scope to choose, its scan started as it
-// opens (ui/view/workspace-content.js).
-// Tabs: packages by risk (dev-only ones tagged, either kind shown alone);
-// npm's advisories, blended with each repository's Dependabot alerts (by GHSA
-// and package; a dismissed alert struck through and never listed alone); and
-// GitHub Actions (repository-risk-actions.js). Repositories GitHub has
-// archived are left out, how many said. A mirror's copy differing from
-// npm's is flagged critical. Lockfiles link to GitHub at the commit read.
-// Where repositories have stasis.config.json files, the versions their
-// Stasis builds install, as their dependency reviews have them built, are a
-// kind of their own (Stasis), beside Prod and Dev; a build still to be made
-// is asked for again every STASIS_POLL_MS (GET
-// /api/admin/repositories/risk/stasis) while the page shows it. A scan's
-// first part asks for what the server kept of the last (`kept`), shown till
-// each repository is read anew.
+// Manage → Risk, and a team's or repository's Risk tab (`team`, `repo`): the
+// npm lockfiles, packages, advisories (Dependabot's alerts blended in), Stasis
+// builds and GitHub Actions of connected repositories (repository-risk.ts).
 import { html, nothing, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
@@ -32,7 +15,7 @@ import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
-import { advisoryId, advisoryTooltip, shownIds, tipHead } from './repository-risk-advisory.js'
+import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
 import { findingTip } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
@@ -100,8 +83,7 @@ const ERRORS = {
   'github-token-required': 'GitHub sign-in required',
 }
 const errorText = code => ERRORS[code] ?? code
-// Why a lockfile's npm audit failed (bundle-advisories.ts AuditFailure),
-// beside how, which service answered what, in its detail.
+// Why a lockfile's npm audit failed (bundle-advisories.ts AuditFailure).
 const AUDIT_FAILED = 'npm’s advisories couldn’t be had'
 const AUDIT_ERRORS = { 'upstream-timeout': 'Timed out', 'upstream-busy': 'Refused as busy', 'upstream-unavailable': 'Failed' }
 const failure = ({ error, detail }) => html`<span class="risk-error" data-tooltip=${detail ?? nothing}>${errorText(error)}</span>`
@@ -110,8 +92,7 @@ const START_ERRORS = { 401: 'Sign in again to scan repositories.', 403: 'Only ad
 // A team's Risk tab's, and a repository's, which have no scope to choose again.
 const TEAM_START_ERRORS = { ...START_ERRORS, 403: 'Only the team’s managers and admins can scan its risk.', 404: 'This team is no longer listed.' }
 const REPO_START_ERRORS = { ...START_ERRORS, 403: 'Only admins can scan a repository’s risk.', 404: 'This repository is no longer connected.' }
-// The scope `page` scans, where a team's Risk tab names its team (`team`),
-// as the reads of what its scan found name it too (openChains, _pollStasis).
+// A team's Risk tab names its team in every read of what its scan found.
 const teamOf = page => page?.team ? { team: page.team } : {}
 
 const SCOPES = [['all', 'All repositories'], ['team', 'Team'], ['repo', 'Repository']]
@@ -184,7 +165,6 @@ const ADVISORY_KINDS = { ...KINDS, actions: 'Actions' }
 // The Actions tab's rows: all, or Flagged's, shown first, those with
 // findings and references that couldn't be resolved.
 const ACTION_FILTERS = { all: ['All', () => true], flagged: ['Flagged', row => row.findings.length > 0 || Boolean(row.line?.error)] }
-// What an empty table says where only those flagged are shown.
 const noneFlagged = state => state === 'running' ? 'None flagged yet.' : 'None flagged.'
 // `kinds` with Stasis's before Prod's, where Stasis is told of (`stasis`).
 const withStasis = (kinds, stasis) => stasis ? Object.fromEntries(Object.entries(kinds).flatMap(entry => entry[0] === 'production' ? [['stasis', 'Stasis'], entry] : [entry])) : kinds
@@ -193,17 +173,11 @@ const withStasis = (kinds, stasis) => stasis ? Object.fromEntries(Object.entries
 // repository's at once.
 const STASIS_POLL_MS = 30_000
 const STASIS_ASKED = 50
-// A stasis.config.json as a scan tells it (repository-risk-read.ts
-// StasisConfigRow): the versions its build installs (`dependencies`, null
-// till told), or that the build is still to be made, with what the last
-// built of it on its branch installs meanwhile where one was (`dependencies`
-// of `lastBuilt`, its commit), or why it failed.
+// A stasis.config.json as a scan tells it (repository-risk-read.ts StasisConfigRow):
+// while `pending`, `dependencies` are those of the last build on its branch (`lastBuilt`).
 const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, pending: config.pending === true, lastBuilt: config.lastBuilt ?? null,
   error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null })
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
-// What a stasis.config.json's line says of it: why its build failed, how
-// many packages it installs, or that it is still to be built, with how many
-// the last built of it on its branch installs meanwhile, where one was.
 function stasisStatus(config) {
   if (config.error) return failure(config)
   if (!config.pending) return `${formatCount.format(config.dependencies.length)} packages`
@@ -213,10 +187,8 @@ function stasisStatus(config) {
     plural(config.dependencies.length, 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>`
 }
 
-// npm's mark (a package's for git, tarball or file sources), its name linked
-// to npm's viewer at `path`, its version muted, and its dev tag. Its version,
-// where it is told beside it, widening it by as many characters as it is
-// (`--version`), as the width its name wraps past counts its name's alone.
+// `--version` widens the name by its version's characters, as the width its
+// name wraps past counts the name alone.
 function packageCell({ name, source, dev }, version, path, devSaid) {
   const named = html`${name}${version ? html`<span class="risk-version">@${version}</span>` : nothing}`
   const wide = styleMap(version ? { '--version': `${version.length + 1}ch` } : {})
@@ -292,22 +264,13 @@ const alertTip = alert => {
     dismissed.comment ? html`<span class="risk-alert-comment">“${dismissed.comment}”</span>` : nothing}</span>`
 }
 
-// A lockfile (`used`: a repository's name and path), linked to its
-// Dependabot alert (`alerts`, struck through where dismissed), else to
-// GitHub (`links`, _lockfileLinks).
-// The page shown (`page`), and a token of its being shown (`shown`), for the
-// dialog it opens to close once it isn't: an observable, as isCurrent is
-// (app-dialog.js), as no local client state may be in a Manage page's
-// bundle. The dialog compares the token, not the page: the observable hands
-// back an object it holds wrapped where a reaction reads it, as the dialog's
-// does, but as it is, the first time, where none does, as a click does, so
-// the page would differ from itself, and the dialog close as it opened.
+// The page shown and a token of its being shown, observable so a dialog it opened
+// closes once it isn't. Dialogs compare the token: the store hands back the page
+// wrapped where a reaction reads it, so the page wouldn't equal itself.
 const showing = store({ page: null, shown: null })
 
-// What depends on `name` at `versions` (any where none) in a lockfile a scan
-// read (its link, _lockfileLinks), read again at its commit as the lockfile
-// viewer reads one, pnpm's env packages too, as the scan reads them, in the
-// bundles' dependency chains dialog.
+// What depends on `name` at `versions` (any where none) in a lockfile, read again
+// at the commit the scan read, pnpm's env packages included as the scan reads them.
 function openChains(used, { repoId, commit, path, format }, name, versions) {
   const { page, shown } = showing
   const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path, ...teamOf(page) })}`, { 'github-not-found': 'GitHub has it no longer.' },
@@ -318,12 +281,9 @@ function openChains(used, { repoId, commit, path, format }, name, versions) {
   void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.shown === shown })
 }
 
-// What couldn't be had, `head` it, in a note's tooltip, as text and as
-// markup: by why, each once, its `detail` after it, pale (an app without
-// Dependabot's permission tells it of every repository alike), then where,
-// each repository by GitHub's mark and its file (`path`) as code, the first
-// FAILED_SHOWN of them, how many more after them, as the tooltip can't
-// scroll.
+// What couldn't be had, as a tooltip's text and markup: grouped by why (an app
+// lacking Dependabot's permission says so of every repository alike), each
+// group's first FAILED_SHOWN places, as the tooltip can't scroll.
 const FAILED_SHOWN = 30
 const failedGroups = failures => [...Map.groupBy(failures, ({ why, detail }) => `${why}\0${detail ?? ''}`).values()]
 const failedAt = ({ repo, path }) => `${repo}${path ? `/${path}` : ''}`
@@ -331,7 +291,7 @@ const failedText = (head, failures) => [head, ...failedGroups(failures).map(grou
   group.slice(0, FAILED_SHOWN).map(failedAt).join(', ')}${group.length > FAILED_SHOWN ? ` and ${formatCount.format(group.length - FAILED_SHOWN)} more` : ''}`)].join('\n')
 const failedTip = (head, failures) => html`<div class="risk-failed-tip">${tipHead([head], [])}${failedGroups(failures).map(group => html`<div class="risk-failed">
   <div class="risk-failed-why">${group[0].why}${group[0].detail ? html`<span class="risk-failed-detail"> ${group[0].detail}</span>` : nothing}</div>
-  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(({ repo, path }) => html`<li class="risk-place">${placeLine(path ? `${repo}/${path}` : repo)}</li>`)}${group.length > FAILED_SHOWN
+  <ul class="risk-failed-list">${group.slice(0, FAILED_SHOWN).map(place => html`<li class="risk-place">${placeLine(failedAt(place))}</li>`)}${group.length > FAILED_SHOWN
     ? html`<li class="risk-failed-more">and ${formatCount.format(group.length - FAILED_SHOWN)} more</li>` : nothing}</ul></div>`)}</div>`
 
 // Where every repository scanned is of one owner (`owner`, ownerOf), a place
@@ -345,14 +305,9 @@ export function ownerOf(repos) {
   return owners.size === 1 ? [...owners][0] : null
 }
 
-// A place as a cell shows it (`shown`: cut short where it doesn't fit, its
-// owner left out where all share it, shownUsed), its tooltip it wholly
-// (`full`, as GitHub cases it) by its mark, GitHub's or, for an alert,
-// Dependabot's, its repository then its path as code, and what is `said`
-// of it beneath, or, by a mark of its own (`saidMark`, Dependabot's for an
-// alert of a lockfile the scan read too), on a line of its own: shown
-// whenever its owner is left out or something is said of it, else only
-// while it is cut short, as it then tells nothing more.
+// A place as a cell shows it (`shown`), its tooltip the `full` place by its
+// `mark` and what is `said` of it; the tooltip shows always where `shown`
+// leaves something out or something is said, else only while it is truncated.
 function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null, saidTip = said) {
   const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, saidTip, saidMark)
   return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
@@ -366,15 +321,9 @@ const saidLine = (said, saidMark) => saidMark ? html`<div class="risk-place"><sp
   : html`<div class="risk-place-said">${said}</div>`
 const placeTip = (full, mark, said, saidMark) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? saidLine(said, saidMark) : nothing}</div>`
 
-// A lockfile's link on GitHub, or a Dependabot alert's, marked as leaving; a
-// lockfile npm's, pnpm's or Yarn's opens what depends on `chains(used)`,
-// `[name, versions]`, there, its link beside it: the alert's where
-// Dependabot alerts of it too, by Dependabot's mark, its tooltip naming the
-// lockfile by GitHub's and the alert by Dependabot's, a line each; an alert
-// of a lockfile the scan read no such of links to the alert alone. Its owner left out where all share
-// `owner` (shownUsed), but in what it is named to assistive technology. A
-// reference used through another (`via`, the Actions tab's), by GitHub's
-// mark, its owner left out alike.
+// A lockfile's link on GitHub, or its Dependabot alert's. An npm, pnpm or Yarn
+// lockfile opens what depends on `chains(used)` (`[name, versions]`), its link
+// beside it. `via`: a reference used through another (the Actions tab's).
 function lockfileLink(used, links, alerts, chains, owner) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used), alerted = alert && isHttpUrl(alert.url) ? alert : null
@@ -397,11 +346,9 @@ function lockfileLink(used, links, alerts, chains, owner) {
   return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
 }
 
-// Its one lockfile, or how many (`noun`), opening into each; `owner`, where
-// every repository scanned shares one, left out of each (ownerOf). Where
-// collapsed, its lines drawn only while open, as the page's `folds` hold it
-// by its row's `key`: a popular package's are a lockfile of each
-// repository, and a table thousands of rows long, drawn again as lines come.
+// A collapsed cell's lines are drawn only while open (`folds`, by the row's
+// `key`): a popular package's are a lockfile per repository, in a table
+// thousands of rows long, drawn again as lines come.
 function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key) {
   const used = [...lockfiles]
   if (used.length === 1) return lockfileLink(used[0], links, alerts, chains, owner)
@@ -412,8 +359,6 @@ function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key) {
   return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${
     dismissed > 0 ? `, ${formatCount.format(dismissed)} dismissed` : ''}</summary>${open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
 }
-
-const isGhsa = id => typeof id === 'string' && /^GHSA(?:-[\da-z]{4}){3}$/iu.test(id)
 
 // A scan's lines (repository-risk.ts RepositoryRiskLine) as they come.
 const streamRisk = (params, signal, onLine, errors = START_ERRORS) => request(`/api/admin/repositories/risk${params.size > 0 ? `?${params}` : ''}`, errors, async response => {
@@ -470,21 +415,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   constructor() {
     super()
-    // _state: idle, running, stopped or done. _kind: the KINDS of advisories
-    // and packages alike, as picked on either, each tab's own (_kindShown,
-    // _packageKindShown) till one is, or where it has no such kind;
-    // _actionKind the Actions tab's, and
-    // _actionFilter its ACTION_FILTERS. _tab:
-    // advisories, packages or actions; _files: FILE_TABS' tab shown, hidden
-    // till _filesOpen, of all repositories or of those with what couldn't be
-    // read as _filesShown is `all` or `failed`.
-    // _scope (SCOPES) names a team's or repository's id in _target; _choices
-    // are the teams and repositories, as Teams has them. `selection` is the
-    // scope the page's route names (_follow); _unlisted the scope of one it
-    // names that _choices don't list. `team`, a team's id, makes it that
-    // team's Risk tab: its scope alone, scanned once it shows. Its host
-    // wires its tooltips there (`installTooltips`, as revision-select.js
-    // takes them), which this bundle can't: render.js wires Manage's.
+    // _state: idle, running, stopped or done. _kind is shared by the Packages and
+    // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
+    // wires the tooltips (`installTooltips`), which this bundle can't.
     Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
     // A team or repository the route names, waiting for _choices to find it.
@@ -544,9 +477,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   willUpdate(changed) {
     if (!this.hasUpdated) void this._loadChoices()
     if (this.team) {
-      if (changed.has('team')) this._followTeam()
+      if (changed.has('team')) this._followTab('team', this.team)
     } else if (this.repo) {
-      if (changed.has('repo')) this._followRepo()
+      if (changed.has('repo')) this._followTab('repo', String(this.repo))
     } else if (changed.has('selection') || changed.has('_choices') && this._awaiting) this._follow()
   }
 
@@ -557,17 +490,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if ((this.team || this.repo) && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
   }
 
-  // A team's Risk tab's team: another stops the scan, as leaving it does.
-  _followTeam() {
-    if (this._state === 'running' && this._target !== this.team) this.stop()
-    this._choose('team', this.team)
-  }
-
-  // A repository's Risk tab's repository (its id), alike.
-  _followRepo() {
-    const target = String(this.repo)
+  // A team's or repository's Risk tab's target: another stops the scan, as leaving it does.
+  _followTab(scope, target) {
     if (this._state === 'running' && this._target !== target) this.stop()
-    this._choose('repo', target)
+    this._choose(scope, target)
   }
 
   // The scope the route names, a team to choose where it names none: a team
@@ -885,11 +811,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (JSON.stringify(before?.alerts ?? null) !== JSON.stringify(repo.dependabot.alerts ?? null)) this._readvise()
   }
 
-  // Dependabot's alerts blended into npm's advisories: one of an advisory
-  // told (by GHSA, its id or an alias, and package) joins it, open or
-  // dismissed, with its versions, malware and manifest (linked by
-  // lockfileLink); an open one of none is listed as GitHub tells it, and a
-  // dismissed one never alone.
+  // Dependabot's alerts blended into npm's advisories: an alert joins the
+  // advisory of its GHSA (an id or alias) and package; an open one of none is
+  // listed on its own, a dismissed one never alone.
   _alert() {
     const byGhsa = new Map()
     const keyOf = (ghsa, name) => `${ghsa.toUpperCase()}\0${name}`
@@ -982,11 +906,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Each stasis.config.json told, with its repository.
   _stasisConfigs() { return [...this._repos.values()].flatMap(repo => [...repo.stasis?.configs.values() ?? []].map(config => ({ repo, config }))) }
 
-  // The versions Stasis builds install (versionKey): all (`versions`), and
-  // by the lockfile (`usedIn`, `at`) a stasis.config.json names
-  // (`lockfiles`), else the one beside it, else the nearest above it, as a
-  // workspace's is the root's, as Stasis installs from them; kept till
-  // Stasis or a repository's lockfiles tell otherwise.
+  // The versions Stasis builds install, and by lockfile: those a
+  // stasis.config.json names, else the nearest at or above it, as a
+  // workspace's is the root's.
   _stasisReach() { return this._derived('reach', () => this._reachOfStasis(), true) }
   _reachOfStasis() {
     // `versions`, those any build installs, which alone say a row is
@@ -1018,11 +940,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     }, true)
   }
 
-  // What Stasis's kind leaves out as yet, as Dependabot's line tells what
-  // it couldn't have (_dependabotStatus): the builds still to be made, by
-  // Stasis's mark, with a bar of those made of all, as a team's
-  // Dependencies tells them (team-dependencies.js stasisProgress), and those
-  // failed, which and why in its tooltip.
+  // What Stasis's kind leaves out as yet: the builds still to be made, with a
+  // bar of those made, and those failed, why in its tooltip.
   _stasisNote() {
     const { total, pending, meanwhile, failed } = this._stasisCounts()
     if (pending === 0 && failed === 0) return nothing
@@ -1053,11 +972,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._asking = null
   }
 
-  // Each repository's configs still to be built asked of the server, as at
-  // the commit the scan read (STASIS_ASKED at once), what it tells now
-  // applied where that is still the commit told; then asked again later
-  // while some are still to be built. A failure to ask leaves them to the
-  // next time.
+  // Applied only where the repository is still at the commit asked about; a
+  // failure to ask leaves them to the next time.
   async _pollStasis() {
     const asking = this._asking
     if (!asking) return
@@ -1106,16 +1022,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     })
   }
 
-  // Each of KINDS' advisories, with that kind's versions and the lockfiles
-  // telling of them, by lockfile: development's where only devDependencies
-  // need a version in it, production's where more do, so that a version
-  // production takes in one lockfile and devDependencies alone in another
-  // is of each, each with its lockfile. One only an alert tells of, of no
-  // version a lockfile read locks (a package.json, bun's), is of the
-  // alert's scope. Stasis's, those
-  // a Stasis build installs (stasisReach), none an alert alone tells of.
-  // All's, and malware's of every kind, has all its versions, `dev` where
-  // production's has none.
+  // Each kind's advisories with that kind's versions and lockfiles, decided per
+  // lockfile: a version only devDependencies need in one lockfile and more need
+  // in another is of both. Malware's are of every kind, with all their versions.
   _advisoryKinds() { return this._derived('kinds', () => this._kindsOfAdvisories(), true) }
   _kindsOfAdvisories() {
     // Whether only devDependencies need a version in a lockfile (`usedIn`),
@@ -1174,11 +1083,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return kinds
   }
 
-  // The advisories of the actions and reusable workflows the workflows use,
-  // as the Actions tab tells them of each reference: one row of an advisory
-  // and the repository it is of, its versions the commits its references
-  // run, cut short as GitHub shows one, with the tags on each
-  // (`a012345 (v4.3.2, v4)`), and where they are used.
+  // The advisories of the actions and reusable workflows used: a row per advisory
+  // and repository, its versions the commits run (`a012345 (v4.3.2, v4)`).
   _actionAdvisories() {
     return this._derived('action-advisories', () => this._advisoriesOfActions(), true)
   }
@@ -1287,21 +1193,18 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _teamPicker(running, loading) {
     const repositories = team => new Set((team.repos ?? []).map(repo => repo.repoId)).size
     const teams = this._shownTeams().toSorted((a, b) => repositories(b) - repositories(a))
-    const name = team => team.name
     if (teams.length > 0 && teams.length <= TEAM_BUTTONS) {
       return html`<div class="risk-scope" role="group" aria-label="Which team">${teams.map(team => html`<button type="button"
-        aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${name(team)}</button>`)}</div>`
+        aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${team.name}</button>`)}</div>`
     }
     return html`<select aria-label="Which team" ?disabled=${running} @change=${event => this._pick('team', event.target.value)}>
       <option value="" ?selected=${!this._target}>${loading || 'Choose a team…'}</option>
-      ${teams.map(team => html`<option value=${team.id} ?selected=${team.id === this._target}>${name(team)}</option>`)}
+      ${teams.map(team => html`<option value=${team.id} ?selected=${team.id === this._target}>${team.name}</option>`)}
     </select>`
   }
 
-  // The scan's progress, a metric each: `label`, `value` (of `of`), its
-  // `bar`'s segments `[kind, n]` (of `scale`, else `of`, else `value`), its
-  // parts `split` `[kind, n, of]` and `note` lines for the tooltip, and a
-  // `tone`.
+  // Each metric: `label`, `value` (of `of`), `bar` segments `[kind, n]` (of
+  // `scale`, else `of`, else `value`), tooltip `split` `[kind, n, of]` and `note`.
   _metrics() {
     const counts = this._counts()
     const { needed, dev, advisories } = counts
@@ -1347,12 +1250,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       { label: 'Actions flagged', value: flagged, bar: [], tone: flagged > 0 ? 'high' : null }]
   }
 
-  // The scan's state and what changes it, as one, at the progress line's
-  // end beside the arrow showing its details: its state by a dot of its
-  // color (Scanning, Stopped, Done; none before a first scan; not which of
-  // the server's parts a scan is in, which tells nothing), said to screen
-  // readers as it changes, then, a rule apart, what stops a scan running or
-  // starts one.
+  // The scan's state (none before a first scan), announced as it changes, and
+  // the button that stops or starts one.
   _scanControl() {
     const state = this._state === 'idle' ? null : { running: 'Scanning', stopped: 'Stopped', done: 'Done' }[this._state]
     const action = this._state === 'running' ? html`<button type="button" class="risk-scan-action" @click=${() => this.stop()}>Stop</button>`
@@ -1403,15 +1302,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return lockfile.packages === null ? this._pending('Reading…', 'Not read') : `${formatCount.format(lockfile.packages)} packages`
   }
 
-  // The files a scan reads, shown from the arrow ending its progress
-  // (_filesToggle): Stasis, Lockfiles or Workflows (FILE_TABS), each counted;
-  // those of all repositories or of those with what couldn't be read,
-  // offered where there are some; and a line per repository: its lockfiles
-  // (format, packages), or, on their tabs, its stasis.config.json files
-  // (versions their builds install) or its workflows and own actions
-  // (findings), or why there are none, each linked on GitHub at the commit
-  // read, each repository's name, whole, after GitHub's mark. Drawn only
-  // while shown, as there may be hundreds.
+  // The files a scan read, by repository, on FILE_TABS' tabs. Drawn only while
+  // open (_filesToggle), as there may be hundreds.
   _lockfiles() {
     if (!this._filesOpen) return nothing
     const { lockfiles, workflows } = this._filesTold()
@@ -1460,8 +1352,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const { reposFailed, filesFailed } = this._filesTold()
     const failed = [reposFailed > 0 ? plural(reposFailed, 'repository', 'repositories') : '', filesFailed > 0 ? plural(filesFailed, 'file') : ''].filter(Boolean).join(' and ')
     const said = failed && `${failed} couldn’t be read`
-    return html`<button type="button" class="risk-files-toggle" aria-label=${['Progress details', ...said ? [said] : []].join(', ')}
-      aria-expanded=${this._filesOpen} aria-controls=${this._filesOpen ? 'risk-files' : nothing} data-tooltip=${['Progress details', ...said ? [said] : []].join('\n')}
+    const named = ['Progress details', ...said ? [said] : []]
+    return html`<button type="button" class="risk-files-toggle" aria-label=${named.join(', ')}
+      aria-expanded=${this._filesOpen} aria-controls=${this._filesOpen ? 'risk-files' : nothing} data-tooltip=${named.join('\n')}
       @click=${() => { this._filesOpen = !this._filesOpen }}>${CHEVRON}${said ? html`<span class="n" aria-hidden="true">${formatCount.format(reposFailed + filesFailed)}</span>` : nothing}</button>`
   }
 
@@ -1631,11 +1524,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     </tr>`
   }
 
-  // A reference's key as GitHub cases it where its repository, or else its
-  // owner, is one the app is installed on (_choices) or a scan read, as keys
-  // keep both in lowercase (risk/actions/uses.js usesKey):
-  // `preventivemeasures/setup@v1` as `PreventiveMeasures/setup@v1`. Another
-  // as it is. Made once until what the scan or the app lists changes.
+  // Keys are lowercase (risk/actions/uses.js usesKey): a key as GitHub cases its
+  // repository or owner where the app or a scan knows it, e.g. `PreventiveMeasures/setup@v1`.
   _casing() {
     return this._derived('casing', () => {
       const names = [...this._choices?.repos ?? [], ...this._repos.values()].map(({ fullName }) => fullName).filter(name => typeof name === 'string' && name.includes('/'))
@@ -1650,8 +1540,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     }, true)
   }
 
-  // A file's line, linked on GitHub at the commit read, or a reference naming
-  // it; folded by `key` (_fold).
+  // A file's line, linked on GitHub at the commit read, or a reference naming it.
   _actionUsedIn(usedIn, owner, key) {
     const links = new Map()
     const used = usedIn.map(({ repo, path, line, via }) => {
@@ -1705,18 +1594,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (repos.length === 0) return nothing
     const had = repos.filter(repo => repo.dependabot.alerts)
     const failed = repos.filter(repo => repo.dependabot.error)
-    const count = (value, one, many = `${one}s`) => `${formatCount.format(value)} ${value === 1 ? one : many}`
     // How many open, and dismissed where any are, of `alerts`.
     const said = alerts => {
       const dismissed = alerts.filter(alert => alert.dismissed).length, open = alerts.length - dismissed
-      return dismissed === 0 ? count(open, 'open alert')
+      return dismissed === 0 ? plural(open, 'open alert')
         : `${formatCount.format(open)} open and ${formatCount.format(dismissed)} dismissed ${alerts.length === 1 ? 'alert' : 'alerts'}`
     }
     const why = failed.map(({ fullName, dependabot: { error, detail } }) => ({ repo: fullName, why: errorText(error), detail }))
     return html`<p class="risk-dependabot" role="status">${icon(DEPENDABOT_ICON_SVG)}<span>Dependabot</span>
-      ${had.length > 0 ? html`<span data-tooltip=${had.map(repo => `${repo.fullName}: ${said(repo.dependabot.alerts)}`).join('\n')}>${said(had.flatMap(repo => repo.dependabot.alerts))} of ${count(had.length, 'repository', 'repositories')}</span>` : nothing}
+      ${had.length > 0 ? html`<span data-tooltip=${had.map(repo => `${repo.fullName}: ${said(repo.dependabot.alerts)}`).join('\n')}>${said(had.flatMap(repo => repo.dependabot.alerts))} of ${plural(had.length, 'repository', 'repositories')}</span>` : nothing}
       ${failed.length > 0 ? html`<span class="risk-dependabot-failed" data-tooltip=${failedText('Dependabot alerts unavailable', why)}
-        .tooltipContent=${failedTip('Dependabot alerts unavailable', why)}>${had.length > 0 ? 'unavailable for ' : 'alerts unavailable for '}${failed.length === 1 ? failed[0].fullName : count(failed.length, 'repository', 'repositories')}</span>` : nothing}
+        .tooltipContent=${failedTip('Dependabot alerts unavailable', why)}>${had.length > 0 ? 'unavailable for ' : 'alerts unavailable for '}${failed.length === 1 ? failed[0].fullName : plural(failed.length, 'repository', 'repositories')}</span>` : nothing}
     </p>`
   }
 }

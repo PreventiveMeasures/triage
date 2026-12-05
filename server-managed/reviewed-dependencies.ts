@@ -1,34 +1,13 @@
-// The reviewed dependencies a host keeps beyond the app, as it registers
-// them before the server is assembled (server.ts registerReviewedDependencies):
-// an async method telling whether a dependency, as a lockfile locks it, is
-// reviewed there (`lookup`), and, optionally, one naming the version to
-// review one a pull request adds against (`base`, pull-dependency-reviews.ts),
-// one reading the reviews of
-// dependencies an open pull request's comments make (`parseComments`,
-// pull-comment-reviews.ts), and one formatting one's own dependency reviews
-// as a comment, for a copy button to give (`formatDependencyReviews`,
-// dependency-review-comments.ts). Registered, they replace the commit a repository
-// is reviewed since (pull-dependency-reviews.ts): a version passes by the
-// reviews its teams publish, and those its pull request's comments make, as
-// many as the repository requires, or by `lookup`'s saying so, and is
-// otherwise unreviewed. A patched version's (pnpm's patchedDependencies)
-// reviews are of its patch, its teams' and its comments' alike. Those
-// comments' reviews count for the pull request alone, as it is open: the
-// host's to keep, as it is merged, among those `lookup` tells of.
-//
-// Each version is asked of `lookup` (and `base`) once a request, as many at once as
-// ASK_AT_ONCE, its answer kept in this instance KEPT_MS; one it fails to
-// answer is unreviewed, and counted so (`unasked`), or has no base.
+// Reviewed dependencies a host registers before the server is assembled
+// (server.ts): `lookup` says whether a locked dependency is reviewed there;
+// `base`, `parseComments` and `formatDependencyReviews` are optional extras.
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
 import { type Lru, lru } from './lru.ts'
 
 export type ReviewedLockfile = 'npm' | 'pnpm' | 'yarn1'
-// A dependency as a lockfile locks it: npm's with its integrity where it has
-// one (one with none asked of as it is, `lookup` passing it or not, as only
-// the host may), its shasum where the lockfile
-// has one (Yarn 1's, after a tarball's `#`), and the hash of its patch where
-// it is patched (pnpm's).
+// A dependency as a lockfile locks it: its integrity where it has one, Yarn 1's
+// shasum (after a tarball's `#`), and pnpm's patch hash where patched.
 export interface ReviewedDependency {
   ecosystem: 'npm'
   lockfile: ReviewedLockfile
@@ -39,11 +18,8 @@ export interface ReviewedDependency {
   patchHash?: string
 }
 export type ReviewVerdict = 'accept' | 'accept-with-nits' | 'request-changes' | 'reject'
-// A comment of an open pull request's, as `parseComments` is given it: one
-// on the pull request (`comment`), a review's own (`review`, whatever its
-// state, a comment's alone too), or one on a line of its diff
-// (`review-comment`); by its author's GitHub login; when it was written, and
-// last edited (`editedAt`) where it was.
+// An open pull request's comment: on the pull request (`comment`), a review's
+// body in any state (`review`), or on a diff line (`review-comment`).
 export interface ReviewComment {
   kind: 'comment' | 'review' | 'review-comment'
   id: string
@@ -54,30 +30,21 @@ export interface ReviewComment {
   editedAt?: string
   url: string
 }
-// What `parseComments` reads: the pull request, its comments, and the
-// dependencies: every one the lockfiles its review holds to add that can be
-// reviewed and `lookup` doesn't pass, and the others still wanting reviews.
+// `dependencies`: those the pull request adds that `lookup` doesn't pass, and
+// the others still wanting reviews.
 export interface ParseCommentsInput { repository: string; number: number; comments: ReviewComment[]; dependencies: ReviewedDependency[] }
-// A review its comments make, by `user` (a GitHub login, one of their
-// authors'), of each of `dependencies`, with its verdict, as of `time` (when
-// it was made, an ISO date or milliseconds; that user's latest comment's
-// where none is told).
+// A review made in comments by `user` (an author's GitHub login), as of `time`
+// (ISO date or milliseconds; that user's latest comment's where absent).
 export interface CommentReview {
   user: string
   time?: string | number
   dependencies: { ecosystem?: 'npm'; name: string; version: string; integrity: string; patchHash?: string; status: ReviewVerdict }[]
 }
-// A version a dependency review is of, or compared it with: its package's
-// name, its version, the integrity and, where npm tells one, the shasum of
-// its tarball, each held to the tarball reviewed, and its patch's hash where
-// it is known (pnpm's patched dependencies').
+// A reviewed (or compared) version: its tarball's integrity and shasum, and its
+// patch's hash where known (pnpm's patched dependencies).
 export interface ReviewedVersion { name: string; version: string; integrity: string; shasum?: string; patchHash?: string }
-// One of one's own published dependency reviews, as `formatDependencyReviews`
-// is given it: the version it is of (`new`) and the one it compared it with
-// (`old`, none where it read its package whole); its verdict (`status`);
-// whether it read every file (`coverage`, `full`, else `partial`); its final
-// comment; each file's verdict and comment (`files`, of those with either);
-// by whom (`reviewer`, their GitHub login), and when it was published.
+// One of one's own published reviews: `old` is null where the whole package was
+// read; `files` holds only files with a verdict or comment; `reviewer` is a GitHub login.
 export interface DependencyReviewEntry {
   ecosystem: 'npm'
   old: ReviewedVersion | null
@@ -89,8 +56,7 @@ export interface DependencyReviewEntry {
   reviewer: string
   publishedAt: number
 }
-// What `formatDependencyReviews` formats: one's own reviews, never another's,
-// and the pull request whose versions they are of, where its copy asks.
+// Only one's own reviews, never another's.
 export interface FormatDependencyReviewsInput { reviews: DependencyReviewEntry[]; pullRequest?: { repository: string; number: number } }
 // A version to review a dependency against: of its package or another.
 export interface ReviewedBase { name: string; version: string }
@@ -108,11 +74,9 @@ const KEPT_MS = 60_000
 
 let registered: ReviewedDependencies | null = null
 let assembled = false
-// Each method's answers, apart.
 const answers = new WeakMap<object, Lru<{ at: number; value: unknown }>>()
 
-// Registers the host's reviewed dependencies, once, before the server is
-// assembled (init()): a server already assembled keeps what it was given.
+// Once, before init(): a server already assembled keeps what it was given.
 export function registerReviewedDependencies(reviewed: ReviewedDependencies): void {
   const optional = (method: unknown) => method === undefined || typeof method === 'function'
   if (typeof reviewed?.lookup !== 'function' || !optional(reviewed.base) || !optional(reviewed.parseComments) || !optional(reviewed.formatDependencyReviews)) {
@@ -125,15 +89,13 @@ export function registerReviewedDependencies(reviewed: ReviewedDependencies): vo
     ...reviewed.formatDependencyReviews ? { formatDependencyReviews: reviewed.formatDependencyReviews.bind(reviewed) } : {} }
 }
 
-// The reviewed dependencies registered, as a server takes them once it is
-// assembled; none registers after.
 export function assembledReviewedDependencies(): ReviewedDependencies | null {
   assembled = true
   return registered
 }
 
-// What `method` answers for each of `dependencies`, by their keys; one it
-// fails to answer for left out, and logged, as failing to `what`.
+// Answers kept per method for KEPT_MS; one it fails to answer is left out (so
+// unreviewed and counted `unasked`, or without base) and logged.
 async function askEach<T>(method: (dependency: ReviewedDependency) => Promise<T>, dependencies: Map<string, ReviewedDependency>, what: string): Promise<Map<string, T>> {
   const told = new Map<string, T>()
   const pending = [...dependencies]
@@ -155,15 +117,12 @@ async function askEach<T>(method: (dependency: ReviewedDependency) => Promise<T>
   return told
 }
 
-// Which of `dependencies`, by their keys, `lookup` passes, and how many it
-// failed to answer.
 export async function askReviewed(lookup: ReviewedDependencies['lookup'], dependencies: Map<string, ReviewedDependency>): Promise<{ passed: Set<string>; unasked: number }> {
   const told = await askEach(lookup, dependencies, 'answer')
   return { passed: new Set([...told].flatMap(([key, reviewed]) => reviewed === true ? [key] : [])), unasked: dependencies.size - told.size }
 }
 
-// The version `base` names to review each of `dependencies` against, by
-// their keys: none where it names no exact version of an npm package.
+// None where `base` names no exact version of an npm package.
 export async function askBases(base: NonNullable<ReviewedDependencies['base']>, dependencies: Map<string, ReviewedDependency>): Promise<Map<string, ReviewedBase>> {
   return new Map([...await askEach(base, dependencies, 'name a base')].flatMap(([key, one]) => isNpmPackageName(one?.name) && typeof one?.version === 'string'
     && isExactVersion(one.version) ? [[key, { name: one.name, version: one.version }] as const] : []))

@@ -3,11 +3,9 @@ import { setHydrationConflictResolver } from './client-sync.js'
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { resolveTriageConflicts } from './dialogs/triage-conflict-dialog.js'
 
-// The per-finding conflict dialog for triage-sync, whenever synced triage
-// disagrees per property with the user's unsynced local overlay: on a
-// report's attach, or a received chain (a peer's broadcast, or our own
-// first-sync catch-up). Its `context` picks the strings; the lookup gives
-// each finding's severity / file:line / description from `state.reports`.
+// Shown whenever synced triage disagrees with the user's unsynced local
+// overlay: on a report's attach, or a received chain (a peer's broadcast, or
+// our own first-sync catch-up). Its `context` picks the strings.
 const DIALOG_BUTTONS = { importedSideLabel: 'Apply from chain', applyButton: 'Apply' }
 const DIALOG_STRINGS = {
   attach: {
@@ -32,9 +30,7 @@ export function installHydrationConflictResolver() {
       return await resolveTriageConflicts(conflicts, lookup, DIALOG_STRINGS[context] ?? DIALOG_STRINGS.attach)
     } catch {
       // Another dialog is open, so the user can't pick: say local was kept
-      // (lest a chain catch-up silently override their view), then fall to
-      // triage-sync's null-keeps-local path. No "try again": the catch-up is
-      // passive, and local wins back to the chain on the next save.
+      // (lest a chain catch-up silently override their view); null keeps local.
       const n = conflicts.length
       const what = context === 'attach' ? 'A report attach' : 'A workspace sync'
       const recovery = context === 'attach'

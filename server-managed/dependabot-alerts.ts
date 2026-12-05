@@ -1,13 +1,6 @@
-// A repository's Dependabot alerts of npm's ecosystem, open or dismissed, as a
-// repository risk scan blends them into npm's advisories (repository-risk.ts),
-// a dismissed one with who dismissed it, when and why: GitHub's
-// `GET /repos/:repo/dependabot/alerts`, a page of 100 at a time, each found by
-// the cursor the one before's Link header names, MAX_PAGES at most. Asked with
-// the App's installation token, once the admin's own access to the repository
-// is found to let them see the alerts on GitHub (dependabot-access.ts): where
-// the installation hasn't Dependabot alerts: read, or the repository has them
-// off, that is thrown as its code, never GitHub's text, for the scan to tell
-// and go on.
+// A repository's npm Dependabot alerts, open or dismissed, for a repository risk
+// scan. Where the installation can't read them or the repository has them off,
+// that is thrown as its code, never GitHub's text, for the scan to tell and go on.
 import { isExactVersion, satisfies, validRange } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
 import { GithubApiError, githubUnreachable, throwGithubResponseError } from './github-errors.ts'
@@ -15,13 +8,9 @@ import { GITHUB_API, encodedPath, githubHeaders, repoApi } from './github-reques
 import { LOGIN, isId } from './github-values.ts'
 import type { LockedPackage } from './locked-packages.ts'
 
-// An alert, as GitHub has it: its `number` in its repository and its page
-// there (`url`, built, never fetched), the manifest or lockfile it is of
-// (`manifest`, from the repository's root), its package and advisory, the
-// versions it affects as GitHub writes them (`range`, `>= 1.0.0, < 1.2.6`)
-// and the first that isn't (`patched`), `dev` where GitHub tells the
-// dependency is only for development, and `dismissed` where it is: by whom,
-// when, why and what they said, or by one of the repository's rules (`auto`).
+// `url` is built, never fetched; `manifest` is from the repository's root;
+// `range` as GitHub writes it (`>= 1.0.0, < 1.2.6`), `patched` the first version
+// it spares; `dismissed.auto` where one of the repository's rules dismissed it.
 export interface DependabotAlert {
   number: number
   url: string
@@ -110,11 +99,9 @@ function nextPage(link: string | null): [string, string] | null {
   return after ? ['after', after] : page && /^\d{1,4}$/u.test(page) ? ['page', page] : null
 }
 
-// A page asked of GitHub: its alerts and the headers they came with. A 403
-// that isn't a rate limit is told as the alerts being off
-// (`dependabot-disabled`) or not to be read by the App's installation
-// (`dependabot-app-permission`), as a 404 is, the repository found just
-// before; the rest as githubJson tells them.
+// A 403 that isn't a rate limit, or a 404 (the repository was found just before),
+// is the alerts being off (`dependabot-disabled`) or unreadable by the token
+// (`dependabot-app-permission`).
 async function askPage(url: string, token: string, fetchImpl: typeof fetch, timeoutMs = PAGE_TIMEOUT_MS): Promise<{ alerts: unknown[]; link: string | null }> {
   const started = Date.now()
   let res: Response
@@ -137,13 +124,9 @@ async function askPage(url: string, token: string, fetchImpl: typeof fetch, time
   return { alerts: body, link: res.headers.get('link') }
 }
 
-// Whether GitHub lists `fullName`'s Dependabot alerts to `token`, a signed-in
-// user's own token of the App's user authorization (dependabot-access.ts), as
-// it does to anyone it lets see them: a security manager, or one whose custom
-// or organization role grants it, as well as one with write, where the App
-// may read them too. A 403 or 404 that isn't a rate limit is a no, but that
-// they are off (`dependabot-disabled`); the rest as askPage tells them. One
-// alert asked, never read.
+// Whether GitHub lists the alerts to a user's own token, as it does to anyone it
+// lets see them (a security manager or custom role too). Refusal is a no, unless
+// they are off (`dependabot-disabled`). One alert asked, never read.
 export async function listsAlerts(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<boolean> {
   try { await askPage(`${repoApi(fullName)}/dependabot/alerts?per_page=1`, token, fetchImpl, LISTED_TIMEOUT_MS) } catch (error) {
     if (error instanceof GithubApiError && error.message === 'dependabot-app-permission') return false
@@ -152,8 +135,7 @@ export async function listsAlerts(fullName: string, token: string, fetchImpl: ty
   return true
 }
 
-// `fullName`'s alerts in `states`, MAX_PAGES at most, in GitHub's order (the
-// newest first), and whether that is all of them.
+// In GitHub's order (newest first), and whether that is all of them.
 async function listAlerts(fullName: string, states: readonly string[], token: string, fetchImpl: typeof fetch) {
   const base = `${repoApi(fullName)}/dependabot/alerts`
   const alerts: DependabotAlert[] = []
@@ -172,11 +154,9 @@ async function listAlerts(fullName: string, states: readonly string[], token: st
   return { alerts, whole: false }
 }
 
-// `fullName`'s Dependabot alerts of npm's ecosystem, open or dismissed, as
-// `token`, the App's installation's (dependabot-access.ts), may see them, in
-// GitHub's order. Asked at once, but where they are more than a listing holds,
-// as newer dismissed ones would leave older open ones out, the open ones are
-// listed again on their own, and the dismissed ones had kept after them.
+// Where they are more than a listing holds, newer dismissed ones would leave
+// older open ones out: the open ones are then listed again on their own, and the
+// dismissed ones already read kept after them.
 export async function dependabotAlerts(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<DependabotAlert[]> {
   const all = await listAlerts(fullName, STATES, token, fetchImpl)
   if (all.whole) return all.alerts
@@ -185,10 +165,8 @@ export async function dependabotAlerts(fullName: string, token: string, fetchImp
   return [...open.alerts, ...all.alerts.filter(alert => alert.dismissed && !told.has(alert.number))]
 }
 
-// The versions of an alert's package that a lockfile it is of locks
-// (`packages`) and its range covers, GitHub's read as npm's semver reads its
-// own (`>= 1.0.0, < 1.2.6` as `>= 1.0.0 < 1.2.6`); none where it is of no
-// lockfile read, or its range is none semver reads.
+// The locked versions of the alert's package its range covers, GitHub's range
+// read by npm's semver (`>= 1.0.0, < 1.2.6` as `>= 1.0.0 < 1.2.6`).
 export function alertVersions(alert: Pick<DependabotAlert, 'name' | 'range'>, packages: readonly LockedPackage[] | undefined): string[] {
   const range = alert.range === undefined ? null : validRange(alert.range.replaceAll(',', ' '))
   if (!packages || range === null) return []

@@ -1,13 +1,6 @@
-// Jobs worked out each in a worker of its own, off the event loop
-// (npm-delta.ts, rename-diff.ts, type-only.ts): as many at once per process
-// as `active`, those waiting their turn past them as many as `waiting`, any
-// more refused (429 `busy`), each waiting until its deadline at most (504
-// `timeout`); a worker given until its deadline too, then terminated (504
-// `timeout`). One that can't start is refused (503 `unavailable`), and one
-// gone without an answer `accept` takes fails (422 `failed`), each as `error`
-// tells it; `what` names them in the log. A worker that told, before its
-// answer, one to settle for (`early`) fails in neither way: gone without its
-// own, its deadline come or its memory run out, it answers that.
+// Jobs each run in their own worker, off the event loop (npm-delta.ts, rename-diff.ts,
+// type-only.ts): `active` at once per process, up to `waiting` queued, more refused (429 `busy`).
+// Waiting and running both end at the deadline (504 `timeout`).
 import { Worker, type WorkerOptions } from 'node:worker_threads'
 
 export function workerTurns({ what, active, waiting, error: Failure, busy, timeout, failed }: {
@@ -15,8 +8,7 @@ export function workerTurns({ what, active, waiting, error: Failure, busy, timeo
 }) {
   let running = 0
   const queued: Array<() => void> = []
-  // A worker's turn, waited for behind those running until `deadline`; given
-  // up, it goes to the next one waiting.
+  // Waits for a turn until `deadline`; a timed-out waiter leaves the queue.
   async function turn(deadline: number): Promise<void> {
     if (running < active) { running++; return }
     if (queued.length >= waiting) throw new Failure(429, busy)
@@ -35,16 +27,13 @@ export function workerTurns({ what, active, waiting, error: Failure, busy, timeo
     else running--
   }
   return {
-    // `work` done in its turn, held till it settles.
     async inTurn<T>(deadline: number, work: () => Promise<T>): Promise<T> {
       await turn(deadline)
       try { return await work() } finally { done() }
     },
-    // The answer of a worker of `url`, as `accept` takes it, or null where
-    // it doesn't: settled once the worker is gone, so that its turn is given
-    // up only then. `early`, where given, is asked first of each thing the
-    // worker tells: the answer to settle for should it be gone before it
-    // tells its own, or null for what is its own, or anything else.
+    // Settles once the worker exits, so a turn holding it ends only then.
+    // `early` is asked first of each message: a fallback answer should the
+    // worker exit before its own, or null to pass the message to `accept`.
     run<T>(url: URL, options: WorkerOptions, accept: (told: unknown) => T | null, deadline: number, early?: (told: unknown) => T | null): Promise<T> {
       let worker: Worker
       try { worker = new Worker(url, options) } catch (err) {

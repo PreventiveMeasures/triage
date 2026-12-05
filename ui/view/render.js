@@ -67,23 +67,17 @@ function showReport() {
   dropZone.classList.add('hidden')
 }
 
-// The graph's raw inputs for the loaded reports (`prep`: the lazy
-// ui/graph.js builds the graph from it, keeping graph/data.js out of the
-// main bundle), or null with no tree. Per-report trees merge, so a
-// workspace canvas spans every report. Groups split by the triage tab on
-// screen BEFORE counting, so layout, stats and chip counts follow the
-// findings tab; package focus narrows the files to one package (their
-// findings from outside it still count), and `graph2.showAll` keeps clean
-// files.
+// The graph's raw inputs, or null with no tree (ui/graph.js builds it lazily,
+// keeping graph/data.js out of the main bundle). Groups are split by triage tab
+// before counting, so layout, stats and chip counts follow the findings tab.
 function buildGraph2Data() {
   const treeData = mergeReportsTree(state.reports)
   if (!treeData) return null
   const visibleGroups = getMergedGroups().filter((g) => groupState(g).commonTriage === state.shownTriage)
   const findingCounts = computeFindingCountsByFile(visibleGroups, state.severityMode)
   const transitiveCounts = computeTransitiveCounts(treeData, findingCounts)
-  // Per file, its findings' severities and mark colors (the chip counts and
-  // the canvas dim predicate, with the findings filter's union semantics),
-  // and each finding's pair, for Packages → Issues to count both at once.
+  // Per file: its findings' severities and mark colors (chip counts and the
+  // canvas dim predicate), and each finding's pair for Packages → Issues.
   const severitySets = new Map()
   const colorSets = new Map()
   const fileFindings = new Map()
@@ -107,9 +101,9 @@ function buildGraph2Data() {
   }
 }
 
-// Surgical refreshes of the open graph's panels (in the lazy module's
-// shadow DOM), keeping the canvas and its rAF / hover state alive across a
-// node click. No-ops when the graph was never opened this session.
+// Surgical refreshes of the open graph's panels, keeping the canvas and its
+// rAF / hover state alive across a node click. No-ops when the graph was
+// never opened this session.
 export function refreshGraph2Sidebar() {
   const mod = loadedGraphMod()
   const prep = mod && buildGraph2Data()
@@ -124,12 +118,9 @@ export function refreshGraph2TopPkgs() {
   if (prep) mod.refreshTopPkgs(prep)
 }
 
-// The header's `<repo-chip>` (view/repo-chip.js): read-only for the repo
-// every loaded report declares (ingest seeds each finding's
-// `_repoFallback` with it, so nothing is left to type); none in managed
-// mode, whose server owns the assignment; in a workspace, read-only for
-// the repo every finding shares; otherwise editable where some non-module
-// finding has no repo (`repoInputUseful`), else read-only for the shared one.
+// Read-only for the repo every loaded report declares; none in managed mode,
+// whose server owns the assignment; editable outside a workspace where some
+// non-module finding has no repo; else read-only for the shared one.
 function repoChipTemplate(repoInputUseful, knownRepo, declaredRepo) {
   if (declaredRepo) return html`<repo-chip url=${declaredRepo}></repo-chip>`
   if (isManagedUiMode()) return nothing
@@ -141,13 +132,9 @@ function repoChipTemplate(repoInputUseful, knownRepo, declaredRepo) {
 
 const MULTI_REPORT_STICKER = html`<svg class="file-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>`
 
-// The page header. The title is the workspace's, else the producer's where
-// every report names the same `source` (`Claude Security findings`, the
-// report library's word), else `Findings`; beside it the file chip (a
-// workspace's report count, or the branded click-to-copy filename), repo
-// chip, Files toggle and sync badge. Under it: the count of EVERY loaded
-// finding (trashed ones too, so it holds still as the trash toggles), a
-// severity bar by each group's primary tab, and the run-meta tags.
+// The title is the workspace's, else the producer's where every report names
+// the same `source`, else `Findings`. The count is of EVERY loaded finding
+// (trashed ones too, so it holds still as the trash toggles).
 function headerTemplate(mergedGroups, fileNames, repoInputUseful, knownRepo, treeFileCount) {
   const totalCount = mergedGroups.length
   const sources = new Set(state.reports.map((r) => r.source))
@@ -231,20 +218,9 @@ const differTip = (names) => names.length === 1
   : `${names.length} reports don't match their cloud copies. Click to re-check and bring them in line.`
 const workspaceBundles = (ws) => ws && Array.isArray(ws.bundles) ? ws.bundles : []
 
-// The sync-status badge in the title row, while sync is online
-// (`triageSync.status`). A report opened alone from a workspace shows one
-// chip: `differs`, `cloud`, or `local` (click to upload). A workspace shows
-// up to three chunks, each only when non-zero:
-//   - "N cloud": the full remote inventory, reports and bundles alike, so
-//     the total shows while discovery is still naming them; it opens the
-//     recovery dialog (re-check, repair, download what isn't local).
-//   - "N differ": copies that may differ in a way sync can't settle by
-//     itself, which would otherwise read as plain "cloud".
-//   - "M local": members on this device the remote lacks, by the
-//     synchronous `isInRemote`, so a peer's fresh upload doesn't flicker
-//     in; it opens the upload dialog.
-// Both counts zero hides it, but an empty workspace joined to a peer's
-// chain still shows "N cloud" to pull their reports down.
+// A lone report shows one chip (`differs`, `cloud`, or `local` to upload); a
+// workspace its non-zero cloud/differ/local counts. Local-only uses the
+// synchronous `isInRemote`, so a peer's fresh upload doesn't flicker in.
 function syncBadgeTemplate() {
   if (triageSync.status !== 'online' || !SYNC_BADGE_VIEWS.has(state.currentView)) return nothing
   const wsContext = resolveWorkspaceContext()
@@ -291,7 +267,6 @@ function syncBadgeTemplate() {
     localOnly.length > 0 && chunk('local', `${localOnly.length} local`, `${localOnly.length} items not yet uploaded — open upload dialog`,
       () => openUploadFromBadge({ workspaceId, items: localOnly })),
   ].filter(Boolean)
-  // A divider between each pair of chunks present.
   const divider = html`<span class="sync-badge-divider" aria-hidden="true"></span>`
   return html`<div
     class="report-sync-badge report-sync-badge-clickable"
@@ -300,10 +275,9 @@ function syncBadgeTemplate() {
   >${chunks.map((c, i) => (i === 0 ? c : html`${divider}${c}`))}</div>`
 }
 
-// The re-check the "differ(s)" signals open, already running. Given the
-// workspace's members on this device: the dialog offers to download the
-// remote reports NOT listed, so a single report's one-name list would
-// wrongly offer all the others.
+// Given the workspace's members on this device: the dialog offers to
+// download the remote reports NOT listed, so a single report's one-name list
+// would wrongly offer all the others.
 function openRecheckFor(workspaceId, mode, fileNames) {
   const ws = listWorkspaces().find((w) => w.id === workspaceId)
   const localFileNames = mode === 'single'
@@ -354,28 +328,15 @@ async function openUploadFromBadge({ workspaceId, items }) {
 // empty-set guards, so an empty one claims no flex `gap` slot.
 const anyCount = (counts, selected) => Object.values(counts).some((n) => n > 0) || selected.size > 0
 
-// The findings toolbar. Row one: view modes and sort, then the source,
-// confidence / outcome and annotation filters, the triage selector, and at
-// the end the export button, context filters and App lens. Row two: the
-// severity lens and chips, analyzer and repo dropdowns, mark colors and
-// the search with its "X of Y". Each control is offered only where it can
-// do something (what renderImpl found of the set); the self-gating
-// components (`<triage-selector>`, `<download-button>`) go in
-// unconditionally.
+// Each control is offered only where it can do something (what renderImpl
+// found of the set).
 function toolbarTemplate({ filteredCount, allCount, triageCounts, counts, colorCounts, analyzerSelect, repoOptions, showSource, hasAnyConfidence,
   hasAnyPriority, treeAvailable, hasMultipleFiles, isKanban, hasComment, hasIssue, hasFix, hasFlagged, hasDuplicates, hasCrossContext, hasAppStacked, showSecurity,
   hasCorrectedSeverity, revalidateOptions, showPartial, canDropLayer, canDetailLayer, canUpstreamLens, confirmedLocked }) {
-  // Graph replaces the whole body with the graph2 canvas (see render()).
   const viewModes = treeAvailable ? 'kanban,focus,table,list,grouped,graph' : 'kanban,focus,table,list,grouped'
-  // The confidence block shows for a range or an outcome to offer; an
-  // unscored finding disables the range but leaves the outcome dropdown
-  // usable (conf-filter.js). The App switch's stops: can-drop where taking
-  // the layer off hands a ruled-out finding back, can-detail where the app
-  // view folds rows or holds the partial line back; conflicts swap it for
-  // an inspection button. A workspace's stacked reports are where
-  // narrowing to one repo helps (a single report's repo is on the header
-  // chip); the severity lens shows while a correction exists, or while
-  // parked in 'original' so the reader can always flip back.
+  // An unscored finding disables the confidence range but leaves the outcome
+  // dropdown usable. The severity lens also shows while parked in 'original'
+  // so the reader can always flip back.
   return html`<div class="toolbar">
     <div class="toolbar-row">
       <view-mode-buttons modes=${viewModes}></view-mode-buttons>
@@ -458,20 +419,14 @@ let pendingTableItems = null
 // lands on the finding that shifted up into its slot — the next one.
 let prevFocusedIdx = 0
 
-// The <finding-table>, kept across renders as a plain child of the body's
-// static `.finding-table-slot` div, which Lit never touches: steady table
-// renders diff around it while the table, its rows' reactivity and the
-// list's scroll position survive. When a render drops the table view the
-// slot goes and the table disconnects; this keeps it for the next one.
+// Kept across renders as a plain child of the static `.finding-table-slot`
+// div, which Lit never touches, so the table's rows and scroll position
+// survive; it outlives the slot when a render drops the table view.
 let persistentFindingTable = null
 
-// One `<finding-card>` for a dedup group, the group a property: an
-// unchanged group is a no-op, so the keyed `repeat`s leave its card alone.
-// `data-gid` is what finding-link-nav.js finds a card by. `context`
-// ('focus' / 'kanban-detail') reflects for the card's shadow CSS; `lazy`,
-// for the list surfaces, builds its body only near the viewport
-// (view/lazy-render.js); `popup` picks the modal's marker sizing and
-// conflict outline.
+// The group is a property, so the keyed `repeat`s leave an unchanged card
+// alone; `data-gid` is what finding-link-nav.js finds a card by. `lazy`
+// builds the body only near the viewport (view/lazy-render.js).
 function findingCardPlaceholder(g, { inGroup = false, context = null, lazy = false, popup = false } = {}) {
   return html`<finding-card
     data-gid=${groupKey(g)}
@@ -502,17 +457,13 @@ const SEVERITY_LETTERS = {
   informational: 'i',
 }
 
-// The compact card's variants, each with the click hook events.js listens
-// for: the board's (`data-kanban-source`, draggable, opening the detail
-// modal), the dialog rail's (`data-kanban-select`) and the focus queue's
-// (`data-focus-select`), the last two sharing `.focus-side-card`'s look.
+// The compact card's variants: the board's, the dialog rail's and the focus
+// queue's, each with its own click hook for events.js.
 const CARD_LABELS = { 'kanban': 'Open details for', 'kanban-side': 'Show details for', 'focus': 'Focus on' }
 
-// The compact card: a severity letter chip, the title and file:line; the
-// full card opens in a modal. `active` (the focus queue's current card, or
-// the board card whose modal is open) draws the accent ring, which tracks
-// arrow-key navigation apart from DOM focus. The board hands over the
-// rollup it bucketed the card by (`groupSt`); the rail asks for its own.
+// `active` draws the accent ring, which tracks arrow-key navigation apart
+// from DOM focus. The board hands over the rollup it bucketed the card by
+// (`groupSt`); the rail asks for its own.
 function kanbanCardTemplate(g, opts = {}) {
   const { variant = 'kanban', active = false, expandedTrackLast = false } = opts
   const groupSt = opts.groupSt ?? groupState(g)
@@ -537,11 +488,9 @@ function kanbanCardTemplate(g, opts = {}) {
   // and label spell out the original.
   const sevCorrected = hasSeverityCorrection(activeTab) && state.severityMode !== 'original'
   const activeEntry = triageEntry(activeTab)
-  // The board card's one shortcut, a link winning over a comment
-  // (cardLinkFor: the manual fix, else the issue's pull request, else its
-  // duplicate, else the issue). A URL is a real link; a free-form fix or a
-  // comment reuses `.mark-fix` / `.mark-comment`, so events.js's dialog
-  // delegates pick the click up (the modal toggle skips `.kanban-action`).
+  // The board card's one shortcut, a link winning over a comment. A
+  // free-form fix or a comment reuses `.mark-fix` / `.mark-comment`, so
+  // events.js's dialog delegates pick the click up.
   const fix = cardLinkFor(activeTab, activeEntry)
   const comment = activeEntry?.comment ?? ''
   let action = nothing
@@ -621,10 +570,9 @@ function focusPlainText(content) {
   return focusPlain.parts
 }
 
-// The focus Code panel's lines: a sticky gutter of line numbers and the
-// source, Prism-highlighted where the language is supported. Every line of
-// the cited range is `.focus-code-line-active`; the panel's post-render
-// scroll (events.js) brings the first into view, so a span opens at its top.
+// Every line of the cited range is `.focus-code-line-active`; the panel's
+// post-render scroll (events.js) brings the first into view, so a span opens
+// at its top.
 function focusCodeLinesTemplate(code) {
   const { content, range, highlighted } = code
   const lineCount = content.split('\n').length
@@ -653,28 +601,19 @@ function findingHistoryButton(group) {
   </button>`
 }
 
-// The focus workbench: a finding-card in one pane and, when the analyzer's
-// bundle carries the file it cites, that source in another, the draggable
-// divider between them. The focus view's, and the kanban dialog's in
-// fullscreen, where the card's `Code` shortcut (the bundle overlay, ON TOP
-// of everything) is wanted INSTEAD of a panel: the 'focus' card context
-// drops that shortcut and sends evidence rows into the panel. `corner`
-// floats over the card pane's top-right (the dialog's controls) as a grid
-// item of `.focus-main`, so it neither scrolls with the card nor follows
-// the divider.
+// A finding-card beside the source it cites, when the bundle carries it.
+// `corner` (the dialog's controls) is a grid item of `.focus-main`, so it
+// neither scrolls with the card nor follows the divider.
 function focusMainTemplate(group, corner = nothing, popup = false) {
-  // `null` without a bundle code reference, `{ loading: true }` while the
-  // first load runs (render() follows its settle), else the source. The
-  // `focusCodeTick` read subscribes a tracked ancestor to those settles.
+  // The `focusCodeTick` read subscribes a tracked ancestor to the code
+  // load's settles.
   void state.focusCodeTick
   const code = getFocusCode(group)
-  // Where the panel has been for this finding: empty until the reader
-  // follows a reference elsewhere, so the back / forward pair isn't drawn
-  // on arrival.
+  // Empty until the reader follows a reference elsewhere, so the back /
+  // forward pair isn't drawn on arrival.
   const codeHistory = focusCodeHistory(group)
-  // The split as the divider's percentage (findings.css), bound every
-  // render so a committed drag survives one; the drag itself writes the
-  // property on this element rather than re-render per pointermove.
+  // The split is bound every render so a committed drag survives one; the
+  // drag itself writes the property rather than re-render per pointermove.
   return html`<div class=${code ? 'focus-main with-code' : 'focus-main'} style=${styleMap({ '--focus-split': String(state.focusSplit) })} data-gid=${groupKey(group)}>
       <div class="focus-pane focus-pane-card">
         <div class="focus-card-wrapper">
@@ -730,25 +669,13 @@ function codeHistoryNav(codeHistory) {
               </div>`
 }
 
-// The detail modal a kanban card opens. render()'s callers wrap
-// `state.kanbanPopoverGid` changes in a view transition, so the modal
-// morphs from its card (findings.css); the dim backdrop is a layer of its
-// own so its fade doesn't drag the modal's clip-path animation along.
-//
-// The board's `buckets` (key → groups, board order) back the same-column
-// rail beside the modal (`focusKey`'s, the open card's), docked to the
-// screen's right edge from 1400px up, and its header's picker, the way
-// across to another bucket. The rail draws a screen at a time
-// (view/kanban-rail.js): a column runs to thousands of cards. Its card
-// renderer is a new function each render, so the cards drawn repaint with
-// the board. Fullscreen (persisted, state.ts) stretches the modal over
-// everything but the rail and swaps the card for the focus workbench; the
-// history / expand / close cluster then moves to the card pane's corner.
+// The backdrop is its own layer so its fade doesn't drag the modal's
+// clip-path animation along. `buckets` back the same-column rail; its card
+// renderer is new each render, so the cards repaint with the board.
 function kanbanDetailTemplate(focusGroup, buckets = null, focusKey = null, preview = null) {
   if (!focusGroup && !preview) return nothing
   const groupSt = focusGroup ? groupState(focusGroup) : {}
   const full = state.kanbanDetailFullscreen
-  // A team's finding shows once its detail is in (managed-details.js).
   const waiting = focusGroup ? managedDetailsWaiting() : null
   const gid = focusGroup ? groupKey(focusGroup) : null
   // A triage state no column claims has no rail.
@@ -788,10 +715,8 @@ function kanbanDetailTemplate(focusGroup, buckets = null, focusKey = null, previ
         <span class="kanban-detail-side-pick">
           <select class="kanban-detail-side-select" data-kanban-column aria-label="Column to show">
             ${KANBAN_COLUMNS.map((c) => {
-              // Choosing a column opens its first finding, the rail coming
-              // along; an empty one is listed (its count answers "anything
-              // in Fixed yet?") but not selectable. `selected` is a
-              // PROPERTY: once used, a select's selectedness stops
+              // An empty column is listed but not selectable. `selected` is
+              // a PROPERTY: once used, a select's selectedness stops
               // following the attribute.
               const current = c.key === column.key
               const count = buckets.get(c.key).length
@@ -815,10 +740,8 @@ function kanbanDetailTemplate(focusGroup, buckets = null, focusKey = null, previ
   </div>`
 }
 
-// Table view: always flat, two columns while a row's details are open.
 // The rows are the persistent <finding-table>'s, appended by render() into
-// the static (binding-free) `.finding-table-slot`, whose foreign children
-// Lit leaves alone.
+// the static (binding-free) `.finding-table-slot`.
 function tableBody(filtered, selectedGroup) {
   const items = flatOrder(filtered)
   if (items.length === 0) return nothing
@@ -832,11 +755,9 @@ function tableBody(filtered, selectedGroup) {
     </div>`
 }
 
-// Focus view: one centered card, and an "up next" queue of compact cards
-// over the same filtered list. The finding is `state.focusGid` while it is
-// still listed, else the previous render's index (findingDetailGroup), so
-// a triage moves the queue forward; that pick is never written back, so
-// the reader's own can re-surface when the filter brings it back.
+// The finding is `state.focusGid` while it is still listed, else the
+// previous render's index (findingDetailGroup), so a triage moves the queue
+// forward.
 function focusBody(filtered, selectedGroup) {
   if (filtered.length === 0) return nothing
   const focusedIdx = filtered.indexOf(selectedGroup)
@@ -866,12 +787,9 @@ const KANBAN_COLUMNS = [
   { key: 'ignored',    label: 'Ignored' },
 ]
 
-// Kanban: a column per triage bucket (`commonTriage`, null = Untriaged),
-// over every bucket at once (renderImpl skips `state.shownTriage` for it).
-// Cards drag between columns ([data-kanban-source] / [data-kanban-target],
-// events.js); a header's toggle gives its column the whole board. The open
-// card's modal lives in this template, so leaving the view unmounts it.
-// `groupStates` holds the rollups renderImpl read this render.
+// A column per triage bucket (null = Untriaged); the open card's modal lives
+// in this template, so leaving the view unmounts it. `groupStates` holds the
+// rollups renderImpl read this render.
 function kanbanBody(filtered, selectedGroup, groupStates) {
   const buckets = new Map(KANBAN_COLUMNS.map((c) => [c.key, []]))
   const stateOf = (g) => groupStates.get(g) ?? groupStates.set(g, groupState(g)).get(g)
@@ -916,10 +834,8 @@ function kanbanBody(filtered, selectedGroup, groupStates) {
     ${kanbanDetailTemplate(selectedGroup, buckets, selectedGroup && (stateOf(selectedGroup).commonTriage ?? 'untriaged'))}`
 }
 
-// Grouped by file — a dedup group's tabs share one file (dedup runs per
-// file hash), and so do their `repo.github` and `_repoFallback`, so the
-// first group's primary tab links the header. Files alphabetically under
-// the file sort, else by first appearance.
+// A dedup group's tabs share one file (dedup runs per file hash) and repo,
+// so the first group's primary tab links the header.
 function groupedBody(filtered) {
   const byFile = Map.groupBy(filtered, (g) => primaryTab(g).file)
   const fileKeys = state.sortBy === 'file' ? [...byFile.keys()].toSorted() : [...byFile.keys()]
@@ -938,10 +854,8 @@ function groupedBody(filtered) {
   })}`
 }
 
-// Flat list: each group in a `.flat-group` card under a location header
-// carrying the active tab's full line row (file · line · export · run
-// meta); `:host([in-group]) .line-row` hides the card's own. Print flips
-// both for groups with duplicates (.multi-case, styles/print.css).
+// Each group under a location header carrying the active tab's line row;
+// `:host([in-group]) .line-row` hides the card's own.
 function flatBody(filtered) {
   const items = flatOrder(filtered)
   return html`${repeat(items, groupKey, (g) => {
@@ -961,16 +875,14 @@ function flatBody(filtered) {
   })}`
 }
 
-// The findings tab's body for the view mode (`applySorting` has ordered
-// `filtered`); list, and anything else, is the flat one.
+// List, and anything else, is the flat body.
 const BODIES = { table: tableBody, focus: focusBody, kanban: kanbanBody, grouped: groupedBody }
 function findingsBodyTemplate(filtered, selectedGroup, groupStates) {
   return (BODIES[state.viewMode] ?? flatBody)(filtered, selectedGroup, groupStates)
 }
 
 // The bundle source viewer overlay, in a top-level slot (index.html) so it
-// pops over any view and survives #report's rebuilds; the finding-card's
-// `[Code]` shortcut opens it by setting `state.bundleSourceFile`.
+// pops over any view and survives #report's rebuilds.
 function mountBundleSourceOverlay() {
   if (state.bundleSourceFile) ensureBundleSources().catch(() => {})
   const slot = document.querySelector('#bundle-source-overlay-slot')
@@ -997,8 +909,7 @@ function ensureReportSlots(...ids) {
 }
 const ensureReportSlot = (id) => ensureReportSlots(id)[0]
 
-// A view painted whole into its slot of #report: `build()` its template
-// (none skips the paint), shown under `title`.
+// A view painted whole into its slot of #report; no template skips the paint.
 function paint(slotId, build, title) {
   const slot = ensureReportSlot(slotId)
   const template = build()
@@ -1007,10 +918,9 @@ function paint(slotId, build, title) {
   document.title = title
 }
 
-// A team's or a report's triage loading (ingest.js switchToManagedTeam):
-// the status mid-page. A team's sits under its header, Findings selected,
-// as its findings will, so moving there from another of its tabs keeps the
-// header in place.
+// A team's loading status sits under its header, Findings selected, as its
+// findings will, so moving there from another of its tabs keeps the header
+// in place.
 export function renderTriageLoading(teamId = null) {
   const team = teamId == null ? null : state.managedTeams.find(t => t.id === teamId)
   const context = team ? workspaceContent({ currentWorkspace: `managed-team:${team.id}`, currentManagedTeam: team.id,
@@ -1026,20 +936,18 @@ export function renderEmptyWorkspace() {
   showReport()
 }
 
-// The views painted whole into a slot of their own, by `state.currentView`:
-// paint()'s arguments off the state, or none where there is nothing to paint.
+// paint()'s arguments by `state.currentView`, or none where there is
+// nothing to paint.
 const PAINTED_VIEWS = {
-  // A lockfile dropped in local or e2e mode (lockfile-drop.js), never saved.
+  // A lockfile dropped in local or e2e mode, never saved.
   lockfile: ({ droppedLockfile: lockfile }) => lockfile && ['dropped-lockfile-slot', () => renderDroppedLockfile(lockfile), `Triage — ${lockfile.name}`],
   reviews: () => ['dependency-reviews-slot', () => withCompare(() => html`<dependency-review-list .session=${state.managedSession}></dependency-review-list>`), 'Triage — my reviews'],
   profile: () => ['managed-profile-slot', () => html`<managed-profile .session=${state.managedSession} .linkError=${state.profileLinkError}></managed-profile>`, 'Triage — profile'],
-  // The npm viewer's lookup page; a package it opens shows as a bundle, its
-  // header already while it opens, in the slot it then shows in.
+  // A package opening shows in the bundles slot it will then show in.
   npm: ({ npmOpening: opening }) => opening
     ? ['bundles-slot', () => renderNpmOpening(opening), `Triage — ${npmPackageInput(opening.name, opening.spec)}`]
     : ['npm-slot', () => renderNpmLookup(), 'Triage — npm packages'],
-  // A repository's directory opening, or why it didn't; once open it shows
-  // as a bundle, in the same slot.
+  // Once open, a repository's directory shows as a bundle in the same slot.
   'repository-code': ({ repositoryCodeOpening: opening }) =>
     ['bundles-slot', () => opening && renderRepositoryCodeOpening(opening), `Triage — ${opening?.repo ?? 'code'}`],
   // A pull request's changes (repository-pull.js), in Compare's own bundle,
@@ -1051,21 +959,16 @@ const PAINTED_VIEWS = {
   // (bundle-finding-index.js), not `state.reports`.
   packages: () => ['packages-slot', renderPackagesView, 'Triage — packages'],
   repositories: () => ['repositories-slot', renderRepositoriesView, 'Triage — repositories'],
-  // A links file: which findings it ties together and which reports hold
-  // them (render-links.js). It carries no findings, so `state.reports` stays
-  // empty while it is up. The sync badge is built here, from the workspace /
-  // remote state this module holds: a links file is a workspace member
-  // like any other.
+  // A links file carries no findings, so `state.reports` stays empty while
+  // it is up; it is a workspace member like any other, hence the sync badge.
   links: ({ currentLinks }) => currentLinks && ['links-slot', () => {
     const preview = getLinksPreview()
     return html`${renderLinksView(syncBadgeTemplate())}${preview ? kanbanDetailTemplate(preview.group, null, null, preview) : nothing}`
   }, `Triage — ${currentLinks.name}`],
 }
 
-// The managed admin pages, each a <managed-admin-*> element of the lazily
-// loaded admin bundle that fetches and paints itself (the sidebar gates
-// them by role), by view: its tag's suffix and the title's word. Each
-// renders into `${view}-slot`.
+// The managed admin pages by view: the <managed-admin-*> tag's suffix and
+// the title's word.
 const ADMIN_VIEWS = {
   'manage-deduplication': ['deduplication', 'deduplication'],
   'manage': ['home', 'manage'],
@@ -1090,7 +993,6 @@ function leaveTrees() {
 const loadingTemplate = what => html`<p class="triage-loading" role="status">Loading ${what}…</p>`
 const DETAILS_FAILED = 'Could not load finding details. Open the team again to retry.'
 
-// The findings' empty-state lines.
 const notice = (style, text) => html`<p style=${styleMap(style)}>${text}</p>`
 const MUTED = { color: 'var(--muted)', margin: '1rem 0' }
 const GREEN = { color: 'var(--green)' }
@@ -1110,8 +1012,7 @@ const analyzerRank = (a) => {
 
 // `compute`'s last answer, kept while it is called with the same keys (by
 // identity): render asks these of every finding on every draw, and what
-// they read never changes for the same keys — a report once ingested,
-// getMergedGroups' array until the set, a lens or the links change.
+// they read never changes for the same keys.
 function memoized(compute) {
   let keys = null
   let value
@@ -1130,10 +1031,8 @@ function memoized(compute) {
 const mergedRowFacts = (mergedGroups) => rowFacts(mergedGroups, depsDirName(), revalidationShown())
 const rowFacts = memoized((mergedGroups) => {
   const findings = mergedGroups.flat()
-  // Analyzers and models off the merged rows, not the triage bucket's, so
-  // the lists hold still as the reader changes bucket. A revalidation
-  // pass's own row gives its model to the Validation model column (filters.js
-  // matchesValidationModel), which only App mode, holding those rows, offers.
+  // Off the merged rows, not the triage bucket's, so the lists hold still as
+  // the reader changes bucket.
   const analyzerSet = new Set()
   const modelSet = new Set()
   const validationModelSet = new Set()
@@ -1150,9 +1049,7 @@ const rowFacts = memoized((mergedGroups) => {
     hasAnyPriority: priorityApplies(mergedGroups),
     hasAnyModulesPath: findings.some((f) => isModule(f.file)),
     hasAnySourcePath: findings.some((f) => !isModule(f.file)),
-    // A single file has nothing to reorder at the file level.
     hasMultipleFiles: findings.some((f) => f.file !== findings[0].file),
-    // The repo input helps only a non-module finding without a repo.
     repoInputUseful: findings.some((f) => !f.repo?.github && !isModule(f.file)),
     knownRepo: perFindingRepos.size === 1 ? [...perFindingRepos][0] : null,
     analyzerSet, modelSet, validationModelSet,
@@ -1163,9 +1060,8 @@ const rowFacts = memoized((mergedGroups) => {
   }
 })
 
-// What the detail stop of the App switch would hand back (canDetailLayer
-// in renderImpl), read raw off the revalidation layer's rows
-// (getRevalidationGroups' array, the same until the set or the links change).
+// What the detail stop of the App switch would hand back, read raw off the
+// revalidation layer's rows.
 const detailLayerFacts = memoized((groups, workspace) => {
   let hasFoldedRows = false
   let hasPartialRow = false
@@ -1192,8 +1088,7 @@ const detailLayerFacts = memoized((groups, workspace) => {
 })
 
 // While a team's board is drawn from a copy leaving rows out, what those
-// rows tell the view offers beside its App view (managed-details.js
-// managedDetailsLens), in place of what its rows on hand would.
+// rows tell the view offers, in place of what its rows on hand would.
 const teamLens = () => state.currentWorkspace ? managedDetailsLens() : null
 
 const droppableLayer = memoized(() => canDropRevalidation(state.reports))
@@ -1202,9 +1097,8 @@ function loadedCanDropRevalidation() {
   return lens ? lens.drop : droppableLayer(...state.reports)
 }
 
-// Whether any loaded finding is upstream code, its stamps settled first —
-// keyed by the deps dir as well, which alone the stamps follow (format.js
-// stampUpstreamFindings): with neither changed, the walk would write nothing.
+// Whether any loaded finding is upstream code, its stamps settled first;
+// keyed by the deps dir too, which alone the stamps follow.
 const upstreamFacts = memoized(() => {
   if (stampUpstreamFindings(state.reports)) clearMergedGroups()
   return state.reports.some((r) => (r.groups ?? []).some((g) => g.some((f) => f.isUpstream)))
@@ -1214,29 +1108,19 @@ function loadedUpstream() {
   return teamLens()?.upstream ?? value
 }
 
-// The header's run-meta chips. Every field they read is the report's own,
-// copied onto its findings at ingest (@preventive/report inheritReportMeta),
-// a team report's filled in with its findings' detail (managed-details.js).
+// The header's run-meta chips; a team report's fields fill in with its
+// findings' detail, hence the managedDetailsWaiting() key.
 const analyzerTags = memoized((single) => buildAnalyzerTags(state.reports.flatMap((r) => r.groups.flat()),
   single ? COMBO_FIELDS.filter(f => f !== 'type') : COMBO_FIELDS))
 const loadedAnalyzerTags = (single) => analyzerTags(single, managedDetailsWaiting(), ...state.reports)
 
-
 // The revalidation mode a CONFLICT took away, held until the set carrying
-// it is gone: this module's bookkeeping between renders, not view state.
+// it is gone.
 let modeBeforeConflict = null
 
-// Settle the App layer for the loaded set, before anything reads a
-// `revalidate` value (format.js configureRevalidation); returns whether the
-// switch is offered. A set it isn't offered for goes back ONTO the layer
-// (off would only drop the pass's own rows, with no control to bring them
-// back); a set whose reports CONTRADICT each other about the pass comes off
-// it and stays off, as dedup would keep whichever copy loaded first — the
-// mode it took away is given back on leaving that set. `held` where the
-// reports are a team board's copy leaving out rows App mode doesn't show
-// (managed-details.js managedDetailsFolded): rows that could tell whether
-// the layer can come off, or an upstream lens has ground, may be among
-// them, so the reader's lens stays as they had it.
+// Settle the App layer before anything reads `revalidate`; returns whether the
+// switch is offered. A set whose reports contradict comes off it until left;
+// `held` keeps the lens for a team board's copy, which may lack deciding rows.
 export function configureReportRevalidation({ held = false } = {}) {
   const conflicted = state.revalidateConflicts.size > 0
   const canDropLayer = !conflicted && loadedCanDropRevalidation()
@@ -1265,13 +1149,9 @@ export function configureReportRevalidation({ held = false } = {}) {
 // from, so a re-render that can't change the canvas keeps it.
 let bundleGraphAttachment = null
 
-// The bundle Graph tab: the findings graph's canvas fed bundle-synthesised
-// data, into the slot render-bundle.js emits. The first open loads the lazy
-// ui/graph.js (attachGraphLayout renders the host, then refreshes its
-// panels and wires the canvas). With Issues off the canvas draws no
-// findings, so a re-render that leaves this bundle's view alone changes at
-// most the topbar's Issues switch: the live canvas stays and the host only
-// takes its new options. View switches tear it down (cleanupGraph2).
+// With Issues off the canvas draws no findings, so a re-render that leaves
+// this bundle's view alone keeps the live canvas and only hands the host its
+// new options.
 function renderBundleGraph(details) {
   const graphSlot = document.querySelector('#bundle-graph-slot')
   if (!graphSlot) return
@@ -1308,23 +1188,15 @@ function renderBundleGraph(details) {
 function renderImpl() {
   if (!getLinksPreview()) closeLinksPreview()
   mountBundleSourceOverlay()
-  // The deps dir (`node_modules`, else `dependencies`) before any helper
-  // consults it (isModule / packageOf / …), and the installs whose upstream
-  // a loaded finding names at a commit (format.js evidenceUrl).
+  // The deps dir before any helper consults it (isModule / packageOf / …).
   configureDepsDir(state.reports)
   configureDependencyRepos(state.reports)
   if (migrateLoadedIgnores()) queueMicrotask(() => { void saveTriage() })
-  // With the dir settled, upstream code is stamped (idempotent, and kept for
-  // the set and the dir). The upstream lens is offered wherever the SET
-  // holds such a finding — read off the reports, not the groups the lens
-  // itself left drawn, or it would take its own ground away.
+  // Read off the reports, not the groups the upstream lens itself left
+  // drawn, or it would take its own ground away.
   const canUpstreamLens = loadedUpstream()
-  // The App layer's mode, settled before anything reads a `revalidate`
-  // value (group.js reads `state.showRevalidation` itself, as getMergedGroups
-  // is reachable outside a render).
   const canDropLayer = configureReportRevalidation({ held: Boolean(managedDetailsFolded()) })
-  // The paint-only views, which need no loaded report; one with nothing to
-  // paint leaves for the findings.
+  // A paint-only view with nothing to paint leaves for the findings.
   const painted = PAINTED_VIEWS[state.currentView]
   const toPaint = painted?.(state)
   if (toPaint) return paint(...toPaint)
@@ -1337,7 +1209,6 @@ function renderImpl() {
     document.title = context ? `${context.title} — ${kind}` : `Triage — ${kind}`
     return
   }
-  // The bundles list paints from `state.bundles` (cached by the sidebar).
   // The last bundle deleted between renders drops back to the findings.
   if (state.currentView === 'bundles' && !state.bundles?.length) state.currentView = 'findings'
   if (state.currentView === 'bundles') {
@@ -1347,8 +1218,7 @@ function renderImpl() {
     const details = state.bundleDetails
     const bundleOpen = state.selectedBundle && details && (details.json || details.bundle)
     if (bundleOpen && state.bundleDetailsTab === 'graph') renderBundleGraph(details)
-    // The terminal, in its tab or the Code tab's pane: attaching is
-    // idempotent per bundle, so tab flips keep the running shell.
+    // Attaching is idempotent per bundle, so tab flips keep the running shell.
     if (bundleOpen && !details.metadataOnly
         && (state.bundleDetailsTab === 'terminal' || state.bundleDetailsTab === 'code' && state.bundleCodeTerminal)) {
       const terminalSlot = document.querySelector('#bundle-terminal-slot')
@@ -1402,8 +1272,8 @@ function renderImpl() {
         el.showTriageComparison = openTriageComparisonDialog
       }
       configure(el)
-      // Nested pickers get the installer too: pointer transitions inside
-      // their shadow root are trimmed before reaching this outer one.
+      // Pointer transitions inside nested pickers' shadow roots are trimmed
+      // before reaching this outer one.
       if (state.currentView === 'manage-bundles') el.installTooltips = installTooltips
       slot.append(el)
       // The admin bundle is its own esbuild entry (no code splitting), so it
@@ -1419,19 +1289,16 @@ function renderImpl() {
     document.title = `Triage — ${word}`
     return
   }
-  // Sync / presence notifications can render between clearing the reports
-  // and a navigation's load finishing, as can a team's whole reports being
-  // ingested in place of its board's copy (managed-details.js): the current
+  // Notifications can render between clearing the reports and a
+  // navigation's load finishing (or mid team-details swap): the current
   // surface stays until the navigation replaces it.
   if (state.reports.length === 0 || managedDetailsReplacing()) {
     if (state.reports.length === 0 && state.currentWorkspace && document.querySelector('#empty-workspace-slot')) renderEmptyWorkspace()
     return
   }
-  // Every loaded report's dedup groups, merged. The triage bucket splits
-  // here, not in applyFilters, so the "X of Y" counter and the stats are
-  // the bucket's; kanban shows every bucket as a column. One groupState
-  // pass (the priciest per-group helper) tallies the triage selector's
-  // counts too; a conflict group counts as live.
+  // The triage bucket splits here, not in applyFilters, so the "X of Y"
+  // counter and the stats are the bucket's. One groupState pass (the
+  // priciest per-group helper) tallies the triage selector's counts too.
   const mergedGroups = getMergedGroups()
   const isKanban = state.viewMode === 'kanban'
   const triageCounts = { inprogress: 0, fixed: 0, invalid: 0, deleted: 0, ignored: 0 }
@@ -1447,9 +1314,7 @@ function renderImpl() {
   // The Confirmed lock needs the same ruled-out evidence as the opening
   // filters, though a workspace removed those copies before its rows merged.
   Object.defineProperty(allGroups, 'ruledOutIds', { value: mergedGroups.ruledOutIds })
-  // Over the whole loaded set: whether any finding carries each annotation
-  // (comment / issue / fix / flag chips) or a severity correction (the
-  // corrected / original lens).
+  // Over the whole loaded set, not the bucket.
   let hasComment = false, hasFix = false, hasFlagged = false, hasIssue = false
   let hasCorrectedSeverity = false
   for (const g of mergedGroups) {
@@ -1464,11 +1329,9 @@ function renderImpl() {
       if (e.flagged === true) hasFlagged = true
     }
   }
-  // Unlike the annotation chips, these filters go (and their selection
-  // with them) once no qualifying row remains. Duplicates is report-only;
-  // cross-context rows are offered outside App mode and App-stacked ones
-  // in it, each tested on the tabs the lens left; security needs rows on
-  // both sides, tested before filters so a side can't hide its own toggle.
+  // Unlike the annotation chips, these filters go (and their selection with
+  // them) once no qualifying row remains. Security is tested before filters
+  // so a side can't hide its own toggle.
   const duplicateIds = reportDuplicateIds()
   const hasDuplicates = mergedGroups.some((g) => g.some((f) => duplicateIds.has(f.id)))
   if (!hasDuplicates) state.filterDuplicates = ''
@@ -1478,11 +1341,8 @@ function renderImpl() {
   if (!hasAppStacked) state.filterAppStacked = ''
   const showSecurity = hasSecurityContrast(allGroups)
   if (!showSecurity) state.filterSecurity = ''
-  // The `revalidate` values on screen, which decide the outcomes the
-  // dropdown offers (REVALIDATE_FILTERS), over the bucket the reader is in
-  // like the confidence range it shares a block with: walking into a bucket
-  // nothing was stamped for hands back the range rather than a list
-  // filtered to nothing.
+  // Over the bucket the reader is in: walking into a bucket nothing was
+  // stamped for hands back the range rather than a list filtered to nothing.
   const revalidateKinds = new Set()
   for (const g of allGroups) {
     for (const f of g) {
@@ -1490,11 +1350,8 @@ function renderImpl() {
       if (kind) revalidateKinds.add(kind)
     }
   }
-  // What the switch's DETAIL stop would hand back — rows the simplified
-  // app view folds under the pass's (group.js drawnTabs), partial stamps for
-  // the chip inside Confirmed — asked of the set, RAW past the layer's
-  // gate: gated, both would go empty at the switch's code stop and the
-  // control would resize itself mid-click.
+  // Asked RAW past the layer's gate: gated, these would go empty at the
+  // switch's code stop and the control would resize itself mid-click.
   const lens = teamLens()
   const { hasFoldedRows, hasPartialRow, hasRuledOutRow } = lens ? { hasFoldedRows: lens.detail, hasPartialRow: false, hasRuledOutRow: false }
     : detailLayerFacts(getRevalidationGroups(), Boolean(state.currentWorkspace))
@@ -1505,15 +1362,6 @@ function renderImpl() {
   // Controls the reader can't act on usefully are hidden, and their filter
   // state forced back to its no-op value, so a filter left set by a
   // previous report can't silently hide findings.
-  //
-  // The confidence range is a live control over the rows on screen
-  // (filters.js rangeApplies, which the opening auto-tune reads too): every
-  // row needs a spot on the 0–10 scale — a real `confidence`, the
-  // `critical: true` flag (NOT severity 'critical'), or another producer's
-  // row, which carries no confidence because its producer emits none and so
-  // reads as 10 — and a set of nothing but unscored rows doesn't establish
-  // one. Per finding, not per report, and over `allGroups` (the bucket on
-  // screen) so it is status-aware for free.
   const visibleAllGroups = allGroups.map(drawnTabs).filter((g) => g.length > 0)
   const hasAnyConfidence = visibleAllGroups.length > 0 && rangeApplies(visibleAllGroups)
   const {
@@ -1521,9 +1369,7 @@ function renderImpl() {
     analyzerSet, modelSet, validationModelSet, analyzerOptions, modelOptions, validationModelOptions, runFiltersShown,
   } = mergedRowFacts(mergedGroups)
   // An analyzer / model no longer present, or whose column stopped varying
-  // (the panel omits it then, leaving a vacuous selection no row can
-  // clear), would keep the list narrowed: clear it. The validation model's
-  // column shows with a single value too, wherever the dropdown does.
+  // (the panel omits it then), would keep the list narrowed: clear it.
   if (state.filterAnalyzer && (!analyzerSet.has(runFilterValue(state.filterAnalyzer, NULL_ANALYZER_SENTINEL)) || analyzerSet.size < 2)) state.filterAnalyzer = ''
   if (state.filterModel && (!modelSet.has(runFilterValue(state.filterModel, NULL_MODEL_SENTINEL)) || modelSet.size < 2)) state.filterModel = ''
   if (state.filterValidationModel && (!validationModelSet.has(runFilterValue(state.filterValidationModel, NULL_MODEL_SENTINEL)) || !runFiltersShown)) {
@@ -1531,8 +1377,7 @@ function renderImpl() {
   }
   // Likewise a revalidation outcome the set no longer reaches. Not
   // revalidated joins the outcomes only while the underlying findings are
-  // on screen — the simplified view folds them under the pass's row — and
-  // some row there carries no outcome; leaving the detail stop clears it.
+  // on screen and some row there carries no outcome.
   const revalidateOptions = reachableRevalidateFilters(revalidateKinds,
     underlyingFindingsShown() && allGroups.some(isUnrevalidatedGroup))
   if (state.filterRevalidate && !revalidateOptions.some((o) => o.value === state.filterRevalidate)) {
@@ -1540,26 +1385,21 @@ function renderImpl() {
   }
   const confirmedLocked = shouldLockConfirmed(allGroups)
   if (confirmedLocked) state.filterRevalidate = 'confirmed'
-  // The partial switch inside Confirmed (revalidate-filter.js) sorts the
-  // stamps on the analyzer's own rows, which only the DETAILED app view
-  // keeps on screen; a mode left set elsewhere would narrow Confirmed with
-  // no control saying so.
+  // The partial switch sorts stamps on the analyzer's own rows, which only
+  // the DETAILED app view keeps on screen; elsewhere a mode left set would
+  // narrow Confirmed with no control saying so.
   const showPartial = revalidateKinds.has('partial') && underlyingFindingsShown()
   if (!showPartial) state.filterPartial = ''
-  // The switch's detail stop, offered where it would change something: a
-  // property of the SET, so the control keeps its stops as the reader moves
-  // through them. Ruled-out rows count only outside a workspace, which
-  // drops them before its reports' rows merge (workspace-groups.js
-  // hideRuledOut), leaving the stop nothing to hand back.
+  // A property of the SET, so the control keeps its stops as the reader
+  // moves through them. A workspace drops ruled-out rows before its reports'
+  // rows merge, leaving the stop nothing to hand back.
   const canDetailLayer = canDropLayer
     && (hasFoldedRows || hasPartialRow || (!state.currentWorkspace && hasRuledOutRow))
   // The source / dependency lens needs both sides. App mode already speaks
-  // for App findings and the upstream view selects only dependencies, so
-  // both hide it (resetFilters runs only on a view's first report).
+  // for App findings and the upstream view selects only dependencies.
   const appModeActive = canDropLayer && state.showRevalidation !== false
   const showSource = !appModeActive && !state.upstreamOnly && hasAnyModulesPath && hasAnySourcePath
   if (!showSource && state.filterSources.size > 0) state.filterSources.clear()
-  // Sorts drop out of the dropdown with what they sort by.
   if (!hasAnyConfidence) {
     state.filterConfMin = 0; state.filterConfMax = 10
     if (state.sortBy === 'confidence-desc' || state.sortBy === 'confidence-asc') state.sortBy = 'severity'
@@ -1569,8 +1409,7 @@ function renderImpl() {
   }
   if (!hasMultipleFiles && state.sortBy === 'file') state.sortBy = 'severity'
 
-  // Severity / color stats count each surviving row once per value its
-  // visible tabs hold (App mode's folded source tabs excluded).
+  // Each surviving row counts once per value its visible tabs hold.
   const selectorGroups = applyScopeFilters(allGroups)
   const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
   const colorCounts = { red: 0, blue: 0, green: 0, gray: 0, none: 0 }
@@ -1579,8 +1418,7 @@ function renderImpl() {
     for (const sev of new Set(g.map((f) => displayedSeverity(f, state.severityMode)))) bump(counts, sev)
     for (const color of new Set(g.map((f) => triageEntry(f)?.color ?? 'none'))) bump(colorCounts, color)
   }
-  // Repository choices within the same selectors and lens; null is the
-  // no-repo bucket. A scope filter or workspace change can remove the pick.
+  // A scope filter or workspace change can remove the repo pick.
   const repoSet = repositoryFilterValues(selectorGroups)
   const repoOptions = [...repoSet].toSorted(nullLastCmp)
   if (state.filterRepo && !repoSet.has(runFilterValue(state.filterRepo, NO_REPO_SENTINEL))) state.filterRepo = ''
@@ -1588,20 +1426,15 @@ function renderImpl() {
   const filtered = applySorting(applyFilters(allGroups))
 
   // The Files view and the graph view mode need a tree of more than one
-  // file, merged across the loaded reports; stale state on a report swap
-  // falls back to the findings. A team's reports tell how many files their
-  // trees hold, the trees asked for once its graph or Files shows
-  // (managed-trees.js), loading meanwhile.
+  // file. A team's reports tell how many files their trees hold, the trees
+  // loaded once its graph or Files shows.
   const treeData = mergeReportsTree(state.reports)
   const treeFileCount = treeData ? Object.keys(treeData).length : state.reports.reduce((sum, r) => sum + (r.treeFiles ?? 0), 0)
-  const treesLoading = treeFileCount > 1 && !treeData && (state.currentView === 'files' || state.viewMode === 'graph')
-    && loadManagedTrees(loaded => { if (!loaded) leaveTrees(); render() })
   const treeAvailable = treeFileCount > 1
-  // A team's board is drawn before its findings have their detail; any
-  // other view mode waits for it, saying it is loading or that it never
-  // came, as does a lens other than App's where the board's copy folded
-  // rows under their App row, and where it holds only the rows its App view
-  // shows, any view but that one: the whole team's, on Confirmed
+  const treesLoading = treeAvailable && !treeData && (state.currentView === 'files' || state.viewMode === 'graph')
+    && loadManagedTrees(loaded => { if (!loaded) leaveTrees(); render() })
+  // A team's board is drawn before its findings have their detail; other
+  // views wait for it, as does a lens the board's copy can't serve
   // (managed-details.js).
   const appLens = revalidationShown() && !underlyingFindingsShown()
   const folded = managedDetailsFolded()
@@ -1613,7 +1446,6 @@ function renderImpl() {
 
   if (state.currentView === 'files') {
     const findingCounts = computeFindingCountsByFile(mergedGroups, state.severityMode)
-    // Lit diffs the tree in place (scroll and expand state kept).
     const [fHeader, treeSlot] = ensureReportSlots('header-slot', 'tree-view-slot')
     litRender(headerTpl, fHeader)
     litRender(treeData ? renderTreeView(treeData, findingCounts) : loadingTemplate('files'), treeSlot)
@@ -1622,10 +1454,6 @@ function renderImpl() {
     return
   }
 
-  // The findings body sits in a capped, left-aligned wrapper (the header
-  // spans the page); `.with-details` widens it for the table's list +
-  // details, and graph mode lifts the cap for the canvas, which brings the
-  // view-mode chooser into its own topbar instead of a toolbar above it.
   const tableWithDetails = state.viewMode === 'table' && state.tableSelectedGid && filtered.some((g) => groupKey(g) === state.tableSelectedGid)
   let g2DataForBody = null
   if (state.viewMode === 'graph' && treeData && !detailsWaiting) {
@@ -1639,12 +1467,8 @@ function renderImpl() {
   // Reset on every path, so a graph render can't reattach a stale list.
   pendingTableItems = null
 
-  // Outside graph mode, the toolbar, the empty-state line and the body, by
-  // slot. The empty-state line, `typeLabel` (analyzer-controlled) escaped
-  // by Lit: an empty bucket of a load with findings says they were all
-  // triaged. Kanban sits out the filters line: each empty column says it
-  // already, and as a flex child of `.with-kanban` the line would push the
-  // board down whenever a filter empties the view.
+  // Kanban sits out the filters line: each empty column says it already,
+  // and the line would push the board down whenever a filter empties it.
   const bodySlots = g2DataForBody ? null : {
     'toolbar-slot': toolbarTemplate({
       filteredCount: filtered.length, allCount: allGroups.length, triageCounts, counts, colorCounts, repoOptions,
@@ -1662,10 +1486,9 @@ function renderImpl() {
       : detailsWaiting ? html`<p class="triage-loading" role="status">${DETAILS_FAILED}</p>` : findingsBodyTemplate(filtered, selectedGroup, groupStates),
   }
 
-  // The chrome is rebuilt only when its shape changes (arrival from another
-  // view, or into / out of graph mode); within a shape every render diffs
-  // into the existing slots, so scroll, focus and the <finding-table>
-  // survive without capture-restore.
+  // The chrome is rebuilt only when its shape changes; within a shape every
+  // render diffs into the existing slots, so scroll, focus and the
+  // <finding-table> survive without capture-restore.
   const shape = bodySlots ? Object.keys(bodySlots) : ['findings-graph-slot']
   let headerSlot = document.querySelector('#header-slot')
   let wrapper = report.querySelector(':scope > .findings-content')
@@ -1683,9 +1506,8 @@ function renderImpl() {
     // Every slot drawn, `nothing` clearing what the last render left there.
     for (const [id, template] of Object.entries(bodySlots)) litRender(template, document.querySelector(`#${id}`))
   } else {
-    // Graph mode: the canvas, the view-mode chooser as an extra row of its
-    // own topbar, and the triage counts tallied above (in the main bundle,
-    // so the lazy graph bundle stays free of `groupState` / `state`).
+    // Triage counts are tallied here so the lazy graph bundle stays free of
+    // `groupState` / `state`.
     attachGraphLayout(document.querySelector('#findings-graph-slot'), g2DataForBody, {
       extraTopRow: html`<view-mode-buttons modes="kanban,focus,table,list,grouped,graph"></view-mode-buttons>`,
       triageCounts,
@@ -1693,9 +1515,8 @@ function renderImpl() {
     }, refreshGraph2Sidebar, refreshGraph2TopPkgs)
   }
 
-  // Hand the <finding-table> its rows and selection by property (object
-  // identity kept, no attribute round trip). It moves into the static slot
-  // only when that slot was rebuilt; steady renders update properties only.
+  // The table moves into the static slot only when that slot was rebuilt;
+  // steady renders update properties only.
   if (pendingTableItems) {
     const slot = report.querySelector('.finding-table-slot')
     if (slot) {

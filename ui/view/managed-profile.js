@@ -3,11 +3,9 @@ import { live } from 'lit/directives/live.js'
 import { chooseProfileAccounts, fetchProfile, getPreviewRole, unlinkGithubAccount } from './client-managed.js'
 import { knowProfile } from './github-users.js'
 
-// Where linking another GitHub account starts (server-managed/github-link-oauth.ts):
-// a top-level navigation to GitHub and back to this page.
+// A top-level navigation to GitHub and back to this page.
 const LINK_PATH = '/api/oauth/github/link'
 
-// Why GitHub's answer could not be linked, as the server names it on return.
 const LINK_ERRORS = {
   'github-account-own': 'That is the account you sign in with. On GitHub, pick or add the other account to link.',
   'github-account-registered': 'That GitHub account has signed in here before, so it is a user of its own and cannot be linked.',
@@ -18,8 +16,7 @@ const LINK_ERRORS = {
 
 const linkedDate = time => new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
-// The signed-in user's profile: their avatar and name, and the GitHub accounts
-// linked to theirs, which of them the displayed name and avatar come from. The
+// The displayed name and avatar can come from any linked GitHub account; the
 // login always stays the sign-in account's.
 export class ManagedProfile extends LitElement {
   static properties = { session: { attribute: false }, linkError: { attribute: false },
@@ -51,8 +48,6 @@ export class ManagedProfile extends LitElement {
       const avatarChanged = profile.avatarAccount !== this._profile?.avatarAccount
       if (avatarChanged) this._avatarRevision++
       this._profile = profile
-      // The account control shows the displayed name and avatar too, as
-      // does a repository's activity read before (github-users.js).
       knowProfile(this.session.id, profile, avatarChanged, unlinked)
       document.dispatchEvent(new CustomEvent('managed-profile-change', { detail: { userId: this.session.id, name: profile.name, avatarChanged } }))
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }

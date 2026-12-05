@@ -1,5 +1,4 @@
-/* Branded "sticker" file icons: the sheet in the brand color, the mark in a
-   contrasting fg; white / black sheets get a hairline so they don't blend
+/* Branded file icons; white / black sheets get a hairline so they don't blend
    in. Unscoped so the page header's file chip can reuse them. */
 :is(.file-icon, .report-logo) {
   &.brand-deepview { --brand-bg: #2563eb; --brand-fg: #fff; }

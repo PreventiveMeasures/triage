@@ -1,22 +1,14 @@
-// Managed uploads cross TLS-terminating proxies (Cloudflare, corporate
-// gateways) that would otherwise read report and bundle bytes in plaintext.
-// The server sends each session an X25519 public key; the browser seals every
-// upload to it with a fresh ephemeral key (X25519 → HKDF-SHA-256 →
-// AES-256-GCM), so the content key itself never crosses the proxy. Text is
-// gzipped before sealing; binary content is sealed as is.
-//
-// Sealed body: version(1) | flags(1) | ephemeral public key(32), then the
-// payload in 1 MiB segments, each sealed under nonce = big-endian segment
-// index with the last byte marking the final segment. The header is the HKDF
-// salt, so altering it changes the key. Segments bound browser memory for
-// large bundles, and their nonces reject reordered, truncated or extended
-// bodies. Every upload derives its own key, so counter nonces never repeat.
+// Managed uploads cross TLS-terminating proxies that would otherwise read them:
+// the browser seals each to the session's X25519 key with a fresh ephemeral one
+// (X25519 → HKDF-SHA-256 → AES-256-GCM). Text is gzipped before sealing.
 
 import { gunzipBytes } from '../gzip.js'
 import { encodeUtf8 } from '../utf8.js'
 
 // Set (to the format version) on a request whose body is sealed.
 export const UPLOAD_SEAL_HEADER = 'x-upload-encryption'
+// Body: version(1) | flags(1) | ephemeral public key(32), the header doubling
+// as the HKDF salt; then the content in 1 MiB segments.
 const VERSION = 1
 const FLAG_GZIP = 1
 const CURVE = { name: 'X25519' }
@@ -33,6 +25,8 @@ export function maxSealedBytes(maxBytes: number): number {
   return HEADER_BYTES + payload + TAG_BYTES * (Math.floor(payload / SEGMENT_BYTES) + 1)
 }
 
+// Big-endian segment index, the last byte marking the final segment, so
+// reordered, truncated or extended bodies fail to open.
 function nonce(index: number, final: boolean): Uint8Array<ArrayBuffer> {
   const iv = new Uint8Array(12)
   new DataView(iv.buffer).setUint32(7, index)

@@ -1,15 +1,6 @@
-// The "Download report" button's adapter: the viewer's facts (the findings
-// on screen, the reader's annotations, where locations link, each one's
-// report) handed to the report library's writer (@preventive/report
-// write-md.js); nothing about markdown lives here.
-//
-// The set is the on-screen one — the triage bucket narrowed by the
-// filters, over the MERGED groups, in the current sort — with the bucket
-// and filter descriptions from export-summary.js, so the file, its header
-// and the confirmation dialog agree. A filter that dialog dropped is
-// installed as an override around this call (events.js), and the header
-// describes the selection the file was written under.
-
+// The viewer's facts handed to @preventive/report's markdown writer. The set
+// is the on-screen one (bucket, filters, merged groups, sort), described as
+// export-summary.js does, so the file, its header and the dialog agree.
 import { listWorkspaces, state } from '#client/index.js'
 import { downloadBlob } from './dom.js'
 import { activeFilterDescriptions, exportBucketGroups, exportBucketLabel } from './export-summary.js'
@@ -18,16 +9,14 @@ import { commitUrl, commonPrefix, evidenceUrl, findingUrl, hasRevalidateField, h
 import { activeTabFor, findingRepoTarget, isIgnored, sortTabs, triageEntry, underlyingFindingsShown } from './group.js'
 import { writeMarkdown } from '@preventive/report'
 
-// The bucket's groups the selection lets through, in on-screen order, each
-// one's cases in its card's tab order (group.js sortTabs), so the
-// document's primary case is the card's; or only the card's active one.
+// Each group's cases in its card's tab order, so the document's primary case
+// is the card's; or only the card's active one.
 function visibleGroups(bucket, oneSamplePerGroup) {
   return applySorting(applyFilters(bucket)).map((g) => oneSamplePerGroup ? [activeTabFor(g)] : sortTabs(g))
 }
 
-// The answers only the viewer has: links as the card resolves them
-// (format.js, against the repo stamped at ingest), and annotations off
-// the triage entry — findings carry no `fix` or `comment` field, ever.
+// Links as the card resolves them, and annotations off the triage entry:
+// findings carry no `fix` or `comment` field, ever.
 const HOOKS = {
   annotation(f) {
     const entry = triageEntry(f)
@@ -48,10 +37,9 @@ const HOOKS = {
   report: (f) => f._reportName ?? null,
 }
 
-// The repository the document is about, the header repo chip's
-// precedence: what EVERY loaded report declares alike (one declaring none
-// disagrees too), else the one repo every own-source finding agrees on,
-// else the URL typed into the chip; none for genuinely mixed repos.
+// The header repo chip's precedence: what EVERY loaded report declares alike,
+// else the one repo every own-source finding agrees on, else the URL typed
+// into the chip; none for genuinely mixed repos.
 function documentRepo(reports, groups) {
   const declared = new Set(reports.map((r) => r.repo ?? null))
   const agreed = declared.size === 1 ? [...declared][0] : null
@@ -65,8 +53,7 @@ function documentRepo(reports, groups) {
   return null
 }
 
-// `.json` / `.md` / `.codex` say how a report arrived, not what it is
-// called.
+// `.json` / `.md` / `.codex` say how a report arrived, not what it is called.
 function stripReportExtension(name) {
   return name.replace(/\.(?:json|md|codex)$/iu, '')
 }
@@ -76,8 +63,7 @@ function currentWorkspace() {
   return listWorkspaces().find((w) => w.id === state.currentWorkspace) ?? null
 }
 
-// The document's H1: the workspace's name, a single report's own, or
-// what a batch of reports shares — the print button's title heuristic.
+// The print button's title heuristic.
 function documentTitle(reports, workspace) {
   if (workspace) return workspace.name
   const names = reports.map((r) => r.fileName)
@@ -86,21 +72,17 @@ function documentTitle(reports, workspace) {
   return prefix || `${names.length} reports`
 }
 
-// `shipped(f, row)` places a finding's evidence in a dependency where its
-// bundle records the package (focus-code.js bundleDependencyRepo), as the
-// card does; the caller hands it in, so this module loads no view code.
+// `shipped(f, row)` places evidence in a dependency where its bundle records
+// the package; the caller hands it in, so this module loads no view code.
 export function reportsToMarkdown({ oneSamplePerGroup = false, shipped = null } = {}) {
   const hooks = shipped ? { ...HOOKS, evidence: (row, f, i) => evidenceUrl(row, f, findingRepoTarget(f), i, (r) => shipped(f, r)) } : HOOKS
   const reports = state.reports
-  // The selection in force (the dialog's relaxed copy, else the toolbar's),
-  // the one visibleGroups' `applyFilters` reads: the header describes the
-  // pass that picked the findings.
+  // The selection in force (the dialog's relaxed copy, else the toolbar's).
   const fields = activeFilters()
   const bucket = exportBucketGroups()
   const groups = visibleGroups(bucket, oneSamplePerGroup)
   const workspace = currentWorkspace()
-  // The lens and the layer are named only where they change the document
-  // (a correction, a revalidation stamp in the loaded set).
+  // The lens and the layer are named only where they change the document.
   const loaded = reports.flatMap((r) => r.groups ?? [])
   const hasCorrections = loaded.some((g) => g.some(hasSeverityCorrection))
   const hasRevalidation = loaded.some((g) => g.some(hasRevalidateField))
@@ -114,9 +96,8 @@ export function reportsToMarkdown({ oneSamplePerGroup = false, shipped = null } 
       bucket: exportBucketLabel(),
       severityMode: hasCorrections ? state.severityMode : null,
       revalidation: hasRevalidation ? state.showRevalidation : null,
-      // Which app view built the groups: the simplified one (sortTabs)
-      // has folded the re-rated rows under the pass's, and the document
-      // says so. Null with the layer off, where the line reads "code view".
+      // The simplified view folds re-rated rows under the pass's, and the
+      // document says so. Null with the layer off.
       revalidationDetail: hasRevalidation && state.showRevalidation !== false
         ? underlyingFindingsShown()
         : null,
@@ -127,10 +108,8 @@ export function reportsToMarkdown({ oneSamplePerGroup = false, shipped = null } 
   }, hooks)
 }
 
-// The file's name, the print button's heuristic so a PDF and a markdown
-// of one view share it: the workspace's, a single report's (`.md` for its
-// extension), or a batch's common prefix; characters no filesystem takes
-// become hyphens.
+// The print button's heuristic, so a PDF and a markdown of one view share a
+// name; characters no filesystem takes become hyphens.
 export function targetFilename() {
   const workspace = currentWorkspace()
   const names = state.reports.map((r) => r.fileName)

@@ -10,11 +10,9 @@ function namedTrees(details) {
   return { stasis: details?.kind === 'stasis', files, trees }
 }
 
-// Trees two sides name apart for the same files: a side naming the second of
-// a pair and not the first, the other the first and not the second, has it
-// compared as the first. A static build names the Metro bundle's `bundle:metro`
-// and the rest `bundle`, as a capture names them `metro` and `run`: `bundle` is
-// `run` only where `bundle:metro` is `metro`, on the same side.
+// Trees two sides name apart for the same files, the second compared as the
+// first. A static build names `bundle:metro` and `bundle` what a capture names
+// `metro` and `run`: `bundle` is `run` only where `bundle:metro` is `metro`.
 const ALIASES = [['extra', 'add'], ['metro', 'bundle:metro']]
 function aliased(sides) {
   if (sides.length !== 2) return sides
@@ -57,16 +55,9 @@ function pairOf(scope) {
   } catch { return null }
 }
 
-// Use the union of named trees, each as its side is compared (aliased). A tree
-// absent from one stasis bundle contains no files there; falling back to all
-// files would invent additions/removals. A bundle that names no trees (a
-// sourcemap) is compared whole under any of them, as is one whose sole tree
-// holds all its files where the other names none of it (soleTree), its tree
-// left out. Where neither side is trivial and each names a tree the other
-// doesn't, the trees both name are offered, and each of the first side's own
-// paired with each of the second's (pairScope), labelled from the first to the
-// second. Unlike a single-bundle graph, retain a scope that includes every file
-// on one side.
+// A tree absent from one stasis bundle holds no files there: falling back to all
+// files would invent additions/removals. Where each side has trees the other
+// lacks, the shared trees and each cross-side pair (pairScope) are offered.
 export function bundleCompareScopes(...details) {
   const sides = aliased(details.map(namedTrees))
   if (sides.length === 2 && !sides.some(trivial)) {
@@ -88,10 +79,8 @@ export function bundleCompareScopes(...details) {
   return [...names].toSorted().map(name => ({ id: `reason:${name}`, label: name }))
 }
 
-// Each side's scope in a comparison within `scope`: within the tree of a pair
-// (pairScope) it names; a side whose sole tree holds all its files, the other
-// naming none of it (soleTree), within that tree; each within the tree it
-// names as it is compared (aliased).
+// Each side's scope in a comparison within `scope`: its tree of a pair, its
+// sole tree (soleTree), else the tree it names as it is compared (aliased).
 export function bundleCompareSideScopes(base, other, scope = '') {
   if (!scope) return ['', '']
   const pair = pairOf(scope), sides = aliased([base, other].map(namedTrees))

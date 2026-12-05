@@ -76,7 +76,6 @@ function python(program, argv) {
   return []
 }
 
-
 const EXACT_SEMVER = text => /^=?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u.test(text)
 
 // `go install x@v y@v`, `go run x@v`, a version held to Go's checksum database.
@@ -134,9 +133,8 @@ const INSTALLS = { npm: new RegExp(`^(?:ci|clean-install|ic|install-clean|${NPM_
 const NOT_LOCAL = /^(?:-g|--location=global|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
 
 // A script's installs of a project's packages: each one's `order`, the
-// directory it installs into, by its `cd`s and the one it names (`into`, a
-// path from the step's, '' for it), and whether it leaves devDependencies out
-// (`prod`), by an option or NODE_ENV production (the step's `production`).
+// directory it installs into (`into`, from the step's, '' for it), and whether
+// it leaves devDependencies out (`prod`), by an option or NODE_ENV.
 export function installsOf(script, production = false) {
   const found = []
   let exported = production

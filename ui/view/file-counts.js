@@ -1,20 +1,15 @@
-// Per-file finding counters and anchor IDs for the Files tab and the
-// graph's data prep. Out of `graph/` because none of this runs in the
-// graph's lazy chain: the counts assemble, in the main bundle, the `prep`
-// that `attachGraphLayout` hands the lazy module.
-
+// Per-file finding counts for the Files tab and the graph's data prep; not in
+// `graph/`, as the main bundle assembles the prep before the lazy module loads.
 import { SEVERITIES, displayedSeverity } from './format.js'
 
-// File path → in-page anchor id, every non-word run an underscore (paths
-// carry `/` `.` `@`). The Files tab's cards and events.js scroll to it.
+// Paths carry `/` `.` `@`, none valid in an anchor id.
 export function treeAnchor(file) {
   return 'tree-' + file.replaceAll(/[^\w-]+/gu, '_')
 }
 
 const emptyCounts = () => Object.fromEntries(SEVERITIES.map((s) => [s, 0]))
 
-// file → { critical, high, … }, counting INDIVIDUAL findings (not groups),
-// as the per-file stats of the findings view would.
+// file → { critical, high, … }, counting individual findings, not groups.
 export function computeFindingCountsByFile(allGroups, mode) {
   const counts = new Map()
   for (const g of allGroups) {
@@ -28,14 +23,9 @@ export function computeFindingCountsByFile(allGroups, mode) {
   return counts
 }
 
-// The loaded reports' trees as one file → { imports, size, … } map, so a
-// workspace's graph and Files tab show every report's files and edges (the
-// tree side of getMergedGroups' merge): imports union, deduped; the first
-// report wins on other fields, later ones back-filling a missing `size`.
-// Null when no report carries a tree.
-//
-// Kept by the trees it merged: render asks on every draw, and a report's
-// tree never changes once ingested. Callers only read it.
+// The reports' trees as one file → { imports, size, … } map, null with none:
+// imports unioned, the first report winning other fields (later ones fill a
+// missing `size`). Cached by tree identity, as an ingested tree never changes.
 let lastMerge = { trees: [], merged: null }
 export function mergeReportsTree(reports) {
   const trees = reports.map((r) => r?.tree ?? null)
@@ -65,12 +55,9 @@ function mergeTrees(reports) {
   return merged
 }
 
-// For each finding-bearing file, walk its importers and add its counts once
-// to every ancestor. Most files have no findings: walking outward from every
-// file repeated the same reachability work tens of thousands of times.
-// Numeric indices and visit stamps keep the traversal sparse without allocating
-// a Set per walk. A cycle includes a file's own findings only when a non-empty
-// import path reaches it again, matching the original forward traversal.
+// Walks out from each finding-bearing file (most have none) to add its counts
+// once to every importer, transitively; visit stamps avoid a Set per walk. In
+// a cycle a file counts its own findings, reached again by a non-empty path.
 export function computeTransitiveCounts(tree, ownCounts) {
   const files = Object.keys(tree)
   const index = new Map(files.map((file, i) => [file, i]))
@@ -104,8 +91,6 @@ export function computeTransitiveCounts(tree, ownCounts) {
   return new Map(files.map((file, i) => [file, sums[i]]))
 }
 
-// Own findings, or some in its subtree: what keeps a file on the graph
-// while `graph2.showAll` is off.
 export function fileHasFindings(file, ownCounts, transitiveCounts) {
   return totalFindings(ownCounts.get(file)) > 0 || totalFindings(transitiveCounts.get(file)) > 0
 }

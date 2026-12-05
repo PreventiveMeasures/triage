@@ -1,22 +1,13 @@
-// SBOM serializers for stasis bundles — CycloneDX (1.5) and SPDX (2.3)
-// JSON — straight from a parsed bundle's `modules` inventory
-// (`Map<dir, { name, version, files }>`, @exodus/stasis-core/bundle), no
-// registry round-trip. The `.` workspace module is the root component and
-// every other named, versioned module (registry deps and monorepo
-// siblings alike) a component: a flat inventory, since the bundle inlines
-// the transitive set without per-edge provenance, so no edges beyond
-// root → component are claimed.
-//
-// Pure (the download wiring is events.js's); `{ now, uuid }` pin the
-// timestamp and document id for callers and tests.
+// CycloneDX (1.5) and SPDX (2.3) JSON straight from a parsed stasis bundle's
+// `modules` inventory. A flat inventory: the bundle inlines the transitive set
+// without per-edge provenance, so no edges beyond root → component are claimed.
 
 // The SBOM's creating tool: this package.
 const TOOL_NAME = '@preventive/triage'
 
-// npm Package URL, per the purl spec's npm type: the name lowercased, a
-// scoped one split into a percent-encoded namespace and name
-// (`pkg:npm/%40scope/pkg@1.2.3`); the version percent-encoded (so a
-// build-metadata `+` survives) but not lowercased, being case-sensitive.
+// npm purl (`pkg:npm/%40scope/pkg@1.2.3`): the name lowercased, the scope a
+// percent-encoded namespace; the version percent-encoded (so a build-metadata
+// `+` survives) but not lowercased, being case-sensitive.
 function npmPurl(name, version) {
   const lower = name.toLowerCase()
   const slash = lower.startsWith('@') ? lower.indexOf('/') : -1
@@ -35,13 +26,9 @@ export function sbomBaseName(name) {
 // A module carrying a concrete name and version.
 const named = (info) => info?.name && typeof info.version === 'string' && info.version
 
-// A parsed stasis bundle's SBOM components: every named module, de-duped
-// by `name@version` (hoisted and nested copies once; distinct versions
-// kept). On a collision the workspace root (`.`) claims the slot, so a
-// package pulling a registry copy of itself stays the document root rather
-// than the `node_modules` copy (which `Bundle.parseCode` records first)
-// demoting it. `dir` lets the builders split the root off. Empty for
-// sourcemaps and v0 stasis bundles (no name/version).
+// Every named module, de-duped by `name@version`. On a collision the
+// workspace root (`.`) claims the slot, so a package pulling a registry copy
+// of itself stays the document root. Empty for sourcemaps and v0 bundles.
 export function bundleSbomComponents(details) {
   const out = []
   if (details?.kind !== 'stasis' || !details.bundle?.modules) return out
@@ -111,10 +98,9 @@ export function bundleToCycloneDx(details, entry, { now = new Date(), uuid } = {
   return `${JSON.stringify(doc, null, 2)}\n`
 }
 
-// SPDX 2.3: the DOCUMENT DESCRIBES the root package, which DEPENDS_ON each
-// component (the flat graph above). License and download fields are
-// NOASSERTION, recorded by no stasis bundle; `created` is trimmed to whole
-// seconds, as SPDX requires.
+// SPDX 2.3: the DOCUMENT DESCRIBES the root, which DEPENDS_ON each component.
+// License and download fields are NOASSERTION (no stasis bundle records them);
+// `created` is trimmed to whole seconds, as SPDX requires.
 export function bundleToSpdx(details, entry, { now = new Date(), uuid } = {}) {
   const components = bundleSbomComponents(details)
   const { root, rest } = splitRoot(components, entry)

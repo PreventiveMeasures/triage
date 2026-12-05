@@ -1,9 +1,6 @@
-// `<conf-range-mirror>` — the live low–high label of the range slider whose
-// id is `for` (the toolbar's `conf-range` by default), following its
-// `range-input` events so the page needn't re-render per drag tick. The host
-// seeds `low` / `high` on each full render. A component rather than a
-// patched span: mutating a span with a child interpolation poisons Lit's
-// part cache and crashes `_commitText` on the next render.
+// `<conf-range-mirror>`: the live low–high label of the range slider with id `for`,
+// so the page needn't re-render per drag tick. A component rather than a patched span:
+// mutating a span with a child interpolation poisons Lit's part cache.
 import { LitElement, html } from 'lit'
 
 class ConfRangeMirror extends LitElement {
@@ -38,9 +35,8 @@ class ConfRangeMirror extends LitElement {
     document.removeEventListener('range-change', this._onRangeChange)
   }
 
-  // State commits only on release, so mid-drag a render for some unrelated
-  // change re-binds the pre-drag values: keep the live ones until release.
-  // Written in willUpdate, they join the same update.
+  // State commits only on release, so mid-drag an unrelated render re-binds the
+  // pre-drag values: keep the live ones until release.
   willUpdate(changed) {
     if (!this._dragging) return
     if (changed.has('low') && this.low !== this._liveLow) this.low = this._liveLow

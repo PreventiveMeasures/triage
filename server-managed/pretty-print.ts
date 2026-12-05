@@ -1,13 +1,6 @@
-// Minified files pretty-printed for the Code tab (GET /api/bundles/:id/pretty
-// one file at a time, GET /api/npm/pretty all a version's at once), and the
-// files that changed between two bundles or versions for Compare (the same
-// with `other`, or `otherVersion`), named by path and content hash, formatted
-// with oxfmt once, with the copy's blank lines that are its layout alone
-// (@preventive/compare layoutBlankLines), which Compare leaves out where one
-// side alone has them, and kept Brotli-encoded by that hash: a bundle's in its
-// cache directory (so only made from, and read by readers of, that bundle), a
-// public npm version's under `cache/npm/`; a private version's are never
-// kept. Access is the caller's to check.
+// Minified files pretty-printed for the Code tab and Compare, named by path and content hash, formatted
+// with oxfmt once and kept Brotli-encoded by that hash: a bundle's in its own cache directory, a public npm
+// version's under `cache/npm/`, a private version's never. Access is the caller's to check.
 import { Buffer } from 'node:buffer'
 import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
@@ -34,10 +27,8 @@ import { PRETTY_VERSION, type PrettyCopy, copyName, prettyFormat } from './prett
 // after another, beside other readers'), any more refused.
 const MAX_ACTIVE_FORMATS = 2
 const MAX_WAITING_FORMATS = 16
-// How long a bundle's details are kept once read, and what the two last read
-// may have decoded from between them, the least lately read going first past
-// it: Compare's requests for a pair of bundles come one after another, each
-// reading both, and the Code tab's for one, each reading it.
+// How long a bundle's details are kept once read, and what the two last read may have decoded from
+// between them: Compare's requests for a pair of bundles, and the Code tab's, come one after another.
 const DETAILS_KEPT_MS = 60_000
 const MAX_KEPT_DETAILS = 2
 const MAX_KEPT_DETAILS_BYTES = 256 * 1024 * 1024
@@ -56,10 +47,8 @@ export class PrettyError extends Error {
 
 export interface PrettyRequest { path: string; hash: string; extension: string }
 
-// One of a version's files pretty-printed (npmAll), named by `source`, the
-// hash of the file it was formatted from: its copy's text and layout blank
-// lines, and a declaration file's its lines that run (prettyCopy), or why it
-// has none, as a PrettyError tells it.
+// One of a version's files pretty-printed (npmAll), `source` the hash of the file it was formatted
+// from: its copy (prettyCopy), or why it has none, as a PrettyError tells it.
 export type PrettyLine = ({ path: string; source: string } & PrettyCopy) | { path: string; source: string; error: string; status: number }
 
 // Which of a comparison's two its files are of: the bundle or version asked
@@ -70,11 +59,8 @@ type Side = 'base' | 'other'
 // version's is, with the side it is of.
 export type ComparedLine = PrettyLine & { side: Side }
 
-// A side of a comparison: its files that can be formatted, with their texts,
-// and every one of its files' hashes, by path; its packages' directories by
-// path, as a bundle records them (bundlePackageDirs), or null where it
-// records none; the copy kept for one, or null; and one made, kept where the
-// side keeps copies.
+// A side of a comparison: its formattable files with their texts, every file's hash by path, its
+// packages' directories by path (null where it records none), and the copy kept or made for a file.
 export interface ComparedSide {
   side: Side
   files: Array<PrettyRequest & { text: string }>
@@ -100,12 +86,9 @@ export const prettyFile = ({ path, hash, extension }: PrettyRequest) =>
 let activeFormats = 0
 const waitingFormats: Array<() => void> = []
 
-// The text formatted, where @preventive/compare's checks find formatting
-// changed only its layout, its copy `{ text, blank, runs? }` (its layout blank
-// lines' numbers, and a declaration file's lines that run) as JSON, Brotli-encoded:
-// refused as `unsupported` where it has no check for the kind of file,
-// `unformattable` or `pretty-mismatch`. Its blank lines are read in the
-// same turn, as they parse and check the copy again.
+// The text formatted, where @preventive/compare's checks find formatting changed only its layout, as
+// its copy's Brotli-encoded JSON; else refused as `unsupported`, `unformattable` or `pretty-mismatch`.
+// Its blank lines are read in the same turn, as they parse and check the copy again.
 export async function prettyBody(text: string, extension: string, path = ''): Promise<Buffer> {
   if (Buffer.byteLength(text) > MAX_PRETTY_BYTES) throw new PrettyError(413, 'file-too-large')
   if (activeFormats < MAX_ACTIVE_FORMATS) activeFormats++
@@ -188,10 +171,8 @@ async function keptLine(request: PrettyRequest, open: () => Promise<OpenedBlob |
   return copy && prettyLine(request, () => Promise.resolve(copy))
 }
 
-// Each of `items` with what `read` reads of it, in their order, up to
-// KEPT_AHEAD of them read at once ahead of the one iterated, each answered
-// (or failing) in its turn. One iterated no further starts no more; those
-// under way settle unread.
+// Each of `items` with what `read` reads of it, in order, up to KEPT_AHEAD read ahead of the one
+// iterated, each answered (or failing) in its turn. One iterated no further starts no more.
 async function* readAhead<T, R>(items: readonly T[], read: (item: T) => Promise<R>): AsyncGenerator<[T, R]> {
   const reads: Promise<R>[] = []
   for (const [i, item] of items.entries()) {
@@ -204,17 +185,9 @@ async function* readAhead<T, R>(items: readonly T[], read: (item: T) => Promise<
   }
 }
 
-// The files that changed between two sides, pretty-printed: each side's
-// formattable files the other has another text at the path of, or, where it
-// has none there, none of their text at a path of its own (a file renamed, or
-// moved with its tree, unchanged, has it there; a copy at a path both have is
-// not one), by the paths each side has them at. Those are both of the pairs
-// the viewer diffs but where it pairs files otherwise (among copies of one
-// text, across packages), whose copies it asks for alone. As they are
-// iterated, in path order, the base's first where both have one: those kept,
-// at once, a few read ahead (readAhead); then the rest, formatted one after
-// another, the minified before the others (needsPrettyPrint), as the viewer
-// prints those unasked.
+// The files that changed between two sides, pretty-printed: each side's formattable files the other
+// has another text at, or, where it has none there, nowhere (a file moved unchanged is no change). In
+// path order: those kept first, then the rest formatted one after another, the minified first.
 export function compared(sides: readonly [ComparedSide, ComparedSide]): AsyncGenerator<ComparedLine> {
   // Each side's texts at the paths the other hasn't: where a file moved has its own.
   const moved = sides.map((own, i) => new Set([...own.hashes].filter(([path]) => !sides[1 - i]!.hashes.has(path)).map(([, hash]) => hash)))
@@ -274,10 +247,8 @@ async function sideFiles<T extends string | Uint8Array>(entries: Array<[string, 
   return { files, hashes }
 }
 
-// A bundle's side, from its details: its files, as sideFiles reads them,
-// within a reason `scope` as Compare reads them there (bundleCompareFiles),
-// and its packages' directories; hashed once for its details, as long as
-// they are kept (computeBundleFileHashes).
+// A bundle's side, from its details: its files within a reason `scope` as Compare reads them there,
+// and its packages' directories; hashed once for its details, as long as they are kept.
 async function bundleSide(details: Parameters<typeof bundlePackageDirs>[0], scope: string): Promise<Pick<ComparedSide, 'files' | 'hashes' | 'packageDirs'>> {
   const scoped = scope ? new Set(bundleCompareFiles(details, scope).keys()) : null, sources = bundleSourcesAsMap(details)
   const hashed: Map<string, string> = await computeBundleFileHashes(details)
@@ -315,11 +286,8 @@ export function stalePrettyRemover(npm: CacheStorage): (signal?: AbortSignal) =>
   }
 }
 
-// A bundle's details, from its bytes in `store`: bundles are read one at a
-// time, as reading one decodes all of it, readers asking for one waiting its
-// turn or being read sharing it; and kept a little while once read
-// (DETAILS_KEPT_MS), each reader's access to the bundle the caller's to check
-// as ever.
+// A bundle's details, from its bytes in `store`: read one bundle at a time, as reading one decodes all
+// of it, concurrent readers sharing it, and kept a little while once read (DETAILS_KEPT_MS).
 function detailsReader(store: BundleStore) {
   type Details = NonNullable<Awaited<ReturnType<typeof readSizedBundleDetails>>>['details']
   const enqueue = inTurns(1), share = sharing<Details>()
@@ -403,10 +371,8 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
         return text
       })
     },
-    // Every file of the version that needs pretty-printing (npmPrintable),
-    // read before this resolves; then, as they are iterated, each
-    // pretty-printed as `npm` has it, one after another, those kept a few
-    // read ahead (readAhead).
+    // Every file of the version that needs pretty-printing, read before this resolves; then, as they
+    // are iterated, each pretty-printed as `npm` has it, those kept a few read ahead.
     async npmAll(doc: NpmVersionDocument): Promise<AsyncGenerator<PrettyLine>> {
       const files = await npmPrintable(doc)
       return (async function* () {
@@ -415,11 +381,8 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
         }
       })()
     },
-    // Two bundles' sides, or two versions', as a comparison reads them, read
-    // before this resolves: for the files that changed between them
-    // pretty-printed (compared), and their diffs with renamed names hidden
-    // (rename-diff.ts renamedPairs); a bundle's within a reason `scope`
-    // where one is asked for, as Compare reads it then (bundleCompareSideScopes).
+    // Two bundles' sides as a comparison reads them, for the files that changed between them
+    // (compared) and their rename diffs (renamedPairs), within a reason `scope` where one is asked for.
     async bundleSides(base: ManagedBundle, other: ManagedBundle, scope = ''): Promise<[ComparedSide, ComparedSide]> {
       const [baseDetails, otherDetails] = await Promise.all([bundleDetails(base), bundleDetails(other)])
       const [baseScope, otherScope] = bundleCompareSideScopes(baseDetails, otherDetails, scope)
@@ -430,8 +393,8 @@ export function createPrettyCache(bundles: BundleCacheStorage, npm: CacheStorage
     },
     // A bundle's details, read in its turn, as Compare pairs them (comparison.ts).
     bundleDetails,
-    // Or a version's against no files, `base` null, each of its files added,
-    // as Review reads a version with no base.
+    // Two versions' sides likewise, or a version's against no files (`base` null), as Review reads
+    // a version with no base.
     npmSides(base: NpmVersionDocument | null, other: NpmVersionDocument): Promise<[ComparedSide, ComparedSide]> {
       const sideOf = async (doc: NpmVersionDocument, side: Side): Promise<ComparedSide> => ({ side, ...await sideFiles(await npmFiles(doc), (_, bytes) => npmFileHash(bytes)),
         packageDirs: null,

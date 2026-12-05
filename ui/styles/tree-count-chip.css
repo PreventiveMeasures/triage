@@ -1,6 +1,4 @@
-/* Per-severity count chips ("5 critical"), from renderSevChips and the
-   bundle / package / repository views. Shared by the document (view.css)
-   and the <graph-layout> shadow root (unsafeCSS). */
+/* Shared by the document (view.css) and the <graph-layout> shadow root (unsafeCSS). */
 .tree-count-chips { display: inline-flex; gap: .25rem; flex-wrap: wrap; }
 
 .tree-count-chip {

@@ -7,17 +7,9 @@ import { gunzip, gzip } from 'node:zlib'
 import type { CacheStore, Package } from '@preventive/upstream/advisories.js'
 import type { ManagedSql } from './sql.ts'
 
-// Records @preventive/upstream would otherwise keep in its disk cache, shared
-// by every instance: each repository's published advisory listing, written by
-// dependency audits that ask repositories, keyed `github/advisories/owner/name`;
-// and, written by audits that ask OSV, each npm package npm's registry serves
-// anyone, keyed `npm/public/name`, and each GitHub repository github.com
-// serves anyone, a `github` package's, keyed `github/public/owner/name`.
-// Upstream stamps, validates and expires each value (90 minutes for a listing,
-// a month for a public name); a refresh replaces the row, and there is one row
-// per repository or name, so rows are not evicted. Only public repositories
-// publish advisories, and only names anyone may read are kept: rows are shared
-// across viewers.
+// Records @preventive/upstream would otherwise keep in its disk cache, shared by every instance:
+// repositories' advisory listings and whether npm packages or GitHub repositories are public.
+// Upstream stamps and expires values, so rows are never evicted; only public data, so shared across viewers.
 export const UPSTREAM_CACHE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_upstream_cache (
   cache_key TEXT PRIMARY KEY,
@@ -28,17 +20,13 @@ CREATE TABLE IF NOT EXISTS managed_upstream_cache (
 
 export interface UpstreamCacheStore {
   getUpstreamCacheEntry(key: string): Promise<string | null>
-  // Key → value for those of `keys` that are kept.
   getUpstreamCacheEntries(keys: string[]): Promise<Map<string, string>>
-  // Those of `first` that are kept; where none is, those of `then`, in the
-  // same statement (`first` whether they are `first`'s).
+  // Kept entries of `first`, else of `then`, in one statement; `first` says which.
   getFirstUpstreamCacheEntries(first: string[], then: string[]): Promise<{ first: boolean; entries: Map<string, string> }>
   setUpstreamCacheEntry(key: string, value: string, cachedAt: number): Promise<void>
-  // Each of `entries` (key, value), as setUpstreamCacheEntry keeps one, in one
-  // statement: the last of a key given twice.
+  // In one statement; a key given twice keeps its last value.
   setUpstreamCacheEntries(entries: [key: string, value: string][], cachedAt: number): Promise<void>
-  // Removes those under `prefix` (no LIKE wildcard in it) kept before `before`;
-  // how many.
+  // Deletes entries under `prefix` (no LIKE wildcards) kept before `before`.
   deleteUpstreamCacheEntries(prefix: string, before: number): Promise<number>
 }
 
@@ -49,14 +37,13 @@ export function upstreamCacheMethods(db: ManagedSql): UpstreamCacheStore {
     SELECT cache_key, value, 1 AS in_first FROM found
     UNION ALL SELECT cache_key, value, 0 AS in_first FROM managed_upstream_cache
       WHERE cache_key IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM found)`)
-  // The statement keeping as many as `rows` at once. A slower concurrent audit
-  // cannot replace a newer listing with an older one.
+  // A slower concurrent audit cannot replace a newer listing with an older one.
   const insert = (rows: number) => db.prepare(`INSERT INTO managed_upstream_cache (cache_key, value, cached_at) VALUES ${Array.from({ length: rows }, () => '(?, ?, ?)').join(', ')}
     ON CONFLICT (cache_key) DO UPDATE SET value = excluded.value, cached_at = excluded.cached_at
     WHERE managed_upstream_cache.cached_at <= excluded.cached_at`)
   const set = insert(1)
   const remove = db.prepare('DELETE FROM managed_upstream_cache WHERE cache_key LIKE ? AND cached_at < ?')
-  // setUpstreamCacheEntries's, by how many it keeps at once.
+  // By row count.
   const setMany = new Map<number, ReturnType<ManagedSql['prepare']>>()
   return {
     async getUpstreamCacheEntry(key) {
@@ -89,11 +76,9 @@ export function upstreamCacheMethods(db: ManagedSql): UpstreamCacheStore {
   }
 }
 
-// An audit's `cache`: this store keeps listings and public names
-// (upstreamCache), those of `keys` (auditedKeys) read at once, shared by every
-// instance and with every other place that asks for listings
-// (known-listings.ts); where the server has an upstream disk cache (off
-// Vercel, set at startup), that keeps the rest (diskCache), else nothing does.
+// An audit's cache: listings and public names in the shared store
+// (upstreamCache, also read by known-listings.ts), the rest on upstream's disk
+// cache where the server has one (off Vercel), else nowhere.
 export function auditCache(cacheDir: string | null | undefined, db: UpstreamCacheStore, signal: AbortSignal, debug = false, keys: Iterable<string> = []): CacheStore {
   const kept = upstreamCache(db, signal, debug, keys)
   if (!cacheDir) return kept
@@ -110,13 +95,9 @@ const PUBLIC_NAMES = 'npm/public'
 const PUBLIC_REPOS = 'github/public'
 const CACHED_TYPES = new Set([LISTINGS, PUBLIC_NAMES, PUBLIC_REPOS])
 
-// What an audit of `packages` reads first, where it is already known: the
-// listings of the repositories it knows, each `github` package, each `soldeer`
-// package's given repository, and with `repoAdvisories`, every other
-// package's, upstream looking up the rest itself; and whether each npm package,
-// and each `github` package's repository but one said `internal`, is public, as
-// upstream asks before it asks OSV of it. Each as upstream asks for it, a
-// listing and a repository by its lowercased name.
+// The keys an audit of `packages` reads first: listings of the repositories it knows (`github`
+// packages, `soldeer` packages' repositories, every package's with `repoAdvisories`), lowercased
+// as upstream asks, and whether each npm package and non-`internal` `github` repository is public.
 export function auditedKeys(packages: Iterable<Package>, repoAdvisories: boolean): string[] {
   return [...new Set([...packages].flatMap(pkg => {
     const repo = pkg.ecosystem === 'github' ? pkg.name : pkg.ecosystem === 'soldeer' || repoAdvisories ? pkg.github : undefined
@@ -127,14 +108,11 @@ export function auditedKeys(packages: Iterable<Package>, repoAdvisories: boolean
 }
 
 // The cache is an optimization: a database failure is a miss, never a failed
-// audit. Upstream keeps listing after an abandoned audit; once `signal` aborts,
-// the request's database work is over and the store is left alone.
-// Upstream reads one listing at a time per repository, and whether a name is
-// public eight at a time, and a request's queries share one connection (Neon),
-// so a recheck of hundreds of packages would wait on as many round trips: the
-// first read asks for every one of `keys` at once. Any other key, or all of
-// them if that read fails, is read alone.
+// audit. Once `signal` aborts, the request's database work is over and the
+// store is left alone, though upstream may still be reading.
 export function upstreamCache(db: UpstreamCacheStore, signal: AbortSignal, debug = false, keys: Iterable<string> = []): CacheStore {
+  // Upstream reads keys one (or eight) at a time and a request's queries share one connection
+  // (Neon), so the first read fetches all of `keys` at once; others, or all if that fails, alone.
   const batched = new Set(keys)
   let batch: Promise<Map<string, string> | null> | undefined
   const readBatch = () => batch ??= db.getUpstreamCacheEntries([...batched]).catch((error: unknown) => {
@@ -163,10 +141,8 @@ export function upstreamCache(db: UpstreamCacheStore, signal: AbortSignal, debug
   }
 }
 
-// The file upstream keeps `file` in, under `dir` of its disk cache
-// (setCacheDir), as its cachePath names it: `@babel+core@7.29.7.tgz`, a
-// capital written `!` and the letter, and a Windows device name's first
-// letter escaped.
+// The path upstream's cachePath gives `file` under `dir`: `@babel+core@7.29.7.tgz`,
+// a capital as `!` and the letter, a Windows device name's first letter escaped.
 export function upstreamCachePath(root: string, dir: string, file: string): string {
   const name = encodeURIComponent(file.replaceAll(/[!A-Z]/gu, char => `!${char.toLowerCase()}`))
     .replaceAll('%40', '@').replaceAll('%2F', '+')
@@ -210,9 +186,7 @@ export async function keepFile(path: string, bytes: Uint8Array) {
 const gunzipAsync = promisify(gunzip)
 const gzipAsync = promisify(gzip)
 
-// An upstream's JSON object kept with its ETag, gzipped, as keepJson keeps it:
-// `{ etag, json }`, or null where none is kept, or what is can't be read
-// within `limit` bytes.
+// What keepJson kept, or null where nothing readable within `limit` bytes is.
 export async function readKeptJson(path: string, limit: number): Promise<{ etag: string; json: Record<string, unknown> } | null> {
   const bytes = await readKeptFile(path, limit)
   if (!bytes) return null
@@ -228,11 +202,9 @@ export async function keepJson(path: string, etag: string, body: Buffer) {
   await keepFile(path, await gzipAsync(Buffer.concat([Buffer.from(`{"etag":${JSON.stringify(etag)},"json":`), body, Buffer.from('}')])))
 }
 
-// Upstream's disk cache at `root` (setCacheDir) as a store of what audits
-// keep there, all JSON, each in the file upstream's own reads and writes use:
-// `key.json`, gzipped as `key.json.gz` in the directories upstream gzips, and
-// read to no more than upstream reads (its MAX_BYTES). Bytes, which audits
-// don't keep, aren't kept.
+// Upstream's disk cache at `root` (setCacheDir), JSON only, in the files
+// upstream itself uses (`key.json`, or `key.json.gz` where it gzips), read
+// within its MAX_BYTES.
 const GZIPPED = new Set([LISTINGS, 'npm/versions', 'rubysec/index', 'rubysec/advisories'])
 const KEPT_BYTES = 512 * 1024 * 1024
 const utf8 = new TextDecoder('utf-8', { fatal: true })
@@ -251,11 +223,9 @@ function diskCache(root: string): CacheStore {
   }
 }
 
-// A repository's listing as last kept (upstreamCache), however old, for when
-// GitHub can't be reached to refresh it: `at`, when it was kept, and `cache`,
-// a store answering it to upstream as kept just now, so that upstream takes
-// it rather than ask GitHub, and keeping nothing. Upstream checks it as it
-// checks its own. Null where none is kept, or it can't be read.
+// A repository's last kept listing, however old, for when GitHub can't be
+// reached: `at`, when it was kept, and `cache`, a read-only store serving it as
+// fresh so upstream uses it rather than ask GitHub. Null where none is readable.
 export async function lastListing(db: UpstreamCacheStore, repo: string, debug = false): Promise<{ at: number; cache: CacheStore } | null> {
   const key = repo.toLowerCase()
   let kept: { at?: unknown } | null

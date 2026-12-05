@@ -1,31 +1,6 @@
-// `<bundle-compare>` — the Compare slide: picks a bundle to compare the open
-// one with and shows what changed, git-style, from the one picked (before)
-// to the open one (after): files added, removed and changed, package size
-// shifts and the net deltas. Overview lists them; Code
-// (bundle-compare-code.js) reviews the files as a diff, a file row opening
-// there. The other bundle is parsed on demand, state-free; the selection
-// lives here, so a re-render from elsewhere keeps it, and a new base
-// (`integrity`) resets it. `request` (`state.bundleCompare`) picks the
-// target and mode to start from; the user's picks are reported as
-// `bundle-compare-change`.
-//
-// `source`, when set, offers what to compare with in place of the bundles on
-// hand, as an npm version offers its package's others (npm-package.js
-// npmCompareSource): `{ noun, base, options, choices, pending, error,
-// name(id), load(id), open(base, target, mode), select?(side, label),
-// files?, dependencies?(base, other), dependencyTags?,
-// openDependency?, badges?(base, other, files), widest }`. Its ids stand
-// where integrities do; `options` are what the open one compares with,
-// `choices` what may take its place, each `{ id, name, format, detail,
-// date?, dateWarning? }`. What `load` reads may name itself otherwise
-// (`compareId`, as a branch reads as its head's commit), which then stands
-// for it. `dependencies` replaces Packages: `{ removed, added, changed }`
-// rows, `{ key, name, kind, range }`, a changed one's `from` and `to`, with
-// their `flags` (npm-dependency-checks.js).
-//
-// Picking the first side compares with it; picking the second opens what
-// was picked, compared with the same first side, and picking the first
-// side's bundle there swaps the two.
+// `<bundle-compare>`: the Compare slide, what changed from a picked bundle (before) to
+// the open one (after). The selection lives here, so a re-render from elsewhere keeps it;
+// a new base (`integrity`) resets it.
 import { LitElement, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
@@ -49,6 +24,7 @@ import { fileMetaFlags, fileMetaTags } from './bundle-compare-meta.js'
 import { byFlags } from './file-flags.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { compareModeOf } from '../../common/managed/routes.js'
+import { emit } from './emit.js'
 
 // Each import-resolutions table's rendered rows, so a pathological compare
 // stamps out no tens of thousands of nodes; the counts stay exact.
@@ -58,17 +34,11 @@ const MAX_VERSION_CHARS = 24
 // The Overview's column order, Packages and Files alike.
 const LANES = ['removed', 'added', 'changed']
 
-// Reopen handoff. A swap, or a pick on this side, navigates to another base
-// to compare with a target; this module-level slot carries the target
-// across the prop teardown that navigation triggers, a field wouldn't.
-// `{ base, target, scope, mode, codePath }`, taken once when the base
-// becomes `base`, dropped when another opens. Parsed bundles ride the swap
-// event instead (bundle-load.js handOffBundles).
+// A swap, or a pick on this side, navigates to another base: this module-level slot
+// carries the target across the prop teardown that navigation triggers, a field wouldn't.
 let _pendingSwap = null
 
-// A move from one version to another, `label` its words for screen readers,
-// the new one tinted by its `direction`, a `glyph` after it (and a space
-// before it) where given.
+// A move from one version to another, the new one tinted by its `direction`.
 const versionMove = (label, from, to, direction, glyph = null) => html`<span class="bundle-compare-ver" aria-label=${label}>
       <span class="bundle-compare-ver-from">${from}</span>
       <span class="bundle-compare-ver-arrow" aria-hidden="true">→</span>
@@ -81,6 +51,8 @@ class BundleCompare extends LitElement {
     integrity: { attribute: false },
     // `{ bundle, target, mode }`: compare `bundle` (when it's the one open) with `target`, in `mode`.
     request: { attribute: false },
+    // npm-package.js npmCompareSource: offers what to compare with in place of the bundles
+    // on hand; its ids stand where integrities do, and its `dependencies` replace Packages.
     source: { attribute: false },
     // The one picked to compare with (null: none yet), its parsed details, and their load status.
     _targetIntegrity: { state: true },
@@ -165,11 +137,8 @@ class BundleCompare extends LitElement {
     this._fitLists()
   }
 
-  // Packages' lists take the pane but for what sits around them, which CSS
-  // can't add up: measured here as `--compare-fill-around` (the heads above,
-  // the card's foot and every section after as it sits closed, with margins).
-  // The last block's lists in their last row run on to the pane's foot
-  // (`--compare-rest`). Neither moves with the list's own height, so setting
+  // Packages' lists take the pane but for what sits around them, which CSS can't add
+  // up: measured here. Neither measure moves with the list's own height, so setting
   // them settles at once.
   _fitLists() {
     const body = this._fitBody
@@ -244,9 +213,8 @@ class BundleCompare extends LitElement {
     else this._reopen(value, this._targetIntegrity)
   }
 
-  // Open `base`, compared with `target` (null: nothing picked yet): a source
-  // opens its own; else events.js switches bundles off `bundle-swap`, what is
-  // parsed of either side handed to its new role rather than parsed again.
+  // Else events.js switches bundles off `bundle-swap`, what is parsed of either side
+  // handed to its new role rather than parsed again.
   _reopen(base, target) {
     if (!this.source && !bundleComparisonCandidates(state.bundles ?? [], this.integrity).some(b => b.integrity === base)) return
     _pendingSwap = { base, target, scope: this._scope, mode: this._mode, codePath: this._codePath }
@@ -256,11 +224,7 @@ class BundleCompare extends LitElement {
     }
     const parsed = details => details && !details.error && (details.json || details.bundle) && [base, target].includes(details.integrity)
     const bundles = [this._otherDetails, this._baseReady ? this.details : null].filter(parsed)
-    this.dispatchEvent(new CustomEvent('bundle-swap', {
-      bubbles: true,
-      composed: true,
-      detail: { integrity: base, target, bundles, mode: this._mode },
-    }))
+    emit(this, 'bundle-swap', { integrity: base, target, bundles, mode: this._mode })
   }
 
   // A bundle's name from the sidebar's list, else a short integrity prefix (deleted meanwhile).
@@ -278,11 +242,7 @@ class BundleCompare extends LitElement {
 
   // The user's comparison, for a managed bundle's URL (events.js).
   _notify() {
-    this.dispatchEvent(new CustomEvent('bundle-compare-change', {
-      bubbles: true,
-      composed: true,
-      detail: { base: this.integrity, target: this._targetIntegrity, mode: this._mode },
-    }))
+    emit(this, 'bundle-compare-change', { base: this.integrity, target: this._targetIntegrity, mode: this._mode })
   }
 
   // Empty clears the comparison; else the chosen one is parsed, the last
@@ -329,17 +289,13 @@ class BundleCompare extends LitElement {
     this._notify()
   }
 
-  // Review them at a line of the open version's file (`line` from 1, as a
-  // source's badges name it): Code seeks it as a search hit, a new object
-  // each time, so the same line asked again is sought again.
+  // `line` from 1. A new seek object each time, so the same line asked again is sought again.
   _openLine({ path, line, query }) {
     this._codeSeek = { path, line: line - 1, query }
     this._openFile(path)
   }
 
-  // A card per file / package group: its kind-tinted head with its exact
-  // count, every row in a list that scrolls (as tall as the pane allows with
-  // `fill`), in its kind's lane of `lanes` (_cols); nothing for an empty group.
+  // A card per file / package group; nothing for an empty group.
   _group(title, rows, kind, keyOf, rowOf, actions = nothing, { fill = false, lanes = LANES, style = {} } = {}) {
     if (rows.length === 0) return nothing
     return html`<section class=${`bundle-compare-group bundle-compare-${kind}`} style=${styleMap({ '--compare-lane': String(lanes.indexOf(kind) + 1), ...style })}>
@@ -374,10 +330,8 @@ class BundleCompare extends LitElement {
     </span>`
   }
 
-  // One file group, every row listed. Size order is the largest first (for
-  // Changed the largest change), name order breaking ties; Flags order
-  // (file-flags.js byFlags) is offered where any row is flagged, as a
-  // source's `files.flags` or a stasis bundle's record flags it.
+  // Size order is the largest first, name order breaking ties; Flags order is offered
+  // where any row is flagged.
   _fileGroup(title, rows, kind, displayOf, lanes) {
     const files = this.source?.files, tagged = kind !== 'removed'
     // A file as the version compared with has it, for what its tags say is new to it.
@@ -397,9 +351,8 @@ class BundleCompare extends LitElement {
     return this._group(title, sorted, kind, r => r.path, row, this._sortActions('_fileSort', kind, 'file', flagged, sort), { lanes })
   }
 
-  // One package group, each with its versions and size, its package's color
-  // dot as the treemap's. Removed / Added size their version column to the
-  // longest list, so versions and sizes line up row to row.
+  // Removed / Added size their version column to the longest list, so versions and
+  // sizes line up row to row.
   _pkgGroup(title, rows, kind, lanes) {
     const sort = this._pkgSort[kind]
     // A side without a size sorts last.
@@ -415,9 +368,7 @@ class BundleCompare extends LitElement {
     { fill: true, lanes, style: versionChars > 0 ? { '--compare-version-width': `${versionChars}ch` } : {} })
   }
 
-  // A changed package's versions, `old → new`, the new side and a glyph
-  // colored by direction, spelled out for screen readers; the one list when
-  // only its size moved; nothing for one without versions.
+  // A changed package's versions, `old → new`; nothing for one without versions.
   _versionCell(r) {
     const after = r.otherVersions.join(', '), before = r.baseVersions.join(', ')
     if (r.baseVersions.join() === r.otherVersions.join()) return r.baseVersions.length > 0 ? html`<span class="bundle-compare-dep-ver">${before}</span>` : nothing
@@ -458,10 +409,8 @@ class BundleCompare extends LitElement {
     </section>`
   }
 
-  // Removed | Added | Changed columns of `rows`' groups, each drawn by
-  // `group`, one lane per kind in `lanes` (Changed's the widest); Files
-  // takes Packages' lanes where it can (_renderDiff). `section` names whose
-  // lanes they are, for the stylesheet.
+  // Removed | Added | Changed columns, one lane per kind in `lanes`; `section` names
+  // whose lanes they are, for the stylesheet.
   _cols(lanes, group, rows, baseName, otherName, section) {
     const template = lanes.map(kind => kind === 'changed' ? 'minmax(0, 5fr)' : 'minmax(0, 4fr)').join(' ')
     return html`<div class="bundle-compare-cols" data-lanes=${lanes.length} data-section=${section} style=${styleMap({ '--compare-lanes': template })}>
@@ -470,10 +419,8 @@ class BundleCompare extends LitElement {
         ${group('Changed', rows.changed, 'changed', lanes)}</div>`
   }
 
-  // A section that opens on demand, its contents drawn only while open. A
-  // click on its heading opens it through the render, contents and all (left
-  // to the browser, it opened a frame before them); a toggle the browser
-  // makes itself (find in page) still lands.
+  // Contents drawn only while open. A heading click opens it through the render (left to
+  // the browser, it opened a frame before them); a browser toggle (find in page) still lands.
   _collapsible(id, title, count, content, note = '') {
     const open = this._openSections.has(id)
     return html`<details class="bundle-compare-section bundle-compare-collapsible" .open=${live(open)}
@@ -491,10 +438,7 @@ class BundleCompare extends LitElement {
     this._openSections = sections
   }
 
-  // Import resolutions as tables, File | Import | Before | After |
-  // Conditions, in cards like the groups': those one side records alone,
-  // then those repointed; a file opens in Code. Conditions drops out where
-  // every row reads `*`.
+  // Import resolutions as tables; Conditions drops out where every row reads `*`.
   _renderResolutions(resolutions, baseName, otherName) {
     if (resolutions.totalChanges === 0) return nothing
     const groups = [

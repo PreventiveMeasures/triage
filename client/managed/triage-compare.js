@@ -8,21 +8,21 @@ const kind = (local, managed) => local === undefined ? 'managed-only' : managed 
 // including multiplicity, so an extra managed comment never disappears behind
 // an already-imported local comment. Order and attribution have no local peer.
 function commentDifference(local, managed) {
-  const remaining = managed.slice()
-  const left = local.map(text => {
+  const left = matchBodies(local, managed), right = matchBodies(managed, local)
+  const localDiffers = left.some(item => item.different), managedDiffers = right.some(item => item.different)
+  if (!localDiffers && !managedDiffers) return null
+  return { property: 'comment', local: left, managed: right,
+    kind: localDiffers ? managedDiffers ? 'mismatch' : 'local-only' : 'managed-only' }
+}
+
+// Each body matches at most one equal body on the other side.
+function matchBodies(bodies, others) {
+  const remaining = others.slice()
+  return bodies.map(text => {
     const index = remaining.indexOf(text)
     if (index !== -1) remaining.splice(index, 1)
     return { text, different: index === -1 }
   })
-  const unmatched = local.slice()
-  const right = managed.map(text => {
-    const index = unmatched.indexOf(text)
-    if (index !== -1) unmatched.splice(index, 1)
-    return { text, different: index === -1 }
-  })
-  if (!left.some(item => item.different) && !right.some(item => item.different)) return null
-  return { property: 'comment', local: left, managed: right,
-    kind: left.some(item => item.different) ? right.some(item => item.different) ? 'mismatch' : 'local-only' : 'managed-only' }
 }
 
 export function compareTriageEntries(raw, snapshot) {

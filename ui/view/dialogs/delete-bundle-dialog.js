@@ -1,5 +1,5 @@
-// Fronts the sidebar's "Delete current" for a bundle. There is no
-// delete-locally-only choice: see delete-report-dialog.js.
+// Fronts the sidebar's "Delete current" for a bundle. No delete-locally-only
+// choice: see delete-report-dialog.js.
 import { html, nothing } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog, remoteNote } from './confirmation-dialog.js'

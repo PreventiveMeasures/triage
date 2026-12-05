@@ -1,10 +1,6 @@
-// Bundle helpers for the managed server: the content-addressed identity used to
-// dedupe stored bundles and to auto-link reports to them.
-//
-// A report's top-level `bundleHashes` lists the `sha512-<base64>` integrities
-// the analyzer ran against (see ui/view/ingest.js); a stored bundle's identity
-// is that same integrity computed from its bytes. Matching the two is how a
-// report auto-links to its bundle.
+// A stored bundle's identity is the `sha512-<base64>` integrity of its bytes; a
+// report auto-links to the bundles whose integrities its top-level `bundleHashes`
+// lists (see ui/view/ingest.js).
 import { createHash } from 'node:crypto'
 import type { Buffer } from 'node:buffer'
 import { StringDecoder } from 'node:string_decoder'
@@ -18,20 +14,15 @@ import { bundleFilesAsMap } from '../common/bundle-sources.js'
 import { commonFileDirectory } from '../common/managed/repository-alias.ts'
 import { decodeUtf8 } from '../common/utf8.js'
 
-// `sha512-<base64>` identity for a bundle's bytes. MUST stay byte-identical to
-// the client's common/integrity.js (SHA-512 → standard base64 WITH padding) so
-// a report's `bundleHashes` entries match a stored bundle's computed integrity.
-// (The client uses `Uint8Array.toBase64()`, whose default is standard base64 +
-// padding — the same bytes node:crypto's base64 digest emits.)
+// MUST stay byte-identical to the client's common/integrity.js (standard base64
+// WITH padding, as `Uint8Array.toBase64()` and node:crypto's digest both emit)
+// so a report's `bundleHashes` entries match a stored bundle's integrity.
 export function bundleIntegrity(bytes: Buffer): string {
   return `sha512-${createHash('sha512').update(bytes).digest('base64')}`
 }
 
-// Classify an uploaded bundle by filename — mirrors ui/view/ingest.js
-// `bundleKind`: sourcemap (.map) or stasis (stasis.code.br / .stasis.code.br,
-// stasis.tgz / .stasis.tgz). null for anything else (stored anyway; the kind
-// is informational). A stasis bundle's format is told by its name, as Stasis
-// tells it (isStasisTgzName).
+// Mirrors ui/view/ingest.js `bundleKind`. null for anything else (stored anyway;
+// the kind is informational).
 export function bundleKind(filename: string): 'sourcemap' | 'stasis' | null {
   // Browsers insert a duplicate-download counter before the final extension.
   const lower = filename.toLowerCase().replace(/ \(\d+\)(?=\.[^.]*$)/u, '')
@@ -140,8 +131,6 @@ export async function bundleFilePrefix(bytes: Buffer, filename = ''): Promise<st
   } catch { return '' }
 }
 
-// Extract the bundle integrities a report declares (its top-level
-// `bundleHashes`), from the JSON it parsed to (readManagedReport's, as is).
 // Non-JSON reports (markdown / CSV, given as null) or a missing field → [].
 export function reportBundleHashes(data: unknown): string[] {
   if (data == null || typeof data !== 'object') return []

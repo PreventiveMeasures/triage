@@ -1,14 +1,6 @@
-// `<npm-delta>`: the lines a version wanting reviews changes, beside its row
-// (team-dependencies.js, dialogs/repository-item-dialog.js), as the server
-// counts them (GET /api/npm/deltas): against `base` (of package `baseName`)
-// or the whole package (`(empty)`), as `patch` changes it where given: `+x
-// −y` at each file's fewest, `(+z −w)` as published where more, muted, and
-// `, binary` where binary files changed too. Those seeded (seedNpmDeltas) are
-// held as they come; the rest read once their rows near the viewport, those
-// asked within a frame together (ASKED_TOGETHER a request, READ_AT_ONCE
-// requests at once), held for the session, a failure asked again after RETRY_MS.
-// A row with a tooltip of its own tells them in it (npmDeltaTip), its
-// `<npm-delta>` then none (`tipless`), so the row has the one.
+// `<npm-delta>`: the lines a version wanting review changes, as the server counts them, against
+// `base` (of package `baseName`) or the whole package (`(empty)`). Rows near the viewport ask
+// within a frame together, held for the session; a failure is asked again after RETRY_MS.
 import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
@@ -21,30 +13,27 @@ const ASKED_LENGTH = 6000
 const RETRY_MS = 60_000
 
 const held = new Map()
-// Those asked within this frame by key, then those waiting their turn, a request's each.
+// Asked within this frame, by key; then requests waiting their turn.
 const asking = new Map()
 const waiting = []
 const listeners = new Set()
 let inFlight = 0
 let framed = false
-// Each listener told of the delta that changed (its key), none where all may have.
+// No key where all may have changed.
 const changed = key => { for (const notify of listeners) notify(key) }
-// What is held and asked, forgotten as another session or role reads.
+// Forgotten as another session or role reads.
 const sessionHeld = sessionKept(held, asking, { clear: () => { waiting.length = 0 } })
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
-// What the server told of one, as held.
 const ready = (all, told) => ({ status: 'ready', until: Number.POSITIVE_INFINITY, ...all, best: lines(told.best), binary: told.binary === true })
 const failed = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
 
-// A delta's key: its version's, its base's (another package's named before
-// it), and its patch's hash.
 const keyOf = (name, version, base, patchHash, baseName = name) =>
   `${name}\0${version}\0${baseName === name ? '' : `${baseName}@`}${base}${patchHash ? `\0${patchHash}` : ''}`
-// A version's delta, as held, else asked: `{ status }`, 'loading', then
-// 'ready' with `additions`, `deletions`, `best` and `binary`, or 'error'
-// with its `error`. `patch` is `{ hash, repoId, commit, path }`.
+// A version's delta, as held, else asked: 'loading', then 'ready' with
+// `additions`, `deletions`, `best` and `binary`, or 'error' with its `error`.
+// `patch` is `{ hash, repoId, commit, path }`.
 export function npmDelta(name, version, base, patch = null, baseName = name) {
   const data = sessionHeld()
   const key = keyOf(name, version, base, patch?.hash, baseName)
@@ -62,10 +51,8 @@ export function npmDelta(name, version, base, patch = null, baseName = name) {
   return loading
 }
 
-// Those told otherwise, as a team's Dependencies are, `[name, version, base,
-// delta]` each, or, of one patched or against another package's version,
-// `[name, version, base, patchHash, baseName, delta]`, held as those asked
-// are, one asked meanwhile asked no more.
+// Deltas told otherwise: `[name, version, base, delta]` each, or
+// `[name, version, base, patchHash, baseName, delta]`; one asked meanwhile is asked no more.
 export function seedNpmDeltas(deltas) {
   const data = sessionHeld()
   for (const seeded of deltas) {
@@ -81,7 +68,6 @@ export function seedNpmDeltas(deltas) {
   }
 }
 
-// Those asked within the frame, in requests of ASKED_TOGETHER at most, no longer than ASKED_LENGTH.
 function askTogether() {
   framed = false
   let length = 0, request = []
@@ -112,8 +98,7 @@ function readDone() {
   inFlight--
   readNext()
 }
-// A request's versions, each held as the server tells it, or why it
-// couldn't be counted; one aborted asked again once drawn.
+// One aborted is asked again once drawn.
 function readOf(asked) {
   const left = new Map(asked.map(({ key, loading }) => [key, loading]))
   const settle = (key, entry) => {
@@ -137,41 +122,31 @@ function readOf(asked) {
   })
 }
 
-// The version a pull request's row is reviewed against (common/managed/npm-packages.js).
 export { reviewBase } from '../../common/managed/npm-packages.js'
 
+const fewerToReview = ({ best, additions, deletions }) => !!best && (best.additions !== additions || best.deletions !== deletions)
 const counted = ({ additions, deletions }) =>
   html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`
 
-// What a delta is of, as <npm-delta> is given it (`name`, `version`, `base`,
-// `baseName`, `patch`), its defaults filled in; its key; its delta, as held,
-// else asked (npmDelta); and what it is against: the version, another
-// package's named before it, or none, the whole package's.
+// What a delta is of, its defaults filled in; `againstOf` is null for the whole package.
 const deltaOf = ({ name, version, base, baseName, patch }) => ({ name, version, base: base ?? '(empty)', baseName: baseName ?? name, patch: patch ?? null })
 const deltaKey = of => keyOf(of.name, of.version, of.base, of.patch?.hash, of.baseName)
 const deltaRead = of => npmDelta(of.name, of.version, of.base, of.patch, of.baseName)
 const againstOf = of => (of.base === '(empty)' ? null : `${of.baseName === of.name ? '' : `${of.baseName}@`}${of.base}`)
 
-// A delta's lines as a tooltip tells them, `entry` as held: what they are
-// against, at their fewest where fewer, as published, and binary files
-// changed; while they are counted, that; or why they weren't.
 function deltaSection(entry, against) {
   if (entry.status === 'error') return html`<div class="compare-tip-head">Lines not counted</div><div>${entry.error}</div>`
-  const { best } = entry
-  const fewer = entry.status === 'ready' && !!best && (best.additions !== entry.additions || best.deletions !== entry.deletions)
+  const fewer = entry.status === 'ready' && fewerToReview(entry)
   return html`<div class="compare-tip-head">Lines changed</div>
     <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${against ?? 'none, the whole package'}</span>
-      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(best)}</span>` : nothing}
+      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(entry.best)}</span>` : nothing}
       ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${counted(entry)}</span>` : nothing}</div>
     ${entry.status === 'ready' ? nothing : html`<div class="compare-tip-note">Counting…</div>`}
     ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}`
 }
 
-// `<npm-delta-tip>`: a delta's lines in the tooltip of the row showing them
-// (`of`: what its <npm-delta> is given), drawn on the spot as the tooltip
-// shows it, so it measures them, and again as they are read while it does,
-// which tells the tooltip to place itself again by its new size. Its parts
-// join the tooltip's own (`display: contents`).
+// `<npm-delta-tip>`: a delta's lines in a row's own tooltip, drawn on the spot
+// so the tooltip measures them, and re-placing the tooltip as they are read.
 class NpmDeltaTipElement extends LitElement {
   static properties = { of: { attribute: false } }
 
@@ -204,8 +179,7 @@ class NpmDeltaTipElement extends LitElement {
 
 if (!customElements.get('npm-delta-tip')) customElements.define('npm-delta-tip', NpmDeltaTipElement)
 
-// A delta's lines for a row's own tooltip, its <npm-delta> `tipless`: `of`
-// what that is given.
+// For a row's own tooltip, its <npm-delta> then `tipless`.
 export const npmDeltaTip = of => html`<npm-delta-tip .of=${of}></npm-delta-tip>`
 
 class NpmDeltaElement extends LitElement {
@@ -231,7 +205,6 @@ class NpmDeltaElement extends LitElement {
     this._unwatch()
   }
 
-  // Told as what is held changes, and read once it nears the viewport, no longer watched for it then.
   _watch() {
     listeners.add(this._notify)
     if (this._near) return
@@ -248,10 +221,8 @@ class NpmDeltaElement extends LitElement {
     unwatchNearViewport(this)
   }
 
-  // Its delta's key.
   _key() { return deltaKey(deltaOf(this)) }
 
-  // Its lines, with a tooltip telling them (deltaSection), but where `tipless`, its row's telling them instead (npmDeltaTip).
   render() {
     if (!this._near || !this.name || !this.version) return nothing
     const of = deltaOf(this)
@@ -260,10 +231,9 @@ class NpmDeltaElement extends LitElement {
     if (entry.status === 'loading') return html`<span class="npm-delta is-loading" aria-label="Counting its lines">…</span>`
     const tip = this.tipless ? null : html`<div class="compare-tip">${deltaSection(entry, against)}</div>`
     if (entry.status === 'error') return html`<span class="npm-delta is-error" data-tooltip=${tip ? entry.error : nothing} .tooltipContent=${tip}>?</span>`
-    const { best } = entry
-    const fewer = !!best && (best.additions !== entry.additions || best.deletions !== entry.deletions)
+    const fewer = fewerToReview(entry)
     return html`<span class="npm-delta" data-tooltip=${tip ? `Lines it adds and removes, ${against ? `against ${against}` : 'the whole package'}` : nothing} .tooltipContent=${tip}>${
-      counted(best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
+      counted(entry.best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
   }
 }
 

@@ -1,7 +1,6 @@
-// The lines a package's files change (npm-delta.ts), off the event loop, paired as Compare pairs them (rename-diff.ts
-// comparedFiles); and each file's fewest (`best`): the least of the diffs Compare draws of it (drawn), one per setting of
-// its toggles the comparison has (`proves` types, `prints` code, JSON folded where it offers that: foldsOffered), those
-// needing proofs or copies smallest first.
+// The lines a package's files change (npm-delta.ts), off the event loop, paired as Compare pairs them; and each file's
+// fewest (`best`): the least of the diffs Compare draws of it (drawn), one per setting of its toggles the comparison has
+// (`proves` types, `prints` code, JSON folded where offered), those needing proofs or copies smallest first.
 import { parentPort, workerData } from 'node:worker_threads'
 import { treeLayout } from '@preventive/compare'
 import { renamedDiff } from '@preventive/compare/names.js'
@@ -31,6 +30,9 @@ const once = (file, key, make) => {
   if (!file.memo.has(key)) file.memo.set(key, make())
   return file.memo.get(key)
 }
+// A file's sides, `[at, path, text]` each, and a side's copy in `layout`, made once.
+const sidesOf = file => [[0, file.basePath, file.before], [1, file.path, file.after]]
+const sideCopy = (file, [at, path, text], layout) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
 
 // As _fileState's diffed: indentation set aside where `ws`, but not where that hides blanks of more than one kind
 // changing; the server's `blocks` where given, those of `marks` counted apart.
@@ -70,13 +72,12 @@ function smaller(printed, was, ws) {
 // As _printing: a file's sides printed and drawn (_drawn), `always` where Compare's toggle applies to it whatever (a
 // kind the viewer prints always, else either side minified); null where they can't both be, or one is missing.
 async function copiesOf(file, layout) {
-  const sides = [[0, file.basePath, file.before], [1, file.path, file.after]]
+  const sides = sidesOf(file)
   const kinds = sides.filter(([, , text]) => text !== '').map(([, path]) => viewerKind(path))
   const viewed = kinds.every(kind => kind && kind === kinds[0])
   const unreadable = !viewed && sides.some(([, path, text]) => minified(path, text))
   if (!viewed && !unreadable && (file.before === '' || file.after === '')) return null
-  const copy = ([at, path, text]) => once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
-  const a = await copy(sides[0]), b = a && await copy(sides[1])
+  const a = await sideCopy(file, sides[0], layout), b = a && await sideCopy(file, sides[1], layout)
   if (!a || !b) return null
   return { ...file.generated ? { before: a.text, after: b.text } : withSharedBlankLines(a.text, b.text, a.blank, b.blank), copies: [a.text, b.text], runs: copiesRuns(a, b),
     kind: viewed && kinds[0], always: viewed || unreadable }
@@ -92,11 +93,12 @@ async function printingOf(file, layout, ws) {
 // Compare's _folds reads them; null where a side isn't JSON or can't be printed.
 async function layoutsOf(file) {
   const sides = []
-  for (const [at, path, text] of [[0, file.basePath, file.before], [1, file.path, file.after]]) {
+  for (const side of sidesOf(file)) {
+    const [, path, text] = side
     if (text !== '' && !viewerKind(path)?.layouts) return null
     const pair = []
     for (const layout of ['indented', 'folded']) {
-      const copy = await once(file, `copy\0${layout}\0${at}`, () => copyOf(at, path, text, layout))
+      const copy = await sideCopy(file, side, layout)
       if (!copy) return null
       pair.push(copy.text)
     }

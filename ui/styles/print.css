@@ -1,16 +1,12 @@
-/* Print: interactive chrome goes, findings keep `break-inside: avoid`
-   (finding-card.css) so one isn't split across pages; a file group may
-   span them. */
+/* Findings keep `break-inside: avoid` (finding-card.css) so one isn't split
+   across pages; a file group may span them. */
 @media print {
   /* ~9pt root: a tighter A4 / Letter density for more findings a page. */
   html { font-size: 9pt; }
   body { background: #fff; color: #000; line-height: 1.35; display: block; }
 
-  /* Screen-only chrome: toolbars, the interactive graph (its shadow sheet
-     hides it too), the sidebar and landing, the sync badge, the empty repo
-     chip's "Set repo" call to action, the severity bars (muddy on paper;
-     `display: none` so the row reflows), the focus queue, the kanban
-     dialog's rail and the pane divider. */
+  /* Screen-only chrome. The severity bars (`.status-bar`) are muddy on paper;
+     `display: none` lets the row reflow. */
   .toolbar,
   graph-layout,
   #drop-zone,
@@ -33,11 +29,9 @@
      the link inherits from. */
   a, .file-header a, .flat-group-loc .file, .flat-group-loc .file a { color: inherit; }
 
-  /* One print palette whatever the theme (`body.theme-light` outweighs
-     `body`, so both are named). It crosses into the finding cards' shadow
-     DOM; their severity and mark colors are pinned in finding-card.css's
-     print block. --border #888 reads without dominating; surfaces go white
-     so tints don't print as gray boxes. */
+  /* One print palette whatever the theme (`body.theme-light` outweighs `body`,
+     so both are named); finding-card.css's print block pins the cards' severity
+     and mark colors. Surfaces go white so tints don't print as gray boxes. */
   body, body.theme-light {
     --bg: #fff;
     --border: #888;
@@ -63,11 +57,9 @@
   .page-head .meta-row { color: #000 !important; }
   .page-head { break-after: avoid; }
 
-  /* `break-after: avoid` can't save the first seam: an opening card too
-     tall to fit under the header starts a new page, and the header stays
-     behind alone (the UA won't leave page one blank). So only that card
-     gives up its `break-inside: avoid` (finding-card.css): the first card
-     of the first group, or one directly in the body slot. */
+  /* `break-after: avoid` can't save the first seam: an opening card too tall
+     to fit under the header leaves the header alone on page one. So only that
+     card gives up its `break-inside: avoid` (finding-card.css). */
   #findings-body-slot > :first-child finding-card:first-of-type,
   #findings-body-slot > finding-card:first-child { --finding-print-break: auto; }
 

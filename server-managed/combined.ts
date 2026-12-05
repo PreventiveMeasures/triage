@@ -17,8 +17,8 @@ export async function init(mode: 'managed+e2e' | 'e2e+managed', { ui = true }: {
     throw new Error('MANAGED_DB_PATH must differ from e2e DB_PATH in combined mode.')
   }
   const e2e = await createE2eApp(e2eConfig, { ui })
-  // Replace the assembled server's single
-  // request listener; adding a second would write two responses per request.
+  // Replace the single request listener; adding a second would write two
+  // responses per request.
   const handlers = e2e.httpServer.listeners('request')
   const next = handlers[0]
   if (handlers.length !== 1 || !next) throw new Error('Expected one e2e HTTP request handler')

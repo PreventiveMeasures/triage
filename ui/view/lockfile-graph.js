@@ -1,26 +1,17 @@
-// `<lockfile-graph>` — a lockfile's packages in the bundle graph viewer, at
-// its package altitude: the `<graph-layout>` the bundle Graph tab mounts
-// (view/graph-attach.js), fed lockfile-graph-inputs.js's graph of packages
-// alone. Set `.lockfile` to the shape that module takes.
-//
-// The bundle Graph tab's interactions are routed by the page-wide delegate
-// in events.js, which re-renders the bundle view. This element answers its
-// graph's own instead and keeps them from that delegate: picking a layout
-// or a package, the path filter and fullscreen. The viewer's state is the
-// one shared `graph2` (graph/state.js), as only one graph is on screen.
+// A lockfile's packages in the bundle graph viewer. This element answers its
+// graph's interactions itself, keeping them from events.js's page-wide
+// delegate, which would re-render the bundle view.
 import { LitElement, css, html } from 'lit'
 import { attachGraphLayout, loadGraph, loadedGraphMod } from './graph-attach.js'
 import { cleanupGraph2, graph2 } from './graph/state.js'
 import { lockfileGraphPrep } from './lockfile-graph-inputs.js'
 
-// The bundle layouts a lockfile offers: Layers and Size flow weigh packages
-// by their bytes, which a lockfile doesn't record; Package flow counts them.
+// Layers and Size flow weigh packages by bytes, which a lockfile doesn't record.
 export const LOCKFILE_LAYOUTS = ['graph', 'matrix', 'dependencies', 'package-flow']
 
 class LockfileGraph extends LitElement {
   static properties = { lockfile: { attribute: false } }
 
-  // The page frames the element, as the bundle Graph tab frames its graph.
   static styles = css`
     :host { display: flex; flex-direction: column; min-height: 0; }
     .slot { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -42,7 +33,6 @@ class LockfileGraph extends LitElement {
 
   connectedCallback() {
     super.connectedCallback()
-    // Back on the page: draw again what leaving it stopped.
     if (this.hasUpdated && this._prep) void this._attach()
   }
 
@@ -71,9 +61,8 @@ class LockfileGraph extends LitElement {
     if (changed.has('lockfile') && this._prep) void this._attach()
   }
 
-  // The canvas listens on the window: stop it with the graph it drew, and
-  // any attachment still waiting to mount. The bundle graph gets its layout
-  // back.
+  // The canvas listens on the window: stop it, and any attachment still
+  // waiting to mount. The bundle graph gets its layout back.
   _detach() {
     this._attachment++
     if (this._graphState && graph2.graphState === this._graphState) cleanupGraph2()
@@ -82,8 +71,6 @@ class LockfileGraph extends LitElement {
     this._bundleLayout = null
   }
 
-  // (Re)mount the graph for the current layout. Called on a new lockfile
-  // and on every view switch, after any teardown (cleanupGraph2).
   async _attach() {
     // The viewer draws by the bundle graph's layout: this graph's, until it
     // leaves the page.
@@ -91,10 +78,9 @@ class LockfileGraph extends LitElement {
     graph2.bundleLayout = graph2.lockfileLayout
     const slot = this.renderRoot.querySelector('.slot')
     if (!slot) return
-    // Only the latest attachment of an element still on the page mounts. One
-    // left waiting on the graph module would tear down whatever graph is on
-    // screen once the module came (attachGraph2Interaction cleans up first).
-    // A load that fails fails again below, and says so in the slot.
+    // Only the latest attachment still on the page mounts: a stale one would
+    // tear down whatever graph is on screen. A failed load fails again below,
+    // and says so in the slot.
     const attachment = ++this._attachment
     await loadGraph().catch(() => {})
     if (attachment !== this._attachment || !this.isConnected) return
@@ -111,8 +97,6 @@ class LockfileGraph extends LitElement {
 
   _refreshTopPkgs() { loadedGraphMod()?.refreshTopPkgs(this._prep, this._host) }
 
-  // As events.js answers the bundle graph's, for what a graph of packages
-  // alone offers.
   _click(e) {
     const at = selector => e.composedPath().find(el => el.matches?.(selector))
     const layout = at('[data-g2-layout]')?.dataset.g2Layout

@@ -1,10 +1,6 @@
-// A package installed from a directory: Stasis records one an ecosystem's
-// `:directory` (`npm:directory`, a `file:` dependency pnpm and yarn copy into
-// node_modules), naming the directory it was copied from (`directory`). It is
-// the repository's own code, wherever that directory is, in the repository
-// or outside it, not any registry's package of its name: never reviewed as a
-// dependency, here or by the host's reviewed dependencies, nor audited. No
-// archive was installed, so its record carries no integrity.
+// A package installed from a directory (ecosystem `npm:directory` etc., e.g. a
+// `file:` dependency) is the repository's own code, never reviewed as a
+// dependency nor audited. No archive was installed, so it carries no integrity.
 interface Recorded { ecosystem?: unknown; integrity?: unknown; directory?: unknown; name?: unknown; version?: unknown }
 
 export const isDirectoryEcosystem = (ecosystem: unknown): ecosystem is string => typeof ecosystem === 'string' && ecosystem.endsWith(':directory')

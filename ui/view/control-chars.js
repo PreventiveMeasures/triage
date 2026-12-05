@@ -1,18 +1,10 @@
-// Characters a code viewer shows as a labelled box, since as text they show
-// as nothing or as something they are not (characters.js UNSEEN): controls
-// but tab and newline, format characters (zero-width, bidi, tags), lone
-// surrogates, private use and unassigned code points, the line and
-// paragraph separators, the other spaces, and default-ignorables. A CR
-// ending a line before its LF stays, as do the joiners, tags and variation
-// selectors spelling an emoji (characters.js passed). The box replaces the
-// character — in highlighted markup the HTML parser drops a NUL and reads
-// a lone CR as a newline anyway — and is not selectable, so a copy leaves
-// these out. A letter out of place in a word of another script
-// (characters.js mixedScripts) stays as it is, marked, its tooltip naming it.
+// Characters a code viewer shows as an unselectable labelled box, since as text
+// they show as nothing or as something they are not (characters.js UNSEEN), so
+// a copy leaves them out; look-alike letters (mixedScripts) stay, marked.
 import { html } from 'lit'
 import { NON_LATIN, UNSEEN, mixedScripts, passed, scriptName } from '../../risk/files/characters.js'
 
-// Each match a candidate, not yet one to show: see shown.
+// Candidates only: `passed` rules some out (see shown).
 const CANDIDATES = new RegExp(UNSEEN.source, 'gu')
 
 // Labels and names of the ones a viewer meets, the rest labelled by number.
@@ -139,9 +131,8 @@ E007F CANCEL CANCEL TAG
 
 const hex = code => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`
 
-// A character's label, and the tooltip naming it. A tag stands for the ASCII
-// character it is offset from, the text it hides read off the labels; a
-// variation selector is numbered as Unicode numbers them.
+// A character's label and tooltip. A tag shows the ASCII character it is
+// offset from; a variation selector is numbered as Unicode numbers them.
 function describe(code) {
   const named = NAMED.get(code)
   if (named) return { label: named.label, title: `${hex(code)} ${named.name}` }
@@ -155,8 +146,7 @@ function describe(code) {
 }
 
 // What an unnamed one is. The last two code points of every plane are
-// noncharacters, the private use planes' too, and so is a block of 32 in
-// Arabic Presentation Forms-A.
+// noncharacters, and so is U+FDD0..U+FDEF.
 const FORMAT = /\p{Cf}/u
 const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u
 const UNASSIGNED = /\p{Cn}/u
@@ -168,11 +158,9 @@ function kind(code) {
   return FORMAT.test(char) ? 'format character' : IGNORABLE.test(char) && !UNASSIGNED.test(char) ? 'invisible character' : 'unassigned code point'
 }
 
-// The names of the letters most often out of place: Cyrillic's and Greek's
-// basic ones by their offset from the first, capital and small alike (the
-// final sigma's place no capital's), and ASCII's; else a letter is named by
-// its script. A mark's tooltip: its letter's name and code point, and the
-// script of the word it is in.
+// Names of the letters most often out of place: basic Cyrillic and Greek by
+// offset from the first (the final sigma has no capital), and ASCII; any other
+// is named by its script.
 const CYRILLIC = ('IE WITH GRAVE,IO,DJE,GJE,UKRAINIAN IE,DZE,BYELORUSSIAN-UKRAINIAN I,YI,JE,LJE,NJE,TSHE,KJE,I WITH GRAVE,SHORT U,DZHE,'
   + 'A,BE,VE,GHE,DE,IE,ZHE,ZE,I,SHORT I,KA,EL,EM,EN,O,PE,ER,ES,TE,U,EF,HA,TSE,CHE,SHA,SHCHA,HARD SIGN,YERU,SOFT SIGN,E,YU,YA').split(',')
 const GREEK = 'ALPHA,BETA,GAMMA,DELTA,EPSILON,ZETA,ETA,THETA,IOTA,KAPPA,LAMDA,MU,NU,XI,OMICRON,PI,RHO,FINAL SIGMA,SIGMA,TAU,UPSILON,PHI,CHI,PSI,OMEGA'.split(',')
@@ -252,15 +240,12 @@ export function controlParts(text, lineEnd = false) {
 
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
-// Highlighted markup with the same boxes and marks. The markup is Prism's,
-// or built on it (prism-source-links.js, bundle-compare-code-model.js
-// markHighlighted), so every `<` starts a tag. Only the text between tags is
-// searched: a CR before a newline after a tag still ends its line, and
-// attributes are never boxed.
+// Highlighted markup with the same boxes and marks. Prism's markup, so every `<`
+// starts a tag; only the text between tags is searched, so attributes are never
+// boxed and a CR with a tag between it and its LF still ends its line.
 export function controlMarkup(markup, lineEnd = false) {
   if (!hasControls(markup)) return markup
-  // The text, and where each run of it between tags starts, in it and in
-  // the markup.
+  // Where each run of text between tags starts, in `text` and in `markup`.
   let text = ''
   const runs = []
   for (let at = 0; at < markup.length;) {

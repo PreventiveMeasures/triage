@@ -1,8 +1,6 @@
-// `<color-marker>` — the four-dot mark-color picker in each finding's action
-// row. Its oklch dots sit at matched lightness/chroma; the marked row's
-// darker tint is the components' own. A click reports which dot as a
-// `mark-color` event, which events.js applies to the active tab (the marked
-// color again clears it), so the component knows nothing of findings.
+// `<color-marker>`, the four-dot mark-color picker in each finding's action row.
+// A click only reports a `mark-color` event (events.js applies it), so the
+// component knows nothing of findings.
 import { LitElement, html, unsafeCSS } from 'lit'
 import markerCSS from './color-marker.css'
 import { emit } from './emit.js'

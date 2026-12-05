@@ -1,16 +1,6 @@
-// A managed bundle's dependency review, as a line of its Overview's facts
-// (render-bundle.js): where the repository it is attached to reviews
-// dependencies and its review is in effect for the reader
-// (server-managed/bundle-dependency-reviews.ts), whether the npm versions it
-// holds pass, as the lockfiles installing it lock them at the commit it was
-// built from; how many want reviews; or what fails it: versions that can't
-// be reviewed, those no lockfile there locks (`unlocked`), and lockfiles
-// left unread. Its details, opened, tell the review's terms and list those
-// versions, each opening its review where its reader reviews
-// (team-dependencies.js versionRow). Asked once its Overview shows, and kept
-// for the session that asked a while, as a team's Dependencies tab keeps
-// what it read; none told while it is first read, nor where no review is in
-// effect.
+// A managed bundle's dependency review as a line of its Overview's facts: whether the
+// npm versions it holds pass, as the lockfiles installing it lock them at its commit.
+// Asked once its Overview shows, and kept a while for the session that asked.
 import { html, nothing, svg } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleDependencyReview } from './client-managed.js'
@@ -21,11 +11,9 @@ import { versionRow } from './team-dependencies.js'
 import { CHECKS, icon } from './repository-tiles.js'
 import { heldAnswers } from './server-asks.js'
 
-// By bundle, where it is, and session; the bundles whose details are open.
 const reviews = heldAnswers(state)
 
-// A repository's review set anew (the admin's repository page): what is
-// held asked again.
+// A repository's review set anew (the admin's repository page) invalidates what is held.
 globalThis.addEventListener?.('dependency-review-changed', () => {
   reviews.held.clear()
   reviews.changed()
@@ -34,11 +22,8 @@ globalThis.addEventListener?.('dependency-review-changed', () => {
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0
 const isVersion = one => typeof one?.name === 'string' && typeof one.version === 'string'
 
-// A server's answer as it is shown: none where no review is in effect; else
-// as a pull request's is (pull-dependencies.js checked), with how many
-// versions the bundle holds (`versions`) and those no lockfile installing it
-// locks (`unlocked`, each told why it can't be reviewed), how many more
-// (`moreUnlocked`).
+// Null where no review is in effect; else as a pull request's is, with the versions no
+// lockfile installing it locks (`unlocked`).
 function checkedBundleReview(answer) {
   if (!answer?.review) return null
   // Its line counts held before its rows ask for them (npm-delta.js).
@@ -49,8 +34,7 @@ function checkedBundleReview(answer) {
     unlocked: Array.isArray(answer.unlocked) ? answer.unlocked.filter(isVersion).map(({ name, version }) => ({ name, version, unsupported: 'unlocked' })) : [] }
 }
 
-// Bundle `bundle`'s review as held (heldAnswers), its `answer` null for none
-// in effect; held by where it is too, so that one moved is asked again at once.
+// Keyed by where the bundle is too, so that one moved is asked again at once.
 const bundleDependencyReview = bundle => reviews.ask(`${bundle.managedId}\0${bundle.repoId}\0${bundle.repoDirectory ?? ''}`,
   () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }), { refresh: { refreshing: true } })
 
@@ -58,8 +42,7 @@ const plural = (value, noun) => `${value.toLocaleString('en-US')} ${noun}${value
 const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 const paths = list => list.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
 
-// What the line says of `answer`: its state's chip, what it tells beside
-// it, and the versions its details list, those failing it first.
+// The line's chip and text, and the versions its details list, those failing it first.
 function told(answer) {
   const { versions: wanting, count: wanted } = unreviewedVersions(answer)
   const failed = reviewFailures(answer)
@@ -80,8 +63,6 @@ function told(answer) {
   return { chip, said, listed, more, unread }
 }
 
-// The review's terms, as a pull request's popup tells them, the lockfiles
-// read and where, and what they couldn't tell.
 function terms(answer, unread) {
   const { required, since, reviewedDependencies, unasked, baselineError, baselineUnread = [], byComments, lockfiles } = answer.review
   const read = answer.lockfiles.filter(dir => !dir.error).flatMap(dir => dir.paths)
@@ -101,10 +82,8 @@ function terms(answer, unread) {
       ? 'none' : paths(lockfiles.paths)}.</p>` : nothing}`
 }
 
-// The Overview's line for `entry`, a managed Stasis bundle of a repository,
-// as a fact of its list (`<dt>`, `<dd>`); nothing for another, or while its
-// review is first read, or where none is in effect. `onChange` is called as
-// what it tells changes (render.js render).
+// The Overview's `<dt>`/`<dd>`; nothing while first read or where no review is in
+// effect. `onChange` is called as what it tells changes.
 export function bundleDependencyReviewFact(entry, onChange) {
   if (!entry?.managedId || entry.repoId == null || entry.kind !== 'stasis' || !state.managedSession || state.managedSession.publicShare) return nothing
   reviews.changed = onChange

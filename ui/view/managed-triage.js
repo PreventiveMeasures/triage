@@ -1,12 +1,6 @@
-// Server-side triage for managed team reports: the server's per-finding
-// entries hydrate the local triage map, and local edits push back, debounced,
-// through the managed change-notifier (apart from the e2e sync). The wire
-// carries color / triage / fix / flagged; `ignoredReports` stays local and
-// `deleted` folds into the bucket. Both sides are keyed by finding id alone,
-// a report only the scope a viewer reads or writes its ids through: opening
-// one adopts each id the server knows (a value or a cleared entry's
-// tombstone) wholesale, and carries up what is local of one it has never
-// seen.
+// Server-side triage for managed team reports: server entries hydrate the
+// local triage map and local edits push back, debounced. Both sides are keyed
+// by finding id alone; `ignoredReports` stays local.
 import { bucketOf, saveTriage, setEntry, setManagedTriageChangeNotifier, state } from '#client/index.js'
 import { clearManagedWorkspace } from '../../client/managed/workspace.js'
 import { roleAtLeast } from '../../common/managed/roles.ts'
@@ -20,10 +14,9 @@ const PUSH_DEBOUNCE_MS = 500
 // The request body's fixed part around the entries: `{"entries":{}}`.
 const BODY_OVERHEAD_BYTES = 14
 
-// Wire projection of a triage entry — the four server-persisted fields, empty
-// fields omitted. Returns null when nothing server-relevant remains (which
-// pushes as a clear). Applied to SERVER values too, so a hydrated entry can't
-// smuggle unexpected fields into the local map.
+// The four server-persisted fields, null when none remain (pushed as a clear).
+// Applied to SERVER values too, so a hydrated entry can't smuggle unexpected
+// fields into the local map.
 function wireEntryOf(entry) {
   if (!entry) return null
   const out = {}
@@ -35,14 +28,12 @@ function wireEntryOf(entry) {
   return Object.keys(out).length > 0 ? out : null
 }
 
-// Canonical comparison key for a wire entry; '' = no entry, so "unknown to the
-// server" and "cleared" compare equal.
+// '' = no entry, so "unknown to the server" and "cleared" compare equal.
 function wireKey(e) {
   return e == null ? '' : JSON.stringify([e.color ?? '', e.triage ?? '', e.fix ?? '', e.flagged])
 }
 
-// Whether the server would accept this entry as sent (its per-entry caps —
-// parseTriageEntryPatch's — and the finding-id length).
+// The server's per-entry caps (parseTriageEntryPatch's).
 function fitsWire(id, wire) {
   if (id.length > MAX_FINDING_ID) return false
   if (wire == null) return true
@@ -53,28 +44,24 @@ function fitsWire(id, wire) {
 const utf8Length = (s) => new TextEncoder().encode(s).length
 
 // Per finding ID: the last accepted/suppressed wire key and the last
-// server-confirmed Fix value. Refused entries suppress retries, but cannot
-// advance the confirmed Fix used to decide whether metadata needs refreshing.
-// GETs and landed pushes share this baseline across reports.
+// server-confirmed Fix. Refused entries suppress retries, but cannot advance
+// the confirmed Fix used to decide whether metadata needs refreshing.
 const baseline = new Map()
 
-// Reports whose GET has been adopted — pushes for a report wait for its
-// hydrate, so nothing goes up before the server's copy has been read.
+// Pushes for a report wait for its hydrate, so nothing goes up before the
+// server's copy has been read.
 const hydratedReports = new Set()
 const scopeFor = (id, teamId = state.currentManagedTeam) => JSON.stringify([teamId, id])
 
-// The edits captured since they last landed, per report: the report (the
-// endpoint) and the wire entries (null a clear) by finding id. Captured at
-// edit time, so no view switch or later hydrate changes what is sent, the
-// timer deciding only when; a batch failing transiently comes back here.
+// Edits captured at edit time, per report, so no view switch or later hydrate
+// changes what is sent; a batch failing transiently comes back here.
 const pending = new Map()
 let pushTimer = null
-// Flushes run in order: a later batch must not overtake an earlier one on the
-// wire (whole-entry replace — the last one to land wins).
+// A later batch must not overtake an earlier one (whole-entry replace: the
+// last to land wins).
 let flushChain = Promise.resolve()
 
-// The server-persistable finding ids of `reports`: real `f.id` values only,
-// session-local numeric `_id` fallbacks never leaving the client.
+// Real `f.id` values only: session-local `_id` fallbacks never leave the client.
 const findingIdsOf = reports => new Set(reports.flatMap(report => (report.groups ?? []).flat())
   .flatMap(f => typeof f.id === 'string' && f.id ? [f.id] : []))
 const loadedFindingIds = () => findingIdsOf(state.reports)
@@ -109,24 +96,21 @@ function canPushTriage() {
     && session != null && roleAtLeast(session.role, 'triage')
 }
 
-// A batch the server refused AS SENT (malformed, an id the caller may not
-// touch, too large) will not land by sending it again; anything else — the
-// network, a 5xx, a lapsed session, rate limiting — may. An admin's view as
-// another user is refused every write for as long as it lasts.
+// A batch refused AS SENT won't land by sending it again; the network, a 5xx,
+// a lapsed session or rate limiting may pass. An admin's view as another user
+// is refused every write.
 function refusedAsSent(status) {
   if (status === 403 && state.managedSession?.viewer) return true
   return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 408 && status !== 429
 }
 
-// The edits pending for `report` of team `teamId` (by `key`, scopeFor's).
 function queueFor(key, report, teamId) {
   if (!pending.has(key)) pending.set(key, { report, key, teamId, changes: new Map() })
   return pending.get(key)
 }
 
-// Put a batch's unsent tail back for the next flush. A newer capture for the
-// same id (an edit made while the batch was in flight) wins over what didn't
-// land.
+// A newer capture for the same id (made while the batch was in flight) wins
+// over what didn't land.
 function requeue(p, ids) {
   const q = queueFor(p.key, p.report, p.teamId)
   for (const id of ids) if (!q.changes.has(id)) q.changes.set(id, p.changes.get(id))
@@ -137,9 +121,8 @@ async function flush(p, changedFixTeams, viewRefused) {
   const ids = [...p.changes.keys()]
   let i = 0
   while (i < ids.length) {
-    // One request: at most MAX_TRIAGE_ENTRIES entries and MAX_TRIAGE_BODY_BYTES
-    // of JSON — measured, since the text is free-form (an entry alone always
-    // fits: its fields are capped well below the body).
+    // Body bytes are measured, since the text is free-form; an entry alone
+    // always fits, its fields capped well below the body.
     const start = i
     const batch = {}
     let count = 0
@@ -160,11 +143,12 @@ async function flush(p, changedFixTeams, viewRefused) {
       requeue(p, ids.slice(start))
       return
     }
-    // Landed — or refused as sent, which re-sending would only repeat: warn,
-    // and let the baseline absorb those entries so they aren't sent again
-    // until they change (the other batches still go).
-    if (!landed) console.warn('managed: the server refused a triage batch', p.report.id, status, Object.keys(batch))
-    if (!landed && status === 403 && state.managedSession?.viewer) viewRefused.add(p.report.id)
+    // Refused as sent: the baseline absorbs those entries so they aren't sent
+    // again until they change.
+    if (!landed) {
+      console.warn('managed: the server refused a triage batch', p.report.id, status, Object.keys(batch))
+      if (status === 403 && state.managedSession?.viewer) viewRefused.add(p.report.id)
+    }
     for (const [id, entry] of Object.entries(batch)) {
       const previousFix = baseline.get(id)?.fix ?? ''
       const fix = landed ? entry?.fix ?? '' : previousFix
@@ -174,8 +158,12 @@ async function flush(p, changedFixTeams, viewRefused) {
   }
 }
 
-function flushPending() {
+function cancelPush() {
   if (pushTimer != null) { clearTimeout(pushTimer); pushTimer = null }
+}
+
+function flushPending() {
+  cancelPush()
   const batches = [...pending.values()]
   pending.clear()
   if (batches.length === 0) return
@@ -183,19 +171,15 @@ function flushPending() {
   for (const p of batches) {
     flushChain = flushChain.then(() => flush(p, changedFixTeams, viewRefused)).catch((err) => { console.warn('managed: triage push failed', err) })
   }
-  // One refresh per affected workspace after every report/body batch settles,
-  // including partially successful flushes. Non-Fix edits do not refetch.
-  // An admin viewing as another user saved nothing: show the server's
-  // entries again in place of the refused edits.
+  // One Fix refresh per affected workspace once every batch settles. An admin
+  // viewing as another user saved nothing: show the server's entries again.
   flushChain = flushChain.finally(() => {
     for (const teamId of changedFixTeams) invalidateManagedFixes(teamId)
     for (const reportId of viewRefused) void refreshManagedReportTriage(reportId)
   }).catch((err) => { console.warn('managed: Fix cache invalidation failed', err) })
 }
 
-// The change-notifier, at the tail of every saveTriage: in an open, hydrated
-// team report, the edits captured now and sent debounced, a burst (a kanban
-// drag, typing) one POST.
+// Runs at the tail of every saveTriage; a burst (a kanban drag, typing) is one POST.
 function scheduleTriagePush() {
   const active = activeManagedReports()
   if (active.length === 0 || !canPushTriage() || hydratedReports.size === 0) return
@@ -204,9 +188,8 @@ function scheduleTriagePush() {
     const key = wireKey(wire)
     if ((baseline.get(id)?.key ?? '') === key) continue
     if (!fitsWire(id, wire)) {
-      // Over the server's caps: it would be refused as sent. Keep it local
-      // (say so once) and let the baseline absorb it so it isn't retried until
-      // it changes again.
+      // It would be refused as sent: keep it local, and let the baseline absorb
+      // it so it isn't retried until it changes again.
       console.warn('managed: triage entry exceeds the server caps, kept local only', id)
       baseline.set(id, { key, fix: baseline.get(id)?.fix ?? '' })
       continue
@@ -221,9 +204,8 @@ function scheduleTriagePush() {
   pushTimer = setTimeout(flushPending, PUSH_DEBOUNCE_MS)
 }
 
-// The managed triage change-notifier registered after the session probe;
-// not below 'triage' (whose reads still hydrate), nor outside managed mode,
-// where the slot is the e2e sync client's.
+// Not below 'triage' (whose reads still hydrate), nor outside managed mode,
+// where the notifier slot is the e2e sync client's.
 let registered = false
 export function initManagedTriagePush() {
   if (registered || !canPushTriage()) return
@@ -231,23 +213,21 @@ export function initManagedTriagePush() {
   setManagedTriageChangeNotifier(scheduleTriagePush)
 }
 
-// A managed → local transition: the queue and baseline dropped at once, so
-// no old timer writes after the local surface takes over, and a later
-// managed visit starts afresh.
+// On a managed → local transition, so no old timer writes after the local
+// surface takes over.
 export function resetManagedTriage() {
   clearManagedWorkspace()
   state.managedComments?.clear()
   state.managedIssues.clear()
   globalThis.document?.dispatchEvent(new Event('managed-comments-reset'))
-  if (pushTimer != null) { clearTimeout(pushTimer); pushTimer = null }
+  cancelPush()
   pending.clear()
   hydratedReports.clear()
   baseline.clear()
 }
 
-// The server's entry for `id` (as wireEntryOf gives it) adopted: as the
-// baseline, and locally, but for the client-local ignores, kept unless it
-// carries a triage bucket (the triage⊻ignore mutex). Whether it changed.
+// Client-local ignores are kept unless the server's entry carries a triage
+// bucket (the triage⊻ignore mutex). Whether it changed.
 function adopt(id, wire) {
   baseline.set(id, { key: wireKey(wire), fix: wire?.fix ?? '' })
   const local = state.triage.get(id)
@@ -255,10 +235,8 @@ function adopt(id, wire) {
   return setEntry(state.triage, id, { ...wire, ignoredReports, scopedIgnoredReports: local?.scopedIgnoredReports })
 }
 
-// The server's entries for a just-opened team report's findings merged into
-// `state.triage`: each id it knows adopted (adopt), each it has never seen
-// kept, for the follow-up push to carry up. Pushes for the report wait for
-// this. True only where adopted and still the active view.
+// Each id the server knows is adopted; each it has never seen is kept for the
+// follow-up push. True only where adopted and still the active view.
 export async function hydrateManagedReportTriage(reportId, { renderView = true, signal, readAnnotations, except } = {}) {
   const reports = state.reports, teamId = state.currentManagedTeam
   const role = state.managedSession?.role, userId = state.managedSession?.id
@@ -268,19 +246,16 @@ export async function hydrateManagedReportTriage(reportId, { renderView = true, 
     && activeManagedReports().some((report) => report.id === reportId)
   if (!isCurrent()) return false
   hydratedReports.delete(scopeFor(reportId))
-  // Whatever is still pending goes first, and lands before the server copy is
-  // read — so an edit made moments ago is what "server wins" then confirms,
-  // not what it reverts.
+  // Pending edits land first, so "server wins" confirms an edit made moments
+  // ago rather than reverting it.
   flushPending()
   if (!(await waitForTriageFlush(signal)) || !isCurrent()) return false
   const previousIssues = new Map(state.managedIssues)
   const annotations = readAnnotations ? await readAnnotations(reportId) : null
   const entries = readAnnotations ? annotations?.entries : await fetchReportTriage(reportId, teamId, { signal })
-  // Bail when the fetch failed or the user already navigated elsewhere.
   if (entries == null || !isCurrent()) return false
   let changed = false
-  // Those `except` names are left as they are: theirs read before, and kept
-  // since (ingest.js replaceManagedReports).
+  // Those `except` names were read before and kept since.
   const reportFindingIds = [...findingIdsForManagedReport(reportId)].filter(id => !except?.has(id))
   const issuesChanged = annotations && applyManagedIssues(reportFindingIds, annotations.issues, previousIssues)
   for (const id of reportFindingIds) {
@@ -295,9 +270,8 @@ export async function hydrateManagedReportTriage(reportId, { renderView = true, 
   if (annotations) refreshManagedIssueMetadata(teamId, reportFindingIds, previousIssues)
   if (issuesChanged && !changed && renderView) render()
   if (changed) {
-    // Notify the managed push and repaint the imperatively-rendered
-    // surfaces (kanban, toolbar counts) that don't observe state.triage; the
-    // save's notifier then pushes what the server hasn't seen.
+    // Repaint the surfaces that don't observe state.triage; the save's
+    // notifier then pushes what the server hasn't seen.
     await saveTriage()
     if (!isCurrent()) return false
     if (renderView) render()
@@ -359,10 +333,8 @@ export async function refreshManagedReportTriage(reportId, { signal, readAnnotat
   return true
 }
 
-// Share one read per hydration/refresh across reports and both consumers,
-// restricting focused views to their report. Management previews and focused
-// links views spanning multiple reports retain their individual reads.
-// Flush all pending edits before taking the server snapshot.
+// One read per hydration/refresh, shared across reports and both consumers.
+// Views focused on a report outside the loaded single one keep their own reads.
 export function createManagedAnnotationRead(teamId, signal) {
   if (!teamId) return undefined
   const selectedReportId = state.currentManagedReport
@@ -376,9 +348,6 @@ export function createManagedAnnotationRead(teamId, signal) {
     return answered
   })()
   const read = async reportId => (await snapshot())?.(reportId) ?? null
-  // `start` asks for it before any report reads it, as its reports load
-  // (managed-feed.js preloadManagedTeam); a failure is its readers' to see.
-  // The revision the team's feed tells of what was read, once it is read
-  // (managed-feed.js): null where it told none.
+  // `start` reads ahead of the reports loading; a failure is its readers' to see.
   return Object.assign(read, { start: () => { snapshot().catch(() => {}) }, revision: () => revision })
 }

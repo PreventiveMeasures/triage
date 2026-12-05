@@ -25,12 +25,9 @@ export interface TeamNpmScopeStore {
   // Whether any visible team lists the scope: whoever reads its packages,
   // they are the instance's own, whose new releases aren't flagged (http.ts).
   hasTeamNpmScope(scope: string): Promise<boolean>
-  // Who session `sessionId` names now, as readSession reads it, their own
-  // or, where `viewerSessionId` names an admin's own one, a view of it: their
-  // role, the scopes their teams list (listUserNpmScopes), and whether they
-  // read the dependency reviews published to team `teamId`
-  // (dependency-reviews.ts reviewsIn); in one statement, as a list of a
-  // team's reviews asks again once npm is read. Null where it names none.
+  // The session's reader as readSession resolves it (an admin's view included):
+  // role, team scopes, and whether they read team `teamId`'s dependency reviews.
+  // One statement, as a team's review list asks again once npm is read.
   getNpmReviewReader(sessionId: string, viewerSessionId: string | null, now: number, teamId: string): Promise<NpmReviewReader | null>
 }
 export interface NpmReviewReader { id: string; role: Role; scopes: string[]; readsTeam: boolean }

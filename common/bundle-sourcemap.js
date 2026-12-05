@@ -1,14 +1,6 @@
-// A sourcemap bundle as @preventive/sourcemap reads it: plain or indexed,
-// each file once, with the edges between its files, which the graph draws
-// and Code links follow by the specifier of each import. A file keeps the key
-// it had before the package read it, the spelling the map lists it under
-// (`sourceRoot` in front), so Code links, hashes and reports that name one
-// still find it.
-//
-// Edges take a parser for most maps. The client goes without one: it reads
-// them with edges-lite.js, which knows Metro's maps alone. The server reads
-// every map's with oxc-parser (server-managed/bundle-cache.ts) and keeps
-// them in the bundle's metadata, which a client takes over its own.
+// A sourcemap bundle as @preventive/sourcemap reads it, with the edges between
+// its files. Edges take a parser for most maps: the client reads only Metro's
+// (edges-lite.js) and otherwise takes the server's from the bundle's metadata.
 import { readSourceMap } from '@preventive/sourcemap'
 import { bundleEdges as metroEdges } from '@preventive/sourcemap/edges-lite.js'
 
@@ -35,10 +27,8 @@ export function sourcemapEntries(details) {
   return (details.json?.sources ?? []).map((path, i) => [path, contents[i] ?? null])
 }
 
-// `read`'s edges between files of the map, as rows by key: `[from, to]`,
-// and `[from, to, specifier]` for an import its specifier names. An edge to
-// no file of it (a package left out, a builtin) leads nowhere here, and one
-// to its own file is none, which metadata refuses to hold.
+// `read`'s edges between files of the map, as `[from, to(, specifier)]` rows.
+// Edges to no file of it, or to its own file (which metadata refuses), are dropped.
 export function sourcemapEdges(map, read) {
   const rows = new Map()
   for (const { from, to, specifier } of read(map).edges) {

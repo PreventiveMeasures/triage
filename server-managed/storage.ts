@@ -36,7 +36,6 @@ export async function openManagedStorage(config: ManagedConfig) {
       if (config.vercelPreview) throw new Error('Storage encryption must be enabled outside a Vercel preview deployment')
       await db.enableStorageEncryption()
     }
-    // Enabled already: that state, not read again.
     const objects = await createEncryptedObjectStorage(raw, db, key, enabled)
     const storage = createManagedStores(objects, !config.neonUrl)
     // Move legacy team link uploads into encrypted SQL before serving catalogs.

@@ -1,34 +1,6 @@
-// What an open pull request's lockfiles' versions want of review, in a
-// repository that reviews dependencies (repository-dependency-reviews.ts), as
-// its tile and popup show it: each version it adds, whether it passes, by as
-// many reviewers' reviews as the repository requires (`reviews`) or by the
-// reviewed dependencies the host registers (`reviewed`,
-// reviewed-dependencies.ts), or needs none, being among those the
-// repository's lockfiles locked at the commit it is reviewed since
-// (`baseline`); apart from them, the other versions its lockfiles lock that
-// neither passes nor needs none (`unreviewed`); and those that can't be
-// reviewed (`unsupported`), which fail its review, as a lockfile it changes
-// that isn't read does. Without that commit, every version wants its
-// reviews; registered reviewed dependencies replace it.
-//
-// A version is reviewed as npm's registry has it, by its name, version and
-// integrity: one locked of npm's registry, by its name or its link to its
-// tarball (locked-packages.ts), with an integrity. One from git, another
-// tarball (a mirror's too), or with no integrity can't be; a file of the
-// project's isn't. Its reviews are those of it, of an integrity it is locked
-// with, either whole, compared with any version of another package, or
-// compared with a version of its own: for a version the pull request adds,
-// one it was, or the one the host names (`base`, withBases); for another, any. A patched
-// one's (`patch`) are of it as patched, by its patch's hash, its patch read
-// of the repository at its file, which its lockfile names, or which is found
-// where it names it by its hash alone (npm-patch.ts withPatchFiles):
-// compared with the version it patches, where that is one it was, they
-// review the patch alone. Locked so at that commit, its patch too, it needs
-// none.
-// Which versions the repository's lockfiles locked at that commit never
-// changes: it is read once, every lockfile there of those read here
-// (pull-dependencies.ts), and kept by the commit (`baselines` in this
-// instance, `kept` beyond it), never stored as reviews.
+// What an open pull request's lockfiles' versions want of review, in a repository that reviews dependencies:
+// each passes by enough reviewers' full, accepting reviews of it (by name, version, integrity and patch), by
+// the host's registered reviewed dependencies, or by being locked at the commit reviewed since (`baseline`).
 import { lockedAt, lockedIn } from './commit-lockfiles.ts'
 import { GithubApiError } from './github-errors.ts'
 import type { LockedPackage } from './locked-packages.ts'
@@ -71,12 +43,9 @@ export const hashesOf = (pkg: LockedPackage) => (pkg.integrity ?? '').split(/\s+
 // and its patch.
 const baselineKeys = (pkg: LockedPackage) => hashesOf(pkg).map(hash => `${pkg.name}@${pkg.version ?? ''}\0${hash}\0${pkg.patchHash ?? ''}`)
 
-// The versions the repository's lockfiles locked at commit `since` that are
-// reviewed (reviewedAs), as kept, else read of GitHub (commit-lockfiles.ts,
-// its lockfiles as `reads` keeps them) and kept; with the lockfiles there its
-// reader refuses, isn't one of, or past those read (`unread`). GitHub having
-// none of a lockfile it lists there is a failure of the whole, as of any
-// file, never kept.
+// The reviewable versions the repository's lockfiles locked at commit `since`, kept, else read of
+// GitHub and kept, with the lockfiles there that couldn't be read (`unread`). GitHub missing a
+// lockfile it lists there fails the whole, never kept.
 export async function reviewBaseline(fullName: string, token: string, repoId: number, since: string, kept: ReviewBaselineStore, reads: LockfileStore | null = null,
   asked?: GithubAsked): Promise<Baseline> {
   const key = `${repoId}\0${since}`
@@ -115,19 +84,9 @@ export const latestOf = (reviews: PublishedReview[]) => reviews.reduce((one, oth
 const comparisonOf = (review: PublishedReview) => review.comment ? '\0comment' : review.basePackage === null ? '' : `${review.basePackage}@${review.baseVersion ?? ''}`
 
 export const ACCEPTING = new Set(['accept', 'accept-with-nits'])
-// Where `pkg`'s reviewers stand on it among `reviews`, those of its version,
-// of an integrity it is locked with, and of its patch: each one's latest
-// telling it, whatever it was compared with, any rejecting it holding it
-// unreviewed (`rejected`), any not accepting it holding each of theirs
-// before it; those accepting it passing it (`passing`), each once, by a
-// full, accepting review of theirs, the latest of its comparison, which
-// revises those of it before, whole, compared with another package's
-// version, or compared with one of `bases` of its own (any, for `any`); and
-// how many review it in its pull request's comments alone (`commented`),
-// which count for it alone: whose reviews passing it, else whose latest, are
-// its comments'. Each reviewer too (`reviewers`), by their login, their
-// latest verdict, whether they pass it, and whether that verdict is its
-// comments' (`comment`), which counts for it alone.
+// Where `pkg`'s reviewers stand on it: each one's latest review tells it, a reject holding it unreviewed;
+// those accepting it pass it by a full, accepting review, the latest of a comparison `bases` allows.
+// `commented` counts those whose stance is in the pull request's comments alone, which count for it alone.
 function stancesOf(pkg: LockedPackage, reviews: ReviewsOf, bases: string[] | 'any') {
   const by = Map.groupBy(reviewsOf(pkg, reviews), review => review.reviewer)
   const qualifies = (review: PublishedReview) => review.full && ACCEPTING.has(review.status) && comparedWith(review, pkg, bases)
@@ -149,10 +108,8 @@ function stancesOf(pkg: LockedPackage, reviews: ReviewsOf, bases: string[] | 'an
 }
 type Reviewer = { login: string; status: PublishedReview['status']; passes?: true; comment?: true }
 
-// A version as the client is told it: what its reviews are held to left
-// out, but its patch, where it is patched (`patch`): its hash, which its
-// reviews are held to, and its file, where its lockfile names one or it
-// was found, from the repository's root, whence its reviews read it.
+// A version as the client is told it: what its reviews are held to left out, but its patch (`patch`):
+// its hash, and its file from the repository's root, where known.
 type Patch = { hash: string; path?: string }
 function shown<T extends LockedPackage>(pkg: T): Omit<T, 'integrity' | 'shasum' | 'patchHash' | 'patchPath' | 'patchDir' | 'lockfile' | 'unlocked'> & { patch?: Patch } {
   const copy = { ...pkg }
@@ -198,27 +155,13 @@ const wanted = (rows: { wanting: LockedPackage[] }[]) => rows.flatMap(({ wanting
 // version its row is reviewed against (`base`, reviewBase, null for its whole
 // package's): how many files it gives a verdict; none where they have none.
 type Drafted = (pkg: LockedPackage, base: { name: string; version: string } | null) => { checked: number } | null
-// How a directory is told (reviewedDirectory): read without its base
-// (`baseless`); those of npm's registry locked with no integrity that
-// `lookup` passed (`vouched`); each version it adds with the reader's draft
-// of it (`drafted`), against its base as the host names it (`namedBases`),
-// else as it was; and only those the reader didn't review (`remaining`).
+// How a directory is told: read without its base (`baseless`); integrityless versions `lookup` passed
+// (`vouched`); with the reader's drafts (`drafted`), against the host's named bases (`namedBases`);
+// and only those the reader didn't review (`remaining`).
 interface Telling { baseless?: boolean; vouched?: Set<string>; drafted?: Drafted | null; namedBases?: boolean; remaining?: boolean }
-// A directory as the client is told it: what it adds, as many as MAX_ADDED,
-// each version with its review (`review`, as judged), those past them judged
-// as they are, against the versions they were, as is every one its lockfiles
-// lock of them (another integrity of it, say), each told by the least passing
-// of them, and those of all that want one (`toReview`); the others its lockfiles lock that want reviews, and every one
-// that can't be reviewed (as many of each as MAX_UNREVIEWED, how many more,
-// once `capped`); and how many it locks past those read (`moreLocked`), which
-// aren't checked; without `review`, what it adds alone. Read without its
-// base (`baseless`), it tells only those it adds that pass none, or pass by
-// its comments alone, which the host doesn't take in till it is merged.
-// Each it adds is told the reader's draft of it (`draft`, where `drafted`
-// finds one); where `remaining`, those the reader reviewed (`yours`) are
-// left out of what it adds before they are cut to MAX_ADDED, and counted
-// in `more` no more, nor among those its review wants (`remainingToReview`,
-// told in place of `toReview`, which still holds them all for Stasis).
+// A directory as the client is told it: each version it adds with its review, told by the least passing
+// way it is locked; the other versions wanting reviews; those that can't be reviewed. Baseless, only those
+// passing none or by comments alone, which the host takes in once merged; without `review`, what it adds.
 function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null,
   { baseless = false, vouched = new Set(), drafted = null, namedBases = false, remaining = false }: Telling = {}) {
   if ('error' in dir) return dir
@@ -261,10 +204,8 @@ function capped<T extends { toReview: unknown[]; remainingToReview?: unknown[]; 
   return { ...dir, unreviewed: dir.unreviewed.slice(0, MAX_UNREVIEWED), moreUnreviewed: Math.max(0, dir.unreviewed.length - MAX_UNREVIEWED),
     unsupported: dir.unsupported.slice(0, MAX_UNREVIEWED), moreUnsupported: Math.max(0, dir.unsupported.length - MAX_UNREVIEWED) }
 }
-// How many versions of `lists` there are, each once across them, by `key`,
-// as the client tells them once: one wanting reviews by its name and
-// version, and its patch's hash, as each patch of it is reviewed apart; one
-// that can't be reviewed by where it is from too.
+// How many distinct versions `lists` hold by `key`, as the client tells each once: one wanting reviews
+// by its name, version and patch; one that can't be reviewed by where it is from too.
 type Shown = Pick<LockedPackage, 'name' | 'version' | 'source' | 'from'> & { patch?: Patch }
 const distinct = (lists: Shown[][], key: (pkg: Shown) => string) => new Set(lists.flat().map(key)).size
 const versionKey = (pkg: Shown) => `${pkg.name}@${pkg.version ?? ''}\0${pkg.patch?.hash ?? ''}`
@@ -273,10 +214,8 @@ const sourceKey = (pkg: Shown) => `${pkg.source}\0${pkg.name}@${pkg.version ?? '
 // The versions of its package an added version's reviews may be compared
 // with: those it was, and the base the host names it (null for none).
 export const basesOf = (pkg: AddedPackage, base: ReviewedBase | null | undefined = pkg.base) => [...pkg.was ?? [], ...base?.name === pkg.name ? [base.version] : []]
-// `dirs`, each version of `asking` as it is locked with the version `base`
-// names to review it against (`base`, of its package or another), its row's
-// link and line count then against that one, and its reviews against it
-// passing it; each named onto `named` too, by what it is asked.
+// `dirs`, each version of `asking` given the version the host names to review it against (`base`),
+// each named onto `named` too, by what it is asked.
 async function withBases(dirs: DirectoryDependencies[], base: NonNullable<ReviewedDependencies['base']>, asking: Map<string, ReviewedDependency>,
   named: Map<string, ReviewedBase>): Promise<DirectoryDependencies[]> {
   for (const [key, one] of asking.size > 0 ? await askBases(base, asking) : []) named.set(key, one)
@@ -298,37 +237,9 @@ export function heldDependencies<T extends PullDependencies>(told: T, scope: Loc
   return { ...answered, cut: told.cut && !(omitted && !omitted.some(path => heldTo(scope, path))), lockfiles: told.lockfiles.filter(dir => reviewedIn(scope, dir.paths)) }
 }
 
-// A pull request's dependencies as the client is told them: without the
-// versions its directories lock; with `state`, a repository's review in
-// effect, each version's review (reviewedDirectory), with `user`'s own
-// latest published review of it, whether it counts or not (`yours`), those wanting one asked
-// of the registered reviewed dependencies (`reviewed`), those they don't pass
-// of their `base` (onto `namedBases`), and those still
-// wanting one of the reviews its comments make (`commentReviews`, where the
-// host reads them), and the review's terms (`review`), with how many
-// reviewers' its comments count (`commentReviews`), or that they couldn't be
-// read (`commentsFailed`), and that reviews count by comments alone, those
-// published here not (`byComments`, where the host reads them), and that
-// they name bases (`reviewedBases`), and how many versions across its directories want
-// reviews, of those it adds (`toReview`, and onto `wantedIn`, each
-// directory's by its paths, all of them, not those told alone) and the rest
-// (`unreviewed`), and can't be reviewed (`unsupported`), each once; how many the reviewed dependencies failed to
-// answer (`unasked`), and whether they are registered (`reviewedDependencies`,
-// the commit reviewed since then none); and where the baseline couldn't be
-// read, why (`baselineError`), every version then wanting its reviews, or
-// the lockfiles there left unread (`baselineUnread`), whose versions do. It
-// fails where a version can't be reviewed, a directory's lockfiles couldn't
-// be read or lock more than are checked, or the pull request changes more
-// lockfiles than are read (`cut`). Those of directories none of whose
-// lockfiles the review holds to (`lockfiles`, lockfile-scope.ts, told in its
-// terms where not every one) are left out (heldDependencies).
-// Where `drafts` reads `user`'s own drafts (listOwnDraftReviews), and they
-// publish to a team counting for the repository, each version it adds is
-// told theirs against the version its row reviews it against (`draft`,
-// reviewBase), as a page reviewing them together continues it, all read
-// at once rather than as each version opens. Where `remaining`, those it
-// adds that `user` reviewed (`yours`) are left out (reviewedDirectory), and
-// of how many want reviews (`toReview`), as that page tells what is left.
+// A pull request's dependencies as the client is told them, without the versions its directories lock;
+// with `state`, a repository's review in effect, each version's review and the review's terms and counts.
+// It fails where a version can't be reviewed, lockfiles couldn't be read, or more changed than are read.
 export async function reviewedDependencies(told: PullDependencies, state: RepoReviewState | null,
   { baseline = null, baselineUnread = [], baselineError = null, reviewed = null, commentReviews = null, namedBases = new Map(), wantedIn = new Map(), user = null,
     drafts = null, remaining = false }: {
@@ -341,11 +252,8 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
   if (!state) return { ...answered, lockfiles: answered.lockfiles.map(dir => reviewedDirectory(dir, null, { baseless })) }
   const { cut } = answered
   let held = answered.lockfiles
-  // Reviews published here count but where the host reads those pull
-  // requests' comments make (`parseComments`): what is reviewed is then the
-  // host's to tell, by those and its `lookup`, and one published here counts
-  // for nothing, whatever it was compared with: of a pull request's versions,
-  // a default branch's or a bundle's. Its author still copies it as a comment.
+  // Where the host reads pull requests' comments (`parseComments`), what is reviewed is the host's to
+  // tell, and reviews published here count for nothing; their authors copy them as comments.
   const published = reviewed?.parseComments ? [] : state.reviews
   // Each of npm's registry locked with no integrity, which can't be reviewed
   // here, asked of `lookup` as it is, which may pass it all the same.
@@ -375,12 +283,8 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
   const parsing = new Map([...asked].filter(([key]) => !passed.has(key)))
   // Those `lookup` doesn't pass against the bases the host names them.
   if (reviewed?.base) held = await withBases(held, reviewed.base, parsing, namedBases)
-  // Of those still wanting one, and every other one the lockfiles it holds
-  // to add that its teams' reviews pass, telling other pull requests those
-  // it reviews (`commented`), but those `lookup` passes, reviewed, the
-  // reviews its comments make, an open one's alone (pull-comment-reviews.ts),
-  // which count as its teams' do; those their rejects hold asked of `lookup`
-  // too.
+  // Those still wanting one, and others its teams' reviews pass (so `commented` tells other pull
+  // requests those it reviews), but those `lookup` passes, asked of the reviews its comments make.
   if (commentReviews) {
     const others = new Map<string, ReviewedDependency>()
     for (const pkg of held.flatMap(dir => 'added' in dir ? dir.added : [])) {
@@ -395,10 +299,8 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
     context = { ...context, reviews: reviewsByVersion([...published, ...comments.reviews.map(review => ({ ...review, comment: true as const }))]) }
     await ask(new Map([...wanting()].filter(([key]) => !asked.has(key))))
   }
-  // `user`'s own published reviews, each version told its latest of them
-  // whatever it was compared with, and whether or not it counts: one they
-  // reviewed that wants reviews still, others' or the host's, is labelled
-  // theirs.
+  // `user`'s own latest published review of each version, whatever it was compared with and whether
+  // or not it counts.
   const mine = reviewsByVersion(user ? state.reviews.filter(review => review.id !== undefined && review.reviewer === user) : [])
   const yours = (pkg: LockedPackage) => {
     const latest = reviewsOf(pkg, mine).reduce<PublishedReview | null>((one, other) => one && one.time >= other.time ? one : other, null)

@@ -1,37 +1,6 @@
-// Workspace pub/sub — five parallel listener registries that the
-// mutation functions in `workspaces.js` fire after every state-
-// changing call (create, delete, key-rotate, reports-change,
-// bundles-change) AND that `propagateWorkspaceChangesFromStorage`
-// fires for the equivalent sibling-tab changes the storage event
-// surfaces.
-//
-// Pulled out of `workspaces.js` so the mutation file stays under its
-// lint cap, the five Set+on+fire trios sit together to eyeball for
-// consistency, and tests / future modules can import the pub/sub
-// surface without the full workspaces state machine.
-//
-// Each `fireXxx(arg)` walks its Set and swallows per-callback throws
-// so one bad subscriber can't strand the rest.
-//
-// `triage-sync.ts` is the main subscriber today:
-//   - `onWorkspaceDeleted`         — tear down the in-memory +
-//     persisted session for the deleted workspace.
-//   - `onWorkspacePrivateKeyChanged` — drop + re-open the session so
-//     cached signingKey / workspaceTag (derived from the OLD key)
-//     refresh; else saves keep going to the old chain under a now-
-//     orphan tag and silently drift.
-//   - `onReportMembershipChanged`  — refresh `session.ids` AND
-//     hydrate state.* from baseState for ids that just entered scope
-//     (audit H1 — else the next save emits deletes for every gap-
-//     filled id).
-//   - `onWorkspaceCreated`         — no subscriber today; reserved for
-//     registries that repaint UI or seed per-workspace caches without
-//     polling.
-//   - `onBundleMembershipChanged`  — no triage-sync subscriber: bundle
-//     bytes carry no triage state (read-only OPFS artifacts indexed
-//     for findings, not chain participants). Reserved for future UI /
-//     objstore subscribers reacting to bundle membership changes
-//     (cross-tab or local) without polling.
+// Workspace pub/sub, fired by the mutations in `workspaces.js` and by
+// `propagateWorkspaceChangesFromStorage` for sibling-tab changes. A throwing
+// subscriber is logged so it can't strand the rest.
 
 function makeListenerRegistry(label) {
   const listeners = new Set()

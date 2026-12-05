@@ -1,28 +1,6 @@
-// `<revalidation-switch>` — the toolbar's "App" control: whether the
-// findings on screen are about the running APP or about the CODE, and how
-// much of the app view's workings it shows. One bordered pill, as one
-// decision in two parts:
-//
-// - The SWITCH is the app/code line. On (the default), a report carrying a
-//   revalidation pass shows what the app can reach, re-rated; off, the
-//   layer comes away (the pass's rows, stamps, verdicts and the outcome
-//   dropdown), leaving every issue the analyzer found in the source.
-//   Offered only where off would hand a finding back (`can-drop`, format.js
-//   canDropRevalidation), gated by the parent on the RAW field so the
-//   control survives being turned off.
-// - The DETAIL icon is the line inside the app view: off, a re-examined
-//   group shows the pass's row alone, the analyzer's own folded under it
-//   (group.js drawnTabs) and the `+ Partial` chip with them; on, both come
-//   back. Offered where the SET has something to unfold (`can-detail`,
-//   render.js canDetailLayer); with the layer off it goes DISABLED rather
-//   than away, so the pill keeps its width under the click.
-// - The UPSTREAM lens narrows to upstream dependency findings, whatever the
-//   switch says.
-//
-// Conflicting copies replace the App controls with an inspection button.
-// Clicks dispatch `revalidation-change` / `revalidation-detail-change` /
-// `upstream-only-change` (detail: { on }) and `revalidation-conflicts-open`;
-// events.js writes the state and full-renders.
+// `<revalidation-switch>`: the toolbar's "App" control (findings about the
+// running APP or the CODE). With the layer off the detail button is disabled
+// rather than removed, so the pill keeps its width under the click.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
@@ -78,15 +56,12 @@ class RevalidationSwitch extends ToolbarControl {
     // Lit only while the layer is on: off, every row the pass re-rated is
     // already on the strip.
     const detailed = on && state.revalidationDetailed === true
-    // The upstream lens bypasses both halves before it (the switch only
-    // drops the pass's own rows, never upstream; detail only unfolds under
-    // a pass row), so while it is on they go inert, their state kept to be
-    // handed back unchanged.
+    // The upstream lens bypasses both halves before it, so while it is on
+    // they go inert, their state kept to be handed back unchanged.
     const upstreamOnly = state.upstreamOnly === true
     const upstreamActive = upstreamOnly && !this.upstreamDisabled
-    // The switch is a `<mode-switch>`, not a chip: it changes what the list
-    // is about rather than narrowing it. No `title`s: `aria-label` names
-    // what is pressed, and the native tooltip isn't this app's.
+    // No `title`s: `aria-label` names what is pressed, and the native
+    // tooltip isn't this app's.
     return html`${conflictButton}${conflicts === 0 && this.canDrop
       ? html`<mode-switch
           class="revalidation-toggle"

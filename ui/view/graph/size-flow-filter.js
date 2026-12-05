@@ -1,13 +1,8 @@
 import { condense } from './matrix-model.js'
 
-// Preserve one real entry-point path to every retained file/package. The
-// file-level BFS supplies short witness paths; removing a redundant importer
-// must never remove the last path to a significant dependency.
-//
-// Package members can have different parents, even in other packages. Keep
-// all those witness paths when retaining a package. Their grouped parent
-// links can form cycles, so propagate maxima through the condensed DAG.
-// This is O(files + links + packages), with no per-threshold graph traversal.
+// Preserve one real entry-point path to every retained file/package. Grouped
+// parent links can form cycles, so maxima propagate through the condensed DAG,
+// in O(files + links + packages).
 export function filterSizes(rows, parents, idOf) {
   const links = new Map([...rows.keys()].map(id => [id, new Set()]))
   for (const [file, parent] of parents) {

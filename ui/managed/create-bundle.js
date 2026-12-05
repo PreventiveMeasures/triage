@@ -246,10 +246,9 @@ export class ManagedCreateBundle extends LitElement {
     }
   }
 
-  // A directory read selects the entry points it suggests, but those dismissed,
+  // A directory read selects the entry points it suggests (not those dismissed)
   // where they can be built with the ones selected. Those its stasis.config.json
-  // lists come first: they take the place of entries selected for the user, but
-  // never of ones the user picked.
+  // lists replace entries selected for the user, never ones the user picked.
   useDirectory(data, path) {
     this._path = path
     this._commit = data.commit

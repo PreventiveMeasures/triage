@@ -1,7 +1,6 @@
-// Items in the order they are added, those added `first` before the rest,
-// each taken once by whichever reader asks first: none once closed and all
-// taken, or once `signal` aborts, but those added by then where `drain`, none
-// waited for.
+// Items in the order added, those added `first` ahead of the rest, each taken by one reader.
+// take() answers undefined once closed and empty, or once `signal` aborts (with `drain`, only
+// after the items already added, without waiting for more).
 export interface Queue<T> { add(item: T, first?: boolean): void; close(): void; take(): Promise<T | undefined> }
 export function queue<T>(signal: AbortSignal, { drain = false } = {}): Queue<T> {
   const firsts: T[] = [], items: T[] = []
@@ -23,8 +22,7 @@ export function queue<T>(signal: AbortSignal, { drain = false } = {}): Queue<T> 
   }
 }
 
-// Work done `count` at a time, in the order asked, the rest waiting their
-// turn.
+// Work done `count` at a time, in the order asked, the rest waiting their turn.
 export function inTurns(count: number): <T>(work: () => Promise<T>) => Promise<T> {
   let active = 0
   const waiting: (() => void)[] = []
@@ -39,8 +37,7 @@ export function inTurns(count: number): <T>(work: () => Promise<T>) => Promise<T
   }
 }
 
-// Runs `run` for each of `items`, as many at once as `parallel`, each's
-// result in its place.
+// Runs `run` for each of `items`, `parallel` at once, each result in its item's place.
 export async function eachOf<T, R>(items: readonly T[], parallel: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = []
   let next = 0

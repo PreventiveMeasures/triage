@@ -7,8 +7,8 @@ import { GITHUB_LINK_SCHEMA } from './github-links.ts'
 
 // Created after the column migration, which predates it on older databases.
 export const VIEW_SESSION_INDEX = 'CREATE INDEX IF NOT EXISTS managed_session_viewer_idx ON managed_session(viewer_session);'
-// What a team's scopes join reports and bundles on: their repository, and the
-// directory in it. Created after the column migrations, as above.
+// Team scopes join reports and bundles on these. Created after the column
+// migrations, as above.
 export const REPO_UPLOAD_INDEXES = `CREATE INDEX IF NOT EXISTS managed_report_repo_idx ON managed_report(repo_id, repo_directory);
 CREATE INDEX IF NOT EXISTS managed_bundle_repo_idx ON managed_bundle(repo_id, repo_directory);`
 
@@ -19,9 +19,8 @@ export const withinTeamPath = (path: string) => `(tr.path IS NULL OR tr.path = '
   OR ${path} = tr.path
   OR substr(${path}, 1, length(tr.path) + 1) = tr.path || '/')`
 
-// Whether a scope of a non-hidden team of `user` (a placeholder, or a column)
-// holds the repository directory of `row`, the alias of a row with repo_id
-// and repo_directory (withinTeamPath).
+// `user` is a placeholder or a column; `row` the alias of a row with repo_id and
+// repo_directory.
 export const inUserTeamScope = (user: string, row: string) => `EXISTS (SELECT 1 FROM managed_team_repo tr
   JOIN managed_team_user tu ON tu.team_id = tr.team_id
   JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
@@ -71,13 +70,9 @@ CREATE TABLE IF NOT EXISTS managed_session (
 CREATE INDEX IF NOT EXISTS managed_session_user_idx ON managed_session(user_id);
 CREATE INDEX IF NOT EXISTS managed_session_expires_idx ON managed_session(expires_at);
 
--- Repositories selected to operate on. Keyed by GitHub's numeric repo id
--- (stable across renames). The row carries everything needed to read the repo's
--- contents server-side later: installation_id mints an App installation token
--- (Contents: Read) for PRIVATE repos — NULL means a PUBLIC repo readable without
--- the App — and full_name + default_branch locate the contents. added_by is the
--- selector, nulled (not cascaded) if that user is removed so the selection
--- survives.
+-- Keyed by GitHub's numeric repo id (stable across renames). installation_id mints
+-- an App token for PRIVATE repos; NULL is a PUBLIC repo readable without the App.
+-- added_by is nulled, not cascaded, so the selection survives the user's removal.
 CREATE TABLE IF NOT EXISTS managed_selected_repo (
   repo_id         INTEGER PRIMARY KEY,
   full_name       TEXT NOT NULL,
@@ -101,13 +96,9 @@ CREATE TABLE IF NOT EXISTS managed_selected_repo (
 
 CREATE INDEX IF NOT EXISTS selected_repo_full_name_idx ON managed_selected_repo(full_name);
 
--- Bundles uploaded to the server (the "Manage bundles" page). Like reports, the
--- bytes are stored in the clear (blob-store, keyed by this opaque uuid id) for
--- the server to operate on. integrity is the content hash (sha512-<base64>,
--- byte-identical to the client's) so re-uploading the same bytes dedupes (UNIQUE);
--- it is also the key a report's bundleHashes match to auto-link.
--- uploaded_by / repo_id are the (nullable) user + repo links, both nulled (not
--- cascaded) when the referenced user / selected repo goes away.
+-- integrity (sha512-<base64>, byte-identical to the client's) dedupes re-uploads
+-- and is what a report's bundleHashes match to auto-link. uploaded_by / repo_id
+-- are nulled, not cascaded, when the user / selected repo goes away.
 CREATE TABLE IF NOT EXISTS managed_bundle (
   id           TEXT PRIMARY KEY,
   slug         TEXT NOT NULL,
@@ -132,19 +123,9 @@ CREATE TABLE IF NOT EXISTS managed_bundle (
 
 CREATE INDEX IF NOT EXISTS managed_bundle_uploaded_at_idx ON managed_bundle(uploaded_at);
 
--- Reports uploaded to the server (the "Manage reports" page). A managed server
--- is TRUSTED, so the bytes are stored in the clear (blob-store, keyed by this
--- opaque uuid id) for the server to operate on later; this row carries the
--- metadata + attribution. uploaded_by / repo_id are the (nullable) user + repo
--- links, nulled (not cascaded) when the user / selected repo goes away. bundle_id
--- is the (nullable) auto-resolved link to a stored bundle; bundle_integrity is
--- the report's declared primary bundle (from its bundleHashes), kept so a later
--- bundle upload of that integrity can re-link. confirmed_offered is whether
--- the report, alone, may be switched to open on Confirmed (Manage → Reports,
--- report-opening.ts): 1 where its pass leaves Confirmed rows but it is no App
--- view on its own, 0 where the switch would change nothing, NULL where it is
--- yet to be read (one uploaded before the column).
--- confirmed_default is that switch, as a manager set it.
+-- bundle_integrity is the report's declared primary bundle, kept so a later upload
+-- can re-link. confirmed_offered: whether it may be switched to open on Confirmed
+-- (report-opening.ts), NULL until read; confirmed_default is that switch.
 CREATE TABLE IF NOT EXISTS managed_report (
   id               TEXT PRIMARY KEY,
   slug             TEXT NOT NULL,
@@ -172,19 +153,9 @@ CREATE INDEX IF NOT EXISTS managed_report_hash_idx ON managed_report(sha256, upl
 CREATE INDEX IF NOT EXISTS managed_report_bundle_integrity_idx ON managed_report(bundle_integrity);
 CREATE INDEX IF NOT EXISTS managed_report_bundle_hash_idx ON managed_report(bundle_id, sha256);
 
--- Per-finding triage annotations — the managed (trusted-plaintext) counterpart
--- of the client's localStorage triage map, keyed the same way: by finding id
--- alone, not by report. Reports mostly repeat one another (a re-scan of the
--- same code carries the same finding ids) and a finding's triage is shared by
--- every report that carries it; which ids a viewer may read or write is
--- decided per report at the endpoint, not here. The wire shape lives in
--- common/managed/triage.ts. Whole-entry replace, NULL columns are unset;
--- flagged is tri-state: NULL unset / 1 flagged / 0 an explicit un-flag
--- tombstone. A cleared entry keeps its row with every field NULL — a
--- tombstone a reader adopts as "cleared", where a missing row means "never
--- annotated" (so a stale client copy can't resurrect a teammate's clear).
--- updated_by is the last writer (nulled when that user is removed);
--- updated_by_login is the durable login snapshot (see managed_bundle).
+-- Keyed by finding id alone, shared by every report carrying it; access is decided
+-- per report at the endpoint. A cleared entry keeps its row with every field NULL,
+-- so a stale client can't resurrect a teammate's clear; flagged 0 is an un-flag.
 CREATE TABLE IF NOT EXISTS managed_finding_triage (
   finding_id       TEXT PRIMARY KEY,
   color            TEXT,
@@ -197,19 +168,9 @@ CREATE TABLE IF NOT EXISTS managed_finding_triage (
   updated_at       INTEGER NOT NULL
 ) STRICT;
 
--- The trail behind managed_finding_triage: one row per write that CHANGED an entry,
--- holding the entry as written (every field NULL = a clear), who wrote it and
--- when. managed_finding_triage stays the current-state projection reads hit; this is
--- walked only for a finding's history. The wire is whole-entry replace, so a
--- snapshot per write is exactly what arrived and "what changed" is the diff
--- against the previous row for the same id, computed on read. batch_id groups
--- the rows of one request. seq is the rowid: a total order that breaks ties
--- on at. actor_id / actor_login follow the uploaded_by / uploaded_by_login
--- convention (live account, durable login snapshot). Everything is kept by
--- default — the trail is the record; an operator may bound it per finding
--- (TRIAGE_HISTORY_LIMIT), in which case a finding's older events are trimmed
--- as new ones land. An id no report carries any more is the tombstone GC's
--- concern.
+-- One row per write that CHANGED an entry, as written; what changed is diffed
+-- against the previous row on read. seq breaks ties on at. Kept whole unless
+-- TRIAGE_HISTORY_LIMIT bounds it per finding.
 CREATE TABLE IF NOT EXISTS managed_finding_triage_event (
   seq          INTEGER PRIMARY KEY,
   finding_id   TEXT NOT NULL,
@@ -226,11 +187,9 @@ CREATE TABLE IF NOT EXISTS managed_finding_triage_event (
 CREATE INDEX IF NOT EXISTS finding_triage_event_finding_idx ON managed_finding_triage_event(finding_id, seq);
 CREATE INDEX IF NOT EXISTS finding_triage_event_actor_at_idx ON managed_finding_triage_event(actor_id, at);
 
--- Teams group users + repos for access scoping. Hidden teams grant no access;
--- the two link tables below carry the many-many relations. icon_github_id is
--- the GitHub organization whose avatar the team shows (team-icons.ts), one
--- owning a repository of the team when it was chosen; icon_login its login
--- then, for display. Both NULL for the default icon.
+-- Hidden teams grant no access. icon_github_id is the GitHub organization whose
+-- avatar the team shows (team-icons.ts), icon_login its login then; both NULL for
+-- the default icon.
 CREATE TABLE IF NOT EXISTS managed_team (
   id          TEXT PRIMARY KEY,
   slug        TEXT NOT NULL,
@@ -243,10 +202,8 @@ CREATE TABLE IF NOT EXISTS managed_team (
   icon_login  TEXT
 ) STRICT;
 
--- Team <-> repo, many-many, with an OPTIONAL path (a subpath of the repo the
--- team is scoped to; empty path = the whole repo). Distinct paths can coexist;
--- adding the whole repo replaces them. CASCADE removes links with either side. repo_id
--- references the selected (operate-on) repos.
+-- An empty path is the whole repo. Distinct paths can coexist; adding the whole
+-- repo replaces them.
 CREATE TABLE IF NOT EXISTS managed_team_repo (
   team_id  TEXT NOT NULL REFERENCES managed_team(id) ON DELETE CASCADE,
   repo_id  INTEGER NOT NULL REFERENCES managed_selected_repo(repo_id) ON DELETE CASCADE,
@@ -256,9 +213,7 @@ CREATE TABLE IF NOT EXISTS managed_team_repo (
 
 CREATE INDEX IF NOT EXISTS team_repo_repo_idx ON managed_team_repo(repo_id);
 
--- Team <-> user, many-many, with per-membership visibility permissions (see
--- common/managed/permissions.ts) — view_dependencies / view_security, both
--- default 0 (off). CASCADE so the membership dies with either side.
+-- Per-membership visibility permissions (common/managed/permissions.ts), off by default.
 CREATE TABLE IF NOT EXISTS managed_team_user (
   team_id           TEXT NOT NULL REFERENCES managed_team(id) ON DELETE CASCADE,
   user_id           TEXT NOT NULL REFERENCES managed_user(id) ON DELETE CASCADE,

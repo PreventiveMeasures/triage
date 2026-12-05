@@ -20,20 +20,9 @@ function buildAdj(edges) {
 // shows, or null when clean.
 const topIssueOf = (counts) => counts ? SEVERITIES.find((sev) => (counts[sev] ?? 0) > 0) ?? null : null
 
-// The graph of `files` (each with a `treeData` entry): nodes (one per file,
-// positioned later by the canvas layouts) and `nodeByFile`, deduplicated
-// edges, `adj`, `importsOf` / `importedBy`, and `packages` (by file count,
-// descending) with `pkgCount` / `byPkg`.
-//
-// `ownCounts` / `transitiveCounts` hold per-severity counts for the chips;
-// `severitySets` / `colorSets` the severities and mark colors among a
-// file's findings, for the filters' any-finding-matches dimming;
-// `fileFindings` the {severity, color} pairs, so a count can apply both
-// filters to one finding. Any may lack a clean file.
-//
-// `opts.pkgOf(file)` overrides the package classifier: `packageOf` reads the
-// report's deps dir, which a bundle-only session lacks. `opts.packageInfoOf`
-// keeps a bundle's recorded install directory and version per file.
+// `fileFindings` holds {severity, color} pairs, so a count can apply both
+// filters to one finding. `opts.pkgOf(file)` overrides `packageOf`, which reads
+// the report's deps dir that a bundle-only session lacks.
 export function buildGraph(treeData, files, ownCounts, transitiveCounts, severitySets, colorSets, fileFindings, opts = {}) {
   const pkgOf = opts.pkgOf ?? packageOf
   const fileSet = new Set(files)
@@ -67,7 +56,7 @@ export function buildGraph(treeData, files, ownCounts, transitiveCounts, severit
       colorSet: colorSets?.get(file) ?? null,
       findings: fileFindings?.get(file) ?? null,
       isHub: false,
-      label: file.split('/').pop() ?? file,
+      label: file.split('/').pop(),
     }
   })
   const nodeByFile = new Map(nodes.map((n) => [n.file, n]))
@@ -118,24 +107,17 @@ export function assignHubs(graph) {
     if (e.fromHi) graph.nodeByFile.get(e.a).isHub = true
   }
   for (const n of graph.nodes) {
-    const importers = graph.importedBy.get(n.file)
-    if (!importers || importers.length === 0) n.isHub = true
+    if (!graph.importedBy.get(n.file)?.length) n.isHub = true
   }
 }
 
-// One node per package, its edges the file graph's cross-package ones merged,
-// shaped like a buildGraph result so the file renderers draw it: a node's
-// `file` is its package name; it carries summed finding counts (`own`,
-// `issue`, `totalIssues`), the union of its files' severity and color sets,
-// their paths lowercased (`pathText`, for the path filter), `fileCount` and
-// summed `size`, and is a hub (every package sits on a boundary). An edge
-// counts the file imports it merges (`count`), its fromLo / fromHi in
-// package order. `importsOf` (package → packages) feeds the force layout.
+// One node per package, shaped like a buildGraph result so the file renderers
+// draw it: a node's `file` is its package name, and every package is a hub (it
+// sits on a boundary).
 export function buildPackageGraph(graph) {
   const nodes = graph.packages.map((pkg) => {
     const files = graph.byPkg.get(pkg) ?? []
-    const own = {}
-    for (const sev of SEVERITIES) own[sev] = 0
+    const own = Object.fromEntries(SEVERITIES.map((sev) => [sev, 0]))
     const severitySet = new Set()
     const colorSet = new Set()
     const paths = []
@@ -187,9 +169,8 @@ export function buildPackageGraph(graph) {
     edge.count++
     // The file edge's flags are in file order (e.fromLo: file e.a, of package
     // pa, imports e.b); the packages may sort the other way.
-    const paIsLo = pa === lo
-    if (e.fromLo) { if (paIsLo) edge.fromLo = true; else edge.fromHi = true }
-    if (e.fromHi) { if (paIsLo) edge.fromHi = true; else edge.fromLo = true }
+    if (pa === lo ? e.fromLo : e.fromHi) edge.fromLo = true
+    if (pa === lo ? e.fromHi : e.fromLo) edge.fromHi = true
   }
   const edges = [...edgeMap.values()]
 

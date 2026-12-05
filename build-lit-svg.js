@@ -7,7 +7,7 @@ export const litSvgAsHtml = {
   name: 'lit-svg-as-html',
   setup(build) {
     build.onResolve({ filter: /\.svg$/ }, (args) => {
-      if (!args.importer || !args.importer.endsWith('.js')) return null
+      if (!args.importer?.endsWith('.js')) return null
       return { path: resolve(dirname(args.importer), args.path), namespace: 'lit-svg' }
     })
     build.onLoad({ filter: /.*/, namespace: 'lit-svg' }, async (args) => {

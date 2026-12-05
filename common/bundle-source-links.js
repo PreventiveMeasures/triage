@@ -21,7 +21,8 @@ function normalizePath(path) {
   return prefix + (absolute ? '/' : '') + parts.join('/')
 }
 
-function buildIndex(sources) {
+function indexOf(sources) {
+  if (indexes.has(sources)) return indexes.get(sources)
   const paths = new Map()
   for (const path of sources.keys()) {
     const normalized = normalizePath(path)
@@ -29,6 +30,7 @@ function buildIndex(sources) {
     // Distinct source keys with the same normalized path are ambiguous.
     paths.set(normalized, paths.has(normalized) ? null : path)
   }
+  indexes.set(sources, paths)
   return paths
 }
 
@@ -128,10 +130,9 @@ function resolvePackageImport(scope, specifier, sources, index, recorded, direct
   return result
 }
 
-// Merge conditions before linking. When exporting a restricted source set,
-// include only visible parents and replace every unavailable target with null:
-// its path must not leak, and relative fallback must still remain blocked.
-// A sourcemap's are what its edges say each specifier names (bundle-sourcemap.js).
+// Merge conditions before linking. For a restricted source set, include only
+// visible parents and replace every unavailable target with null: its path
+// must not leak, and relative fallback must still remain blocked.
 export function bundleSourceImports(details, sources = bundleSourcesAsMap(details)) {
   const imports = new Map()
   if (details?.kind === 'stasis') {
@@ -158,9 +159,8 @@ export function bundleSourceImports(details, sources = bundleSourcesAsMap(detail
 }
 
 // Managed previews receive only report-selected bodies, often without the
-// owning manifest. Resolve their quoted # aliases using the full manifest
-// inventory, but export only visible targets (or null), never manifest data.
-// These are candidate strings; Prism still decides which tokens become links.
+// owning manifest: resolve their quoted # aliases with the full inventory, but
+// export only visible targets (or null), never manifest data.
 export function bundleSourceLinkImports(details, sources = bundleSourcesAsMap(details)) {
   const imports = bundleSourceImports(details, sources)
   if (details?.kind !== 'stasis') return imports
@@ -181,10 +181,7 @@ export function bundleSourceLinkImports(details, sources = bundleSourcesAsMap(de
 }
 
 export function sourceLinkResolver(sources, parent, imports = null, packageFiles = sources, packageDirs = null) {
-  let index = indexes.get(sources)
-  if (!index) { index = buildIndex(sources); indexes.set(sources, index) }
-  let packageIndex = indexes.get(packageFiles)
-  if (!packageIndex) { packageIndex = buildIndex(packageFiles); indexes.set(packageFiles, packageIndex) }
+  const index = indexOf(sources), packageIndex = indexOf(packageFiles)
   const recorded = imports?.get(parent)
   const directory = parent.slice(0, parent.lastIndexOf('/') + 1)
   const scope = imports ? packageScope(packageFiles, packageIndex, parent, packageDirs?.get(parent)) : null

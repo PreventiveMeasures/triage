@@ -28,10 +28,8 @@ function commentTime(comment) {
   </time>`
 }
 
-// Shared by finding cards and the discussion dialog. The caller supplies the
-// linkified body and any author-only actions, keeping their event handlers local.
-// Its author shows by the name they chose, their login in its tooltip, and by
-// their login where they have none.
+// The caller supplies the linkified body and any author-only actions,
+// keeping their event handlers local.
 export function managedCommentTemplate(comment, body, actions = nothing) {
   const time = commentTime(comment)
   const author = commentAuthorName(comment)

@@ -6,19 +6,13 @@ import { openReportCompareDialog, openTriageExportDialog } from './lazy-dialogs.
 import { getMergedGroups, triageReadOnly } from './group.js'
 import { getTheme, setTheme } from './theme.js'
 
-// `window.DeepView` — a small read-mostly façade over the in-memory state
-// for the browser console and external scripts. Findings and groups are
-// live getters; triage comes out as fresh Map copies. `triage.set` is the
-// one write: it updates `state.triage`, persists and re-renders, and like
-// the UI's controls refuses where triage is read-only (triageReadOnly).
-//
-// IDs are the renderer's (`tabKey(f)` = `f.id ?? String(f._id)`): uuid-shaped
-// ones persist, numeric session-local ones don't round-trip.
+// `window.DeepView`: a read-mostly façade over the in-memory state for the browser
+// console and external scripts; `triage.set` is the one write. IDs are the renderer's
+// (`f.id ?? String(f._id)`): uuid-shaped ones persist, numeric session-local ones don't.
 
 const TRIAGE_BUCKETS = new Set(['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'])
 
-// One field of the triage map, by id; falsy values (the `false` flag
-// tombstone among them) are left out.
+// Falsy values (the `false` flag tombstone among them) are left out.
 function projectField(field) {
   const m = new Map()
   for (const [id, e] of state.triage) {
@@ -34,8 +28,7 @@ const triage = {
   get fixes() { return projectField('fix') },
   get flags() { return projectField('flagged') },
 
-  // Every triage field of one finding, absent ones omitted — the persisted
-  // shape. The flag's explicit `false` is kept; only unset is omitted.
+  // The persisted shape: absent fields omitted, but the flag's explicit `false` kept.
   get(id) {
     const e = state.triage.get(id)
     const out = {}
@@ -111,8 +104,7 @@ window.DeepView = {
   get theme() { return getTheme() },
 
   // WebSocket sync for triage data, off until a server URL is set
-  // (`DeepView.triageSync.setServerUrl('wss://your-host')`; see
-  // client/triage-sync.js).
+  // (`DeepView.triageSync.setServerUrl('wss://your-host')`).
   triageSync,
 
   // Re-render after external code mutates other state (filters, sort, …).

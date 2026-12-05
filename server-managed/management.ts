@@ -7,9 +7,8 @@ export class ManagedMutationError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-// The admin whose live session `sessionId` is, read in the caller's
-// transaction (link-reports.ts, repository-aliases.ts, team-npm-scopes.ts):
-// none refused 401, any other role 403.
+// The admin owning live session `sessionId`, read in the caller's transaction:
+// 401 without one, 403 for any other role.
 export async function sessionAdmin(db: ManagedSql, sessionId: string): Promise<{ id: string; login: string; role: string }> {
   const user = await db.prepare(`SELECT u.id, u.login, u.role FROM managed_session s JOIN managed_user u ON u.id = s.user_id
     WHERE s.id = ? AND s.expires_at > ?`).get(sessionId, Date.now()) as { id: string; login: string; role: string } | undefined
@@ -45,9 +44,9 @@ export function reportReferenceSnapshot(reports: readonly Pick<AdminReport, 'id'
   return JSON.stringify(reports.map(r => [r.id, r.sha256, r.filename, r.repoId]).toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))))
 }
 
-// These methods are wrapped by scopeManagedMethods: authorization, comparison,
-// metadata changes (and repository-removal audit) share the writer transaction. Blob reads
-// and deletes stay outside it. Use the raw store here, never nested scopes.
+// Wrapped by scopeManagedMethods: authorization, comparison, metadata changes and the removal
+// audit share the writer transaction; blob reads and deletes stay outside it. Use the raw store
+// here, never nested scopes.
 export function managementMethods(db: ManagementDb): ManagementStore {
   async function authorize(sessionId: string, role: 'admin' | 'manage') {
     const s = await db.sessionWithUser(sessionId, Date.now())
@@ -61,7 +60,7 @@ export function managementMethods(db: ManagementDb): ManagementStore {
     if (user.role !== 'admin' && !await db.userCanReadRepoPath(user.id, change.repoId, change.directory)) throw new ManagedMutationError(403, 'repo-forbidden')
   }
   return {
-    async mutateReport(sessionId: string, id: string, change: ReportMutation) {
+    async mutateReport(sessionId, id, change) {
       const user = await authorize(sessionId, 'manage')
       const report = await db.getReport(id)
       if (!report || (user.role !== 'admin' && report.uploadedBy !== user.id && !await db.userCanReadReport(user.id, id))) throw new ManagedMutationError(404, 'no-report')
@@ -76,7 +75,7 @@ export function managementMethods(db: ManagementDb): ManagementStore {
       else await db.setReportRepo(id, change.repoId, change.directory)
       return { report, user }
     },
-    async mutateBundle(sessionId: string, id: string, change: ContentMutation) {
+    async mutateBundle(sessionId, id, change) {
       const user = await authorize(sessionId, 'manage')
       const bundle = await db.getBundle(id)
       if (!bundle || (user.role !== 'admin' && !await db.userCanReadBundle(user.id, id))) throw new ManagedMutationError(404, 'no-bundle')
@@ -87,7 +86,7 @@ export function managementMethods(db: ManagementDb): ManagementStore {
       else await db.setBundleRepo(id, change.repoId, change.directory)
       return { bundle, user }
     },
-    async reuseBundleUpload(sessionId: string, id: string, reuse: Omit<BundleReuse, 'rename'>) {
+    async reuseBundleUpload(sessionId, id, reuse) {
       const user = await authorize(sessionId, 'manage')
       const bundle = await db.getBundle(id)
       if (!bundle) return false
@@ -96,7 +95,7 @@ export function managementMethods(db: ManagementDb): ManagementStore {
       if (!rename && reuse.provenance !== 'build') return false
       return db.reuseBundle(id, { ...reuse, rename })
     },
-    async removeRepository(sessionId: string, expected: RemovalRepo, annotations: RemovalAnnotations | null) {
+    async removeRepository(sessionId, expected, annotations) {
       const user = await authorize(sessionId, 'admin')
       const repo = (await db.listAllRepos()).find(r => r.repoId === expected.repoId)
       if (!repo) throw new ManagedMutationError(404, 'no-repo')

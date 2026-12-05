@@ -1,7 +1,5 @@
-// Opening a bundle: read and parse it, set state.bundleDetails and render,
-// then hash its files and index findings against them. One pipeline for the
-// sidebar's bundle rows, a finding card's Code, Compare's swap, a bundle
-// dropped (ingest.js) and the boot restore (view.js).
+// Opening a bundle: read and parse it, set state.bundleDetails and render, then hash
+// its files and index findings against them. One pipeline for every way a bundle opens.
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { ensureBundleFindingsIndexed, hasBundleFileHashes, isManagedUiMode, readBundle, readBundleIndex, recordBundleFileHashes, saveBundleIndex, state } from '#client/index.js'
 import { fetchBundleContents, fetchBundleMetadata } from './client-managed.js'
@@ -36,11 +34,9 @@ async function cachedMetadata(integrity) {
   } catch { return null }
 }
 
-// Parsed bundles handed to a swap's navigation: Compare holds both sides
-// parsed, so neither the bundle the swap opens nor the one it then compares
-// against needs reading and parsing again. Each is taken by its first use;
-// the navigation (events.js `bundle-swap`) releases whatever is left once it
-// settles, so a swap that is abandoned or fails keeps nothing in memory.
+// Parsed bundles handed to a swap's navigation, so neither side is parsed again. The
+// navigation releases whatever is left once it settles, so a swap that is abandoned
+// or fails keeps nothing in memory.
 let handoff = null
 export function handOffBundles(bundles) {
   const parsed = new Map(bundles.filter(details => details && !details.error).map(details => [details.integrity, details]))
@@ -112,14 +108,9 @@ export function buildBundleDetails(integrity, entry, { sources = true } = {}) {
   return inFlight(loads, key, job, signal)
 }
 
-// Make `integrity` the selected bundle of the bundles view, every
-// per-bundle slot reset; its callers persist, render and openBundle on their
-// own. The detail tab carries between bundles, Overview from another view,
-// an explicit `tab` first. From Code to Code, the file open (or asked for
-// while the sources load) is asked for again: the Code view opens it where
-// the bundle has the path, else makes its usual pick. `file` asks Code for
-// one of its own (`{ path, line, endLine }`), as a source popup's Code
-// button does.
+// Every per-bundle slot reset; callers persist, render and openBundle on their own.
+// The detail tab carries between bundles; from Code to Code, the file open is asked for
+// again. `file` (`{ path, line, endLine }`) asks Code for one of its own.
 export function selectBundle(integrity, tab = state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview', { workspaceId = null, file = null } = {}) {
   const details = state.bundleDetails, request = state.bundleCodeFileRequest
   const pending = request?.bundle === state.selectedBundle && (!details || (details.metadataOnly === true && !details.sourceError))
@@ -146,10 +137,8 @@ export function selectBundle(integrity, tab = state.currentView === 'bundles' ? 
   state.shownTriage = null
 }
 
-// Downloads carry between source tabs, cancelled (unfinished alone) on a
-// return to metadata or the source overlay closed. Import links keep their
-// source and history from Search into Code, and a source popup's Code
-// button its finding panel too; Compare's other side stays.
+// Downloads carry between source tabs, cancelled (unfinished alone) on a return to
+// metadata or the source overlay closed.
 export function selectBundleTab(tab, { preserveSource = false } = {}) {
   if (bundleNeedsSources(state.bundleDetailsTab, state.bundleSourceFile) && !bundleNeedsSources(tab, preserveSource ? state.bundleSourceFile : null)) beginViewNavigation()
   state.bundleDetailsTab = tab
@@ -161,12 +150,8 @@ export function selectBundleTab(tab, { preserveSource = false } = {}) {
   }
 }
 
-// A local bundle's OPFS bytes parsed into details: a sourcemap's `map` and
-// header `json` (bundle-sourcemap.js), a Stasis bundle's `bundle`, an
-// @exodus/stasis-core `Bundle` (v0 and v1 alike, its parts Maps), of a
-// stasis.code.br or, by its name, a .stasis.tgz (stasis-tgz.js, loaded for
-// one alone). A failed read or parse comes back as `error`, which the view
-// says.
+// A local bundle's OPFS bytes parsed into details: a sourcemap's `map` and `json`, or
+// a Stasis bundle's `bundle`. A failed read or parse comes back as `error`.
 async function readBundleDetails(integrity, entry) {
   try {
     const bytes = await readBundle(integrity)
@@ -196,9 +181,8 @@ async function readBundleDetails(integrity, entry) {
   }
 }
 
-// Every source's SHA-512, hashed in the background, for the graph and the
-// Issues tab to match findings by: attached to the details and rendered
-// while they are still open.
+// Every source's SHA-512, hashed in the background for matching findings; attached to
+// the details and rendered while they are still open.
 function kickFileHashes(details) {
   if (details?.managedId || (!details?.json && !details?.bundle)) return
   if (details.fileHashes) { recordBundleFileHashes(details.integrity, details.fileHashes); return }
@@ -249,10 +233,8 @@ export async function prefetchBundleHashesAfterPaint(integrities, isCurrent = ()
   }
 }
 
-// The open pipeline once its caller has selected the bundle (selectBundle)
-// and rendered it loading: parse, set the details and render, hash its
-// files, index findings. A bundle gone (deleted in another tab) or no
-// longer selected once read is let be.
+// Once its caller has selected the bundle and rendered it loading. A bundle gone
+// (deleted in another tab) or no longer selected once read is let be.
 export async function openBundle(integrity) {
   const entry = bundleEntry(integrity)
   if (!entry) return

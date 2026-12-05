@@ -1,10 +1,8 @@
 import { fetchTeamProgress } from './client-managed.js'
 
-// The landing's counts of the reader's teams (fetchTeamProgress), as last
-// read for their account: none till one is. Read where the landing shows
-// (`shown`), anew as their catalog (`teams`) changes, and each time the
-// landing is shown again, triage and GitHub having moved on meanwhile; a
-// failed read keeps the last. `changed` is called once a read lands.
+// The landing's team counts, last read for this account. Re-read when the
+// catalog (`teams`) changes and each time the landing is shown again, as
+// triage and GitHub move on meanwhile; a failed read keeps the last.
 let reader = null
 let progress = null
 let readFor = null

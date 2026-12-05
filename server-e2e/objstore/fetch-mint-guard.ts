@@ -1,36 +1,11 @@
-// Anti-replay guard for the REST fetch-mint endpoint (POST
-// /api/objstore/{tag}/{res}, see ./rest.ts). The WS fetch handshake binds
-// the per-connection challenge nonce so a captured frame can't be
-// replayed; the REST mint has no connection, so it binds a client
-// timestamp instead and this guard supplies the matching freshness +
-// dedup the nonce gave for free:
-//
-//   - FRESHNESS: reject a request whose `ts` is outside ±`windowMs` of
-//     server time (an old captured request, or a future-dated one).
-//   - DEDUP: within the window, a signature is accepted at most once — a
-//     captured-and-replayed request (same `ts` ⇒ same signature) is
-//     rejected on the second presentation.
-//
-// Memory: each accepted signature is held for `windowMs` then pruned.
-// Entries share a uniform TTL and the Map preserves insertion order, so
-// the oldest entries expire first and a cheap front-prune (amortised
-// O(1) per entry) keeps the set bounded; a hard `maxEntries` cap drops
-// the oldest beyond it as a flood backstop.
-//
-// Scope: per-process. In a multi-replica deployment a captured request
-// could be replayed once per replica that hasn't seen its signature yet
-// (bounded by the replica count, within the window) — acceptable because
-// the mint only ever yields a short-TTL GET token over AEAD ciphertext
-// the relay can't read. A shared-store dedup (Redis/Neon) would close
-// that residual gap if ever needed.
+// Anti-replay guard for REST mints (./rest-mint.ts), standing in for the WS
+// connection nonce: rejects `ts` outside ±windowMs and repeated signatures.
 
 export type FetchMintVerdict = 'ok' | 'stale' | 'replay'
 
 export type FetchMintGuard = {
-  // `signature` is the request's Ed25519 signature (unique per
-  // (tag, res, ts) tuple, so it doubles as the dedup key). `ts` is the
-  // client epoch-ms timestamp the signature commits to; `now` is the
-  // server clock (injectable for tests).
+  // `signature` is unique per (tag, res, ts), so it doubles as the dedup key.
+  // `ts` is the client epoch-ms the signature commits to; `now` is injectable.
   admit: (signature: string, ts: number, now?: number) => FetchMintVerdict
   size: () => number
 }
@@ -42,26 +17,22 @@ export function createFetchMintGuard(
   { windowMs = DEFAULT_FETCH_MINT_WINDOW_MS, maxEntries = DEFAULT_FETCH_MINT_MAX_ENTRIES }:
     { windowMs?: number; maxEntries?: number } = {},
 ): FetchMintGuard {
-  // signature → expiry (ms). Insertion-ordered; uniform TTL ⇒ the head is
-  // always the soonest to expire.
+  // signature → expiry (ms). Per-process, so multi-replica deploys admit one
+  // replay per replica within the window: acceptable, as a mint only yields a
+  // short-TTL token over ciphertext the relay can't read.
   const seen = new Map<string, number>()
 
   function admit(signature: string, ts: number, now: number = Date.now()): FetchMintVerdict {
-    // Freshness first — a stale/future request never touches the cache, so
-    // it can't be used to grow the set.
+    // Freshness first, so a stale/future request can't grow the set.
     if (!Number.isFinite(ts) || Math.abs(now - ts) > windowMs) return 'stale'
-    // Front-prune expired entries (contiguous at the head under the
-    // uniform TTL). Breaks at the first live entry.
+    // One shared TTL + Map insertion order: expired entries are always at the head.
     for (const [key, exp] of seen) {
       if (exp > now) break
       seen.delete(key)
     }
-    // Post-prune, any remaining entry is live, so a hit is a genuine replay.
     if (seen.has(signature)) return 'replay'
     seen.set(signature, now + windowMs)
-    // Flood backstop: drop the oldest beyond the cap. Those are the
-    // closest to expiry anyway; dropping them only shortens their dedup
-    // window (still freshness-gated).
+    // Dropping the oldest only shortens their dedup window (still freshness-gated).
     while (seen.size > maxEntries) {
       const oldest = seen.keys().next().value
       if (oldest === undefined) break

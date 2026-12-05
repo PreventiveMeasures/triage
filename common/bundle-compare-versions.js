@@ -1,14 +1,10 @@
-// Dependency versions two bundles record, compared: sorting versions as
-// semver orders them, which way a package moved, and the Overview's package
-// rows from computeBundleDiff's sizes. No @preventive/compare here, so a view
-// that only orders versions loads none of the comparison's pairing.
+// Dependency versions two bundles record, compared. No @preventive/compare
+// here, so a view that only orders versions loads none of the comparison's pairing.
 
-// The Overview's package rows: each package that differs, once, from its
-// sizes (computeBundleDiff's `packages`) and the versions each bundle
-// records for it (`bundlePackageVersions`). A package only one side has is
-// removed or added, with its size and versions there; one both have is
-// changed when its size or its versions moved, with both sides of each —
-// own source and workspace modules carry sizes alone.
+const byPkg = (a, b) => a.pkg.localeCompare(b.pkg)
+
+// The Overview's package rows: each package whose size (computeBundleDiff's
+// `packages`) or recorded versions differ, removed, added or changed.
 export function comparePackages(packages, baseVersions, otherVersions) {
   const sizes = new Map()
   for (const r of packages.onlyBase) sizes.set(r.pkg, { base: r.bytes, other: null })
@@ -37,30 +33,21 @@ export function comparePackages(packages, baseVersions, otherVersions) {
       })
     }
   }
-  const byPkg = (a, b) => a.pkg.localeCompare(b.pkg)
   return { removed: removed.toSorted(byPkg), added: added.toSorted(byPkg), changed: changed.toSorted(byPkg) }
 }
 
-// Split a version into its dotted-numeric core and its prerelease tail,
-// dropping any `+build` metadata (semver ignores it for precedence).
-// `1.2.3-rc.1+sha` → { core: '1.2.3', pre: 'rc.1' }.
+// `1.2.3-rc.1+sha` → { core: '1.2.3', pre: 'rc.1' }; semver ignores build metadata.
 function splitVersion(v) {
-  const s = String(v).trim()
-  const noBuild = s.split('+', 1)[0]
+  const noBuild = String(v).trim().split('+', 1)[0]
   const dash = noBuild.indexOf('-')
   return dash === -1
     ? { core: noBuild, pre: '' }
     : { core: noBuild.slice(0, dash), pre: noBuild.slice(dash + 1) }
 }
 
-// Lightweight semver-ish comparison, enough to sort versions ascending
-// and label an update ↑/↓. Compares the dotted-numeric core part by
-// part (a missing part counts as 0); on an equal core a release ranks
-// above a prerelease (`1.0.0` > `1.0.0-rc.1`) and two prereleases
-// compare by their dot identifiers (numeric where both are numeric,
-// else lexical) per the semver precedence rules. NOT a full
-// implementation — a non-numeric core segment falls back to a string
-// compare of the whole version so ordering stays total and stable.
+// Semver-ish precedence, enough to sort versions and label an update. Not a
+// full implementation: a non-numeric core segment falls back to comparing the
+// whole strings so ordering stays total and stable.
 export function compareSemver(a, b) {
   if (a === b) return 0
   const A = splitVersion(a)
@@ -96,20 +83,12 @@ export function compareSemver(a, b) {
   return 0
 }
 
-// True when two ascending-sorted version arrays hold the same members.
-function sameVersions(a, b) {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
+// For ascending-sorted version arrays.
+const sameVersions = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
 
-// Direction of a version move, from the versions dropped and the versions
-// taken on: 'up' when everything dropped is older than everything taken
-// on (`1.0.0` → `2.0.0`), or, with only drops or only additions, than the
-// versions kept (`1.0.0, 2.0.0` → `2.0.0` drops the older copy, and a newer
-// copy added beside the old is up too); 'down' the other way round; and
-// 'changed' when the moves fall between (`1.0.0, 1.2.0, 2.0.0` → `1.0.0,
-// 2.0.0`).
+// 'up' when everything dropped is older than everything taken on (or, with
+// only drops or only additions, than the versions kept); 'down' the other way
+// round; 'changed' when the moves fall between (`1.0.0, 1.2.0, 2.0.0` → `1.0.0, 2.0.0`).
 export function versionDirection(baseVersions, otherVersions) {
   const dropped = baseVersions.filter(v => !otherVersions.includes(v)).toSorted(compareSemver)
   const taken = otherVersions.filter(v => !baseVersions.includes(v)).toSorted(compareSemver)
@@ -122,24 +101,9 @@ export function versionDirection(baseVersions, otherVersions) {
   return before(from, to) ? 'up' : before(to, from) ? 'down' : 'changed'
 }
 
-// Diff two `Map<packageName, Set<version>>` inventories (as
-// `bundlePackageVersions` returns for each bundle) into the dependency
-// version changes between them. Mirrors the file/package diff framing:
-// `base` is the open bundle, `other` the one compared against.
-//
-//   {
-//     updated: [{ pkg, baseVersions: [...], otherVersions: [...],
-//                 direction: 'up' | 'down' | 'changed' }],
-//     added:   [{ pkg, versions: [...] }],   // dependency only in other
-//     removed: [{ pkg, versions: [...] }],   // dependency only in base
-//     totals:  { baseDeps, otherDeps },      // distinct package counts
-//   }
-//
-// `updated` is the headline — a package present on BOTH sides whose set
-// of versions changed (the "what did this bump pull in?" answer);
-// packages whose versions are byte-for-byte the same are dropped.
-// Version arrays are sorted ascending; the three lists are sorted by
-// package name so the dependency list reads alphabetically.
+// Diff two `Map<packageName, Set<version>>` inventories (bundlePackageVersions)
+// into `{ updated, added, removed, totals: { baseDeps, otherDeps } }`, `updated`
+// holding packages on both sides whose versions changed; lists sorted by name.
 export function computeVersionUpdates(baseVersions, otherVersions) {
   const updated = []
   const added = []
@@ -159,7 +123,6 @@ export function computeVersionUpdates(baseVersions, otherVersions) {
       added.push({ pkg, versions: [...oSet].toSorted(compareSemver) })
     }
   }
-  const byPkg = (a, b) => a.pkg.localeCompare(b.pkg)
   updated.sort(byPkg)
   added.sort(byPkg)
   removed.sort(byPkg)

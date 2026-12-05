@@ -2,13 +2,8 @@ import { parseArgs } from 'node:util'
 import type { Server } from 'node:http'
 import { startServer } from './server-common/standalone.ts'
 
-// The reviewed dependencies a host keeps beyond the app, registered before
-// init() (server-managed/reviewed-dependencies.ts): an async method telling
-// whether a dependency, as a lockfile locks it, is reviewed there
-// (`lookup`), and optionally one reading the reviews an open pull request's
-// comments make (`parseComments`), and one formatting one's own dependency
-// reviews as a comment to copy (`formatDependencyReviews`). They replace a
-// repository's commit its dependencies are reviewed since.
+// Dependency reviews a host keeps outside the app, registered before init().
+// They replace a repository's commit its dependencies are reviewed since.
 export { registerReviewedDependencies } from './server-managed/reviewed-dependencies.ts'
 export type { CommentReview, DependencyReviewEntry, FormatDependencyReviewsInput, ParseCommentsInput, ReviewComment, ReviewedBase, ReviewedDependencies, ReviewedDependency,
   ReviewedLockfile, ReviewedVersion, ReviewVerdict } from './server-managed/reviewed-dependencies.ts'
@@ -28,9 +23,8 @@ export type InitOptions = {
   ui?: boolean
 }
 
-// Assemble the selected server without binding a port. Hosts can reuse its
-// request/upgrade listeners or call listen() themselves. `init(mode)` is
-// `init({ mode })`.
+// Assembles the server without binding a port: hosts reuse its listeners or
+// call listen() themselves.
 export async function init(options: ServerMode | InitOptions = {}): Promise<Server> {
   const { mode = 'e2e', ui = true }: InitOptions = typeof options === 'string' ? { mode: options } : options
   const selected = parseMode(mode)
@@ -64,7 +58,6 @@ Combined mode does not support mixing Neon and SQLite.`)
     const config = mode === 'managed'
       ? (await import('./server-managed/config.ts')).loadManagedConfig()
       : (await import('./server-e2e/config.ts')).loadConfig()
-    const server = await init(mode)
-    startServer(server, config)
+    startServer(await init(mode), config)
   }
 }

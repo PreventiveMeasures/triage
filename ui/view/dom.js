@@ -14,11 +14,9 @@ export function reportSlot(id) {
   slots.add(slot)
   return slot
 }
-// #report's content replaced by `nodes`, the views in its slots cleared
-// through Lit first, as Lit clears what it removes itself, which disconnects
-// their directives. Removed without, a ref keeps the element it was last
-// given for good (Lit holds it by its callback, under the global object where
-// no host is given), and with it the whole view it was in.
+// Slots are cleared through Lit first, which disconnects their directives:
+// removed without, a ref keeps its last element, and the whole view it was in,
+// alive for good.
 export function replaceReport(...nodes) {
   for (const slot of report.querySelectorAll(':scope > div, :scope > div > div')) if (slots.has(slot)) litRender(nothing, slot)
   report.replaceChildren(...nodes)
@@ -37,9 +35,8 @@ export function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url)
 }
 
-// The error for a dialog refusing to open over another modal (`AppDialog`'s
-// `exclusive` check, as `showModal()` stacks rather than throws), one copy
-// for every wrapper turning a `modal-conflict` into a rejection.
+// The rejection for a dialog refusing to open over another modal
+// (`AppDialog`'s `exclusive` check).
 export function makeStackedModalError(cause) {
   return new Error('Another dialog is already open. Close it and try again.', { cause })
 }

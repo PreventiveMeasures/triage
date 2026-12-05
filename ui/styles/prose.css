@@ -1,7 +1,5 @@
-/* Light-DOM copies of finding-card.css's prose rules (.inline-*, .para,
-   .md-list, .md-heading, .code-block) for the bundle-side finding
-   descriptions (Issues rows, source panel, code-rail results), so they read
-   as the card does. */
+/* Copies of finding-card.css's prose rules, so prose outside a finding card
+   reads as the card does. */
 .inline-quote {
   background: rgb(from var(--accent) r g b / .1);
   padding: 1px; border-radius: 3px;
@@ -19,9 +17,8 @@
 }
 /* Paragraph gap (bundle-side descriptions pass `paragraphs: false`). */
 .para + .para { margin-top: .5lh; }
-/* A markdown list (render-finding.js listTemplate): the prose boxes are
-   `pre-wrap`, so the element brings the hanging indent, in `em` to track
-   the type. Items sit closer than paragraphs: one thought in steps. */
+/* The prose boxes are `pre-wrap`, so the list brings the hanging indent, in
+   `em` to track the type. */
 .md-list {
   margin: 0;
   padding-inline-start: 1.2em;
@@ -42,16 +39,14 @@
   position: absolute; inset-inline-start: -1.2em; top: calc((1lh - .9em) / 2);
   width: .9em; height: .9em; margin: 0; font: inherit;
 }
-/* `##` heading (bold, the top two levels larger, more room above) and `---`
-   rule (render-finding.js lineBlockTemplate). */
 .md-heading { font-weight: 600; }
 .md-heading:is([aria-level='1'], [aria-level='2']) { font-size: 1.15em; }
 .md-heading:not(:first-child) { margin-top: .75lh; }
 .md-heading + * { margin-top: .25lh; }
 .md-rule { margin: .75lh 0; border: 0; border-top: 1px solid var(--border); }
-/* Fenced code (render-finding.js codeBlockTemplate): `pre` with horizontal
-   scroll, as a folded line reads as different code. Not Prism's Markdown
-   `.token.code-block`, whose lines this box ran together. */
+/* Fenced code: `pre` with horizontal scroll, as a folded line reads as
+   different code. Not Prism's Markdown `.token.code-block`, whose lines this
+   box would run together. */
 .code-block:not(.token) {
   white-space: normal;
   margin: .4rem 0;

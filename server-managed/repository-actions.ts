@@ -1,8 +1,6 @@
-// A repository's GitHub Actions in a risk scan (repository-risk.ts): its
-// workflows and its own actions scanned (risk scanWorkflow), and the
-// references they make resolved (risk resolveAction). Of a public
-// repository, a reference resolved and what GitHub answers are kept for
-// every scan, as many repositories use the same few actions.
+// A repository's GitHub Actions in a risk scan: its workflows and own actions scanned, and the
+// references they make resolved. A public repository's resolved references and GitHub's answers
+// are kept for every scan, as many repositories use the same few actions.
 import { type ActionsSource, type ResolvedAction, type ScanOptions, type WorkflowScan, dockerfileFindings, keptSource, ownFilesOf, resolveAction,
   scanWorkflow, usesOfKey } from '../risk/index.js'
 import { SHA } from './github-values.ts'
@@ -108,10 +106,9 @@ export type ActionAnswers = Lru<{ at: number; answer: unknown }>
 export const answerWeight = ({ answer }: { at: number; answer: unknown }) => Array.isArray(answer) ? answer.length + 1
   : typeof answer === 'string' ? Math.ceil(answer.length / 1024) + 1 : ((answer as { branches?: unknown[] } | null)?.branches?.length ?? 0) + 1
 
-// `source`, what it answers of a public repository kept for every scan, the
-// same whoever asks: of a commit while kept (but none, as one can be pushed
-// later), the rest, its advisories too, for RISK_KEPT_MS. A private one's,
-// or one missing, never.
+// `source`, its answers about a public repository kept for every scan, the same whoever asks: of a
+// commit while kept (but a missing one, as it can be pushed later), the rest for RISK_KEPT_MS.
+// A private or missing repository's never.
 function sharedSource(source: ActionsSource, answers: ActionAnswers): ActionsSource {
   const keyOf = (what: string, name: string, ...more: string[]) => [what, name.toLowerCase(), ...more].join('\0')
   const kept = (key: string, lasting = false) => {
@@ -177,10 +174,9 @@ async function resolved(resolving: ActionsResolving, source: ActionsSource, { ke
 // Whether a reference is named by a workflow of its repository's owner.
 const ownOwners = ({ key, owner }: ActionRef) => key.split('/')[0] === owner?.toLowerCase()
 
-// Resolves the references added, and those they name in turn, each once a
-// scan, RESOLVERS at once, each told as it is; once more where another
-// owner's workflow names one its own owner's did, as a repository missing is
-// red then, or one is met nearer, its own followed as far as they then go. `close` settles once all are told, or the scan stops.
+// Resolves the references added, and those they name in turn, each once a scan, RESOLVERS at once;
+// again where another owner's workflow names one its own owner's did (a missing repository is red
+// then), or it is met nearer. `close` settles once all are told, or the scan stops.
 export function resolvingActions(resolving: ActionsResolving) {
   const source = keptSource(sharedSource(resolving.source, resolving.answers))
   const pending: Queue<ActionRef> = queue(resolving.signal)

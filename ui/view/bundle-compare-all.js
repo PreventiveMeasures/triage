@@ -1,22 +1,18 @@
-// `<bundle-compare-all>` — Compare's Code for a comparison short enough to
-// read whole (fewer than COMBINED_DIFF_MAX rows, combinedDiffRows): every
-// file's diff one after another, as `git diff` prints them, beside the tree
-// of bundle-compare-code.js, which follows the list as it scrolls; picking a
-// file scrolls to it. Files are drawn FILE_BATCH at a time, more as the list
-// nears its end or one past them is opened.
+// `<bundle-compare-all>`: Compare's Code for a comparison short enough to read whole,
+// every file's diff one after another beside the tree, which follows the list as it
+// scrolls. Files are drawn FILE_BATCH at a time, more as the list nears its end.
 import { html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { diffRows, lineDiff } from './bundle-compare-code-model.js'
 import { fileContents, fileEntries } from './bundle-compare-files.js'
 import { BundleCompareCode, diffCounts, importerText, isLargeDiff, modelKey, prettyToggle } from './bundle-compare-code.js'
+import { emit } from './emit.js'
 
 export const COMBINED_DIFF_MAX = 25_000
 // Files drawn at a time, as Review's whole diff draws them.
 const FILE_BATCH = 40
 
-// The rows the list shows, a head and its first-shown diff rows for each file,
-// two for each import resolution that differs and a head for an importer with
-// no other change, counted up to `max`; and the line models found on the way.
+// The rows the list shows, counted up to `max`, and the line models found on the way.
 // Infinity where a file is too large to diff unasked.
 export function combinedDiffRows(base, other, files, { resolutions = [], max = COMBINED_DIFF_MAX } = {}) {
   const models = new Map()
@@ -46,8 +42,7 @@ export function combinedDiffRows(base, other, files, { resolutions = [], max = C
 export class BundleCompareAll extends BundleCompareCode {
   static properties = { ...BundleCompareCode.properties, models: { attribute: false } }
 
-  // Every file's model is drawn on every render, so all are kept, starting
-  // from those Compare found counting its rows.
+  // Every file's model is drawn on every render, so all are kept.
   constructor() {
     super()
     this.models = null
@@ -99,15 +94,13 @@ export class BundleCompareAll extends BundleCompareCode {
     this._scrollSought()
   }
 
-  // A file picked in the rail: the list scrolls its head to the top (unless
-  // `scroll` is false, as a search hit scrolls to its line), the rail's while
-  // it is in view though the list ends too soon to bring it to the top.
+  // `scroll` is false where a search hit scrolls to its line instead.
   _select(path, scroll = true) {
     if (!path || this.extensions?.canSelect?.() === false) return
     this._current = this._picked = path
     this.requestUpdate()
     if (scroll) void this.updateComplete.then(() => this._section(path)?.scrollIntoView({ block: 'start' }))
-    this.dispatchEvent(new CustomEvent('compare-code-select', { detail: { path }, bubbles: true, composed: true }))
+    emit(this, 'compare-code-select', { path })
   }
 
   _more() {
@@ -152,7 +145,7 @@ export class BundleCompareAll extends BundleCompareCode {
       if (path !== this._current) {
         this._current = path
         this.requestUpdate()
-        this.dispatchEvent(new CustomEvent('compare-code-select', { detail: { path }, bubbles: true, composed: true }))
+        emit(this, 'compare-code-select', { path })
       }
     })
   }
@@ -189,11 +182,8 @@ export class BundleCompareAll extends BundleCompareCode {
     const shown = entries.map(([path, entry]) => ({ path, entry, file: this._fileState(path, entry) }))
     const additions = shown.reduce((sum, { file }) => sum + (file.model?.additions ?? 0), 0)
     const deletions = shown.reduce((sum, { file }) => sum + (file.model?.deletions ?? 0), 0)
-    // The pretty-print toggle, where printing changes any file's diff: a
-    // failure first, with how many failed, then one still coming; its tooltip
-    // lists the files it applies to. It folds JSON next where any file it
-    // shows would alone (_folds), then folding every JSON file, a package.json
-    // too. The tree counts each file as drawn here.
+    // The pretty-print toggle, where printing changes any file's diff: a failure first,
+    // then one still coming. The tree counts each file as drawn here.
     this._states = new Map(shown.map(({ path, file }) => [path, file]))
     const printed = shown.filter(({ file }) => prettyToggle(file))
     const pretties = printed.map(({ file }) => prettyToggle(file))

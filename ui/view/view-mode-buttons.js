@@ -1,9 +1,5 @@
-// `<view-mode-buttons>` — the toolbar's View chooser, a button per mode whose
-// glyph previews its layout, in the triage workflow's order: the board you
-// sort findings on (also the default, state.ts), the one you work them
-// through one at a time, the flat layouts, then the graph. The highlight
-// follows `state.viewMode` (or `state.filesViewMode` for `kind="files"`)
-// through the autorun; the selection is session-local. A click emits
+// `<view-mode-buttons>`: the toolbar's View chooser, a button per mode whose
+// glyph previews its layout, in the triage workflow's order. A click emits
 // `view-mode-change`.
 import { classMap } from 'lit/directives/class-map.js'
 import { StateElement, html } from '@rray/frontend/state-element'

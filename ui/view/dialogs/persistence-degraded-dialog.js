@@ -1,7 +1,6 @@
 // Shown when sync turns `persistenceDegraded` on (client/sync/
-// triage-session-store.ts): triage works in memory but can't be written to
-// this browser, so it won't survive a reload, and the producer only warns in
-// the console. Pairs with the amber ring on the sidebar's `#sync-status`.
+// triage-session-store.ts): triage can't be written to this browser, which the
+// producer only warns of in the console.
 import { html } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 

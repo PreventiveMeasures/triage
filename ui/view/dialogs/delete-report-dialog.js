@@ -1,8 +1,6 @@
-// Fronts the sidebar's "Delete current", always, even with no triage attached.
-// Asks what becomes of triage the delete would strand, and says when the delete
-// reaches the workspace's remote inventory too. No delete-locally-only choice:
-// a peer's Replace would download the bytes back, and the cached tag→name kept
-// auto-download off for fresh opens, so the remote row stayed listed anyway.
+// Fronts the sidebar's "Delete current", even with no triage attached. No
+// delete-locally-only choice: a peer's Replace would download the bytes back,
+// and the remote row would stay listed anyway.
 import { html, nothing } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog, orphanedTriage, remoteNote } from './confirmation-dialog.js'
@@ -12,7 +10,7 @@ class DeleteReportDialog extends ConfirmationDialog {
 
   constructor() {
     super()
-    // Keep unless wipe is picked: a re-import of the report resurfaces it.
+    // A re-import of the report resurfaces kept triage.
     this._triage = 'keep'
   }
 

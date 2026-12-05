@@ -1,12 +1,6 @@
-// A turn of a repository risk scan's assessments (repository-risk.ts): the
-// packages given it, each assessed once, as many at a time as npm-risk.ts
-// makes spare assessments, those `first` (the scan's Stasis's) before the
-// rest, each given to the assessors once its downloads are readied, where
-// the scan readies them (scan-downloads.ts); once all it is given are
-// assessed, or the scan stops, those given once its feed is over too. One
-// given that is `first` only since, as a Stasis build made since installs
-// it, is hurried where it is still waiting: its downloads readied before the
-// rest, or put before the rest waiting for an assessor.
+// A turn of a risk scan's assessments: each package given is assessed once,
+// MAX_SPARE_ASSESSMENTS at a time, `first` (Stasis's) ones ahead, after its
+// downloads are readied (scan-downloads.ts). One that becomes `first` later is hurried.
 import { MAX_SPARE_ASSESSMENTS } from './npm-risk.ts'
 import { type Queue, queue } from './queue.ts'
 import { type AssessedPackage, BUSY_RETRIES, BUSY_WAIT_MS, isBusy } from './repository-risk-assess.ts'
@@ -42,8 +36,7 @@ async function assessor({ key, assess }: TurnOptions, pending: Queue<AssessedPac
   }
 }
 
-// The packages `feed` gives the turn assessed, once `feed` ends and all
-// given it are: those given it since too, it being over only then.
+// Settles once `feed` ends and every package given, even after it, is assessed.
 export async function assessingTurn(options: TurnOptions, feed: (turn: Turn) => Promise<void>): Promise<void> {
   const { signal, downloads, key, first } = options
   const pending = queue<AssessedPackage>(signal)

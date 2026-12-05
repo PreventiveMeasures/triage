@@ -1,11 +1,6 @@
-// The code viewer's Activity (render-bundle.js): six views of what happens
-// around a repository's code, each a tab of its own in its route: commits
-// (repository-history.js), issues and pull requests (repository-issues.js),
-// agents' sessions (repository-agents.js), pulse (repository-pulse.js) and
-// replay (repository-replay.js). The strip shows them as one tab, opening on
-// the view last shown, each view's bar led by their picker (events.js,
-// `data-bundle-tab`); a sub-tab past the first is in the route too
-// (routes.js isActivitySubtab), as `/pulse/year`.
+// The code viewer's Activity: views of what happens around a repository's
+// code, each a tab of its own in its route but one tab in the strip, opening
+// on the view last shown. A sub-tab past the first is in the route too.
 import { html, svg } from 'lit'
 import { isActivitySubtab } from '../../common/managed/routes.js'
 import { managedHistory } from './managed-history.js'

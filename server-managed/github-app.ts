@@ -1,7 +1,6 @@
-// Repository discovery uses the signed-in user token and App installation
-// tokens. Login and repository installation can use one GitHub App: user
-// authorization requests account permissions, installation grants repository
-// permissions. Discovery itself is read-only and skips archived repositories.
+// Read-only repository discovery with the signed-in user token and App
+// installation tokens. One GitHub App can serve both: user authorization for
+// account permissions, installation for repository permissions.
 import { Buffer } from 'node:buffer'
 import { createHash, createSign } from 'node:crypto'
 import { createClient } from '@preventive/upstream/github.js'
@@ -31,10 +30,8 @@ onTokenRejected((token, fetchImpl) => {
   for (const [key, entry] of cache) if (entry.token === token) cache.delete(key)
 })
 
-// One listed repository. Carries the context to read its contents later:
-// `installationId` mints an App installation token (Contents: Read) for a repo
-// reached through an installation — null for a public repo listed off the user
-// token, readable without the App — and `defaultBranch` is the ref to read.
+// `installationId` mints an App installation token for a repo reached through an
+// installation; null for a public repo listed off the user token.
 export interface ConnectedRepo {
   id: number
   fullName: string
@@ -45,14 +42,10 @@ export interface ConnectedRepo {
   installationId: number | null
 }
 
-// App installation credentials are configured (id + private key present) →
-// private repos can be listed via its installation tokens.
 export function githubAppConfigured(config: ManagedConfig): boolean {
   return config.githubAppId != null && config.githubAppPrivateKey != null
 }
 
-// The install URL for the repositories App ("Connect a repository"), or null
-// when no slug is set.
 export function installUrl(config: ManagedConfig): string | null {
   if (config.githubAppSlug == null) return null
   return `https://github.com/apps/${encodeURIComponent(config.githubAppSlug)}/installations/new`
@@ -68,10 +61,8 @@ export function mergeRepos(...lists: ConnectedRepo[][]): ConnectedRepo[] {
   return [...byName.values()].toSorted((a, b) => a.fullName.localeCompare(b.fullName))
 }
 
-// Validate one repo object into a ConnectedRepo (or null to skip), tagging it
-// with the installation it was reached through (null for the user-token path). A
-// missing numeric id or full name → skip (can't key/locate it). Archived repos
-// are skipped — read-only history, not triage targets.
+// Skips repos without a numeric id or full name (they can't be keyed), and
+// archived ones: read-only history, not triage targets.
 function parseRepo(raw: unknown, installationId: number | null): ConnectedRepo | null {
   if (raw == null || typeof raw !== 'object') return null
   if ((raw as { archived?: unknown }).archived === true) return null
@@ -116,9 +107,7 @@ export async function fetchPublicRepository(fullName: string): Promise<Connected
 
 // ── PUBLIC: the user's own repos via their login token ──
 
-// List the authenticated user's repositories (GET /user/repos), paginated until
-// a short page, deduped + sorted. With an identity-only token this returns the
-// user's PUBLIC repos. READ-ONLY.
+// With an identity-only token this returns the user's PUBLIC repos.
 export async function listUserRepos(accessToken: string): Promise<ConnectedRepo[]> {
   const body = await upstreamGithub(() => createClient({ token: accessToken, userAgent: USER_AGENT }).listUserRepos())
   return mergeRepos(body.flatMap(r => parseRepo(r, null) ?? []))
@@ -168,8 +157,7 @@ async function installationAccessToken(appId: string, privateKey: string, instal
   if (cached) {
     cache.delete(key)
     cache.set(key, cached)
-    if (cached.pending) return cached.pending
-    return cached.token!
+    return cached.pending ?? cached.token!
   }
   const entry: InstallationTokenEntry = { token: null, expiresAt: 0, pending: null }
   const pending = Promise.resolve().then(async () => {
@@ -216,8 +204,6 @@ export async function repositoryInstallation(config: ManagedConfig, repoId: numb
   return id
 }
 
-// The `repositories` array of one /installation/repositories page → ConnectedRepo[],
-// each tagged with the installation id that can read it.
 function repoPage(body: unknown, installationId: number): ConnectedRepo[] {
   const repositories = (body as { repositories?: unknown }).repositories
   return Array.isArray(repositories) ? repositories.flatMap(r => parseRepo(r, installationId) ?? []) : []
@@ -237,9 +223,7 @@ async function listInstallationRepos(token: string, installationId: number, fetc
   return repos
 }
 
-// List every repo the repositories App is installed on, across installations
-// (public + PRIVATE within those installs), deduped + sorted. Empty when the App
-// isn't configured. READ-ONLY.
+// Empty when the App isn't configured.
 export async function listInstalledRepos(config: ManagedConfig, fetchImpl: typeof fetch = globalThis.fetch): Promise<ConnectedRepo[]> {
   const { githubAppId, githubAppPrivateKey } = config
   if (githubAppId == null || githubAppPrivateKey == null) return []
@@ -254,22 +238,17 @@ export async function listInstalledRepos(config: ManagedConfig, fetchImpl: typeo
 // A GitHub account, as GitHub's /user tells it.
 export interface GithubIdentity { id: number; login: string }
 
-// The login App and repository App are separate: /user/repos with the login
-// token is not evidence of private-repo access. Ask the repository App for the
-// user's effective GitHub permission (including teams/org/enterprise grants).
-// This endpoint accepts installation tokens with Metadata: read; it does NOT
-// require Administration permission (unlike collaborator mutation endpoints).
-// https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user
 // Resolve the current login from /user so renamed handles cannot check someone
-// else's access. All repo paths come from GitHub's installation catalogue.
+// else's access.
 export async function githubUserIdentity(userToken: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<GithubIdentity> {
   const identity = await githubJson(`${GITHUB_API}/user`, userToken, fetchImpl) as { id?: unknown; login?: unknown }
   if (typeof identity?.login !== 'string' || !identity.login || !isId(identity.id)) throw new GithubApiError(502, 'github-malformed')
   return { id: identity.id, login: identity.login }
 }
 
-// The permission's level (`admin`, `write`, `read`), as GitHub tells it of
-// `identity` alone; `none` where it tells of none, or of another account.
+// /user/repos with the login token is no evidence of private-repo access, so the
+// repository App is asked for the effective permission (team/org grants too; it
+// needs only Metadata: read). `none` where GitHub tells of none, or of another account.
 export async function githubRepoPermission(fullName: string, token: string, identity: GithubIdentity, fetchImpl: typeof fetch = globalThis.fetch): Promise<string> {
   try {
     const body = await githubJson(`${repoApi(fullName)}/collaborators/${encodeURIComponent(identity.login)}/permission`, token, fetchImpl) as { permission?: unknown; user?: { id?: unknown } }
@@ -303,10 +282,8 @@ export async function filterInstalledRepos(config: ManagedConfig, repositories: 
   return repositories.filter((_, index) => allowed[index])
 }
 
-// Get a token to READ a selected repo's contents: an installation token (the
-// App's Contents: Read) when the repo was reached through an installation, or
-// null for a public repo readable unauthenticated. This is the whole point of
-// persisting `installationId` — the stored context is enough to read.
+// An installation token to read a selected repo's contents, or null for a public
+// repo readable unauthenticated.
 export async function repoAccessToken(config: ManagedConfig, installationId: number | null, fetchImpl: typeof fetch = globalThis.fetch): Promise<string | null> {
   const { githubAppId, githubAppPrivateKey } = config
   if (installationId == null || githubAppId == null || githubAppPrivateKey == null) return null
@@ -320,11 +297,9 @@ export interface RepoListing {
   tokenMissing: boolean
 }
 
-// Every repo a user can reach, merged (deduped + sorted): PUBLIC via their login
-// token + PRIVATE via the App's installations. Each source is best-effort so one
-// failing never blanks the other; `tokenMissing` flags a missing/stale user
-// token (→ the page prompts re-login). A repo seen on both sides keeps the
-// installation tag (private listed last → wins the merge).
+// PUBLIC via the login token + PRIVATE via the App's installations, each
+// best-effort so one failing never blanks the other; private is listed last so
+// its installation tag wins the merge. `tokenMissing` prompts re-login.
 export async function collectRepos(config: ManagedConfig, userToken: string | null, fetchImpl: typeof fetch = globalThis.fetch): Promise<RepoListing> {
   let tokenMissing = userToken == null
   const lists: ConnectedRepo[][] = []

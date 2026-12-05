@@ -36,10 +36,9 @@ export function scriptInjections(text, triggers) {
     [...dotted(inner).matchAll(UNTRUSTED)].map(({ 0: expression }) => ({ id: 'script-injection', severity, expression: expression.replaceAll(/\s+/gu, ''), index })))
 }
 
-// A ref or a repository naming a pull request's own code, as
-// `actions/checkout` checks it out: its head's commit or branch (a
-// `workflow_run`'s pull requests' too), or the fork's repository, whose
-// default branch it is then.
+// A ref or repository naming a pull request's own code as `actions/checkout`
+// takes it: its head commit or branch (a `workflow_run`'s PRs' too), or the
+// fork's repository, whose default branch it is then.
 const PULL_HEAD = new RegExp(String.raw`\bgithub\.(?:head_ref|event\.(?:number|pull_request\.(?:number|merge_commit_sha|head\.(?:sha|ref|repo\.(?:full_name|owner\.login)))|workflow_run\.(?:head_sha|head_branch|head_commit\.id|pull_requests\[[^\]]*\]\.head\.(?:sha|ref)|head_repository\.(?:full_name|owner\.login))))\b`
   .replaceAll('\\.', String.raw`\s*\.\s*`) + String.raw`|refs\/pull\/`, 'u')
 export const namesPullHead = text => typeof text === 'string' && PULL_HEAD.test(dotted(text))
@@ -89,11 +88,9 @@ const fileLine = (run, line) => run.start === null ? run.line : run.start + line
 // null for anywhere.
 export const within = (dir, directory) => dir === null || dir === '' || directory === dir || directory.startsWith(`${dir}/`)
 
-// Every finding of a `run` script (workflow.js runOf); `context`'s
-// `locked(name, dir)` whether a lockfile there locks it (`dev` where
-// devDependencies alone need it), `installed(dev, dir)` whether an install
-// ran before that installs such a package there, `dir` a path from the
-// step's directory, as a `cd` moves to.
+// Every finding of a `run` script (workflow.js runOf). `context.locked(name, dir)`
+// tells whether a lockfile there locks it (`dev` for devDependencies alone), and
+// `installed(dev, dir)` whether an earlier install puts such a package there.
 export function scriptFindings(run, context) {
   const findings = []
   // An install earlier in the script counts as one in a step before.

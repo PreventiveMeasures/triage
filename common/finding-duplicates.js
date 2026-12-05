@@ -1,10 +1,9 @@
 import { effectiveSeverity, revalidateKindOf } from '@preventive/report'
 import { recordRevalidationCopies } from './revalidation-conflicts.js'
 
-// Gap-fill a derived finding only within a mergeable row. Raw report copies
-// remain intact so App and code modes can use different row partitions.
-// Provenance stays with the first copy; corrected severity keeps per-report
-// variants. Missing/null fields are gaps, never disagreements.
+// Only the derived finding is gap-filled (missing/null fields are gaps, never
+// disagreements); raw copies stay intact so App and code modes can partition
+// rows differently. These fields keep provenance and per-report variants.
 const KEEPS_ITS_OWN = new Set(['correctedSeverity', 'correctedSeverityReason', 'isApp', 'isUpstream', 'isSecurity', 'source'])
 
 // Contradictory revalidate* answers disable App mode for this loaded set.
@@ -15,14 +14,10 @@ export function mergeDuplicateFields(survivor, dup) {
   let conflicted = false
   for (const [key, value] of Object.entries(dup)) {
     if (key.startsWith('_') || KEEPS_ITS_OWN.has(key)) continue
-    if (value === undefined || value === null) continue
-    // The stamp is compared as the app READS it, not as the file
-    // wrote it: the reader trims and case-folds, and answers "no
-    // stamp" for anything it doesn't recognise (@preventive/report/src/finding.js
-    // revalidateKindOf). So `confirmed` and ` Confirmed ` agree, and
-    // a value the app can't read is no answer at all — it neither
-    // blocks the other copy's real stamp from landing nor takes the
-    // layer off a whole workspace for a typo.
+    if (value == null) continue
+    // The stamp is compared as the app reads it (revalidateKindOf): a value it
+    // can't read is no answer at all, so it neither blocks the other copy's
+    // stamp nor takes the layer off a whole workspace for a typo.
     if (key === 'revalidate') {
       const theirs = revalidateKindOf(dup)
       if (!theirs) continue
@@ -32,21 +27,15 @@ export function mergeDuplicateFields(survivor, dup) {
       continue
     }
     const own = survivor[key]
-    if (own === undefined || own === null) { survivor[key] = value; continue }
-    // The pass's prose either side of the stamp, compared past the
-    // whitespace two writers can differ on for the same words.
+    if (own == null) { survivor[key] = value; continue }
     if (key.startsWith('revalidate') && String(own).trim() !== String(value).trim()) conflicted = true
   }
   return conflicted
 }
 
-// The row merger also retains the evidence behind a conflict. This must
-// run for every duplicate, including agreeing copies and missing-field fills,
-// so the eventual dialog can name the reports that actually supplied a value.
-//
-// The derived copy is of a report that opens as an App view on its own where
-// any copy is (finding-filters.js confirmedCoverage): that report's view has
-// it already, and another report carrying it adds nothing.
+// Must run for every duplicate, including agreeing copies and missing-field
+// fills, so the conflict dialog can name the reports that supplied a value.
+// The derived copy opens as an App view where any copy does.
 export function mergeReportDuplicateFields(survivor, dup, reportName, conflicts) {
   if (!survivor || !dup || survivor === dup) return
   if (dup._opensAsApp === true) survivor._opensAsApp = true

@@ -1,14 +1,6 @@
-// What the code viewer's Activity tabs read (repository-history.js,
-// repository-issues.js, repository-agents.js, repository-pulse.js), held a
-// while for the session that read it.
-
-// What `key` names in `data` (entries `{ status, until }`), as held while
-// fresh (`until`), else read with `ask`: 'loading' till it answers, then
-// `ready`'s entry of its answer (`settled` told once held), or `failed`'s of
-// its error (null to hold none). One 'ready' gone old is shown while read
-// again (`rereading`), never blanked: a failure keeps it, read again
-// `retryMs` after; an abort reads it again when next shown. One made fresh
-// meanwhile (as reading its next page does) keeps what it holds.
+// `data` entries are `{ status, until }`. A 'ready' entry gone stale is shown
+// while read again, never blanked: a failure keeps it, read again `retryMs`
+// after. One made fresh meanwhile (by reading its next page) keeps what it holds.
 export function heldRead(data, key, ask, { ready, failed, settled = () => {}, retryMs, repaint }) {
   const held = data.get(key)
   if (held && Date.now() < held.until) return held

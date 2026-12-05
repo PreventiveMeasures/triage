@@ -1,7 +1,5 @@
-// What calls for a look at a version on its own, as the npm Overview shows
-// it: what npm says of it and when it was published (npmVersionFindings),
-// and what it holds that calls for a look whatever came before it
-// (npmHeldFindings), as Compare's findings (compare.js) say what changed.
+// Findings on a version on its own, as the npm Overview shows them; Compare's
+// (compare.js) say what changed.
 import { bundleFileLink, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
 import { npmDownloadTier, npmTierLevel, npmTierLow } from './downloads.js'
 import { npmInstallScripts } from './install-scripts.js'
@@ -10,21 +8,9 @@ import { HOST_TAGS, npmHostsTagged } from '../files/hosts.js'
 import { CREDENTIAL_TAGS, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
 import { npmVersionFileRisk } from './files.js'
 
-// What npm says of a version and of its package, told fresh as it changes in
-// time: deprecated, `deprecated` its message (`deprecated`, red); younger
-// than `minimumReleaseAge` at `now`, published at `published` (release.js
-// npmTooNew, `too-new`, orange); and its package past the top 20,000 by
-// `downloads` (downloads.js, `popularity`, red where unpopular, else orange),
-// `tier` its rank (Infinity past the last); yellow at most, whatever its
-// tier, where an account known to publish one of npm's most downloaded
-// packages published the version (`known`, manifest.js `knownAccounts`), as
-// few download a new package such an account starts; or else, as many are
-// published by a CI that names no account, where the version was published
-// with provenance (`provenance`, manifest.js), built where it says, as a
-// token alone, stolen, publishes none, and the package is in a known scope
-// (`scope`, manifest.js npmKnownScope: one of those packages', or one of
-// those accounts' own, its `account` named), whose owner alone publishes in
-// it.
+// What npm says of a version, which changes over time. Popularity is only
+// moderate for a known publisher (few download its new packages) or provenance
+// in a known scope, which a stolen token alone can't publish with.
 export function npmVersionFindings({ deprecated, published, minimumReleaseAge, now, downloads, known = false, scope = null, provenance = false }) {
   const tier = downloads ? npmDownloadTier(downloads) : null
   const scoped = provenance ? scope : null
@@ -36,16 +22,9 @@ export function npmVersionFindings({ deprecated, published, minimumReleaseAge, n
   ]
 }
 
-// What a version holds that calls for a look, whatever came before it, in
-// orange, as its files' tags are: the scripts npm runs installing it
-// (install-scripts.js, `held-install-scripts`, `[script, command]` each); and
-// its files, each with what it holds, that run code beyond themselves
-// (`held-runs-code`), reach for credentials (runs-code.js CREDENTIAL_TAGS,
-// `held-credentials`), name a service under one of the hosts' tags, at the
-// tag's severity (hosts.js HOST_TAGS: `held-exfiltration` red, `held-remote`
-// orange, `held-ip-lookup` yellow), or bear an obfuscator's fingerprint
-// (`held-obfuscated`). Then its symlinks, which Yarn installs (npm and pnpm
-// skip them), red where one points out of the package (`held-symlinks`).
+// What a version holds that calls for a look whatever came before it: install
+// scripts, files by what they do, and symlinks, which Yarn installs (npm and
+// pnpm skip them), critical where one points out of the package.
 export function npmHeldFindings(version) {
   const scripts = npmInstallScripts(version.npm.manifest, version.json?.sources)
   const reads = [...bundleFilesAsMap(version).keys()].map(path => ({ path, read: npmVersionFileRisk(version, path) }))
@@ -62,6 +41,5 @@ export function npmHeldFindings(version) {
   ].filter(finding => !finding.files || finding.files.length > 0)
 }
 
-// A hosts' tag's finding, as its id names it: `exfiltration`, `remote`,
-// `ip-lookup`.
+// `Exfiltration` -> `exfiltration`, `IP lookup` -> `ip-lookup`.
 export const npmHostFinding = tag => tag.toLowerCase().replaceAll(' ', '-')

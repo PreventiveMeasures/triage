@@ -1,7 +1,6 @@
-// The sync server's password, asked when the relay answers `unauthorized` for
-// a workspace tag it hasn't seen (server-e2e/sync-handlers.ts `requiresAuth`;
-// client/sync/triage-sync.ts `runAuthFlow`). `retry`: the last password was
-// wrong, as the server's context-free `unauthorized` says.
+// The sync server's password, asked when the relay answers `unauthorized` for a
+// workspace tag it hasn't seen (client/sync/triage-sync.ts `runAuthFlow`).
+// `retry`: the last password was wrong.
 import { html } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { onEnter, secretInput } from './shared.js'

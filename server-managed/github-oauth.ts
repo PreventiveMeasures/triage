@@ -32,9 +32,8 @@ export interface CallbackResult { location: string; setCookies: string[] }
 export interface CallbackDeps { config: ManagedConfig; db: ManagedDb; avatarStore?: AvatarStore; now?: number; fetchImpl?: typeof fetch }
 
 // GET /api/oauth/github/login — redirect to GitHub, stashing the CSRF state. No
-// `scope` is sent: as the GitHub App user-authorization flow, the App's own
-// permission set governs access. Keep account permissions minimal; repository
-// grants are approved separately when installing the App.
+// `scope` is sent: in the GitHub App user-authorization flow, the App's own
+// permission set governs access.
 export function buildLoginRedirect(config: ManagedConfig): { location: string; setCookie: string } {
   const state = randomToken()
   const setCookie = buildCookie(cookieName(config, STATE_COOKIE), state, {
@@ -43,7 +42,6 @@ export function buildLoginRedirect(config: ManagedConfig): { location: string; s
   return { location: authorizeUrl(config, state).toString(), setCookie }
 }
 
-// GitHub's page authorizing the App, which sends `state` back to the callback.
 function authorizeUrl(config: ManagedConfig, state: string): URL {
   const u = new URL(GITHUB_AUTHORIZE_URL)
   u.searchParams.set('client_id', config.githubClientId)
@@ -53,24 +51,21 @@ function authorizeUrl(config: ManagedConfig, state: string): URL {
   return u
 }
 
-// An authorization a signed-in session starts (github-issue-oauth.ts,
-// github-link-oauth.ts): GitHub's page, and the cookie `name` keeping its
-// state bound to that session, `<state>.<session id>.<when set>`.
+// For a signed-in session: cookie `name` binds the state to it as
+// `<state>.<session id>.<when set>`.
 export function sessionAuthorization(config: ManagedConfig, name: string, session: ManagedSession, now: number): { url: URL; setCookie: string } {
   const state = randomToken()
   return { url: authorizeUrl(config, state), setCookie: buildCookie(cookieName(config, name), `${state}.${session.id}.${now}`,
     { secure: config.cookieSecure, maxAgeS: STATE_TTL_S, sameSite: 'Lax' }) }
 }
 
-// Whether the `state` GitHub sent back is the one cookie `name` keeps: the
-// callback is that authorization's.
+// Whether the callback is the authorization whose state cookie `name` keeps.
 export function stateCookieMatches(config: ManagedConfig, name: string, query: URLSearchParams, cookie: string | undefined): boolean {
   const expected = parseCookies(cookie).get(cookieName(config, name))?.split('.')[0]
   return !!expected && safeEqual(query.get('state') ?? '', expected)
 }
 
-// Whether cookie `name` keeps the `state` GitHub sent back, bound to
-// `session` (sessionAuthorization) no longer than STATE_TTL_S ago.
+// Also bound to `session` (sessionAuthorization) no longer than STATE_TTL_S ago.
 export function sessionStateValid(config: ManagedConfig, name: string, session: ManagedSession, query: URLSearchParams, cookie: string | undefined, now: number): boolean {
   const [expected, sessionId, timestamp] = (parseCookies(cookie).get(cookieName(config, name)) ?? '').split('.')
   const started = Number(timestamp), state = query.get('state')
@@ -108,14 +103,12 @@ export async function handleCallback(
       console.warn('managed: avatar cache failed:', err)
     })
   }
-  // Clear the spent state cookie, set the session cookie, land on the app.
   return {
     location: '/',
     setCookies: [clearCookie(cookieName(config, STATE_COOKIE), config.cookieSecure), setCookie],
   }
 }
 
-// Exchange the authorization code for a user-to-server token set.
 export function exchangeCode(config: ManagedConfig, code: string, now: number, fetchImpl: typeof fetch): Promise<UserTokens> {
   return postToken({
     client_id: config.githubClientId, client_secret: config.githubClientSecret,
@@ -123,8 +116,7 @@ export function exchangeCode(config: ManagedConfig, code: string, now: number, f
   }, now, fetchImpl)
 }
 
-// Refresh an expiring user-to-server token (GitHub Apps with expiring tokens
-// enabled). Returns the fresh token set; OAuthError(502) on any failure.
+// For GitHub Apps with expiring user tokens enabled; OAuthError(502) on any failure.
 export function refreshUserToken(config: ManagedConfig, refreshToken: string, now: number, fetchImpl: typeof fetch = globalThis.fetch): Promise<UserTokens> {
   return postToken({
     client_id: config.githubClientId, client_secret: config.githubClientSecret,
@@ -132,8 +124,7 @@ export function refreshUserToken(config: ManagedConfig, refreshToken: string, no
   }, now, fetchImpl)
 }
 
-// POST the GitHub token endpoint and parse the {access_token, refresh_token?,
-// expires_in?} body into a UserTokens (expiry resolved to an absolute ms time).
+// Resolves `expires_in` to an absolute ms time.
 async function postToken(payload: Record<string, string>, now: number, fetchImpl: typeof fetch): Promise<UserTokens> {
   let res: Response
   try {
@@ -161,15 +152,13 @@ async function postToken(payload: Record<string, string>, now: number, fetchImpl
 // tokens and refuses a spent one (bad_refresh_token), so requests that find the
 // token expired together share one refresh rather than race on the same token.
 const refreshing = new Map<string, Promise<string | null>>()
-// After GitHub refuses a refresh token, how long to wait before each further
-// read for the pair another instance got with it: a second in all.
+// After GitHub refuses a refresh token, the waits before each further read for
+// the pair another instance got with it: a second in all.
 const STORED_PAIR_WAITS_MS = [100, 200, 300, 400]
 
-// Resolve a usable access token for a user: the stored one if still valid, else
-// refreshed (when a refresh token is on file) and re-persisted. Null when there
-// is no token or it's expired and unrefreshable — the caller prompts re-login.
-// A 60s skew margin avoids handing back a token about to expire mid-request.
-// An admin viewing as another user never borrows that user's GitHub access.
+// The stored token, else a refreshed one; null when expired and unrefreshable
+// (the caller prompts re-login). An admin viewing as another user never borrows
+// that user's GitHub access.
 export async function ensureUserAccessToken(
   config: ManagedConfig, db: ManagedDb, userId: string, now: number, fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<string | null> {
@@ -187,6 +176,7 @@ export async function ensureUserAccessToken(
   return pending
 }
 
+// A 60s skew margin avoids handing back a token about to expire mid-request.
 function usableAt(tokens: UserTokens, now: number): boolean {
   return tokens.expiresAt == null || tokens.expiresAt > now + 60_000
 }
@@ -213,7 +203,6 @@ async function refreshStoredToken(
   }
 }
 
-// Read the authenticated user's identity (`GET /user`).
 export async function fetchIdentity(token: string, fetchImpl: typeof fetch): Promise<ManagedUser> {
   let res: Response
   try {
@@ -227,7 +216,6 @@ export async function fetchIdentity(token: string, fetchImpl: typeof fetch): Pro
   return user
 }
 
-// Validate GitHub's `GET /user` payload into a ManagedUser (or null).
 function parseGithubUser(body: unknown): ManagedUser | null {
   if (body == null || typeof body !== 'object') return null
   const id = (body as { id?: unknown }).id
@@ -242,14 +230,12 @@ function parseGithubUser(body: unknown): ManagedUser | null {
   }
 }
 
-// Fetch the user's GitHub avatar and cache it for same-origin serving. The host
-// is validated (githubusercontent.com over https) as SSRF defence-in-depth,
-// even though the URL comes from GitHub's own /user response.
+// The host is validated as SSRF defence-in-depth, even though the URL comes from
+// GitHub's own /user response.
 export async function cacheAvatar(store: AvatarStore, id: string, avatarUrl: string, fetchImpl: typeof fetch): Promise<void> {
   if (!isGithubAvatarUrl(avatarUrl)) return
-  // `redirect: 'manual'` so a 3xx off the (validated) avatars host can't bounce
-  // the fetch to an internal address — an opaque-redirect / 3xx fails the
-  // `res.ok` + image check below and is skipped (SSRF defence-in-depth).
+  // Not following redirects keeps a 3xx from bouncing the fetch to an internal
+  // address; it fails the `res.ok` check below.
   const res = await fetchImpl(avatarUrl, { redirect: 'manual' })
   const contentType = res.headers.get('content-type') ?? ''
   if (!res.ok || !contentType.startsWith('image/')) return
@@ -259,6 +245,5 @@ export async function cacheAvatar(store: AvatarStore, id: string, avatarUrl: str
 function isGithubAvatarUrl(raw: string): boolean {
   let url: URL
   try { url = new URL(raw) } catch { return false }
-  return url.protocol === 'https:'
-    && (url.hostname === 'avatars.githubusercontent.com' || url.hostname.endsWith('.githubusercontent.com'))
+  return url.protocol === 'https:' && url.hostname.endsWith('.githubusercontent.com')
 }

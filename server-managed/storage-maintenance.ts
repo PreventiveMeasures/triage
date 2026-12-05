@@ -145,10 +145,9 @@ async function cleanupLegacy(raw: RawObjectStorage, db: StorageDb, state: Storag
       retryAt = Math.min(retryAt ?? Infinity, stored.modifiedAt + STORAGE_UPLOAD_TTL_MS)
       continue
     }
-    // Old pre-activation orphans are legacy even when their arbitrary bytes
-    // share the magic prefix. Keep a full staging grace window around enable:
-    // Blob Last-Modified has only second precision, and a new encrypted upload
-    // may still be waiting for its SQL insert.
+    // Old pre-activation orphans are legacy even if their bytes share the magic
+    // prefix. Keep a full staging grace window around enable: Blob Last-Modified
+    // has second precision, and a new encrypted upload may await its SQL insert.
     let legacy = temporary || owner.cache || stored.modifiedAt < state.enabledAt - STORAGE_UPLOAD_TTL_MS
     if (!legacy) {
       const source = await raw.open(object.key, signal)

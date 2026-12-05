@@ -1,14 +1,10 @@
-// The graph of a repository's history (repository-history.js), laid out as
-// `git log --graph --date-order` draws it: commits newest first, but never a
-// parent before a child of it, each in a lane its line runs down from its
-// child to it, a merge's other parents on lanes of their own, lanes waiting on
-// the same parent drawn apart until it comes. Pure, for the tab to draw.
+// A repository's history laid out as `git log --graph --date-order` draws it:
+// commits newest first, but never a parent before a child of it, lanes waiting
+// on the same parent drawn apart until it comes.
 
 const time = commit => commit.committedAt ?? Number.NEGATIVE_INFINITY
 
-// The commits in date order: newest first, a commit only once every child of
-// it among them is listed (a parent dated after its child, by a clock off,
-// waits for it).
+// A parent dated after its child (a clock off) still waits for it.
 export function historyOrder(commits) {
   const index = new Map(commits.map((commit, at) => [commit.sha, at]))
   const children = new Map(commits.map(commit => [commit.sha, 0]))
@@ -49,15 +45,9 @@ export function firstParentLine(commits, tip) {
   return line
 }
 
-// The graph of `ordered` (historyOrder's): each row's commit, its lane
-// (`col`) and `color`; the segments from a lane at a row to one at the next;
-// the parents not listed, a short line on from their child (`stubs`,
-// `straight` down its lane, else aside); and how many lanes (`width`). Each
-// line takes the next of `colors`, unlike its neighbors' where it can, down
-// to its end. `trunk` (firstParentLine) keeps the default branch's line on
-// the first lane and color alone; `linear` takes each commit's parent for
-// the next listed, as a directory's commits, whose parents GitHub doesn't
-// rewrite, are drawn.
+// `stubs` are short lines on to parents not listed. `trunk` (firstParentLine)
+// keeps the default branch on the first lane and color alone; `linear` takes
+// each commit's parent for the next listed (GitHub doesn't rewrite a directory's).
 export function historyLayout(ordered, { linear = false, trunk = null, colors: palette = 8 } = {}) {
   const known = new Set(ordered.map(commit => commit.sha))
   const reserved = trunk?.size > 0 ? 1 : 0

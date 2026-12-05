@@ -1,9 +1,5 @@
-// Full-screen overlay while the passkey vault is enabled but this tab hasn't
-// unlocked it: every list, badge and drop target needs decrypted state, so
-// one unlock affordance covers everything rather than a UI spamming "vault
-// locked" errors. The overlay IS the unlock prompt: its button calls
-// `unlockEncryption` directly.
-
+// Full-screen unlock prompt while the passkey vault is locked: everything needs
+// decrypted state, so one prompt covers it rather than "vault locked" errors.
 import { isEncryptionEnabled, isManagedUiMode, isPasskeyEnvironmentSupported, isUnlocked, onVaultStateChange, unlockEncryption, wipeAllVaultData } from '#client/index.js'
 import { ensureClientMode } from './sidebar.js'
 import { html, render as litRender } from 'lit'
@@ -130,15 +126,12 @@ async function render() {
     const el = ensureOverlay()
     el.hidden = false
     // Focus the unlock button on every show, so Enter triggers it.
-    const btn = el.querySelector('button')
-    if (btn) btn.focus()
+    el.querySelector('button')?.focus()
   } else if (overlayEl) {
     overlayEl.hidden = true
     // Leaving the locked state (a sibling tab disabled the vault, say)
     // closes an in-flight unlock's OS prompt.
-    if (abortController) {
-      try { abortController.abort() } catch {}
-    }
+    abortController?.abort()
   }
 }
 

@@ -26,17 +26,9 @@ const BUNDLE_LAYOUTS = [
 // The triage filter's mark colors, as in the findings tab.
 const COLORS = ['none', 'red', 'blue', 'green', 'gray']
 
-// Lit templates for the sections `<graph-layout>` composes (graph-layout.js
-// imports this module, never the reverse); the refresh helpers in ui/graph.js
-// render the selection card, focus overlay and Packages block directly.
-// canvas.js wires the canvas on top.
-//
-// `options.extraTopRow`: a second row above the main one, where the
-// Findings-tab embed hosts its view-mode chooser. `options.layouts` narrows
-// the bundle layouts offered (all by default): a lockfile's graph has no
-// bytes for Layers and Size flow. `placement.issuesWrapped` (measured by
-// `<graph-layout>`) moves the bundle Issues switch to the start of the issue
-// row when it would wrap onto a line of its own.
+// `options.layouts` narrows the bundle layouts offered: a lockfile's graph has
+// no bytes for Layers and Size flow. `placement.issuesWrapped` moves the Issues
+// switch into the issue row when it would wrap onto a line of its own.
 export function renderTopBar(graph, options, extraControls = null, placement = {}) {
   const layout = options.showBundleLayouts && BUNDLE_LAYOUTS.some(([id]) => id === graph2.bundleLayout) ? graph2.bundleLayout : 'graph'
   const [layers, matrix, dependencies, flow, packageFlow] = ['layers', 'matrix', 'dependencies', 'flow', 'package-flow'].map((id) => layout === id)
@@ -45,12 +37,10 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
       html`<button type="button" data-g2-layout=${id} aria-label=${label} aria-pressed=${String(id === layout)}>${icon}</button>`)}
   </div>` : null
   const extraTopRow = options.extraTopRow
-  const hideAllFiles = options.hideAllFiles ?? false
   const triageCounts = options.triageCounts ?? { inprogress: 0, fixed: 0, invalid: 0, deleted: 0, ignored: 0 }
   const triageStates = options.triageStates ?? ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored']
-  // Severity and mark-color chips count files, each toward every severity
-  // and color among its findings (its severitySet / colorSet), as the
-  // findings tab's toolbar does. A chip with no files still shows while
+  // Chips count files toward every severity and color among their findings,
+  // as the findings tab's toolbar does. A chip with no files still shows while
   // selected, so it can be deselected.
   const countFiles = (ids, key) => {
     const counts = Object.fromEntries(ids.map((id) => [id, 0]))
@@ -66,15 +56,14 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
 
   // "All files" picks the file set (off: files with issues and their
   // dependencies), so flipping it rebuilds the graph.
-  const allFilesBtn = hideAllFiles ? null : html`<mode-switch
+  const allFilesBtn = options.hideAllFiles ? null : html`<mode-switch
     label="All files" .checked=${graph2.showAll}
     data-g2-show-all
   ></mode-switch>`
 
-  // "Packages": one node per package, in the bundle Graph layout when the
-  // caller offers it (`showPackagesView`: 3+ packages), in Size flow, and in
-  // Dependencies up to 100 files. A graph of packages alone has nothing to
-  // flip to, nor has Package flow.
+  // "Packages": in the bundle Graph layout when the caller offers it (3+
+  // packages), in Size flow, and in Dependencies up to 100 files. A graph of
+  // packages alone has nothing to flip to, nor has Package flow.
   const showPackagesView = !graph.packagesOnly && !packageFlow
     && (flow || (dependencies ? graph.nodes.length <= 100 : !layers && !matrix && (options.showPackagesView ?? false)))
   const packagesViewBtn = showPackagesView ? html`<mode-switch
@@ -121,11 +110,9 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   // Toggles body.report-fullscreen.
   const fullscreenBtn = html`<button type="button" class="g2-icon-btn" id="g2-fullscreen" aria-label="Toggle fullscreen">⛶</button>`
 
-  // Bundle graphs: the first row shapes the file set and view and ends with
-  // the Issues switch (offered when findings matched the bundle) and
-  // fullscreen, pinned to its top-right corner even when the controls wrap.
-  // While Issues is on, an issue row carries the severity, mark and status
-  // filters.
+  // Bundle graphs: fullscreen stays pinned top-right even when the controls
+  // wrap. While Issues is on, an issue row carries the severity, mark and
+  // status filters.
   if (options.showBundleLayouts) {
     const issuesOn = (options.hasIssues ?? false) && graph2.bundleIssues
     const issuesSwitch = options.hasIssues ? html`<mode-switch
@@ -193,8 +180,6 @@ function shorterPath(file, referenceDir) {
   return rel.length < file.length ? rel : file
 }
 
-// A selection card's file links (data-g2-select), in the order they read,
-// each with its package's color dot and the full path as its tooltip.
 function renderFileList(graph, label, files, referenceDir) {
   const items = files.map((f) => ({ file: f, display: shorterPath(f, referenceDir) }))
   items.sort((a, b) => a.display.localeCompare(b.display))
@@ -213,8 +198,6 @@ function renderFileList(graph, label, files, referenceDir) {
   </div>`
 }
 
-// Severity-count chips for the selection card and the canvas tooltip, or
-// "none".
 export function renderSevChips(counts) {
   const present = SEVERITIES.filter((s) => (counts?.[s] ?? 0) > 0)
   if (present.length === 0) return html`<div class="g2-sel-section-empty">none</div>`
@@ -223,10 +206,7 @@ export function renderSevChips(counts) {
   </div>`
 }
 
-// The canvas, its corner overlays (the focused package's back button top
-// left, the focus button's slot top right, refreshed with the selection),
-// bottom-left stats, zoom controls and tooltip. Filters dim rather than
-// hide, so the stats count every node.
+// Filters dim rather than hide, so the stats count every node.
 export function renderStage(graph) {
   const cross = graph.edges.filter((e) => e.cross).length
   const intra = graph.edges.length - cross
@@ -342,10 +322,8 @@ export function renderSelectionCard(graph, ctx = {}) {
   return html`<div class="g2-empty-state">Click a node or a package row to inspect.</div>`
 }
 
-// Like the hover tooltip: the path in its package and the package, then the
-// full path (its tooltip showing it when clipped), findings, navigation
-// jumps, and the import lists, paths relative to this file's directory where
-// that's shorter.
+// Import lists show paths relative to this file's directory where that's
+// shorter.
 function renderFileCard(graph, n, file, ctx) {
   const col = pkgColor(n.pkg)
   const lastSlash = file.lastIndexOf('/')
@@ -379,8 +357,6 @@ function renderFileCard(graph, n, file, ctx) {
   </div>`
 }
 
-// A solo'd package's files, hubs, edges inside and out, summed own findings,
-// and the files of other packages importing it.
 function renderPackageCard(graph, pkg) {
   const filesInPkg = graph.nodes.filter((n) => n.pkg === pkg)
   if (filesInPkg.length === 0) {
@@ -462,10 +438,7 @@ function renderDistribution(graph, tab) {
     .toSorted((a, b) => axis.value(b) - axis.value(a) || axis.tie(b) - axis.tie(a))
   const share = (pkg, digits, none) => axis.total > 0 ? (axis.value(pkg) / axis.total * 100).toFixed(digits) : none
   return html`<div class="g2-dist-bar">
-    ${graph.packages.map((pkg) => {
-      const c = pkgColor(pkg)
-      return html`<span style=${styleMap({ background: c, width: `${share(pkg, 2, '0')}%` })}></span>`
-    })}
+    ${graph.packages.map((pkg) => html`<span style=${styleMap({ background: pkgColor(pkg), width: `${share(pkg, 2, '0')}%` })}></span>`)}
   </div>
   <div class="g2-dist-list">
     ${sorted.length === 0 ? html`<div class="g2-dist-empty">${axis.empty}</div>` : null}

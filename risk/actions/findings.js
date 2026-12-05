@@ -20,12 +20,9 @@ function usesFinding(uses, owner) {
 // not another tool's (`cachix/install-nix-action`).
 const INSTALLER = /(?:npm|yarn|pnpm|bun|node[-_]?modules)[-_]?(?:ci|install)|install[-_]?(?:npm|yarn|pnpm|bun|node[-_]?modules|dep(?:endencie)?s|packages)/iu
 
-// Where a step installs a project's packages, each `{ at, prod }`: a
-// script's install's directory or the one it names, and whether it leaves
-// devDependencies out; an action of its own's, by its metadata (ScanOptions
-// `actions`), anywhere (null) where none is told; and anywhere for an action
-// that installs them (cypress-io/github-action's unless `install: false`,
-// pnpm/action-setup's with `run_install`).
+// Where a step installs a project's packages, each `{ at, prod }` (`at` null
+// for anywhere, `prod` leaving devDependencies out): by its script, by the
+// repository's own action's metadata, or anywhere for an installing action.
 const ANYWHERE = [{ at: null, prod: false }]
 function installs(step, actions, seen = new Set()) {
   if (step.uses?.kind === 'local') return actions ? ownInstalls(actions, step.uses.path, seen) : ANYWHERE
@@ -65,10 +62,8 @@ function lockedIn(lockfiles, directory, name) {
 const inputsIn = text => typeof text === 'string' ? [...dotted(text).matchAll(/\$\{\{[^}]*?\binputs\s*\.\s*([\w-]+)/gu)].map(match => match[1]) : []
 
 // The inputs a step's action, or a job's reusable workflow, writes into a
-// script: github-script's `script`; those one of the repository's own
-// (ScanOptions `actions`) names in its `run:`s or its jobs' images, or hands
-// to such an input of a step's or a job's; and each of another reusable
-// workflow's, or one whose text isn't told, as it may.
+// script: github-script's `script`; those the repository's own names in its
+// scripts or images, or hands on; and every input of one whose text is unknown.
 function scriptInputs(step, actions, seen = new Set()) {
   if (step.uses?.repo?.toLowerCase() === 'actions/github-script') return ['script']
   if (step.uses?.kind === 'workflow' || (step.uses?.job && !actions?.has(step.uses.path))) return Object.keys(step.with ?? {})

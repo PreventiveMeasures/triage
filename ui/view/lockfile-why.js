@@ -1,11 +1,8 @@
-// Dependency chains as the bundles' dialog shows them (dialogs/why-dialog.js),
-// a lockfile's here, a bundle's in bundle-why.js: of nothing else, as a Manage
-// page loads it, whose bundle may hold no local client state.
+// Import-free: a Manage page loads it, whose bundle may hold no local client state.
 
-// What depends on `name` at `versions` (any where none) in a lockfile, read as
-// its viewer reads one (lockfile-read.js): its importers, the project and its
-// workspaces, are the app's roots; each copy installed is a node of its own,
-// by its key, as a bundle's are by their directories.
+// What depends on `name` at `versions` (any where none) in a lockfile read by
+// lockfile-read.js: its importers are the app's roots, and each installed copy
+// is a node of its own, by its key.
 export function lockfileWhy({ importers = {}, packages = {} }, { name, versions = [] }) {
   const importedBy = new Map(), imports = new Map(), nodes = new Map()
   const owners = [...Object.entries(importers).map(([dir, importer]) => [`link:${dir}`, importer]), ...Object.entries(packages)]

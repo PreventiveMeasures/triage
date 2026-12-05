@@ -1,8 +1,6 @@
-// Answers kept for an hour, by what they answer (npm-insights.ts,
-// npm-provenance.ts), at most `max` of them, the oldest asked going first;
-// one still being asked for is shared, and one that failed, or that `whole`
-// says is partial, is dropped once it is answered. `peek` gives one already
-// answered, asking for nothing; undefined where none is.
+// Answers kept for an hour, oldest asked first out past `max`. A pending one is
+// shared; one that fails, or that `whole` says is partial, is dropped once
+// answered. `peek` returns an answered one without asking.
 const KEPT_MS = 60 * 60_000
 
 export function kept<T>(max: number, whole: (value: T) => boolean = () => true) {

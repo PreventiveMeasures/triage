@@ -1,7 +1,5 @@
-// Fronts a workspace's Leave button. Attached reports can be detached back to
-// the unattached list or deleted with it, and deleting asks what becomes of
-// triage no remaining report reaches. Either way the server-side chain stays,
-// so leaving on this device doesn't disturb peers.
+// Fronts a workspace's Leave button: attached reports are detached or deleted
+// with it. Either way the server-side chain stays, so peers aren't disturbed.
 import { html, nothing } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog, optionHint, orphanedTriage, radioOption } from './confirmation-dialog.js'

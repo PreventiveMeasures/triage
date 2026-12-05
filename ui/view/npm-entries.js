@@ -1,7 +1,3 @@
-// Where an npm package's manifest points into its files, and its license
-// files: the Overview's entry points and license (npm-package.js), and
-// Compare's labels on them (bundle-compare-code.js).
-
 // The file of `files` an entry point names, as require would find it
 // (`./lib/a` as `lib/a`, `.js`, `.cjs`, `.mjs` or `/index.js`); undefined where none is.
 export function npmEntryFile(field, files) {
@@ -11,7 +7,7 @@ export function npmEntryFile(field, files) {
 
 export const npmEntryPath = field => field.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '')
 
-// Its license files at its root: `LICENSE`, or one a license's, as `LICENSE-MIT`, `LICENCE-APACHE.md`.
+// Root license files: `LICENSE`, `LICENSE-MIT`, `LICENCE-APACHE.md`…
 export const NPM_LICENSE_FILE = /^licen[cs]e(?:-[\w.]+)?(?:\.(?:md|txt))?$/iu
 
 // A license expression's parts, `{ text, file }`, each license with the file

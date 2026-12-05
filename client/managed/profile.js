@@ -1,9 +1,8 @@
 import { managedFetch } from './request.js'
 
-// The signed-in user's profile (server-managed/github-links.ts): their login,
-// the name shown for them, the GitHub accounts linked to theirs, and which of
-// those the displayed name and avatar come from (a linked account's id, or
-// null for the sign-in account). Each call answers the profile as it now is.
+// The signed-in user's profile (server-managed/github-links.ts): login, shown
+// name, linked GitHub accounts, and which one the name and avatar come from
+// (a linked account's id, or null for the sign-in account).
 export function fetchProfile({ signal } = {}) {
   return profileRequest('/api/auth/profile', { signal }, 'load your profile')
 }

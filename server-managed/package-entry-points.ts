@@ -57,10 +57,9 @@ const contentsNames = (listing: unknown, directory: string) => listingEntries(li
 const treeNames = (tree: unknown) => listingEntries(tree).flatMap(entry =>
   entry.type === 'tree' || entry.type === 'blob' ? listedName(entry.path, entry.type === 'tree', entry.sha) : [])
 
-// The directories under a stasis.config.json's, as its patterns are matched
-// in them: its own as `listing`, its contents, names it, each below as the
-// tree its parent's names, read once, at most MAX_PATTERN_LISTINGS of them.
-// One past those, or whose tree can't be read, lists none.
+// The directories a stasis.config.json's patterns are matched in: its own from `listing`, each
+// below as the tree its parent names, read once, at most MAX_PATTERN_LISTINGS of them. One past
+// those, or whose tree can't be read, lists none.
 function patternListings(directory: string, listing: unknown, read: (suffix: string) => Promise<unknown>): (path: string) => Promise<ConfigListing | null> {
   const listed = new Map<string, Promise<ListedName[] | null>>([['', Promise.resolve(contentsNames(listing, directory))]])
   const list = (path: string): Promise<ListedName[] | null> => {
@@ -78,10 +77,9 @@ function patternListings(directory: string, listing: unknown, read: (suffix: str
   return list
 }
 
-// The entries a stasis.config.json in `directory` lists, as repository paths:
-// the ones a server build takes, which it builds with their options there. A
-// pattern's are the files it matches, as `list` lists the directories below
-// the file's ('' for its own).
+// The entries a stasis.config.json in `directory` lists, as repository paths a server build
+// takes. A pattern's are the files it matches, as `list` lists the directories below the
+// file's ('' for its own).
 export async function configEntryPoints(text: string, directory: string, list: (path: string) => Promise<ConfigListing | null> = () => Promise.resolve(null)): Promise<string[]> {
   const config = parseStasisConfig(text, directory)
   const paths: string[] = []
@@ -113,10 +111,9 @@ export async function readPackageEntryPoints(sha: string, directory: string, rea
   }
 }
 
-// A stasis.config.json whose entries Stasis can't tell lists none here;
-// building them reports why (config-invalid), as it does options Stasis refuses.
-// Its patterns are matched in `listing`, the contents of its directory, and
-// the trees below it.
+// A stasis.config.json whose entries Stasis can't tell lists none here; building them reports
+// why (config-invalid). Its patterns are matched in `listing`, its directory's contents, and the
+// trees below it.
 export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = []): Promise<string[]> {
   try {
     const text = await readBlobText(sha, read, MAX_STASIS_CONFIG_BYTES)

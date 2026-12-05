@@ -12,9 +12,8 @@ const RETRY_MS = 5 * 60_000
 type CommitDetails = Omit<GithubCommit, 'key' | 'fetchedAt'>
 // What viewers see of a cached commit: its subject in place of the message.
 type CatalogCommitDetails = Omit<CommitDetails, 'message'> & { subject: string }
-// What a catalog sends with a bundle whose summary records a commit, when
-// the cache holds its details, tags pointing to it, or both. `github` is the
-// repository they were cached for: the one the bundle is stored at.
+// Sent only when the cache holds the commit's details, tags, or both. `github`
+// is the repository they were cached for: the one the bundle is stored at.
 interface BundleCommitInfo { sha: string; github: string; tags: string[]; details: CatalogCommitDetails | null }
 interface CatalogBundle { integrity: string; repoId: number | null; repoFullName: string | null }
 type Summaries = ReadonlyMap<string, { summary: BundleSummary | null }>
@@ -63,11 +62,9 @@ function catalogCommit(bundle: CatalogBundle, summaries: Summaries): CatalogComm
   return sha && bundle.repoId != null ? { repoId: bundle.repoId, sha, key: githubCommitKey(bundle.repoId, sha) } : null
 }
 
-// Reads only the cache: viewing a bundle never requests its commit's tags,
-// and a commit missing from the cache is left for backfillBundleCommits.
-// Call it before the catalog's final access check: `commitInfo` answers for
-// the bundles of that last snapshot without another await, and has nothing
-// for a commit or repository this read did not cover.
+// Reads only the cache; misses are left for backfillBundleCommits. Call it before
+// the catalog's final access check: `commitInfo` then answers without another
+// await, and has nothing for a commit or repository this read did not cover.
 export async function bundleCommits(db: ManagedDb, bundles: readonly CatalogBundle[], summaries: Summaries) {
   const wanted = new Map<string, CatalogCommit>()
   for (const bundle of bundles) {
@@ -93,8 +90,7 @@ export async function bundleCommits(db: ManagedDb, bundles: readonly CatalogBund
   }
 }
 
-// Store the details of a commit, read with the reader's verified repository
-// access, unless the cache already has them. Best effort: true once cached.
+// Read with the reader's verified repository access. Best effort: true once cached.
 export async function cacheCommitDetails(db: ManagedDb, reader: CommitReader, repoId: number, sha: string): Promise<boolean> {
   const key = githubCommitKey(repoId, sha)
   try {
@@ -108,10 +104,9 @@ export async function cacheCommitDetails(db: ManagedDb, reader: CommitReader, re
 const active = new Set<string>()
 const retries = new Map<string, number>()
 
-// Called after the catalog response is sent: the next one has the details.
-// Reads each commit with the viewer's own repository access, so a viewer who
-// cannot read it on GitHub leaves it for another (retried after a delay for
-// them). Commits never change, so each is stored once and kept.
+// Called after the catalog response is sent. Reads with the viewer's own access,
+// so a viewer who cannot read a commit leaves it for another (retried for them
+// after a delay). Commits never change, so each is stored once and kept.
 export async function backfillBundleCommits(db: ManagedDb, userId: string, missing: readonly CatalogCommit[],
   readerFor: (repoId: number) => Promise<CommitReader | null>): Promise<void> {
   if (missing.length === 0) return

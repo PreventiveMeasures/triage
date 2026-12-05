@@ -27,10 +27,7 @@
   box-shadow: var(--shadow-glass);
 }
 
-/* Flat mode (group by file off): each dedup group is its own card, its
-   header strip carrying the full line row; the in-body line row is hidden. */
-/* Glass cards: a flat-mode group, the table's details panel, the focus
-   view's card and Code panel. */
+/* Glass cards. In flat mode (group by file off) each dedup group is its own. */
 .flat-group,
 .findings-table-details,
 .focus-card-wrapper,
@@ -60,10 +57,9 @@
   & .run-meta { color: var(--muted); font-size: .65rem; margin-left: auto; }
 }
 
-/* Long lists render on demand (as finding-table.css does): off-screen cards
-   skip style, layout and paint, and an out-of-range card is an empty shell
-   until it nears the viewport (finding-card.js, lazy-render.js). Scoped to
-   the list containers; the single detail cards render plainly. Not in print. */
+/* Long lists render on demand: off-screen cards skip style, layout and paint,
+   and an out-of-range card is an empty shell until it nears the viewport
+   (lazy-render.js). Not in print. */
 @media not print {
   /* Lit inserts the list shell before the first lazy card is built; keep the
      body slot unpainted until one is ready so the headers and glass don't
@@ -88,8 +84,7 @@
 }
 
 /* ── Table view ─────────────────────────────────────────────────────
-   A selected row splits the view into the list and a details panel
-   (3fr:2fr, capped 1200:800px) showing the list view's card. */
+   A selected row splits the view into the list and a details panel. */
 .findings-table-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -117,14 +112,12 @@
     padding-bottom: 1rem;
   }
 }
-/* Details panel = its own glass card, with the close button in the
-   upper-right corner. Only the metadata row reserves space for it. */
+/* Only the metadata row reserves space for the top-right close button. */
 .findings-table-details {
   --finding-line-end-inset: 1rem;
   position: relative;
-  /* Bounded by the grid area, not the viewport: `100vh` was taller than the
-     space under the header and toolbar, and pushed #main-content into a
-     scroll of its own. The rem short of the bottom matches the list's
+  /* Bounded by the grid area, not the viewport (`100vh` pushed #main-content
+     into a scroll of its own); the rem short of the bottom matches the list's
      padding-bottom. */
   max-height: calc(100% - 1rem);
   max-width: 800px;
@@ -191,7 +184,6 @@
   flex: 1; min-height: 0;
 }
 
-/* Columns take the row's height; their body scrolls under the header. */
 .kanban-column {
   display: flex; flex-direction: column;
   min-width: 0; min-height: 0;
@@ -201,7 +193,6 @@
   transition: border-color .12s, background .12s;
 }
 
-/* Drop target while a card is dragged over (events.js). */
 .kanban-column.drag-over {
   border-color: var(--accent);
   background: rgb(from var(--accent) r g b / .08);
@@ -227,16 +218,12 @@
 :is(.kanban-detail-side-header, .focus-sidebar-header) .count { font-variant-numeric: tabular-nums; }
 
 .kanban-column-header {
-  /* The label takes the free space and ellipsizes, keeping the count and
-     fullscreen toggle pinned right. */
   & .label {
     flex: 1 1 auto; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 }
 
-/* The board's icon chips: a column's fullscreen toggle
-   (state.kanbanExpandedColumn, events.js) and a card's shortcut. */
 .kanban-column-header .kanban-expand,
 .kanban-card .kanban-action {
   display: inline-flex;
@@ -275,10 +262,8 @@
   display: flex; flex-direction: column;
 }
 
-/* Fullscreen column: render.js drops the others and its cards lay out in
-   `--kanban-cols` tracks, separated by rules instead of gutters.
-   `align-content: start` is load-bearing: stretched auto rows would balloon
-   the cards of a half-empty column. */
+/* Fullscreen column. `align-content: start` is load-bearing: stretched auto
+   rows would balloon the cards of a half-empty column. */
 .kanban-column.expanded > .kanban-column-body {
   display: grid;
   grid-template-columns: repeat(var(--kanban-cols, 6), minmax(0, 1fr));
@@ -300,7 +285,6 @@
   padding: .75rem .5rem;
 }
 
-/* A selected sidebar card gets a leading edge and tint. */
 .kanban-card.focus-side-card.active {
   box-shadow: inset 3px 0 var(--accent);
 }
@@ -332,8 +316,8 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   &.dragging { opacity: .45; }
   &.has-conflict { outline: 1px dashed var(--accent); outline-offset: -1px; }
-  /* Deep-link arrival ring (finding-link-nav.js, cleared on a timer); an
-     inset box-shadow so it stacks with the outlines above. */
+  /* Deep-link arrival ring: an inset box-shadow so it stacks with the
+     outlines above. */
   &.link-target { animation: link-target-flash 1.6s ease-out; }
   &.mark-red   { background: var(--mark-red-bg); }
   &.mark-blue  { background: var(--mark-blue-bg); }
@@ -360,13 +344,8 @@
   align-items: center;
   gap: .3rem;
 }
-/* Fix-link / comment shortcut: an <a> (opens the PR or issue), a
-   .mark-fix / .mark-comment button (events.js), or an inert note for a
-   free-form fix the reader can't edit; all the same icon chip. */
 .kanban-card .kanban-action { margin-top: auto; }
 .kanban-card .kanban-fix-link { align-self: flex-end; }
-/* Display-only flag under the badge (toggled in the detail popover),
-   slightly larger than the 11px glyph. */
 .kanban-card .kanban-flag {
   display: inline-flex;
   line-height: 0;
@@ -429,10 +408,8 @@
   }
 }
 
-/* The producer mark for a finding another analyzer wrote (workspace kanban
-   only): the finding tabs' `.tab-analyzer` (finding-tabs.css) as a small
-   chip, last in the meta row's flow so it stays on the file:line line.
-   `align-self` since a glyph box has no baseline worth sharing. */
+/* The mark of a finding another analyzer wrote, as finding-tabs.css's
+   `.tab-analyzer`. `align-self` since a glyph box has no baseline worth sharing. */
 .kanban-card .kanban-analyzer {
   flex: 0 0 auto;
   align-self: center;
@@ -515,8 +492,6 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   &.has-conflict { border-color: var(--accent); border-style: dashed; }
 }
 
-/* History, expand and close, pinned to the modal's top-right corner as one
-   cluster. The row carries the corner position and spaces the controls. */
 .kanban-detail-actions {
   position: absolute; top: .25rem; right: .25rem; z-index: 1;
   display: flex; align-items: center; gap: .1rem;
@@ -525,10 +500,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   & .kanban-detail-expand svg { width: 12px; height: 12px; }
 }
 
-/* Fullscreen: no width cap, frame or backdrop inset; runs to the viewport
-   less the rail's strip, the rail's border drawing the seam. `width: auto`
-   and no `max-height` are load-bearing: `place-self: stretch` only fills
-   while the size is auto. */
+/* Fullscreen. `width: auto` and no `max-height` are load-bearing:
+   `place-self: stretch` only fills while the size is auto. */
 .kanban-detail-modal.fullscreen {
   /* The fullscreen pane uses .4rem above the card's .5rem inset. */
   --finding-mark-inset: .9rem;
@@ -561,9 +534,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   padding: 0;
 }
 
-/* Fullscreen mounts the focus workbench (render.js focusMainTemplate),
-   whose panes scroll on their own: the body stops scrolling and becomes the
-   bounded box they lay out in. */
+/* Fullscreen mounts the focus workbench, whose panes scroll on their own: the
+   body stops scrolling and becomes the bounded box they lay out in. */
 .kanban-detail-modal.fullscreen .kanban-detail-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -592,9 +564,7 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   }
 
   /* Pinning the cluster takes the card's cell out of auto-placement, so every
-     workbench item gets its cell spelled out (card, divider, source). The
-     finding column keeps the body's inset, except on the right (the divider)
-     and the top's shared edge with the code panel. */
+     workbench item gets its cell spelled out (card, divider, source). */
   & .focus-pane-card {
     grid-area: 1 / 1;
     /* No bottom inset: the sticky action row sits against that edge. */
@@ -636,9 +606,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   }
 
   /* Not `overflow: hidden`, which would make the wrapper the sticky row's
-     scrollport and pin the row to the card's end. `min-height: 100%` gives the
-     row's `margin-top: auto` slack; flex all the way down, since a percentage
-     height doesn't pass through an auto-height box. */
+     scrollport. `min-height: 100%` gives the row's `margin-top: auto` slack; flex
+     all the way down, as a percentage height doesn't pass an auto-height box. */
   & .focus-card-wrapper {
     overflow: visible;
     min-height: 100%;
@@ -665,12 +634,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
 }
 
 /* ── Same-column rail ───────────────────────────────────────────────
-   A queue of the open card's column docked to the screen's right edge, the
-   kanban counterpart of the focus view's "Up next" (its cards and prev /
-   next controls). Mounted only above the breakpoint at this block's end.
-   Fixed, not a grid item: the backdrop's 1rem padding would keep it off the
-   screen edge. It stays above the dim without a z-index (positioned, later
-   in the markup). */
+   Fixed, not a grid item, as the backdrop's 1rem padding would keep it off the
+   screen edge. Positioned and later in the markup, it tops the dim unaided. */
 .kanban-detail-side {
   position: fixed;
   inset: 0 0 0 auto;
@@ -689,7 +654,6 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
 .kanban-detail-side-header {
   min-height: var(--kanban-head-h);
 
-  /* The picker takes the free space and ellipsizes. */
   & .kanban-detail-side-pick {
     flex: 1 1 auto; min-width: 0;
     position: relative;
@@ -751,18 +715,14 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   & > .kanban-rail-spacer { flex: none; }
 }
 
-/* WCO: the fullscreen dialog and the rail reach the screen edges, where the
-   OS window controls are (top-left on macOS, top-right elsewhere). Inset
-   only the side that has controls. The clamp reads "the titlebar height if
-   this side's strip has any width, else 0" — arithmetic because env() in a
-   media query is poorly supported; the 0px floor absorbs sub-pixel
-   negatives. */
+/* WCO: inset only the screen edge under the OS window controls. The clamp is
+   "the titlebar height if this side's strip has any width, else 0" (env() in a
+   media query is poorly supported); the 0px floor absorbs sub-pixel negatives. */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
-  /* The traffic lights land on the card's badge rail (`.finding-left`), so
-     only it moves. It lives in the card's shadow root, so the inset travels
-     as a custom property (finding-card.css), set on the pane so the card is
-     unaffected elsewhere. */
+  /* The traffic lights land on the card's badge rail (`.finding-left`), in its
+     shadow root: the inset travels as a custom property (finding-card.css),
+     set on the pane so the card is unaffected elsewhere. */
   .kanban-detail-modal.fullscreen .focus-pane-card {
     --finding-left-inset: clamp(0px, env(titlebar-area-x, 0px) * 1000, env(titlebar-area-height, 0px));
   }
@@ -793,15 +753,9 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   .kanban-detail-side { display: flex; }
 }
 
-/* Shared-element fly transition (card ↔ modal): events.js pairs the
-   snapshots by name and the group pseudo morphs between them. Both snapshots
-   animate clip-path at full opacity.
-   The pseudos are centered in the image pair (`top/left: 50%` +
-   `translate`, which composes with the group's transform) so their clips
-   converge on one point. The clip's smallest size is the source card's
-   (`--kanban-clip-card-w/h`, measured in events.js), so at the small end
-   the two rects coincide. `forwards` holds the final keyframe, or the
-   modal flashes back for a frame at the end of close. */
+/* Card ↔ modal fly: both snapshots clip at full opacity, centered (`translate`
+   composes with the group's transform) so their clips converge. `forwards`
+   holds the last keyframe, or the modal flashes back at the end of close. */
 :root {
   /* Fallback when no .kanban-card is mounted to measure. */
   --kanban-clip-card-w: 180px;
@@ -860,7 +814,6 @@ html.kanban-closing::view-transition-new(kanban-detail-modal) {
   border-radius: var(--ui-radius, 4px);
 }
 
-/* Opening keeps the original card snapshot hidden. */
 html.kanban-opening::view-transition-old(kanban-detail-modal) {
   visibility: hidden;
 }
@@ -887,9 +840,8 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
 }
 
 /* ── Focus view ─────────────────────────────────────────────────────
-   One finding in full beside an "up next" queue. The flex chain
-   (#report → .findings-content.with-focus) bounds it to the viewport so the
-   panes scroll independently. */
+   One finding beside an "up next" queue. The flex chain (#report →
+   .findings-content.with-focus) bounds it so the panes scroll independently. */
 .focus-view {
   display: grid;
   /* A 240px queue keeps the main pane wide; it stacks below on narrow
@@ -899,8 +851,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   flex: 1; min-height: 0;
 }
 
-/* The card, plus the Code panel as a second column when the finding has a
-   bundle source (`.with-code`). Navigation lives in the sidebar header. */
 .focus-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -909,11 +859,9 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   min-width: 0; min-height: 0;
 }
 .focus-main.with-code {
-  /* Card | divider | code. `--focus-split` is the divider's position in % of
-     the pane (state.focusSplit, focus-splitter.js), 50 by default. Half the
-     divider's width comes off the card column so the split lands on its
-     center and the drag math puts it under the cursor. `minmax(0, …)` keeps
-     long source lines from widening the code column. */
+  /* Card | divider | code. Half the divider comes off the card column so the
+     `--focus-split` % lands on its center, under the cursor; `minmax(0, …)`
+     keeps long source lines from widening the code column. */
   --focus-splitter-width: .75rem;
 
   grid-template-columns:
@@ -923,7 +871,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   column-gap: 0;
 }
 
-/* The drag handle: as wide as the gap it replaced. */
 .focus-splitter {
   display: flex; align-items: center; justify-content: center;
   width: var(--focus-splitter-width, .75rem);
@@ -945,7 +892,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   &.dragging::before { height: 100%; background: var(--accent); }
   &:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 }
-/* Default cursor and no selection across both panes for the whole drag. */
 .focus-main:has(> .focus-splitter.dragging) {
   cursor: default;
   user-select: none;
@@ -976,7 +922,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   overscroll-behavior: contain;
 }
 
-/* The card in its own glass panel, as the Code panel and sidebar are. */
 .focus-card-wrapper {
   position: relative;
   width: 100%;
@@ -989,13 +934,11 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
 @media print {
   .finding-history { display: none; }
 }
-/* Capped only beside the Code panel; alone it fills the pane. */
 .focus-main.with-code .focus-card-wrapper {
   max-width: 1100px;
 }
 
-/* Code panel: path bar over a scrolling source, in its own glass card. Its
-   overflow: hidden is restated after .focus-pane's overflow-y: auto, to win. */
+/* overflow: hidden restated after .focus-pane's overflow-y: auto, to win. */
 .focus-pane-code { display: flex; flex-direction: column; overflow: hidden; }
 .focus-code-bar {
   flex-shrink: 0;
@@ -1083,7 +1026,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   overflow: hidden;
 }
 
-/* Narrow viewports: the queue stacks under the main pane, height-capped. */
 @media (width <= 900px) {
   .focus-view {
     grid-template-columns: minmax(0, 1fr);

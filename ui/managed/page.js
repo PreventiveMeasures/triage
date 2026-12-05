@@ -3,10 +3,9 @@ import { managedAppState } from './state.js'
 import { adminIcon, adminNavigation } from './navigation.js'
 import { installFileDropZone, pickFiles } from './file-uploads.js'
 
-// The host already knows the session before opening Manage. Pass it across the
-// lazy-bundle boundary instead of giving every page its own blocking probe.
-// A page names what it loads as `static collection = [key, label, fetch]`,
-// each result shown by `_show`; one that loads otherwise overrides `_load`.
+// The host passes its session across the lazy-bundle boundary rather than each
+// page probing for it. A page names what it loads as `static collection = [key,
+// label, fetch]`, each result shown by `_show`; one that loads otherwise overrides `_load`.
 export class ManagedPage extends LitElement {
   static properties = { session: { attribute: false }, allowShare: { attribute: false }, _loading: { state: true }, _data: { state: true }, _error: { state: true } }
 
@@ -71,7 +70,6 @@ export class ManagedPage extends LitElement {
     }
   }
 
-  // The navigation of the page's `static view`.
   _nav() { return adminNavigation(this.constructor.view, this._role, this.allowShare) }
 
   _emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true })) }

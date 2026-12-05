@@ -1,13 +1,6 @@
-// Scroll a cited block of code into view — the focus view's code panel
-// (focus-code.js) and a finding card's source previews (finding-card.js).
-//
-// A finding citing `20-30` points at the SPAN, so the span is centred —
-// unless it is as tall as the box or taller, where centring would open the
-// reader mid-citation: then the scroll stops one line short of it, a line
-// of lead-in saying the block starts here. `Math.min` is the whole rule;
-// both ends clamp to the box's scroll range. Not `scrollIntoView`, which
-// aligns ONE element; `behavior: 'instant'` keeps an arrow-key run-through
-// from queueing a smooth animation per step.
+// The cited span is centred, unless it is as tall as the box or taller:
+// then the scroll stops one line short of it, so the reader doesn't open
+// mid-citation. 'instant' keeps an arrow-key run from queueing animations.
 export function revealCitedLines(scroller, rows) {
   if (!scroller || !rows || rows.length === 0) return
   const boxTop = scroller.getBoundingClientRect().top

@@ -1,9 +1,8 @@
 import { optimizeSunflowerOrder } from './sunflower-order.js'
 
-// Refine the existing outer layout without moving its slots or changing ring
-// membership. Each connected package pair contributes once, regardless of how
-// many file imports were used to seed the layout. The center package is absent
-// from the rings, but its edges still contribute to every swap's cost.
+// Refine the outer layout without moving its slots or changing ring
+// membership. Each connected package pair counts once, however many file
+// imports seeded the layout; the center package's edges still count.
 export function optimizePackageRings(pkgInfo, pkgEdgesOf, rings) {
   const nodes = [...pkgInfo].map(([file, info]) => ({ file, ...info }))
   const byPackage = new Map(nodes.map(node => [node.file, node]))

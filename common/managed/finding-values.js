@@ -1,20 +1,6 @@
-// A team's reports tell the same few values over and over across their many
-// findings: their severity, model, type and effort, the files they are in,
-// their packages, repositories and bundles; and each finding tells the same
-// few field names. A team response (server-managed/team-reports.ts) sends
-// each once, read back as it is read (client/managed/session.js):
-//
-// - `values`: by field, the values told of it, the most told first, so that
-//   the commonest are a single digit, and each place one is told as its index
-//   there. A field is pooled where that sends fewer characters than its
-//   values in place, and then every value it is told but null is an index: a
-//   report's own `repo`, its data's own fields (but its entries and links)
-//   and its findings'.
-// - `keys`: the field names of its findings, by shape, the most told first,
-//   and each finding as an array, its shape's index there and then its
-//   values in that shape's order. An entry of a report's data that is an
-//   array is a group of them; anything in a group that is not a finding is
-//   sent as `[-1, it]`.
+// A team response sends values its reports repeat across findings once: by field
+// in `values`, each place one appears sent as its index, and findings' field
+// names by shape in `keys`, a finding sent as `[shape index, ...values]`.
 
 // A report's data's fields holding its entries and links, never pooled.
 const STRUCTURE = new Set(['findings', 'groups', 'links'])
@@ -55,10 +41,8 @@ function put(record, field, value) {
   else record[field] = value
 }
 
-// `reports` as a team response sends them, `{ id, filename, repo, data, ... }`
-// each: copies, their values pooled in `values` (null where none is) and their
-// findings shaped by `keys` (null where there are none), the reports
-// themselves left as they are.
+// Copies of `reports` as a team response sends them; `values` and `keys` are
+// null where nothing is pooled or shaped. The reports themselves are left as they are.
 export function packTeamReports(reports) {
   const fields = new Map(), shapes = counter()
   const count = (field, value) => {

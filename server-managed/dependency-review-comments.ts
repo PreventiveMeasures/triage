@@ -1,13 +1,6 @@
-// The comment a host formats of one's own dependency reviews, for a copy
-// button to give (reviewed-dependencies.ts `formatDependencyReviews`): of each
-// of one's reviews, as their lists and the review page show them
-// (`withFormatted`), and of those of the versions an open pull request adds
-// (`formattedPull`), but the versions the host's `lookup` passes already,
-// which want no review there, and those one's own comments there review
-// alike already. It is given one's own published reviews alone, never
-// another's, a draft or a revoked one, however it is asked (`formatOwn`, the
-// only caller of the hook); and is told of none where it answers nothing, or
-// fails, which is logged.
+// Comments a host formats of one's own dependency reviews, for a copy button
+// (reviewed-dependencies.ts `formatDependencyReviews`). The hook is only ever
+// given one's own published, unrevoked reviews (formatOwn); failures are logged.
 import type { DependencyReview, DependencyReviewStore } from './dependency-reviews.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import type { PullDependencies } from './pull-dependencies.ts'
@@ -17,15 +10,12 @@ import type { PublishedReview, RepoReviewState } from './repository-dependency-r
 import { type DependencyReviewEntry, type ReviewVerdict, type ReviewedBase, type ReviewedDependencies, askReviewed } from './reviewed-dependencies.ts'
 
 const FORMAT_AT_ONCE = 8
-// The longest comment told, past which none is.
+// Longer comments are not told.
 const MAX_FORMATTED = 1_000_000
-// The reviews of a pull request's versions read at once, those past them
-// read after, every one formatted.
 const REVIEWS_AT_ONCE = 200
 
-// `review` as the hook is given it: each version with the integrity and
-// shasum the review keeps of the tarball it read, and the patch it is of,
-// where it is a patched one's.
+// Each version with the integrity and shasum of the tarball the review read,
+// and its patch where it is a patched one's.
 function entryOf(review: DependencyReview): DependencyReviewEntry {
   return { ecosystem: 'npm', old: review.basePackage === null ? null : { name: review.basePackage, version: review.baseVersion ?? '', integrity: review.baseIntegrity ?? '',
       ...review.baseShasum ? { shasum: review.baseShasum } : {}, ...review.basePatchHash ? { patchHash: review.basePatchHash } : {} },
@@ -36,12 +26,9 @@ function entryOf(review: DependencyReview): DependencyReviewEntry {
     reviewer: review.userLogin, publishedAt: review.publishedAt! }
 }
 
-// Whether `review` is `user`'s own, published, not revoked, with its verdict.
 const ownPublished = (review: DependencyReview, user: string) => review.user === user && review.publishedAt !== null && review.revokedAt === null && review.status !== null
 
-// What the host formats of `reviews`, of them `user`'s own published ones
-// alone, and the pull request they are of the versions of, where it is
-// one's; none where it formats none of them.
+// Null where the host formats none.
 async function formatOwn(reviewed: ReviewedDependencies | null, user: string, reviews: DependencyReview[],
   pullRequest?: { repository: string; number: number }): Promise<string | null> {
   const format = reviewed?.formatDependencyReviews
@@ -56,8 +43,7 @@ async function formatOwn(reviewed: ReviewedDependencies | null, user: string, re
   }
 }
 
-// `reviews`, each of `user`'s own with the comment the host formats of it
-// (`formatted`), where it formats one; another's never asked of.
+// Adds `formatted` to `user`'s own reviews where the host formats one.
 export function withFormatted<T extends DependencyReview>(reviewed: ReviewedDependencies | null, user: string, reviews: T[]): Promise<(T & { formatted?: string })[]> {
   if (!reviewed?.formatDependencyReviews) return Promise.resolve(reviews)
   return eachOf(reviews, FORMAT_AT_ONCE, async review => {
@@ -66,23 +52,13 @@ export function withFormatted<T extends DependencyReview>(reviewed: ReviewedDepe
   })
 }
 
-// `user`'s review of each version `told` adds that stands for them on it, as
-// its lockfiles lock each, of `reviews` of its version, of an integrity it is
-// locked with and of its patch (pull-dependency-reviews.ts reviewsOf,
-// stancesOf), by their ids, each with the versions it is given of: their
-// latest of it alone, where it is compared with what it may be, whole,
-// compared with another package's version, or compared with a version it was
-// or the base the host names it (`bases`; comparedWith, basesOf), or, `any`,
-// with any version of its package. Else their latest of it that is, where it
-// accepts it as their latest does, which then passes it still; never one
-// before a latest not accepting it, whatever that was compared with, as it
-// holds them all.
+// By review id, `user`'s review standing for each version `told` adds: their
+// latest one compared with what it may be (comparedWith, basesOf; any version
+// with `any`), where it is their latest of it, or it and that latest both accept.
 interface Own { review: PublishedReview; pkgs: LockedPackage[] }
-// What a verdict does to a version's review, as pull-dependency-reviews.ts
-// stancesOf counts it: passes it, holds it rejected, or passes it by none.
+// As pull-dependency-reviews.ts stancesOf counts a verdict.
 const effectOf = (status: ReviewVerdict) => ACCEPTING.has(status) ? 'passes' : status === 'reject' ? 'holds' : 'withholds'
 function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: string, any: boolean, bases: Map<string, ReviewedBase>): Map<string, Own> {
-  // Theirs by the version they are of, each version probed once.
   const theirs = reviewsByVersion(reviews.filter(review => review.id !== undefined && review.reviewer === user))
   const mine = new Map<string, Own>()
   if (theirs.size === 0) return mine
@@ -99,29 +75,9 @@ function ownOfPull(told: PullDependencies, reviews: PublishedReview[], user: str
   return mine
 }
 
-// The comment the host formats of `user`'s reviews of the versions pull
-// request `number` of `repository` adds (`told`), those its review's state
-// tells of, published to a team counting for it; none where it has none.
-// Of each version, as locked, the one review of `user`'s that stands for
-// them on it is given (ownOfPull), their latest, never those it revises: a
-// comment of them all would tell two verdicts, or comments, of it. A review
-// is left out where every version it is given of wants no comment of it
-// there, as copying it would but repeat what `user` posted there, or undo a
-// later word of theirs holding it: the host's `lookup` passes it already; or
-// `user`'s own comments there (of `commented`, the reviews its comments
-// make) stand on it, by their latest of it, the first of those as late (as
-// pull-dependency-reviews.ts stancesOf reads them), as it does (effectOf):
-// accepting it with nits or without alike, as a host may read one verdict of
-// a comment for each version it tells, which posting it again would but
-// repeat. Or, later than it, they don't accept what it accepts, but where
-// those as late tell its verdict too, posted beside another of an older
-// review, which, standing first, posting it again sets right. A version
-// `lookup` fails to answer of keeps its review. Where the host reads reviews
-// of comments (`parseComments`), what a review was compared with is its to
-// weigh, so one compared with any version is given.
-// With it, the versions it is of (`versions`), as the client tells them:
-// those wanting it, each once, by its name, version and patch, so that one
-// listing them can tell whether it copies any it shows.
+// The comment of `user`'s reviews standing for the versions the pull request
+// adds (ownOfPull), but for versions the host's `lookup` passes or `user`'s own
+// comments there (`commented`) already stand on; `versions` lists those copied.
 export interface CopiedVersion { name: string; version: string; patch?: { hash: string } }
 export async function formattedPull(reviewed: ReviewedDependencies | null, db: Pick<DependencyReviewStore, 'listOwnDependencyReviewsById'>, user: string,
   told: PullDependencies, state: RepoReviewState | null, pullRequest: { repository: string; number: number }, commented: PublishedReview[] = [],
@@ -131,6 +87,8 @@ export async function formattedPull(reviewed: ReviewedDependencies | null, db: P
   if (mine.size === 0) return null
   const { passed } = await askReviewed(reviewed.lookup, new Map([...mine.values()].flatMap(({ pkgs }) => pkgs.map(askedOf))))
   const there = reviewsByVersion(commented.filter(review => review.reviewer === user))
+  // Copying would repeat a comment of like effect, or undo a later one not
+  // accepting it, unless one as late tells its verdict too.
   const posted = (review: PublishedReview, pkg: LockedPackage) => {
     const made = reviewsOf(pkg, there)
     if (made.length === 0) return false
@@ -139,7 +97,7 @@ export async function formattedPull(reviewed: ReviewedDependencies | null, db: P
     return stance.time > review.time && !ACCEPTING.has(stance.status) && ACCEPTING.has(review.status)
       && !made.some(one => one.time === stance.time && one.status === review.status)
   }
-  // Those wanting a comment of each review given, by its id.
+  // The versions wanting a comment, by review id.
   const wanting = new Map([...mine].map(([id, { review, pkgs }]) => [id, pkgs.filter(pkg => !passed.has(askedOf(pkg)[0]) && !posted(review, pkg))] as const)
     .filter(([, pkgs]) => pkgs.length > 0))
   if (wanting.size === 0) return null

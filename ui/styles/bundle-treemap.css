@@ -25,9 +25,8 @@
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
-/* Breadcrumbs (`_renderCrumbs`): the home crumb looks like the old title,
-   focused segments in mono. The whole trail is chrome: the separators and
-   the current span have suffixes theme.css's chrome list doesn't know. */
+/* The whole breadcrumb trail is chrome: the separators and the current span
+   have suffixes theme.css's chrome list doesn't know. */
 .bundle-treemap-crumbs,
 .bundle-treemap-crumbs-lead {
   display: flex;
@@ -80,15 +79,13 @@
   color: var(--muted);
   font-size: .7rem;
 }
-/* Right edge: file stats, reason filter, Code | Resources, then the projection switch. */
 .bundle-treemap-head-right {
   display: flex;
   align-items: baseline;
   gap: .75rem;
   min-width: 0;
 }
-/* Code | Resources: two flush chips in one bordered pill, sized like the
-   compact switches beside it. Neither pressed shows every file. */
+/* Code | Resources, sized like the compact switches beside it. */
 .bundle-treemap-kind {
   display: inline-flex;
   flex-shrink: 0;
@@ -139,11 +136,8 @@
   border-radius: var(--ui-radius, 2px);
   cursor: default;
 }
-/* Directory box: faint fill and border, its name in the reserved top strip;
-   a click drills in ([data-treemap-into]). The children paint over the
-   rest. No :hover anywhere on cells or arcs: repainting these large
-   translucent boxes was the hover lag on big trees (the tooltip carries the
-   detail). */
+/* No :hover anywhere on cells or arcs: repainting these large translucent
+   boxes lagged on big trees (the tooltip carries the detail). */
 .bundle-treemap-dir {
   background: rgb(from var(--text) r g b / .04);
   border: 1px solid rgb(from var(--text) r g b / .14);
@@ -161,7 +155,6 @@
   text-overflow: ellipsis;
   pointer-events: none;
 }
-/* Leaf: a file or a depth-capped aggregate, in the package hue. */
 .bundle-treemap-leaf {
   margin: 0;
   padding: 1px 3px;
@@ -170,8 +163,7 @@
   align-items: flex-start;
   text-align: left;
 }
-/* Aggregate: a depth-capped or too-small directory as one block; a click
-   drills in. */
+/* A depth-capped or too-small directory as one block. */
 .bundle-treemap-agg { font-style: italic; }
 .bundle-treemap-label {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -182,12 +174,9 @@
   text-overflow: ellipsis;
   pointer-events: none;
 }
-/* Sunburst projection: arcs computed in bundle-treemap.js with inline hues;
-   bg-colored strokes separate them as the cells' borders do. */
+/* Sunburst: bg-colored strokes separate the arcs as the cells' borders do. */
 .bundle-treemap-sunburst { display: block; }
 .bundle-treemap-arc { stroke: var(--bg); stroke-width: 1; }
-/* Center disc: the current root; drilled in, it carries the parent's
-   data-treemap-into, so a click zooms out. */
 .bundle-treemap-center {
   fill: rgb(from var(--text) r g b / .04);
   stroke: rgb(from var(--text) r g b / .14);

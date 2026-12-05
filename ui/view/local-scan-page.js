@@ -1,6 +1,5 @@
-// The local/E2E host of the shared Scans page: its Access panel (DeepView
-// key, provider and token) and the saved bundles it lists. Part of Scans' own
-// bundle (ui/scan.js), loaded once Scans opens (scan-navigation.js).
+// The local/E2E host of the shared Scans page: its Access panel and the
+// saved bundles it lists.
 import { LitElement, css, html, nothing } from 'lit'
 import { forgetScanAccess, hasSavedScanAccess, onSavedScanAccessChange, readSavedScanAccess, saveScanAccess } from '#client/index.js'
 import { goHome } from './ingest.js'

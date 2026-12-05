@@ -1,8 +1,5 @@
-// Pure model behind Compare's Code view — no Lit, no DOM, no `state`: the
-// change blocks between two texts (common/line-diff.js, or the server's with
-// renamed names hidden), the rows a unified or split diff shows with
-// unchanged runs folded, and the words changed inside a line marked in its
-// highlighted markup. Lines are numbered from zero, a final newline ending
+// Pure model behind Compare's Code view: change blocks, the rows a unified or split diff
+// shows, and changed words marked. Lines are numbered from zero, a final newline ending
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
@@ -17,13 +14,9 @@ export const EXPAND_STEP = 20
 // fold's own row would take nearly the room they do.
 const MIN_FOLD = 4
 
-// The change blocks between two texts, each `a[a0..a1)` replaced by
-// `b[b0..b1)`, with each side's lines and counts; an added or removed file
-// is diffed against ''. `ignoreWhitespace` is diff -b (true) or indentation
-// alone (`leading`), as changeBlocks takes it. `changes` are blocks
-// found elsewhere (the server's, its old side given the new one's names);
-// `marks` the blocks the server found to differ in renamed names alone,
-// those of these `marked` and counted apart (`renamed`).
+// Each block replaces `a[a0..a1)` by `b[b0..b1)`. `ignoreWhitespace` is diff -b (true) or
+// indentation alone (`leading`). `changes` are blocks found elsewhere (the server's);
+// `marks` those differing in renamed names alone, counted apart (`renamed`).
 export function lineDiff(before, after, { ignoreWhitespace = false, changes = null, marks = null } = {}) {
   const a = textLines(before), b = textLines(after)
   const blocks = changes?.blocks ?? changeBlocks(before, after, ignoreWhitespace)
@@ -34,11 +27,9 @@ export function lineDiff(before, after, { ignoreWhitespace = false, changes = nu
   return { a, b, blocks, ...markedCounts(blocks, marks), noEol, words: new Map() }
 }
 
-// Rows of a diff of a file's lines that run (typeFolds), with a `types` row
-// wherever lines of types alone stand before a row, or end the file: `a` and
-// `b` those lines, `{ from, to }`, or null. Unified, the types before a
-// change's first added line are told with those before its first removed,
-// one row ahead of the change, as split tells them.
+// A `types` row wherever lines of types alone stand before a row, or end the file.
+// Unified, the types before a change's first added line go with those before its
+// first removed, one row ahead of the change, as split tells them.
 function withTypes(rows, { lineOf, lines }) {
   const next = { a: 0, b: 0 }, out = []
   const types = to => {
@@ -104,14 +95,9 @@ export function whitespaceHidden(before, after) {
   return { hides, mixed: hides && hidesMixedWhitespace(before, after, blocks) }
 }
 
-// The rows of a diff: unchanged (`ctx`) lines, `fold` rows for unchanged
-// lines out of context, and each change block's lines. A fold is keyed by
-// its unchanged run's index; `expansion` maps that to the lines revealed at
-// the run's top and bottom, or `all`. Unified, a block is its `del` lines
-// then its `add` ones, each naming its paired line (alignLines) as `pair`;
-// split, `change` rows of a removed `left` and added `right`, null where a
-// side ran out. With its types set aside (typeFolds), nothing folds and the
-// types show where they stand (withTypes).
+// A fold is keyed by its unchanged run's index; `expansion` maps that to the lines
+// revealed at the run's top and bottom, or `all`. Split, `change` rows pair a removed
+// `left` and added `right`, null where a side ran out. With types set aside, nothing folds.
 export function diffRows(model, expansion = new Map(), { context = model.typeFolds ? Infinity : DIFF_CONTEXT, split = false } = {}) {
   const { a, blocks } = model
   const rows = []
@@ -153,10 +139,8 @@ export function diffRows(model, expansion = new Map(), { context = model.typeFol
 const WORD_REACH = 2000
 const pastWords = (x, y) => x.length > WORD_REACH || y.length > WORD_REACH
 
-// What differs between two lines past a word view's reach, `{ a, b }`, a
-// `[from, to)` range on each side that holds any: what lies between all they
-// share at their start and at their end, so a token changed in a minified line
-// is found where it is. Linear, its ends never splitting a pair of surrogates.
+// What lies between all two lines share at their start and end, so a token changed in
+// a minified line is found where it is. Linear, never splitting a surrogate pair.
 export function affixRanges(x, y) {
   const shorter = Math.min(x.length, y.length)
   let head = 0, tail = 0
@@ -173,11 +157,8 @@ export function affixRanges(x, y) {
 // reach, what differs between them (affixRanges); null for none.
 export const changedRanges = (x, y) => wordRanges(x, y) ?? (pastWords(x, y) ? affixRanges(x, y) : null)
 
-// A block between two texts' lines `a` and `b` as rows of [removed line,
-// added line, paired]: each removed line paired with the added line it was
-// edited into (pairLines), the lines between pairs sharing rows by position,
-// two of those paired where either is past a word view's reach, as no word of
-// theirs can pair them (changedRanges marks them).
+// A block as rows of [removed line, added line, paired]: each removed line paired with
+// the added line it was edited into, the lines between pairs sharing rows by position.
 export function alignLines(a, b, block) {
   const pairs = pairLines(a.slice(block.a0, block.a1), b.slice(block.b0, block.b1)).map(([i, j]) => [block.a0 + i, block.b0 + j])
   const rows = []
@@ -204,10 +185,8 @@ export function alignedBlock(model, run) {
   return model.aligned.get(run)
 }
 
-// Wrap the characters in `ranges` of one line's highlighted markup in
-// `<mark>`: a mark closes before a tag and reopens after it, so the two never
-// cross. Prism's markup holds only tags and `&…;` entities, each entity one
-// character of the line.
+// A mark closes before a tag and reopens after it, so the two never cross. Prism's
+// markup holds only tags and `&…;` entities, each entity one character of the line.
 export function markHighlighted(markup, ranges, open = '<mark class="diff-word">', close = '</mark>') {
   if (!ranges || ranges.length === 0) return markup
   let marked = false, out = '', pos = 0, r = 0

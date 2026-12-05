@@ -1,10 +1,9 @@
 import type { TriageRow } from './db.ts'
 import { type TriageEntryPatch, isTriageBucket } from '../common/managed/triage.ts'
 
-// A stored triage row (current state or a trail event) → its wire entry: only
-// set fields present, `false` kept for flagged (the explicit un-flag tombstone
-// must round-trip), and null for the row of a cleared entry (every field
-// null) — the reader adopts the clear.
+// A stored triage row (current state or trail event) → its wire entry. `false`
+// flagged is kept (the un-flag tombstone must round-trip); a cleared row (every
+// field null) is null, which the reader adopts as the clear.
 export function triageWireEntry(row: Pick<TriageRow, 'color' | 'triage' | 'comment' | 'fix' | 'flagged'>, legacyHistory = false): TriageEntryPatch | null {
   const e: TriageEntryPatch = {}
   if (row.color != null) e.color = row.color

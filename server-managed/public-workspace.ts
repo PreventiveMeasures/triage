@@ -128,10 +128,9 @@ export async function handlePublicWorkspace(req: IncomingMessage, res: ServerRes
   await serveBundle(res, deps, bundle, part, url, recheck, stream)
 }
 
-// What a bundle is compared with `other`, another of the link's bundles, by:
-// their files paired, as one comparison; one of their JavaScript files diffed
-// with renamed names hidden; or the files that changed between them, or the
-// pairs of those, or those that changed in types alone, a line each.
+// A bundle compared with `other`, another of the link's bundles: their files paired; one JavaScript
+// file diffed with renamed names hidden; or, a line each, the files that changed, their rename-diff
+// pairs, or those that changed in types alone.
 function serveCompared(res: ServerResponse, deps: ManagedHttpDeps, bundle: ManagedBundle, other: ManagedBundle | undefined, part: string, url: URL,
   recheck: () => Promise<void>, stream: Stream) {
   if (part === 'comparison') return serveComparison(res, deps, bundle, other, url, stream)
@@ -166,11 +165,8 @@ async function serveComparison(res: ServerResponse, deps: ManagedHttpDeps, bundl
   await stream(body, 'br')
 }
 
-// The files that changed between a bundle and `other`, another of the link's
-// bundles, both sides' pretty-printed (pretty-print.ts compared), or the pairs
-// of them its viewer diffs with renamed names hidden (rename-diff.ts
-// renamedPairs), those within a reason `scope` where given, the link checked
-// again before each line.
+// The lines `linesOf` tells of a bundle and `other`, another of the link's bundles, within a
+// reason `scope` where given, the link checked again before each line.
 async function serveChanges(res: ServerResponse, deps: ManagedHttpDeps, bundle: ManagedBundle, other: ManagedBundle | undefined, recheck: () => Promise<void>,
   linesOf: (sides: [ComparedSide, ComparedSide]) => AsyncIterable<unknown>, scope: string) {
   if (!other) { json(res, 404, { error: 'no-bundle' }); return }

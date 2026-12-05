@@ -3,18 +3,13 @@ import { bundleSourcemapEdges } from '../../common/bundle-sourcemap.js'
 import { bundleSourcesAsMap } from '../../common/bundle-sources.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
 
-// The Code tab's Imported by button, beside the open file's Copy and GitHub
-// buttons: the files that import it, as the bundle records its imports, in a
-// menu, each opening on the line of its import. A Stasis bundle records them
-// under every condition and platform; a sourcemap where its map gives them.
-// An npm version, a repository or a bundle recording none has no button, as
-// nothing says what imports its files.
+// The Code tab's Imported by button: a menu of the files importing the open one, as the
+// bundle records its imports. A bundle recording none has no button, as nothing says
+// what imports its files.
 
-// Importers shown; past them the menu says how many more.
 const IMPORTERS_SHOWN = 100
 
-// Each file's importers, `Map<target, Map<parent, Set<specifier>>>`, read
-// once for its imports; null where it records none.
+// `Map<target, Map<parent, Set<specifier>>>`, built once per recorded imports.
 const indexes = new WeakMap()
 function importersIndex(details) {
   const recorded = details?.kind === 'stasis' ? details.bundle?.imports
@@ -42,8 +37,8 @@ function importersIndex(details) {
   return index
 }
 
-// The line a specifier is first written on in `content`, quoted; null where
-// it is written nowhere so (built, or computed). Kept for the file's text.
+// The line a specifier is first written on, quoted; null where it is written nowhere
+// so (built, or computed).
 const lines = new WeakMap()
 function importLine(sources, parent, specifiers) {
   const content = sources.get(parent)
@@ -68,9 +63,7 @@ function importLine(sources, parent, specifiers) {
   return kept.get(key)
 }
 
-// The files importing `path`, by path, each with the specifiers it names it
-// by, whether this bundle holds its source, and the line of its import there;
-// null where the bundle records no imports.
+// Null where the bundle records no imports.
 export function bundleFileImporters(details, path) {
   const index = importersIndex(details)
   if (!index) return null
@@ -86,8 +79,7 @@ const IMPORTERS_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill
 
 const files = count => `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`
 
-// Under its button, left edges aligned, or above it where the viewport's
-// bottom would cut it; within the viewport's sides.
+// Under its button, or above it where the viewport's bottom would cut it.
 function placeMenu(e) {
   if (e.newState !== 'open') return
   const menu = e.currentTarget
@@ -102,10 +94,8 @@ function placeMenu(e) {
   menu.style.top = `${below + height > window.innerHeight - 4 && at.top > height + gap ? at.top - height - gap : below}px`
 }
 
-// The button and its menu for the open file; nothing where the bundle records
-// no imports. A file it holds opens from the menu on its import's line
-// (`data-bundle-view-source`, events.js); one it doesn't, an importer it
-// records alone, is listed without opening.
+// A held file opens from the menu on its import's line; an importer the bundle records
+// without its source is listed without opening.
 export function renderBundleCodeImporters(details, path) {
   const importers = bundleFileImporters(details, path)
   if (!importers) return nothing

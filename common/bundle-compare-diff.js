@@ -1,43 +1,14 @@
-// Shared bundle comparison — no Lit, no DOM, no `state`. Given two
-// `Map<path, content>` file maps (the shape `bundleFilesAsMap` returns
-// for either a sourcemap or a stasis bundle: every file the terminal
-// mounts, source or resource, with no directory captures) plus a
-// `pkgOf(path)` bucketing function, it computes a structural diff:
-// which files exist only in one side, which exist in both but changed,
-// per-package size deltas, and the roll-up totals.
-//
-// Kept free of Lit, the DOM and the OPFS parse pipeline on purpose, so
-// `<bundle-compare>` (the Compare slide in the bundles view) and its
-// unit test can both consume the same logic — the test exercises this
-// module directly. Its imports are the file sizer the Overview uses and
-// @preventive/compare's renames and layout, all pure. The component is a
-// thin rendering shell around `computeBundleDiff`.
-//
-// `base` is the currently-open bundle (the tab you're viewing);
-// `other` is the bundle picked to compare against. The result names
-// the two sides `onlyBase` / `onlyOther` rather than added / removed
-// so the UI can label them with each bundle's actual name — "added"
-// is ambiguous without knowing which side is newer.
+// A structural diff of two bundles' file maps (`bundleFilesAsMap`), with no Lit
+// or DOM. `base` is the open bundle, `other` the one compared against; sides are
+// `onlyBase` / `onlyOther`, as "added" is ambiguous without knowing which is newer.
 
 import { compareTrees, treeLayout } from '@preventive/compare'
 import { bundleFileByteLength } from './bundle-sources.js'
 import { resolutionKey } from './bundle-compare-inputs.js'
 
-// Resolutions compare independently from file bytes: identical files can be
-// wired together differently. Inputs are keyed by importer, specifier,
-// conditions (including import attributes), and platform. Resolutions whose
-// targets changed are reported (`changed`, repointed); one recorded on a side
-// alone (`onlyBase`, `onlyOther`) only where its importer holds the same
-// contents on both sides (`identical`, of its path as the other bundle lays
-// it out), as a file whose code changed gains and drops imports with it.
-// Each row names its target on either side, null on the side without one.
-// `renames` (base path → other path, see renamesOf) names base files as
-// the other bundle does: a renamed importer's resolutions pair with its new
-// path's, reported under it, and a target renamed is the same target.
-// `basePaths` and `root` (computeBundleDiff's `files`) name the rest where
-// the bundles' roots differ, a base target shown as the other bundle would
-// lay it out; a path no file has (an importer the bundle didn't capture, a
-// builtin) may read either as it is or through the root.
+// Resolutions compare apart from bytes: identical files can be wired differently.
+// A one-sided one counts only where its importer is `identical` (changed code gains
+// and drops imports anyway). `renames`, `basePaths`, `root` map to `other`'s paths.
 export function computeResolutionDiff(base, other, renames = new Map(), basePaths = new Map(), root = null, identical = () => false) {
   const names = path => {
     const known = renames.get(path) ?? basePaths.get(path)
@@ -70,29 +41,22 @@ export function computeResolutionDiff(base, other, renames = new Map(), basePath
   return { changed, onlyBase, onlyOther, totalChanges: changed.length + onlyBase.length + onlyOther.length }
 }
 
-// A file's size, by the measure the Overview and Treemap use: text by the
-// UTF-8 it encodes to, a base64 resource by the bytes it decodes to. A
-// file with no size to give (a base64 spelling that does not decode)
-// counts as zero bytes, but is still compared.
+// A file with no size to give (base64 that doesn't decode) counts as zero
+// bytes, but is still compared.
 function byteLen(content) {
   return bundleFileByteLength(content) ?? 0
 }
 
-// Whether two sides hold the same file. Text compares as text; a base64
-// resource arrives as a fresh `{ format: 'base64', data }` on each side,
-// so it compares by its spelling — identity would call every image
-// changed. A file that is text on one side and base64 on the other has
-// changed. An npm package's binary file compares by its digest.
+// A base64 resource is a fresh object on each side, so it compares by its
+// spelling; an npm package's binary file by its digest.
 function sameContent(a, b) {
   return a === b || (a?.format === 'base64' && b?.format === 'base64' && a.data === b.data)
     || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest)
 }
 
-// What a stasis bundle records of a file beside its bytes: the format it
-// loads it in (a resource is carried as data, the rest run as code), whether
-// it carries an execute bit, and whether the bundle starts from it; of an npm
-// version's file (fileRowDetails), its execute bit alone. A function of the
-// file's path; null for another kind of bundle, which records none of it.
+// What a bundle records of a file beside its bytes, by path: a stasis bundle
+// its format, execute bit and entry point; an npm version its execute bit alone.
+// Null for a bundle that records none of it.
 export function bundleFileMeta(details) {
   if (details?.npmExecutable instanceof Set) return path => ({ executable: details.npmExecutable.has(path) })
   if (details?.kind !== 'stasis' || !details.bundle) return null
@@ -100,41 +64,19 @@ export function bundleFileMeta(details) {
   return path => ({ format: formats?.get(path), executable: executable?.has(path) ?? false, entry: entries?.has(path) ?? false })
 }
 
-// How a file's record changed from one stasis bundle to the other, as
-// `{ field, from, to }` (bundleFileMeta's fields): none where either side
-// records nothing. A format left unsaid is one too: stasis runs such a
-// file as code, so a resource whose format is dropped runs.
+// `{ field, from, to }` for each bundleFileMeta field that changed; none where
+// either side records nothing. A dropped format counts, as stasis runs such a file.
 function metaChanges(before, after) {
   if (!before || !after) return []
   return ['format', 'executable', 'entry'].filter(field => before[field] !== after[field]).map(field => ({ field, from: before[field], to: after[field] }))
 }
 
-// Comparator: largest absolute delta first, then path/label ascending
-// so equal-magnitude rows stay stably ordered. Used for the changed
-// file + package lists, where the biggest mover is the most
-// interesting row.
-function byAbsDeltaThenKey(key) {
-  return (a, b) => {
-    const d = Math.abs(b.delta) - Math.abs(a.delta)
-    // `d || …` falls through to the tiebreak only when the magnitudes
-    // match (d === 0); a non-zero d is returned as-is.
-    return d || a[key].localeCompare(b[key])
-  }
-}
+const byAbsDeltaThenKey = key => (a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a[key].localeCompare(b[key])
+const byBytesThenKey = key => (a, b) => b.bytes - a.bytes || a[key].localeCompare(b[key])
 
-// Largest byte size first, then key ascending — for the only-in-one-
-// side lists, where there's no delta to rank by.
-function byBytesThenKey(key) {
-  return (a, b) => {
-    const d = b.bytes - a.bytes
-    return d || a[key].localeCompare(b[key])
-  }
-}
-
-// A file's content as compareTrees reads it to find renames, each kind tagged
-// apart: text as it is (a lone surrogate, which no UTF-8 holds, as U+FFFD); a
-// resource by its spelling or its digest; and one with none, by its place in
-// its list alone, so that only its path pairs it.
+// Rename-matching content for compareTrees, tagged by kind. Lone surrogates
+// become U+FFFD (no UTF-8 holds one); a file with no content keys on its list
+// position, so only its path can pair it.
 function treeData(content, at) {
   if (typeof content === 'string') return `\0text\0${content.toWellFormed()}`
   if (content?.format === 'base64') return `\0base64\0${content.data}`
@@ -146,12 +88,9 @@ function treeData(content, at) {
 // seconds, and only identical content and paths pair them.
 const RENAME_LIMIT = 250
 
-// The files of `onlyBase` renamed to one of `onlyOther`, both by path as the
-// other bundle lays them out, within a package: `Map<base path, other path>`,
-// as @preventive/compare's compareTrees finds them, by content as git diff -M
-// does, where their paths say so, and a script or style sheet by its text as
-// a build reformats it (renamesByForm). Whether a renamed file changed is
-// sameContent's to say, not this reading's. A path no UTF-8 holds is left out.
+// The files of `onlyBase` renamed to one of `onlyOther` within a package,
+// `Map<base path, other path>`, as compareTrees finds them by content (git diff
+// -M) and a script's form. A path no UTF-8 holds is left out.
 function renamesOf(onlyBase, onlyOther, base, other, pkgOf) {
   const entries = (rows, files, side) => rows.filter(({ path }) => path !== '' && path.isWellFormed())
     .map(({ path }, at) => ({ name: path, data: treeData(files.get(path), `${side}${at}`) }))
@@ -168,57 +107,9 @@ function through(root, path) {
   return path.startsWith(root.base) ? path.slice(root.base.length) : null
 }
 
-// Per-package accumulator factory. Tracks each side's byte total plus
-// per-bucket file counts so a package is flagged `changed` whenever
-// ANY of its files moved — not only when the byte total happens to
-// differ (two versions can shuffle content while landing on the same
-// size).
-function emptyPkgAcc() {
-  return {
-    baseBytes: 0,
-    otherBytes: 0,
-    onlyBaseFiles: 0,
-    onlyOtherFiles: 0,
-    changedFiles: 0,
-  }
-}
-
-// Compare two bundle source maps. Returns:
-//   {
-//     totals: { baseFiles, baseBytes, otherFiles, otherBytes,
-//               onlyBaseFiles, onlyBaseBytes, onlyOtherFiles,
-//               onlyOtherBytes, changedFiles, changedDelta,
-//               unchangedFiles, fileDelta, byteDelta, identical },
-//     files: {
-//       onlyBase:  [{ path, bytes }],
-//       onlyOther: [{ path, bytes }],
-//       changed:   [{ path, baseBytes, otherBytes, delta, basePath?, modified?, meta? }],
-//     },
-//     packages: {
-//       onlyBase:  [{ pkg, bytes }],
-//       onlyOther: [{ pkg, bytes }],
-//       changed:   [{ pkg, baseBytes, otherBytes, delta }],
-//     },
-//   }
-//
-// `delta` is always `other − base` (positive = the compared bundle is
-// larger). A file renamed (see renamesOf) is changed, not
-// removed and added: its row's `path` is the other side's, `renamedFrom`
-// the base's, `modified` whether its contents changed too, and it counts in
-// `renamedFiles` as well, its contents moved or not.
-// Where one bundle's files sit under a directory of the other's (`root`, see
-// treeLayout), the base's are compared as the other lays them out: a row's
-// `path` (and `renamedFrom`) reads that way, and `basePath` names the file
-// in the base bundle wherever that differs from `path`. `files.basePaths`
-// maps every base file to how it reads. `layout` (treeLayout) may come
-// from the caller, to key `pkgOf` by the same paths: it is asked of files
-// as the other bundle lays them out.
-// `meta`, each side's bundleFileMeta where it has one, compares what two
-// stasis bundles record of a file beside its bytes: a row whose record
-// changed carries how (`meta`, metaChanges), and a file whose record alone
-// changed is changed too, `modified: false`, its bytes the same.
-// `identical` is true when the two bundles carry the same files with
-// byte-identical content, resources included, each recorded alike.
+// Every `delta` is `other − base`. A renamed file (renamesOf) is changed, not
+// removed and added, `modified` telling whether its contents changed too. Base
+// paths read as the other bundle lays them out (`layout`), `basePath` naming the original.
 export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.keys(), other.keys()), meta = []) {
   const { root, paths: basePaths } = layout
   // The base's files as the other lays them out, and back.
@@ -239,12 +130,13 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
   let onlyOtherBytes = 0
   let changedDelta = 0
   let unchangedFiles = 0
+  // File counts as well as bytes, so a package whose files moved is changed
+  // even where its total lands on the same size.
   const pkgs = new Map()
   const pkgAcc = (path) => {
     const key = pkgOf(path)
-    let acc = pkgs.get(key)
-    if (!acc) { acc = emptyPkgAcc(); pkgs.set(key, acc) }
-    return acc
+    if (!pkgs.has(key)) pkgs.set(key, { baseBytes: 0, otherBytes: 0, onlyBaseFiles: 0, onlyOtherFiles: 0, changedFiles: 0 })
+    return pkgs.get(key)
   }
 
   const allPaths = new Set([...base.keys(), ...other.keys()])
@@ -258,8 +150,6 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
       const same = sameContent(bC, oC)
       const record = recorded(baseFile.get(path), path)
       const bB = byteLen(bC)
-      // Identical content shares the byte count, so only measure the
-      // other side when the files actually differ.
       const oB = same ? bB : byteLen(oC)
       baseBytes += bB
       otherBytes += oB
@@ -311,19 +201,12 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
     onlyOther.splice(0, onlyOther.length, ...onlyOther.filter(row => !renamedTo.has(row.path)))
   }
 
-  // Classify each package from its accumulator: present on exactly one
-  // side → onlyBase / onlyOther; present on both with any moved file →
-  // changed; otherwise unchanged (dropped — the lists surface only
-  // what differs).
   const pkgOnlyBase = []
   const pkgOnlyOther = []
   const pkgChanged = []
   const pkgUnchanged = []
   for (const [pkg, acc] of pkgs) {
-    // Present on a side if any of its files contributed there — its
-    // byte total, an only-this-side file, or a changed file (which
-    // exists on both). A changed file alone is enough to count as
-    // present even when that side's bytes net to zero.
+    // A changed file alone makes a package present on both sides.
     const onBase = acc.baseBytes > 0 || acc.onlyBaseFiles > 0 || acc.changedFiles > 0
     const onOther = acc.otherBytes > 0 || acc.onlyOtherFiles > 0 || acc.changedFiles > 0
     const movedFiles = acc.onlyBaseFiles + acc.onlyOtherFiles + acc.changedFiles

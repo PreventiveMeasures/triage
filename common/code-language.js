@@ -17,10 +17,8 @@ const EXT_TO_LANG = {
   py: 'python', pyw: 'python', pyi: 'python',
   java: 'java',
   swift: 'swift',
-  // .h is claimed by C, C++ and Objective-C alike. The C++ grammar
-  // extends the C one, so it is the superset that colours a header
-  // from any of the three; the C grammar would leave a C++ header's
-  // class/template/namespace keywords plain.
+  // .h is claimed by C, C++ and Objective-C alike; the C++ grammar is the
+  // superset that colours a header from any of the three.
   cpp: 'cpp', cc: 'cpp', cxx: 'cpp', 'c++': 'cpp',
   hpp: 'cpp', hh: 'cpp', hxx: 'cpp', 'h++': 'cpp', h: 'cpp',
   c: 'c',

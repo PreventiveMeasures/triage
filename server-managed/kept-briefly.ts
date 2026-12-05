@@ -1,8 +1,6 @@
-// What was lately worked out, kept a little while in memory for whoever asks
-// for it next, by key: each for `keptMs` from when it was kept, the least
-// lately read going first past `maxEntries` of them or `maxBytes` between
-// them, and one that alone takes more than `maxBytes` not kept at all.
-// Whoever reads one is the caller's to check, as they would one worked out.
+// Recent results kept in memory for `keptMs`, least recently read first out past
+// `maxEntries` or `maxBytes`; one alone over `maxBytes` isn't kept. Callers check
+// access to a kept value as they would to a fresh one.
 export function keptBriefly<T>({ keptMs, maxBytes, maxEntries = Infinity }: { keptMs: number; maxBytes: number; maxEntries?: number }) {
   const held = new Map<string, { value: T; bytes: number; timer: ReturnType<typeof setTimeout> }>()
   let heldBytes = 0

@@ -53,16 +53,14 @@ import { installGlobalTooltipListener, installShadowTooltipListener } from './to
 import { bundleCommitTooltip } from './bundle-origin-links.js'
 import { revealFinding } from './finding-link-nav.js'
 
-// Set on mount: the `<app-sidebar>` host (light DOM, where the collapse
-// class lives), its shadow root (the scope of every delegate and lookup
-// below, so `e.target.closest()` works un-retargeted) and `#file-list`.
+// Set on mount: the `<app-sidebar>` host (where the collapse class lives), its
+// shadow root (where delegates listen, so `e.target` isn't retargeted) and `#file-list`.
 let hostEl = null
 let root = null
 let fileList = null
 
-// A first visit has no cached protocol yet. Keep the welcome surface hidden
-// during the bounded startup probe so a prompt managed response paints its
-// team landing directly. An unavailable server releases the local surface.
+// A first visit has no cached protocol: the welcome surface stays hidden during
+// the startup probe, so a managed response paints its team landing directly.
 function setLandingModePending(pending) {
   const landing = document.querySelector('#drop-zone')
   if (!landing) return
@@ -70,14 +68,10 @@ function setLandingModePending(pending) {
   else delete landing.dataset.serverModePending
 }
 
-// The document-level listener for light-DOM `[data-tooltip]`; the shadow
-// root wires its own in mount().
 installGlobalTooltipListener()
 
-// The sync endpoint a toggle-on primes, at `/api/sync` on the page's origin
-// (the relay's namespace, behind nginx or build.js's dev proxy). None on
-// GitHub Pages, which can't host a WebSocket; a console
-// `DeepView.triageSync.setServerUrl('wss://…')` still overrides either.
+// The sync endpoint a toggle-on primes, `/api/sync` on the page's origin. None
+// on GitHub Pages, which can't host a WebSocket.
 const DEFAULT_SYNC_URL = (() => {
   if (typeof location === 'undefined') return ''
   if (location.hostname.endsWith('.github.io')) return ''
@@ -85,24 +79,18 @@ const DEFAULT_SYNC_URL = (() => {
   return `${wsScheme}//${location.host}/api/sync`
 })()
 
-// Intra-sidebar drag payloads: a report's filename or a bundle's integrity,
-// each also as text/plain for browsers that drop a private type across
-// frames, and the workspace the row was dragged from ('' when unfiled) —
-// captured at dragstart, as a renderSidebar() racing the drop can replace
-// the dragged row. OS file drags carry none of these.
+// Intra-sidebar drag payloads (the id also as text/plain, for browsers that drop
+// a private type across frames) and the source workspace ('' when unfiled),
+// captured at dragstart, as a render racing the drop can replace the dragged row.
 const REPORT_DT = 'application/x-deepview-report'
 const SOURCE_WS_DT = 'application/x-deepview-source-ws'
 const BUNDLE_DT = 'application/x-deepview-bundle'
 
 // The payload types mid-drag, whose Reports / Bundles header shows as the
-// detach target even with no unfiled row to sit above. Each kind is held
-// apart: one whose dragend was lost stays until a dragend clears both.
+// detach target even with no unfiled row under it.
 const dragging = new Set()
 
-// Section headers per report bucket, in render order. Named buckets carry
-// their producer's name (DeepSec is Vercel's tool, Piolium Vigolium's);
-// Links, last, is a different kind of file — one naming findings in the
-// reports above it (client/linked-findings.js).
+// Section headers per report bucket, in render order.
 const GROUP_LABELS = {
   'default': 'Reports',
   'claude-security': 'Claude Security',
@@ -114,14 +102,12 @@ const GROUP_LABELS = {
 }
 const GROUP_ORDER = Object.keys(GROUP_LABELS)
 
-// The search row's view buttons (sidebar-view-button.js), and the index
-// each counts.
+// The search row's view buttons, and the index each counts.
 const VIEW_BUTTONS = [['packages', getPackagesIndex], ['repositories', getRepositoriesIndex]]
 
 const WORKSPACE_CONTENT_VIEWS = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk']
 
-// The search box's query: a case-insensitive match on display names, kept
-// across file switches.
+// Lowercased, matched against display names.
 let searchQuery = ''
 let searchActive = false
 // App workspaces and teams start compact (managed-sidebar.js).
@@ -133,7 +119,7 @@ const REPORT_VIEWS = new Set(['findings', 'files', 'links'])
 const plural = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`
 const setHidden = (selector, hidden) => root?.querySelector(selector)?.toggleAttribute('hidden', hidden)
 const hideUserMenu = () => root?.querySelector('#user-menu')?.hidePopover?.()
-const bundleName = integrity => (state.bundles ?? []).find((b) => b.integrity === integrity)?.name ?? integrity
+const bundleName = integrity => state.bundles?.find((b) => b.integrity === integrity)?.name ?? integrity
 
 function revealFocusedWorkspaceSection(workspaces, force) {
   const bundle = state.currentView === 'bundles' ? state.selectedBundle : null
@@ -144,10 +130,8 @@ function revealFocusedWorkspaceSection(workspaces, force) {
   workspaceSections.reveal(JSON.stringify([section, bundle || report, parents]), parents, section, force)
 }
 
-// A report row. Under a workspace it carries the workspace id, so a drop on
-// it assigns to that workspace; a top-level row's drop falls through to
-// "outside any workspace". The bucket stickers are file-display.js's own
-// SVG, hence `appMarkup`.
+// A report row; under a workspace it carries its id, so a drop on it assigns
+// to that workspace.
 function fileItemTemplate(n, workspaceId = null) {
   const isCurrent = reportRowIsCurrent(n, workspaceId)
   const cls = `file-item${isCurrent ? ' current' : ''}${workspaceId == null ? '' : ' indented'}`
@@ -162,8 +146,7 @@ function fileItemTemplate(n, workspaceId = null) {
   ><button type="button" class="file-name" data-tooltip=${label}>${appMarkup(iconHtml)}<span class="file-label">${label}</span>${count === undefined ? nothing : html`<span class="file-count">${count}</span>`}</button></li>`
 }
 
-// Only on a view of the report: browsing bundles, a still-loaded report
-// highlighted would read as stale.
+// Only on a view of the report: highlighted while browsing bundles, it would read as stale.
 function reportRowIsCurrent(n, workspaceId) {
   return n === state.currentFile && workspaceId === reportWorkspaceFor(n)
     && REPORT_VIEWS.has(state.currentView)
@@ -181,21 +164,18 @@ const WORKSPACE_PLUS_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11"
 const LOGOUT_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5H3.5v11H8M10 5l3 3-3 3M13 8H6"/></svg>`
 const BUNDLE_ICON = html`${appMarkup(BUNDLE_ICON_SVG)}`
 const WORKSPACE_ICON = html`${appMarkup(WORKSPACE_ICON_SVG)}`
-// A workspace row's hover actions: export (a tray), leave (a door — not a
-// trash bin, which reads as deleting) and share by link (a chain).
+// Leave is a door, not a trash bin, which would read as deleting.
 const WORKSPACE_EXPORT_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M5 7l3 3 3-3M3 13h10"/></svg>`
 const WORKSPACE_LEAVE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H4v10h5"/><path d="M7 8h7M11 5l3 3-3 3"/></svg>`
 const WORKSPACE_SHARE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9.5L9 7.5"/><path d="M9.5 5.5L10.5 4.5a2.1 2.1 0 1 1 3 3l-1 1"/><path d="M6.5 11.5L5.5 12.5a2.1 2.1 0 1 1-3-3l1-1"/></svg>`
 
-// A team, from its row or the rail: on the tab of the team shown where its
-// page shows that too, else on its findings (keptTeamTab).
+// A team on the tab shown where its page has it too, else on its findings.
 function openTeam(team) {
   const tab = keptTeamTab(state, team)
   return tab ? switchToWorkspaceContent(team.id, tab) : switchToManagedTeam(team)
 }
 
-// The signed-in user's teams (managed mode). Opening a team combines its
-// reports in a workspace view; repository-owned bundles list alongside.
+// The signed-in user's teams (managed mode).
 function teamsSectionTemplate() {
   const teams = filterManagedTeams(sortManagedTeams(state.managedTeams), searchQuery)
   if (teams.length === 0) return nothing
@@ -222,9 +202,8 @@ function teamsSectionTemplate() {
 
 const shownSections = (sections, id, compact) => ['reports', 'bundles'].map((section) => sections.shown(id, section, compact, searchActive))
 
-// A compact team's or workspace's second row: the findings it counts (none
-// where null), and the toggles of its report and bundle sections, disabled
-// while a search shows both.
+// A compact team's or workspace's second row: its findings (none where null),
+// and its section toggles, disabled while a search shows both.
 function sectionsMetaTemplate(team, findings, reports, bundles, showReports, showBundles) {
   const toggle = (section, count, shown) => html`<button type="button" data-team-section=${team ? section : nothing} data-workspace-section=${team ? nothing : section}
     aria-expanded=${String(shown)} ?disabled=${searchActive}>${plural(count, section.slice(0, -1))}</button>`
@@ -237,10 +216,8 @@ function sectionsMetaTemplate(team, findings, reports, bundles, showReports, sho
     </div>`
 }
 
-// The collapsed sidebar shows teams (managed) or workspaces alone: each as its
-// icon over two letters, opening it as its row does, and current while anything
-// of it is open.
-// `icon` is each item's icon, of the item.
+// The collapsed sidebar's teams (managed) or workspaces: each its icon over
+// two letters, current while anything of it is open.
 function renderRail(label, items, icon, isCurrent, open) {
   const rail = root.querySelector('#sidebar-rail')
   rail.setAttribute('aria-label', label)
@@ -264,13 +241,8 @@ function teamBundleIsCurrent(team, bundle) {
   return state.currentManagedTeam === team.id && shownManagedBundleId(state) === bundle.id
 }
 
-// A report row under its team (managed mode). No `data-file`, so the
-// file-row delegate ignores it: its own @click renders the report from the
-// server, through the same guarded load and triage gate a merged team view
-// takes, without caching it to OPFS.
-// A team report's row: its tooltip names its repository, and the commit of
-// the bundle it is of where its team lists that (managedReportBundle), as a
-// bundle row's does.
+// A team report's row: no `data-file`, so the file-row delegate ignores it and
+// its own @click loads the report from the server, not caching it to OPFS.
 function teamReportTemplate(team, r) {
   const name = displayName(r.filename)
   const current = teamReportIsCurrent(team, r)
@@ -284,8 +256,7 @@ function teamReportTemplate(team, r) {
   </li>`
 }
 
-// Team bundle rows open the server-backed metadata view. The repository
-// tooltip distinguishes similarly named uploads from different repositories.
+// The repository tooltip tells apart same-named uploads from different repositories.
 function teamBundleTemplate(team, bundle) {
   const current = teamBundleIsCurrent(team, bundle)
   return html`<li class=${`file-item indented team-bundle-item${bundle.visible === false ? ' content-hidden' : ''}${current ? ' current' : ''}`}>
@@ -302,9 +273,8 @@ function bundleRowIsCurrent(integrity, workspaceId) {
     && workspaceId === state.selectedBundleWorkspace
 }
 
-// A bundle row: indented (and a drop target for its workspace, like a report
-// row) under a workspace, flush under Bundles. Its SRI integrity is too long
-// to show, so the tooltip tells two same-named bundles apart.
+// A bundle row, indented under a workspace. Its integrity, too long to show,
+// is in the tooltip to tell two same-named bundles apart.
 function bundleItemTemplate(bundle, workspaceId = null) {
   const { integrity, name } = bundle
   const isCurrent = bundleRowIsCurrent(integrity, workspaceId)
@@ -318,11 +288,8 @@ function bundleItemTemplate(bundle, workspaceId = null) {
   ><button type="button" class="file-name" data-tooltip=${`${name}\n${integrity}`}>${BUNDLE_ICON}<span class="file-label">${name}</span></button></li>`
 }
 
-// A workspace member whose bytes aren't on this device — an imported
-// workspace's, or an eviction's with no cloud copy — shown rather than
-// silently dropped. Muted and inert: not draggable, no `data-file`, and a
-// missing bundle's click is gated (this device can't say what should happen
-// to a bundle it doesn't have). Still a drop target for its workspace.
+// A workspace member whose bytes aren't on this device, shown rather than
+// dropped: inert (not draggable, no `data-file`), but a drop target still.
 function missingItemTemplate(cls, workspaceId, tooltip, label, integrity = nothing) {
   return html`<li
     class=${`file-item indented ${cls}`}
@@ -337,15 +304,9 @@ function workspaceIsCurrent(w) {
     && ['findings', 'files', 'workspace-reports', 'workspace-bundles'].includes(state.currentView)
 }
 
-// A workspace's row, which opens every report in it as one merged view, and,
-// unless compact and collapsed, its members. Searched, members filter too; a
-// missing bundle has no name to match, so hides. Links files sit in the
-// Reports section but don't count as reports. The row's label is a
-// `.textContent` binding, not a child interpolation: the dblclick rename
-// swaps an <input> into it, which would wipe a child part's markers and crash
-// Lit's next `_commitText`. The hover actions — share by link, export, leave
-// (this browser only; peers and the server's chain keep it) — have no
-// greyed-out delete beside Leave, which would read as the same thing.
+// A workspace's row and, unless compact and collapsed, its members. The label
+// is a `.textContent` binding, not a child part: the dblclick rename swaps an
+// <input> into it, which would wipe a child part's markers and crash Lit.
 function workspaceTemplate(w, nameSet, bundleByIntegrity) {
   const reports = w.reports.filter((r) => matchesSearch(r))
   const presentReports = reports.filter((r) => nameSet.has(r)).toSorted(byReportName)
@@ -373,16 +334,14 @@ function workspaceTemplate(w, nameSet, bundleByIntegrity) {
 }
 
 function matchesSearch(name) {
-  if (!searchQuery) return true
-  return displayName(name).toLowerCase().includes(searchQuery)
+  return !searchQuery || displayName(name).toLowerCase().includes(searchQuery)
 }
 
 // By the label shown (displayName), as the search matches it.
 const byReportName = (a, b) => displayName(a).localeCompare(displayName(b))
 
 // Paint the sidebar: teams (managed), or workspaces, report buckets and
-// unfiled bundles, highlighting the open selection. Called after every state
-// transition that could change the lists, the selection or the search.
+// unfiled bundles, highlighting the open selection.
 export async function renderSidebar({ revealSelection = false } = {}) {
   await ensureClientMode()
   const modeAtStart = clientModeLabel()
@@ -409,37 +368,29 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   }
   teamSections.sync({ managedTeams: [] })
   for (const [kind] of VIEW_BUTTONS) setHidden(`sidebar-view-button[kind="${kind}"]`, false)
-  // One-shot migration of `.deepseek` OPFS entries back to `.md`, cached
-  // after the first call; awaited so the listing sees the rename.
+  // Awaited so the listing sees the rename.
   await migrateLegacyFilenames()
   if (modeChanged()) return renderSidebar()
-  // Fill the OPFS-wide finding and links indexes in the background, which
-  // the Packages count and every card's "Duplicates:" row read — though not
-  // before the boot's first view is restored (index-walks.js).
+  // The OPFS-wide finding and links indexes, filled in the background.
   startIndexWalks()
   const names = await listFiles()
   if (modeChanged()) return renderSidebar()
   const workspaces = listWorkspaces()
   revealFocusedWorkspaceSection(workspaces, revealSelection)
   renderLandingWorkspaces(workspaces)
-  // A report may be moved into a new workspace without being reopened.
-  // Prime parent hints here too, so its next copied link is complete.
+  // Link hints primed here too, as a report may move workspace without reopening.
   const [bundleNames] = await Promise.all([
     listBundles(),
     ...workspaces.map((w) => computeLinkHint('workspace', w.id)),
   ])
   if (modeChanged()) return renderSidebar()
-  // Kept on state for surfaces that paint synchronously: the bundles view
-  // (render.js), and the sync badge asking which members are on this device
-  // (sync-scope.js).
+  // Kept on state for surfaces that paint synchronously (render.js, sync-scope.js).
   state.bundles = bundleNames
   state.storedFiles = names
   scheduleStorageStatusRefresh()
-  // Before mount (view.js can render first) only the state above matters;
-  // firstUpdated renders again.
+  // Before mount only the state above matters; firstUpdated renders again.
   if (!root) return
-  // Workspace-claimed reports and bundles render inside their workspace,
-  // not in the default buckets.
+  // Workspace-claimed reports and bundles render inside their workspace.
   const nameSet = new Set(names)
   const claimed = new Set(workspaces.flatMap((w) => w.reports))
   const bundleByIntegrity = new Map(bundleNames.map((b) => [b.integrity, b]))
@@ -448,8 +399,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   for (const n of names) {
     if (!claimed.has(n) && matchesSearch(n)) buckets.get(groupOf(n))?.push(n)
   }
-  // A search keeps a workspace whose name or a member matches, missing
-  // reports included (they keep their filename).
+  // A search keeps a workspace whose name or a member matches.
   const visibleWorkspaces = workspaces.filter((w) => !searchQuery
     || w.name.toLowerCase().includes(searchQuery)
     || w.reports.some((r) => matchesSearch(r))
@@ -460,8 +410,7 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   const unfiledBundles = bundleNames.filter(
     (b) => !claimedBundles.has(b.integrity) && matchesSearch(b.name),
   )
-  // Unfiled bundles sit under an always-expanded Bundles label, their drop
-  // target (as `data-default-reports` is for reports).
+  // The Bundles label is unfiled bundles' drop target, as `data-default-reports` is reports'.
   litRender(html`
     <li class="file-group-header workspace-header"><span class="group-label">Workspaces</span><span class="workspace-header-actions"><button type="button" class="workspace-add" data-action="new-workspace" aria-label="Create a new workspace">${WORKSPACE_PLUS_ICON}</button></span></li>
     ${repeat(visibleWorkspaces, (w) => w.id, (w) => workspaceTemplate(w, nameSet, bundleByIntegrity))}
@@ -481,19 +430,14 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   `, fileList)
   renderRail('Workspaces', workspaces, () => WORKSPACE_ICON, (w) => workspaceIsCurrent(w) || w.reports.some(r => reportRowIsCurrent(r, w.id))
     || w.bundles.some(integrity => bundleRowIsCurrent(integrity, w.id)), (w) => openWorkspace(w.id))
-  // The Packages / Repositories buttons highlight themselves from state, but
-  // their counts live in module Maps no observer sees: pushed here, and 0
-  // hides the button.
+  // Their counts live in module Maps no observer sees, so they are pushed here.
   for (const [kind, index] of VIEW_BUTTONS) root.querySelector(`sidebar-view-button[kind="${kind}"]`).count = index().size
-  // The sync button shows once a workspace exists.
   renderSyncStatus()
-  // Fill missing counts in the background, the badges streaming in.
   ensureCounts(names, scheduleCountsRepaint)
 }
 
-// One repaint per frame of landed counts, not one per count: a cold counts
-// cache fills a file at a time, and each repaint is a full renderSidebar —
-// a storm on the one thread that also paints, for as long as the refill.
+// One repaint per frame of landed counts, not one per count: a cold cache fills
+// a file at a time, and each repaint is a full renderSidebar.
 let countsRepaintQueued = false
 function scheduleCountsRepaint() {
   if (countsRepaintQueued) return
@@ -504,8 +448,6 @@ function scheduleCountsRepaint() {
   })
 }
 
-// The encryption row follows the vault's state (view.js re-renders the
-// main view on its own).
 repaintOnVaultChange(renderSidebar)
 onWorkspaceAppMetadataChanged(scheduleCountsRepaint)
 
@@ -515,16 +457,12 @@ async function switchClientMode() {
   else if (toggleClientMode()) await finishClientModeTransition()
 }
 
-// Opening the SAME workspace from another view (Bundles / Packages) drops the
-// user back into its findings, mirroring the file-row check in the delegate.
+// The same workspace again, from another view, reopens its findings.
 function openWorkspace(id) {
   const onFindings = state.currentView === 'findings' || state.currentView === 'files'
   if (id !== state.currentWorkspace || !onFindings) switchToWorkspace(id)
 }
 
-// The full switch to a stored bundle's view: from its row, a workspace's
-// list, or Compare's swap (selectBundle clears the prior load's details and
-// search boxes).
 export function showStoredBundle(integrity, tab, options) {
   selectBundle(integrity, tab, options)
   persistLastBundle(integrity, state.bundleDetailsTab)
@@ -538,9 +476,7 @@ const workspaceOf = (el) => {
   return row ? listWorkspaces().find((w) => w.id === row.dataset.workspaceId) : null
 }
 
-// `analyzeTriageImpact` propagates OPFS errors rather than counting every
-// overlap orphaned: refuse to open the dialog over a wrong count, and let
-// the user retry once OPFS settles.
+// An OPFS error refuses the dialog rather than show it over a wrong count.
 async function triageImpactOf(names) {
   try {
     return await analyzeTriageImpact(names)
@@ -550,15 +486,12 @@ async function triageImpactOf(names) {
   }
 }
 
-// Every workspace holding `id` whose remote has it, live or per the persisted
-// presence cache: a closed or mid-boot workspace's remote tag must go too, or
-// `ensureRemoteNames` resurrects the file on its next open.
+// Every workspace holding `id` whose remote has it, live or cached: a closed
+// workspace's too, or `ensureRemoteNames` resurrects the file on its next open.
 const remoteHolders = (field, id, inRemote) => listWorkspaces()
   .filter((w) => w[field].includes(id) && inRemote(w.id, id))
   .map((w) => w.id)
 
-// The Leave dialog offers detach-vs-delete for attached reports, and
-// keep-vs-wipe for triage they would orphan.
 async function leaveWorkspaceRow(el) {
   const ws = workspaceOf(el)
   if (!ws) return
@@ -580,12 +513,9 @@ async function leaveWorkspaceRow(el) {
   catch (err) { alert(`Failed to leave workspace: ${err.message}`) }
 }
 
-// Delete current: the bundles view's bundle first (a stale report selection
-// can survive a view switch), else the open report. Destruction always goes
-// through a dialog, and the selection the user confirmed must still be the
-// one shown (a cross-tab switch or sibling-tab delete may have moved it).
-// The button is disabled with neither in play, but a synthesized event
-// could still land here.
+// Delete current: the bundles view's bundle first (a stale report selection can
+// survive a view switch), else the open report, once confirmed, and only while
+// the selection confirmed is still the one shown.
 async function deleteCurrentArtifact() {
   if (state.currentView === 'bundles' && state.selectedBundle) {
     const integrity = state.selectedBundle
@@ -610,8 +540,7 @@ async function deleteCurrentArtifact() {
   const triageImpact = await triageImpactOf([name])
   if (!triageImpact) return
   const remoteWorkspaceIds = remoteHolders('reports', name, isInRemoteOrCached)
-  // A links file goes through the same dialog but isn't a report, so the
-  // prompt doesn't claim findings are about to be lost.
+  // A links file isn't a report: the prompt mustn't claim findings will be lost.
   const kindLabel = isLinksFile(name) ? 'links file' : 'report'
   const { confirmed, triage } = await openDeleteReportDialog({ name, kindLabel, triageImpact, inRemote: remoteWorkspaceIds.length > 0 })
   if (!confirmed) return
@@ -631,9 +560,8 @@ const USER_MENU_ACTIONS = {
   'my-profile': () => managedHistory.navigate({ view: 'profile' }),
 }
 
-// Sidebar click delegation: [selector, handler], the first row whose
-// selector is the target's `closest` running. Rows inside another row's
-// element (a workspace's actions, a team's section toggles) come first.
+// Click delegation: the first entry whose selector the target's `closest`
+// matches runs, so those inside another's element come first.
 const SIDEBAR_CLICKS = [
   ['[data-team-section], [data-workspace-section]', async (el) => {
     if (searchActive || el.disabled) return
@@ -643,23 +571,19 @@ const SIDEBAR_CLICKS = [
     if (id) (team ? teamSections : workspaceSections).toggle(id, team ? el.dataset.teamSection : el.dataset.workspaceSection)
     await renderSidebar()
   }],
-  // Anywhere on a team row but its buttons (its name's opens it itself)
-  // opens the team, its collapsed second row included, as a workspace row does.
+  // Anywhere on a team row but its buttons opens the team.
   ['.file-item.team-item[data-team-id]', (el, e) => {
     const team = e.target.closest('button') ? null : state.managedTeams.find(t => t.id === el.dataset.teamId)
     if (team) void openTeam(team)
   }],
   ['[data-action="toggle-client-mode"]', () => switchClientMode()],
-  // The brand drops back to the welcome screen: only the in-memory selection
-  // and the last-file pointer go; OPFS files and triage stay.
   ['[data-action="go-home"]', () => goHome()],
   ['[data-managed-bundle]', (el) => {
     void managedHistory.navigate(managedRouteForIds({ view: 'bundles', teamId: el.dataset.managedTeam,
       bundleId: el.dataset.managedBundle,
       bundleTab: state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview' }, state.managedTeams))
   }],
-  // A missing row is inert: opening it would select a bundle openBundle
-  // can't find, a phantom selection with no panel.
+  // A missing row is inert: it would select a bundle openBundle can't find.
   ['.file-item[data-bundle-integrity]:not(.bundle-missing)', (el) => {
     const integrity = el.dataset.bundleIntegrity
     const workspaceId = el.dataset.workspaceId ?? null
@@ -674,8 +598,7 @@ const SIDEBAR_CLICKS = [
     if (isManagedUiMode()) return
     const name = await openNewWorkspaceDialog()
     if (!name) return
-    // The first-use encryption prompt, as a file drop asks it: before the
-    // workspace's private key lands on disk.
+    // The first-use encryption prompt, before the workspace's private key lands on disk.
     await maybePromptFirstUse()
     await createWorkspace(name)
     renderSidebar()
@@ -688,7 +611,6 @@ const SIDEBAR_CLICKS = [
         .catch((err) => alert(`Failed to open share dialog: ${err.message}`))
     }
   }],
-  // The dialog collects the password (or explicit opt-out) and downloads.
   ['[data-action="export-workspace"]', (el) => {
     const ws = workspaceOf(el)
     if (ws) openWorkspaceExportDialog({ workspace: ws }).catch((err) => alert(`Failed to open export dialog: ${err.message}`))
@@ -699,8 +621,7 @@ const SIDEBAR_CLICKS = [
     const id = el.dataset.workspaceId
     if (id) openWorkspace(id)
   }],
-  // The same file again re-opens it from another view (Bundles, Files) into
-  // its findings; 'links' already shows a links file's row.
+  // The same file again, from another view, reopens its findings.
   ['.file-item[data-file]', (el) => {
     const name = el.dataset.file
     const showingFile = state.currentView === 'findings' || state.currentView === 'links'
@@ -710,9 +631,8 @@ const SIDEBAR_CLICKS = [
     }
   }],
   ['sidebar-delete-current', () => deleteCurrentArtifact()],
-  // An error retries every session. Off turns sync on, priming the
-  // per-origin default URL where none is set; on turns it off. The click
-  // flips the persisted flag, not the URL, so a console-set URL survives.
+  // An error retries; otherwise the click flips the persisted flag, priming
+  // the default URL where none is set.
   ['#sync-status', () => {
     if (triageSync.status === 'error') triageSync.dismissError()
     else if (triageSync.status === 'off') {
@@ -724,8 +644,6 @@ const SIDEBAR_CLICKS = [
     hideUserMenu()
     void USER_MENU_ACTIONS[el.dataset.action]()
   }],
-  // Clears the server session (with the double-submit CSRF token), then
-  // reloads so the app re-probes logged out.
   ['[data-action="managed-logout"]', () => { void managedLogout(state.managedSession?.csrfToken) }],
   ['#sidebar-toggle', () => {
     hostEl.classList.toggle('collapsed')
@@ -743,11 +661,8 @@ async function onSidebarClick(e) {
   }
 }
 
-// The shared styled tooltip, its listener on the shadow root (where the
-// search row's view buttons carry tooltips too). Anchored to the row's
-// right, as rows sit on the viewport's left edge. A tooltip that is only the
-// label shows only when the label is truncated; one that says more (a
-// bundle's integrity, a repository) always.
+// Anchored to the row's right, as rows sit on the viewport's left edge. A
+// tooltip that is only the label shows only while the label is truncated.
 const SIDEBAR_TOOLTIP_OPTIONS = {
   placement: 'right',
   gate: (node) => {
@@ -770,22 +685,16 @@ const SYNC_LABELS = {
   online: 'Online',
   offline: 'Offline',
   connecting: 'Connecting…',
-  // A session's non-recoverable failure (typically a corrupt key); the
-  // click retries (`dismissError()`).
+  // Non-recoverable (typically a corrupt key); a click retries.
   error: 'Sync error',
 }
 
-// Sync is a workspace concept, shown with a usable server URL (configured,
-// or the origin's default) and any workspace — an empty one too, freshly
-// attached from a share link, so the sender's triage is seen to land.
+// Shown with a usable server URL and any workspace, an empty one too.
 function syncButtonVisible() {
-  const usableUrl = triageSync.getServerUrl() || DEFAULT_SYNC_URL
-  if (!usableUrl) return false
-  return listWorkspaces().length > 0
+  return Boolean(triageSync.getServerUrl() || DEFAULT_SYNC_URL) && listWorkspaces().length > 0
 }
 
-// Managed account control. The landing page owns sign-in; the sidebar only
-// shows the account menu once the managed session probe finds a session.
+// The managed account control; the landing page owns sign-in.
 function renderAuthStatus() {
   const authBtn = root?.querySelector('#auth-status')
   if (!authBtn) return
@@ -809,8 +718,6 @@ function renderAuthStatus() {
     litRender(nothing, menu)
     return
   }
-  // Logged in: the button keeps the avatar on the left and shows the username
-  // beside it, while still opening the account popover.
   const initial = (session.login[0] ?? '?').toUpperCase()
   const accountLabel = typeof session.name === 'string' && /\s/u.test(session.name.trim())
     ? session.name.trim()
@@ -836,8 +743,7 @@ function renderAuthStatus() {
     `, menu)
 }
 
-// An admin viewing as another user sees that user's sidebar, plus this banner
-// for as long as the view lasts: every change is refused by the server.
+// An admin viewing as another user, whose every change the server refuses.
 function renderViewAsStatus(session) {
   const banner = root.querySelector('#view-as-status')
   banner.hidden = !session?.viewer
@@ -852,7 +758,6 @@ document.addEventListener('managed-view-only', () => {
   if (session?.viewer) showToast(`Viewing as @${session.login} is read only: changes are not saved.`, { kind: 'error' })
 })
 
-// A name or avatar chosen on the profile shows in the account control at once.
 // The avatar's URL stays the user's, so a revision asks for the new image.
 let avatarRevision = 0
 document.addEventListener('managed-profile-change', (event) => {
@@ -864,11 +769,8 @@ document.addEventListener('managed-profile-change', (event) => {
   renderAuthStatus()
 })
 
-// Avatar disc: the cached avatar (served same-origin from /api/avatar/<id>) over
-// a fallback initial that shows when there's no avatar (the img 404s, and is
-// hidden as broken). The id in the path keys the browser cache per user — a
-// fixed URL would serve the previous user's cached avatar (the browser keeps
-// one a while) after a switch.
+// The avatar over a fallback initial, shown where the image 404s. The id in
+// the path keys the browser cache per user, lest a switch show the last one's.
 function avatarTemplate(initial, userId, large = false) {
   const src = `/api/avatar/${encodeURIComponent(userId)}${avatarRevision ? `?v=${avatarRevision}` : ''}`
   return html`<span class=${large ? 'user-avatar user-avatar-lg' : 'user-avatar'}>
@@ -877,8 +779,7 @@ function avatarTemplate(initial, userId, large = false) {
   </span>`
 }
 
-// The brand tag names the live server mode, and is a button where there is
-// another mode to switch to.
+// The brand tag names the live mode, and is a button where there is another.
 function renderBrandTag() {
   const tag = root?.querySelector('.brand-tag')
   if (!tag) return
@@ -891,8 +792,7 @@ function renderBrandTag() {
   }
 }
 
-// The mode is mirrored onto the host so CSS can scope managed-only chrome.
-// Managed workspaces own no local artifacts or passkey encryption; the
+// The mode is mirrored onto the host so CSS can scope managed-only chrome; the
 // nodes stay mounted, so switching back restores the full e2e surface.
 function applyModeControls() {
   if (hostEl) hostEl.dataset.mode = clientModeLabel()
@@ -912,9 +812,8 @@ function renderSyncStatus(status) {
   if (!btn) return
   renderBrandTag()
   applyModeControls()
-  // Managed sync is session-based, not a toggled socket: the account control
-  // stands in for the button (none in managed's local mode). Standalone (no
-  // backend) is a purely local app, with neither control.
+  // Managed sync is session-based: the account control stands in for the
+  // button. Standalone is a purely local app, with neither.
   if (state.serverMode === 'managed' || state.serverMode === 'standalone') {
     btn.hidden = true
     if (state.serverMode === 'managed') triageSync.setForcedOff(true)
@@ -922,32 +821,22 @@ function renderSyncStatus(status) {
     return
   }
   const visible = syncButtonVisible()
-  // Not before the server mode is confirmed (cached): a cold first visit
-  // defaults to 'e2e', but a managed or standalone server must never pull
-  // the client-sync chunk. The /api/config probe caches it before rendering
-  // again, so only a first visit waits one probe.
+  // Not before the mode is confirmed (cached): a first visit defaults to 'e2e',
+  // but a managed or standalone server must never pull the client-sync chunk.
   const modeConfirmed = readCachedServerInfo() != null
-  // The lazy client-sync chunk loads only for a visible button and a user
-  // who hasn't turned sync off — never at boot. `loadSync` shares one
-  // in-flight promise, so this is cheap on every render.
+  // `loadSync` shares one in-flight promise, so this is cheap on every render.
   if (visible && modeConfirmed && triageSync.isEnabled()) {
     loadSync().catch((err) => { console.warn('sync: load failed', err) })
-    // A workspace opts into sync, so the first one primes the default URL —
-    // unless the user turned sync off, or set a URL from the console.
     if (!triageSync.getServerUrl() && DEFAULT_SYNC_URL) triageSync.setServerUrl(DEFAULT_SYNC_URL)
   }
-  // An invisible button pauses the sync layer (no socket, no reconnects),
-  // a runtime flag leaving the saved URL and toggle alone.
+  // A runtime pause (no socket), leaving the saved URL and toggle alone.
   triageSync.setForcedOff(!visible)
   btn.hidden = !visible
   if (!visible) return
   const s = status ?? triageSync.status
   btn.dataset.status = s
-  // Orthogonal to the connection: local writes can be paused (a newer
-  // version's sessions blob, quota, a locked vault) while online. The amber
-  // ring shows collapsed too; the tooltip explains, ahead of the auth-proxy
-  // redirect's (degraded implies possible data loss). The label stays the
-  // status word, the action row being tight.
+  // Local writes can be paused while online; that tooltip wins over the
+  // auth-proxy's, as it implies possible data loss.
   const degraded = triageSync.persistenceDegraded
   btn.toggleAttribute('data-degraded', degraded)
   const proxyAuth = triageSync.proxyAuthRequired
@@ -957,19 +846,15 @@ function renderSyncStatus(status) {
     : proxyAuth
       ? 'Can’t reach the sync server — the connection is being redirected to a sign-in proxy (e.g. Cloudflare Access). Reload the page to sign in again.'
       : ''
-  // No tooltip at all rather than an empty one the hover would schedule.
+  // None rather than an empty one the hover would schedule.
   if (syncTip) btn.dataset.tooltip = syncTip
   else delete btn.dataset.tooltip
   btn.querySelector('.sync-label').textContent = SYNC_LABELS[s] ?? ''
 }
-// A no-op before mount; mount() paints the first status.
 triageSync.onStatusChange(renderSyncStatus)
 
-// One explanatory dialog per episode of a sync latch, re-armed when it
-// clears (each latch fires on subscribe and every transition, once the lazy
-// sync chunk loads). One that can't show — another modal up, or the
-// dialogs' bundle unloaded — retries while the latch holds, the badge
-// saying it meanwhile.
+// One dialog per episode of a sync latch, re-armed when it clears; one that
+// can't show (another modal up, the dialogs' bundle unloaded) retries meanwhile.
 function episodeDialog(active, open, retryAfter, onShown = () => {}) {
   let inFlight = false
   let shown = false
@@ -995,9 +880,8 @@ triageSync.onPersistenceDegraded((degraded) => {
   if (degraded) degradedDialog.show()
   else degradedDialog.reset()
 })
-// Reconnects redirected to a login proxy (e.g. Cloudflare Access): a reload
-// re-runs its login and restores the session; triage is persisted locally,
-// so nothing is lost.
+// Reconnects redirected to a login proxy: a reload re-runs its login, and
+// triage is persisted locally, so nothing is lost.
 const proxyAuthDialog = episodeDialog(() => triageSync.proxyAuthRequired, openProxyAuthDialog, () => 1500,
   ({ reload }) => { if (reload) location.reload() })
 triageSync.onProxyAuthRequired((required) => {
@@ -1006,8 +890,7 @@ triageSync.onProxyAuthRequired((required) => {
   else proxyAuthDialog.reset()
 })
 
-// Double-click a workspace row to rename it inline: Enter or blur commits,
-// Escape reverts, and the commit's render paints fresh chrome.
+// Double-click a workspace row to rename it inline: Enter or blur commits, Escape reverts.
 function onSidebarDblclick(e) {
   if (e.target.closest('[data-workspace-section], [data-action]')) return
   const wsRow = e.target.closest('.file-item.workspace-item')
@@ -1050,26 +933,23 @@ function onSidebarDblclick(e) {
   input.addEventListener('dblclick', (ev) => ev.stopPropagation())
 }
 
-// Dragging reports and bundles between workspaces and the unfiled lists.
-// Dropped on anything with `[data-workspace-id]` (a workspace row or one of
-// its children) assigns to that workspace; anywhere else in the sidebar
-// detaches, the Reports / Bundles header lighting up as the target. Only our
-// private types count, so OS file drops still reach ingest.js.
+// Dragging reports and bundles: dropped on `[data-workspace-id]` assigns to that
+// workspace, anywhere else detaches. Only our private types count, so OS file
+// drops still reach ingest.js.
 function clearDragOver() {
   for (const el of root.querySelectorAll('.drag-over')) el.classList.remove('drag-over')
 }
 
 function dragHasOurPayload(e) {
-  return e.dataTransfer.types.includes(REPORT_DT)
-    || e.dataTransfer.types.includes(BUNDLE_DT)
+  const { types } = e.dataTransfer
+  return types.includes(REPORT_DT) || types.includes(BUNDLE_DT)
 }
 
 function onSidebarDragstart(e) {
   const row = e.target.closest('.file-item[data-bundle-integrity], .file-item[data-file]')
   if (!row) return
-  // A missing bundle's row isn't draggable, but a drag of selected text or
-  // its glyph can still start one in some Chromium variants; dropped, it
-  // would attach a bundle nobody has locally.
+  // Not draggable, but a drag of its selected text can still start one in some
+  // Chromium variants, which would attach a bundle nobody has locally.
   if (row.classList.contains('bundle-missing')) {
     e.preventDefault()
     return
@@ -1098,9 +978,7 @@ function onSidebarDragend() {
 function onSidebarDragover(e) {
   if (!dragHasOurPayload(e)) return
   e.preventDefault()
-  // A drop onto the workspace the row came from, or outside any workspace
-  // for an unfiled row, moves nothing: say so with the cursor and light up
-  // nothing.
+  // A drop where the row already is moves nothing: say so, and light up nothing.
   const wsTarget = e.target.closest('[data-workspace-id]')
   const sourceWsId = root.querySelector('.dragging')?.closest('[data-workspace-id]')?.dataset.workspaceId ?? null
   const isSelfDrop = (wsTarget && sourceWsId && wsTarget.dataset.workspaceId === sourceWsId) || (!wsTarget && !sourceWsId)
@@ -1122,12 +1000,9 @@ function onSidebarDragleave(e) {
   if (!root.contains(e.relatedTarget)) clearDragOver()
 }
 
-// Move a dragged report or bundle from the workspace it came from to the
-// target. Membership is additive — "remove from source, add to target", not
-// "detach from everywhere" — so a member of two workspaces dragged out of
-// one stays in the other. Where the source's remote holds it, a dialog
-// confirms dropping that remote copy too, before membership changes, lest
-// the source's next open download it back; cancel aborts the move.
+// Move a dragged report or bundle from its source workspace to the target (a
+// member of two stays in the other). Where the source's remote holds it, a
+// dialog confirms dropping that copy first, lest the source download it back.
 const MOVES = {
   [BUNDLE_DT]: { name: bundleName, inRemote: isBundleInRemoteOrCached, confirmDetach: openDetachBundleDialog, deleteRemoteCopy: deleteBundleFromRemote,
     add: addBundleToWorkspace, remove: removeBundleFromWorkspace },
@@ -1155,22 +1030,20 @@ async function onSidebarDrop(e) {
   clearDragOver()
   const wsTarget = e.target.closest('[data-workspace-id]')
   const targetId = wsTarget ? wsTarget.dataset.workspaceId : null
-  // From dragstart's dataTransfer, which survives the DOM: a render racing
-  // the drag (a peer's report landing) can replace the `.dragging` row, and
-  // the move would silently degrade into an additive add.
+  // From dragstart's dataTransfer: a render racing the drag can replace the
+  // `.dragging` row, which would degrade the move into an add.
   const sourceWsId = e.dataTransfer.getData(SOURCE_WS_DT) || null
   const type = e.dataTransfer.types.includes(BUNDLE_DT) ? BUNDLE_DT : REPORT_DT
   const id = e.dataTransfer.getData(type)
   if (!id) return
   if (!await moveDragged(id, sourceWsId, targetId, { ...MOVES[type], name: MOVES[type].name(id) })) return
-  // A report into or out of the active workspace changes its findings too:
-  // reload it in place.
+  // A report into or out of the active workspace changes its findings: reload it.
   if (type === REPORT_DT && state.currentWorkspace && (state.currentWorkspace === targetId || state.currentWorkspace === sourceWsId)) await switchToWorkspace(state.currentWorkspace)
   else renderSidebar()
 }
 
-// The developer override is intentionally module-local: it never changes the
-// saved protocol binding or sync preference, and a reload discards it.
+// The developer override is module-local: it never changes the saved protocol
+// or sync preference, and a reload discards it.
 let forcedManagedReturn = null
 let deferredServerInfo = null
 let clientModeGeneration = 0
@@ -1182,9 +1055,8 @@ let managedNavigationPending = false
 let managedBase = null
 // The session's catalog read while it is in flight (revalidateManagedSession).
 let managedSessionTeams = null
-// The session the startup mode probe sent, for the first managed session probe
-// in place of GET /api/auth/session. Dropped once taken, or when startup opens
-// another protocol, so no later probe takes it stale.
+// The session the startup mode probe sent, for the first session probe in place
+// of GET /api/auth/session; dropped once taken, so no later probe takes it stale.
 let startupSession
 
 // The same account, in the same role.
@@ -1210,8 +1082,8 @@ async function finishClientModeTransition({ forgetLastView = true, resetNavigati
   state.triage.clear()
   if (isManagedUiMode()) {
     const session = refreshManagedSession()
-    // The console helper resolves with its fake account ready to use. Real
-    // server requests remain non-blocking so an outage cannot stall the UI.
+    // A preview resolves with its fake account ready; real requests don't
+    // block, so an outage cannot stall the UI.
     if (getPreviewRole()) {
       await session
       if (generation !== clientModeGeneration) return
@@ -1253,8 +1125,7 @@ export async function forceManagedMode(role) {
   if (managed) managed.setPreviewRole(role)
   state.serverMode = 'managed'
   setLocalMode(false)
-  // Remove the previous account immediately, including when changing the fake
-  // role on a real managed deployment. The refreshed session uses the preview.
+  // The previous account goes now, also when changing a fake role.
   state.managedSession = null
   state.managedTeams = []
   await finishClientModeTransition({ forgetLastView: false })
@@ -1268,23 +1139,18 @@ async function restoreForcedManagedMode() {
   clearPreviewRole()
   Object.assign(state, previous)
   await finishClientModeTransition({ forgetLastView: false })
-  // A real configuration response may have arrived during the override. Apply
-  // it through the normal protocol checks once the original surface is back.
+  // A configuration response that arrived during the override applies now.
   if (pendingInfo) applyServerInfo(pendingInfo)
 }
 
-// Cache the deployment advertisement, then resolve the active protocol using
-// the memory-only selection. A combined mode explicitly permits both isolated
-// surfaces. Single-mode deployments can also change freely: managed data is
-// server-owned, while existing local data remains available under local/e2e.
+// Cache the deployment advertisement, then resolve the active protocol from the
+// memory-only selection.
 function applyServerInfo(info, { runtime = true } = {}) {
   if (forcedManagedReturn) { deferredServerInfo = info; return }
   setLandingModePending(false)
   const hadConfiguration = readCachedServerInfo() != null
   const wasManaged = isManagedUiMode()
   const previousMode = state.serverMode
-  // A late single-mode managed response preserves the offline local fallback;
-  // combined deployments use their selected protocol or advertised default.
   if (getPublicShare() && info.managed) state.serverModeSelection = 'managed'
   configureClientMode(info.mode)
   if (getPublicShare() && info.managed) setLocalMode(false)
@@ -1293,23 +1159,23 @@ function applyServerInfo(info, { runtime = true } = {}) {
   state.managed = info.managed
   // Cached mode hints omit runtime values; only a live response replaces them.
   const labelsChanged = runtime && state.githubNewIssueLabels !== (info.githubNewIssueLabels ?? '')
-  if (runtime) state.githubNewIssueLabels = info.githubNewIssueLabels ?? ''
-  if (runtime) state.deepviewScanServer = info.mode === 'managed' ? null : info.deepviewScanServer ?? null
+  if (runtime) {
+    state.githubNewIssueLabels = info.githubNewIssueLabels ?? ''
+    state.deepviewScanServer = info.mode === 'managed' ? null : info.deepviewScanServer ?? null
+  }
   refreshScanNavigation()
   setSyncForceDisabled(state.serverMode !== 'e2e')
   triageSync.setProtocolLocked(state.serverMode !== 'e2e')
   writeCachedServerInfo(info)
   if (wasManaged !== isManagedUiMode()) {
-    // renderSidebar waits for mode detection. Release startup before awaiting
-    // the transition's final render, or a first managed visit deadlocks.
+    // Not awaited: its final renderSidebar waits for the mode detection this
+    // ends, so a first managed visit would deadlock.
     void finishClientModeTransition({ forgetLastView: false, resetNavigation: hadConfiguration && !getPublicShare() && !isManagedModeLink(info.mode, location.pathname) }).catch((err) => console.warn('client mode transition:', err))
     return
   }
   renderSyncStatus(triageSync.status)
   if (changed && state.serverMode === 'e2e' && syncButtonVisible() && triageSync.isEnabled()) {
-    // Report navigation during the offline fallback queued triage sessions,
-    // but skipped remote-presence opens. Resume those alongside triage once
-    // the protocol is known, without reloading or replacing the current view.
+    // Resume the remote-presence opens the offline fallback skipped.
     void loadSync().then((sync) => {
       if (!sync || state.serverMode !== 'e2e') return undefined
       for (const session of sync.triageSync.openSessions) sync.openWorkspace(session.workspaceId)
@@ -1321,12 +1187,9 @@ function applyServerInfo(info, { runtime = true } = {}) {
   if (isManagedUiMode()) void refreshManagedSession()
 }
 
-// Probe the managed server for the current session (lazy client/managed chunk)
-// and repaint the auth control. Only reached in managed mode. `again` asks
-// anew though one is in flight, which may have read the cookie before another
-// tab changed it: the new one supersedes it (managedSessionRequest).
-// `keepTeams` keeps the catalog held where the session is the same and the
-// feed live, which tells the catalog as it changes (managedTeamFeedLive).
+// Probe the managed server for the current session. `again` supersedes one in
+// flight, which may have read the cookie before another tab changed it.
+// `keepTeams` keeps the catalog where the session is the same and the feed live.
 function refreshManagedSession({ keepTeams = false, again = false } = {}) {
   if (!again && managedSessionRefresh?.generation === clientModeGeneration) return managedSessionRefresh.promise
   managedSessionPending = true
@@ -1350,23 +1213,19 @@ async function revalidateManagedSession({ keepTeams = false } = {}) {
     const unanswered = {}
     const sent = startupSession
     startupSession = undefined
-    // What other tabs told before a probe sent now is older than its answer;
-    // the startup session was asked for before this tab could hear.
+    // What other tabs told before this probe is older than its answer.
     const since = sent === undefined ? heardManagedSessions() : undefined
     const probed = await managedProbeSession({ fallback: unanswered, sent })
     if (!isCurrent()) return
     // Unanswered while another tab tells of another session, which the cookie
-    // may now name, signed out here or not: nothing is read for this one
-    // meanwhile, lest the other's be shown as its own, and it asks again.
+    // may now name: nothing is read meanwhile, lest it show as this one's.
     if (probed === unanswered && await toldOtherThan(previous)) {
       if (isCurrent() && sessionRecheck === null) askManagedSessionLater(0)
       return
     }
     const session = probed === unanswered ? previous : probed
-    // An answer is told the other tabs before it is shown or read for: one
-    // told of another session during the probe, which may then have read the
-    // cookie before it changed, has this tab ask again at once, superseding
-    // this refresh (managed-session-channel.js).
+    // Told the other tabs before it is shown; one told of another session
+    // meanwhile has this tab ask again (managed-session-channel.js).
     if (probed !== unanswered && !getPreviewRole()) await announceManagedSession(session, since)
     if (!isCurrent()) return
     state.managedSession = session
@@ -1385,21 +1244,16 @@ async function revalidateManagedSession({ keepTeams = false } = {}) {
       render({ animate: false })
     }
     renderAuthStatus()
-    // Claim the triage change-notifier for the server push — a no-op unless
-    // the session's role can write triage (reads still hydrate without it).
+    // A no-op unless the session's role can write triage.
     initManagedTriagePush()
     if (!document.querySelector('base')) {
       managedBase = document.createElement('base')
       managedBase.href = '/'
       document.head.prepend(managedBase)
     }
-    // The user's teams (sidebar Teams section). probeTeams never throws; empty
-    // when logged out. Repaint the sidebar so the section reflects the result.
-    // The page opens alongside this read, not after it: Manage, npm and the
-    // other pages need only the session, and the routes resolved through a
-    // team wait for this read (viewManagedTeams). The read is the session's,
-    // not a view's: neither the navigation that opens the page nor leaving
-    // that page before the read answers cancels it.
+    // The page opens alongside the teams read: routes through a team wait for
+    // it (viewManagedTeams). The read is the session's, so leaving the page
+    // doesn't cancel it.
     const kept = keepTeams && sameAccount(previous, session) && managedTeamFeedLive()
     const teams = kept ? null : managedSessionTeams = refreshManagedTeams(isCurrent, { signal: new AbortController().signal })
       .finally(() => { if (managedSessionTeams === teams) managedSessionTeams = null })
@@ -1422,9 +1276,8 @@ setManagedTeamFeedRefresh((isCurrent, signal, revision) => refreshManagedTeams(i
 
 const probeManagedTeams = createManagedTeamsProbe(managedProbeTeams)
 
-// A view's catalog: the session's read while it is in flight, waited for
-// rather than joined, since a joined read is cancelled with its view
-// (createManagedTeamsProbe); otherwise the shared catalog, read if expired.
+// The session's catalog read while in flight, waited for rather than joined
+// (a joined read is cancelled with its view); else the shared one, read if expired.
 function viewManagedTeams(isCurrent) {
   return managedSessionTeams ?? refreshManagedTeams(isCurrent, { reuse: true })
 }
@@ -1450,8 +1303,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
     return isCurrent()
   }
   const bundleId = shownManagedBundleId(state)
-  // Route restoration validates its destination itself. A background refresh
-  // must never replace that destination with the previously displayed bundle.
+  // Route restoration validates its destination itself: a refresh mustn't replace it.
   if (fresh !== null && bundleId && !managedNavigationPending) {
     const navigation = currentViewGeneration()
     const bundleIsCurrent = () => isCurrent() && !signal.aborted && !managedNavigationPending
@@ -1478,8 +1330,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
       return leaveForHome()
     }
   }
-  // Discard an already-rendered view as well as its cached envelopes. In
-  // particular, Findings/Files navigation must not reuse revoked findings.
+  // Discard a rendered view as well as its cached envelopes, lest revoked findings show.
   if (managedReportViewChanged(state, teams, changedReports)) {
     const team = teams.find(candidate => candidate.id === state.currentManagedTeam)
     const canReopenReport = team && (state.currentManagedReport === null || team.reports.some(report => report.id === state.currentManagedReport))
@@ -1489,8 +1340,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
     const cleared = goHome({ history: false })
     const navigation = currentViewGeneration()
     await cleared
-    // Drop stale content immediately, then reopen still-accessible content.
-    // A user's intervening navigation/account switch always wins.
+    // Reopen still-accessible content, unless the user moved on meanwhile.
     if (strict) {
       if (navigation === currentViewGeneration() && generation === clientModeGeneration
         && sameAccount(state.managedSession, session) && isManagedUiMode()) {
@@ -1508,10 +1358,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
   return true
 }
 
-// Manage pages are the MANAGED_PAGES routes; each key is also the
-// `state.currentView` render() paints as its `<managed-admin-*>` element.
-// Users, repositories, their risk, teams, import and deduplication are
-// admin-only; the rest are also open to managers.
+// Of the Manage pages (MANAGED_PAGES), those not also open to managers.
 const ADMIN_ONLY_PAGES = new Set(['admin-users', 'manage-repos', 'manage-repo-risk', 'manage-teams', 'manage-import', 'manage-deduplication'])
 let readyManagedView = null
 
@@ -1521,16 +1368,11 @@ function canAccessManagedPage(view) {
   return ['admin', 'manage'].includes(role) && (!ADMIN_ONLY_PAGES.has(view) || role === 'admin')
 }
 
-// The latest restoration started owns the pending flag. One a newer
-// restoration superseded leaves it to that one, and the latest releases it
-// when it ends, unless cancellation released it first.
+// The latest restoration owns the pending flag, releasing it as it ends.
 let managedRestoration = 0
 
-// A tab switch on the page shown cancelled the restoration still loading,
-// with no navigation of its own to follow it. Stop the restoration's reads
-// and release its hold on catalogue work now, then replay that work for the
-// page kept: catalogue revisions it held back were left for the restoration
-// to validate its destination with, and it never will.
+// A tab switch cancelled the restoration still loading: stop its reads and
+// replay the catalogue work it held back, which it now never will.
 function cancelManagedRestoration() {
   ++managedRestoration
   managedNavigationPending = false
@@ -1539,9 +1381,6 @@ function cancelManagedRestoration() {
   void viewManagedTeams(() => generation === clientModeGeneration && isManagedUiMode())
 }
 
-// Navigate to one of the admin / manage pages: load the admin bundle
-// (which defines the element render() paints for `view`), then switch
-// the view + repaint.
 async function restoreManagedPage(route, isCurrent) {
   const restoration = ++managedRestoration
   managedNavigationPending = true
@@ -1558,8 +1397,7 @@ async function restoreManagedPageContent(route, isCurrent) {
   const reusableView = readyManagedView === currentViewGeneration() ? readyManagedView : null
   // Cancel the previous view's reads before checking the destination.
   beginViewNavigation()
-  // The shared catalog is kept current by feed revisions. Do not read it again
-  // just to resolve another route; changed versions invalidate cached content.
+  // The shared catalog is kept current by feed revisions, so not read again here.
   if ((['findings', 'files', 'bundles', ...WORKSPACE_CONTENT_VIEWS].includes(route?.view) || route?.finding)
     && (!(await viewManagedTeams(isCurrent)) || !isCurrent())) return false
   let adminBundles = []
@@ -1597,8 +1435,6 @@ async function restoreManagedPageContent(route, isCurrent) {
   }
   if (route.view === 'home') return goHome({ history: false })
   if (route.view === 'npm') return openNpmRoute(route, isCurrent, renderSidebar)
-  // The code viewer reads repositories as Create a bundle browses them, for
-  // any team member (canReadRepositoryCode).
   if (route.view === 'repository-code') return canReadRepositoryCode(state.managedSession) && openRepositoryCodeRoute(route, isCurrent, renderSidebar)
   // A pull request's changes, read as its code is (repository-pull-route.js).
   if (route.view === 'repository-pull') return canReadRepositoryCode(state.managedSession) && openRepositoryPullRoute(route, renderSidebar)
@@ -1620,12 +1456,8 @@ async function restoreManagedPageContent(route, isCurrent) {
   if (Object.hasOwn(MANAGED_PAGES, route.view)) return navigateToAdminPage(route.view, { ...route, history: false })
   const team = state.managedTeams.find(candidate => candidate.id === route.teamId)
   if (!team) return false
-  // Findings/Files are two views of the same hydrated reports. Switching
-  // between them must preserve filters and avoid fetching/parsing again.
-  // A team link's repository and severity filters are for the board that
-  // shows every triage status, Kanban (common/managed/team-filters.js):
-  // switched to before the team loads, so it opens as a fresh Kanban board
-  // does, its opening filters read off every status, not one view's.
+  // A team link's filters are for Kanban, the board showing every triage status
+  // (common/managed/team-filters.js): switched to before the team loads.
   const linked = route.filters && route.view === 'findings' && route.reportId == null ? route.filters : null
   if (linked) {
     if (state.viewMode === 'graph') cleanupGraph2()
@@ -1639,8 +1471,7 @@ async function restoreManagedPageContent(route, isCurrent) {
   if (state.currentView !== route.view) cleanupGraph2()
   state.currentView = state.currentLinks ? 'links' : route.view
   document.body.classList.remove('report-fullscreen')
-  // Commit page restoration synchronously with its URL, including in a
-  // background PWA window where a view transition may wait for a paint.
+  // Synchronously with its URL: in a background window a transition may wait for a paint.
   render({ animate: false })
   readyManagedView = currentViewGeneration()
   startManagedTeamFeed()
@@ -1662,12 +1493,8 @@ document.addEventListener('managed-bundle-open', event => {
 
 document.addEventListener('managed-import-complete', () => { void refreshManagedSession() })
 
-// Another tab told of another session than this one's, its cookie changed
-// there: this one's asked again at once, superseding one in flight, which may
-// have read the cookie before; and, where a probe that failed kept the
-// session it had, again later while that tab's still differs, each wait
-// longer, to a minute. A refresh outside these whose probe failed so asks
-// again after the first wait.
+// Another tab told of another session, its cookie changed: asked again at once,
+// then, while a failed probe kept a session differing from it, each wait longer.
 const SESSION_RECHECKS_MS = [5_000, 15_000, 45_000, 60_000]
 let sessionRecheck = null
 let sessionRechecks = 0
@@ -1716,14 +1543,10 @@ export async function navigateToAdminPage(view, options = {}) {
   state.riskSelection = view === 'manage-repo-risk' ? riskRoute(view, options) : null
   render({ animate: false })
   renderSidebar()
-  // Use the known role and CSRF token immediately; apply session changes when
-  // the background check finishes. Rapid navigation shares the pending check.
-  // The session is asked each time, as another tab's sign-in or view may have
-  // changed the cookie its feed was opened with; the teams only where it
-  // changed, or the feed isn't live to tell them.
+  // The session is asked each time, as another tab may have changed the cookie;
+  // the teams only where it changed or the feed isn't live.
   void refreshManagedSession({ keepTeams: true })
-  // Manage pages share the main scroll container. Start each destination at its
-  // header instead of carrying a long list's scroll position into the next page.
+  // Manage pages share the main scroll container: start each at its header.
   document.querySelector('#main-content')?.scrollTo({ top: 0 })
   if (view === 'manage-history') {
     document.dispatchEvent(new CustomEvent('managed-history-filter', {
@@ -1733,29 +1556,23 @@ export async function navigateToAdminPage(view, options = {}) {
   return true
 }
 
-// The scope Risk opens on: the one `options` names, else, where it `keep`s
-// one and Risk is shown already, the one it shows, so its tab clicked there
-// keeps it; none opens a team to choose.
+// The scope Risk opens on: the one `options` names, else with `keep` the one Risk shows.
 function riskRoute(view, options, { keep = false } = {}) {
   if (view !== 'manage-repo-risk') return {}
   const { riskScope, riskTarget } = keep && options.riskScope == null && state.currentView === view ? state.riskSelection ?? {} : options
   return { ...(riskScope == null ? {} : { riskScope }), ...(riskTarget == null ? {} : { riskTarget }) }
 }
 
-// Admin pages live in a separate lazy-loaded bundle, so the shared back button
-// and management hub communicate through a composed event instead of importing
-// the sidebar module into that bundle (which would duplicate application state).
+// Admin pages live in a lazy bundle, which talks to this one through events
+// rather than importing it (which would duplicate application state).
 document.addEventListener('managed-notice', event => showToast(event.detail.message, { kind: 'error' }))
 
 document.addEventListener('managed-admin-navigate', (event) => {
   const view = event.detail?.view
-  const actor = event.detail?.actor
-  if (typeof view === 'string') void navigateToAdminPage(view, { actor, scanMode: event.detail?.scanMode, linkId: event.detail?.linkId, riskScope: event.detail?.riskScope, riskTarget: event.detail?.riskTarget })
+  if (typeof view === 'string') void navigateToAdminPage(view, { actor: event.detail?.actor, scanMode: event.detail?.scanMode, linkId: event.detail?.linkId, riskScope: event.detail?.riskScope, riskTarget: event.detail?.riskTarget })
 })
 
-// A repository's code, from its row on the Repositories page or a team's: at
-// its default branch's head, in the directory `path` where the row names one,
-// `repo` its name for the header while it opens.
+// A repository's code at its default branch's head, in `path`.
 document.addEventListener('managed-repository-code-open', event => {
   const { repoId, repo = null, path = '' } = event.detail ?? {}
   if (isManagedUiMode() && Number.isSafeInteger(repoId) && repoId > 0) {
@@ -1766,14 +1583,10 @@ document.addEventListener('managed-repository-code-open', event => {
 // The protocol fields of a server found unavailable or standalone.
 const STANDALONE = { serverMode: 'standalone', serverModeConfig: null, serverModeSelection: null }
 
-// Cold-start mode detection. With nothing cached we don't yet know the server's
-// protocol — and a managed server has no WS plane whose connect frame would
-// tell us — so GET /api/config to learn it up front and feed the same
-// applyServerInfo path. A cached hint releases startup immediately, while
-// the HTTP probe still checks it in the background (managed has no WS frame).
+// Cold-start mode detection through GET /api/config, as a managed server has
+// no WS connect frame. A cached hint releases startup at once, still probed.
 let clientModeReady
-// Wait only until startup selects a usable surface: a confirmed server mode,
-// or offline local mode. Server availability never grants access to local data.
+// Waits only until startup selects a usable surface: a confirmed mode, or offline local mode.
 export function ensureClientMode() {
   return clientModeReady ??= detectServerModeIfUnknown().then(() => document.querySelector('app-sidebar')?.removeAttribute('inert'))
 }
@@ -1788,11 +1601,9 @@ function probeStartupServerInfo() {
 async function detectServerModeIfUnknown() {
   const cached = readCachedServerInfo()
   if (cached) {
-    // Another tab may have confirmed the mode since state.ts was evaluated.
     configureClientMode(cached.mode)
     state.managed = cached.managed
-    // The cache is a startup hint, not a permanent protocol binding. Today's
-    // advertisement replaces it; a failed probe still permits local access.
+    // A startup hint only: today's advertisement replaces it.
     void probeStartupServerInfo().then((info) => {
       if (info && info !== 'standalone') return applyServerInfo(info)
       return undefined
@@ -1803,12 +1614,10 @@ async function detectServerModeIfUnknown() {
   const probe = probeStartupServerInfo()
   const info = await waitForServerInfo(probe, hasStandaloneProbeHint() ? 0 : 3000)
   if (info && info !== 'standalone') return applyServerInfo(info)
-  // A sync frame or another tab may have confirmed the mode while pending.
-  // Adopt it into state as well: the initial e2e default is not confirmation.
+  // A sync frame or another tab may have confirmed the mode meanwhile.
   const confirmed = readCachedServerInfo()
   if (confirmed) return applyServerInfo(confirmed, { runtime: false })
-  // Unknown or unavailable server: open local data with synchronization off.
-  // Do not cache a guessed protocol or modify any saved sync preferences.
+  // Unknown or unavailable server: local data, sync off, nothing cached or saved.
   if (info === 'standalone') rememberStandaloneProbe()
   Object.assign(state, STANDALONE)
   setLocalMode(info === null)
@@ -1816,8 +1625,8 @@ async function detectServerModeIfUnknown() {
   setLandingModePending(false)
   renderSyncStatus(triageSync.status)
   renderSidebar()
-  // Keep a slow request alive. Learning the server's protocol later may enable
-  // e2e sync, but must not evict a local report or import it into managed mode.
+  // A slow probe answering later may enable e2e sync, but must not evict a
+  // local report or import it into managed mode.
   if (info === null) {
     void probe.then((lateInfo) => {
       const cachedInfo = readCachedServerInfo()
@@ -1838,8 +1647,7 @@ async function detectServerModeIfUnknown() {
   }
 }
 
-// The account menu is a native popover (top layer); position it just above the
-// auth button on open, since popover="auto" otherwise centers in the viewport.
+// Placed just above the auth button, as a popover otherwise centers in the viewport.
 function positionUserMenuOnOpen() {
   const menu = root.querySelector('#user-menu')
   const trigger = root.querySelector('#auth-status')
@@ -1853,8 +1661,6 @@ function positionUserMenuOnOpen() {
   })
 }
 
-// Wire the delegates onto the shadow root and the search input, hand the
-// encryption toggle and storage line their buttons, then paint.
 function mount(host) {
   hostEl = host
   root = host.renderRoot
@@ -1876,29 +1682,22 @@ function mount(host) {
   renderSyncStatus(triageSync.status)
   if (!readCachedServerInfo()) setLandingModePending(!hasStandaloneProbeHint())
   renderSidebar()
-  // An active e2e connection can refresh its advertisement. Ignore frames
-  // arriving after discovery switched to managed and began closing the socket.
+  // An e2e connection can refresh its advertisement; ignore frames after a switch to managed.
   triageSync.onServerInfo((info) => {
     if (state.serverMode !== 'e2e') return
     const cached = readCachedServerInfo()
     const configured = cached && { ...cached, ...(state.deepviewScanServer ? { deepviewScanServer: state.deepviewScanServer } : {}) }
     return applyServerInfo(mergeSyncServerInfo(configured, info))
   })
-  // Cold start (mode not yet cached): probe GET /api/config so we detect a
-  // managed server, which has no WS connect frame to announce itself.
   void ensureClientMode()
-  // If the cached mode is already managed, probe the session now so the auth
-  // control paints logged-in/out without waiting for a connect frame.
+  // Probe now, so the auth control paints without waiting for a connect frame.
   if (state.serverMode === 'managed') void refreshManagedSession()
 }
 
-// `<app-sidebar>`: shadow DOM, so its stylesheet is scoped to it. The shell
-// renders once; `#file-list` (no `${}` inside it, so a re-render never
-// wipes it) and the rail are filled imperatively by renderSidebar().
+// `<app-sidebar>`: the shell renders once; `#file-list` (no `${}` inside it, so
+// a re-render never wipes it) and the rail are filled by renderSidebar().
 class AppSidebar extends LitElement {
-  // `file-icon.css` (the brand stickers' fills) and `team-avatar.css` are
-  // global for the main content's light DOM; inlined here, as no global rule
-  // reaches the rows.
+  // Global sheets inlined too, as no global rule reaches the shadow rows.
   static styles = [unsafeCSS(fileIconCSS), unsafeCSS(teamAvatarCSS), unsafeCSS(sidebarCSS)]
 
   render() {

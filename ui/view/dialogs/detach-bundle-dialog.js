@@ -1,7 +1,6 @@
 // Fronts dragging a bundle out of a workspace whose remote inventory holds it
-// (sidebar.js onSidebarDrop). The drag drops the remote tag too, or a fresh
-// open of the workspace would download it straight back; one not in remote
-// has nothing to confirm and skips this.
+// (sidebar.js onSidebarDrop): the drag drops the remote tag too, or a fresh open
+// of the workspace would download it straight back.
 import { html } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog, remoteNote } from './confirmation-dialog.js'

@@ -21,10 +21,9 @@ export const offersFold = path => !/(?:^|\/)package\.json$/u.test(path)
 // offer folding (foldSaves).
 export const copiesFold = ([indented, folded]) => foldSaves(lineCount(indented), lineCount(folded))
 
-// Whether a comparison's JSON file offers folding: where its copies fold
-// enough of either side's lines (copiesFold), and of those its diff changes,
-// `changed(before, after)` counting them, or null where too many to count.
-// `sides` its two sides' copies, `[indented, folded]`, '' both for a side it lacks.
+// Whether a comparison's JSON file offers folding: where either side's copies
+// fold enough, and so do the lines its diff changes (`changed`, null where too
+// many to count). `sides` are `[indented, folded]`, '' both for a missing side.
 export function comparisonFolds(sides, changed) {
   if (!sides.some(copies => copies[0] !== '' && copiesFold(copies))) return false
   const [indented, folded] = [0, 1].map(layout => changed(sides[0][layout], sides[1][layout]))
@@ -56,11 +55,9 @@ function oneLine(value, room) {
   return text.length <= room ? text : null
 }
 
-// `data`, a value JSON.parse returned, laid out as `JSON.stringify(data,
-// undefined, 2)` does, but for each object or array whose one-line form fits
-// its line within `width`, kept on it, and an array of strings alone that
-// doesn't, as many to a line as fit. Throws past `limit` characters, which
-// deep nesting can run to from a short text.
+// Laid out as `JSON.stringify(data, undefined, 2)`, but a container whose
+// one-line form fits `width` kept on one line, and a string array packed as many
+// to a line as fit. Throws past `limit`, which deep nesting can reach from a short text.
 export function prettyJSON(data, { width = 120, limit = Infinity } = {}) {
   const lines = []
   let length = -1 // no line end before the first line
@@ -108,10 +105,9 @@ export const COPY_LIMIT = 16 * 1024 * 1024
 // A JSON text without the blanks between its tokens.
 const blankless = text => text.replaceAll(/("(?:[^"\\]+|\\.)*")|[\t\n\r ]+/gu, '$1')
 
-// A JSON text pretty-printed (prettyJSON, `width` 0 for JSON.stringify's
-// layout), keeping whether it ends in a line end, or null where it isn't JSON.
-// Throws where the copy would read otherwise than the text: a key given
-// twice, an escape or a number respelled.
+// JSON text pretty-printed (`width` 0 for JSON.stringify's layout), or null if
+// not JSON. Throws where the copy would read otherwise than the text: a key
+// given twice, an escape or a number respelled.
 export function prettyJsonText(text, { width } = {}) {
   let value
   try { value = JSON.parse(text) } catch { return null }

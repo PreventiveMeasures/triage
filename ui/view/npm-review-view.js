@@ -27,7 +27,7 @@ function reviewActions(page) {
     : !frozen || !page._writable ? null
     : page._activeReview || page._ownPublished.length === 0 ? { label: 'Resume your review', run: () => page._resume() }
     : review.user === page.session?.id ? { label: 'Revise review', run: () => page._change({ action: 'continue', reviewId: review.id, revision: review.revision }) } : null
-  // One's own published review, its comment to copy left of its badge where the server's host formats one (dependency-review-copy.js).
+  // One's own published review's comment to copy, where the server's host formats one.
   const copy = frozen && review.revokedAt === null && review.user === page.session?.id ? html`<dependency-review-copy .text=${review.formatted}></dependency-review-copy>` : nothing
   return html`<div class="npm-review-summary-actions">${frozen || page._draftStarted ? html`<span class="npm-review-status">${copy}${reviewBadge(review ?? { publishedAt: null, revokedAt: null })}</span>` : nothing}<div class="npm-review-progress-block"><span>${page._unsaved && (page._saveBlocked || page._error)
     ? html`<button type="button" class="npm-review-button npm-review-text-button" @click=${() => page._openPanel('unsaved')}>Unsaved changes</button>`
@@ -41,9 +41,8 @@ function reviewActions(page) {
 // `rows` with `id` among them, listed though the source hasn't (or not yet) got it.
 const withChoice = (rows, id) => rows.some(row => row.id === id) ? rows : [...rows, ...compareSourceOptions([{ id, name: id, format: 'npm' }])]
 
-// The choice `id` of `rows`, where a patch (its `hash`) changes it, listed
-// twice: tagged by the hash's first 5 digits, then as npm has it (`<id>
-// unpatched`); its tag, `{ name, detail, detailNote }`, for the selects to be as wide as it takes.
+// Where a patch (its `hash`) changes choice `id` of `rows`, lists it twice: tagged by the hash's
+// first 5 digits, then as `<id> unpatched`. Returns the tag, for the selects to be as wide as it takes.
 function patchedChoice(rows, id, name, hash, detailNote) {
   if (!hash) return null
   const at = rows.findIndex(row => row.id === id), detail = `patch:${hash.slice(0, 5)}`
@@ -73,11 +72,13 @@ function reviewHeader(page) {
   }), page._base ? renderComparisonSummary(page._diff) : nothing)
 }
 
-// The patch a patched version's review is of, as the server read it, else
-// as the page names it (its path and commit perhaps left out).
+// The patch a patched version's review is of, as the server read it, else as the page names it.
 const readPatch = page => page._patched?.npmPatch?.patch ?? page._patch
 const patchNote = patch => `As pnpm’s patch${patch?.path ? ` ${patch.path}` : ''} changes it`
-export const patchSaid = page => `${patchNote(readPatch(page))}${readPatch(page).commit ? `, read at ${readPatch(page).commit.slice(0, 7)}` : ''}`
+const patchSaid = page => {
+  const patch = readPatch(page)
+  return `${patchNote(patch)}${patch.commit ? `, read at ${patch.commit.slice(0, 7)}` : ''}`
+}
 export const patchTag = page => page._patch ? html`<span class="npm-review-patched" data-tooltip=${patchSaid(page)}>patch:${page._patch.hash}</span>` : nothing
 
 function toolbar(page) {
@@ -196,8 +197,7 @@ function panel(page) {
   </dialog>`
 }
 
-// Review's decorations of the shared comparison tree and viewer: verdicts by
-// file, progress by folder, its filters and file actions.
+// Review's decorations of the shared comparison tree and viewer.
 export function reviewExtensions(page) {
   const entries = page._shownReview?.entries, files = page._files, nonTextFiles = page._nonTextFiles
   if (page._treeProgress?.entries !== entries || page._treeProgress?.files !== files || page._treeProgress?.nonTextFiles !== nonTextFiles) {

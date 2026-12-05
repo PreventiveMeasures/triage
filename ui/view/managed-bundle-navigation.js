@@ -19,9 +19,7 @@ export function shownManagedBundleId(state) {
 
 // Keep the clicked team when a bundle belongs to several teams. Manage can
 // also open an upload that has no accessible team (including unattached ones).
-// `location` places the tab: Code's open file, `{ file, line, endLine }`,
-// numbered from 1 (see managedRoutePath), or Compare's
-// `{ compareId, compareMode }`, the bundle compared with among `entries`.
+// `location` places the tab; a `compareId` names one of `entries`.
 export function managedBundleRoute(teams, entry, teamId, bundleTab = 'overview', location = null, entries = [entry]) {
   if (!entry?.managedId) return null
   const team = teams.find(candidate => candidate.id === teamId && candidate.bundles?.some(bundle => bundle.id === entry.managedId))
@@ -31,9 +29,8 @@ export function managedBundleRoute(teams, entry, teamId, bundleTab = 'overview',
     teams, known.map(bundle => ({ id: bundle.managedId, slug: bundle.slug })))
 }
 
-// Where a route for the open bundle puts its Code tab, for a rewrite to keep:
-// the file shown, by number, with its marked lines, or, while the sources
-// load, those a link asked for (one asked by path has no number till then).
+// The Code tab's file shown, by number, with its marked lines; while the
+// sources load, those a link asked for (one asked by path has no number yet).
 export function managedCodeLocation(state, tab = state.bundleDetailsTab) {
   if (tab !== 'code') return null
   const request = state.bundleCodeFileRequest
@@ -50,9 +47,8 @@ export function managedCodeLocation(state, tab = state.bundleDetailsTab) {
   return { file, line: target.line, ...(target.end > target.line ? { endLine: target.end } : {}) }
 }
 
-// Where a route for the open bundle puts its Compare tab: what it compares
-// with (`state.bundleCompare`) and its mode, while Compare still offers it
-// (a refreshed catalogue can move either bundle to another repository).
+// The Compare tab's target and mode, while Compare still offers it (a
+// refreshed catalogue can move either bundle to another repository).
 export function managedCompareLocation(state, tab = state.bundleDetailsTab) {
   const compare = state.bundleCompare
   if (tab !== 'compare' || !compare?.target || compare.bundle !== state.selectedBundle) return null
@@ -67,15 +63,11 @@ export function managedCompareLocation(state, tab = state.bundleDetailsTab) {
   return { compareId: target.managedId, ...compareModeField(compare.mode) }
 }
 
-// The open bundle's tab location, whichever tab names one (Code, Compare,
-// Review), Review's with how its diff is drawn (reviewView).
 export function managedTabLocation(state, tab = state.bundleDetailsTab) {
   const location = tabLocation(state, tab)
   return tab === 'review' ? { ...location, ...reviewView(state) } : location
 }
 
-// What a tab's location names of what it shows: Review's, the review asked
-// for (`state.npmReview`), which keeps none of how its diff is drawn.
 function tabLocation(state, tab) {
   const npm = state.bundles?.find(entry => entry.integrity === state.selectedBundle)?.npm
   const review = state.npmReview?.bundle === state.selectedBundle ? state.npmReview : null
@@ -95,10 +87,8 @@ function tabLocation(state, tab) {
 }
 
 // Tab clicks change state before persisting their route: the comparison
-// carried across, a started review keeping its base. Compare with nothing
-// yet starts from Review's version of the same package, else `picked(npm)`'s
-// (the version the package's risk compared with, npm-risk.js `oldVersion`,
-// or null). Review starts from none it doesn't resume.
+// carries across and a started review keeps its base. Compare with nothing
+// yet starts from Review's version, else `picked(npm)`'s.
 export function prepareNpmReviewTab(state, tab, picked = () => null) {
   const npm = state.bundles?.find(entry => entry.integrity === state.selectedBundle)?.npm
   if (!npm || tab === state.bundleDetailsTab) return

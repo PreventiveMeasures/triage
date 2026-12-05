@@ -2,7 +2,7 @@
    over dialog-base.css and dialog-severity.css. Wide for three columns. */
 dialog { max-width: 720px; width: min(94vw, 720px); }
 
-header h3 { margin: 0 0 .25rem; }  /* tighter than base */
+header h3 { margin: 0 0 .25rem; }
 header p {
   margin: 0 0 .75rem; color: var(--muted); font-size: .82rem;
 }

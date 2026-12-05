@@ -1,11 +1,6 @@
-// How big an npm package is by each measure its Overview gives
-// (render-bundle.js renderNpmPackageOverview): tiny, small, medium, large or
-// gigantic, from the bounds below which it is each of the first four. Files,
-// lines of code and bytes are of what it holds beyond the files every package
-// has (npm-overview.js npmFilesRead), in steps of eight times that agree
-// with each other for a file of about 130 lines and 5 KiB, about 40 bytes a
-// line, as npm's packages run: a file or two is tiny, lodash's thousand-odd
-// files, 40,000 lines and 1.3 MiB are large.
+// How big an npm package is by each Overview measure, below each bound one of the first four
+// classes. Bounds step by 8x and agree for a file of ~130 lines and 5 KiB, counting only what
+// it holds beyond the files every package has: lodash's 1.3 MiB is large.
 import { html } from 'lit'
 
 const KIB = 1024, MIB = 1024 * KIB

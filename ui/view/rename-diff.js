@@ -1,57 +1,32 @@
-// Compare's diff of a JavaScript file minified on both sides with renamed
-// names hidden, worked out by the server from both files pretty-printed, the
-// old given the new one's names (server-managed/rename-diff.ts; it checks its
-// own diff), whitespace changes shown and hidden both. A comparison's pairs
-// come in one request, a line each, the first time one is wanted; a pair it
-// brought none of, or the file a view shows first meanwhile, is asked for
-// alone, by both paths and hashes. A diff is taken once it names the two
-// files asked about and, as the copies it was worked out from, the two the
-// view draws. The last few comparisons' are kept, for either setting.
+// Compare's diff of a minified JavaScript file with renamed names hidden, worked out by the
+// server from both sides pretty-printed (server-managed/rename-diff.ts). A comparison's pairs
+// come in one request; a pair it lacks, or one the view shows first meanwhile, is asked alone.
 import { computeFileHash } from '@preventive/report'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleRenameDiff, fetchBundleRenameDiffs, fetchNpmRenameDiff, fetchNpmRenameDiffs } from './client-managed.js'
 import { aborted, evict, failureOf, later, limiter, retryWait, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
-// Comparisons whose diffs are kept, the one read last last, each holding
-// every pair of its files diffed so far.
 const KEPT_COMPARISONS = 2
-// Diffs asked for alone are asked as many at once as the server works out
-// (server-managed/rename-diff.ts), the rest waiting their turn; one the
-// server kept comes back at once.
+// As many at once as the server works out.
 const inTurn = limiter(2)
-// Diffs coming close together are told to the view that asked at once.
+// Diffs coming close together are told to the view at once.
 const tell = teller(30)
 
-// What an answer not shaped as the server answers, for other files than those
-// asked about, or of other copies than those drawn, is told as.
+// For an answer misshapen, of other files than asked about, or of other copies than drawn.
 const MISMATCH = "The server's diff doesn't match this file as shown."
 
-// Whether the server can diff a comparison's files: both a managed bundle's,
-// or both a version's of one npm package as npm has it, neither as a pnpm
-// patch changes it (`npmPatch`, npm-package.js loadPatchedNpmVersion), whose
-// files the registry's are not.
+// Both managed bundles, or two versions of one npm package as the registry has them: a pnpm
+// patch (`npmPatch`) changes files the server doesn't have.
 export const renameDiffable = (base, other) => !!(base?.managedId && other?.managedId)
   || (!!base?.npm && !!other?.npm && !base.npmPatch && !other.npmPatch && base.npm.name === other.npm.name)
 
-// Comparisons by both sides' integrity: `diffs` by both files' paths, each
-// `{ status: 'loading' }`, `{ status: 'ready', before, reason, reads, assumed,
-// copies, settings }` (the old side as diffed, why its names are its own where
-// they could not be given safely, the properties through which either side
-// reads names, what a script's top-level name renamed was taken as its own
-// for, the hashes of the copies it was worked out from, and with whitespace
-// changes shown and hidden, `{ status: 'ready', before, blocks, marks,
-// reason, reads, assumed }` as a view reads it: the change blocks, and the blocks of
-// the diff of the files as they are that differ in renamed names alone), or
-// `{ status: 'error', message, retry }`, `retry` where asking again may
-// succeed, then `until` when; `tries` the failures before, for how long
-// until then. `notify`, the view that last asked; `ended` once its request
-// ended, and `rest`, the failure every pair it brought none of has where it
-// failed, asked for again a while after where that may succeed.
+// Comparisons by both sides' integrity: `diffs` by both paths, each loading, ready (with
+// `copies`, the hashes it was worked out from, and `settings`, as a view reads it with
+// whitespace shown and hidden) or an error; `rest` the failure of pairs the request lacked.
 const comparisons = new Map()
 
-// An answer as the server shapes it, as a diff kept: null for one shaped
-// otherwise, or naming other files than `hash` and `otherHash`.
+// An answer as a diff kept: null where misshapen or of other files than `hash` and `otherHash`.
 function readAnswer(answer, hash, otherHash) {
   const { before, reason, reads, assumed, prettyHash, otherPrettyHash, ignoringWhitespace } = answer ?? {}
   const sets = [answer, ignoringWhitespace].map(set => (Array.isArray(set?.blocks) && Array.isArray(set.marks) ? { blocks: set.blocks, marks: set.marks } : null))
@@ -65,9 +40,8 @@ function readAnswer(answer, hash, otherHash) {
 
 const fileHash = (details, path, text) => details.fileHashes?.get(path) ?? computeFileHash(text)
 
-// A failure that may pass (the server busy, a timeout), given when it is
-// asked again (`until`), counting `tries`, the view that last asked painted
-// again then.
+// A failure that may pass (the server busy, a timeout): due again after a wait growing with
+// `tries`, the view repainted then.
 function due(comparison, failure, tries = 0) {
   const wait = retryWait(tries)
   Object.assign(failure, { until: Date.now() + wait, tries: tries + 1 })
@@ -75,31 +49,24 @@ function due(comparison, failure, tries = 0) {
   return failure
 }
 
-// Every pair a comparison's view diffs with renamed names hidden, in one
-// request: each kept as it comes, where it names its two sides' files as they
-// are and the pair has none yet but one asked for alone meanwhile (a failure
-// keeps its own wait), unless asked for again while it was read, which leaves
-// the pair to that newer ask; and one the server couldn't diff now, as it was
-// busy, left to be asked for alone once this ends; where the request failed,
-// what every pair it brought none of has, the comparison asked for again a
-// while after where that may succeed.
+// Every pair of a comparison in one request, each kept as it comes unless the pair has an
+// answer already or was asked again meanwhile; one the server was too busy for is left to be
+// asked alone once this ends.
 async function loadComparison(key, comparison, base, other, scope) {
   let rest = null
   try {
     const line = async ({ path, otherPath, hash, otherHash, status, message, ...answer }) => {
       if (typeof path !== 'string' || typeof otherPath !== 'string') return
       const pair = `${path}\0${otherPath}`
-      // The pair as it was when this came: none yet, or one asked for alone, on its way.
       const found = comparison.diffs.get(pair)
       if ((found?.status ?? 'loading') !== 'loading') return
       const [olds, news] = [bundleFilesAsMap(base).get(path), bundleFilesAsMap(other).get(otherPath)]
       const diff = message === undefined
         ? typeof olds === 'string' && typeof news === 'string' && readAnswer({ ...answer, hash, otherHash }, await fileHash(base, path, olds), await fileHash(other, otherPath, news))
         : !retryable(status) && { status: 'error', message, retry: false }
-      // Asked for again while this was read, the pair is the newer ask's to answer.
+      // Asked again while this was read, the pair is the newer ask's to answer.
       if (!diff || comparison.diffs.get(pair) !== found) return
-      // In place of one asked for alone again, its failures before carried on.
-      diff.tries = comparison.diffs.get(pair)?.tries
+      diff.tries = found?.tries
       comparison.diffs.set(pair, diff)
       tell(comparison.notify)
     }
@@ -118,7 +85,6 @@ async function loadComparison(key, comparison, base, other, scope) {
   evict(comparisons, KEPT_COMPARISONS, ended => ended.ended)
 }
 
-// One pair asked for alone, kept with its comparison's.
 async function load(comparison, pair, asked, base, basePath, before, other, path, after) {
   let next
   try {
@@ -142,22 +108,12 @@ async function load(comparison, pair, asked, base, basePath, before, other, path
   tell(comparison.notify)
 }
 
-// A file's diff with renamed names hidden, whitespace changes shown or hidden
-// as `ignoreWhitespace` asks, `basePath` and `before` its base side's path and
-// text, `path` and `after` the other's: its comparison's asked for the first
-// time one of them is wanted, and the file alone where its comparison's came
-// without it, or while they come where the view shows it first (`alone`),
-// `notify` called once it comes. Taken only where the copies it was worked
-// out from are those the view draws, as `drawn` names them (their hashes),
-// its blocks else of other lines: told as an error then, asked for again
-// alone a while after. A text other than its side's file, as Compare shows
-// one side's for both where an importer was captured on one, has none. A
-// comparison within a reason `scope` (bundle-comparison.js) has its pairs
-// found within it, apart from the whole bundles'.
+// A file's diff with renamed names hidden, `notify` called once it comes; asked alone where
+// its comparison's came without it, or while they come (`alone`). Taken only where worked
+// out from the copies the view draws (`drawn`, their hashes); a text not its side's has none.
 export function renameDiff(base, basePath, before, other, path, after, ignoreWhitespace, notify, drawn, alone = false, scope = '') {
   const key = `${base.integrity}\0${other.integrity}\0${scope}`
-  // One whose request failed for a reason that may have passed is asked for
-  // again once due, the pairs it brought kept.
+  // One whose request failed for a reason that may have passed is asked again once due.
   const comparison = touch(comparisons, key, KEPT_COMPARISONS, ended => ended.ended, was => {
     const made = { diffs: was?.diffs ?? new Map(), notify: null, ended: false, rest: null, tries: was?.rest?.tries }
     loadComparison(key, made, base, other, scope)
@@ -169,10 +125,8 @@ export function renameDiff(base, basePath, before, other, path, after, ignoreWhi
   let diff = comparison.diffs.get(pair)
   if (!diff && !comparison.ended && !alone) return { status: 'loading' }
   if (!diff && comparison.rest) return comparison.rest
-  // Worked out from the copies drawn, it is taken, the failures before it
-  // forgotten, so one after starts its wait anew; from others (printed again
-  // since, as a formatter changed), asked for again alone, as a failure that
-  // may pass is, its wait growing while the server answers so.
+  // From other copies than drawn (a formatter changed since), asked again alone as a failure
+  // that may pass is.
   if (diff?.status === 'ready') {
     if (diff.copies[0] === drawn?.[0] && diff.copies[1] === drawn?.[1]) {
       diff.tries = 0
@@ -181,7 +135,6 @@ export function renameDiff(base, basePath, before, other, path, after, ignoreWhi
     diff = due(comparison, { status: 'error', message: MISMATCH, retry: true }, diff.tries)
     comparison.diffs.set(pair, diff)
   }
-  // One that failed for a reason that may have passed, asked again once due.
   if (diff && !(diff.status === 'error' && diff.until !== undefined && Date.now() >= diff.until)) return diff
   const asked = { status: 'loading', tries: diff?.tries }
   comparison.diffs.set(pair, asked)
@@ -189,9 +142,8 @@ export function renameDiff(base, basePath, before, other, path, after, ignoreWhi
   return asked
 }
 
-// Turned back on, "Hide renamed names" asks again for diffs that failed for a
-// reason that may have passed: a comparison's all again, where its request
-// failed so.
+// "Hide renamed names" turned back on: diffs that failed for a reason that may have passed
+// are asked again.
 export function retryRenameDiffs() {
   for (const [key, comparison] of comparisons) {
     if (comparison.rest?.retry) comparisons.delete(key)

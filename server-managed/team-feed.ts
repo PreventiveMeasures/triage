@@ -127,10 +127,9 @@ async function serveFeed(res: ServerResponse, deps: ManagedHttpDeps, read: (publ
   res.once('close', close)
   const deadline = setTimeout(close, lifetimeMs)
   const stopped = () => controller.signal.aborted || res.destroyed || deps.isShuttingDown()
-  // Notifications carry no annotation bodies, finding IDs, or global cursors.
-  // The catalog's opaque version, and a focused team's annotation revision's
-  // digest, let clients reuse an identical REST snapshot; every connection
-  // still confirms current access, including after reconnects.
+  // Notifications carry no annotation bodies, finding IDs, or global cursors:
+  // opaque revisions let clients reuse an identical REST snapshot, and every
+  // connection still confirms current access, including after reconnects.
   function write(frame: string): boolean {
     if (stopped()) return false
     if (res.write(frame)) return true

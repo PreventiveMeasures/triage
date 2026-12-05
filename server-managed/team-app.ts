@@ -1,22 +1,6 @@
-// Whether each team's sidebar entry opens collapsed to its App findings,
-// decided before the catalog is sent so the first paint is already final. A
-// team is classified from the same filtered, published workspace its view
-// loads. Results are keyed by the catalog's own content keys: an unchanged
-// catalog reuses them, and every change that can move a result also changes
-// the catalog revision that clients refresh on.
-//
-// The same read names the reports a restricted reader would find nothing in:
-// under -deps or -security the catalog leaves those out of the team's list.
-// Readers with both permissions keep every report, empty or not.
-//
-// A team that is not App also says how many of its reports open in App mode
-// on their own, and its findings for the badge it collapses to. None is as
-// uniform as an App team, and collapses like one. A team mixing App and non-App
-// reports stays expanded, and so does one whose reports each open as App but
-// whose combined workspace does not (contradicting verdicts): it has App
-// findings, and only expanded does it show that they fail to combine. A report
-// that opens as App alone holds its team off with none of its findings
-// (common/managed/team-app.js), so nothing else keeps such reports apart.
+// Whether each team's sidebar entry opens collapsed to its App findings, decided
+// before the catalog is sent so the first paint is final. Keyed by catalog content
+// keys, so every change that can move a result also changes the catalog revision.
 import type { TeamAppMetadata } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot, UserTeam } from './db.ts'
@@ -26,8 +10,8 @@ import { teamAppSummaryKey } from './team-app-summaries.ts'
 import { eachOf } from './queue.ts'
 
 export type { TeamAppMetadata }
-// Its App classification, the reports a restricted reader finds nothing in,
-// and how many findings each report shows its reader (`findings`, by its ID).
+// `empty`: reports a -deps or -security reader would find nothing in, left out of
+// their list; `findings`: how many each report shows its reader, by ID.
 export interface TeamWorkspaceSummary { app: TeamAppMetadata; empty: readonly string[]; findings?: Readonly<Record<string, number>> }
 const NO_APP: TeamWorkspaceSummary = { app: { appMode: false }, empty: [] }
 
@@ -87,7 +71,6 @@ function readSummary(text: string): TeamWorkspaceSummary | null {
   } catch { return null }
 }
 
-// One worked out, remembered and stored for every instance.
 async function settle(db: ManagedDb, key: string, summary: TeamWorkspaceSummary): Promise<TeamWorkspaceSummary> {
   remember(db, key, summary)
   try { await db.setTeamAppSummary(teamAppSummaryKey(key), JSON.stringify(summary), Date.now()) } catch (error) {
@@ -96,12 +79,9 @@ async function settle(db: ManagedDb, key: string, summary: TeamWorkspaceSummary)
   return summary
 }
 
-// Null when the team cannot be classified right now: its catalog went stale,
-// the access snapshot is gone, or storage failed. The sidebar then keeps the
-// team expanded and lists every report, and a later catalog asks again.
-// Oversized and unreadable workspaces never have an App view, so they are
-// remembered as such, hiding nothing. One kept in memory, or stored (`read`,
-// where the caller has not asked already), is not worked out again.
+// Null when the team can't be classified now (stale catalog, gone snapshot,
+// storage failure): it stays expanded and a later catalog asks again. Oversized
+// and unreadable workspaces never have an App view, so are remembered as such.
 async function classify(db: ManagedDb, store: BlobStore, key: string, team: UserTeam,
   snapshot: () => Promise<TeamReportAccessSnapshot | null>, read = true): Promise<TeamWorkspaceSummary | null> {
   const cached = caches.get(db)?.get(key)
@@ -120,7 +100,6 @@ async function classify(db: ManagedDb, store: BlobStore, key: string, team: User
     // other content or access of them: what is read now is no workspace of
     // its key, so nothing is kept under it.
     if (!access?.teamId || access.reports.length !== keys.size || access.reports.some(report => access.catalogKeys?.[report.id] !== keys.get(report.id))) return null
-    // Worked out as the workspace is built (team-reports.ts).
     return settle(db, key, await loadTeamSummary(db, store, access))
   })().catch((error: unknown) => {
     if (error instanceof TeamReportsError && [413, 422].includes(error.status)) return settle(db, key, NO_APP)
@@ -146,8 +125,7 @@ export async function teamAppStates(db: ManagedDb, store: BlobStore, sessionId: 
   known: ReadonlyMap<string, TeamWorkspaceSummary | null> = new Map()): Promise<Map<string, TeamWorkspaceSummary | null>> {
   const states = new Map(known)
   const missing = [...new Map(teams.map(team => [teamAppKey(team), team])).entries()].filter(([key]) => !states.has(key))
-  // Those kept in no memory of this instance's are read of the database at
-  // once, in one statement.
+  // Every key not in this instance's memory is read in one statement.
   const unknown = missing.filter(([key, team]) => !caches.get(db)?.has(key) && published(team).length > 0).map(([key]) => key)
   for (const [key, summary] of unknown.length > 0 ? await storedSummaries(db, unknown) : []) remember(db, key, summary)
   await eachOf(missing, CLASSIFY_CONCURRENCY, async ([key, team]) => {

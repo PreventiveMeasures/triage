@@ -1,10 +1,6 @@
-// A team's icon: the avatar of a GitHub organization owning one of the
-// team's repositories, chosen on Manage → Teams (POST /api/admin/teams/set-icon),
-// or none, the default icon. A user's own account is never offered: only
-// owners GitHub tells are organizations. The organization is kept by its
-// numeric id, which survives a rename, and its login as it was when chosen.
-// The icon stays until it is changed, though the team's repositories change.
-// Its avatar is served as `/api/avatar/org-<id>` (http.ts).
+// A team's icon: the avatar of an organization owning one of its repositories
+// (never a user account), kept by numeric id, which survives a rename, and
+// served as `/api/avatar/org-<id>` (http.ts).
 import type { ManagedConfig } from './config.ts'
 import type { SelectedRepo, TeamIcon } from './db-methods.ts'
 import { accountOf } from './github-accounts.ts'
@@ -14,22 +10,17 @@ import { LOGIN } from './github-values.ts'
 import { eachOf } from './queue.ts'
 import { currentMetadata } from './repository-browser.ts'
 
-// The organizations a team may show, by login, and the owners of its
-// repositories GitHub could not be asked about, by their names' owner.
+// `unchecked`: owners of the team's repositories GitHub could not be asked about.
 export interface TeamIconChoices { organizations: TeamIcon[]; unchecked: string[] }
 
-// What `/api/avatar/org-<id>` names: an organization by its id.
 export const ORGANIZATION_AVATAR = /^org-([1-9]\d{0,11})$/u
-// A GitHub login, as a team's icon is asked for by (no App's `[bot]`).
 export const isOrganizationLogin = (value: unknown): value is string => typeof value === 'string' && LOGIN.test(value) && !value.endsWith('[bot]')
 
 const ownerOf = (fullName: string) => fullName.split('/', 1)[0]!.toLowerCase()
 const GITHUB_REQUESTS_AT_ONCE = 4
 
-// The organizations owning `repos` (a team's), each once, sorted by login, as
-// GitHub tells each repository's owner now, one renamed or transferred since
-// included (currentMetadata); and the owners, as the repositories are named,
-// of those GitHub could not be asked about, past any it told of.
+// Owners are read as GitHub tells them now, so renamed or transferred
+// repositories count under their current owner (currentMetadata).
 export async function teamOrganizations(config: ManagedConfig, repos: readonly SelectedRepo[], fetchImpl: typeof fetch): Promise<TeamIconChoices> {
   const told = await eachOf([...repos], GITHUB_REQUESTS_AT_ONCE, async (repo) => {
     try {

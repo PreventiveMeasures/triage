@@ -1,6 +1,4 @@
-/* Shared by `<finding-card>` and `<finding-row>`: the severity badges,
-   the comment / fix / flag / copy marks and the triage menu, which both
-   shadow roots render the same way. Each component lists this sheet
+/* Shared by `<finding-card>` and `<finding-row>`. Each lists this sheet
    ahead of its own, so a component rule still wins a tie. */
 
 /* Settled buckets dim when their bucket view is shown; in-progress is
@@ -29,10 +27,9 @@
   &.informational { background: var(--info); color: #fff; }
 }
 
-/* Corrected-severity dual badge (severityBadge() in render-finding.js):
-   the companion shows the OTHER severity plus a ▲/▼ glyph, so the
-   distinction never rests on color alone. The full / compact variants
-   stack it under the primary so the score column never widens. */
+/* The companion badge adds a ▲/▼ glyph, so the distinction never rests on
+   color alone. Full / compact variants stack it under the primary so the
+   score column never widens. */
 .badge-pair { display: inline-flex; align-items: center; gap: .25rem; }
 .badge-pair-full,
 .badge-pair-compact { flex-direction: column; gap: .15rem; }
@@ -64,10 +61,8 @@
   background: transparent; color: var(--muted); border: 1px dashed var(--border);
 }
 
-/* The GitHub mark after a location (and the card's `</>`): marks on a line
-   of text, muted until the pointer is on that mark. The hit zone spans the
-   line via a pseudo-element (padding would grow the line box); the two
-   marks split the gap between them. */
+/* Marks on a line of text, muted until pointed at. The hit zone spans the
+   line via a pseudo-element (padding would grow the line box). */
 :is(.code-preview-btn, .gh-ref-btn) {
   position: relative;
   padding: 0 .15rem;
@@ -228,10 +223,8 @@
   .badge-arrow, .badge-corr-mark, .badge-pre { color: #555 !important; }
 }
 
-/* W95 (styles/w95.css): these controls are Windows 95 buttons — each
-   raised on its own, sunk while pressed — and their labels drop the
-   all-caps and tracking, a severity named as a word. The document's
-   rules can't reach this root, so its own say so. */
+/* W95: these controls are raised Windows 95 buttons, sunk while pressed,
+   labelled without all-caps. The document's rules can't reach this root. */
 :host-context(body.theme-w95) {
   & *, & *::before, & *::after { letter-spacing: 0 !important; text-transform: none !important; }
   & .badge { border-radius: 0; text-transform: capitalize !important; }

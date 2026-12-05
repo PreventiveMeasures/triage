@@ -16,10 +16,9 @@ export function reportOwnSourceFiles(files) {
   return new Set(files.filter(file => !isModule(file)))
 }
 
-// Tableau 20, adjusted for legibility and ordered for maximum hue distance
-// between adjacent indices, so even 3-4 packages get distinct colors. The two
-// palettes share their hue order, so a package keeps its color across themes;
-// the light one is darker and more saturated to read on a light canvas.
+// Tableau 20, tuned for legibility and ordered so adjacent indices are far apart in hue (even
+// 3-4 packages differ). Both palettes share that order, so a package keeps its color across
+// themes; the light one is darker and more saturated to read on a light canvas.
 const PKG_PALETTE_DARK = [
   '#4e9af1', // blue
   '#f28e2b', // orange

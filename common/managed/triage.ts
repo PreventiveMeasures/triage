@@ -1,21 +1,12 @@
-// Per-finding triage annotations on a managed server — shared by the server
-// (which stores one row per finding id, validates the wire shape, and decides
-// per report which ids a viewer may read or write) and the managed client
-// (which mirrors entries into its local triage map). Keyed by finding id
-// alone, like that map: reports mostly repeat one another (a re-scan of the
-// same code carries the same finding ids), and a finding's triage is shared by
-// every report that carries it. A wire entry carries the four server-persisted
-// fields below, or is null for a cleared entry (the server's tombstone); the
-// client's `ignoredReports` deliberately does NOT ride this wire — the
-// per-report ignore is a client-local concept keyed by report name.
+// Per-finding triage annotations on a managed server, keyed by finding id alone:
+// a finding's triage is shared by every report that carries it. A wire entry is
+// null for a cleared one; the client-local `ignoredReports` never rides this wire.
 export type TriageBucket = 'inprogress' | 'fixed' | 'invalid' | 'deleted' | 'ignored'
 
 const TRIAGE_BUCKETS: readonly TriageBucket[] = ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored']
 
-// One finding's server-side triage entry (also the write shape — writes
-// replace the whole entry). Absent fields are unset; `flagged` is tri-state:
-// absent = never set, `true` = flagged, `false` = an explicit un-flag
-// tombstone that must round-trip (see client/state.ts TriageEntry).
+// Also the write shape: writes replace the whole entry. `flagged: false` is an
+// explicit un-flag tombstone that must round-trip, unlike an absent one.
 export type TriageEntryPatch = {
   color?: string
   triage?: TriageBucket
@@ -30,29 +21,22 @@ export type TriageEntryPatch = {
 export const MAX_TRIAGE_TEXT = 10_000
 export const MAX_TRIAGE_COLOR = 50
 
-// Caps on one write request as a whole — shared with the client, which batches
-// within them: entries per request, the finding-id length (real ids are 36-char
-// uuids), and the JSON body (the server's small default is too small for entry
-// batches, which carry free text).
+// Caps on one write request, which the client batches within; real finding ids
+// are 36-char uuids, and the server's default body limit is too small for free text.
 export const MAX_TRIAGE_ENTRIES = 200
 export const MAX_FINDING_ID = 100
 export const MAX_TRIAGE_BODY_BYTES = 262_144
 
-// The most trail events one history read returns (newest first). Retention is
-// the server's: everything is kept unless its TRIAGE_HISTORY_LIMIT says
-// otherwise.
+// The most trail events one history read returns (newest first).
 export const MAX_TRIAGE_HISTORY = 200
 
 export function isTriageBucket(x: unknown): x is TriageBucket {
   return typeof x === 'string' && (TRIAGE_BUCKETS as readonly string[]).includes(x)
 }
 
-// Coerce one wire entry (a request-body value) into a clean patch. `null`
-// means "clear the entry"; a malformed value (wrong type, unknown bucket,
-// over-cap string, non-boolean flagged) is 'invalid' so the endpoint 400s
-// rather than store garbage. Null/empty-string fields count as absent (an
-// absent field is cleared anyway under whole-entry replace); unknown keys are
-// ignored.
+// `null` clears the entry; a malformed value is 'invalid' so the endpoint 400s
+// rather than store garbage. Null/empty-string fields count as absent; unknown
+// keys are ignored.
 export function parseTriageEntryPatch(x: unknown): TriageEntryPatch | null | 'invalid' {
   if (x === null) return null
   if (typeof x !== 'object' || Array.isArray(x)) return 'invalid'

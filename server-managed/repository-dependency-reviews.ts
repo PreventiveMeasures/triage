@@ -1,16 +1,6 @@
-// A connected repository's dependency review, as an admin sets it, and the
-// reviews that pass its pull requests' dependencies (pull-dependency-reviews.ts).
-// Enabled, each package version its open pull requests' lockfiles lock needs
-// as many published reviews as `required`; those its lockfiles locked at
-// `since`, a commit (null for none), none; of the lockfiles it holds to
-// (`lockfiles`, lockfile-scope.ts), every one by default. It is in effect only where a team
-// that reviews dependencies has the repository, which is where reviews that
-// count are published, and not revoked: each reviewer's latest of a version
-// tells where they stand on it, a reject holding it unreviewed whatever
-// others passed it till they accept it again; and a reviewer standing on
-// accepting it passes it by a review of theirs that is full (every file
-// checked; a partial review counts for nothing yet) and accepting (Accept,
-// or Accept with nits).
+// A connected repository's dependency review, as an admin sets it: each version its open pull
+// requests' lockfiles (`lockfiles`) lock, but those locked at commit `since`, needs `required` full,
+// accepting, unrevoked reviews published to a team that reviews dependencies and has the repository.
 import type { ManagedSql } from './sql.ts'
 import { type LockfileScope, scopeText, storedScope } from './lockfile-scope.ts'
 import { reviewsIn, snapshotOf } from './dependency-reviews.ts'
@@ -21,16 +11,9 @@ export const REPOSITORY_DEPENDENCY_REVIEW_COLUMNS = [['dependency_review', 'INTE
 export const MAX_REQUIRED_REVIEWS = 10
 
 export interface RepoDependencyReview { enabled: boolean; required: number; since: string | null; lockfiles: LockfileScope }
-// A review published of the version it is of: its package, version and
-// npm's integrity of it, the patch it is of as patched (its hash, as a
-// lockfile names it), the version it was compared with (none for a whole package's),
-// who wrote it (`reviewer`, their id, else their login then), their login
-// as it was then (`login`), its verdict, whether it checked every file
-// (`full`), and when it was published. One compared with a version as a patch
-// changes it counts for none: what a pull request replaced isn't told by its
-// patch.
-// One made in a pull request's comments (`comment`) counts for it alone;
-// one published here has its `id`.
+// A published review: `patchHash` as a lockfile names a patch, `base*` the version it was compared
+// with (null for a whole package's), `reviewer` the author's id (else `login:` their login), `full`
+// whether it checked every file. One made in a pull request's comments (`comment`) counts for it alone.
 export interface PublishedReview {
   id?: string; package: string; version: string; integrity: string; patchHash?: string; basePackage: string | null; baseVersion: string | null
   reviewer: string; login: string; status: ReviewVerdict; full: boolean; time: number; comment?: true
@@ -43,11 +26,8 @@ export interface RepoReviewState extends Omit<RepoDependencyReview, 'enabled'> {
 // A package version whose published reviews are asked.
 export interface ReviewedVersionKey { name: string; version: string }
 
-// A reader's own unpublished review of a version (their draft, one a
-// comparison): its package, version, npm's integrity of it and its patch's
-// hash, the version it is compared with (none for a whole package's), and
-// how many files it gives a verdict (`checked`). One compared with a
-// version as a patch changes it is none a pull request's row reviews.
+// A reader's own unpublished review of a version, `base*` the version it is compared with (null
+// for a whole package's), `checked` how many files it gives a verdict.
 export interface DraftReview {
   package: string; version: string; integrity: string; patchHash?: string; basePackage: string | null; baseVersion: string | null; checked: number
 }
@@ -88,21 +68,30 @@ const COUNTING_TEAM = `t.hidden = 0 AND t.dependency_review = 1 AND EXISTS (
   SELECT 1 FROM managed_team_repo tr WHERE tr.team_id = t.id AND tr.repo_id = ?)`
 const VERSIONS_AT_ONCE = 250
 
-// The published and unrevoked reviews of `versions` in teams counting for
-// repository `repoId`, each with whether it is full, a couple of hundred
-// versions a query: those of their packages' and versions' found, the
-// versions asked alone kept, their files' reviews read of those alone.
-async function publishedReviews(db: ManagedSql, repoId: number, versions: ReviewedVersionKey[]): Promise<PublishedReview[]> {
-  const found: PublishedReview[] = []
+// `versions` VERSIONS_AT_ONCE at a time: their keys, and the names and version numbers to ask by,
+// which match more than the keys.
+function* versionBatches(versions: ReviewedVersionKey[]) {
   for (let at = 0; at < versions.length; at += VERSIONS_AT_ONCE) {
     const asked = versions.slice(at, at + VERSIONS_AT_ONCE)
-    const keys = new Set(asked.map(({ name, version }) => `${name}@${version}`))
-    const [names, numbers] = [[...new Set(asked.map(({ name }) => name))], [...new Set(asked.map(({ version }) => version))]]
+    yield {
+      keys: new Set(asked.map(({ name, version }) => `${name}@${version}`)),
+      names: [...new Set(asked.map(({ name }) => name))],
+      numbers: [...new Set(asked.map(({ version }) => version))],
+    }
+  }
+}
+const placeholders = (values: readonly unknown[]) => values.map(() => '?').join(',')
+
+// The published and unrevoked reviews of `versions` in teams counting for
+// repository `repoId`, each with whether it is full.
+async function publishedReviews(db: ManagedSql, repoId: number, versions: ReviewedVersionKey[]): Promise<PublishedReview[]> {
+  const found: PublishedReview[] = []
+  for (const { keys, names, numbers } of versionBatches(versions)) {
     const rows = (await db.prepare(`SELECT r.id, r.user_id AS userId, r.user_login AS userLogin, r.package, r.version, r.integrity, r.patch_hash AS patchHash,
         NULLIF(r.base_package, '') AS basePackage, NULLIF(r.base_version, '') AS baseVersion, r.files, r.status, r.published_at AS publishedAt
       FROM managed_dependency_review r
       WHERE r.ecosystem = 'npm' AND r.published_at IS NOT NULL AND r.revoked_at IS NULL AND r.status IS NOT NULL AND r.base_patch_hash = ''
-        AND r.package IN (${names.map(() => '?').join(',')}) AND r.version IN (${numbers.map(() => '?').join(',')})
+        AND r.package IN (${placeholders(names)}) AND r.version IN (${placeholders(numbers)})
         AND EXISTS (SELECT 1 FROM managed_dependency_review_team rt JOIN managed_team t ON t.id = rt.team_id
           WHERE rt.review_id = r.id AND ${COUNTING_TEAM})`).all(...names, ...numbers, repoId) as
       { id: string; userId: string | null; userLogin: string; package: string; version: string; integrity: string; patchHash: string
@@ -110,7 +99,7 @@ async function publishedReviews(db: ManagedSql, repoId: number, versions: Review
       .filter(row => keys.has(`${row.package}@${row.version}`))
     if (rows.length === 0) continue
     const read = await db.prepare(`SELECT review_id AS reviewId, file, status FROM managed_dependency_file_review
-      WHERE review_id IN (${rows.map(() => '?').join(',')})`).all(...rows.map(row => row.id)) as { reviewId: string; file: string; status: ReviewVerdict | null }[]
+      WHERE review_id IN (${placeholders(rows)})`).all(...rows.map(row => row.id)) as { reviewId: string; file: string; status: ReviewVerdict | null }[]
     const entries = Map.groupBy(read, entry => entry.reviewId)
     for (const row of rows) {
       // A snapshot of paths alone, before non-text files were told, can't be full.
@@ -124,21 +113,16 @@ async function publishedReviews(db: ManagedSql, repoId: number, versions: Review
   return found
 }
 
-// `user`'s own drafts of `versions`, a couple of hundred versions a query,
-// as publishedReviews reads published ones, each with how many files it
-// gives a verdict: those against a version as a patch changes it left out.
+// `user`'s own drafts of `versions`, but those against a version as a patch changes it.
 async function draftReviews(db: ManagedSql, user: string, versions: ReviewedVersionKey[]): Promise<DraftReview[]> {
   const found: DraftReview[] = []
-  for (let at = 0; at < versions.length; at += VERSIONS_AT_ONCE) {
-    const asked = versions.slice(at, at + VERSIONS_AT_ONCE)
-    const keys = new Set(asked.map(({ name, version }) => `${name}@${version}`))
-    const [names, numbers] = [[...new Set(asked.map(({ name }) => name))], [...new Set(asked.map(({ version }) => version))]]
+  for (const { keys, names, numbers } of versionBatches(versions)) {
     const rows = await db.prepare(`SELECT r.package, r.version, r.integrity, r.patch_hash AS patchHash, NULLIF(r.base_package, '') AS basePackage,
         NULLIF(r.base_version, '') AS baseVersion,
         (SELECT COUNT(DISTINCT e.file) FROM managed_dependency_file_review e WHERE e.review_id = r.id AND e.status IS NOT NULL) AS checked
       FROM managed_dependency_review r
       WHERE r.user_id = ? AND r.ecosystem = 'npm' AND r.published_at IS NULL AND r.base_patch_hash = ''
-        AND r.package IN (${names.map(() => '?').join(',')}) AND r.version IN (${numbers.map(() => '?').join(',')})`).all(user, ...names, ...numbers) as
+        AND r.package IN (${placeholders(names)}) AND r.version IN (${placeholders(numbers)})`).all(user, ...names, ...numbers) as
       { package: string; version: string; integrity: string; patchHash: string; basePackage: string | null; baseVersion: string | null; checked: number | string }[]
     for (const row of rows) {
       if (!keys.has(`${row.package}@${row.version}`)) continue
@@ -164,7 +148,7 @@ export function repositoryDependencyReviewMethods(db: ManagedSql): RepositoryDep
     repoDependencyReview: readSetting,
     async getRepoDependencyReviews(repoIds) {
       if (repoIds.length === 0) return new Map()
-      const rows = await db.prepare(`SELECT ${columns} FROM managed_selected_repo WHERE repo_id IN (${repoIds.map(() => '?').join(',')})`).all(...repoIds) as SettingRow[]
+      const rows = await db.prepare(`SELECT ${columns} FROM managed_selected_repo WHERE repo_id IN (${placeholders(repoIds)})`).all(...repoIds) as SettingRow[]
       return new Map(rows.map(row => [row.repoId, setting(row)]))
     },
     async listRepoReviewTeams() {
@@ -181,26 +165,23 @@ export function repositoryDependencyReviewMethods(db: ManagedSql): RepositoryDep
       const { changes } = await db.prepare(`UPDATE managed_selected_repo SET ${set.map(([column]) => `${column} = ?`).join(', ')} WHERE repo_id = ?`)
         .run(...set.map(([, value]) => value), repoId)
       if (Number(changes) === 0) return null
-      return setting(await db.prepare(`SELECT ${columns} FROM managed_selected_repo WHERE repo_id = ?`).get(repoId) as SettingRow)
+      return readSetting(repoId)
     },
     async listRepoReviewers(repoId, users) {
       if (users.length === 0) return new Set()
       const rows = await db.prepare(`SELECT DISTINCT u.id FROM managed_user u JOIN managed_team t ON t.hidden = 0
-        WHERE u.id IN (${users.map(() => '?').join(',')}) AND ${reviewsIn(true)} AND ${COUNTING_TEAM}`).all(...users, repoId) as { id: string }[]
+        WHERE u.id IN (${placeholders(users)}) AND ${reviewsIn(true)} AND ${COUNTING_TEAM}`).all(...users, repoId) as { id: string }[]
       return new Set(rows.map(row => row.id))
     },
     async changedReviewVersions(repoIds, since, versions) {
       if (repoIds.length === 0) return []
       const found = new Map<string, ReviewedVersionKey>()
-      for (let at = 0; at < versions.length; at += VERSIONS_AT_ONCE) {
-        const asked = versions.slice(at, at + VERSIONS_AT_ONCE)
-        const keys = new Set(asked.map(({ name, version }) => `${name}@${version}`))
-        const [names, numbers] = [[...new Set(asked.map(({ name }) => name))], [...new Set(asked.map(({ version }) => version))]]
+      for (const { keys, names, numbers } of versionBatches(versions)) {
         const rows = await db.prepare(`SELECT DISTINCT r.package AS name, r.version FROM managed_dependency_review r
           WHERE r.ecosystem = 'npm' AND r.published_at IS NOT NULL AND (r.published_at >= ? OR r.shared_at >= ? OR r.revoked_at >= ?)
-            AND r.package IN (${names.map(() => '?').join(',')}) AND r.version IN (${numbers.map(() => '?').join(',')})
+            AND r.package IN (${placeholders(names)}) AND r.version IN (${placeholders(numbers)})
             AND EXISTS (SELECT 1 FROM managed_dependency_review_team rt JOIN managed_team t ON t.id = rt.team_id JOIN managed_team_repo tr ON tr.team_id = t.id
-              WHERE rt.review_id = r.id AND t.hidden = 0 AND t.dependency_review = 1 AND tr.repo_id IN (${repoIds.map(() => '?').join(',')}))`)
+              WHERE rt.review_id = r.id AND t.hidden = 0 AND t.dependency_review = 1 AND tr.repo_id IN (${placeholders(repoIds)}))`)
           .all(since, since, since, ...names, ...numbers, ...repoIds) as ReviewedVersionKey[]
         for (const row of rows) if (keys.has(`${row.name}@${row.version}`)) found.set(`${row.name}@${row.version}`, row)
       }

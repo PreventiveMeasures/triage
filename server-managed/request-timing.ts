@@ -1,10 +1,6 @@
-// Where a request's time goes, told back in its Server-Timing header, which
-// DevTools shows beside the request: the database's statements and the time
-// spent in its operations (sql.ts), new pooled connections and their
-// handshakes (db-neon.ts), GitHub's calls (github-requests.ts githubJson), and
-// the whole, from the handler's start to its answer's head; an instance's
-// first request marked cold. Counts and durations alone, nothing of what was
-// asked; a streamed answer's head tells what was known as it was written.
+// A request's Server-Timing header (shown in DevTools): DB statements and time,
+// new pooled connections, GitHub calls, the total and a cold start. Counts and
+// durations only; a streamed response reports what was known at its head.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ServerResponse } from 'node:http'
 
@@ -19,8 +15,7 @@ interface Timing {
 const requests = new AsyncLocalStorage<Timing>()
 let served = false
 
-// `work` timed, its response's head carrying what it spent where; a test's
-// stand-in for a response, not a ServerResponse, is left as it is.
+// A test's stand-in for a response, not a ServerResponse, is left as it is.
 export function runTimed<T>(res: ServerResponse, work: () => T): T {
   const timing: Timing = { started: performance.now(), cold: !served, statements: 0, db: 0, dbMs: 0, conn: 0, connMs: 0, gh: 0, ghMs: 0 }
   served = true
@@ -34,7 +29,6 @@ export function runTimed<T>(res: ServerResponse, work: () => T): T {
   return requests.run(timing, work)
 }
 
-// `work`, its time counted as `kind`'s where a request is timed.
 export async function timed<T>(kind: 'db' | 'conn' | 'gh', work: () => Promise<T>): Promise<T> {
   const timing = requests.getStore()
   if (!timing) return work()
@@ -45,7 +39,6 @@ export async function timed<T>(kind: 'db' | 'conn' | 'gh', work: () => Promise<T
   }
 }
 
-// A statement sent to the database, where a request is timed.
 export function countStatement(): void {
   const timing = requests.getStore()
   if (timing) timing.statements++

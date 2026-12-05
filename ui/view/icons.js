@@ -1,8 +1,6 @@
 // Inline SVG glyphs used on more than one surface, as raw strings: Lit
-// templates wrap them with `appMarkup` (markup.js), and the drop zone's
-// static supported-formats list gets them through `trustedHTML`
-// (drop-supported-icons.js). The report-bucket stickers are
-// file-display.js's.
+// templates wrap them with `appMarkup` (markup.js), static markup with
+// `trustedHTML`.
 
 // Claude mark shared by report stickers, the Claude Code action, the
 // Anthropic provider icon and Claude's agent mark. Coordinates match the
@@ -46,10 +44,8 @@ export const RISK_ICON_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" fi
 // Manage glyph shared by the sidebar action and the managed landing button.
 export const MANAGE_ICON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
 
-// A links file: two chain links, holding two findings together — stroked
-// like the bundle and workspace glyphs, as it is another kind of artifact
-// than the filled report stickers. The workspace row's share button
-// (sidebar.js) is an 11px action; this is a 14px row identity.
+// A links file: two chain links, stroked like the bundle and workspace glyphs
+// as another kind of artifact than the filled report stickers.
 export const LINKS_ICON_SVG = '<svg class="file-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14"/><path d="M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14"/></svg>'
 
 // Scan and report glyphs shared by setup, management, and landing actions.

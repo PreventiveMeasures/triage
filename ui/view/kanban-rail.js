@@ -1,38 +1,21 @@
-// `<kanban-rail>` — the finding dialog's same-column rail, drawn a screen
-// at a time: a column holds thousands of findings, and building all their
-// cards was most of the dialog's wait. The cards in view and a screen
-// either side are drawn, two spacers standing in for the rest.
-//
-// The spacers need the cards' heights, which wrap with their titles: a
-// drawn card is measured and kept, an undrawn one guessed at the average.
-// A wrong guess comes right as the card draws, and the rail puts the card
-// the reader was looking at back where it was — by hand, as Safari has no
-// scroll anchoring and findings.css turns the others' off here. It keeps
-// the open finding's card in view, nearest, as `scrollIntoView` would were
-// the card drawn.
-//
-// The host is the scroller, in light DOM so the page's card styles and
-// click delegates (events.js `[data-kanban-select]`) reach the cards.
-// `renderItem` gives each item exactly one element.
+// `<kanban-rail>`: the finding dialog's same-column rail, virtualized as a
+// column holds thousands of findings. Undrawn cards' heights are guessed at the
+// measured average; the rail anchors scroll by hand, as Safari has none.
 import { LitElement, html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 
-// A card's height before any has been measured.
 const FIRST_GUESS = 48
-// Measure-and-redraw passes in a row before the rail stops trying to
-// cover its view. Each pass draws with better guesses than the last, so
-// two settle it; the cap only guards against heights that keep changing.
+// Measure-and-redraw passes before giving up covering the view; two settle
+// it, the cap guards against heights that keep changing.
 const MAX_PASSES = 4
 
-// Each item's top, and after the last, the list's height: item `i`
-// runs from `tops[i]` to `tops[i + 1]`.
+// Item `i` runs from `tops[i]` to `tops[i + 1]`; the last entry is the list's height.
 export function itemTops(count, heightOf) {
   const tops = new Float64Array(count + 1)
   for (let i = 0; i < count; i++) tops[i + 1] = tops[i] + heightOf(i)
   return tops
 }
 
-// The item at `y`: the first that reaches below it, clamped to the list.
 export function indexAt(tops, y) {
   let lo = 0
   let hi = tops.length - 2
@@ -44,17 +27,14 @@ export function indexAt(tops, y) {
   return Math.max(0, lo)
 }
 
-// The items to draw in a view `height` tall, scrolled to `top`: those in
-// it, and a view's worth either side. `to` is one past the last.
+// Those in view and a view's worth either side; `to` is one past the last.
 export function drawnRange(tops, top, height) {
   const count = tops.length - 1
   if (count === 0) return { from: 0, to: 0 }
   return { from: indexAt(tops, top - height), to: Math.min(count, indexAt(tops, top + 2 * height) + 1) }
 }
 
-// Where to scroll a view `height` tall, scrolled to `top`, to bring item
-// `index` into it: no further than that takes, as `scrollIntoView({
-// block: 'nearest' })` goes. An item taller than the view shows its top.
+// As `scrollIntoView({ block: 'nearest' })`; an item taller than the view shows its top.
 export function nearestTop(tops, index, top, height) {
   if (tops[index] < top) return tops[index]
   if (tops[index + 1] > top + height) return Math.min(tops[index], tops[index + 1] - height)
@@ -66,6 +46,7 @@ class KanbanRail extends LitElement {
     items: { attribute: false },
     activeKey: { attribute: false },
     keyOf: { attribute: false },
+    // Must give each item exactly one element.
     renderItem: { attribute: false },
   }
 
@@ -78,8 +59,8 @@ class KanbanRail extends LitElement {
     // Measured heights by key, and their sum, for the guess.
     this._heights = new Map()
     this._total = 0
-    // Each list's keys (thousands of `keyOf` calls) and the tops last
-    // worked out, for scroll events; a height changing bumps `_version`.
+    // Each list's keys and the tops last worked out, for scroll events; a
+    // height changing bumps `_version`.
     this._keys = new WeakMap()
     this._version = 0
     this._tops = null
@@ -90,8 +71,7 @@ class KanbanRail extends LitElement {
     this._goal = null
     // The held card, worked out before the heights were let go (below).
     this._carried = null
-    // The open finding changed while the rail had no height to show it
-    // in; it's brought into view once the rail has one.
+    // The open finding changed while the rail had no height; shown once it has.
     this._reveal = false
     this._passes = 0
     this.addEventListener('scroll', () => {
@@ -99,18 +79,16 @@ class KanbanRail extends LitElement {
     }, { passive: true })
   }
 
+  // Light DOM, so the page's card styles and click delegates reach the cards.
   createRenderRoot() { return this }
 
   connectedCallback() {
     super.connectedCallback()
-    // A new height — the window resized, or the rail shown at last —
-    // may want more cards drawn.
     this._resizes = new ResizeObserver(() => {
       if (!this.isUpdatePending && (this._reveal || !this._covers())) this.requestUpdate()
     })
     this._resizes.observe(this)
-    // Another theme sets the cards in another face and size, so the
-    // heights measured under the last one no longer hold.
+    // Another theme sets the cards in another face and size.
     this._themes = new AbortController()
     globalThis.addEventListener('deepview-theme-changed', () => this._forgetHeights(), { signal: this._themes.signal })
   }
@@ -121,10 +99,8 @@ class KanbanRail extends LitElement {
     this._themes?.abort()
   }
 
-  // Lets go of every height measured, keeping the card at the top of the
-  // view where it is, found by the old heights (the spacers') before they
-  // go. Two themes before a redraw keep the first's card: by the second,
-  // those heights are gone and the spacers still the old ones.
+  // Keeps the card at the top of the view, found by the old heights before
+  // they go; a second change before the redraw keeps the first's card.
   _forgetHeights() {
     this._carried ??= this._holdOf(this.items, this.scrollTop)
     this._heights.clear()
@@ -149,15 +125,13 @@ class KanbanRail extends LitElement {
     return tops
   }
 
-  // The view's height inside its padding: what a card fits in to be seen
-  // whole (W95 sinks the list in a bevel drawn over its padding), and,
-  // with the list's top after the padding, `scrollTop` is where it starts.
+  // Inside its padding (W95 draws a bevel over it), so `scrollTop` is where
+  // the view starts.
   _viewHeight() {
     const style = getComputedStyle(this)
     return Math.max(0, this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
   }
 
-  // Whether what's drawn covers the view as it's scrolled now.
   _covers() {
     const tops = this._topsOf(this.items)
     const { from, to } = this._range
@@ -165,8 +139,7 @@ class KanbanRail extends LitElement {
     return indexAt(tops, top) >= from && (to >= this.items.length || indexAt(tops, top + this._viewHeight()) < to)
   }
 
-  // The card at the top of a view scrolled to `top`, and how far above
-  // that its own top is, by the heights `list` was drawn with.
+  // The card at the top of a view scrolled to `top`, and its offset above it.
   _holdOf(list, top) {
     if (list.length === 0) return null
     const tops = this._topsOf(list)
@@ -174,7 +147,6 @@ class KanbanRail extends LitElement {
     return { key: this._keysOf(list)[at], index: at, offset: tops[at] - top }
   }
 
-  // Where the held card puts the list, by its place in `tops`.
   _heldTop(tops) {
     const hold = this._hold
     if (!hold) return null
@@ -187,8 +159,7 @@ class KanbanRail extends LitElement {
     if (changed.has('activeKey')) this._reveal = true
     const top = this.scrollTop
     const height = this._viewHeight()
-    // The card at the top of the view, in the list as it was drawn —
-    // `items` may have just changed under it.
+    // By the list as it was drawn: `items` may have just changed under it.
     this._hold = this._carried ?? this._holdOf(changed.get('items') ?? this.items, top)
     this._carried = null
     this._goal = null
@@ -208,8 +179,7 @@ class KanbanRail extends LitElement {
   }
 
   updated() {
-    // Hidden (the dialog below the rail's breakpoint): nothing to
-    // measure, and every card would read as no height at all.
+    // Hidden: every card would read as no height at all.
     if (this.clientHeight === 0) return
     const height = this._viewHeight()
     const { from, to } = this._range
@@ -232,8 +202,7 @@ class KanbanRail extends LitElement {
     drawn.at(-1).style.height = `${tops[this.items.length] - tops[to]}px`
     const target = this._goal ? nearestTop(tops, this._goal.index, this._goal.from, height) : this._heldTop(tops)
     if (target !== null && Math.abs(this.scrollTop - target) >= 1) this.scrollTop = target
-    // Cards that came out shorter than guessed can leave the view's edge
-    // undrawn: draw again with what's now known.
+    // Cards shorter than guessed can leave the view's edge undrawn.
     if (this._covers() || ++this._passes >= MAX_PASSES) this._passes = 0
     else this.requestUpdate()
   }

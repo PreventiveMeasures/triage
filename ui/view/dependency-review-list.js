@@ -8,9 +8,8 @@ import { sourcePackageIcon } from './source-file-icon.js'
 import { showToast } from './toast.js'
 import { discardButton, notesSaid, reviewAuthor, reviewBadge, reviewCoverage, reviewFile, reviewNote, reviewTitle, selectReviewOnOpen, verdictLabel } from './npm-review-presentation.js'
 
-// A review's page: of its version against its base, each as patched where
-// it was, the patch read where it was; one of a patch pnpm 9 named by an
-// md5, which is read no more, its version's.
+// A review's page: its version against its base, each as patched. A patch
+// pnpm 9 named by an md5 is read no more (`isPatchHash`), so opens unpatched.
 export const dependencyReviewRoute = review => ({ view: 'npm', packageName: review.package, packageSpec: review.version, bundleTab: 'review',
   ...(review.basePackage === null ? {} : { reviewPackage: review.basePackage, reviewSpec: review.baseVersion }),
   ...(isPatchHash(review.patchHash) && review.patchSource ? { patch: { hash: review.patchHash, ...review.patchSource } } : {}),
@@ -23,10 +22,8 @@ const compactDate = time => {
     <span>${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span></time>`
 }
 
-// The reader's own reviews, drafts and published, as My reviews lists them;
-// or, given a team (`team`, its id), those published to it, by whom, as its
-// Dependencies tab lists them, none to copy (copying is for one's own). Each
-// a line, its notes and files opened under it by its coverage button.
+// The reader's own reviews, drafts and published (My reviews); or, given a
+// `team` id, those published to it (its Dependencies tab), none to copy.
 export class DependencyReviewList extends LitElement {
   static properties = { session: { attribute: false }, team: { attribute: false }, _reviews: { state: true }, _loading: { state: true }, _error: { state: true },
     _next: { state: true }, _discarding: { state: true }, _expanded: { state: true } }
@@ -83,7 +80,7 @@ export class DependencyReviewList extends LitElement {
     const expanded = this._expanded.has(review.id), published = review.publishedAt !== null
     const checked = new Set(review.entries.filter(entry => entry.status).map(entry => entry.file)).size
     const notes = review.entries.filter(entry => entry.status && entry.comment.trim()).length + Number(Boolean(review.comment.trim()))
-    // The teams it is published to: a team's list telling the others alone.
+    // A team's list names only the other teams it is published to.
     const others = review.teams.filter(team => team.id !== this.team).map(team => team.name).join(', ')
     const teams = others && this.team ? `also ${others}` : others
     const open = event => {

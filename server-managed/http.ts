@@ -1,170 +1,5 @@
-// HTTP router for the managed auth server. Mounts the GitHub OAuth flow plus
-// the session endpoints + the mode probe; there is NO api/sync here (a managed
-// server doesn't speak the e2e sync protocol yet). Every handler is async; the
-// boot's `track()` keeps in-flight requests drainable on shutdown.
-//
-//   GET  /api/config             → { mode:'managed', managed:{ loginPath, cookieName }, session }  (public;
-//        `session` is /api/auth/session's answer, null signed out, absent when it could not be read)
-//   GET  /api/oauth/github/login → 302 to GitHub (+ state cookie)
-//   GET  /api/oauth/github/callback → the OAuth hook (see github-oauth.ts)
-//   GET  /api/auth/session       → { user, csrfToken } | 401
-//   GET  /api/auth/profile       → { profile: { login, name, githubName, nameAccount, avatarAccount, accounts } }, the
-//        GitHub accounts linked to the user's and which of them the displayed name and avatar come from | 401/403
-//   POST /api/auth/profile       → CSRF, chooses those ({ name?, avatar? }: a linked account's id, null the sign-in one) | 400/401/403/404
-//   DELETE /api/auth/profile/accounts/<id> → CSRF, unlinks a linked GitHub account | 401/403/404
-//   GET  /api/oauth/github/link  → 302 to GitHub to link another account (+ state cookie); the callback lands on /my/profile
-//   GET  /api/teams              → the current user's teams + their reports and bundles | 401
-//   GET  /api/teams/progress     → each of the user's teams' findings In progress and Fixed and the GitHub issues (open,
-//        closed) and pull requests (open, merged) linked to them, by their cached status, GitHub not asked; and all of them
-//        together, each counted once (team-progress.ts) | 401
-//   GET  /api/teams/<id>/fixes → PR/issue metadata from visible findings' stored Fix links
-//   GET  /api/teams/<id>/reports → all reports and links filtered through this team | 401/404
-//   GET  /api/teams/<id>/feed    → SSE notifications for visible triage and comments | 401/404
-//   GET  /api/reports/<id>       → admin/manager report preview | 401/403/404
-//   POST /api/reports/query      → admin/manager batch preview, with repository metadata | 400/401/403/404/503
-//   GET  /api/reports/<id>/triage → triage entries (by finding id, shared across reports) for a viewable report's findings | 401/404
-//   POST /api/reports/<id>/triage → write triage entries: admin, or ≥triage role + membership | 401/403/404
-//   GET  /api/reports/<id>/triage/history?finding=<fid> → one visible finding's triage trail, newest first | 400/401/404
-//   GET  /api/avatar/<id>[?own]  → cached avatar bytes by user id, of the account chosen on their profile (`own`: the
-//        sign-in account's), or by linked account id; `app-<id>` or `user-<id>`, an agent's GitHub App's or account's (GITHUB_AGENTS);
-//        `org-<id>`, a GitHub organization's a team shows as its icon, for an admin or a member of that team (team-icons.ts) | 401/404
-//   GET  /api/admin/users        → admin-only user list | 401/403
-//   GET  /api/admin/history      → paginated activity (admin), team content activity (manage) | 401/403
-//   POST /api/admin/set-role     → admin sets another user's role | 401/403/404
-//   GET  /api/admin/repositories → admin repo list (each flagged selected) | 401/403
-//   POST /api/admin/repositories/select → admin selects/deactivates a repo | 401/403
-//   POST /api/admin/repositories/dependency-review → admin sets a repo's dependency review: enabled, the reviews each
-//        version needs, and the commit its lockfiles' versions need none since | 400/401/403/404
-//   GET /api/admin/repositories/impact → admin attached data summary
-//   GET /api/admin/repositories/{browsable,refs,contents} → view or above, within the reader's team grants, + GitHub read access
-//        (browsable: the names alone; these and the reads below are the code viewer's, open to every team member)
-//   GET /api/admin/repositories/code?repoId=&ref=&path= → the files of a directory at a revision, within the reader's grants,
-//        Brotli-encoded | 400/401/403/404/409/413/429/502
-//   GET /api/admin/repositories/history?repoId=&ref=&path=&page=[&all=true[&from=]] → the commits a revision reaches, a page at a time,
-//        or across the most recently updated branches, with the branches and tags naming them, then on from the commits `from`
-//        names | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/changes?repoId=&path=&shas= → the files each of the commits `shas` names (fifty at most)
-//        adds, modifies, removes and renames within `path`, as `git log --name-status` lists them | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/tree?repoId=&path=&commit= → the files commit `commit` holds within `path`, as many as
-//        75,000, for Replay to start from | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/issues?repoId=&kind=issues|pulls&state=open|closed[&after=] → a page of the repository's issues
-//        or pull requests, the most recently updated first, with how many are open and closed | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/agents?repoId=[&pulls=&commits=] → a page of what agents left: pull requests and commits to
-//        the default branch no pull request merged, with issues, agents' branches and the app agents first | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/item?repoId=&number= → an issue or pull request, as its popup shows it, with its
-//        description's Markdown | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/pull?repoId=&number= → a pull request as its diff page shows it: its title, state, author
-//        and branches, and the commits its changes read between, its merge base and its head | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/pull-dependencies?repoId=&number= → the package versions a pull request's npm, pnpm and
-//        Yarn 1 lockfiles lock that they didn't at its merge base, an update's with those it was, by directory; with review=1, each's
-//        review, where its repository reviews dependencies, with the reader's own draft of it; with review=1&remaining=1, those the
-//        reader reviewed left out, of what each adds and of how many want reviews; with numbers=1,2,3 (twenty at most) in place
-//        of number, those of each, { pulls }, one GitHub fails told { number, error } | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/branch-dependencies?repoId= → the versions the default branch's lockfiles lock that want review, where
-//        its review is in effect for the reader, GitHub not asked where it reviews none | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/lockfiles?repoId= → the lockfiles of the default branch its dependency review reads, and its stasis.config.json files, by their
-//        paths, for its settings to name | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/pulse?repoId=&weeks=1|4|13|52 → the default branch's commits and lines a week and a day over
-//        the last year, its contributors and when in the period they commit, counted from its commits as Commits keeps them (how many are
-//        read while they are), and the pull requests
-//        merged and opened and the issues closed and opened in the last `weeks` weeks and the same days a period earlier | 400/401/403/404/409/429/502
-//   GET /api/admin/repositories/pulse/items?repoId=&weeks=&from=[&to=&authors=] → those pull requests and issues of the days
-//        `from` to `to` (YYYY-MM-DD, UTC; no `to`, on), and of any of `authors` (GitHub logins, comma-separated) | 400/401/403/404/409/429/502
-//        History, issues, item, agents and pulse each carry `users`: the app's users and agents the GitHub accounts they
-//        name are (github-users.ts), by login
-//   POST /api/admin/repositories/remove → admin permanently removes a repo
-//   GET  /api/admin/repositories/risk[?team=|?repo=] → admin: each connected repo's npm lockfiles, or a team's or one repo's,
-//        their packages and what risk tells of each, Brotli-encoded ndjson as each is found; the reader leaving stops it; a manager:
-//        a team's they are a member of alone (readRiskSession) | 400/401/403/404
-//   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=…[&team=] → admin, or a manager of `team`: what Stasis reaches
-//        of a repo's stasis.config.json files at a commit, each built as its dependency review builds it, a build still to be made
-//        asked for again; with `team`, of its repos and directories alone | 400/401/403/404
-//   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path=[&team=] → admin, or a manager of `team`: an npm lockfile of
-//        a repo at a commit, as a scan read it, and the package.json beside a yarn.lock or npm 6's package-lock.json (and Yarn 4's
-//        .yarnrc.yml), for what depends on a package it locks; with `team`, of its repos and directories alone | 400/401/403/404/429/502
-//   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
-//   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
-//   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
-//   DELETE /api/admin/reports/<id> → admin|manage deletes a report | 401/403/404
-//   POST /api/admin/reports/set-repo → admin|manage attaches/detaches a report's repo | 401/403/404
-//   POST /api/admin/reports/set-opening → admin|manage switches a report to open on Confirmed, where it offers that | 401/403/404/409/503
-//   GET  /api/admin/reports/<id>/location → admin|manage live location suggestion | 401/403/404/503
-//   GET  /api/bundles/<id>/{metadata,contents} → authorized encoded bytes | 401/404/422
-//   GET  /api/bundles/<id>/advisories → published dependency advisories (security access), of one ?reason= or ?entry= point where given | 400/401/403/404
-//   GET  /api/bundles/<id>/dependency-review → what the npm versions it bundles want of review, as the lockfiles installing it lock
-//        them at the commit it was built from, where its repository's review is in effect for a reader of all of it | 401/404/409/413/422/429/502
-//   GET  /api/bundles/<id>/validation → its last validation the reader may see, else none; POST validates it anew: its own code
-//        as GitHub has it at its commit, its dependencies as upstream's packages have them, those covering every file | 401/403/404/409/422/429/502
-//   GET  /api/bundles/<id>/download → authorized original upload | 401/404
-//   GET  /api/bundles/<id>/pretty?path=&hash= → one of its files pretty-printed, `{ text, blank }` (its layout blank lines),
-//        Brotli-encoded JSON | 400/401/404/409/413/422/429
-//   GET  /api/bundles/<id>/pretty?other= → the files that changed between it and another bundle, both sides' pretty-printed,
-//        Brotli-encoded ndjson | 400/401/404/422/503
-//   GET  /api/bundles/<id>/rename-diff?path=&hash=&other=&otherPath=&otherHash= → a JavaScript file diffed with another
-//        bundle's, both pretty-printed, renamed names hidden, whitespace changes shown and hidden | 400/401/404/409/413/422/429/504
-//   GET  /api/bundles/<id>/rename-diff?other=&scope= → every pair of its JavaScript files and another bundle's the viewer
-//        diffs so, within a reason scope where given, Brotli-encoded ndjson | 400/401/404/422/503
-//   GET  /api/bundles/<id>/type-only?other=&scope=&runs= → the files that changed between it and another bundle in types alone, as
-//        @preventive/compare proves them, within a reason scope where given, and with runs=1 those in types alone but for
-//        what runs, with the lines that hold it, Brotli-encoded ndjson | 400/401/404/422/501/503
-//   GET  /api/admin/bundles      → admin all bundles; managers own/team bundles | 401/403
-//   POST /api/admin/bundles      → admin|manage uploads a bundle (raw body) | 401/403/413
-//   GET  /api/admin/bundles/<id> → admin|manage downloads a stored bundle | 401/403/404
-//   GET  /api/admin/bundles/<id>/usage → admin|manage the reports linked to it or declaring it, asked before a delete | 401/403/404
-//   DELETE /api/admin/bundles/<id> → admin|manage deletes a bundle | 401/403/404
-//   POST /api/admin/bundles/set-repo → admin|manage attaches/detaches a bundle's repo | 401/403/404
-//   GET  /api/admin/uploads/key  → admin|manage public key for sealed upload bodies | 401/403
-//   GET  /api/admin/teams        → admin teams (+ members/repos) + pickers | 401/403
-//   POST /api/admin/teams        → admin creates a team | 401/403/409
-//   POST /api/admin/teams/rename → admin renames a team | 401/403/404/409
-//   POST /api/admin/teams/set-hidden → admin hides/restores a team | 401/403/404
-//   POST /api/admin/teams/delete → admin deletes a team | 401/403/404
-//   POST /api/admin/teams/{set,remove}-repo   → admin links/unlinks a repo (+path) | 401/403/404
-//   POST /api/admin/teams/{set,remove}-member → admin links/unlinks a user (+perms) | 401/403/404
-//   POST /api/admin/teams/set-dependency-review → admin toggles dependency review publication for a team | 400/401/403/404
-//   POST /api/admin/teams/set-npm-scopes → admin replaces a team's npm scopes | 400/401/403/404
-//   GET  /api/admin/teams/icons?teamId= → admin: the GitHub organizations owning a team's repositories, its icon's choices,
-//        and the owners GitHub could not be asked about | 400/401/403/404
-//   POST /api/admin/teams/set-icon → admin sets a team's icon to one of those organizations ({ teamId, organization: login }),
-//        or the default icon (organization null) | 400/401/403/404/502
-//   GET/POST /api/npm/reviews → read private/team reviews; save, publish, revoke or continue a set; a patched version's
-//        (patchHash) changed with where its patch is (patchRepoId, patchCommit, patchPath) | 400/401/403/404/409/422
-//   POST /api/npm/reviews/publish → publish several drafts at once, `{ reviews: [{ …context, reviewId, revision, teamIds,
-//        finalStatus, finalComment }], pullRequest?: { repoId, number, remaining? } }`, each answered in `results` as POST
-//        /api/npm/reviews would, and, once one is published, the pull request's dependencies read again (`pull`), as GET
-//        pull-dependencies with review=1 (and remaining=1, where `remaining`) tells them, its copy button's reviews with them | 200/400/401/403
-//   POST /api/npm/reviews/discard → author discards an unpublished review and its file rows | 400/401/403/409
-//   GET /api/npm/reviews/latest → latest own review for exact target bytes, across all bases | 400/401/403
-//   GET /api/npm/reviews/team?teamId=&beforeTime=&beforeId= → the reviews published to a team, the latest first, for one who
-//        reads them there | 400/401/404
-//   GET  /api/npm/package?name=&version= → a published version's manifest and files | 400/401/404/413/429/502
-//   GET  /api/npm/package?name=&version=&patchHash=&patchRepoId=&patchCommit=&patchPath= → its files as a pnpm patch of a
-//        repository the reader reads all of changes them, its path looked for where left out, as kept where all three are | 400/401/403/404/409/413/422/429/502
-//   GET  /api/npm/versions?name= → its dist-tags, versions, when each was published and its first was, and whether a team lists its scope | 400/401/404/429/502
-//   GET  /api/npm/download?name=&version= → its tarball | 400/401/404/413/429/502
-//   GET  /api/npm/stats?name= → its downloads over the last year and its GitHub repository's figures | 400/401/404/429/502
-//   GET  /api/npm/advisories?name= → its advisories across every published version, npm's and its repository's | 400/401/404/429/502
-//   GET  /api/npm/tags?name=&version= → the tags pointing to its publish commit | 400/401/404/429/502
-//   GET  /api/npm/socket?name=&version= → Socket's scores and alerts for a public version | 400/401/404/429/502
-//   GET  /api/npm/provenance?name=&version= → npm's provenance for a public version | 400/401/404/429/502
-//   GET  /api/npm/pretty?name=&version= → every one of its files that needs it pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/pretty?name=&version=&otherVersion= → the files that changed between it and another version, both sides'
-//        pretty-printed, Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/pretty?name=&version=&path=&hash= → one of its files pretty-printed, as a bundle's is, Brotli-encoded JSON | 400/401/404/409/413/422/429/502/503
-//   GET  /api/npm/rename-diff?name=&version=&path=&hash=&otherVersion=&otherPath=&otherHash= → a JavaScript file diffed with
-//        another version's, both pretty-printed, renamed names hidden, whitespace changes shown and hidden | 400/401/404/409/413/422/429/502/503/504
-//   GET  /api/npm/rename-diff?name=&version=&otherVersion= → every pair of their JavaScript files the viewer diffs so,
-//        Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/type-only?name=&version=&otherVersion=&runs= → the files that changed between two versions in types alone,
-//        or with otherVersion (empty) of the version against no files, each added, as Review reads one with no base; and
-//        with runs=1 those in types alone but for what runs, Brotli-encoded ndjson | 400/401/404/413/429/501/502/503
-//   GET  /api/npm/delta?name=&version=&otherVersion= → the lines a version adds and removes against another, or `(empty)`, and
-//        those of each file as Compare draws it with the fewest (`best`), and whether binary files changed
-//        | 400/401/404/413/422/429/502/503/504
-//   GET  /api/npm/risk?name=&version=&otherVersion= → what calls for a look at a version, as risk tells it, against another where given | 400/401/404/413/429/502
-//   POST /api/auth/logout        → same-origin + CSRF, drops the session (and any view)
-//   POST /api/auth/view-as       → admin opens a read-only view as another user | 400/401/403/404
-//   DELETE /api/auth/view-as     → ends the view (the view's CSRF token)
+// HTTP router for the managed auth server. There is no api/sync here: a managed
+// server doesn't speak the e2e sync protocol yet.
 import { mergeLinkGroups } from './link-reports.ts'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -386,13 +221,9 @@ const NPM_COMPARISON_PATH = '/api/npm/comparison'
 const NPM_RISK_PATH = '/api/npm/risk'
 const NPM_DELTA_PATH = '/api/npm/delta'
 const NPM_DELTAS_PATH = '/api/npm/deltas'
-// What risk's errors (risk/npm/registry.js NpmRiskError) are answered as: npm
-// having no such package or version, a tarball unpacking past risk's bounds,
-// or one installers would install other than one set of files from, as the
-// viewer refuses it (npm-packages.ts readNpmTar); npm failing otherwise a 502.
+// HTTP statuses for risk's NpmRiskError codes; any other code is npm failing (502).
 const NPM_RISK_STATUS: Partial<Record<string, number>> = { 'package-not-found': 404, 'version-not-found': 404, 'package-too-large': 413, 'tarball-conflict': 422 }
-// A risk failure answered with its code alone, as risk's status for it (NPM_RISK_STATUS, else 502), its cause
-// logged where it is the server's or npm's, not the reader's (a 5xx), for the logs to say why.
+// Only server-side (5xx) causes are logged; the reader gets the code alone.
 function riskRefusal(err: NpmRiskError): Refusal {
   const status = NPM_RISK_STATUS[err.code] ?? 502
   if (status >= 500) console.error(`managed: npm risk failed (${err.code}):`, err.message)
@@ -402,17 +233,14 @@ const NPM_PATHS = new Set([NPM_PACKAGE_PATH, NPM_VERSIONS_PATH, NPM_DOWNLOAD_PAT
   NPM_RENAME_DIFF_PATH, NPM_TYPE_ONLY_PATH, NPM_RISK_PATH, NPM_COMPARISON_PATH, NPM_DELTA_PATH])
 // How long an npm response may go unread before its connection is dropped.
 const NPM_RESPONSE_IDLE_MS = 60_000
-// `res`'s connection dropped once the response goes NPM_RESPONSE_IDLE_MS unread.
 function dropIdle(res: ServerResponse): void { res.setTimeout(NPM_RESPONSE_IDLE_MS, () => res.destroy()) }
 const MAX_TEAM_NAME = 100
-// Managed data routes, and with them the authentication routes, which an
-// admin's view as another user covers. Other paths fall through to a combined
-// e2e server, whose own authentication a view never touches.
+// A view-as covers these and the auth routes. Other paths fall through to a
+// combined e2e server, whose own authentication a view never touches.
 const MANAGED_DATA_PREFIXES = ['/api/admin', '/api/reports', '/api/bundles', '/api/teams', '/api/avatar', '/api/github', '/api/npm']
 const VIEW_PREFIXES = [...MANAGED_DATA_PREFIXES, '/api/auth', '/api/oauth']
 const underPrefix = (path: string, prefixes: readonly string[]) => prefixes.some(prefix => path === prefix || path.startsWith(prefix + '/'))
 
-// GET /api/teams/progress: the landing's counts of the user's teams.
 async function handleTeamProgress(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   const snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -534,6 +362,7 @@ export interface ManagedHttpDeps {
   uploadStore?: BlobStore
   originGate: OriginGate
   isShuttingDown: () => boolean
+  // Keeps in-flight requests drainable on shutdown.
   track: (p: Promise<unknown>) => void
   // Serverless (Vercel's): keeps the invocation alive for work that goes on
   // past its answer, as a kept read read again behind it does.
@@ -560,24 +389,17 @@ function send405(res: ServerResponse, allow: string): void {
   sendJson(res, 405, { error: 'method-not-allowed' }, { allow })
 }
 
-// A redirect, never kept, setting `setCookie`.
 function sendRedirect(res: ServerResponse, location: string, setCookie: string | string[]): void {
   res.writeHead(302, { location, 'set-cookie': setCookie, 'cache-control': 'no-store' })
   res.end()
 }
 
 function firstHeader(v: string | string[] | undefined): string | null {
-  if (typeof v === 'string') return v
-  if (Array.isArray(v) && v.length > 0) return v[0] ?? null
-  return null
+  return typeof v === 'string' ? v : v?.[0] ?? null
 }
 
-// A user's avatar, drawn on every tile, comment and review by them: kept by
-// the browser five minutes, then shown as kept for a day while the browser
-// asks again behind it, its image named by its ETag, so that an unchanged one
-// answers with none (304). One changed on another's profile shows within
-// minutes; a user's own change, at once, as their page asks for it again
-// (ui/view/github-users.js refreshAvatar).
+// Others' avatar changes show within minutes; revalidation by ETag answers 304
+// when unchanged. A user's own change shows at once (ui/view/github-users.js refreshAvatar).
 const USER_AVATAR_CACHE = 'private, max-age=300, stale-while-revalidate=86400'
 
 // `key` is the image chosen for `id`; one not cached falls back to `id`'s own.
@@ -595,40 +417,31 @@ function sendAvatar(req: IncomingMessage, res: ServerResponse, avatar: CachedAva
   res.end(avatar.bytes)
 }
 
-// The avatars `/api/avatar/app-<id>` and `/api/avatar/user-<id>` serve, these
-// alone: those the app draws agents by (GITHUB_AGENTS), on the Agents tab and
-// wherever their work shows. Each is fetched from GitHub once and kept
-// (githubAvatarKey).
+// The only avatars `/api/avatar/app-<id>` and `/api/avatar/user-<id>` serve:
+// the agents' (GITHUB_AGENTS), each fetched from GitHub once and kept.
 const AGENT_AVATARS: ReadonlySet<string> = new Set(Object.values(GITHUB_AGENTS).flatMap(agent => 'avatar' in agent ? [agent.avatar] : []))
 const AGENT_AVATAR = /^(app|user)-([1-9]\d{0,11})$/u
-// An agent's mark is a public GitHub image that never changes with anyone's
-// profile, drawn on every tile and comment by it: kept by the browser a day,
-// for it alone.
+// An agent's mark is a public image no profile change affects.
 const AGENT_AVATAR_CACHE = 'private, max-age=86400'
 
-// Keep the avatar GitHub serves of account `id` now, replacing what was
-// kept; a failure is told the operator, never thrown.
+// Replaces the kept avatar; a failure is logged, never thrown.
 function keepGithubAvatar(avatarStore: AvatarStore, kind: GithubAvatar, id: number | string): Promise<void> {
   return cacheAvatar(avatarStore, githubAvatarKey(kind, id), githubAvatarUrl(kind, id), globalThis.fetch)
     .catch((err) => { console.warn(`managed: ${kind} ${id} avatar caching failed:`, err) })
 }
 
-// Account `id`'s avatar, as kept, else fetched from GitHub and kept then.
 async function serveGithubAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, kind: GithubAvatar, id: number | string, cacheControl: string): Promise<void> {
   const key = githubAvatarKey(kind, id)
   sendAvatar(req, res, await avatarStore.get(key) ?? await keepGithubAvatar(avatarStore, kind, id).then(() => avatarStore.get(key)), cacheControl)
 }
 
-// What the generic path serves: a user's id, or a linked account's, each a v4
-// UUID (randomUUID); never a GitHub account's kept avatar, served by its own
-// path alone, an organization's to those whose team shows it.
+// The generic path serves only user and linked-account ids (v4 UUIDs), never a
+// GitHub account's kept avatar, which only its own path serves.
 const USER_AVATAR = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 
 const MAX_JSON_BODY_BYTES = 4096
 
-// Buffer the request body, aborting (and throwing 'too-large') once it exceeds
-// `maxBytes` — bounds memory on the JSON mutations (small) and the report
-// upload (config.maxReportBytes) alike.
+// Throws 'too-large' as soon as the body exceeds `maxBytes`, bounding memory.
 async function readBodyBytes(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
@@ -641,10 +454,8 @@ async function readBodyBytes(req: IncomingMessage, maxBytes: number): Promise<Bu
   return Buffer.concat(chunks)
 }
 
-// A file upload's content, opening a body the browser sealed to this session
-// (common/managed/upload-seal.ts). Link reports are never sent in parts; the
-// parts of one sent in them are deleted behind its answer. Null, answered,
-// where it can't be read: 413 past its size, else 400.
+// Opens a body the browser sealed to this session (common/managed/upload-seal.ts).
+// Link reports are never sent in parts. Null once answered 413 or 400.
 async function readUploadBody(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, kind: UploadKind | 'links'): Promise<Buffer | null> {
   try {
     const maxBytes = kind === 'bundles' ? deps.config.maxBundleBytes : deps.config.maxReportBytes
@@ -664,8 +475,7 @@ async function readUploadBody(req: IncomingMessage, res: ServerResponse, deps: M
   }
 }
 
-// GET /api/admin/uploads/key — the session's upload public key, created on
-// first use. Only this session's server-side private key opens what is sealed to it.
+// Created on first use. Only this session's server-side private key opens what is sealed to it.
 async function handleUploadKey(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if (req.method !== 'GET') { send405(res, 'GET'); return }
   const s = await readManageSession(res, deps, cookie, { handed: true })
@@ -714,17 +524,15 @@ async function readJsonBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES
   return JSON.parse(buf.toString('utf8') || 'null')
 }
 
-// A mutation's JSON body (readJsonBody), for the fields it names to be read:
-// none of one that is no object (null, `false`, `0`, `""`, an array), which
-// is answered as one naming none. Null, answered 400, where it can't be read.
+// A body that is no object (null, `false`, an array…) reads as `{}`. Null once
+// answered 400 for an unreadable body.
 async function readBodyFields(req: IncomingMessage, res: ServerResponse, maxBytes?: number): Promise<Record<string, unknown> | null> {
   let body: unknown
   try { body = await readJsonBody(req, maxBytes) } catch { sendJson(res, 400, { error: 'bad-body' }); return null }
   return plainObject(body) ? body : {}
 }
 
-// A JSON body (readJsonBody) that is an object; null, answered 400, where it
-// is none.
+// Null once answered 400 where the body is no object.
 async function readBodyObject(req: IncomingMessage, res: ServerResponse, maxBytes?: number): Promise<Record<string, unknown> | null> {
   const body = await readJsonBody(req, maxBytes).catch(() => null)
   if (plainObject(body)) return body
@@ -732,12 +540,10 @@ async function readBodyObject(req: IncomingMessage, res: ServerResponse, maxByte
   return null
 }
 
-// The router enforces same-origin for every request. A mutation also needs an
-// authenticated session whose CSRF token matches the X-CSRF-Token header.
-// Returns the session, or null after having already sent the 401/403. An
-// admin's view as another user writes nothing; `view` admits only the
-// endpoints that end it.
-async function checkMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { view = false, handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
+// Same-origin is enforced by the router; a mutation also needs a session whose
+// CSRF token matches X-CSRF-Token. Null once answered 401/403. A view as another
+// user writes nothing; `view` admits only the endpoints that end it.
+async function checkMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { view = false, handed = false } = {}): Promise<UserSession | null> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
   if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
   const csrf = firstHeader(req.headers['x-csrf-token'])
@@ -751,20 +557,16 @@ function sendViewOnly(res: ServerResponse): void {
   sendJson(res, 403, { error: VIEW_ONLY_ERROR })
 }
 
-// Reads stay available while an admin views as another user. Everything else
-// is refused before dispatch, except ending the view or signing out, and the
-// batch report preview, a POST without effects. Issue authorization would
-// grant GitHub access on the viewed user's behalf, and linking an account
-// would link it to the viewed user.
+// While viewing as another user only reads, ending the view, signing out and
+// effect-free POSTs pass. Issue authorization and account linking would act
+// on the viewed user's behalf.
 function viewAllows(method: string, path: string): boolean {
   if (method === 'GET' || method === 'HEAD') return path !== ISSUE_LOGIN_PATH && path !== LINK_LOGIN_PATH
   return (method === 'DELETE' && path === VIEW_AS_PATH) || (method === 'POST' && (path === LOGOUT_PATH || path === REPORT_QUERY_PATH || TEAM_REVIEW_CHANGES.test(path)))
 }
-// Where a team's Dependencies tab asks which versions' reviews changed (handleTeamReviewChanges).
 const TEAM_REVIEW_CHANGES = /^\/api\/teams\/([^/]+)\/dependency-reviews\/changed$/u
 
-// POST /api/auth/logout — drop the session (same-origin + CSRF), which also
-// ends a view opened from it.
+// Also ends a view opened from the session.
 async function handleLogout(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if ((req.method ?? 'GET') !== 'POST') { send405(res, 'POST'); return }
   const s = await checkMutation(req, res, deps, cookie, { view: true })
@@ -775,8 +577,7 @@ async function handleLogout(req: IncomingMessage, res: ServerResponse, deps: Man
   res.end()
 }
 
-// POST /api/auth/view-as — an admin opens a read-only view as another user
-// (body { userId }); DELETE ends it. Viewing as oneself is refused.
+// POST opens an admin's read-only view as another user; DELETE ends it.
 async function handleViewAs(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const method = req.method ?? 'GET'
   if (method === 'DELETE') {
@@ -803,9 +604,7 @@ async function handleViewAs(req: IncomingMessage, res: ServerResponse, deps: Man
   res.end()
 }
 
-// GET /api/auth/profile — the user's profile (github-links.ts). POST chooses
-// the accounts their displayed name and avatar come from. Workspace access is
-// required: the accounts a user links are reserved for them.
+// Workspace access is required: the accounts a user links are reserved for them.
 async function handleProfile(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const method = req.method ?? 'GET'
   if (method === 'GET') {
@@ -824,8 +623,6 @@ async function handleProfile(req: IncomingMessage, res: ServerResponse, deps: Ma
   await sendProfile(res, deps, s.user.id)
 }
 
-// DELETE /api/auth/profile/accounts/<id> — unlink one of the user's linked
-// GitHub accounts, which may then sign in or register again.
 async function handleUnlinkAccount(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   if ((req.method ?? 'GET') !== 'DELETE') { send405(res, 'DELETE'); return }
   const s = await profileMutation(req, res, deps, cookie)
@@ -837,7 +634,7 @@ async function handleUnlinkAccount(req: IncomingMessage, res: ServerResponse, de
   await sendProfile(res, deps, s.user.id)
 }
 
-async function profileMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<{ session: ManagedSession; user: StoredUser } | null> {
+async function profileMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<UserSession | null> {
   const s = await checkMutation(req, res, deps, cookie)
   if (s != null && !roleAtLeast(s.user.role, 'view')) { sendJson(res, 403, { error: 'forbidden' }); return null }
   return s
@@ -862,9 +659,7 @@ function parseProfileChoice(body: unknown): ProfileChoice | null {
   return Object.keys(choice).length > 0 ? choice : null
 }
 
-// POST /api/admin/set-role — an admin sets ANOTHER user's role. Admin-only, and
-// refused for the caller's own id so an admin can't drop their own admin (keeps
-// at least one admin).
+// Refused for the caller's own id, so an admin can't drop their own admin role.
 async function handleSetRole(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if ((req.method ?? 'GET') !== 'POST') { send405(res, 'POST'); return }
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
@@ -883,43 +678,39 @@ async function handleSetRole(req: IncomingMessage, res: ServerResponse, deps: Ma
   sendJson(res, 200, { ok: true })
 }
 
-// admin OR manage — the roles allowed into the management pages (repositories,
-// reports), matching the sidebar account-menu gate. Sends 403 + returns false
-// otherwise.
+type UserSession = { session: ManagedSession; user: StoredUser }
+
+// The roles allowed into the management pages, matching the sidebar's gate.
+const isManager = (user: StoredUser) => user.role === 'admin' || user.role === 'manage'
+
 function requireManageRole(res: ServerResponse, user: StoredUser): boolean {
-  if (user.role === 'admin' || user.role === 'manage') return true
+  if (isManager(user)) return true
   sendJson(res, 403, { error: 'forbidden' })
   return false
 }
 
-// A read endpoint open to admin|manage: resolve the session (401 if absent),
-// then gate on the role (403). Returns the session, or null after the response
-// was already sent. No CSRF — reads aren't mutations (cf. /api/admin/users).
-async function readManageSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
+// A read needs no CSRF token. Null once answered 401/403.
+async function readGatedSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, handed: boolean, allowed: (user: StoredUser) => boolean): Promise<UserSession | null> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
   if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-  if (!requireManageRole(res, s.user)) return null
+  if (!allowed(s.user)) { sendJson(res, 403, { error: 'forbidden' }); return null }
   return s
 }
 
-async function readAdminSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
-  const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
-  if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-  if (s.user.role !== 'admin') { sendJson(res, 403, { error: 'forbidden' }); return null }
-  return s
+function readManageSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<UserSession | null> {
+  return readGatedSession(res, deps, cookie, handed, isManager)
 }
 
-async function readWorkspaceSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
-  const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
-  if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-  if (!roleAtLeast(s.user.role, 'view')) { sendJson(res, 403, { error: 'forbidden' }); return null }
-  return s
+function readAdminSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<UserSession | null> {
+  return readGatedSession(res, deps, cookie, handed, user => user.role === 'admin')
 }
 
-// Who am I? While an admin views as another user, that user, plus the admin
-// as `viewer`. A view that has ended (with the admin's session or role, or the
-// viewed account) is cleared, returning to the own session. Null signed out.
-// `dependencyReview` where they publish dependency reviews to some team.
+function readWorkspaceSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<UserSession | null> {
+  return readGatedSession(res, deps, cookie, handed, user => roleAtLeast(user.role, 'view'))
+}
+
+// While an admin views as another user, that user with the admin as `viewer`;
+// a view that has ended is cleared, falling back to the own session.
 async function currentSession(config: ManagedConfig, db: ManagedDb, cookie: string | undefined): Promise<{ body: ManagedSessionInfo | null; headers: Record<string, string> }> {
   const now = Date.now()
   let s = await readSession(config, db, cookie, now)
@@ -937,33 +728,26 @@ async function currentSession(config: ManagedConfig, db: ManagedDb, cookie: stri
   }
 }
 
-// GET /api/admin/scan/models — the server's canonical scan model ids and effort
-// levels. Names are intentionally absent; the client derives them from ids.
+// Names are intentionally absent; the client derives them from ids.
 async function handleListModels(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await readManageSession(res, deps, cookie, { handed: true })
   if (s == null) return
   sendJson(res, 200, { models: MANAGED_SCAN_MODELS, defaultModel: DEFAULT_MANAGED_SCAN_MODEL })
 }
 
-// A repository GitHub lists, as the repository list shows it: `selected`
-// where it is among those connected.
 const listedRepository = (repo: ConnectedRepo, selected: ReadonlySet<number>) => ({
   id: repo.id, fullName: repo.fullName, private: repo.private, visibility: repo.visibility, htmlUrl: repo.htmlUrl,
   installed: repo.installationId != null, selected: selected.has(repo.id),
 })
 
-// GET /api/admin/repositories — the connected repositories by default. The
-// potentially large GitHub discovery lists are opt-in (`scope=installed` or
-// `scope=public`). Return the complete catalogue for local search and organization
-// filtering. Admin-only. No CSRF.
+// The potentially large GitHub discovery lists are opt-in (`scope=installed` or
+// `scope=public`); each is returned whole for local search and filtering.
 async function handleListRepositories(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, discovery: RepositoryDiscovery): Promise<void> {
   if ((req.method ?? 'GET') !== 'GET') { send405(res, 'GET'); return }
   const s = await readAdminSession(res, deps, cookie, { handed: true })
   if (s == null) return
   const url = new URL(req.url ?? '/', 'http://localhost')
-  // Keep the original unparameterized response shape for older clients. The
-  // admin UI always sends an explicit scope, which opts into the connected-first
-  // discovery flow below.
+  // Older clients send no scope and get the original response shape.
   if ([...url.searchParams.keys()].length === 0) {
     const token = await ensureUserAccessToken(deps.config, deps.db, s.user.id, Date.now())
     const listing = await collectRepos(deps.config, token)
@@ -985,8 +769,7 @@ async function handleListRepositories(req: IncomingMessage, res: ServerResponse,
   if (scope === 'connected') {
     const reviews = await deps.db.listRepoDependencyReviews()
     const reviewTeams = await deps.db.listRepoReviewTeams()
-    // The teams each repository is in, whole or by a directory, by name and
-    // with their icons, as the sidebar shows them: but a hidden one, which grants nothing.
+    // A hidden team grants nothing, so it is left out.
     const teams = Map.groupBy((await deps.db.listTeams()).filter(team => !team.hidden)
       .flatMap(({ id, name, icon, repos }) => [...new Set(repos.map(link => link.repoId))].map(repoId => ({ repoId, team: { id, name, ...icon ? { icon } : {} } }))), entry => entry.repoId)
     repositories = allRows.map((r) => ({
@@ -1024,10 +807,9 @@ async function handleListRepositories(req: IncomingMessage, res: ServerResponse,
   })
 }
 
-// The select half of the toggle: re-list the caller's reachable repos to VERIFY
-// access (never trust a client-supplied id) and capture the server-derived read
-// context (installation id, default branch). A PRIVATE repo with no installation
-// can't be read server-side → 409. Stores via selectRepo (upsert).
+// Re-lists the caller's reachable repos to verify access (never trust a
+// client-supplied id) and capture the read context. A private repo with no
+// installation can't be read server-side (409).
 async function selectRepository(res: ServerResponse, deps: ManagedHttpDeps, user: StoredUser, repoId: number, cookie: string | undefined): Promise<void> {
   if (!canAddRepositories(user)) { sendJson(res, 403, { error: 'forbidden' }); return }
   const userId = user.id
@@ -1130,12 +912,8 @@ async function handleConnectRepositoryApp(req: IncomingMessage, res: ServerRespo
   sendJson(res, 200, { connected: true })
 }
 
-// POST /api/admin/repositories/select — an admin toggles whether a repo is
-// active in the operate-on set. Mutation: same-origin + CSRF. Body { repoId,
-// selected }. selected:true verifies + records the read context; selected:false
-// deactivates the row while retaining its reports, bundles, and metadata, but
-// for the code the code viewer kept of it, which no one reads meanwhile
-// (removeKeptCode).
+// Deactivating keeps a repo's reports, bundles and metadata, but drops the code
+// the code viewer kept of it, which no one reads meanwhile.
 async function handleSelectRepository(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if ((req.method ?? 'GET') !== 'POST') { send405(res, 'POST'); return }
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
@@ -1157,13 +935,8 @@ async function handleSelectRepository(req: IncomingMessage, res: ServerResponse,
   await selectRepository(res, deps, s.user, repoId, cookie)
 }
 
-// POST /api/admin/repositories/dependency-review — a repository's dependency
-// review (repository-dependency-reviews.ts): `enabled`, the published reviews
-// each version its pull requests' lockfiles lock needs (`required`, 1 to
-// MAX_REQUIRED_REVIEWS), and the commit whose lockfiles' versions need none
-// (`since`, a full commit id, or null; where the host registered reviewed
-// dependencies, which replace it, none, `400 since-unsupported`, the one
-// stored kept as it is). Answers the setting then. Admin, CSRF.
+// Registered reviewed dependencies replace `since`: sending one is then refused
+// and the stored one is kept as it is.
 async function handleRepositoryDependencyReview(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if ((req.method ?? 'GET') !== 'POST') { send405(res, 'POST'); return }
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
@@ -1172,7 +945,7 @@ async function handleRepositoryDependencyReview(req: IncomingMessage, res: Serve
   if (!body) return
   const { repoId, enabled, required } = body
   const since = body['since'] ?? null
-  // The lockfiles it holds to, kept as they are where none is sent.
+  // Kept as they are where none is sent.
   const lockfiles = body['lockfiles'] === undefined ? undefined : scopeOf(body['lockfiles'])
   if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || typeof enabled !== 'boolean'
     || typeof required !== 'number' || !Number.isSafeInteger(required) || required < 1 || required > MAX_REQUIRED_REVIEWS
@@ -1223,18 +996,14 @@ async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id
   // during the blob scan; impact only needs the currently annotated subset.
   const annotatedIds = annotationsOnly ? new Set([...triage.map(entry => entry.findingId), ...commentIds]) : targetIds
   if (annotatedIds.size === 0) return []
-  // Impact can skip unannotated findings; deletion must also cover new writes.
-  // TODO(managed): Persist finding IDs per report at upload time and maintain
-  // the index on report deletion. Use it for repository impact and triage
-  // cleanup so overlap checks do not fetch and parse every other report blob.
-  // Deferred for production; the preview still performs the blob scan below.
+  // TODO(managed): index finding IDs per report at upload time, so overlap
+  // checks need not fetch and parse every other report blob.
   const otherIds = await repositoryFindingIds(deps, otherReports)
   return [...annotatedIds].filter((id) => !otherIds.has(id))
 }
 
-// GET /api/admin/repositories/impact — show the data a permanent repository
-// removal would destroy. This is intentionally separate from the repository
-// list so the normal page stays cheap even with many reports.
+// What a permanent removal would destroy; separate from the repository list so
+// the list stays cheap even with many reports.
 async function handleRepositoryImpact(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await readAdminSession(res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1245,9 +1014,8 @@ async function handleRepositoryImpact(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { repoId, fullName: repo.fullName, ...await repositoryImpact(deps, repoId) })
 }
 
-// POST /api/admin/repositories/remove — permanently remove a repository and
-// attached reports/bundles. The exact name + explicit acknowledgement are
-// checked server-side too; the UI's dialog is a usability guard, not the policy.
+// The exact name and acknowledgement are checked here too; the UI's dialog is
+// a usability guard, not the policy.
 async function handleRemoveRepository(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1282,22 +1050,18 @@ async function handleRemoveRepository(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, deletedReports, deletedBundles, deletedTriage })
 }
 
-// The code the code viewer kept of a repository no longer read, its
-// directories' files (repositoryCodeKeptOf), removed once its row is: as a
-// bundle's derivatives are, at best, a failure warned of.
+// Best effort, like a bundle's derivatives: a failure is only logged.
 async function removeKeptCode(deps: ManagedHttpDeps, repoId: number): Promise<void> {
   await repositoryCodeKeptOf(deps)?.remove(repoId).catch((err: unknown) => { console.warn('managed: kept repository code delete failed:', err) })
 }
 
-// Strip a client-supplied upload filename to a safe display string. The bytes
-// are keyed by a server uuid. This name is used for display, Content-Disposition,
-// and format detection: decode URLs, remove controls/paths, and cap the basename
-// without discarding the extension that the report reader needs.
-// Falls back to `fallback` when nothing usable remains.
+// The name is only for display, Content-Disposition and format detection (the
+// bytes are keyed by a server uuid), so the cap keeps the extension the report
+// reader needs.
 function sanitizeFilename(raw: string | null, fallback: string): string {
   if (raw == null || raw === '') return fallback
   let decoded = raw
-  try { decoded = decodeURIComponent(raw) } catch { decoded = raw }
+  try { decoded = decodeURIComponent(raw) } catch { /* kept as sent */ }
   // Build the cleaned name char-by-char: drop control chars, fold path
   // separators to '_' (avoids a control-character regex).
   let cleaned = ''
@@ -1316,15 +1080,13 @@ function sanitizeFilename(raw: string | null, fallback: string): string {
   return cleaned.slice(0, 200 - extension.length) + extension
 }
 
-// The selected repos a report / bundle can be linked to, for the upload UI's
-// repo picker. Minimal shape (id + full name).
+// For the upload UI's repo picker.
 function selectableRepos(repos: { repoId: number; fullName: string }[]): { repoId: number; fullName: string }[] {
   return repos.map((r) => ({ repoId: r.repoId, fullName: r.fullName }))
 }
 
-// Resolve the optional X-Repo-Id upload header to a selected repo id, or null
-// when absent. Validates the id is currently in the selected-repos set (so the
-// FK can't dangle); on a bad / unknown id sends 400 and returns { ok: false }.
+// The optional X-Repo-Id header must name a selected repo, so the FK can't
+// dangle; a bad one is answered 400 (`ok: false`).
 async function resolveUploadRepoId(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps): Promise<{ ok: true; repoId: number | null } | { ok: false }> {
   const raw = firstHeader(req.headers['x-repo-id'])
   if (raw == null || raw === '') return { ok: true, repoId: null }
@@ -1335,10 +1097,7 @@ async function resolveUploadRepoId(req: IncomingMessage, res: ServerResponse, de
   return { ok: true, repoId: n }
 }
 
-// POST /api/admin/reports/set-repo — attach / detach a stored report's repo
-// + directory link. Mutation: same-origin + CSRF, admin|manage. Body
-// { reportId, repoId, directory }, where repoId is null (detach) or a
-// currently-selected repo id. Directory is relative to the repository root.
+// A null repoId detaches; the directory is relative to the repository root.
 async function handleSetReportRepo(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1358,8 +1117,7 @@ async function handleSetReportRepo(req: IncomingMessage, res: ServerResponse, de
   sendJson(res, 200, { ok: true, repoId, repoDirectory: normalized.path ?? '' })
 }
 
-// POST /api/admin/reports/set-visible — publish or hide a stored report. New
-// reports start hidden so an admin can inspect the parsed metadata first.
+// New reports start hidden so an admin can inspect the parsed metadata first.
 async function handleSetReportVisible(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1372,11 +1130,9 @@ async function handleSetReportVisible(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, visible })
 }
 
-// POST /api/admin/reports/set-opening — switch a stored report to open on
-// Confirmed whatever Confirmed hides, or back to the outcome its view works
-// out (report-opening.ts). Body { reportId, confirmedDefault }. On only where
-// the report offers it (409 `not-offered`): one not read for that yet is read
-// first, 503 where its bytes cannot be. Off is always allowed.
+// Opening on Confirmed is allowed only where the report offers it (409
+// `not-offered`); one not yet read for that is read first (503 when its bytes
+// can't be). Switching it off is always allowed.
 async function handleSetReportOpening(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1409,8 +1165,6 @@ async function handleSetBundleVisible(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, visible })
 }
 
-// POST /api/admin/bundles/set-repo — attach / detach a stored bundle's repo link
-// and directory (same shape as reports). Body { bundleId, repoId, directory }.
 async function handleSetBundleRepo(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1428,11 +1182,8 @@ async function handleSetBundleRepo(req: IncomingMessage, res: ServerResponse, de
   sendJson(res, 200, { ok: true, repoId, repoDirectory: directory })
 }
 
-// GET /api/admin/reports — the uploaded reports for the "Manage reports" page.
-// Visible to admin|manage. Read-only, so no CSRF (like /api/admin/users).
-// `maxBytes` lets the page show / pre-check the upload size cap; `repos` feeds
-// the upload repo picker. Reports uploaded before their opening was read are
-// read for it as they list, a bounded share each time (report-opening.ts).
+// Reports uploaded before their opening was read are read for it as they list,
+// a bounded share each time (report-opening.ts).
 async function handleListReports(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   const catalog = await deps.db.getReportCatalog(session.id, Date.now())
   sendJson(res, 200, {
@@ -1442,10 +1193,8 @@ async function handleListReports(res: ServerResponse, deps: ManagedHttpDeps, ses
   })
 }
 
-// Resolve a report's bundle link from its embedded `bundleHashes`: the first
-// declared integrity that has a stored bundle wins (bundleId set). When none is
-// stored yet, keep the first declared integrity so a later bundle upload of it
-// re-links (see linkReportsToBundle). Returns the (bundleId, integrity) to store.
+// The first declared integrity with a stored bundle wins. With none stored yet,
+// the first declared one is kept so a later upload of it re-links.
 async function resolveReportBundle(deps: ManagedHttpDeps, user: StoredUser, json: unknown): Promise<{ bundleId: string | null; integrity: string | null }> {
   const hashes = reportBundleHashes(json)
   for (const h of hashes) {
@@ -1466,18 +1215,9 @@ async function sendUploadedReport(req: IncomingMessage, res: ServerResponse, dep
   sendJson(res, deduped ? 200 : 201, { id, slug, filename, byteSize, sha256, repoId, repoDirectory, repoEmbedded, analyzer, visible, bundleId, ...(deduped ? { deduped: true } : {}) })
 }
 
-// POST /api/admin/reports — upload a report. Mutation: same-origin + CSRF,
-// admin|manage. The body is the raw report bytes (any findings format — JSON /
-// markdown / CSV — archived as-is, like the e2e objstore; the server parses them
-// downstream). Display name rides X-Report-Filename; the repository and
-// directory come from the report header, or from optional repository/directory
-// headers when the report has no repository metadata, else from the repository
-// its findings name when that resolves within the uploader's access. The bundle link is
-// auto-resolved from the report's bundleHashes. New reports start hidden until
-// published. Identical content reuses its stored identity and metadata. Bytes
-// are written first (keyed by a fresh uuid) then the metadata row. A definite
-// insert failure or concurrent duplicate drops the orphan blob; an uncertain
-// commit retains it. 413 over the cap, 400 on empty.
+// The repository comes from the report's header, else the X-Repo-* headers, else
+// the repository its findings name within the uploader's access. Bytes are written
+// before the row; an orphan blob is dropped only once the insert surely failed.
 async function handleUploadReport(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   let s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1526,15 +1266,11 @@ async function handleUploadReport(req: IncomingMessage, res: ServerResponse, dep
     repoId = location.repoId; directory = location.directory
     if (!existing && repoId == null) { sendJson(res, 400, { error: 'repo-not-connected', repo: repoGithub }); return }
   }
-  // When the report has no repository header, X-Repo-Id lets the managed uploader
-  // assign it at upload time. Clients may omit it and attach the report later.
   if (repoGithub == null) {
     const legacyRepo = await resolveUploadRepoId(req, res, deps)
     if (!legacyRepo.ok) return
     repoId = legacyRepo.repoId
-    // Otherwise the repository its findings name assigns a new report, like
-    // embedded metadata, when it resolves to a connected destination within
-    // the uploader's access. X-Repo-Directory still overrides the directory.
+    // X-Repo-Directory still overrides the suggested directory.
     if (repoId == null && !existing) {
       const suggestion = await suggestReportLocation(deps, s.user, parsed.data)
       if (suggestion?.repoId != null) {
@@ -1550,7 +1286,7 @@ async function handleUploadReport(req: IncomingMessage, res: ServerResponse, dep
   if (existing) { await sendUploadedReport(req, res, deps, cookie, existing, true); return }
   const id = randomUUID()
   const contentType = (firstHeader(req.headers['content-type']) ?? '').split(';', 1)[0]!.trim() || 'application/json'
-  // A JSON report's parse already in hand, not parsed again for its hashes.
+  // A JSON report's parse is reused rather than parsed again for its hashes.
   const { bundleId, integrity } = await resolveReportBundle(deps, s.user, parsed.format === 'json' ? parsed.data : null)
   // Last, as it backfills the parse's finding IDs.
   const confirmedOffered = await confirmedDefaultOffered(filename, parsed.data)
@@ -1575,12 +1311,9 @@ async function handleUploadReport(req: IncomingMessage, res: ServerResponse, dep
   await sendUploadedReport(req, res, deps, cookie, report, report.id !== id)
 }
 
-// GET /api/admin/reports/<id> — download a stored report (admin|manage). Serves
-// the bytes with the recorded content-type + filename. The recorded content-type
-// is uploader-supplied, so the response is forced to download
-// (Content-Disposition: attachment) AND marked `nosniff` — it can't be sniffed
-// or rendered inline against the app origin. 404 when there's no such report;
-// 503 when the row exists but the bytes don't (store desync).
+// The recorded content-type is uploader-supplied, so the response is a `nosniff`
+// attachment: never rendered inline against the app origin. 503 when the row
+// exists but the bytes don't.
 async function handleGetReport(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await readManageSession(res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1601,9 +1334,7 @@ async function handleGetReport(res: ServerResponse, deps: ManagedHttpDeps, cooki
   writeResponse(res, bytes)
 }
 
-// DELETE /api/admin/reports/<id> — remove a report (admin|manage). Mutation:
-// same-origin + CSRF. Drops the row, then best-effort the bytes; 404 when there
-// was no such report.
+// Drops the row, then best-effort the bytes.
 async function handleDeleteReport(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1638,16 +1369,12 @@ async function repositoryBrowserUser(deps: ManagedHttpDeps, userId: string) {
   return { githubUserId, token }
 }
 
-// The repository browser of `user` (repository-browser.ts), with their own
-// GitHub access. A repository GitHub renamed or transferred since it was
-// connected is renamed here as it reads it, its old name an alias of it
-// where that names nothing else (renameRepository).
+// With the user's own GitHub access. A repository GitHub renamed or transferred
+// since it was connected is renamed as it is read (renameRepository).
 function repositoryBrowser(deps: ManagedHttpDeps, user: Awaited<ReturnType<typeof repositoryBrowserUser>>) {
   return createRepositoryBrowser(deps.config, user, undefined, async (repo, from, redirected) => { await deps.db.renameRepository(repo, from, redirected) })
 }
 
-// The repository browser's reader of `repo`, with user `userId`'s own GitHub
-// access.
 async function repositoryReader(deps: ManagedHttpDeps, userId: string, repo: SelectedRepo) {
   return repositoryBrowser(deps, await repositoryBrowserUser(deps, userId)).reader(repo)
 }
@@ -1666,10 +1393,8 @@ async function backfillCatalogCommits(deps: ManagedHttpDeps, userId: string, mis
   }).catch(err => { console.warn('managed: commit backfill failed:', err) })
 }
 
-// Listing connected repository names uses managed access only. Verify GitHub
-// access after selection, before returning any refs or source directory data.
-// Any team member (view or above) lists those their teams reach, for the code
-// viewer as for Create a bundle, whose builds stay admin|manage.
+// Names alone need only managed access (view or above); GitHub access is
+// verified before any refs or directory data are returned.
 async function handleBrowsableRepositories(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await readWorkspaceSession(res, deps, cookie, { handed: true })
   if (!s) return
@@ -1680,8 +1405,7 @@ type RepositoryReader = Awaited<ReturnType<ReturnType<typeof createRepositoryBro
 type RepositoryContents = Awaited<ReturnType<typeof readRepositoryContents>>
 type RepositoryRefs = Awaited<ReturnType<RepositoryReader['refs']>> & { defaultContents?: RepositoryContents | null }
 
-// A directory's listing at a commit (`reader.directory`), which never changes,
-// as kept by them (repositoryTreesOf `listings`), else read.
+// A listing at a commit never changes, so it can be kept (repositoryTreesOf).
 type DirectoryListing = Awaited<ReturnType<RepositoryReader['directory']>>
 type ListedAt = (commit: string, path: string, read: () => Promise<DirectoryListing>) => Promise<DirectoryListing>
 
@@ -1710,19 +1434,16 @@ async function readRepositoryRefs(db: ManagedDb, reader: RepositoryReader, repo:
   return { ...refs.value, defaultContents: contents.value }
 }
 
-// Whether `user`'s grants reach all of repository `repoId`'s directory `path`.
+// Whether the grants reach all of the directory, not just part of it.
 async function reachesDirectory(deps: ManagedHttpDeps, user: StoredUser, repoId: number, path: string) {
   return repositoryAccessIn(await repositoryGrants(deps, user), repoId, path)?.virtualEntries === null
 }
 
 const holdsConfig = (contents: { entries: RepositoryEntry[] }) => contents.entries.some(entry => entry.name === STASIS_CONFIG && entry.type === 'file')
 
-// The directory Create a bundle opens at in place of the default branch's
-// root, `root`, as if browsed to from there: where the root, as the reader is
-// shown it, holds no stasis.config.json, that of the one stasis.config.json
-// the repository's dependency review names, where it names one alone, the
-// reader's grants reach all of it, and it holds that file at the root's
-// commit. Null otherwise, as where GitHub fails reading it.
+// Where the root holds no stasis.config.json, Create a bundle opens at the
+// directory of the one the dependency review names alone, if the grants reach
+// all of it and it holds the file at the root's commit.
 async function reviewedConfigContents(deps: ManagedHttpDeps, reader: RepositoryReader, user: StoredUser, repoId: number,
   root: RepositoryContents | null, listed: ListedAt): Promise<RepositoryContents | null> {
   if (!root || holdsConfig(root)) return null
@@ -1745,15 +1466,12 @@ function scopeRepositoryContents(contents: RepositoryContents | null, virtualEnt
   } : {}) }
 }
 
-// The repository a read's query names by its id (`repoId`); null where it
-// names none.
 function askedRepoId(query: URLSearchParams): number | null {
   const repoId = Number(query.get('repoId'))
   return Number.isSafeInteger(repoId) && repoId > 0 ? repoId : null
 }
 
-// A browse's repository, revision and directory, as its query names them;
-// null, answered, where it names none.
+// Null once answered 400.
 function repositoryQuery(res: ServerResponse, query: URLSearchParams) {
   const repoId = askedRepoId(query)
   const normalized = normalizeTeamPath(query.get('path') ?? '')
@@ -1764,13 +1482,9 @@ function repositoryQuery(res: ServerResponse, query: URLSearchParams) {
   return { repoId, ref, path: normalized.path ?? '' }
 }
 
-// The repository `repoId` as the reader may browse it at `path`: one of their
-// bundle repositories, and what their grants show of that directory
-// (`virtualEntries`, null where they reach all of it: scopedDirectory). Null,
-// answered, where it is none of theirs, or, `whole`, where they reach only
-// some of that directory. Every team member (view or above) reads the
-// repositories their teams reach; the reader then checks their own GitHub
-// read permission (repository-browser.ts), on each read.
+// `virtualEntries` is what the grants show of a directory they reach only part
+// of (null: all of it), which `whole` refuses. The reader still checks the
+// user's own GitHub permission on each read. Null once answered.
 async function authorizeRepository(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, repoId: number, path: string, { handed = false, whole = false } = {}) {
   const s = await readWorkspaceSession(res, deps, cookie, { handed })
   if (!s) return null
@@ -1780,9 +1494,8 @@ async function authorizeRepository(res: ServerResponse, deps: ManagedHttpDeps, c
   return { ...access, user: s.user }
 }
 
-// What `authorize` answers once `reader` has read the repository `authorized`
-// names: the reader's GitHub access checked again, then their grants, and it
-// still the same repository; else null, answered.
+// GitHub access and grants checked again after a read, and the repository
+// still the same one; null once answered.
 async function stillAuthorized<T extends { repo: SelectedRepo }>(res: ServerResponse, reader: RepositoryReader, authorize: () => Promise<T | null>,
   authorized: SelectedRepo): Promise<T | null> {
   await reader.recheckAccess()
@@ -1792,15 +1505,11 @@ async function stillAuthorized<T extends { repo: SelectedRepo }>(res: ServerResp
   return current
 }
 
-// What a reader's grants let them read of the repositories (bundleRepos's
-// reads, the reader's scopes read once for both), for repositoryAccessIn to
-// tell of each: read once for as many repositories as a request asks of.
+// Read once for as many repositories as a request asks of.
 async function repositoryGrants(deps: ManagedHttpDeps, user: StoredUser) {
   const access = await contentAccess(deps.db, user)
   return { access, repos: (await deps.db.listSelectedRepos()).filter(access.bundle) }
 }
-// Repository `repoId` as `grants` let it be read at `path`, as
-// authorizeRepository answers it; null where it is none of the reader's.
 function repositoryAccessIn({ access, repos }: Awaited<ReturnType<typeof repositoryGrants>>, repoId: number, path: string) {
   const repo = repos.find(item => item.repoId === repoId)
   if (!repo) return null
@@ -1808,32 +1517,24 @@ function repositoryAccessIn({ access, repos }: Awaited<ReturnType<typeof reposit
   return { repo, virtualEntries: scopedDirectory(path, scopes) }
 }
 
-// The repository as it was authorized, but for the shared default branch hint,
-// which a read may refresh meanwhile: that changes none of its identity,
-// credentials or managed grants.
+// Ignores the shared default branch hint, which a read may refresh meanwhile
+// without changing identity, credentials or grants.
 const sameRepository = (current: SelectedRepo, authorized: SelectedRepo) =>
   JSON.stringify({ ...current, cachedDefaultBranch: authorized.cachedDefaultBranch }) === JSON.stringify(authorized)
 
-function sendGithubError(res: ServerResponse, err: GithubApiError) {
-  sendRefusal(res, githubRefusal(err))
-}
-// `err` answered where it is GitHub's failure (sendGithubError), else thrown on.
 function answerGithubFailure(res: ServerResponse, err: unknown): void {
   if (!(err instanceof GithubApiError)) throw err
-  sendGithubError(res, err)
+  sendRefusal(res, githubRefusal(err))
 }
 
-// Recheck repository/path grants after upstream reads, before returning names.
-// Refs read `withDefault`, as Create a bundle opens a repository, carry its
-// default branch's root (`defaultContents`) and, where it opens elsewhere,
-// that directory too (`configContents`, reviewedConfigContents).
+// Grants are rechecked after upstream reads, before returning names. Refs read
+// `withDefault` (Create a bundle) carry the default branch's root and, where it
+// opens elsewhere, that directory too (reviewedConfigContents).
 async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams, refs: boolean): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
   const { repoId, ref } = asked
   const withDefault = refs && query.get('withDefault') === 'true'
-  // The commit alone (`listing=none`), as a view reading none of its entries
-  // opens at.
   const commitOnly = !refs && query.get('listing') === 'none'
   const path = refs ? '' : asked.path
   const authorize = async (handed = false) => {
@@ -1853,10 +1554,8 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
     const configContents = withDefault ? await reviewedConfigContents(deps, reader, access.user, repoId, revisions?.defaultContents ?? null, listedAt) : null
     const contents = refs ? null : commitOnly ? { path, commit: await reader.commit(ref) } : await readRepositoryContents(reader, ref, path, access.virtualEntries, listedAt)
     const { tagCommits, tagsComplete, ...listed } = revisions ?? { tagCommits: [], tagsComplete: false }
-    // Every refs read (Create a bundle's, and the code viewer's) refreshes the
-    // tags bundle catalogs show, and a tag read keeps the one its revision
-    // input resolves even when the listed page leaves it out.
-    // Like other GitHub caches, written before the access fence below.
+    // Refreshes the tags bundle catalogs show, keeping a read tag even where the
+    // listed page leaves it out. Like other GitHub caches, written before the fence.
     const tags = refs ? tagCommits : ref.length > 5 && ref.startsWith('tags/') && contents ? [{ name: ref.slice(5), sha: contents.commit }] : []
     if (refs || tags.length > 0) {
       await deps.db.refreshGithubTags(access.repo.repoId, tags, refs && tagsComplete, observedUs).catch(err => { console.warn('managed: tag cache refresh failed:', err) })
@@ -1864,7 +1563,6 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
     // This request (or another reader) may have refreshed the shared hint.
     const current = await stillAuthorized(res, reader, authorize, access.repo)
     if (!current) return
-    // The directory opened in the root's place, where the grants checked again still reach all of it.
     const opened = configContents && await reachesDirectory(deps, current.user, repoId, configContents.path) ? configContents : null
     sendJson(res, 200, refs ? { ...listed, tagCommits, ...(withDefault ? {
       defaultContents: scopeRepositoryContents(revisions?.defaultContents ?? null, current.virtualEntries), ...(opened && { configContents: opened }),
@@ -1874,27 +1572,9 @@ async function handleRepositoryBrowser(res: ServerResponse, deps: ManagedHttpDep
   }
 }
 
-// GET /api/admin/repositories/code: the files of a directory of a repository
-// at a revision, for the code viewer (repository-code.ts), read as browsing
-// it is, with the reader's own GitHub access, and only where their grants
-// reach the whole directory: one they reach only the ancestor of is none to
-// read. Its tree's listing says first whether its files fit, before its
-// tarball is asked for; the reader's access is checked again once it is
-// read, before any of it is sent. The load stays held until this response is
-// written or abandoned, and a reader who stops reading it gives it up after
-// a while. A directory of the default branch's head is kept in byte storage
-// as it was sent, for the next to open it (repositoryCodeKeptOf).
-// What GitHub answered of a repository's trees for the code viewer, which a
-// commit or tree it names never changes: the tree at a directory of a commit
-// (getRepoTreeId reads the commit, then a listing a level down to it), and
-// how many files a tree holds under it and their bytes (repositoryTreeFiles),
-// by the repository's id, for the next to open it. Asked of them only once
-// the reader's own access has named the commit, as GitHub would have
-// answered them; held by each instance a while, by the database it has, and
-// kept in that database for every instance (npm-kept.ts codeTreeStore).
-// And a directory's listing at a commit (readRepositoryContents), by the
-// repository's id, the rules it is read by (LISTING_READ), the commit and the
-// directory, fewer held, each the larger.
+// GitHub's answers about trees, which a commit or tree id never changes: held
+// per instance and kept in the database for every instance. They are asked only
+// once the reader's own access has named the commit.
 const REPOSITORY_TREES_KEPT = 4096
 const REPOSITORY_LISTINGS_HELD = 256
 const LISTING_READ = 1
@@ -1915,8 +1595,6 @@ function repositoryTreesOf(deps: ManagedHttpDeps) {
       keptTree(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, directoryListing, read),
   }
 }
-// What `memory` holds by `key`, else what `store` keeps of it as `kept`
-// takes it, else what `read` answers, then held and kept.
 async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kept: (value: unknown) => value is T, read: () => Promise<T>): Promise<T> {
   const held = memory.get(key)
   if (held !== undefined) return held
@@ -1931,18 +1609,17 @@ async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kep
   return value
 }
 
-// The default branch's head's directories as kept in byte storage
-// (repository-code.ts repositoryCodeKept), the commit they are kept at in
-// the database, for a repository active as it is selected; none where this
-// server has no byte storage for them. Work behind an answer is tracked
-// (serverless, its invocation kept alive till it settles), as a kept read
-// read again behind one is.
+// The default branch head's directories, kept in byte storage where the server
+// has any.
 function repositoryCodeKeptOf(deps: ManagedHttpDeps): RepositoryCodeKept | null {
   if (!deps.repositoryCodeStorage) return null
   const active = async (repoId: number) => (await deps.db.listSelectedRepos()).some(row => row.repoId === repoId)
   return repositoryCodeKept(deps.repositoryCodeStorage, codeHeadStore(deps.db, deps.config.debug), active, work => { trackBehind(deps, work) }, deps.config.debug)
 }
 
+// Only for a directory the grants reach whole. The tree's listing says whether
+// its files fit before the tarball is asked for; access is checked again before
+// anything is sent.
 async function handleRepositoryCode(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
@@ -1955,7 +1632,6 @@ async function handleRepositoryCode(res: ServerResponse, deps: ManagedHttpDeps, 
     const commit = await reader.commit(ref)
     const repo = access.repo.fullName
     const client = createClient({ token: reader.readToken() })
-    // Access still held, and the same repository, before anything read is sent.
     const fenced = async () => await stillAuthorized(res, reader, authorize, access.repo) !== null
     const send = (bytes: Buffer) => {
       dropIdle(res)
@@ -1965,10 +1641,8 @@ async function handleRepositoryCode(res: ServerResponse, deps: ManagedHttpDeps, 
       })
       writeResponse(res, bytes)
     }
-    // The default branch's head's directory as kept, once the reader's own
-    // access has named its commit, sent as one read is, access checked again;
-    // its place among the active loads held till it is written or abandoned,
-    // else given up before a read from GitHub asks for its own.
+    // A kept load holds its place among the active loads till it is written or
+    // abandoned, else gives it up before a GitHub read asks for its own.
     const at = { repoId, repo, commit, path }, kept = repositoryCodeKeptOf(deps)
     const atHead = kept !== null && await kept.at(at, ref, reader.defaultBranch)
     if (atHead) {
@@ -1993,9 +1667,8 @@ async function handleRepositoryCode(res: ServerResponse, deps: ManagedHttpDeps, 
       return
     }
     if (res.destroyed) return
-    // A tarball upstream finds no tree in, as @preventive/archive refuses
-    // one with a symlink past the repository's root, is one the viewer
-    // cannot read; one holding another tree is GitHub's answer gone wrong.
+    // No tree in the tarball means @preventive/archive refused it (a symlink
+    // past the repository's root): one the viewer cannot read.
     const load = loadRepositoryCodeBody({ repoId, repo, commit, path, tree, listed }, symlinksAbove => upstreamGithub(() => client.getRepoTreeTarball({ repo, tree, symlinksAbove }).catch((err: unknown) => {
       throw err instanceof Error && err.name === 'AssertionError' && err.message.includes(', got no tree: ') ? new GithubApiError(422, 'directory-unreadable') : err
     })))
@@ -2007,36 +1680,23 @@ async function handleRepositoryCode(res: ServerResponse, deps: ManagedHttpDeps, 
     send(bytes)
   } catch (err) {
     if (res.headersSent || res.destroyed) return
-    if (err instanceof GithubApiError) { sendGithubError(res, err); return }
+    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
     if (err instanceof NpmPackageError) { sendJson(res, err.status, { error: err.message }); return }
     throw err
   }
 }
 
-// GET /api/admin/repositories/history: what the code viewer's History tab
-// draws (repository-history.ts), read as browsing is, with the reader's own
-// GitHub access, within their grants as the code is. From a revision (`ref`),
-// a page at a time (`page`), the commits touching `path` where it names a
-// directory, with the branches and tags naming commits on the first page; or,
-// with `all`, across the repository's most recently updated branches, which
-// needs a GitHub token. A whole repository's history, from a revision or all
-// branches, is read from commits a page each, kept by the commit each starts
-// at, and those kept glued on (historyFrom); a later page reads on from the
-// commits `from` names. The branches and tags naming commits are kept as an
-// issue's page is (keptAnswer). Access is checked again once it is read,
-// before any of it is sent, with the app's users its authors are
-// (github-users.ts).
+// `all` reads across the most recently updated branches and needs a GitHub
+// token. Whole-repository history is read in pages kept by their first commit
+// and glued together (historyFrom); a later page reads on from `from`.
 async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
   const { repoId, ref, path } = asked
   const page = Number(query.get('page') ?? '1')
   const all = query.get('all') === 'true'
-  // Every branch's heads read now, not as kept: the client asks so where
-  // they miss the commit shown, as a branch moved since may.
+  // The client asks for fresh heads when a kept one misses the commit shown.
   const fresh = query.get('fresh') === 'true'
-  // A whole repository's later pages read on from where those before stop:
-  // all branches', always; a revision's, where the client names them.
   const from = query.get('from')
   const starts = from === null ? null : historyStarts(from)
   if (!Number.isSafeInteger(page) || page < 1 || page > MAX_HISTORY_PAGE || (all && (path !== '' || (page > 1) !== (starts !== null)))
@@ -2049,7 +1709,7 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
     const reader = await repositoryReader(deps, access.user.id, access.repo)
     const repo = access.repo.fullName
     const token = reader.readToken()
-    // With a token, as GraphQL reads them.
+    // With a token, pages are read with GraphQL.
     const pages = historyPages(deps, repoId, token !== null)
     const quiet = <T>(fallback: T) => (err: unknown) => {
       if (deps.config.debug) console.warn('managed: history pull requests read failed:', err)
@@ -2064,10 +1724,8 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
     let body: object
     if (all) {
       if (!token) { sendJson(res, 403, { error: 'github-token-required' }); return }
-      // What a later page reads on from, the client knows; whether one may
-      // follow, the deepest page says.
-      // Asked for afresh, those kept answered as just read: how long till
-      // they may be read again (`retryIn`), for the client to ask then.
+      // Heads asked for afresh but answered as kept tell the client when to
+      // ask again (`retryIn`).
       const heads = starts ? null : await keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), undefined, fresh,
         fresh ? null : stampOf(deps, repoId, repo, token))
       const retryIn = heads && fresh && heads.kept ? heads.at + REPOSITORY_READ_FLOOR_MS - Date.now() : 0
@@ -2075,29 +1733,21 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
         : { all: true, ...await repositoryAllHistory(repo, token, heads!.value, pages), ...retryIn > 0 ? { retryIn } : {} }
     } else {
       const commit = await reader.commit(ref)
-      // The branches and tags naming commits: with a token, every branch All
-      // branches reads and the latest tags, kept for both; without, GitHub's
-      // first page of each.
+      // Without a token, only GitHub's first page of branches and of tags.
       const naming = () => token
         ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), undefined, false, stampOf(deps, repoId, repo, token)).then(({ value }) => ({
           branches: value.heads.map(({ name, sha }) => ({ name, sha })), tags: value.tags }))
         : keptAnswer(deps, `${repoId}\0refs`, () => repositoryRefTips(repo, token)).then(answer => answer.value)
       const tips = page === 1 ? naming() : null
-      // A whole repository's from its commit, or on from those `from` names
-      // (a page by its number where none are, as GitHub lists them); a
-      // directory's by its number.
+      // A directory's history, or a later page with no `from`, is paged by number.
       const history = path !== '' || (page > 1 && !starts) ? repositoryHistory(repo, token, commit, path, page)
         : historyFrom(repo, token, starts ?? [commit], pages).then(read => ({ commits: read.commits, more: (starts !== null || read.more) && page < MAX_HISTORY_PAGE }))
       const [read, named] = await Promise.all([history, tips])
       body = { commit, path, page, ...read, ...named }
     }
-    // The pull requests squashed into a whole repository's commits, drawn as
-    // the merges they were, and on its first page the open ones' heads,
-    // naming commits: with a token, as far as GitHub answers them, the
-    // history sent all the same where it doesn't. Those GitHub is still
-    // looking up SQUASH_WAIT_MS on are left to the lookup, kept alive behind
-    // the answer, as a kept answer's read is (`pullsPending`, for the client
-    // to ask again).
+    // Squashed pull requests are drawn as the merges they were. Those GitHub is
+    // still looking up after SQUASH_WAIT_MS are left to finish behind the answer
+    // (`pullsPending`, for the client to ask again).
     const listed = (body as { commits: HistoryCommit[] }).commits
     const none = { pulls: [] as SquashedPull[], pending: false }
     const [squashed, openPulls] = token && path === '' ? await Promise.all([
@@ -2109,9 +1759,7 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
     ]) : [none, null]
     const { pulls } = squashed
     if (!await stillAuthorized(res, reader, authorize, access.repo)) return
-    // Each commit as the tab draws it, its co-authors with it, told by the
-    // agents the app knows now (coauthorsOf): what Pulse counts of it (its
-    // lines, its author's time) and the addresses kept not sent.
+    // Lines, author times and co-author addresses are kept, not sent.
     const shown = (commit: HistoryCommit) => ({ sha: commit.sha, parents: commit.parents, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, coauthors: coauthorsOf(commit), committedAt: commit.committedAt })
     sendJson(res, 200, await withAppUsers(deps.db, { ...body, commits: listed.map(shown),
@@ -2126,10 +1774,6 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
   }
 }
 
-// GET /api/admin/repositories/changes: the files each commit `shas` names
-// changes, as the code viewer's Replay plays them (repository-changes.ts),
-// within `path`, each commit's kept whole by the commit (historyChanges);
-// read as Replay's reads are (readForReplay).
 async function handleRepositoryChanges(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const shas = changesAsked(query.get('shas'))
   if (!shas) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -2139,13 +1783,7 @@ async function handleRepositoryChanges(res: ServerResponse, deps: ManagedHttpDep
   })
 }
 
-// GET /api/admin/repositories/tree: the files commit `commit` holds within
-// `path` and their bytes (`sizes`), which Replay starts from and the Treemap
-// of a directory too large to open draws (repository-changes.ts
-// directoryFiles: the directory's own tree where the commit's is cut short),
-// kept whole by the commit and the rules it is read by (historyTreeStore,
-// TREES_READ); none (null) for one GitHub has none of. Read as Replay's
-// reads are (readForReplay).
+// For Replay and for the Treemap of a directory too large to open.
 async function handleRepositoryTree(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const commit = query.get('commit') ?? ''
   if (!SHA.test(commit)) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -2155,8 +1793,6 @@ async function handleRepositoryTree(res: ServerResponse, deps: ManagedHttpDeps, 
   })
 }
 
-// The files repository `repoId`'s commits hold, each kept whole by the commit
-// and the rules it is read by (historyTreeStore, TREES_READ).
 function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
   const store = historyTreeStore<CommitTree>(deps.db, deps.config.debug)
   return { read: async (sha: string) => {
@@ -2165,10 +1801,8 @@ function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
   }, write: (sha: string, tree: CommitTree) => store.write(`${repoId}\0${TREES_READ}\0${sha}`, tree, Date.now()) }
 }
 
-// What Replay reads of repository `repoId` within `path` (`read`, with its
-// name and the reader's token), as the history is read: with the reader's
-// own GitHub access, within their grants as the code is, a directory they
-// reach all of, and sent once access is checked again.
+// Like the history: the reader's own GitHub access, a directory the grants
+// reach whole, and access checked again before sending.
 async function readForReplay(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams,
   read: (fullName: string, token: string | null, repoId: number, path: string) => Promise<object>): Promise<void> {
   const asked = repositoryQuery(res, query)
@@ -2187,8 +1821,6 @@ async function readForReplay(res: ServerResponse, deps: ManagedHttpDeps, cookie:
   }
 }
 
-// The files repository `repoId`'s commits change, kept by each commit
-// (historyChangeStore, repository-changes.ts repositoryChanges).
 function historyChanges(deps: ManagedHttpDeps, repoId: number): ChangesStore {
   const store = historyChangeStore<CommitChanges>(deps.db, deps.config.debug)
   const keyOf = (sha: string) => `${repoId}\0${sha}`
@@ -2204,52 +1836,32 @@ function historyChanges(deps: ManagedHttpDeps, repoId: number): ChangesStore {
   }
 }
 
-// How long what readWholeRepository read is answered as kept, unread again;
-// and how long one read is answered as kept even where it is asked for afresh.
+// How long a kept read is answered without reading again, and how long one is
+// answered as kept even when asked for afresh.
 const REPOSITORY_READ_FRESH_MS = 2 * 60_000
 const REPOSITORY_READ_FLOOR_MS = 10_000
-// How long a history's answer waits on GitHub looking up the pull requests
-// squashed into its commits (handleRepositoryHistory).
 const SQUASH_WAIT_MS = 1500
-// The repositories' reads being read, first or again, behind a kept answer or
-// as asked for afresh, by key: one at a time, those asking meanwhile
-// answered by it.
+// One read of a key at a time; those asking meanwhile share it.
 const repositoryRereads = new Map<string, Promise<unknown>>()
-// A read GitHub refused, not failed: its credential or the GitHub App's
-// permission for it withdrawn (Issues, Pull requests, Checks), the
-// repository or what was asked of it gone. What was kept of it goes too.
+// GitHub refused rather than failed (credential or permission withdrawn, or the
+// repository gone): what was kept of the read goes too.
 const refusedRead = (err: unknown) => err instanceof GithubApiError
   && (err.status === 401 || err.status === 403 || err.status === 404 || err.message === 'github-status-403')
 
-// What `read` answers of a repository, kept by `key` (its id first) for every
-// reader (repositoryReadStore), each one's access checked as they ask before
-// this: answered as kept for REPOSITORY_READ_FRESH_MS, then, while it is
-// kept, answered at once and read again behind it for the next to ask, the
-// read tracked (serverless, its invocation kept alive till it settles,
-// deps.waitUntil); `kept` where it was, or where reading it again
-// failed as `keepThrough` lets it. One asked for afresh (`fresh`) is read
-// now, unless it was read REPOSITORY_READ_FLOOR_MS since, what was kept
-// answered where that read fails. Those asking for one not kept while it is
-// read, as a tab's first readers do together, are answered by that read. One GitHub refuses to read again is no
-// longer kept: the next to ask is refused as GitHub refused it. `at` is when
-// what it answers was read. With `stamp`, the repository's change stamp
-// (stampOf), one kept is read again, behind it or afresh, only where the
-// stamp moved since it was read whole again (the stamp read before it
-// was), or that was STAMP_TRUSTED_MS ago or longer; else it is kept as read
-// now, as GitHub would answer it. One read the first time, none's stamp
-// asked for, is read whole once more before its stamp keeps it.
+// With `stamp`, a reread is skipped while the repository's change stamp hasn't
+// moved, for at most STAMP_TRUSTED_MS since the last whole read.
 const STAMP_TRUSTED_MS = 60 * 60_000
+// A repository read shared by every reader (whose access is checked before):
+// stale-while-revalidate past REPOSITORY_READ_FRESH_MS. `fresh` reads now (unless
+// read within the floor), falling back to the kept answer.
 async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>,
   keepThrough: (err: unknown) => boolean = () => false, fresh = false, stamp: Stamp | null = null): Promise<{ value: T; kept: boolean; at: number }> {
   const store = repositoryReadStore(deps.db, deps.config.debug)
-  // One kept longer than a day, not yet removed (pruneKept removes them as
-  // others are written), is none.
+  // Expired entries linger until pruned as others are written.
   const stored = await store.read(key)
   const held = stored && Date.now() - stored.at < REPOSITORY_READ_KEPT_MS ? stored : null
-  // The stamp what is kept was read whole at, and when (`read`).
   const stampKey = `${key}\0stamp`
-  // Read, and kept as read when it was, which it is said read at, with the
-  // stamp read before it (`began`), where one was.
+  // `began` is the stamp read before reading, kept with the value.
   const readKept = async (began: string | null = null) => {
     try {
       const value = await read()
@@ -2262,8 +1874,6 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
       throw err
     }
   }
-  // Read whole again, or kept as read now where the repository's stamp
-  // hasn't moved since it was.
   const refresh = async () => {
     if (held && stamp) {
       const [told, current] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
@@ -2289,7 +1899,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   const now = fresh && age >= REPOSITORY_READ_FLOOR_MS
   if (held && !now) {
     if (age >= REPOSITORY_READ_FRESH_MS && !repositoryRereads.has(key)) {
-      // Its failure leaves the kept answer sent until it is a day old, so it is said.
+      // A failure leaves the kept answer served until it expires, so log it.
       trackBehind(deps, reread().catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
     }
     return { value: held.value as T, kept: true, at: held.at }
@@ -2302,25 +1912,16 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   }
 }
 
-// Repository `repoId`'s change stamp (repository-stamp.ts), read with `token`
-// at most every REPOSITORY_READ_FLOOR_MS by every reader together, for its
-// kept answers to be read again only where it moved (keptAnswer); `also`
-// what else such an answer moves with, as a period's days do.
+// Read at most every REPOSITORY_READ_FLOOR_MS across readers. `also` is what
+// else an answer moves with, as a period's days do.
 type Stamp = () => Promise<string>
 const stampOf = (deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, also = ''): Stamp => async () =>
   `${(await keptAnswer(deps, `${repoId}\0stamp\0${STAMP_READ}`, () => repositoryStamp(fullName, token), undefined, true)).value.stamp}${also}`
-// The day it is (UTC), as a period's answer moves with it.
 const today = () => `\0${Math.floor(Date.now() / (24 * 60 * 60_000))}`
 
-// The pages of repository `repoId`'s history kept (historyPageStore), each by
-// the commit it starts at (repository-history.ts historyFrom) and the rules
-// its co-authors were read by (commit-coauthors.ts COAUTHORS_READ), those
-// telling each commit's co-authors (kept since they are read), and with
-// `graphql`, only those read with GraphQL, telling its lines and the accounts
-// its co-authors' addresses are (a page GitHub's REST API listed tells
-// neither), and with `marks`, only those telling the marks agents left on
-// its commits by the rules they are read by now (app-agents.ts
-// AGENT_MARKS_READ), as the Agents tab reads them; the rest read again.
+// History pages kept by their first commit. `graphql` takes only pages read
+// with GraphQL (REST pages lack lines and co-author accounts); `marks` only
+// those with agent marks read by the current rules. The rest are read again.
 function historyPages(deps: ManagedHttpDeps, repoId: number, graphql: boolean, marks = false): HistoryPages {
   const store = historyPageStore<HistoryCommit[]>(deps.db, deps.config.debug)
   const keyOf = (top: string) => `${repoId}\0${COAUTHORS_READ}\0${top}`
@@ -2339,9 +1940,6 @@ function historyPages(deps: ManagedHttpDeps, repoId: number, graphql: boolean, m
   }
 }
 
-// Whether a pull request brought each of repository `repoId`'s commits, as
-// the Agents tab looks it up of those an agent marked (repository-agents.ts
-// pulledCommits), kept by the commit.
 function commitPulls(deps: ManagedHttpDeps, repoId: number): CommitPulls {
   const store = commitPullStore<{ pulled: boolean }>(deps.db, deps.config.debug)
   const keyOf = (sha: string) => `${repoId}\0${sha}`
@@ -2357,9 +1955,6 @@ function commitPulls(deps: ManagedHttpDeps, repoId: number): CommitPulls {
   }
 }
 
-// Repository `repoId`'s branches' tips as the Agents tab looks them up
-// (repository-agents.ts BranchTips), kept by the commit and the rules their
-// messages' marks were read by (app-agents.ts AGENT_MARKS_READ).
 function branchTips(deps: ManagedHttpDeps, repoId: number): BranchTips {
   const store = branchTipStore<BranchTip>(deps.db, deps.config.debug)
   const keyOf = (sha: string) => `${repoId}\0${AGENT_MARKS_READ}\0${sha}`
@@ -2372,10 +1967,6 @@ function branchTips(deps: ManagedHttpDeps, repoId: number): BranchTips {
   }
 }
 
-// The commits repository `repoId`'s app agents' accounts authored from a
-// head, as the Agents tab reads them (repository-agents.ts AuthoredCommits),
-// kept by it and the rules their messages' marks were read by
-// (AGENT_MARKS_READ).
 function authoredCommits(deps: ManagedHttpDeps, repoId: number) {
   const store = authoredCommitStore<AuthoredCommit[]>(deps.db, deps.config.debug)
   const keyOf = (key: string) => `${repoId}\0${AGENT_MARKS_READ}\0${key}`
@@ -2385,23 +1976,14 @@ function authoredCommits(deps: ManagedHttpDeps, repoId: number) {
   }
 }
 
-// How long a repository's pull requests or issues kept (keptList) are taken
-// as they are before those updated since are read: less than their readers
-// keep their answers (keptAnswer), that one read of them serves them all.
+// Shorter than keptAnswer's freshness, so one list read serves all its readers.
 const LIST_FRESH_MS = 30_000
-// Each repository's reads of its pull requests, and of its issues, by them
-// and its id: one at a time, each after those asked before it.
+// A repository's list reads run one at a time, in order.
 const listReads = new Map<string, Promise<unknown>>()
 
-// A repository's pull requests or issues, as kept in `store` by `key`
-// (repository-pulls.ts readList, `read`), read on where they were read
-// LIST_FRESH_MS ago or longer, or not as far back as `need`: as far back as
-// it, for the Pulse; for the Agents tab (null), as far back as they were
-// read, those updated since read (a read not finished, on), else their
-// first page. Not to be read further back (`further` false): those kept,
-// none where none are, where they are not read as far as `need`, or a read
-// of them is not finished, those updated since read alone. One read of a
-// repository's at a time, the rest after it, from what it kept.
+// Read on when stale or not read as far back as `need` (null: as far as read
+// before, for the Agents tab). With `further` false a list is never read further
+// back, only updated.
 function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, read: (since: number, kept: L | null, need: number) => Promise<L>,
   need: number | null, further = true): Promise<L | null> {
   const reading = (listReads.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -2418,32 +2000,24 @@ function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, r
   void reading.catch(() => {}).finally(() => { if (listReads.get(key) === reading) listReads.delete(key) })
   return reading
 }
-// Repository `repoId`'s pull requests (keptList), kept by how agents are
-// told too; those kept alone, not read further back (`further` false).
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null): Promise<PullList>
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number, further: false): Promise<PullList | null>
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null, further = true) {
   return keptList(pullListStore<PullList>(deps.db, deps.config.debug), `${repoId}\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`,
     (since, kept, asked) => readPulls(fullName, token, since, kept, globalThis.fetch, asked), need, further)
 }
-// Repository `repoId`'s issues (keptList).
 const keptIssues = (deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null) =>
   keptList(issueListStore<IssueList>(deps.db, deps.config.debug), `${repoId}\0${ISSUES_LIST_READ_VERSION}`,
     (since, kept, asked) => readIssues(fullName, token, since, kept, globalThis.fetch, asked), need) as Promise<IssueList>
 
-// What is kept by `key` (keptAnswer), read now where it was read
-// REPOSITORY_READ_FRESH_MS ago or longer, not behind: for an answer that is
-// kept as fresh itself, as told of it (the Agents tab's).
+// Like keptAnswer, but a stale answer is read again now rather than behind it.
 async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>, stamp: Stamp) {
   const stored = await repositoryReadStore(deps.db, deps.config.debug).read(key)
   return keptAnswer(deps, key, read, undefined, !stored || Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS, stamp)
 }
 
-// Repository `repoId`'s default branch's head, as its tabs read it: as the
-// Commits tab's branches last told it (`heads`), where they were read
-// fresh, else read alone and kept (`pulse-head`), read now where that is no
-// longer fresh as asked (`current`); whether it was kept (`kept`), GitHub
-// asked for none of it.
+// From the Commits tab's fresh branch heads where there are some, else read
+// alone and kept; `current` rereads a stale one now.
 async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, current = false): Promise<{ sha: string | null; kept: boolean }> {
   const heads = await repositoryReadStore(deps.db, deps.config.debug).read(`${repoId}\0heads`)
   const all = heads && Date.now() - heads.at < REPOSITORY_READ_FRESH_MS ? heads.value as AllHeads : null
@@ -2455,16 +2029,10 @@ async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: strin
   return { sha: read.value.sha, kept: read.kept }
 }
 
-// What the Pulse keeps of repository `repoId`'s pull requests merged, as
-// it tells by them whose its year's commits are (pulseCommits, agentMerges).
 const pulseMergesKey = (repoId: number) => `${repoId}\0pulse-merges\0${PULSE_YEAR_VERSION}`
 
-// The pull requests merged as the Pulse last read them through (a read not
-// finished, none), for the Commits tab to tell those squashed by
-// (repository-squashes.ts KnownMerges): each's merge commit and its number
-// (none of one read before numbers were), every one merged from as far
-// back as the read reaches (the year's start, or as far as a period needed)
-// till the newest read among them; null where none is kept.
+// The merges the Pulse last read through, for the Commits tab to tell squashed
+// pull requests by; null where none are kept or the read isn't finished.
 async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<KnownMerges | null> {
   const kept = (await repositoryReadStore(deps.db, deps.config.debug).read(pulseMergesKey(repoId)))?.value as AgentMerges | undefined
   if (!kept || kept.next || kept.through === null || !Array.isArray(kept.pulls)) return null
@@ -2472,11 +2040,8 @@ async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<Known
     to: kept.through }
 }
 
-// The pull requests squashed into repository `repoId`'s commits, kept by
-// each commit and the rules their commits' co-authors were read by
-// (COAUTHORS_READ), null for one none was (repository-squashes.ts
-// squashedPulls); one kept before its commits' co-authors were read, read
-// again.
+// Null for a commit no pull request was squashed into. One kept before its
+// commits' co-authors were read is read again.
 function historySquashes(deps: ManagedHttpDeps, repoId: number): Squashes {
   const store = historySquashStore<SquashedPull | null>(deps.db, deps.config.debug)
   const keyOf = (sha: string) => `${repoId}\0${COAUTHORS_READ}\0${sha}`
@@ -2493,13 +2058,8 @@ function historySquashes(deps: ManagedHttpDeps, repoId: number): Squashes {
   }
 }
 
-// What the whole of repository `repoId` gives in GraphQL (`read`, with its
-// name and a token), read as browsing is, with the reader's own GitHub
-// access: only by a reader whose grants reach all of it, with a token, and
-// sent once access is checked again after it is read; what `key` names kept
-// (keptAnswer), sent as kept, its reader's access checked as they ask; with
-// `readAt`, when it was read from GitHub, one kept as old as it was kept, so
-// that a reader holding two reads of the same can tell the later.
+// Only for readers whose grants reach the whole repository, with a token.
+// `readAt` lets a reader holding two reads of the same tell the later.
 async function readWholeRepository(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, repoId: number,
   read: (fullName: string, token: string) => Promise<object>, key: string, readAt = false, stamped = false): Promise<void> {
   await answerWholeRepository(res, deps, cookie, repoId, async (fullName, token) => {
@@ -2508,11 +2068,8 @@ async function readWholeRepository(res: ServerResponse, deps: ManagedHttpDeps, c
   })
 }
 
-// What `answer` gives of the whole of repository `repoId` (with its name and
-// a token), as readWholeRepository reads it: sent at once where it was kept,
-// else once access is checked again, with the app's users it names
-// (github-users.ts), never kept with it; or what `unread` tells of it, the
-// app's alone, once the app's access is checked, GitHub then never asked.
+// A kept answer is sent at once, a fresh one once access is checked again.
+// What `unread` tells from the app's own data alone skips GitHub entirely.
 async function answerWholeRepository(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, repoId: number,
   answer: (fullName: string, token: string, user: StoredUser) => Promise<{ value: object; kept: boolean }>,
   unread: () => Promise<object | null> = () => Promise.resolve(null)): Promise<void> {
@@ -2525,20 +2082,15 @@ async function answerWholeRepository(res: ServerResponse, deps: ManagedHttpDeps,
   sendJson(res, 200, await withAppUsers(deps.db, read.value))
 }
 
-// What a request is refused, as its answer tells it.
 type Refusal = { status: number; error: string; retryAfter?: number }
 const refusal = (status: number, error: string, retryAfter?: number | null): Refusal => ({ status, error, ...retryAfter == null ? {} : { retryAfter } })
 function sendRefusal(res: ServerResponse, { status, error, retryAfter }: Refusal) {
   sendJson(res, status, { error }, retryAfter == null ? {} : { 'retry-after': String(retryAfter) })
 }
-// GitHub's failure `err`, as a request is refused for it: a token GitHub
-// rejects told as GitHub failing (502), never as the reader's session refused.
+// A token GitHub rejects is GitHub failing (502), not the reader's session.
 const githubRefusal = (err: GithubApiError) => refusal(err.status === 401 ? 502 : err.status, err.message, err.retryAfter)
-// The whole of repository `repo`, where the session `cookie` names may
-// read all of it, and who reads it; else why not: none of it
-// (`no-repository`), or only some (`no-directory`). `repo` its id, or its
-// name (`owner/name`), which the one connected repository its reader reads
-// answers to: one none has, or several, is none of theirs.
+// `repo` by id or by name; a name matching none or several of the reader's
+// repositories is none of theirs.
 type WholeAccess = { repo: SelectedRepo; user: StoredUser }
 async function wholeRepositoryAccess(deps: ManagedHttpDeps, cookie: string | undefined, repo: number | string, { handed = false } = {}): Promise<WholeAccess | Refusal> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
@@ -2554,9 +2106,7 @@ function wholeAccessIn(grants: Awaited<ReturnType<typeof repositoryGrants>>, use
   if (access.virtualEntries !== null) return refusal(404, 'no-directory')
   return { repo: access.repo, user }
 }
-// What `answer` reads of the whole of the repository `access` lets its
-// reader read, with their own GitHub access: as kept, else with that access
-// and `reauthorize`'s checked again after; else why it was refused.
+// A fresh (not kept) answer stands only once access is checked again.
 async function readWholeRepositoryOf<T>(deps: ManagedHttpDeps, access: WholeAccess, answer: (fullName: string, token: string, user: StoredUser) => Promise<{ value: T; kept: boolean }>,
   reauthorize: () => Promise<WholeAccess | Refusal>): Promise<{ value: T; kept: boolean } | Refusal> {
   try {
@@ -2576,14 +2126,9 @@ async function readWholeRepositoryOf<T>(deps: ManagedHttpDeps, access: WholeAcce
   }
 }
 
-// The patch `patch` names (npm-patch.ts), and where it was read (`source`),
-// read of the whole of its repository as readWholeRepositoryOf reads it,
-// with its reader's own GitHub access, and held to its hash: as kept, for
-// good (patchStore), else with that access checked again after; one named
-// without its path looked for among its commit's patches (foundPatch), of a
-// repository whose dependency review is on alone; one named by its hash
-// alone as kept alone (keptPatchOf); else why it was refused. Its failing to
-// read or to apply throws.
+// Read with the reader's own GitHub access and held to its hash. One named
+// without a path is looked for only in a repository whose dependency review is
+// on; one named by hash alone only as kept. A failure to read or apply throws.
 async function npmPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, patch: RequestedPatch): Promise<ReadPatch | Refusal> {
   if (!('repoId' in patch)) return keptPatchOf(deps, cookie, patch.hash)
   const access = await wholeRepositoryAccess(deps, cookie, patch.repoId)
@@ -2598,11 +2143,7 @@ async function npmPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, pat
   }, () => wholeRepositoryAccess(deps, cookie, repoId))
   return 'error' in read ? read : read.value
 }
-// The patch `hash` names as kept, of a connected repository its reader may
-// read all of, the first of theirs that keeps it (npm-patch.ts keptPatch), as
-// readWholeRepositoryOf reads what is kept, GitHub asked for none of it; else
-// `404 patch-not-kept`, as one never read here, or read only of a repository
-// they can't read all of, is none of theirs.
+// Only from a repository the reader can read all of; GitHub is never asked.
 async function keptPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, hash: string): Promise<ReadPatch | Refusal> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now())
   if (s == null) return refusal(401, 'unauthenticated')
@@ -2615,15 +2156,10 @@ async function keptPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, ha
   const read = await readWholeRepositoryOf(deps, access, () => Promise.resolve({ value: held, kept: true }), () => wholeRepositoryAccess(deps, cookie, access.repo.repoId))
   return 'error' in read ? read : read.value
 }
-// The patch a request's fields name, as npm-patch.ts requestedPatch takes them.
 const patchFields = (field: (key: string) => unknown) => requestedPatch({ hash: field('patchHash'), repoId: field('patchRepoId'), commit: field('patchCommit'), path: field('patchPath') })
 
-// GET /api/admin/repositories/issues: what the code viewer's Issues and Pull
-// requests tabs show (repository-issues.ts): `kind`'s open or closed
-// (`state`), a page at a time, on from the cursor `after` names. They are
-// the whole repository's, read as readWholeRepository reads them, kept with
-// open pull requests' commits, which they never tell (keptPullCommits reads
-// them).
+// Kept with open pull requests' commits, which are never sent (keptPullCommits
+// reads them).
 async function handleRepositoryIssues(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const kind = query.get('kind')
@@ -2634,28 +2170,18 @@ async function handleRepositoryIssues(res: ServerResponse, deps: ManagedHttpDeps
   await answerWholeRepository(res, deps, cookie, repoId, async (fullName, token) => {
     const { value: { commits: _commits, ...page }, kept, at } = await keptAnswer(deps, issuesKey(repoId, kind, state, after),
       async () => ({ kind, state, ...await repositoryIssues(fullName, token, kind, state, after) }), undefined, false,
-      // An issue's tile tells nothing its update time doesn't move with; a
-      // pull request's, its checks.
+      // A pull request's tile shows its checks, which move without its update
+      // time, so only issues trust the change stamp.
       kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null)
     return { value: { ...page, readAt: at }, kept }
   })
 }
-// What GET issues keeps a page of a repository's `kind` by, `state` ones on
-// from the cursor `after` names.
 const issuesKey = (repoId: number, kind: string, state: string, after: string | null) => `${repoId}\0issues\0${ISSUES_READ_VERSION}\0${kind}\0${state}\0${after ?? ''}`
-// What a team's Dependencies keeps a page of a repository's open pull
-// requests by (teamOpenPulls), on from the cursor `after` names, those
-// carrying `label` alone where it names one: pages of their own, of less
-// each than GET issues'.
+// A team's Dependencies keeps its own, smaller pages of open pull requests.
 const openPullsKey = (repoId: number, after: string | null, label: string | null) =>
   `${repoId}\0open-pulls\0${OPEN_PULLS_READ}\0${after ?? ''}${label === null ? '' : `\0label\0${label}`}`
 
-// GET /api/admin/repositories/agents: what the code viewer's Agents tab
-// reconstructs agents' sessions from (repository-agents.ts): a page
-// of pull requests below the one the cursor `pulls` names, of those kept for
-// the Pulse too (keptPulls), and of the default branch's commits on from
-// `commits`, the first page, naming neither, with issues and branches. They
-// are the whole repository's (readWholeRepository).
+// The pull requests come from those kept for the Pulse too (keptPulls).
 async function handleRepositoryAgents(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const cursors = { pulls: query.get('pulls'), commits: query.get('commits') }
@@ -2671,9 +2197,6 @@ async function handleRepositoryAgents(res: ServerResponse, deps: ManagedHttpDeps
     `agents\0${AGENTS_READ_VERSION}\0${cursors.pulls ?? ''}\0${cursors.commits ?? ''}`, false, true)
 }
 
-// GET /api/admin/repositories/item: the issue or pull request numbered
-// `number`, as the code viewer's popup for it shows it (repository-issues.ts
-// repositoryItem). It is the whole repository's (readWholeRepository).
 async function handleRepositoryItem(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const number = itemNumber(query.get('number'))
@@ -2681,11 +2204,8 @@ async function handleRepositoryItem(res: ServerResponse, deps: ManagedHttpDeps, 
   await readWholeRepository(res, deps, cookie, repoId, (fullName, token) => repositoryItem(fullName, token, number), `item\0${ISSUES_READ_VERSION}\0${number}`, true)
 }
 
-// GET /api/admin/repositories/pull: pull request `number`, as its diff page
-// shows it (repository-pull.ts repositoryPull), the commits its changes read
-// between with it. It is the whole repository's (answerWholeRepository),
-// read anew each time, as its head moves with each push: GitHub answers
-// one unchanged as such, without counting it against the reader's rate.
+// GET /api/admin/repositories/pull: read anew each time, as a PR's head moves with each push; GitHub
+// answers an unchanged one without counting it against the reader's rate.
 async function handleRepositoryPull(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const number = itemNumber(query.get('number'))
@@ -2693,43 +2213,22 @@ async function handleRepositoryPull(res: ServerResponse, deps: ManagedHttpDeps, 
   await answerWholeRepository(res, deps, cookie, repoId, async (fullName, token) => ({ value: await repositoryPull(fullName, token, number), kept: false }))
 }
 
-// The issue's or pull request's number `text` names, as GraphQL takes one
-// (an Int, at most 2³¹ − 1); null for none.
+// GraphQL takes an Int, at most 2³¹ − 1.
 function itemNumber(text: string | null): number | null {
   const number = Number(text)
   return /^[1-9]\d{0,9}$/u.test(text ?? '') && number <= 2 ** 31 - 1 ? number : null
 }
 
-// GET /api/admin/repositories/pull-dependencies: the package versions pull
-// request `number`'s lockfiles add (pull-dependencies.ts), what its base's and head's
-// commits tell kept by them (pullDependencyKept), its `number` with them.
-// They are the whole repository's (answerWholeRepository), the commits they
-// are of kept by its number as its popup's item is, its head moving with each
-// push, what they tell kept by them alone, not again. With `review=1`,
-// as an open one's are asked, where the repository reviews dependencies,
-// each version's review (pull-dependency-reviews.ts), read afresh as each
-// asks, reviews being published meanwhile; its baseline kept, where the host
-// registered no reviewed dependencies, which are asked in its place.
-// Up to MAX_ASKED_PULLS pull requests asked together (`numbers=1,2,3`) are
-// answered together, as many read at once as PULLS_AT_ONCE, `{ pulls }`,
-// each's answer, else `{ number, error }` where GitHub fails it, with one
-// check of its access before and one after, but where each was kept. With
-// `review=1`, the lines its versions wanting reviews change, where they are
-// counted already (`deltas`, teamDeltas), as a team's Dependencies tells them;
-// and each version it adds told the reader's own draft of it (`draft`,
-// pull-dependency-reviews.ts reviewedDependencies), as reviewing them
-// together shows it before each is read. With `remaining=1` too, those the
-// reader reviewed (`yours`) left out of what each adds, of how many want
-// reviews (`toReview`), and so of the lines told, as that page asks for them.
+// A pull request's commits are kept by its number (its head moves with each push),
+// and what they tell by the commits; reviews are read afresh, as they're published
+// meanwhile. Several pull requests (`numbers=`) share one access check before and after.
 const MAX_ASKED_PULLS = 20
 const PULLS_AT_ONCE = 3
 async function handleRepositoryPullDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const review = query.get('review') === '1'
   const remaining = query.get('remaining') === '1'
-  // As an open one's tile on the Pull requests tab asks (`listed=1`): each
-  // by the commits the page it is of names, where one kept names them
-  // (keptPullCommits); else by its number, kept a while, as a popup's.
+  // Tiles (`listed=1`) take their commits from the kept list page where it has them.
   const tiles = query.get('listed') === '1'
   const listed = query.get('numbers')
   const numbers = listed === null ? [itemNumber(query.get('number'))] : listed.split(',').map(text => itemNumber(text))
@@ -2747,19 +2246,14 @@ async function handleRepositoryPullDependencies(res: ServerResponse, deps: Manag
   })
 }
 
-// Pull requests `numbers`' answers (pullDependencyAnswer), as many read at
-// once as PULLS_AT_ONCE, by the commits `commits` names of each where it
-// does, else `{ number, error }` where GitHub fails it; and whether all of
-// them were kept. The Stasis builds they want asked for together, once all
-// are known, so the one of highest priority is built first; or added to
-// `wants`, where given, for its caller to ask for with others. Where
-// `remaining`, each without the versions its reader reviewed.
+// Stasis builds are asked for together once all answers are known, so the
+// highest priority is built first; or added to `wants` for the caller to ask.
 async function pullDependencyAnswers(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number, numbers: number[], review: boolean,
   commits: Map<number, PullCommits> | undefined, wants?: StasisWant[], remaining = false) {
   const asking = wants ?? []
   const answers = await eachOf(numbers, PULLS_AT_ONCE, number => pullDependencyAnswer(deps, fullName, token, user, repoId, number, review, commits?.get(number), asking, remaining)
     .catch((err: unknown) => {
-      // GitHub asked, though it failed: its access asked again after.
+      // GitHub was asked, though it failed, so access is checked again after.
       if (err instanceof GithubApiError) return { value: { number, error: err.message }, kept: false }
       throw err
     }))
@@ -2767,90 +2261,61 @@ async function pullDependencyAnswers(deps: ManagedHttpDeps, fullName: string, to
   return { value: answers.map(({ value }) => value), kept: answers.every(({ kept }) => kept) }
 }
 
-// Pull request `number`'s answer, as the endpoint gives it, and whether all
-// of it was kept, GitHub asked for none of it: its base's and head's commits
-// as a page of its repository's open pull requests read them (`commits`,
-// kept and read again as that page is), else as kept by its number. The
-// Stasis builds it wants asked for once its review is known (askBuilds).
-// Each version it adds told its reader's own draft of it, and where
-// `remaining`, those they reviewed left out (reviewedDependencies).
+// `kept` where GitHub was asked for none of it.
 async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number, number: number, review: boolean,
   commits?: PullCommits, wants?: StasisWant[], remaining = false) {
   const kept = pullDependencyKept(deps, repoId)
   const reading: { told?: PullDependencies } = {}
-  // Where its review is on, those of lockfiles it leaves out told to none,
-  // whoever asks.
+  // With review on, lockfiles it leaves out are told to no one.
   const setting = await deps.db.repoDependencyReview(repoId)
-  // Where its review is on, whether it is into a branch other than the
-  // default (`intoOther`, where its review is asked for); and where the host
-  // names bases, one into the default branch read without its merge base,
-  // its review asked for or not (`baseless`, pull-dependencies.ts), nor any
-  // Stasis build of it made: the branch's own state is told apart.
+  // Where the host names bases, one into the default branch is read without
+  // its merge base (`baseless`): the branch's own state is told apart.
   const repo = setting?.enabled ? (await deps.db.listSelectedRepos()).find(row => row.repoId === repoId) : undefined
   const defaultBranch = repo ? repo.cachedDefaultBranch ?? repo.defaultBranch : null, into = deps.reviewedDependencies?.base ? defaultBranch : null
-  // With the branches they are of, where told, kept with them.
   const answered = commits ? { value: { baseRef: commits.baseRef, headRef: commits.headRef, fork: commits.fork, commits: `${commits.base}...${commits.head}` }, kept: true }
     : await keptAnswer(deps, `${repoId}\0pull-commits\0${PULL_DEPENDENCIES_READ}\0${number}`, async () => {
       const { told, ...read } = await pullDependenciesAt(fullName, token, number, kept, undefined, undefined, into)
       reading.told = told
       return read
     }, undefined, false, stampOf(deps, repoId, fullName, token))
-  // What its commits tell, as read, else as kept by them, else, no longer
-  // kept, read again: by those given, without asking GitHub for them.
   const baseless = into !== null && answered.value.baseRef === into
   const held = reading.told ?? (typeof answered.value.commits === 'string' ? await kept.read(pullKey(answered.value.commits, baseless)) : null)
   const pulled = { number, ...held ?? (await pullDependenciesAt(fullName, token, number, kept, undefined, commits, into)).told }
-  // With what the stasis.config.json files it holds to reach, each a
-  // directory of its own, none waited for; a lockfile's versions those reach
-  // not marked as its package manager's alone (withReach).
+  // Each stasis.config.json is a directory of its own, none waited for.
   const asked: GithubAsked = { github: false }, wanted: StasisWant[] = []
   const scoped = setting?.enabled ? withReach(heldDependencies({ ...pulled, lockfiles: [...pulled.lockfiles, ...await stasisDirectories(deps, fullName, token, repoId, setting.lockfiles,
     pulled.base, pulled.head, asked, wanted, pullRefs(answered.value.baseRef, answered.value.headRef, answered.value.fork), pulled.baseless === true)] }, setting.lockfiles)) : pulled
   const now = review ? await deps.db.repoDependencyReviewState(repoId, user.id, reviewedPackages(scoped)) : null
-  // Its review by the lockfiles they were told by, though they have changed
-  // since; turned off meanwhile, all of them, as where it is off.
+  // Review turned off meanwhile tells all lockfiles, as where it is off.
   const state = now && setting?.enabled ? { ...now, lockfiles: setting.lockfiles } : now
   const told = review && !now && setting?.enabled && !(await deps.db.repoDependencyReview(repoId))?.enabled ? pulled : scoped
   const reviewed = deps.reviewedDependencies ?? null
   const { baseline, unread, error } = state && !reviewed ? await baselineFor(fullName, token, repoId, state, baselineKept(deps), lockfileKept(deps, repoId))
     : { baseline: null, unread: [], error: null }
-  // Its comments read for reviews, where the host reads them, while it is
-  // open (pull-comment-reviews.ts reads whether it is with them).
   const parse = reviewed?.parseComments
   const comments = state && parse ? commentReviews({ fullName, number, token, parse, reviewers: accounts => repoReviewers(deps, repoId, accounts) }) : null
-  // The reviews its comments make, as read for its review, the reader's own among them.
   const commented: PublishedReview[] = []
   const noting: CommentReviews | null = comments && (async wanting => {
     const read = await comments(wanting)
     commented.push(...read.reviews)
     return read
   })
-  // Each patch its lockfiles name by its hash alone with its file (npm-patch.ts), where its review is in effect.
   const patched = state ? await withPatchFiles(told, repoId, fullName, token, patchStore(deps.db, deps.config.debug), asked) : told
   const bases = new Map<string, ReviewedBase>(), wantedIn = new Map<string[], number>()
   const dependencies = await reviewedDependencies(patched, state, { baseline, baselineUnread: unread, baselineError: error, reviewed, commentReviews: noting, namedBases: bases, user: user.id,
     wantedIn, drafts: versions => deps.db.listOwnDraftReviews(user.id, versions), remaining })
   askBuilds(deps, wanted, wantedIn, wants)
-  // The comment the host formats of the reader's reviews of its versions, for
-  // its copy button, but those its comments make of theirs already; with the
-  // versions it is of, whence a team's Dependencies hides it where it copies
-  // only those another pull request lists.
+  // For the copy button, leaving out reviews its comments already make. Its
+  // versions let a team's Dependencies hide one copying only another's.
   const formatted = await formattedPull(reviewed, deps.db, user.id, told, state, { repository: fullName, number }, commented, bases)
   const intoOther = review && defaultBranch !== null && typeof answered.value.baseRef === 'string' && answered.value.baseRef !== defaultBranch
   return { value: { number: told.number, ...dependencies, ...formatted ? { formatted: formatted.text, formattedVersions: formatted.versions } : {}, ...intoOther ? { intoOther } : {} },
     kept: answered.kept && held !== null && !asked.github }
 }
 
-// What the stasis.config.json files repository `repoId`'s review holds to
-// (`scope`) have Stasis reach, each a directory of dependencies by its own
-// path (stasis-dependencies.ts stasisDirectory): at `head`, against `base`
-// where one is given and it isn't read without it (`baseless`). None is
-// waited for: those still to be built are added to `wanted`, for the answer
-// to ask for once its review is known (askBuilds), each told the branch its
-// commit is of where `refs` names it, a pull request's head's, or its
-// base's, which holds `base`. An open pull request's head that is a fork's
-// (`refs.fork`) is no commit of the repository's own, which Stasis refuses:
-// nothing is built for it.
+// None is waited for: builds still to be made go to `wanted`, asked for once
+// the review is known (askBuilds). A fork's head is no commit of the repository's
+// own, which Stasis refuses, so nothing is built for it.
 function stasisDirectories(deps: ManagedHttpDeps, fullName: string, token: string, repoId: number, scope: LockfileScope, base: string | null, head: string,
   asked: GithubAsked, wanted: StasisWant[], refs: PullRefs = {}, baseless = false): Promise<DirectoryDependencies[]> {
   if (refs.fork) return Promise.resolve(stasisConfigs(scope).map(config => ({ paths: [config], error: 'stasis-failed', detail: 'commit-not-own' })))
@@ -2863,21 +2328,16 @@ function stasisDirectories(deps: ManagedHttpDeps, fullName: string, token: strin
   }, (commit, held) => lockedAt(fullName, token, commit, reads, held, asked), baseless)))
 }
 
-// The Stasis builds `wanted` names (stasisDirectories), each at the priority
-// the review it was told in gives it: how many versions the lockfiles beside
-// its stasis.config.json add that want reviews, as it counts them by its
-// directories (`wantedIn`, wantingBeside), none where the review holds to
-// none there. Added to `wants`, where given, for its caller to ask for with
-// others'; else asked for now.
+// A build's priority is how many versions wanting review the lockfiles beside
+// its stasis.config.json add. Added to `wants` where given, else asked for now.
 function askBuilds(deps: ManagedHttpDeps, wanted: StasisWant[], wantedIn: Map<string[], number>, wants?: StasisWant[]) {
   const ranked = wanted.map(want => ({ ...want, priority: wantingBeside(wantedIn, want.config) }))
   if (wants) wants.push(...ranked)
   else if (ranked.length > 0) stasisReader(deps).build(ranked)
 }
 
-// What reads repositories' Stasis dependencies, one a database: kept by it,
-// each built in the build worker under the deployment's lease
-// (buildRepositoryLockfile), behind the answer asking for it (trackBehind).
+// One per database; builds run in the build worker under the deployment's
+// lease, behind the answer asking for them.
 const stasisReaders = new WeakMap<ManagedDb, StasisDependencyReader>()
 function stasisReader(deps: ManagedHttpDeps): StasisDependencyReader {
   let reader = stasisReaders.get(deps.db)
@@ -2893,16 +2353,7 @@ function stasisReader(deps: ManagedHttpDeps): StasisDependencyReader {
   return reader
 }
 
-// GET /api/admin/repositories/branch-dependencies: what the lockfiles of the
-// repository's default branch lock that wants review, where its review is in
-// effect for the reader (`review`, else none, told without asking GitHub
-// where it reviews none), as a team's Dependencies tab shows it: its head, as
-// its pulse reads it, kept a while; every lockfile there its review holds to
-// (lockfile-scope.ts, commit-lockfiles.ts) as one directory, its versions as
-// a pull request's others are (pull-dependency-reviews.ts), each left unread
-// a directory of its own failing the review, as a pull request's are. Kept,
-// its access not asked again, where its head was kept and its lockfiles and
-// baseline held or kept (lockfileKept), GitHub asked for none of them.
+// A repository reviewing no dependencies is answered without asking GitHub.
 async function handleRepositoryBranchDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   if (repoId === null) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -2910,24 +2361,19 @@ async function handleRepositoryBranchDependencies(res: ServerResponse, deps: Man
     async () => (await deps.db.repoDependencyReview(repoId))?.enabled ? null : { review: null })
 }
 
-// The default branch's answer, as GET branch-dependencies gives it, and
-// whether all of it was kept, GitHub asked for none of it; its review's
-// setting as read already (`known`), where it was. The Stasis builds it
-// wants asked for as a pull request's are (askBuilds), of no priority, as it
-// adds none: added to `wants`, where given.
+// All its lockfiles are one directory, an unreadable one a directory of its own
+// failing the review. `known` is the review setting where already read.
 async function branchDependencyAnswer(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number,
   known?: RepoDependencyReview | null, wants?: StasisWant[]): Promise<{ value: object; kept: boolean }> {
   const headRead = await defaultTip(deps, repoId, fullName, token)
   const head = headRead.sha
   if (!head) return { value: { head: null, review: null }, kept: false }
   const asked: GithubAsked = { github: !headRead.kept }
-  // Those its review holds to alone read, as many as are read of them.
   const setting = known === undefined ? await deps.db.repoDependencyReview(repoId) : known
   if (!setting?.enabled) return { value: { head, review: null }, kept: false }
   const reads = lockfileKept(deps, repoId)
   const read = await lockedAt(fullName, token, head, reads, path => heldTo(setting.lockfiles, path), asked)
   const { packages, paths } = lockedIn(read)
-  // And what the stasis.config.json files it holds to reach there (stasisDirectories, withReach).
   const wanted: StasisWant[] = []
   const locked = withReach({ base: head, head, cut: false, lockfiles: [
     { paths, added: [], more: 0, locked: packages.slice(0, MAX_LOCKED), moreLocked: Math.max(0, packages.length - MAX_LOCKED) },
@@ -2936,10 +2382,8 @@ async function branchDependencyAnswer(deps: ManagedHttpDeps, fullName: string, t
   askBuilds(deps, wanted, new Map(), wants)
   const now = await deps.db.repoDependencyReviewState(repoId, user.id, reviewedPackages(locked))
   if (!now) return { value: { head, review: null }, kept: !asked.github }
-  // Every patch there kept, those its lockfiles name the files of too, for a link to find by its hash alone.
+  // Every patch is kept, named ones with their files, so a link can find it by hash alone.
   const told = await withPatchFiles(locked, repoId, fullName, token, patchStore(deps.db, deps.config.debug), asked, { keepNamed: true })
-  // Told by the lockfiles it held to as they were read, though they have
-  // changed since.
   const state = { ...now, lockfiles: setting.lockfiles }
   const reviewed = deps.reviewedDependencies ?? null
   const { baseline, unread: baselineUnread, error } = reviewed ? { baseline: null, unread: [], error: null }
@@ -2947,11 +2391,8 @@ async function branchDependencyAnswer(deps: ManagedHttpDeps, fullName: string, t
   return { value: await reviewedDependencies(told, state, { baseline, baselineUnread, baselineError: error, reviewed, user: user.id }), kept: !asked.github }
 }
 
-// GET /api/admin/repositories/lockfiles: the lockfiles of the repository's
-// default branch its dependency review reads (commit-lockfiles.ts), by their
-// paths, with their formats, at its head, as its pulse reads it, for its
-// settings to name those it holds to (lockfile-scope.ts); and the
-// stasis.config.json files there (`configs`), which it may hold to as well.
+// For the dependency review settings to name the lockfiles and stasis.config.json
+// files it holds to.
 async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   if (repoId === null) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -2963,61 +2404,27 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
   })
 }
 
-// GET /api/teams/:id/dependencies: what the team's Dependencies tab shows
-// (team-dependencies.js), in one request rather than one a repository, a
-// page of its pull requests and a batch of their dependencies: of each of
-// the team's repositories (those `repoIds` names alone, where it names
-// some), as lines of JSON as each is read, as the endpoints of each read
-// them: its default branch's dependencies and its open pull requests
-// (`{ repoId, branch, pulls: { items, more } }`) where its review is in
-// effect for the reader, else `{ repoId, branch: null }`, as for one they
-// may read only some of, or `{ repoId, error, status }`; then its pull
-// requests' dependencies, of those changing a lockfile or that may,
-// TEAM_PULLS_TOGETHER at a time (`{ repoId, dependencies }`); its open pull
-// requests those carrying its `dependencies` label alone where it has one,
-// and, where GitHub failed a page of them or their time ran out, those read
-// till then, with why the rest weren't (`pulls.error`; teamOpenPulls); each
-// line of
-// dependencies with the lines their versions wanting reviews change, where
-// they are counted already (`deltas`, npm-delta.ts countedDeltas), told
-// before the rows asking for them are drawn. Last, `{ done: true
-// }`, or, its time up, `{ done: false, unread }`, the repositories left for
-// the reader to ask for again. The team's repositories, the reader's grants
-// and the repositories' reviews read once, those reviewing none answered at
-// once, GitHub asked nothing of them; each read with GitHub has its access
-// checked again after (readWholeRepositoryOf), and the reader's session
-// before each line, their team and grants before each telling a
-// repository's. Each repository's lines, once all were told, are kept for
-// its reader (teamDependencyStore, keptTeamRepository); with `kept=1`, those
-// kept of the repositories it reads are told first, together, one line each
-// (`{ repoId, kept, branch, pulls, dependencies }`, `kept` when they were
-// read), before it is read again, for the tab to show them meanwhile.
+// One ndjson stream for a team's Dependencies tab: per repository `{ repoId, branch, pulls }`
+// (or `branch: null`, or `error`), then `{ repoId, dependencies }` batches, then `{ done: true }`
+// or, out of time, `{ done: false, unread }`.
 const TEAM_REPOSITORIES_AT_ONCE = 4
 const TEAM_DEPENDENCIES_MS = 240_000
 const TEAM_PULL_PAGES = 20
-// The open pull requests of a repository read, and the pages they are read
-// in, as many as read them a page's fewest at a time.
+// Enough page reads for TEAM_PULLS at the smallest page size.
 const TEAM_PULLS = 1000
 const TEAM_PULL_READS = TEAM_PULLS / OPEN_PULLS_SIZES.at(-1)!
 const TEAM_PULLS_TOGETHER = 20
 const PARTIAL_ACCESS = new Set(['no-directory', 'no-repository'])
 type TeamDependencyLine = Record<string, unknown> & { repoId?: number }
 type TeamPull = { number: number; touchesLockfile?: boolean | null; base?: string; draft?: boolean }
-// Whether a pull request is to merge into its repository's default branch
-// (`defaultBranch`), as a team's Dependencies reads those alone unless
-// asked for every branch's: one whose branch, or the default, isn't told is.
+// One whose base, or the default branch, is unknown counts as onto the default.
 const ontoDefault = (item: TeamPull, defaultBranch: string | null) => !defaultBranch || !item.base || item.base === defaultBranch
-// Whether a team's read tells the dependencies of every branch's pull
-// requests (`branch`), and of drafts (`draft`), else of its default
-// branch's alone, and not of drafts.
+// Whether pull requests into other branches than the default, and drafts, are read too.
 type TeamEvery = { branch: boolean; draft: boolean }
 const DEFAULT_ONLY: TeamEvery = { branch: false, draft: false }
-async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, s: { session: ManagedSession; user: StoredUser },
+async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, s: UserSession,
   teamId: string, query: URLSearchParams): Promise<void> {
   const deadline = Date.now() + TEAM_DEPENDENCIES_MS
-  // The dependencies of the pull requests to merge into other branches than
-  // their repository's default too, where asked (`branches=all`); and of
-  // drafts too, where asked (`drafts=all`).
   const every = { branch: query.get('branches') === 'all', draft: query.get('drafts') === 'all' }
   const named = query.get('repoIds')
   const only = named === null ? null : new Set(named.split(',').map(Number))
@@ -3030,19 +2437,14 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
   const settings = await deps.db.getRepoDependencyReviews(repoIds)
   const out = openLines(res)
   let stopped = false
-  // Lines written once their reader still reads them as at the start, the
-  // stream running minutes and a kept answer asking nothing again: their
-  // session theirs, and, where a line tells what a repository holds, the
-  // team still theirs and holding it, their grants still reaching the whole
-  // of it. None, and the answer cut short, where not, or the reader is gone.
+  // The stream runs for minutes and kept answers ask nothing again, so access
+  // is rechecked before writing; the answer is cut short once it is lost.
   const send = async (...lines: TeamDependencyLine[]) => {
     if (stopped) return false
     const now = await readSession(deps.config, deps.db, cookie, Date.now())
     if (now?.user.id !== s.user.id || !roleAtLeast(now.user.role, 'view')) stopped = true
     const telling = lines.filter(line => line.repoId !== undefined && (line['branch'] || line['dependencies'])).map(line => line.repoId!)
     if (!stopped && telling.length > 0 && !await stillReads(now!.user, telling)) stopped = true
-    // With the app's users its reviewers are, as a repository's activity is
-    // told, those of lines told together looked up at once.
     const shown = stopped ? [] : await Promise.all(lines.map(line => line['branch'] || line['dependencies'] ? withAppUsers(deps.db, line) : line))
     for (const line of shown) if (stopped || !await out.write(line)) stopped = true
     if (stopped) out.cut()
@@ -3064,6 +2466,7 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if ('error' in access || !setting?.enabled) answered.push({ repoId, branch: null })
     else reading.push({ access, setting })
   }
+  // `kept=1`: each repository's lines from the reader's last complete read go first.
   const kept = query.get('kept') === '1' ? await keptTeamLines(deps, reading, every) : []
   if (answered.length + kept.length > 0 && !await send(...answered, ...kept)) return
   const done = await eachOf(reading, TEAM_REPOSITORIES_AT_ONCE, ({ access, setting }) => stopped || Date.now() > deadline ? Promise.resolve(false)
@@ -3074,16 +2477,9 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
   await out.end()
 }
 
-// POST /api/teams/:id/dependency-reviews/changed, `{ since, versions:
-// [[name, version], …] }`: those of `versions`, the npm versions its
-// Dependencies tab shows, whose reviews, published to a team counting for
-// any of the team's repositories, were published (to it or to one more
-// team) or revoked at `since` or after (the `now` an earlier answer told,
-// the server's time), for the tab to ask again of the pull requests listing
-// them: `{ now, versions: [[name, version], …] }`; with no `since`, `{ now }`
-// alone. Only those asked of are told, as many as MAX_CHANGED_ASKED, so it
-// lists no other team's reviews of packages the team's pull requests lock
-// none of. A POST of no effect, allowed while viewing as another user.
+// Of the versions asked, those whose reviews counting for the team's
+// repositories changed at `since` (an earlier answer's `now`) or after. Only
+// asked versions are told, so no other team's reviews leak. Effect-free.
 const MAX_CHANGED_ASKED = 5000
 const MAX_CHANGED_BODY_BYTES = 512 * 1024
 async function handleTeamReviewChanges(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string): Promise<void> {
@@ -3104,23 +2500,14 @@ async function handleTeamReviewChanges(req: IncomingMessage, res: ServerResponse
   sendJson(res, 200, { now, versions: changed.map(({ name, version }) => [name, version]) })
 }
 
-// What a team's Dependencies keeps of a repository it told whole to a
-// reader (teamDependencyStore): its default branch's line and its pull
-// requests' dependencies told (those GitHub failed left out, as still to be
-// told); not the lines their versions change, as those counted since are
-// told when it is (keptTeamLines). By the reader and their role, the
-// repository, its review's setting, so that one set anew tells none kept
-// before, and what was asked (`every`).
+// Deltas are not kept: those counted since are added when it is sent. Keyed by
+// the review setting too, so a changed setting tells nothing kept before.
 type KeptTeamRepository = { branch: object; pulls: object; dependencies: object[] }
 const TEAM_KEPT_VERSION = 1
 const teamKeptKey = (user: StoredUser, repoId: number, setting: RepoDependencyReview, every: TeamEvery) =>
   JSON.stringify([TEAM_KEPT_VERSION, user.id, user.role, repoId, setting, every.branch, every.draft])
 const keptTeamStore = (deps: ManagedHttpDeps) => teamDependencyStore<KeptTeamRepository>(deps.db, deps.config.debug)
 
-// The lines kept of those of `reading` its reader was told whole before,
-// one a repository, in one read of the database: `kept` when its read began;
-// each with the lines its versions change counted by now (withDeltas), those
-// its rows asked for since it was kept among them.
 async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAccess; setting: RepoDependencyReview }[], every: TeamEvery): Promise<TeamDependencyLine[]> {
   if (reading.length === 0) return []
   const keys = reading.map(({ access, setting }) => teamKeptKey(access.user, access.repo.repoId, setting, every))
@@ -3134,9 +2521,8 @@ async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAcce
   }))
 }
 
-// The repository a read told `told` of, kept as told whole (KeptTeamRepository),
-// as of when it `began`; one told no review in effect, or why it couldn't be
-// read, kept no more, lest a reader be shown what no longer reads.
+// One with no review in effect, or unreadable, is dropped, lest a reader be
+// shown what no longer reads.
 async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
   const store = keptTeamStore(deps)
   const head = told.find(line => line['branch'] !== undefined || line['error'] !== undefined)
@@ -3145,13 +2531,10 @@ async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: Team
   await store.write(key, { branch: head['branch'] as object, pulls: head['pulls'], dependencies }, began)
 }
 
-// A repository's lines of its team's Dependencies, as handleTeamDependencies
-// tells them; whether all were written, none left for its time. Kept for its
-// reader once all were (keepTeamRepository), what was kept before kept still
-// where they weren't.
+// Whether all lines were written in time; only then are they kept.
 async function teamRepositoryDependencies(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
   send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, every: TeamEvery = DEFAULT_ONLY): Promise<boolean> {
-  // The Stasis builds its answers want, asked for a batch of pull requests at a time, its default branch's with the first.
+  // Builds are asked for a batch of pull requests at a time, the branch's with the first.
   const wants: StasisWant[] = []
   const began = Date.now(), told: TeamDependencyLine[] = []
   const telling = (...lines: TeamDependencyLine[]) => {
@@ -3180,11 +2563,8 @@ async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, s
   const { branch, pulls, commits } = read.value
   if (!branch) return send({ repoId, branch: null })
   if (!await send({ repoId, branch, pulls, ...await withDeltas(deps, [branch]) })) return false
-  // Each by the commits its page names, where it names them, GitHub not asked
-  // for them (pullDependencyAnswer); never told. Those to merge into another
-  // branch than the default, and drafts, but where asked, as the tab hides
-  // them unless asked, and reads them alone once it shows them, their Stasis
-  // builds none.
+  // The tab hides other branches' pull requests and drafts unless asked, and
+  // reads them alone once it shows them.
   const numbers = pulls!.items.filter(item => (item.touchesLockfile === true || item.touchesLockfile === null)
     && (every.branch || ontoDefault(item, pulls!.defaultBranch ?? null)) && (every.draft || item.draft !== true)).map(item => item.number)
   for (let at = 0; at < numbers.length; at += TEAM_PULLS_TOGETHER) {
@@ -3203,20 +2583,9 @@ const withDeltas = async (deps: ManagedHttpDeps, answers: object[]) => {
   return deltas.length > 0 ? { deltas } : {}
 }
 
-// A repository's open pull requests, the TEAM_PULLS updated latest, a page
-// at a time (repository-issues.ts repositoryOpenPulls), each kept; each's
-// base's and head's commits as its page has them (`commits`, by its number),
-// where it has them; the repository's default branch, by its name
-// (`defaultBranch`), where told; whether it has more, and whether all were kept. Where
-// the repository has a label named DEPENDENCIES_LABEL (kept as a page is),
-// those carrying it alone, by its name as the repository has it: a
-// repository of many open pull requests, few of them its dependencies', read
-// in a page. A page GitHub was too slow to answer was asked again for fewer,
-// and the pages after it ask for no more than answered it. Where GitHub
-// fails a page all the same, but for its refusing the read, or `deadline`
-// passes, those read till then are told, with more to read and why they
-// weren't (`failed`), the failure logged: the next to ask reads on from the
-// pages kept.
+// Where the repository has a DEPENDENCIES_LABEL label, only pull requests with
+// it, so many open ones need few pages. A failed page or the deadline ends it
+// with `failed`; the next request reads on from the kept pages.
 async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, deadline: number) {
   const labelled = await keptAnswer(deps, `${repoId}\0label\0${DEPENDENCIES_LABEL}`, () => repositoryLabel(fullName, token, DEPENDENCIES_LABEL))
   const label = typeof labelled.value.label === 'string' && labelled.value.label !== '' ? labelled.value.label : null
@@ -3237,6 +2606,7 @@ async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: st
     }
     kept &&= answer.kept
     const value = answer.value as OpenPullsPage
+    // After a page answered smaller (GitHub was slow), later pages ask no more.
     if (typeof value.size === 'number' && value.size > 0) size = Math.min(size, value.size)
     if (typeof value.defaultBranch === 'string' && value.defaultBranch) defaultBranch ??= value.defaultBranch
     items.push(...(Array.isArray(value.items) ? value.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0))
@@ -3247,8 +2617,6 @@ async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: st
   return { items, commits, more: true, kept, failed: null, defaultBranch }
 }
 type OpenPullsPage = { items?: unknown; more?: unknown; after?: unknown; commits?: unknown; size?: unknown; defaultBranch?: unknown }
-// Each open pull request's base's and head's commits a page of them names,
-// into `commits` by its number.
 function pageCommits(page: OpenPullsPage, commits: Map<number, PullCommits>) {
   for (const pull of Array.isArray(page.commits) ? page.commits as { number?: unknown; base?: unknown; head?: unknown; baseRef?: unknown; headRef?: unknown; fork?: unknown }[] : []) {
     const { number, base, head, baseRef, headRef, fork } = pull ?? {}
@@ -3258,11 +2626,7 @@ function pageCommits(page: OpenPullsPage, commits: Map<number, PullCommits>) {
   }
 }
 
-// Open pull requests `numbers`' base's and head's commits, as the pages of
-// them the Pull requests tab read were kept with them (GET issues), as many
-// of those as TEAM_PULL_PAGES on from its first, while all are kept: GitHub
-// not asked, nor pages read where none is kept. A tile of a page kept, even
-// one read again behind it, is of the commits it names.
+// From the Pull requests tab's kept pages only; GitHub is never asked.
 async function keptPullCommits(deps: ManagedHttpDeps, repoId: number, numbers: number[]) {
   const store = repositoryReadStore(deps.db, deps.config.debug)
   const commits = new Map<number, PullCommits>()
@@ -3278,20 +2642,16 @@ async function keptPullCommits(deps: ManagedHttpDeps, repoId: number, numbers: n
   return commits
 }
 
-// The lines the versions wanting reviews of `answers` change, where they are
-// counted already (npm-delta.ts countedDeltas), none counted here, nor npm asked.
+// Only deltas counted already; npm is never asked here.
 const teamDeltas = (deps: ManagedHttpDeps, answers: object[]) => countedDeltas(deps.db, answers, deps.config.debug)
 
-// The app's users `accounts` are, by their logins in lower case, of those
-// who publish reviews to a team counting for repository `repoId`.
+// By lowercased login, only users publishing reviews that count for the repository.
 async function repoReviewers(deps: ManagedHttpDeps, repoId: number, accounts: { login: string; githubId: number | null }[]) {
   const users = await deps.db.listUsersByAccount(accounts)
   const counted = await deps.db.listRepoReviewers(repoId, [...new Set(Object.values(users).map(user => user.id))])
   return new Map(Object.entries(users).flatMap(([login, user]) => counted.has(user.id) ? [[login.toLowerCase(), user.id] as const] : []))
 }
 
-// The versions repository lockfiles locked at the commits their dependencies
-// are reviewed since, kept by each (reviewBaselineStore).
 function baselineKept(deps: ManagedHttpDeps): ReviewBaselineStore {
   const store = reviewBaselineStore(deps.db, deps.config.debug)
   return {
@@ -3304,9 +2664,6 @@ function baselineKept(deps: ManagedHttpDeps): ReviewBaselineStore {
   }
 }
 
-// What repository `repoId`'s pull requests' lockfiles add, kept by the
-// commits of each's base and head and the rules they were told by
-// (PULL_DEPENDENCIES_READ, pullDependencyStore).
 function pullDependencyKept(deps: ManagedHttpDeps, repoId: number): PullDependencyStore {
   const store = pullDependencyStore<PullDependencies>(deps.db, deps.config.debug)
   const keyOf = (commits: string) => `${repoId}\0${PULL_DEPENDENCIES_READ}\0${commits}`
@@ -3319,11 +2676,7 @@ function pullDependencyKept(deps: ManagedHttpDeps, repoId: number): PullDependen
   }
 }
 
-// What reading repository `repoId`'s lockfiles for its dependency review
-// keeps, by the rules they were read by (PULL_DEPENDENCIES_READ,
-// lockfileReadStore): each commit's listing, and each lockfile's read, of
-// those GitHub gave (pull-dependencies.ts LockfileStore). One kept otherwise
-// is none.
+// A kept value of any other shape reads as none.
 function lockfileKept(deps: ManagedHttpDeps, repoId: number): LockfileStore {
   const listings = lockfileReadStore<ListedLockfile[]>(deps.db, 'listings', deps.config.debug)
   const lockfiles = lockfileReadStore<LockfileRead>(deps.db, 'lockfiles', deps.config.debug)
@@ -3347,14 +2700,8 @@ function lockfileKept(deps: ManagedHttpDeps, repoId: number): LockfileStore {
   }
 }
 
-// GET /api/admin/repositories/pulse: what the code viewer's Pulse tab shows
-// (repository-pulse.ts): the default branch's year, counted from its commits
-// (pulseCommits), and the pull requests and issues of the last `weeks`
-// weeks, each kept apart. A year not read whole yet answers how many of its
-// commits are (`reading`), or of the pull requests merged in it (`pulls`);
-// one GitHub's statistics count, while it is still computing them,
-// `pending`, for the client to ask again. They are the whole repository's
-// (readWholeRepository).
+// A year not read whole yet answers its progress (`reading`, `pulls`); GitHub
+// still computing statistics answers `pending`; the client asks again.
 async function handleRepositoryPulse(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const weeks = Number(query.get('weeks') ?? '4')
@@ -3372,17 +2719,9 @@ async function handleRepositoryPulse(res: ServerResponse, deps: ManagedHttpDeps,
   })
 }
 
-// How long a Pulse answer waits on its year (pulseCommits) before it is
-// sent without it: the period's pull requests and issues told, and how many
-// of the year's commits are read so far (`reading`, beside the year last
-// counted), the year read on behind it (`behind`, for the client to ask
-// again till it is, however long a page of it takes to read); those
-// asking meanwhile, by the database, the repository and the period, waiting
-// on that read, not one of their own, unless its last part began
-// PULSE_YEAR_HELD_MS ago or longer. Off serverless, read on part after part
-// behind its answers till the year is read whole, as long as each part reads
-// more, as many as PULSE_YEAR_PARTS; on serverless, a part an answer, each
-// going on from the last (keptWalk).
+// After PULSE_YEAR_WAIT_MS an answer goes without its year (`behind`), which is
+// read on behind it; concurrent askers share that read unless its last part is
+// PULSE_YEAR_HELD_MS old.
 const PULSE_YEAR_WAIT_MS = 1500
 const PULSE_YEAR_HELD_MS = 60_000
 const PULSE_YEAR_PARTS = 200
@@ -3396,10 +2735,11 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   const held = reads.get(key)
   if (held && Date.now() - held.began < PULSE_YEAR_HELD_MS) return held
   const progress = { commits: 0 }
-  // How far a part read: its commits, else the pull requests merged; null, whole.
+  // Null once the year is read whole.
   const reached = (part: PulseYear) => part.reading ?? part.pulls
   const readOn = async () => {
     let part = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
+    // Serverless reads one part per answer (keptWalk); otherwise parts go on while each reads further.
     for (let parts = 1; !deps.config.serverless && reached(part) !== null && parts < PULSE_YEAR_PARTS; parts++) {
       year.began = Date.now()
       const next = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
@@ -3417,55 +2757,24 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   return year
 }
 
-// The year last counted of repository `repoId` (pulseCommits), where it is
-// no more than PULSE_LAST_MS behind the year from `first`; else none.
 const pulseLastKey = (repoId: number) => `${repoId}\0pulse-year-last`
 async function lastPulseYear(deps: ManagedHttpDeps, repoId: number, first: number) {
   const kept = (await repositoryReadStore(deps.db, deps.config.debug).read(pulseLastKey(repoId)))?.value as { first: number; stats: PulseStats } | undefined
   return kept && first - kept.first <= PULSE_LAST_MS ? kept.stats : null
 }
 
-// The default branch's year (repository-pulse.ts commitStats), counted from
-// its commits as the Commits tab keeps them, with their lines
-// (yearCommits): kept by the head it was read from (repositoryReadStore),
-// that head kept as an issue's page is; its commits merged from an agent's
-// pull request told by those merged (agentMerges), of the pull requests
-// kept for the Agents tab too (keptPulls), what they tell kept as read, the
-// rest read on by the next answer as the year's commits are, and read again
-// as an answer kept is, a label changing whose a pull request is without
-// moving the head, the year counted again where what they bring changed.
-// Read no further back than the period asked (`weeks`) needs, its weeks and
-// as many before them, the rest read only as a longer one asks, its count
-// so said (`from`). A year not read as far as it needs yet is how many of
-// its commits are (`reading`), or of the pull requests merged (`pulls`),
-// beside the year last counted from an earlier head, where one is kept over
-// the same weeks or a few weeks earlier, so that a head moved on, or the
-// rules its commits are read by, shows the year as it was till it is
-// counted again; one past
-// YEAR_COMMITS is GitHub's statistics' (repositoryStats, repositoryLines),
-// kept together as an issue's page is and through GitHub computing them
-// again, `pending` while it first computes them, the year last counted
-// beside it so too.
-// How many weeks behind the year shown a year last counted may be shown
-// while it is counted again: the year as it was, its latest weeks missing.
+// How far behind a year last counted may be shown while it is counted again.
 const PULSE_LAST_MS = 28 * 24 * 60 * 60_000
-// A day as a pulse's items are narrowed by (YYYY-MM-DD, UTC), when it starts;
-// a GitHub login, as many of them as PULSE_AUTHORS.
+// Pulse items are narrowed by UTC days (YYYY-MM-DD) and up to PULSE_AUTHORS logins.
 const PULSE_DAY = /^\d{4}-\d{2}-\d{2}$/u
 const GITHUB_LOGIN = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}(?:\[bot\])?$/iu
 const PULSE_AUTHORS = 10
 const pulseDay = (value: string | null) => value !== null && PULSE_DAY.test(value) ? timeOf(`${value}T00:00:00Z`) : null
 
-// The pull requests and issues of a period of `weeks` weeks, narrowed as
-// asked (`narrowing`), as the Pulse shows them: of those kept
-// (listed-activity.ts listedActivity), where they are read whole as far
-// back as the period before it starts, within the year they are read for:
-// the issues read on as far first; the pull requests as the year's commits
-// read them (pulseCommits), never further for this; else searched for
-// (repositoryActivity), as while they are read.
+// From the kept lists where they reach back to the previous period's start
+// (pull requests are never read further back for this), else searched for.
 async function pulseActivity(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, narrowing: PulseNarrowing | null = null) {
   const now = Date.now()
-  // As far back as the period before it starts, and its narrowing's first day.
   const need = Math.min(pulseSince(2 * weeks, now), narrowing?.from ?? Number.POSITIVE_INFINITY)
   if (need >= pulseSince(52, now)) {
     const [pulls, issues] = await Promise.all([keptPulls(deps, repoId, fullName, token, need, false), keptIssues(deps, repoId, fullName, token, need)])
@@ -3475,16 +2784,12 @@ async function pulseActivity(deps: ManagedHttpDeps, repoId: number, fullName: st
   return repositoryActivity(fullName, token, weeks, now, globalThis.fetch, narrowing)
 }
 
-// GET /api/admin/repositories/pulse/items: the Pulse tab's pull requests and
-// issues narrowed to a picked day or week (`from` to `to`, else on from
-// `from`) and the GitHub accounts a picked contributor committed as
-// (`authors`), as repositoryActivity reads them, kept apart for each.
 async function handleRepositoryPulseItems(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const weeks = Number(query.get('weeks') ?? '4')
   const [from, to] = [pulseDay(query.get('from')), query.has('to') ? pulseDay(query.get('to')) : null]
   const logins = (query.get('authors') ?? '').split(',').filter(Boolean)
-  // Each once, whatever its case, as GitHub matches logins.
+  // GitHub matches logins case-insensitively.
   const authors = [...new Set(logins.map(login => login.toLowerCase()))].toSorted()
   if (repoId === null || !PULSE_WEEKS.includes(weeks) || from === null || (query.has('to') && (to === null || to < from))
     || authors.length > PULSE_AUTHORS || !logins.every(login => GITHUB_LOGIN.test(login))) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -3496,12 +2801,13 @@ async function handleRepositoryPulseItems(res: ServerResponse, deps: ManagedHttp
   })
 }
 
+// The default branch's year, counted from its commits as the Commits tab keeps them
+// and kept by the head read from; agents' merges come from the Agents tab's kept PRs.
+// Until read as far as the period needs, it answers its progress beside the year last counted.
 async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, progress: { commits: number }) {
   const now = Date.now()
   const first = pulseSince(52, now)
-  // As far back as a period of `weeks` weeks needs the year read whole: its
-  // weeks and as many before them, which it is shown beside; the year's,
-  // all of it.
+  // The period and as many weeks before it, which it is shown beside.
   const need = Math.max(first, pulseSince(2 * weeks, now))
   const head = await defaultTip(deps, repoId, fullName, token)
   if (!head.sha) return { stats: commitStats([], first), reading: null, pulls: null, pending: false, kept: head.kept }
@@ -3511,9 +2817,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const mergesKey = pulseMergesKey(repoId)
   const last = () => lastPulseYear(deps, repoId, first)
   const sha = head.sha
-  // What walks of its year found, from this head or one before, gone on from
-  // (pulse-walk.ts keptWalk), as the pages of its history every tab reads
-  // hold them: a walk cut short not begun again, a head moved on read only as
+  // A walk cut short goes on where it stopped; a head moved on is read only as
   // far as what is new.
   const walk = keptWalk(pulseWalkStore<KeptWalk>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`,
     historyPages(deps, repoId, true))
@@ -3523,12 +2827,8 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     await walk.write(known, year.walked, first)
     return year
   }
-  // What tells whose the year's commits are, kept as read: the agents' pull
-  // requests merged (agentMerges), as the pull requests kept tell, read as
-  // far back as `whole` (keptPulls), and the commits that release the
-  // repository since then (`releases`, release-commits.ts releaseCommits),
-  // as far back as what is counted whole, not the year, a week's reading a
-  // week's releases' commits.
+  // Whose the commits are: agents' merged pull requests and release commits,
+  // read only as far back as `whole`, not the whole year.
   type Attribution = AgentMerges & { releases?: string[] }
   const keptAttribution = async () => ((await store.read(mergesKey))?.value as Attribution | undefined) ?? null
   const attribution = async (whole: number): Promise<Attribution> => {
@@ -3536,15 +2836,10 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       releaseCommits(fullName, token, whole, historyChanges(deps, repoId))])
     return { ...agentMerges(pulls, first), releases }
   }
-  // Since when every pull request merged is read (repository-pulls.ts
-  // pullsReadTo): all of them, -∞; none yet, ∞.
+  // -∞ once all merged pull requests are read; ∞ while none are.
   const readTo = (read: Attribution) => pullsReadTo(read)
-  // The year counted from its `commits` as `read` tells whose they are and
-  // which were pushed directly, the branch followed through those it was
-  // read on past (`passed`, yearCommits) too, whole from when the commits,
-  // the pull requests merged and, where it read them since later than the
-  // year, the releases (`since`) are all read (`from`, none where all are);
-  // kept by its head and as the year last counted.
+  // `from` is since when commits, merges and releases are all read (absent
+  // when all are); kept by its head and as the year last counted.
   const count = async ({ commits, passed, from }: { commits: HistoryCommit[]; passed: HistoryCommit[]; from: number | null }, read: Attribution, since: number) => {
     const walked = [...commits, ...passed]
     const whole = Math.max(from ?? Number.NEGATIVE_INFINITY, readTo(read), since > first ? since : Number.NEGATIVE_INFINITY)
@@ -3553,12 +2848,9 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     await Promise.all([store.write(key, stats, Date.now()), store.write(lastKey, { first, stats }, Date.now())])
     return stats
   }
-  // A year kept by its head, what tells whose its commits are read again as
-  // an answer kept is (keptAnswer), a label or a tag changing it without
-  // moving the head: counted again, as far back as it was, from its pages
-  // kept where what agents' pull requests bring, or the releases, changed,
-  // or the pull requests merged are read further back; the year as kept
-  // answered meanwhile, and where reading them fails.
+  // A label or tag can change whose the commits are without moving the head:
+  // the attribution is reread like a kept answer and the year recounted where
+  // it changed, the kept year answered meanwhile and on failure.
   const relabelled = async (stats: PulseStats) => {
     const recounted: { stats?: PulseStats } = {}
     const whole = stats.from ?? first
@@ -3573,13 +2865,8 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     }, () => true, false, stampOf(deps, repoId, fullName, token, today())).catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err) })
     return recounted.stats ?? stats
   }
-  // A year kept, read whole as far back as the period needs, as it was;
-  // else its commits and the pull requests merged read on together as far
-  // as it needs, and counted once both are, how many of its commits are read
-  // told as they are (`progress`); but where they are too many to read
-  // since no later than it needs (kept apart, `within`, one kept before
-  // with the year's own the year's), GitHub's statistics, a week's commits
-  // read where the year's are too many.
+  // Where commits are too many to read back to `within`, GitHub's statistics
+  // stand in, so a week may still be read where the year can't.
   const tooManyKey = `${key}\0too-many`
   const [held, tooMany] = await Promise.all([store.read(key), store.read(tooManyKey)]).then(([year, marked]) => [
     year?.value as PulseStats | { tooMany: true } | undefined, marked?.value as { within?: unknown } | undefined] as const)
@@ -3587,8 +2874,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     return { stats: await relabelled(held), reading: null, pulls: null, pending: false, kept: head.kept }
   }
   const tooManyWithin = typeof tooMany?.within === 'number' ? tooMany.within : held && 'tooMany' in held ? first : Number.NEGATIVE_INFINITY
-  // One kept with the year's own before, kept apart now, before a shorter
-  // period's count takes its place.
+  // Move an old-style mark apart before a shorter period's count replaces it.
   if (!tooMany && held && 'tooMany' in held) await store.write(tooManyKey, { within: first }, Date.now())
   if (need > tooManyWithin) {
     const [year, read] = await Promise.all([walkTo(need, commits => { progress.commits = commits }), attribution(need)])
@@ -3600,8 +2886,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     if (!year.tooMany) return { stats: await last(), reading: year.read, pulls: null, pending: false, kept: false }
     await store.write(tooManyKey, { within: need }, Date.now())
   }
-  // Its commits and lines read together, kept as one: never the one GitHub
-  // has counted since a push beside the other kept from before it.
+  // Commits and lines are kept as one, so they never straddle a push.
   const computing = (err: unknown) => err instanceof StatsPending
   const counted = await keptAnswer(deps, `${repoId}\0pulse-stats`, async () => {
     const [stats, lines] = await Promise.all([repositoryStats(fullName, token), repositoryLines(fullName, token, first)])
@@ -3619,8 +2904,7 @@ function prebuildBundle(deps: ManagedHttpDeps, id: string) {
   })().catch(err => console.warn('managed: bundle cache build failed:', err)))
 }
 
-// `stream` as the body of a response whose head is written: none of it for
-// a HEAD, and the response cut short where it fails midway.
+// A failure midway cuts the response short.
 async function sendBody(req: IncomingMessage, res: ServerResponse, stream: OpenedBlob['stream']) {
   if (req.method === 'HEAD') { stream.destroy(); res.end(); return }
   try { await pipeline(stream, res) } catch { res.destroy() }
@@ -3637,22 +2921,16 @@ async function sendEncoded(req: IncomingMessage, res: ServerResponse, blob: Open
   await sendBody(req, res, blob.stream)
 }
 
-
-// How often a scan of repositories' risk checks again that its reader may
-// still read it (mayReadRisk), between the lines it sends; and how long its
-// connection may go idle, unread or with no line to send, before the scan
-// is stopped.
+// How often a risk scan rechecks access between lines, and how long its
+// connection may idle before the scan stops.
 const REPO_RISK_RECHECK_MS = 10_000
 const REPO_RISK_IDLE_MS = 5 * 60_000
-// A scan's part on a serverless deployment, within its function's 300s
-// (vercel.managed.json): past it the scan stops, its last line `continue`,
-// and the page asks again, from where it stopped (repository-risk.ts).
+// Within the serverless function's 300s (vercel.managed.json); past it the
+// last line is `continue` and the page asks again from there.
 const REPO_RISK_PART_MS = 270_000
 
-// The repositories a scan of risk reads, by its query: every connected one;
-// a team's (`team`, its id), each in the team's directories of it; or one
-// (`repo`, its id). Null for a team or repository there is none of, or a
-// query naming both.
+// Every connected repository, a team's (`team`, within its directories), or one
+// (`repo`). Null for an unknown one, or a query naming both.
 async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<(SelectedRepo & { paths?: string[] })[] | null> {
   const connected = await db.listSelectedRepos()
   const repoId = query.get('repo'), teamId = query.get('team')
@@ -3664,7 +2942,7 @@ async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<
   if (teamId === null) return connected
   const team = (await db.listTeams()).find(item => item.id === teamId)
   if (!team) return null
-  // By repository, its directories; null for the whole of it.
+  // Null for the whole repository.
   const paths = new Map<number, string[] | null>()
   for (const { repoId: id, path } of team.repos) {
     const kept = paths.get(id)
@@ -3676,10 +2954,8 @@ async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<
   })
 }
 
-// Who reads repositories' risk, of the scope `query` names: an admin, any;
-// or a manager, a team's alone (`team`), one they are a member of and not
-// hidden, as its Risk tab scans it (ui/view/workspace-content.js). Null,
-// answered, for anyone else.
+// An admin reads any scope; a manager only a visible team they are a member of
+// (its Risk tab). Null once answered.
 async function readRiskSession(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams, { handed = false } = {}) {
   const s = await readManageSession(res, deps, cookie, { handed })
   if (!s) return null
@@ -3688,7 +2964,6 @@ async function readRiskSession(res: ServerResponse, deps: ManagedHttpDeps, cooki
   return null
 }
 
-// Whether `user` may read risk of the scope `query` names (readRiskSession).
 async function mayReadRisk(db: ManagedDb, user: StoredUser, query: URLSearchParams): Promise<boolean> {
   if (user.role === 'admin') return true
   const teamId = query.get('team')
@@ -3697,49 +2972,32 @@ async function mayReadRisk(db: ManagedDb, user: StoredUser, query: URLSearchPara
   return team !== undefined && !team.hidden && team.members.some(member => member.userId === user.id)
 }
 
-// Repository `repoId` as a scan of `query`'s scope reads it: connected, and
-// where `query` names a team, the team's, with its directories in it; null
-// where it isn't.
 async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: number): Promise<(SelectedRepo & { paths?: string[] }) | null> {
   const teamId = query.get('team')
   const repos: (SelectedRepo & { paths?: string[] })[] | null = teamId === null ? await db.listSelectedRepos() : await riskRepositories(db, new URLSearchParams({ team: teamId }))
   return repos?.find(item => item.repoId === repoId) ?? null
 }
 
-// What Stasis reaches of the stasis.config.json at `config` of `repo` at
-// `commit`, as its dependency review's reader has it (stasisReader): the
-// same builds, in the same worker, kept the same way. One not kept yet is
-// asked for with `token`, the reader's own, at no priority over a review's,
-// told the branch `branch` (none where `''`), whose history holds the
-// commit; none is waited for. One with no token to build it with fails, as
-// a review refuses it (readWholeRepositoryOf).
+// The same builds as a dependency review's (stasisReader). One not built yet is
+// asked for with the reader's token at no priority over a review's, never
+// waited for; without a token it fails, as a review refuses it.
 async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullName: string }, token: string | null, commit: string, branch: string,
   config: string, headAt?: number): Promise<RiskStasisRead> {
   const reader = stasisReader(deps)
   const read = await reader.read(repo.repoId, commit, config)
-  // Read as its branch's head at `headAt`, as a scan reads it, not as its
-  // page asks of what the scan read: built already, as a dependency review
-  // may have it, the last built there; else the last once made.
+  // A scan (not its page) reads it as the branch's head at `headAt`.
   const head = headAt !== undefined && branch !== ''
   if (read.status === 'ready' && head) trackBehind(deps, reader.atTip({ repoId: repo.repoId, commit, config, branch }, headAt).catch(() => {}))
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
   reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, ...head ? { headAt } : {}, priority: 0 }])
-  // Meanwhile, what the last built of it at its branch's head reached, where one was.
+  // Meanwhile, the last build at the branch's head.
   const last = branch ? await reader.last(repo.repoId, branch, config) : null
   return last && last.commit !== commit ? { status: 'pending', last } : read
 }
 
-// GET /api/admin/repositories/risk/stasis?repoId=&commit=&path=…: what
-// Stasis reaches of the stasis.config.json files at `path`, up to
-// MAX_RISK_STASIS, of repository `repoId` at `commit`, as a risk scan tells
-// them (repository-risk-read.ts StasisConfigRow), for its page to ask again
-// while builds of them are still to be made, every 30 seconds as a dependency
-// review's page asks: each asked for again (riskStasis), lest it lapse
-// (stasis-dependencies.ts). For admins, or managers of the team it names
-// (`team`, of whose repositories and directories alone: riskRepository),
-// with their own GitHub access, as the scan reads the repository; a path
-// naming no stasis.config.json in the commit's tree told so (`no-config`).
+// The page polls while builds are pending; each poll asks for the build
+// again, lest it lapse (stasis-dependencies.ts).
 const MAX_RISK_STASIS = 50
 async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3764,13 +3022,8 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
   }
 }
 
-// GET /api/admin/repositories/risk/lockfile?repoId=&commit=&path=: a lockfile
-// a risk scan reads (locked-packages.ts) at `commit`, for its page to show
-// what depends on a package in it: its text, and what its reader there takes
-// beside it (null for none): a yarn.lock's or npm 6's package.json, and Yarn
-// 4's .yarnrc.yml (`yarnrc`). For admins, or managers of the team it names
-// (`team`, of whose repositories and directories alone: riskRepository), with
-// their own GitHub access, as the scan reads the repository.
+// With what its reader takes beside it: a yarn.lock's or npm 6's package.json,
+// and Yarn 4's .yarnrc.yml.
 const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
 async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3797,39 +3050,19 @@ async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHt
   }
 }
 
-// Where a scan in parts keeps its progress (repository-risk.ts
-// ScanProgress) under `key`, for a day; none where the page gave no scan id.
+// None where the page gave no scan id.
 function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
   if (scan === null || !/^[\w-]{1,64}$/u.test(scan)) return undefined
   const kept = scanReadStore<ScanProgress>(deps.db, 'progress', SCAN_READ_KEPT_MS, deps.config.debug)
   return { read: () => kept.read(key), write: (progress: ScanProgress) => kept.write(key, progress, Date.now()) }
 }
 
-// GET /api/admin/repositories/risk: every connected repository's npm
-// packages, or a team's or one repository's (riskRepositories), but those
-// GitHub has archived, told so as each is opened and read no further, as
-// its lockfiles lock them at its default branch's head, each assessed by risk
-// (repository-risk.ts), a line as each is found. A
-// repository is read with the admin's own GitHub access, as browsing it is
-// (repository-browser.ts), and that access checked again once it is read,
-// before any of it is told; packages as the npm viewer's admins read them, in
-// spare assessments (npm-risk.ts), trusted however new where a team lists
-// their scope, and each lockfile's asked of npm's advisories at once; each
-// repository's Dependabot alerts, open or dismissed, read with the App's
-// installation token where the admin's own access to it lets them see them on
-// GitHub (dependabot-access.ts); and its GitHub Actions, the references they
-// make resolved with the admin's own GitHub token (github-actions.ts); and
-// what Stasis reaches of each of its stasis.config.json files, as its
-// dependency review has them built (riskStasis), a build still to be made
-// looked at again as the scan goes on. Read by an admin, or by a
-// manager of the team it names (readRiskSession), each alike, with their
-// own access. The reader leaving, losing what let them read it or the
-// server shutting down stops it. With `kept=1`, as a scan's first part asks,
-// what is kept of its last for the reader is told first (keptRepositories).
-// Who dismissed a scan's Dependabot line's alerts, by login, for the page
-// to name them as the app does (withLineUsers).
+// Logins that dismissed a Dependabot line's alerts, for the page to name them.
 const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' && 'alerts' in line ? line.alerts.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) : []
 
+// Repositories are read with the reader's own GitHub access, rechecked before
+// any of it is told. The reader leaving or losing access, or shutdown, stops
+// the scan. `kept=1` first tells what was kept of the reader's last scan.
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
@@ -3856,17 +3089,14 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   const stores = { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
   const repositoriesGithub = lazyGithubClient(() => Promise.resolve(user.token))
   const lines = repositoryRiskLines({
-    // Which repositories a scan in parts told whole, by the admin, the id the
-    // page gives the scan (`scan`) and its scope, for the next part to go on
-    // past them.
+    // For a scan's next part to go on past the repositories told whole.
     progress: scanProgress(deps, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
     repos: () => Promise.resolve(repos),
     async open(repo) {
       const reader = await browser.reader(repo)
-      // One GitHub has archived is read no further, as nothing installs from it anew.
+      // Nothing installs anew from an archived repository.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
-      // When its branch's head was read, for the last Stasis build there (riskStasis).
       const headAt = Date.now()
       const token = reader.readToken()
       const client = createClient({ token })
@@ -3875,28 +3105,20 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         lockfiles: async () => (await upstreamGithub(() => client.findRepoLockfiles({ repo: repo.fullName, sha: commit }))).lockfiles,
         file: path => upstreamGithub(() => client.getRepoFile({ repo: repo.fullName, path, ref: commit })),
         recheck: async () => { await reader.recheckAccess() },
-        // As GitHub has them now, where the admin's own access lets them see them.
         dependabot: () => reader.dependabotAlerts(),
         workflows: () => reader.directory(WORKFLOWS_DIR, commit).then(({ entries }) => entries.filter(entry => entry.type === 'file' && /\.ya?ml$/iu.test(entry.name)).map(entry => entry.path),
           (error: unknown) => { if (error instanceof GithubApiError && error.status === 404) return []; throw error }),
-        // Its files as its tree lists them at the commit, kept by it, as its
-        // dependency review's settings read them (handleRepositoryLockfiles).
         files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
         stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, headAt),
       }
     },
-    // What Stasis has made of a build still to be made as the scan read its
-    // repository, as its dependency review's reader has it: the page asks
-    // for the build again (handleRepositoryRiskStasis), the scan only looks.
+    // The scan only looks; the page asks for the build again (handleRepositoryRiskStasis).
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
     kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
-    // As opening it checks the reader's GitHub access (kept a while, for the read after), not archived.
     async readable(repo) {
       try { return !(await browser.reader(repo)).archived } catch { return false }
     },
-    // References resolved with the admin's token, and each one's advisories
-    // asked as a bundle's `github` package's are (bundle-advisories.ts), one
-    // `internal` of its repository alone, each bounded on its own.
+    // Advisories are asked as a bundle's `github` packages' are, each bounded on its own.
     actions: { ...githubActionsSource(user.token), async advisories(name, asked, internal) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = [{ ecosystem: 'github' as const, name, versions: asked, internal }]
@@ -3908,9 +3130,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     actionFiles: scanReadStore(deps.db, 'action-files', SCAN_READ_KEPT_MS, deps.config.debug),
     actionLines: scanReadStore(deps.db, 'actions', RISK_KEPT_MS, deps.config.debug),
     teamScoped,
-    // Each package's downloads readied before it is assessed
-    // (scan-downloads.ts), so that none waits on npm's downloads API; a
-    // team's own not asked, as risk asks none of theirs.
+    // Readied ahead so no assessment waits on npm's downloads API; risk asks
+    // none for a team's own packages.
     downloads: {
       async atOnce(names, ready, signal) {
         const asked: string[] = []
@@ -3919,24 +3140,17 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       },
       one: (name, signal) => npmReadyScanDownload(name, stores, signal),
     },
-    // Public versions' documents kept in the database (npm-kept.ts), as the
-    // viewer keeps them: whether npm still has one, its whole document tells
-    // risk.
     version: async (name, version, signal) => found(await readNpmVersion(name, version, true, signal, versions)),
     assess: (doc, ownScope, signal) => npmRisk(doc, 'pick', { ...stores, teamScoped: ownScope, privileged: true, signal, spare: true }),
     removed: (name, version, ownScope, signal) => npmRiskRemoved(name, version, { ...stores, teamScoped: ownScope, privileged: true, signal }),
-    // Kept for good, a scan telling one past RISK_KEPT_MS at once, as stale.
+    // Kept for good; one past RISK_KEPT_MS is told at once as stale.
     risks: riskLineStore(deps.db, Infinity, deps.config.debug),
-    // What it read of GitHub kept a day, for a scan answered in parts to go
-    // on from where the last stopped, on whichever instance answers the next.
+    // Kept in the database so a scan in parts goes on on whichever instance answers.
     listings: scanReadStore(deps.db, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
     lockfiles: scanReadStore(deps.db, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
-    // And each lockfile's advisories, for as long as a scan tells them.
     audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
-    // As a bundle's advisories are asked (bundle-advisories.ts), npm's registry
-    // and, for packages anyone may read, OSV: repositories' apart. Each lockfile's
-    // audit is bounded on its own, for one npm doesn't answer to fail alone and
-    // the scan to carry on, told why it failed (failureOf).
+    // Each lockfile's audit is bounded on its own, so one npm doesn't answer
+    // fails alone and the scan carries on.
     async advisories(asked, scanning) {
       const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = asked.map(pkg => ({ ecosystem: 'npm' as const, ...pkg }))
@@ -3946,9 +3160,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
     },
-    // And those their repositories publish (bundle-advisories.ts), each
-    // package's as its versions' kept documents name it, as known, GitHub
-    // asked with the admin's token behind the scan, or waited on.
+    // As known; GitHub is asked behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
       const { packages, unknown } = await versionsRepositories(versions, asked)
       const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: deps.db, github: repositoriesGithub,
@@ -3967,18 +3179,14 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   })
 }
 
-// A pretty-printed copy names the file it was formatted from, by the hash it
-// was asked for and its source was found to have, for the viewer to check.
+// For the viewer to check which source the copy was formatted from.
 const prettySource = ({ hash }: PrettyRequest): Record<string, string> => ({ 'x-source-hash': hash })
 
-// A bundle's derivative that failed, answered: as pretty-print.ts refused
-// it, else as its bundle unreadable.
 function sendBundleFailure(res: ServerResponse, err: unknown) {
   sendJson(res, err instanceof PrettyError ? err.status : 422, { error: err instanceof PrettyError ? err.message : 'bundle-unavailable' })
 }
 
-// GET /api/bundles/:id/{metadata,contents,pretty}: what `open` reads of the
-// bundle, already encoded; it is absent where its cache is.
+// `open` reads already-encoded bytes; it is absent where the cache is.
 async function handleBundleCache(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string,
   open: ((rec: ManagedBundle) => Promise<OpenedBlob>) | undefined, contentType = 'application/json', headers: Record<string, string> = {}) {
   const rec = await readableBundle(res, deps, session, id)
@@ -3992,10 +3200,7 @@ async function handleBundleCache(req: IncomingMessage, res: ServerResponse, deps
   else cached.stream.destroy()
 }
 
-// What `work` makes of the pretty-printed copies (503 where none are kept)
-// of two bundles a reader asks about together, where they may read both,
-// else told as 401 or 404: asked before it is made and again before it is
-// sent; its failure answered as a bundle's derivative's is.
+// Access to both bundles is checked before the work and again before sending.
 async function sendOfBothBundles(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, otherId: string,
   work: (cache: PrettyCache, records: readonly [ManagedBundle, ManagedBundle]) => Promise<OpenedBlob>) {
   const readable = async () => {
@@ -4015,9 +3220,6 @@ async function sendOfBothBundles(req: IncomingMessage, res: ServerResponse, deps
   else body.stream.destroy()
 }
 
-// GET /api/bundles/:id/rename-diff: one of its JavaScript files diffed with
-// one of the `other` bundle's, both pretty-printed, renamed names hidden
-// (rename-diff.ts), for a reader of both, checked again once it is worked out.
 async function handleBundleRenameDiff(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, params: URLSearchParams) {
   const otherId = params.get('other') ?? '', request = renameDiffRequest(params)
   if (!request || !/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-file' }); return }
@@ -4025,10 +3227,6 @@ async function handleBundleRenameDiff(req: IncomingMessage, res: ServerResponse,
     await prettyText(await cache.bundle(base, request.base)), await prettyText(await cache.bundle(other, request.other))]))
 }
 
-// GET /api/bundles/:id/comparison?other=: its files paired with the `other`
-// bundle's as Compare pairs them, with what its Overview reads beside them
-// (comparison.ts), within a reason `scope` where given; for a reader of
-// both, checked again once it is worked out.
 async function handleBundleComparison(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, params: URLSearchParams) {
   const otherId = params.get('other') ?? ''
   if (!/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-bundle' }); return }
@@ -4036,13 +3234,7 @@ async function handleBundleComparison(req: IncomingMessage, res: ServerResponse,
     comparisonBody(await cache.bundleDetails(base), await cache.bundleDetails(other), params.get('scope') ?? ''))
 }
 
-// GET /api/bundles/:id/pretty?other=: the files that changed between it and
-// the `other` bundle, both sides' pretty-printed (pretty-print.ts compared), a
-// line each as it is found kept or formatted; GET
-// /api/bundles/:id/rename-diff?other=, the pairs of them its viewer diffs
-// with renamed names hidden (rename-diff.ts renamedPairs), a line each as it
-// is worked out; GET /api/bundles/:id/type-only?other=, those that changed in
-// types alone (type-only.ts). For a reader of both, checked again before each.
+// Lines about two bundles, access to both rechecked before each line.
 async function handleBundleChanges(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, otherId: string,
   linesOf: (cache: PrettyCache, base: ManagedBundle, other: ManagedBundle) => Promise<AsyncIterable<unknown>>) {
   if (!/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-bundle' }); return }
@@ -4083,7 +3275,7 @@ async function handleBundleAdvisories(res: ServerResponse, deps: ManagedHttpDeps
   const controller = new AbortController()
   const onClose = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', onClose)
-  // Its deadline aborts as AbortSignal.timeout does, for a failure it leaves to be told from the reader's leaving.
+  // A TimeoutError, as AbortSignal.timeout gives, tells the deadline from the reader leaving.
   const timer = setTimeout(() => controller.abort(new DOMException('advisories took too long', 'TimeoutError')), advisoriesTimeout(repoAdvisories))
   try {
     if (res.destroyed) return
@@ -4092,10 +3284,8 @@ async function handleBundleAdvisories(res: ServerResponse, deps: ManagedHttpDeps
       ...init, signal: init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
     })) : null
     if (res.destroyed || (needsGithub && !(await authorize()))) return
-    // Its repositories' advisories as known, GitHub asked behind the answer,
-    // with the reader's token asked for then where it wasn't before;
-    // `repoAdvisories`, the reader's recheck, asks GitHub first; how each
-    // repository's listing was answered (`repositories`).
+    // Repository advisories as known, GitHub asked behind the answer;
+    // `repoAdvisories` (the reader's recheck) asks GitHub first.
     const result = await fetchKnownBundleAdvisories(inventory.packages, controller.signal, {
       debug: deps.config.debug, recheck: repoAdvisories, details, db: deps.db, behind: work => { trackBehind(deps, work) },
       githubToken: async () => githubToken ?? await ensureUserAccessToken(deps.config, deps.db, session.userId, Date.now()),
@@ -4109,7 +3299,7 @@ async function handleBundleAdvisories(res: ServerResponse, deps: ManagedHttpDeps
   }
 }
 
-// Bundle `id` as `session` may read it now, else null, its refusal sent.
+// Null once answered 401/404.
 async function readableBundle(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string) {
   const access = await deps.db.getBundleAccessSnapshot(session.id, Date.now(), id)
   if (!access) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
@@ -4117,8 +3307,7 @@ async function readableBundle(res: ServerResponse, deps: ManagedHttpDeps, sessio
   return access.bundle
 }
 
-// `body` told of bundle `record` where `session` may still read it, and it is
-// still where it was read: else refused, as one of another repository.
+// Sent only while the bundle is still readable and attached where it was read.
 async function tellOfBundle(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, record: ManagedBundle, body: unknown) {
   const now = await readableBundle(res, deps, session, id)
   if (!now) return
@@ -4126,18 +3315,9 @@ async function tellOfBundle(res: ServerResponse, deps: ManagedHttpDeps, session:
   else sendJson(res, 200, body)
 }
 
-// GET /api/bundles/:id/dependency-review: what the npm package versions a
-// Stasis bundle holds (its advisory inventory's, bundle-advisory-inventory.ts)
-// want of review, where the repository it is attached to reviews
-// dependencies, as its Overview tells it (bundle-dependency-reviews.ts):
-// read as a default branch's are (branchDependencyAnswer), at the commit its
-// stamp names, of the lockfiles installing it there. None (`review: null`),
-// GitHub not asked, for a bundle of no repository, commit or npm versions,
-// one whose repository reviews none, and for a reader who may read only some
-// of it, as a team's Dependencies tab leaves such a one out; the bundle's
-// access checked again before it is told, and its repository not moved.
-// With the lines its versions wanting reviews change, where they are counted
-// already (`deltas`, teamDeltas).
+// Read like a default branch's, at the commit the bundle's stamp names, from the
+// lockfiles installing it. `review: null` without asking GitHub where there is
+// nothing to review or the reader may read only part of the repository.
 async function handleBundleDependencyReview(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, session: ManagedSession, id: string) {
   const record = await readableBundle(res, deps, session, id)
   if (!record) return
@@ -4152,32 +3332,24 @@ async function handleBundleDependencyReview(res: ServerResponse, deps: ManagedHt
     else sendRefusal(res, access)
     return
   }
-  // Its inventory first: building it, where it isn't yet, keeps its summary too.
+  // Inventory first: building it also keeps the summary.
   let commit: string | undefined, inventory: BundleAdvisoryInventory | null | undefined
   try {
     inventory = await deps.bundleCache.advisoryInventory(record)
     commit = (await deps.bundleCache.summary(record))?.commit
   } catch { sendJson(res, 422, { error: 'bundle-unavailable' }); return }
   if (inventory === null) { sendJson(res, 413, { error: 'payload-too-large' }); return }
-  // Skipped, one installed from a directory is one whose record is malformed.
+  // A skipped directory-installed package means a malformed record.
   if (inventory?.skipped.some(pkg => isDirectoryEcosystem(pkg.ecosystem))) { sendJson(res, 422, { error: 'directory-package-malformed' }); return }
   const bundled = (inventory?.packages ?? []).filter(pkg => pkg.ecosystem === 'npm').flatMap(pkg => pkg.versions.map(version => ({ name: pkg.name, version })))
-  // Its commit as GitHub names one, of SHA-1.
   if (!commit || !SHA.test(commit) || bundled.length === 0) { none(); return }
   const read = await readWholeRepositoryOf(deps, access, (fullName, token, user) => bundleDependencyAnswer(deps, fullName, token, user, repoId, setting,
     { commit: commit!, directory: record.repoDirectory, bundled }), () => wholeRepositoryAccess(deps, cookie, repoId))
   if ('error' in read) { sendRefusal(res, read); return }
-  // With the lines its versions wanting reviews change, those counted already, as a team's Dependencies tells them.
   await tellOfBundle(res, deps, session, id, record, await withAppUsers(deps.db, { ...read.value, ...await withDeltas(deps, [read.value]) }))
 }
 
-// A bundle's answer, as GET /api/bundles/:id/dependency-review gives it, and
-// whether all of it was kept, GitHub asked for none of it: the versions
-// `bundled` (those of the bundle in `directory`, built from `commit`), as the
-// lockfiles there its review holds to lock them, judged by its review
-// (pull-dependency-reviews.ts), with how many it bundles (`versions`) and
-// those none of them lock (`unlocked`); none where its review holds to none
-// of the lockfiles installing it, there being some.
+// None where the review holds to none of the lockfiles installing the bundle.
 async function bundleDependencyAnswer(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number, setting: RepoDependencyReview,
   { commit, directory, bundled }: { commit: string; directory: string; bundled: BundledVersion[] }): Promise<{ value: object; kept: boolean }> {
   const asked: GithubAsked = { github: false }
@@ -4197,10 +3369,8 @@ async function bundleDependencyAnswer(deps: ManagedHttpDeps, fullName: string, t
   return { value: { ...answer, ...bundle }, kept: !asked.github }
 }
 
-// GET /api/bundles/:id/validation: the Stasis bundle's last validation its
-// reader may see, `{ validation }`; POST (`run`) validates it anew and keeps
-// it. Own code is checked only for a reader of all of its repository, and
-// told only while they still are; see doc/bundles.md#validation.
+// Own code is checked only for a reader of the whole repository, and told only
+// while they still are; see doc/bundles.md#validation.
 const VALIDATIONS_AT_ONCE = 2
 const VALIDATION_MS = 240_000
 const validating = new Map<string, Promise<BundleValidation | Refusal>>()
@@ -4215,8 +3385,7 @@ async function handleBundleValidation(req: IncomingMessage, res: ServerResponse,
   const access = whole && !('error' in whole) ? whole : null
   const store = bundleValidationStore<BundleValidation>(deps.db, deps.config.debug)
   const keyOf = (own: boolean) => `${record.id}\0${record.integrity}\0${record.repoId ?? ''}\0${record.repoDirectory}\0${own ? 'own' : 'dependencies'}\0${BUNDLE_VALIDATION_READ}`
-  // Why the reader of all of the repository may no longer be told its own
-  // code, asked once that is read; null where they still may.
+  // Null while the reader may still be told the repository's own code.
   const lostWhole = async () => {
     if (!access) return null
     const current = await wholeRepositoryAccess(deps, cookie, access.repo.repoId)
@@ -4225,7 +3394,6 @@ async function handleBundleValidation(req: IncomingMessage, res: ServerResponse,
   if (!run) {
     const read = access ? await store.readFirst([keyOf(true)], [keyOf(false)]) : null
     let kept = read ? [...read.found.values()][0]?.value : (await store.read(keyOf(false)))?.value
-    // The one that checked own code told only while its reader still reads all of the repository.
     if (read?.first && await lostWhole()) kept = (await store.read(keyOf(false)))?.value
     await tellOfBundle(res, deps, session, id, record, { validation: plainObject(kept) && typeof kept.status === 'string' ? kept : null })
     return
@@ -4235,7 +3403,6 @@ async function handleBundleValidation(req: IncomingMessage, res: ServerResponse,
   let job = validating.get(shared)
   if (!job) {
     if (validating.size >= VALIDATIONS_AT_ONCE) { sendJson(res, 429, { error: 'validation-busy' }); return }
-    // Kept before it is told, for a reader asking next.
     job = bundleValidation(deps, cookie, record, access).then(async validation => {
       if (!('error' in validation)) await store.write(key, validation, validation.validatedAt)
       return validation
@@ -4253,9 +3420,7 @@ async function handleBundleValidation(req: IncomingMessage, res: ServerResponse,
   await tellOfBundle(res, deps, session, id, record, { validation })
 }
 
-// Bundle `record` validated (bundle-validation.ts): at the commit its stamp
-// names, with the GitHub access of `access`'s reader of all of its repository,
-// checked again after; else its dependencies alone, and why.
+// Without whole-repository access or a stamped commit, only its dependencies.
 async function bundleValidation(deps: ManagedHttpDeps, cookie: string | undefined, record: ManagedBundle, access: WholeAccess | null) {
   let details
   try { details = await readBundleDetails(record, deps.bundleStore) } catch { return refusal(422, 'bundle-unavailable') }
@@ -4263,7 +3428,6 @@ async function bundleValidation(deps: ManagedHttpDeps, cookie: string | undefine
   if (!plan) return refusal(422, 'bundle-unavailable')
   const stamp = (details!.bundle as { repo?: { commit?: unknown; directory?: unknown } } | undefined)?.repo
   const commit = typeof stamp?.commit === 'string' && SHA.test(stamp.commit) ? stamp.commit : null
-  // Where it was built, as its stamp says, else where it is kept.
   const directory = stampedDirectory(typeof stamp?.directory === 'string' ? stamp : { directory: record.repoDirectory })
   const options = { deadline: Date.now() + VALIDATION_MS }
   if (!access || !commit) return validateDependencies(plan, access ? 'no-commit' : record.repoId === null ? 'no-repository' : 'no-access', options)
@@ -4272,9 +3436,6 @@ async function bundleValidation(deps: ManagedHttpDeps, cookie: string | undefine
   return 'error' in read ? read : read.value
 }
 
-// GET /api/admin/bundles — the uploaded bundles for the "Manage bundles" page.
-// admin|manage, read-only (no CSRF). `maxBytes` is the upload cap; `repos` feeds
-// the upload repo picker.
 async function handleListBundles(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   const before = await deps.db.getBundleCatalog(session.id, Date.now())
   const summaries = await bundleSummaries(before.bundles, deps.bundleCache)
@@ -4360,15 +3521,9 @@ async function handleCreateBundle(req: IncomingMessage, res: ServerResponse, dep
   } finally { res.off('close', onClose) }
 }
 
-// POST /api/admin/bundles — upload a bundle. Mutation: same-origin + CSRF,
-// admin|manage. Raw bytes; X-Bundle-Filename names it, optional X-Repo-Id and
-// X-Repo-Directory assign a repository location; Stasis repo headers default
-// to a matching connected repository within the uploader's access, otherwise
-// the bundle stays unattached. Its identity is its content hash (sha512), UNIQUE — a
-// re-upload of identical bytes dedupes to the existing row (no second copy) and
-// renames it, unless the row was built on this server.
-// After storing, any reports that declared this integrity but weren't linked yet
-// get attached (auto-link). 413 over the cap, 400 on empty.
+// A Stasis bundle's embedded repository is a default location, used only
+// within the uploader's access. Identical bytes (by sha512) dedupe to the
+// existing row and rename it, unless the row was built on this server.
 async function handleUploadBundle(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   let s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -4382,8 +3537,7 @@ async function handleUploadBundle(req: IncomingMessage, res: ServerResponse, dep
   if (!repo.ok) return
   const filename = sanitizeFilename(firstHeader(req.headers['x-bundle-filename']), 'bundle')
   const kind = bundleKind(filename)
-  // Explicit locations override embedded defaults. Reuploads keep their
-  // stored location, so only new bundles need their origin header decoded.
+  // Explicit locations override embedded defaults; reuploads keep their stored one.
   const integrity = bundleIntegrity(bytes)
   const existing = await deps.db.getBundleByIntegrity(integrity)
   let inferredLocation = false
@@ -4424,10 +3578,10 @@ async function handleUploadBundle(req: IncomingMessage, res: ServerResponse, dep
   await storeUploadedBundle(req, res, deps, cookie, s, bytes, repo.repoId, directory, filename, 'upload', integrity, null, existing === null)
 }
 
-// `absent` where the caller has just found no bundle of `integrity`: not read
-// again, one inserted since meeting the insert's UNIQUE below as a race does.
+// `absent`: the caller just found none of `integrity`; one inserted since hits
+// the UNIQUE constraint and is handled as a race.
 async function storeUploadedBundle(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined,
-  s: { session: ManagedSession; user: StoredUser }, bytes: Buffer, repoId: number | null, directory: string, filename: string,
+  s: UserSession, bytes: Buffer, repoId: number | null, directory: string, filename: string,
   provenance: BundleProvenance, integrity: string, buildConditions: BundleBuildConditions | null, absent = false): Promise<void> {
   const kind = bundleKind(filename)
   const reuse = { provenance, filename, kind, buildConditions }
@@ -4441,9 +3595,7 @@ async function storeUploadedBundle(req: IncomingMessage, res: ServerResponse, de
       byteSize: bytes.length, uploadedBy: s.user.id, uploadedByLogin: s.user.login, repoId, repoDirectory: directory,
     }, Date.now(), s.session.id)
   } catch (err) {
-    // A concurrent upload of identical bytes can insert this integrity (UNIQUE)
-    // between our dedup check and this insert — treat that as a dedup, not a 500.
-    // Any other failure rethrows.
+    // A concurrent upload of identical bytes is a dedup, not a 500.
     let raced: ManagedBundle | null
     try { raced = await deps.db.resolveBundleUpload(integrity) }
     catch (lookup) { throw new AggregateError([err, lookup], 'Bundle upload reconciliation failed', { cause: lookup }) }
@@ -4460,10 +3612,7 @@ async function storeUploadedBundle(req: IncomingMessage, res: ServerResponse, de
   await sendUploadedBundle(req, res, deps, cookie, stored)
 }
 
-// GET /api/admin/bundles/<id> — download a stored bundle (admin|manage). Bytes
-// are opaque archives, so served as application/octet-stream. Sourcemaps use
-// HTTP Brotli decoding to restore the uploaded .map bytes. 404 no such
-// bundle; 503 row-without-bytes (store desync).
+// Sourcemaps are stored Brotli-encoded; HTTP decoding restores the uploaded bytes.
 async function handleGetBundle(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string): Promise<void> {
   const rec = await readableBundle(res, deps, session, id)
   if (!rec) return
@@ -4485,18 +3634,13 @@ async function handleGetBundle(req: IncomingMessage, res: ServerResponse, deps: 
   await sendBody(req, res, stored.stream)
 }
 
-// GET /api/admin/bundles/<id>/usage — the reports that name a bundle, read
-// before deleting it (admin|manage, as the delete): linked to it, so their
-// findings show its code, or declaring it in their bundleHashes without the
-// link. Reports the caller can't read are counted, never named. Read-only, so
-// no CSRF. 404 when the caller can't manage the bundle.
+// Asked before a delete. Reports the caller can't read are counted, never named.
 async function handleBundleUsage(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await readManageSession(res, deps, cookie, { handed: true })
   if (s == null) return
   const bundle = await deps.db.getBundle(id)
   if (!bundle || (s.user.role !== 'admin' && !await deps.db.userCanReadBundle(s.user.id, id))) { sendJson(res, 404, { error: 'no-bundle' }); return }
-  // Each report's readability is read with it, as canViewReport tells a
-  // manager's: one statement however many reports use the bundle.
+  // Readability comes with each report: one statement however many use the bundle.
   const reports: { id: string; filename: string; linked: boolean }[] = []
   let otherReports = 0
   for (const report of await deps.db.listReportsForBundle(id, bundle.integrity, s.user.role === 'admin' ? undefined : s.user.id)) {
@@ -4506,10 +3650,8 @@ async function handleBundleUsage(res: ServerResponse, deps: ManagedHttpDeps, coo
   sendJson(res, 200, { bundleId: id, reports, otherReports })
 }
 
-// DELETE /api/admin/bundles/<id> — remove a bundle (admin|manage). Mutation:
-// same-origin + CSRF. Drops the row (referencing reports' bundle_id null out via
-// the FK; their bundle_integrity stays, so a re-upload re-links), then the bytes
-// best-effort. 404 when there was no such bundle.
+// Reports keep their bundle_integrity (the FK nulls bundle_id), so a re-upload
+// re-links them.
 async function handleDeleteBundle(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -4521,29 +3663,23 @@ async function handleDeleteBundle(req: IncomingMessage, res: ServerResponse, dep
   sendJson(res, 200, { ok: true })
 }
 
-// admin|manage mutation guard: same-origin + CSRF + role, in one step. Returns
-// the session, or null after the 401/403 was sent.
-async function manageMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
+// Null once answered 401/403.
+async function manageMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<UserSession | null> {
   const s = await checkMutation(req, res, deps, cookie, { handed })
-  if (s == null) return null
-  if (!requireManageRole(res, s.user)) return null
-  return s
+  return s && requireManageRole(res, s.user) ? s : null
 }
 
 // Workspace access and repository connections are administered separately
 // from content management. Managers cannot change their own access via teams.
-async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<{ session: ManagedSession; user: StoredUser } | null> {
+async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { handed = false } = {}): Promise<UserSession | null> {
   const s = await checkMutation(req, res, deps, cookie, { handed })
   if (s == null) return null
   if (s.user.role !== 'admin') { sendJson(res, 403, { error: 'forbidden' }); return null }
   return s
 }
 
-// GET /api/teams — the CURRENT user's teams, each with the reports and bundles
-// attached to the team's repos, for the sidebar's per-user Teams section. Any approved
-// user (not just admin|manage); a user only ever sees their own teams.
-// Each team carries `app`, its App classification (team-app.ts), so the
-// sidebar's first paint already shows App teams collapsed.
+// Each team carries its App classification (team-app.ts), so the sidebar's
+// first paint already shows App teams collapsed.
 async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   let snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -4585,9 +3721,8 @@ async function canViewReport(deps: ManagedHttpDeps, user: StoredUser, reportId: 
   return report.visible && report.readable
 }
 
-// GET/HEAD /api/reports/:id/sources. Only the linked bundle's files cited by
-// visible findings (location AND evidence) are returned. Missing/unavailable
-// bundles are a quiet no-op; cached gzip bodies stream directly from disk.
+// Only the linked bundle's files cited by visible findings are returned; a
+// missing or unavailable bundle answers 204.
 async function handleReportSources(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, teamId: string | null) {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed: true })
   if (!s) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -4687,11 +3822,8 @@ async function handleRepositorySuggestion(req: IncomingMessage, res: ServerRespo
     mapped: github.toLowerCase() !== repo.fullName.toLowerCase() || (directory.path ?? '') !== location.directory } : null })
 }
 
-// Where a report without an embedded repository suggests it belongs, resolved
-// through current connections and aliases like bundle metadata. `repoId` is
-// set only for an active destination within the user's grants; the named
-// repository itself is part of the report. `directory` is null when neither
-// the report nor an alias specifies one.
+// Resolved through current connections and aliases like bundle metadata.
+// `repoId` is set only for an active destination within the user's grants.
 async function suggestReportLocation(deps: ManagedHttpDeps, user: StoredUser, data: { repo?: { directory?: unknown } } | null | undefined) {
   const github = findingsRepository(data)
   if (github == null) return null
@@ -4706,8 +3838,7 @@ async function suggestReportLocation(deps: ManagedHttpDeps, user: StoredUser, da
   return { repoId: repo.repoId, github: repo.fullName, directory: mapped ? location.directory : directory }
 }
 
-// GET /api/admin/reports/<id>/location — the live suggestion for a report's
-// location editor. It never changes the stored assignment.
+// It never changes the stored assignment.
 async function handleReportLocationSuggestion(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   if (req.method !== 'GET') { send405(res, 'GET'); return }
   const s = await readManageSession(res, deps, cookie, { handed: true })
@@ -4725,12 +3856,8 @@ async function handleReportLocationSuggestion(req: IncomingMessage, res: ServerR
   sendJson(res, 200, { location: await suggestReportLocation(deps, current.user, data) })
 }
 
-// GET /api/reports/<id> — admin/manager preview, within management access.
-// Accept: application/json includes parsed, filtered data and the server's repo
-// assignment. Other callers retain the raw text/plain response. The
-// client renders either without caching to OPFS. 404 covers "no such report" AND
-// "not authorized" (so neither existence nor membership is probeable); 503 = row
-// without bytes (store desync).
+// Accept: application/json gets parsed, filtered data, others the raw text.
+// 404 covers both "no such report" and "not authorized", so neither is probeable.
 async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await readManageSession(res, deps, cookie, { handed: true })
   if (s == null) return
@@ -4745,7 +3872,6 @@ async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps:
     const { data } = readManagedReport(bytes.toString('utf8'), access.filename)
     if (data == null) { sendJson(res, 422, { error: 'unreadable-report' }); return }
     const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], await reportIds(data))
-    // Without a finding's `repo` none of ours (common/finding-repo.js isStrayRepo).
     const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github])
     envelope = { data: withoutStrayRepos(data, ours), repo: access.repo, ...(links.length > 0 ? { links } : {}) }
   }
@@ -4785,8 +3911,7 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   if (!snapshot || snapshot.user.id !== s.user.id) { sendJson(res, 401, { error: 'unauthenticated' }); return }
   if (!roleAtLeast(snapshot.user.role, 'manage')) { sendJson(res, 404, { error: 'no-report' }); return }
   const reports = new Map(snapshot.reports.map(report => [report.id, report]))
-  // The repositories that are ours, for a finding's `repo` none of them
-  // (common/finding-repo.js isStrayRepo), which every report sent leaves out.
+  // Findings naming none of our repositories are left out (common/finding-repo.js).
   const selected = await ourRepositoryNames(deps.db)
   if (reports.size !== ids.length) { sendJson(res, 404, { error: 'no-report' }); return }
   const storedBytes = snapshot.reports.reduce((total, report) => total + report.byteSize, 0)
@@ -4867,10 +3992,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   writeResponseParts(res, parts, outputBytes)
 }
 
-// The server selects the complete published workspace for classification.
-// Privileged hidden-report previews are independently scoped and bounded.
-// Its reports' file trees are asked for apart, by its graph or Files alone,
-// and its board's reports without their findings' detail (`?lite=1`).
+// The server selects the complete published workspace for classification; privileged
+// hidden-report previews are independently scoped and bounded. File trees are asked for
+// separately (graph, Files), and the board asks for reports without findings' detail (`?lite=1`).
 async function handleTeamReports(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, teamId: string, reportId: string | null,
   part: TeamResponsePart = 'reports'): Promise<void> {
   const snapshot = await teamSnapshot(deps.db, session.id, teamId, reportId)
@@ -4899,8 +4023,6 @@ async function visibleFindingIds(deps: ManagedHttpDeps, user: StoredUser, report
   if (rec == null) return new Set()
   return reportFindingIds(deps, rec, await repositoryName(deps, rec.repoId))
 }
-// A whole report's finding ids, kept by its content, name and repository,
-// the one read least recently dropped first.
 async function reportFindingIds(deps: ManagedHttpDeps, rec: { id: string; sha256: string; filename: string }, github: string | null): Promise<Set<string>> {
   const key = JSON.stringify([rec.id, rec.sha256, rec.filename, { github }])
   let cache = visibleIdsCaches.get(deps)
@@ -4911,20 +4033,16 @@ async function reportFindingIds(deps: ManagedHttpDeps, rec: { id: string; sha256
   if (bytes == null) return new Set()
   const { data } = readManagedReport(bytes.toString('utf8'), rec.filename)
   if (data == null) return new Set()
-  // The ids the team workspace derives (teamFindingIds), from the one parse.
+  // The same ids the team workspace derives (teamFindingIds).
   const ids = await reportIds(data)
   ids.delete('')
   cache.set(key, ids)
   return ids
 }
 
-// GET /api/reports/<id>/triage — the stored triage entries for the findings of
-// a report the caller may view (canViewReport; 404 hides existence and denial
-// alike, matching handleViewReport). Entries are keyed by finding id and shared
-// by every report carrying the finding; a viewer only receives entries for
-// findings their visibility permissions keep in THIS report — an entry on a
-// stripped finding must not leak that the finding exists. A cleared entry is
-// sent as null (the server's tombstone), distinct from one never set.
+// Entries are shared by finding id across reports, so only findings visible in
+// THIS report are sent: an entry must not leak a stripped finding's existence.
+// A cleared entry is sent as null, distinct from one never set.
 async function handleGetReportTriage(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, teamId: string | null): Promise<void> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed: true })
   if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -4938,12 +4056,8 @@ async function handleGetReportTriage(res: ServerResponse, deps: ManagedHttpDeps,
   sendJson(res, 200, { entries })
 }
 
-// GET /api/reports/<id>/triage/history?finding=<fid> — one finding's triage
-// trail (newest first, capped). The caller must have at least triage access
-// to the report, and the finding is one their visibility permissions
-// keep in it (a stripped or foreign id 404s without revealing whether it
-// exists). Each event is the entry as written then (null = a clear), who
-// wrote it and when; "what changed" is the diff against the next-older event.
+// A stripped or foreign finding id 404s without revealing whether it exists.
+// Each event's entry is as written then (null: a clear).
 async function handleGetReportTriageHistory(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, query: URLSearchParams, teamId: string | null): Promise<void> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed: true })
   if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -4966,15 +4080,9 @@ async function handleGetReportTriageHistory(res: ServerResponse, deps: ManagedHt
   sendJson(res, 200, { finding, events })
 }
 
-// POST /api/reports/<id>/triage — write triage entries for a report's findings.
-// Mutation: same-origin + CSRF, then canTriageReport (404 on any failure — role
-// too low, no membership, or no such report). Body { entries: { <findingId>:
-// entry|null } } — whole-entry replace, last write wins, null clears the entry
-// (a tombstone, so a later reader adopts the clear); each entry validates
-// through parseTriageEntryPatch (400 on a malformed one). Every id must be a
-// finding the writer sees in THIS report — the report is the authorization
-// scope for rows that are themselves per finding id — so a stripped (or
-// foreign) finding id 404s without revealing whether it exists.
+// Whole-entry replace, last write wins; null leaves a tombstone so later readers
+// adopt the clear. The report is the authorization scope for per-finding rows:
+// a stripped or foreign finding id 404s without revealing whether it exists.
 async function handleSetReportTriage(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, teamId: string | null): Promise<void> {
   const s = await checkMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5115,9 +4223,7 @@ async function handleReportComments(req: IncomingMessage, res: ServerResponse, d
   sendJson(res, 200, { comment })
 }
 
-// GET /api/admin/teams — every team (members + repos inlined) plus the pickers
-// the page needs: all users (member dropdown), selected repos (repo dropdown),
-// and the visibility-permission keys. admin, read-only (no CSRF).
+// With the pickers the page needs: users, selected repos and permission keys.
 async function handleListTeams(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await readAdminSession(res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5131,7 +4237,6 @@ async function handleListTeams(res: ServerResponse, deps: ManagedHttpDeps, cooki
   })
 }
 
-// POST /api/admin/teams — create a team. Body { name }. 409 if the name's taken.
 async function handleCreateTeam(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5147,8 +4252,6 @@ async function handleCreateTeam(req: IncomingMessage, res: ServerResponse, deps:
   sendJson(res, 201, await deps.db.getTeam(id))
 }
 
-// POST /api/admin/teams/rename — rename a team. Body { teamId, name }. 404 if no
-// such team; 409 if the new name is already taken by another team.
 async function handleRenameTeam(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5181,7 +4284,7 @@ async function handleSetTeamHidden(req: IncomingMessage, res: ServerResponse, de
   sendJson(res, 200, { ok: true, hidden })
 }
 
-// POST /api/admin/teams/delete — drop a team (its links cascade). Body { teamId }.
+// Its links cascade.
 async function handleDeleteTeam(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5196,9 +4299,7 @@ async function handleDeleteTeam(req: IncomingMessage, res: ServerResponse, deps:
   sendJson(res, 200, { ok: true })
 }
 
-// POST /api/admin/teams/set-repo — add a repo path. Empty path replaces all
-// path links with the whole repository. Body { teamId, repoId, path? }.
-// Repo must be in the selected set.
+// An empty path replaces all path links with the whole repository.
 async function handleSetTeamRepo(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5221,8 +4322,7 @@ async function handleSetTeamRepo(req: IncomingMessage, res: ServerResponse, deps
   sendJson(res, 200, { ok: true })
 }
 
-// POST /api/admin/teams/remove-repo — unlink one path. Omitting path retains
-// the legacy remove-all behavior. Body { teamId, repoId, path? }.
+// Omitting the path keeps the legacy remove-all behavior.
 async function handleRemoveTeamRepo(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5239,8 +4339,6 @@ async function handleRemoveTeamRepo(req: IncomingMessage, res: ServerResponse, d
   sendJson(res, 200, { ok: true })
 }
 
-// POST /api/admin/teams/set-member — add/update a member + their visibility
-// permissions. Body { teamId, userId, dependencies?, security? }.
 async function handleSetTeamMember(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5262,7 +4360,6 @@ async function handleSetTeamMember(req: IncomingMessage, res: ServerResponse, de
   sendJson(res, 200, { ok: true })
 }
 
-// POST /api/admin/teams/remove-member — remove a membership. Body { teamId, userId }.
 async function handleRemoveTeamMember(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5289,8 +4386,7 @@ async function handleSetTeamDependencyReview(req: IncomingMessage, res: ServerRe
   sendJson(res, 200, { ok: true })
 }
 
-// POST /api/admin/teams/set-npm-scopes — replace the npm scopes whose private
-// packages the team's members may read. Body { teamId, scopes: ['@scope'] }.
+// The scopes whose private packages the team's members may read.
 async function handleSetTeamNpmScopes(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5306,16 +4402,11 @@ async function handleSetTeamNpmScopes(req: IncomingMessage, res: ServerResponse,
   sendJson(res, 200, { ok: true, scopes: (await deps.db.listTeamNpmScopes())[teamId] ?? [] })
 }
 
-// Team `team`'s repositories, each once, as GitHub is asked of them for its icon.
 async function teamIconRepos(deps: ManagedHttpDeps, team: AdminTeam): Promise<SelectedRepo[]> {
   const linked = new Set(team.repos.map(link => link.repoId))
   return (await deps.db.listAllRepos()).filter(repo => linked.has(repo.repoId))
 }
 
-// GET /api/admin/teams/icons?teamId= — what team `teamId` may show as its
-// icon: the GitHub organizations owning its repositories, as GitHub tells them
-// now (`organizations`, each { id, login }), and the owners GitHub could not
-// be asked about (`unchecked`). Admin, read-only.
 async function handleTeamIcons(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string | null): Promise<void> {
   const s = await readAdminSession(res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5325,11 +4416,8 @@ async function handleTeamIcons(res: ServerResponse, deps: ManagedHttpDeps, cooki
   sendJson(res, 200, await teamOrganizations(deps.config, await teamIconRepos(deps, team), globalThis.fetch))
 }
 
-// POST /api/admin/teams/set-icon — a team's icon. Body { teamId, organization }:
-// the login of a GitHub organization owning one of its repositories, as GitHub
-// tells it now, its avatar fetched again; or null for the default icon.
-// 400 not-team-organization where none of its repositories is that
-// organization's; 502 github-unavailable where GitHub could not tell of one.
+// The organization must own one of the team's repositories as GitHub tells it
+// now; null restores the default icon.
 async function handleSetTeamIcon(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -5358,38 +4446,30 @@ async function handleSetTeamIcon(req: IncomingMessage, res: ServerResponse, deps
   sendJson(res, 200, { ok: true, icon })
 }
 
-// Who reads npm packages now: a session with workspace access, its role and,
-// where they count for any of `names` it is asked about (npmScopesCount), the
-// npm scopes of its visible teams, else none: none are read for an unscoped
-// package, an admin or a manager, or an answer checked again that is public.
-// Null for none.
+// The reader's npm scopes are read only where they count for `names`
+// (npmScopesCount). Null without workspace access.
 async function npmReader(deps: ManagedHttpDeps, cookie: string | undefined, names: readonly string[], { handed = false } = {}): Promise<NpmReader | null> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed })
   return s == null ? null : npmReaderOf(deps, s.user, names)
 }
-// The reader of the session `cookie` names now, as npmReader reads them,
-// their npm scopes whatever the packages, and whether they read team
-// `teamId`'s reviews: one statement.
+// With all their scopes and whether they read the team's reviews, in one statement.
 async function npmReviewReader(deps: ManagedHttpDeps, cookie: string | undefined, teamId: string): Promise<(NpmReader & { readsTeam: boolean }) | null> {
   const ids = sessionIds(deps.config, cookie)
   const reader = ids && await deps.db.getNpmReviewReader(ids.id, ids.viewer, Date.now(), teamId)
   return reader && roleAtLeast(reader.role, 'view') ? { role: reader.role, scopes: new Set(reader.scopes), userId: reader.id, readsTeam: reader.readsTeam } : null
 }
-// The same of `user`, as a session the request read just now tells them.
 async function npmReaderOf(deps: ManagedHttpDeps, user: { id: string; role: NpmReader['role'] }, names: readonly string[]): Promise<NpmReader | null> {
   if (!roleAtLeast(user.role, 'view')) return null
   return { role: user.role, scopes: new Set(npmScopesCount(user.role, names) ? await deps.db.listUserNpmScopes(user.id) : []), userId: user.id }
 }
 
-// What a registry read found, or a 404 for the package (handleNpm's catch
-// answers it) where it found none.
+// handleNpm's catch answers the thrown 404.
 function found<T>(value: T | null | undefined): T {
   if (value == null) throw new NpmPackageError(404, 'package-not-found')
   return value
 }
 
-// The review a page of reviews goes on below (`beforeTime`, `beforeId`):
-// none for the first page; 'invalid' where the query names it otherwise.
+// Null for the first page.
 function reviewCursor(query: URLSearchParams): { time: number; id: string } | null | 'invalid' {
   const id = query.get('beforeId'), time = query.get('beforeTime')
   if (time === null && id === null) return null
@@ -5397,16 +4477,12 @@ function reviewCursor(query: URLSearchParams): { time: number; id: string } | nu
   return { time: Number(time), id }
 }
 
-// Version documents a list of reviews reads at once: each holds a version
-// document's room in what npm's reads may hold at once (npm-packages.ts),
-// which refuses past thirty-two of them.
+// npm-packages.ts refuses more than 32 version documents held at once.
 const REVIEW_READS_AT_ONCE = 8
 
-// Lists must enforce the same target and base access as the review itself,
-// including permission changes while the registry requests are in flight;
-// first as `session`, the one the request read just now. A team's
-// (`teamId`) only to one who still reads its reviews there, asked again
-// with the rest (npmReviewReader).
+// Lists enforce the same target and base access as the review itself, including
+// permission changes while registry reads are in flight. A team's list only to
+// one who still reads its reviews there.
 async function readableNpmReviews<T extends ReviewContext>(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, user: string, reviews: T[],
   session: { id: string; role: NpmReader['role'] }, teamId?: string): Promise<T[] | null> {
   const controller = new AbortController()
@@ -5415,9 +4491,7 @@ async function readableNpmReviews<T extends ReviewContext>(res: ServerResponse, 
   try {
     const reader = await npmReaderOf(deps, session, reviewedNames(reviews))
     if (!reader || reader.userId !== user) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-    // Public versions' documents as the viewer keeps them (npm-kept.ts), a
-    // day, all read of the database at once: a list asks npm for none it read
-    // within it. Each version once, as many at once as REVIEW_READS_AT_ONCE.
+    // Kept documents are read from the database at once; npm is asked only for the rest.
     const versionsOf = (review: T) => [[review.package, review.version], ...review.basePackage ? [[review.basePackage, review.baseVersion!]] : []] as [string, string][]
     const asked = new Map(reviews.flatMap(versionsOf).map(([name, version]) => [`${name}\0${version}`, [name, version] as const]))
     const kept = reviewedKept(deps, reviews)
@@ -5448,17 +4522,9 @@ function npmAdvisoryOptions(deps: ManagedHttpDeps, githubToken: NpmAdvisoryOptio
   }
 }
 
-// Read the same target-version evidence as the viewer. Missing upstream
-// reports impose no extra verdict restriction; detected findings do. Of
-// risk's, its malware alone counts (npmReviewVerdictLimit), so that alone is
-// asked (npmRiskMalware): its package taken down, and its advisories of
-// malware, npm's and OSV's, failing the publication where they can't be had,
-// as its assessment would; nothing of its tarball read for it, so that it
-// waits on none of the loads a publication's files take. Its package's
-// whole document read once between them, in its turn (`inTurn`), the
-// versions its advisories are asked of as it lists them (npmListedVersions),
-// so that it holds one document's place in the budget npm's are read within
-// (npm-packages.ts withDocumentBudget).
+// The same target-version evidence as the viewer; missing upstream reports
+// impose no restriction. Of risk's findings only malware limits a verdict, so no
+// tarball is read. The packument is read once, in its turn (`inTurn`), within npm's document budget.
 async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReader, doc: NpmVersionDocument, signal: AbortSignal, inTurn: Turn = untimed) {
   if (npmTakenDown({ npm: doc })) return 'reject' as const
   const privileged = canReadPrivateNpm(reader, doc.name)
@@ -5478,9 +4544,7 @@ async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReade
   return npmReviewVerdictLimit(doc, list, socket, { findings: malware ? [malware] : [] })
 }
 
-// The change a POST of reviews asks for, as its `body` names it: a review
-// started, an entry saved, a set published, continued or revoked; else why
-// not, as a 400 tells it.
+// A string is the 400's error code.
 function reviewChange(body: Record<string, unknown>): ReviewChange | string {
   const action = body['action'], reviewId = body['reviewId'] ?? null, revision = body['revision'] ?? null
   if (typeof action !== 'string' || !['start', 'save', 'publish', 'continue', 'revoke'].includes(action)
@@ -5509,18 +4573,13 @@ function reviewChange(body: Record<string, unknown>): ReviewChange | string {
     entry: { file, comment, status: status as ReviewInput['status'] } }
 }
 
-// An npm failure as a review request is refused for it: npm's own, or
-// risk's (riskRefusal); any other thrown on.
 function npmRefusal(err: unknown): Refusal {
   if (err instanceof NpmPackageError) return refusal(err.status, err.message)
   if (err instanceof NpmRiskError) return riskRefusal(err)
   throw err
 }
 
-// The versions a review is of, as a request names them (`field`, a body's or
-// a query's): the reviewed version, its patch (`patchHash`, where it is named
-// with where that is: patchFields) and its base and the base's patch, where
-// it has one; null where any is not one.
+// `field` reads a body's or a query's fields. Null where any is invalid.
 type ReviewAsked = { context: ReviewContext; patch: RequestedPatch | null }
 function reviewContextOf(field: (key: string) => unknown): ReviewAsked | null {
   const name = field('package')
@@ -5541,10 +4600,8 @@ function reviewContextOf(field: (key: string) => unknown): ReviewAsked | null {
     basePackage: basePackage as string | null, baseVersion: baseVersion as string | null, baseIntegrity: baseIntegrity as string | null,
     basePatchHash: basePatchHash as string | null } }
 }
-// The change a POST's `fields` ask of the versions they name
-// (reviewContextOf, reviewChange), as a 400 tells why not: each change but a
-// revocation reads a patched version's patch, so one named by its hash alone,
-// not where it is, is none.
+// Each change but a revocation reads a patched version's patch, so a patch
+// named by its hash alone, without its location, is invalid.
 type AskedChange = ReviewAsked & { change: ReviewChange }
 function askedChange(fields: Record<string, unknown>): AskedChange | string {
   const asked = reviewContextOf(key => fields[key])
@@ -5553,17 +4610,12 @@ function askedChange(fields: Record<string, unknown>): AskedChange | string {
   if (typeof change === 'string') return change
   return asked.context.patchHash !== null && change.action !== 'revoke' && !asked.patch ? 'bad-review-context' : { ...asked, change }
 }
-// The packages reviews of `contexts` are of, and their versions, read of the
-// store together (readTogether).
 const reviewedNames = (contexts: ReviewContext[]) => [...new Set(contexts.flatMap(context => [context.package, ...context.basePackage ? [context.basePackage] : []]))]
 const reviewedKept = (deps: ManagedHttpDeps, contexts: ReviewContext[]) => readTogether(npmVersionStore(deps.db, deps.config.debug),
   contexts.flatMap(({ package: name, version, basePackage, baseVersion }) => [{ name, version }, ...basePackage ? [{ name: basePackage, version: baseVersion! }] : []]))
-// The private ones of `docs`, by name, as their reader's access is asked again.
 const privateNames = (docs: (NpmVersionDocument | null)[]) => docs.flatMap(doc => doc?.private ? [doc.name] : [])
 
-// Both versions a review of `context` is of, as `reader` reads npm, of the
-// store `kept`, each as npm has it at the integrity the review names: else
-// why not.
+// Each must still be at the integrity the review names.
 async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept: NpmVersionStore, signal: AbortSignal):
   Promise<{ doc: NpmVersionDocument; base: NpmVersionDocument | null } | Refusal> {
   const { package: name, version, integrity, basePackage, baseVersion, baseIntegrity } = context
@@ -5576,27 +4628,9 @@ async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept:
   return { doc, base: base ?? null }
 }
 
-// A change of a review (askedChange) by `reader`, worked out before it is
-// made: reviews are scoped to the bytes actually displayed, including the
-// base, so each change but a revocation loads both versions' files, of
-// tarballs held to their integrity and to their shasum where npm tells one
-// (npm-loads.ts), the review keeping those shasums; a save names a file they
-// change, and a publication holds to every one they change. A patched
-// version's (`patchHash`) are its files as its patch changes them, the patch
-// read as kept, else where the request says (of the whole of a repository its
-// reader reads: npmPatchOf), the review keeping where it was read; and a
-// patched base's (`basePatchHash`) as its patch, kept, changes them. A
-// publication's verdict is held to what its package allows
-// (npmReviewPublicationLimit), asked while its files are read. Each part in
-// its turn (`turns`): its versions' documents (`read`); what its package
-// allows (`limit`), its package's whole document read for it in a turn of
-// its own (`packument`), as npm's documents are read within a budget
-// (npm-packages.ts withDocumentBudget); and its files, which the server
-// holds few of at once (`heavy`). Alone, what its package allows and its
-// files are each asked again, as many as three times, where the server is
-// too busy for them (notBusy). Then `commit` makes it for the reader as they
-// are then (`current`), the private versions (`privates`) theirs still: the
-// review made, else why not.
+// Reviews are scoped to the bytes actually displayed, including the base, so
+// each change but a revocation loads both versions' files as their patches
+// change them. Each part runs in its turn (`turns`); `commit` rechecks access.
 type PreparedChange = { privates: string[]; commit(sessionId: string, current: NpmReader): Promise<Refusal | { review: DependencyReview }> }
 type Turn = <T>(work: () => Promise<T>) => Promise<T>
 interface Turns { read: Turn; limit: Turn; packument: Turn; heavy: Turn }
@@ -5606,7 +4640,7 @@ const aloneTurns = (signal: AbortSignal): Turns => ({ read: untimed, limit: work
   heavy: work => notBusy(work, signal, INTERACTIVE_BUSY_RETRIES) })
 async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | undefined, reader: NpmReader, { context, patch, change }: AskedChange,
   kept: NpmVersionStore, signal: AbortSignal, turns: Turns = aloneTurns(signal)): Promise<PreparedChange | Refusal> {
-  // What it asks given up where it is refused before it is worked out.
+  // Aborts outstanding work when refused early.
   const own = new AbortController()
   const asking = AbortSignal.any([signal, own.signal])
   let prepared = false
@@ -5623,7 +4657,6 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
       reading && context.basePatchHash ? npmPatchOf(deps, cookie, { hash: context.basePatchHash }) : null])
     if (patchRead && 'error' in patchRead) return patchRead
     if (basePatchRead && 'error' in basePatchRead) return basePatchRead
-    // Both versions' files, as their patches change them, and the paths they change.
     const pair = async () => {
       const loads = docs.map(loadNpmFiles)
       try {
@@ -5674,11 +4707,7 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
   finally { if (!prepared) own.abort() }
 }
 
-// GET /api/npm/reviews: the reviews of the versions a query names
-// (reviewContextOf), those of every base with `allBases`, as the reader
-// reads them, and the teams they publish to; POST: a change of them
-// (askedChange, preparedReviewChange), the session checked again before it
-// is made. Access to both versions is rechecked before returning or saving.
+// Access to both versions is rechecked before returning or saving.
 async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, params: URLSearchParams): Promise<void> {
   const method = req.method ?? 'GET'
   if (!['GET', 'POST'].includes(method)) { send405(res, 'GET, POST'); return }
@@ -5695,7 +4724,6 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
   const onClose = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', onClose)
   try {
-    // Of a reader whose role was read just now.
     const reader = (await npmReaderOf(deps, session.user, reviewedNames([context])))!
     const kept = reviewedKept(deps, [context])
     if (asked.change) {
@@ -5713,7 +4741,7 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
     }
     const versions = await reviewedVersions(reader, context, kept, controller.signal).catch(npmRefusal)
     if ('error' in versions) { if (!controller.signal.aborted) sendRefusal(res, versions); return }
-    // Its access asked again, as it may have been taken while npm was read.
+    // Access may have been taken while npm was read.
     const privates = privateNames([versions.doc, versions.base])
     const current = await npmReader(deps, cookie, privates)
     if (!current || current.userId !== session.user.id) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -5723,30 +4751,17 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
     const reviews = allBases ? await readableNpmReviews(res, deps, cookie, current.userId, rows, { id: current.userId, role: current.role }) : rows
     if (reviews) sendJson(res, 200, { reviews: await withFormatted(deps.reviewedDependencies ?? null, current.userId, reviews), teams: await deps.db.listDependencyReviewTeams(current.userId) })
   } catch (err) {
-    // Its reader gone, answered none.
     if (!controller.signal.aborted) throw err
   } finally { res.off('close', onClose) }
 }
 
-// POST /api/npm/reviews/publish: drafts published together, as a pull
-// request's versions are, each as POST /api/npm/reviews publishes one
-// (askedChange), their reader and versions read once between them. Each
-// worked out (preparedReviewChange) PREPARED_AT_ONCE at a time; between
-// them, their files HEAVY_AT_ONCE at a time, as the server holds few at once
-// (npm-loads.ts), and their packages' whole documents PACKUMENTS_AT_ONCE at
-// a time, half as many as npm's documents are read within (npm-packages.ts
-// withDocumentBudget), the rest left to the server's other readers; each
-// part asked again while the server is too busy for it (notBusy). The
-// session and the reader's access checked again once all are, then each
-// published in turn, one refused none of the others. One that names no
-// publication refuses them all (400, `at` its place).
-// Where they are of a pull request's versions (`pullRequest`, `{ repoId,
-// number, remaining? }`), and one is published, its dependencies are read
-// again (publishedPull), those its reader reviewed left out where
-// `remaining`, and told with them (`pull`), its copy button's reviews among
-// them, so its reader needn't ask for them again.
+// One refusal refuses none of the others, but an invalid item refuses them all
+// (400, `at` its place). With `pullRequest`, the pull's dependencies are read
+// again and sent along (`pull`), so the client needn't ask for them.
 const PREPARED_AT_ONCE = 8
+// The server holds few loaded files at once (npm-loads.ts).
 const HEAVY_AT_ONCE = 2
+// Half of npm's document budget, the rest left to other readers.
 const PACKUMENTS_AT_ONCE = 2
 async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if (req.method !== 'POST') { send405(res, 'POST'); return }
@@ -5770,7 +4785,6 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
   res.on('close', onClose)
   try {
     const contexts = asked.map(one => one.context)
-    // Of a reader whose role was read just now.
     const reader = (await npmReaderOf(deps, session.user, reviewedNames(contexts)))!
     const kept = reviewedKept(deps, contexts)
     const inTurn = inTurns(HEAVY_AT_ONCE)
@@ -5794,9 +4808,6 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
   } finally { res.off('close', onClose) }
 }
 
-// The pull request a publication names its versions of (`{ repoId, number }`),
-// and whether it is read again as its versions its reader didn't review
-// (`remaining`), else 'bad'.
 interface PublishedPull { repoId: number; number: number; remaining: boolean }
 function pullRequestOf(value: unknown): PublishedPull | 'bad' {
   if (!plainObject(value)) return 'bad'
@@ -5805,14 +4816,8 @@ function pullRequestOf(value: unknown): PublishedPull | 'bad' {
     ? { repoId: repoId as number, number: number as number, remaining } : 'bad'
 }
 
-// Pull request `pull`'s dependencies with their review, as GET
-// pull-dependencies?review=1 tells them (pullDependencyAnswer, but the lines
-// its rows hold already), with remaining=1 where `remaining`, read again as its reader's reviews of its
-// versions were just published, for its copy button (`formatted`) to tell
-// them at once; its reader's access to the whole of its repository asked
-// afresh, before and after, as answerWholeRepository asks it. None where
-// they read no longer all of it, or it couldn't be read: its reader then asks
-// for it again, the reviews published all the same.
+// As GET pull-dependencies?review=1 answers, with whole-repository access
+// rechecked before and after. Null on any failure: the client asks again.
 async function publishedPull(deps: ManagedHttpDeps, cookie: string | undefined, { repoId, number, remaining }: PublishedPull): Promise<object | null> {
   try {
     const access = await wholeRepositoryAccess(deps, cookie, repoId)
@@ -5826,26 +4831,11 @@ async function publishedPull(deps: ManagedHttpDeps, cookie: string | undefined, 
   }
 }
 
-// GET /api/npm/deltas?versions=[[name, version, otherVersion, patch?, otherName?], …]:
-// the lines each of up to MAX_ASKED_DELTAS versions changes against another,
-// of its package or `otherName`'s, as the host may name a review's base
-// (reviewed-dependencies.ts `base`), or `(empty)`, as GET delta counts them,
-// a patched one's as its pnpm patch changes it (`patch`, `{ hash, repoId,
-// commit, path? }`, or null, read as Review reads it, npmPatchOf), as lines
-// of JSON as each is counted (`{ name, version, otherVersion, otherName?,
-// patchHash?, …delta }`, or the same with `error` and `status`), as a list's
-// rows near the viewport ask for them together (npm-delta.js),
-// DELTAS_AT_ONCE at a time. Each read as GET delta reads it, with the
-// reader's access to each package, which is checked again once it is
-// counted: a private one's told only to a reader who may still read it,
-// none told to one whose session is gone. Each kept by its versions' names
-// too, a patched one's with its patch's hash (npmVersionDeltaStore, and
-// privateVersionDeltaStore where either is private), for a team's
-// Dependencies to tell it without asking npm of them (teamDeltas).
+// Streamed as ndjson. Access is rechecked once each delta is counted. Each is
+// also kept by version names (and patch hash) so a team's Dependencies can
+// show it without asking npm (teamDeltas).
 const MAX_ASKED_DELTAS = 50
 const DELTAS_AT_ONCE = 2
-// A version as npmDelta takes it: its integrity, and its files, loaded as
-// they are asked for and released once read.
 const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity: doc.dist.integrity, copies: npm ? npmCopies(npm, doc) : null, files: async () => {
   const load = loadNpmFiles(doc)
   try { return await load.result } finally { load.release() }
@@ -5875,7 +4865,6 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
   await eachOf(versions, DELTAS_AT_ONCE, async ([name, version, otherVersion, patch, otherName]) => {
     if (stopped || controller.signal.aborted) return
     const asOne = { name, version, otherVersion, ...otherName === name ? {} : { otherName }, ...patch ? { patchHash: patch.hash } : {} }
-    // Of each package, whether it is private.
     let isPrivate = false, line: Record<string, unknown>, oldPrivate = false
     try {
       const together = otherVersion === '(empty)' ? keptVersions : readTogether(keptVersions, [{ name, version }, { name: otherName, version: otherVersion }])
@@ -5901,8 +4890,7 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
       if (!(err instanceof NpmPackageError)) console.warn('managed: a package delta failed:', err)
       line = err instanceof NpmPackageError ? { ...asOne, error: err.message, status: err.status } : { ...asOne, error: 'delta-failed', status: 500 }
     }
-    // A reader who lost their session, or their access to a private one,
-    // while it was counted, is told nothing of it.
+    // Session or private access may have been lost while it was counted.
     const current = await npmReader(deps, cookie, [...isPrivate ? [name] : [], ...oldPrivate ? [otherName] : []])
     if (current == null) { stopped = true; out.cut(); return }
     if ((isPrivate && !canReadPrivateNpm(current, name)) || (oldPrivate && !canReadPrivateNpm(current, otherName))) line = { ...asOne, error: 'package-not-found', status: 404 }
@@ -5911,17 +4899,15 @@ async function handleNpmDeltas(req: IncomingMessage, res: ServerResponse, deps: 
   if (!stopped) await out.end()
 }
 
-// GET /api/npm/{package,versions,download,stats,advisories,tags,socket,provenance,pretty,rename-diff,type-only,risk,comparison}. Only readers with private access
-// (canReadPrivateNpm) can be answered from the server's npm token; the rest get
-// what the registry answers anonymously, every time (see npm-packages.ts).
-// Access is checked again after the registry's answer.
+// Only readers with private access are answered with the server's npm token; the
+// rest get the registry's anonymous answer. Access is rechecked after it answers.
 async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, path: string, params: URLSearchParams): Promise<void> {
   if (req.method !== 'GET') { send405(res, 'GET'); return }
   const name = params.get('name'), spec = params.get('version') ?? 'latest'
-  // All but the package's own (its versions, figures and advisories) are a version's.
+  // All but the package-level routes are a version's.
   const versioned = path !== NPM_VERSIONS_PATH && path !== NPM_STATS_PATH && path !== NPM_ADVISORIES_PATH
   const otherSpec = params.get('otherVersion') ?? ''
-  // The package a comparison's other side is a version of, another where Review compares a dependency replaced.
+  // Review compares a replaced dependency against another package.
   const otherName = path === NPM_COMPARISON_PATH ? params.get('otherName') ?? name : name
   if (!isNpmPackageName(name) || !isNpmPackageName(otherName) || (versioned && !isNpmPackageSpec(spec)) || (path === NPM_RENAME_DIFF_PATH && !isNpmPackageSpec(otherSpec))
     || (path === NPM_TYPE_ONLY_PATH && otherSpec !== '(empty)' && !isNpmPackageSpec(otherSpec))
@@ -5932,9 +4918,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
   }
   const diffed = path === NPM_RENAME_DIFF_PATH && params.has('path') ? renameDiffRequest(params) : null
   if (path === NPM_RENAME_DIFF_PATH && params.has('path') && !diffed) { sendJson(res, 400, { error: 'bad-file' }); return }
-  // The patch a patched version's files and comparison are of, where named
-  // (`patchHash`, `patchRepoId`, `patchCommit`, `patchPath`), as Review reads them;
-  // and the one a comparison's other version is of, by its hash alone, as kept (`otherPatchHash`).
+  // The other side's patch is named by its hash alone, as kept.
   const patch = patchFields(key => params.get(key))
   const otherPatch = params.has('otherPatchHash') ? requestedPatch({ hash: params.get('otherPatchHash') }) : null
   if (patch === 'invalid' || (patch && path !== NPM_PACKAGE_PATH && path !== NPM_COMPARISON_PATH)
@@ -5946,8 +4930,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
   const controller = new AbortController()
   const onClose = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', onClose)
-  // A reader who lost their session, or their private access to an answer
-  // that needed it, while the registry was asked gets nothing.
+  // Session or private access may have been lost while the registry was asked.
   const recheck = async (isPrivate: boolean) => {
     const current = await npmReader(deps, cookie, isPrivate ? [name] : [])
     if (current == null) { sendJson(res, 401, { error: 'unauthenticated' }); return false }
@@ -5955,30 +4938,24 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     return !res.destroyed
   }
   const reply = async (isPrivate: boolean, body: Record<string, unknown>) => { if (await recheck(isPrivate)) sendJson(res, 200, body) }
-  // The reader's GitHub token, for GitHub's rate limits and never for what it
-  // shows: asked for once, and only where an answer isn't kept (npm-insights.ts).
+  // The reader's GitHub token is for rate limits only, never for what is shown.
   let token: Promise<string | null> | undefined
   const githubToken = () => token ??= ensureUserAccessToken(deps.config, deps.db, reader.userId, Date.now()).catch(() => null)
   const privileged = canReadPrivateNpm(reader, name)
-  // Public versions' documents, kept in the database (npm-kept.ts), as
-  // repository risk scans keep them: an exact version's, read on every view,
-  // asked of npm once a day.
+  // Public version documents are asked of npm once a day (npm-kept.ts).
   const keptVersions = npmVersionStore(deps.db, deps.config.debug)
-  // The latest version, read once a request: the package's figures and
-  // advisories go by the repository it names.
+  // The package's figures and advisories go by the repository its latest version names.
   let latest: Promise<NpmVersionDocument | null> | undefined
   const latestDoc = () => latest ??= readNpmVersion(name, 'latest', privileged, controller.signal, keptVersions)
   const advisoryOptions = npmAdvisoryOptions(deps, githubToken, latestDoc)
-  // The figures of the repository the latest version names, noted as its
-  // repository for npmKnown; null where it names none, or they can't be had.
+  // Also notes the repository for npmKnown.
   const githubFigures = (doc: NpmVersionDocument) => {
     const repo = githubRepoOf(doc)
     npmLatestRepo(name, repo)
     return repo === null ? null : npmGithubStats(repo, githubToken).catch(() => null)
   }
   try {
-    // With whether a visible team lists its scope (`teamScoped`): its own
-    // releases, which the viewer doesn't flag as just published.
+    // A team's own scope's releases aren't flagged as just published (`teamScoped`).
     if (path === NPM_VERSIONS_PATH) {
       const scope = npmPackageScope(name)
       const [versions, teamScoped] = await Promise.all([readNpmVersions(name, privileged, controller.signal, { times: true }),
@@ -5986,28 +4963,21 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       await reply(found(versions).private, { ...versions, teamScoped })
       return
     }
-    // Across every published version, as the version list has them, which
-    // each advisory's `affected` indexes; those of the repository its latest
-    // version names, where GitHub says it is public, asked with the reader's
-    // GitHub token, its listing kept as bundle advisories keep it.
+    // Each advisory's `affected` indexes the version list.
     if (path === NPM_ADVISORIES_PATH) {
       const versions = found(await readNpmVersions(name, privileged, controller.signal))
       await reply(versions.private, { name, ...await npmAdvisories(name, versions.versions, advisoryOptions) })
       return
     }
-    // The package's, with the repository its latest version names; either
-    // is null where it can't be had.
     if (path === NPM_STATS_PATH) {
-      // npm's downloads, which need nothing of the version, are asked at once;
-      // none is answered before the package's access is.
+      // Downloads need nothing of the version, so are asked at once.
       const downloadsAsked = npmDownloads(name).catch(() => null)
       const doc = found(await latestDoc())
       const [downloads, github] = await Promise.all([downloadsAsked, githubFigures(doc)])
       await reply(doc.private, { name, downloads, github })
       return
     }
-    // The version it is compared with, where its route names one, read
-    // beside it, the two read of those kept at once.
+    // The version compared with, read alongside it from the kept documents.
     const against: [string, string, boolean] | null = (path === NPM_RISK_PATH && otherSpec !== '' && otherSpec !== '(empty)') || (path === NPM_DELTA_PATH && otherSpec !== '(empty)')
       || ((path === NPM_TYPE_ONLY_PATH || path === NPM_RENAME_DIFF_PATH || (path === NPM_PRETTY_PATH && !params.has('path'))) && otherSpec !== '' && otherSpec !== '(empty)')
       ? [name, otherSpec, privileged]
@@ -6019,47 +4989,31 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
     const doc = found(await readNpmVersion(name, spec, privileged, controller.signal, keptTogether))
     if (spec === 'latest') latest = Promise.resolve(doc)
     const repo = githubRepoOf(doc), sha = bundleCommitHash(doc.manifest['gitHead'])
-    // What the viewer asks about a version beside its files, by its route,
-    // and asks for meanwhile below. Its publish commit's tags, where its
-    // repository is public on GitHub and the reader has a token to ask with.
-    // Socket's report, asked only where npm answers for the version without a
-    // token: a private package's name never leaves for Socket. npm's
-    // provenance, asked only where its version says npm keeps one, and npm
-    // answers for the version without a token.
+    // A private package's name never leaves for Socket or npm's provenance.
     const tagsOf = () => repo === null || sha === null ? Promise.resolve([]) : npmCommitTags(repo, sha, doc.version, githubToken)
     const socketOf = () => doc.private ? Promise.resolve(null) : npmSocketReport(name, doc.version)
     const provenanceOf = () => doc.private || doc.manifest['provenance'] !== true ? Promise.resolve(null) : npmProvenance(name, doc.version, doc.dist.integrity)
-    // None where tags or Socket's report can't be had; a failure to have
-    // provenance is answered as one, for the viewer to ask again.
+    // A provenance failure is answered as one, so the viewer asks again.
     if (path === NPM_TAGS_PATH) { await reply(doc.private, { name, version: doc.version, tags: await tagsOf().catch(() => []) }); return }
     if (path === NPM_SOCKET_PATH) { await reply(doc.private, { name, version: doc.version, socket: await socketOf().catch(() => null) }); return }
-    // What calls for a look at the version, as risk tells it (npm-risk.ts),
-    // against `otherVersion` where given, as Compare asks, else against the
-    // one risk picks of its versions, as the Overview asks; trusted however
-    // new and however few download it where a team lists its scope, its own
-    // packages, as a new dependency on a package of such a scope is.
+    // Against `otherVersion` (Compare) or one risk picks (Overview). A team's own
+    // scope's packages are trusted however new or little downloaded.
     if (path === NPM_RISK_PATH) {
       const old = otherSpec === '' || otherSpec === '(empty)' ? null : await otherDoc()
       const scope = npmPackageScope(name)
       const teamScoped = scope !== null && await deps.db.hasTeamNpmScope(scope)
-      // Its repository's advisories too, its listing as kept where it is
-      // fresh, else asked of GitHub with the reader's token and waited on for
-      // half an audit's time at most, the last kept taken where it can't be
-      // had by then (known-listings.ts `wait`).
+      // A stale listing is waited on for half an audit's time at most, then the
+      // last kept one is used (known-listings.ts `wait`).
       const github = lazyGithubClient(githubToken)
       const upstream = knownListings(deps.db, controller.signal, { github, behind: work => { trackBehind(deps, work) },
         wait: AbortSignal.any([controller.signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS / 2)]) })
       const assessment = await npmRisk(doc, otherSpec === '' ? 'pick' : old, { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug, teamScoped, fromEmpty: otherSpec === '(empty)',
         ownScope: listed => deps.db.hasTeamNpmScope(listed), privileged, signal: controller.signal, github, upstream })
-      // What it tells is read of both versions: private where either is.
       dropIdle(res)
       await reply(doc.private || old?.private === true, { ...assessment })
       return
     }
     if (path === NPM_PROVENANCE_PATH) { await reply(doc.private, { name, version: doc.version, provenance: await provenanceOf() }); return }
-    // The lines it changes against `otherVersion`, or `(empty)`, its whole
-    // package's, and those of each file at its fewest (npm-delta.ts), as a
-    // list of versions wanting reviews tells them.
     if (path === NPM_DELTA_PATH) {
       const old = otherSpec === '(empty)' ? null : await otherDoc()
       dropIdle(res)
@@ -6067,13 +5021,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       await reply(doc.private || old?.private === true, { name, version: doc.version, otherVersion: old?.version ?? null, ...delta })
       return
     }
-    // Its files paired with those of `otherVersion` (of `otherName`, else the
-    // same package), as Compare and Review pair them, with what their
-    // Overview reads beside them (comparison.ts): the version shown against
-    // the one compared with, or `(empty)`, none, as Review reads a first
-    // version; as `patch` changes its files, where named, the patch read
-    // first (npmPatchOf), and `otherPatch` the other's. Read of both, each
-    // package's access checked again once worked out.
+    // Both packages' access is rechecked once the comparison is worked out.
     if (path === NPM_COMPARISON_PATH) {
       const old = otherSpec === '(empty)' ? null : await otherDoc()
       const patched = patch ? await npmPatchOf(deps, cookie, patch) : null
@@ -6096,14 +5044,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       if (!res.destroyed) await sendEncoded(req, res, body, 'application/json')
       return
     }
-    // Every one of its files that needs it pretty-printed (pretty-print.ts
-    // npmAll), or, against another version, the files that changed between
-    // them, both sides' (compared), a line each as it is formatted, or found
-    // kept for a public version; its files read before anything is answered.
-    // A reader who lost their session, or their access, meanwhile has the
-    // rest cut short.
     if (path === NPM_PRETTY_PATH && params.has('path')) {
-      // One of its files pretty-printed, as one of a bundle's is.
       const file = prettyRequest(params)
       if (!file) { sendJson(res, 400, { error: 'bad-file' }); return }
       if (!deps.prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
@@ -6112,12 +5053,7 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       await sendEncoded(req, res, copy, 'application/json', prettySource(file))
       return
     }
-    // Against another version, the pairs of its files that changed that the
-    // viewer diffs with renamed names hidden (rename-diff.ts renamedPairs), a
-    // line each as it is worked out, as Compare's pretty-printed files are;
-    // and those that changed in types alone (type-only.ts), the version's
-    // against no files where the other is `(empty)`, as Review reads one with
-    // no base.
+    // Streamed a line each; a reader who loses access meanwhile has the rest cut short.
     if (path === NPM_PRETTY_PATH || path === NPM_TYPE_ONLY_PATH || (path === NPM_RENAME_DIFF_PATH && !diffed)) {
       if (!deps.prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
       const empty = path === NPM_TYPE_ONLY_PATH && otherSpec === '(empty)'
@@ -6134,8 +5070,6 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       })
       return
     }
-    // One of its JavaScript files diffed with another version's, both
-    // pretty-printed, renamed names hidden (rename-diff.ts).
     if (diffed) {
       const { prettyCache } = deps
       if (!prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
@@ -6147,9 +5081,6 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       await sendEncoded(req, res, diff, 'application/json')
       return
     }
-    // A patched version's files, as its patch changes them (npm-patch.ts),
-    // its patch read first (npmPatchOf), as Review reads them beside the
-    // version's own; none of what is asked beside those.
     if (patch) {
       const patched = await npmPatchOf(deps, cookie, patch)
       if ('error' in patched) { sendRefusal(res, patched); return }
@@ -6161,20 +5092,12 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       await sendEncoded(req, res, body, 'application/json')
       return
     }
-    // The load stays held until this response is written or abandoned, and
-    // a reader who stops reading it gives it up after a while. One already
-    // gone takes none, as its close has passed.
+    // The load is released on close, so a response already gone must take none.
     if (res.destroyed) return
     const download = path === NPM_DOWNLOAD_PATH
-    // A version's files take longest to load: what the viewer asks for beside
-    // them is asked for meanwhile, so that what is answered by the time they
-    // are encoded comes with them (npmKnown), and the rest is on its way when
-    // the viewer asks. Nothing waits on it, and a failure is left for the
-    // viewer's own request to meet. Its whole document, read for its
-    // advisories' version list and the time each version was published
-    // (npmPublishTime), is read only where registry reads leave room for
-    // readers'; a public version's time is then kept in the database
-    // (npm-kept.ts), to come with the version on any instance.
+    // Files take longest to load, so what the viewer asks for beside them is
+    // warmed meanwhile and comes with them where ready (npmKnown). Failures are
+    // left for the viewer's own requests; the packument is read only with spare room.
     const published = download ? undefined : npmPublishTime(doc, npmPublishTimeStore(deps.db, deps.config.debug))
     if (published) {
       const quiet = (asked: Promise<unknown>) => { asked.catch(() => {}) }
@@ -6238,7 +5161,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
   sendJson(res, 200, method === 'POST' ? { id: shareId, path: `/team/${team.slug}#public=${shareId.slice(0, 8)}.${token}` } : { ok: true })
 }
 
-// The repositories' reads that are GETs of their query alone, by their paths.
+// GET routes that take only the query.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
   [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
@@ -6250,11 +5173,9 @@ const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: Manag
 export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
   const { config, db, avatarStore, isShuttingDown, track } = deps
   const repositoryDiscovery = new RepositoryDiscovery(config)
-  // Kept reads' prunes run behind their writes: tracked, so the database
-  // outlives them, and on serverless kept alive past the answer.
+  // Tracked so the database outlives them, and on serverless they outlive the answer.
   ownKeptPrunes(db, prune => { trackBehind(deps, prune) })
-  // GitHub's tagged answers kept beyond this process, for an instance
-  // starting anew to ask again If-None-Match (github-requests.ts).
+  // Persisted so a fresh instance can still ask If-None-Match (github-requests.ts).
   const tags = githubTagStore<TaggedRead>(db, config.debug)
   keepTaggedReadsIn({ read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) })
 
@@ -6269,9 +5190,8 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       await handlePublicWorkspace(req, res, deps, url); return
     }
 
-    // Public mode probe — lets a client detect the managed protocol up front.
-    // It also sends the session, sparing the client's GET /api/auth/session;
-    // a failed read leaves that request to the client, never failing the probe.
+    // Also sends the session, sparing a GET /api/auth/session: null signed out.
+    // A failed session read never fails the probe; `session` is then absent.
     if (path === CONFIG_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const info = deps.serverInfo ?? { mode: 'managed', managed: { loginPath: LOGIN_PATH, cookieName: config.sessionCookieName } }
@@ -6283,14 +5203,12 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       return
     }
     if (viewing && underPrefix(path, VIEW_PREFIXES) && !viewAllows(method, path)) { sendViewOnly(res); return }
-    // OAuth: start → redirect to GitHub with the CSRF state cookie.
     if (path === LOGIN_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const { location, setCookie } = buildLoginRedirect(config)
       sendRedirect(res, location, setCookie)
       return
     }
-    // OAuth: callback (the GitHub hook) → mint a session, land on the app.
     if (path === CALLBACK_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       try {
@@ -6343,7 +5261,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     const managedDataPath = underPrefix(path, MANAGED_DATA_PREFIXES)
     const workspaceSession = managedDataPath ? await readWorkspaceSession(res, deps, cookie) : null
     if (managedDataPath && !workspaceSession) return
-    // What it read, for the handler's own first read to take.
+    // The handler's own first session read takes this one.
     if (workspaceSession) handOverSession(cookie, workspaceSession)
     const issueRoute = /^\/api\/teams\/([^/]+)\/issues$/u.exec(path)
     if (issueRoute) {
@@ -6368,18 +5286,15 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     }
     if (path === '/api/admin/uploads/key') { await handleUploadKey(req, res, deps, cookie); return }
     if (path.startsWith('/api/admin/uploads/')) { await handleUploadPart(req, res, deps, cookie, path); return }
-    // Cached avatar by user id, served same-origin (the page CSP forbids the
-    // github CDN). The id in the path keys the browser cache per user, so a user
-    // switch never serves a stale avatar. Workspace access is required. A user's
-    // is that of the account chosen on their profile; `own` asks for the
-    // sign-in account's. A linked account's is served by its own id.
+    // Served same-origin since the page CSP forbids GitHub's CDN. The id in the
+    // path keys the browser cache per user, so a user switch never shows a stale
+    // avatar. `own` asks for the sign-in account's rather than the profile's choice.
     if (path.startsWith(AVATAR_PREFIX)) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const id = path.slice(AVATAR_PREFIX.length)
       const agent = AGENT_AVATARS.has(id) ? AGENT_AVATAR.exec(id) : null
       if (agent) { await serveGithubAvatar(req, res, avatarStore, agent[1] as GithubAvatar, agent[2]!, AGENT_AVATAR_CACHE); return }
-      // A team's icon (team-icons.ts): any organization's for an admin, who
-      // chooses them; one a team of theirs shows for anyone else.
+      // Admins choose team icons, so may see any organization's.
       const organization = Number(ORGANIZATION_AVATAR.exec(id)?.[1])
       const user = workspaceSession!.user
       if (organization && (user.role === 'admin' || await db.userCanReadTeamIcon(user.id, organization))) {
@@ -6389,7 +5304,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       await serveAvatar(req, res, avatarStore, id, url.searchParams.has('own') ? id : await db.getAvatarKey(id))
       return
     }
-    // Admin: list users (admin-only).
     if (path === ADMIN_HISTORY_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       await handleHistory(res, deps, cookie, url.searchParams); return
@@ -6431,15 +5345,12 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (path === REPO_DEPENDENCY_REVIEW_PATH) { await handleRepositoryDependencyReview(req, res, deps, cookie); return }
     if (path === ADD_PUBLIC_REPO_PATH) { await handleAddPublicRepository(req, res, deps, cookie); return }
     if (path === CONNECT_REPO_APP_PATH) { await handleConnectRepositoryApp(req, res, deps, cookie); return }
-    // Reports: list / upload on the exact path, download / delete per-id on the
-    // prefix. Method-dispatched here since each path carries two verbs.
     if (path === ADMIN_REPORTS_PATH) {
       if (method === 'GET') { await handleListReports(res, deps, workspaceSession!.session); return }
       if (method === 'POST') { await handleUploadReport(req, res, deps, cookie); return }
       send405(res, 'GET, POST'); return
     }
-    // set-repo is an exact sub-path; check it before the per-id prefix (a report
-    // id is a uuid, so it never collides with "set-repo").
+    // Exact sub-paths go before the per-id prefix.
     if (path === REPORT_SET_REPO_PATH) {
       if (method !== 'POST') { send405(res, 'POST'); return }
       await handleSetReportRepo(req, res, deps, cookie); return
@@ -6469,8 +5380,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (method === 'DELETE') { await handleDeleteReport(req, res, deps, cookie, id); return }
       send405(res, 'GET, DELETE'); return
     }
-    // Bundles: list / upload on the exact path, download / delete per-id on the
-    // prefix (same shape as reports).
     const bundleAdvisories = /^\/api\/bundles\/([a-f\d-]{36})\/advisories$/iu.exec(path)
     if (bundleAdvisories) {
       if (method !== 'GET') { send405(res, 'GET'); return }
@@ -6499,7 +5408,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (part === 'rename-diff' || part === 'type-only' || (part === 'pretty' && url.searchParams.has('other'))) {
         if (method !== 'GET') { send405(res, 'GET'); return }
         if (part === 'rename-diff' && url.searchParams.has('path')) { await handleBundleRenameDiff(req, res, deps, session, id, url.searchParams); return }
-        // The pairs a scoped Compare diffs, of the files it compares within its scope.
         const typeOnly = (sides: [ComparedSide, ComparedSide]) => typeOnlyFiles(sides, runsAsked(url.searchParams))
         const [linesOf, scope] = part === 'pretty' ? [compared, ''] : [part === 'type-only' ? typeOnly : renamedPairs, url.searchParams.get('scope') ?? '']
         await handleBundleChanges(res, deps, session, id, url.searchParams.get('other') ?? '', async (cache, base, other) => linesOf(await cache.bundleSides(base, other, scope))); return
@@ -6590,10 +5498,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (commentsRoute) {
       await handleReportComments(req, res, deps, cookie, commentsRoute[1]!, commentsRoute[2] ?? null, url.searchParams.get('team')); return
     }
-    // Per-finding triage on a viewable report. The '/triage' suffixes are
-    // matched before the bare per-id slice below (a report id is a uuid, so it
-    // never ends in them) — same trick as REPORT_SET_REPO_PATH above; the
-    // longer '/triage/history' goes first.
+    // The '/triage' suffixes go before the bare per-id slice below, the longer first.
     if (path.startsWith(MY_REPORT_PREFIX) && path.endsWith(MY_REPORT_TRIAGE_HISTORY_SUFFIX)) {
       const id = path.slice(MY_REPORT_PREFIX.length, -MY_REPORT_TRIAGE_HISTORY_SUFFIX.length)
       if (method !== 'GET') { send405(res, 'GET'); return }
@@ -6605,12 +5510,10 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (method === 'POST') { await handleSetReportTriage(req, res, deps, cookie, id, url.searchParams.get('team')); return }
       send405(res, 'GET, POST'); return
     }
-    // Individual report previews are reserved for admins/managers.
     if (path.startsWith(MY_REPORT_PREFIX)) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       await handleViewReport(req, res, deps, cookie, path.slice(MY_REPORT_PREFIX.length)); return
     }
-    // The signed-in user's own team memberships (any approved user).
     if (path === MY_TEAMS_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       await handleMyTeams(res, deps, workspaceSession!.session); return
@@ -6619,8 +5522,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (method !== 'GET') { send405(res, 'GET'); return }
       await handleTeamProgress(res, deps, workspaceSession!.session); return
     }
-    // Teams: list / create on the exact path; the link mutations are POST-only
-    // action sub-paths (each carries its ids in the JSON body).
     if (path === ADMIN_TEAMS_PATH) {
       if (method === 'GET') { await handleListTeams(res, deps, cookie); return }
       if (method === 'POST') { await handleCreateTeam(req, res, deps, cookie); return }
@@ -6690,8 +5591,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (reviews) sendJson(res, 200, { ...page, reviews: await withFormatted(deps.reviewedDependencies ?? null, s.user.id, reviews) })
       return
     }
-    // Those published to a team, of one who reads them there, as its
-    // Dependencies tab lists them, fifty a page.
     if (path === '/api/npm/reviews/team') {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const s = workspaceSession!
@@ -6701,7 +5600,6 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       if (cursor === 'invalid') { sendJson(res, 400, { error: 'bad-review-cursor' }); return }
       const page = await deps.db.listTeamDependencyReviews(teamId, s.user.id, cursor)
       if (!page) { sendJson(res, 404, { error: 'no-team' }); return }
-      // Its access asked again, as it may have been taken while npm was read.
       const reviews = await readableNpmReviews(res, deps, cookie, s.user.id, page.reviews, s.user, teamId)
       if (reviews) sendJson(res, 200, { ...page, reviews })
       return
@@ -6722,14 +5620,11 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     sendJson(res, 404, { error: 'not-found' }, { connection: 'close' })
   }
 
-  // Each request's time told in its Server-Timing header (request-timing.ts).
   return (req, res) => runTimed(res, () => {
     if (isShuttingDown()) { sendJson(res, 503, { error: 'shutting-down' }, { connection: 'close' }); return }
     if (!deps.originGate.isOriginAllowed(req)) { sendJson(res, 403, { error: 'origin-denied' }); return }
-    // Feeds lease a connection per poll, never across streaming sleeps. This
-    // also covers capability-authenticated feeds handled by public-workspace;
-    // and a team's dependencies and npm's deltas, streamed as GitHub and npm
-    // are waited on, lease one a statement.
+    // Feeds lease a connection per poll, never across streaming sleeps (public
+    // workspace feeds included); streamed dependencies and deltas lease one per statement.
     const feed = /^\/api\/teams(?:\/[^/?]+)?\/feed(?:\?|$)/u.test(req.url ?? '') || /^\/api\/(?:teams\/[^/?]+\/dependencies|npm\/deltas)(?:\?|$)/u.test(req.url ?? '')
     const serve = () => runRequestPresence(() => db.withRequest && !feed ? db.withRequest(() => route(req, res)) : route(req, res))
     const work = runViewing(viewToken(config, req.headers.cookie) != null, serve).catch((err) => {

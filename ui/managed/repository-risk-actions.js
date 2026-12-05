@@ -1,6 +1,5 @@
-// The Actions tab of repository risk (repository-risk.js): a row per
-// reference the workflows make, resolved on GitHub, its advisories among its
-// findings, and per thing their steps fetch or run past a pin.
+// The Actions tab of repository risk: a row per reference the workflows make,
+// resolved on GitHub, and per thing their steps fetch or run past a pin.
 import { html, nothing } from 'lit'
 import { SEVERITIES } from '../../risk/files/stamps.js'
 import { encodePath } from '../view/bundle-origin-links.js'
@@ -62,15 +61,10 @@ function findingLabel(finding) {
   return ACTION_FINDINGS[finding.id]?.[0] ?? finding.id
 }
 
-// What hosts a script names are, by their tag (risk/files/hosts.js
-// HOST_TAGS), as a package's files' are (repository-risk-package-finding.js).
+// What hosts a script names are, by their tag (risk/files/hosts.js HOST_TAGS).
 const HOSTS_ABOUT = { 'Exfiltration': 'Names a host that catches whatever is sent to it.', 'IP lookup': 'Looks up the machine’s public IP address.' }
 
-// What a finding found, as rows of its tooltip (repository-risk-finding.js):
-// what a step fetches and whether a lockfile here holds it, the services a
-// script names, the expression a script takes, where a repository went and
-// what it forked, the latest version and release, what a comment names and
-// the tags here, an image, and the file and line in a reference's own code.
+// What a finding found, as rows of its tooltip.
 function findingRows(finding) {
   const rows = []
   if (finding.id === 'fetched-package') {
@@ -212,20 +206,18 @@ export function pinnedTo(line) {
   return line.at === 'sha' ? `${short}${tags}` : `${line.at} → ${short}${tags}`
 }
 
-// Each finding by its severity, its tooltip saying what it found (where in
-// a reference's own code); an advisory's by its id, as the Advisories tab
-// shows one (advisoryId).
+// Each finding by its severity; an advisory's by its id, as the Advisories tab shows one.
 export function findingsCell(findings) {
   return html`<ul class="risk-findings">${findings.map(finding => finding.id === 'advisory'
     ? html`<li class=${`risk-${finding.severity}`}>${advisoryId({ ...finding, id: finding.advisory })}</li>`
     : findingItem(finding))}</ul>`
 }
 
-// A finding's tag, its tooltip what it is and what it found (findingRows).
 function findingItem(finding) {
+  const label = findingLabel(finding)
   const about = (finding.id === 'hosts' && HOSTS_ABOUT[finding.tag]) || ACTION_FINDINGS[finding.id]?.[1]
-  const { text, tip } = findingTip({ label: findingLabel(finding), severity: finding.severity, about, rows: findingRows(finding) })
-  return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${findingLabel(finding)}${finding.file
+  const { text, tip } = findingTip({ label, severity: finding.severity, about, rows: findingRows(finding) })
+  return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${label}${finding.file
     ? html` <span class="risk-in-code">in code</span>` : nothing}</li>`
 }
 

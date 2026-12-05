@@ -1,39 +1,6 @@
-// What risk asks npm for, each kept in the caller's cache where it gives one
-// (`cache`, as @preventive/upstream's CacheStore: `read(type, key)` and
-// `write(type, key, value)`, each type its caller's to keep where it will):
-//
-// - `npm/tarballs`, `<name>@<version>`: a version's tarball, its bytes, as
-//   upstream's getTarball keeps one, checked against its integrity.
-// - `risk/npm/versions`, `<name>@<version>`: what a version's document says,
-//   which npm never changes once published: its manifest (manifest.js, its
-//   deprecation aside), when it was published, and its dist.
-// - `risk/npm/packages`, `<name>`: the versions npm says are deprecated, those
-//   it removed (each one's when), and whether it took the package down, as
-//   `at` a time, asked again after an hour, as npm deprecates and removes a
-//   version any time, with npm's `etag` for its document where known.
-// - `risk/npm/old-versions`, `<name>@<version>`: the version it is compared
-//   with where risk picks it (old-version.js npmOldVersion), or none, as `at`
-//   a time, picked again after an hour, as npm publishes and deprecates
-//   versions any time and those it has grow older; with the `etag` of the
-//   document it was picked of, and when time alone could change it (`settles`).
-// - `risk/npm/public`, `<name>`: when a package anyone can read was first
-//   published, or `{ missing: true }`, as `at` a time, asked again after an
-//   hour.
-// - `risk/npm/downloads`, `<name>@<from>:<to>`: its downloads a day over those
-//   days, `{ start, end, days }`, or `{ none: true }` where npm counts none.
-//
-// The package assessed is asked for as upstream asks, with the npm token the
-// environment has for a scoped one (npm-token.js npmTokenFor), so a private
-// one can be read; its
-// dependencies' public facts and downloads with none. A caller may ask for
-// packages' documents (`packument`) and versions' tarballs (`tarball`)
-// itself, as the managed server does, within the bounds it holds every read
-// of npm to; else a tarball is upstream's getTarball's, bounded as upstream
-// bounds it. What risk asks npm itself is given up on after 30 seconds, and
-// read no further than its bounds, `upstream-too-large` past them, as is a
-// tarball unpacking past tarball.js's, `package-too-large`; one installers
-// would install other than one set of files from (tarball.js npmTarLayout)
-// is `tarball-conflict`.
+// What risk asks npm for, kept in the caller's `cache` (upstream's CacheStore)
+// under `risk/npm/*`, tarballs under `npm/tarballs` as getTarball keeps them.
+// A caller may supply `packument` and `tarball` readers itself.
 import { advisories } from '@preventive/upstream/advisories.js'
 import { getTarball } from '@preventive/upstream/npm.js'
 import { getRepo } from '@preventive/upstream/package.js'
@@ -49,24 +16,18 @@ import { DAY_MS } from './downloads.js'
 const REGISTRY = 'https://registry.npmjs.org'
 const DOWNLOADS = 'https://api.npmjs.org/downloads/range'
 const PACKAGE_MS = 60 * 60_000
-// How long a version's advisories are kept, as the managed server keeps a
-// package's and a lockfile's: an hour, as a new one may come at any time.
+// As the managed server keeps advisories: a new one may come any time.
 const ADVISORIES_MS = 60 * 60_000
-// How much of npm's answers is read: a whole document, as the managed server
-// reads one (server-managed/npm-packages.ts PACKUMENT_BYTES), and a few
-// months' downloads a day.
+// As server-managed/npm-packages.ts PACKUMENT_BYTES.
 const PACKUMENT_BYTES = 64 * 1024 * 1024
 const DOWNLOADS_BYTES = 1024 * 1024
-// How long a package's downloads are kept: a week, as the tier they put it in,
-// by the most of its latest six weeks' (downloads.js npmDownloadTier), hardly
-// moves in one, and npm's downloads API answers only some 40 lookups a minute.
+// A tier hardly moves in a week, and npm's downloads API answers only some 40
+// lookups a minute.
 const DOWNLOADS_MS = 7 * DAY_MS
-// How many packages npm's downloads API answers in one lookup, unscoped ones
-// alone (it refuses a scoped one in a bulk lookup), and how much of it is read.
+// Packages per bulk downloads lookup, which refuses scoped names.
 const BULK_DOWNLOADS = 128
 const BULK_DOWNLOADS_BYTES = 8 * 1024 * 1024
-// How long npm is waited on for an answer, as the managed server waits on its
-// upstreams (server-managed/npm-packages.ts askUpstream).
+// As server-managed/npm-packages.ts askUpstream waits.
 const REQUEST_MS = 30_000
 
 export class NpmRiskError extends Error {
@@ -74,14 +35,12 @@ export class NpmRiskError extends Error {
 }
 
 const isTime = value => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
-// An object as JSON holds one, not an array (manifest.js plainObject).
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-// A scoped name in a downloads API path, its slash escaped.
+// A scoped name in a downloads API path.
 const encoded = name => name.replace('/', '%2f')
 
-// A value kept under `type` and `key`, else `ask`ed and kept; one `fresh`
-// says is stale asked again.
+// The cached value, unless missing or not `fresh`, else `ask`ed and cached.
 async function kept({ cache }, type, key, ask, fresh = () => true) {
   const hit = cache ? await cache.read(type, key) : null
   if (hit != null && fresh(hit)) return hit
@@ -90,12 +49,8 @@ async function kept({ cache }, type, key, ask, fresh = () => true) {
   return value
 }
 
-// What is kept under each `[type, key]` of `entries`, in their order, null
-// where nothing is: in one read where the cache reads records of any types at
-// once (`readEach`), else one a key.
 const readEach = (cache, entries) => cache.readEach ? cache.readEach(entries) : Promise.all(entries.map(([type, key]) => cache.read(type, key)))
 
-// An answer's body as JSON, read no further than `limit` bytes.
 async function jsonOf(res, limit, what) {
   const tooLarge = () => new NpmRiskError('upstream-too-large', `npm's answer for ${what} is over ${limit} bytes`)
   if (Number(res.headers.get('content-length')) > limit) { await res.body?.cancel(); throw tooLarge() }
@@ -109,12 +64,9 @@ async function jsonOf(res, limit, what) {
   try { return JSON.parse(await new Blob(chunks).text()) } catch { throw new NpmRiskError('upstream-invalid', `npm's answer for ${what} isn't JSON`) }
 }
 
-// What npm answers `url` as JSON (jsonOf), null where it answers 404, or 304
-// to a conditional ask; given up on after REQUEST_MS, or once the caller's
-// `signal` aborts, its abort rethrown as it is. `upstream-busy` where npm asks
-// to be asked later (429), as its downloads API does past a burst of requests;
-// `upstream-unavailable` where it can't be asked or answers otherwise.
-// `answered` sees the response first.
+// npm's JSON answer, or null for 404 or a conditional ask's 304. The caller's
+// abort is rethrown as is; 429 is `upstream-busy`, any other failure
+// `upstream-unavailable`. `answered` sees the response first.
 async function askNpm(url, headers, limit, what, { signal }, answered = () => {}) {
   try {
     const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(REQUEST_MS), ...signal ? [signal] : []]) })
@@ -128,15 +80,13 @@ async function askNpm(url, headers, limit, what, { signal }, answered = () => {}
   }
 }
 
-// A `packument` hook's answer with npm's ETag for its document, so that risk
-// asks next only whether it changed, handing the hook that `etag`: `document`
-// undefined where npm answers it hasn't.
+// A `packument` hook's answer with npm's ETag, so risk next asks only whether
+// it changed: `document` undefined where npm answers it hasn't.
 const TAGGED = Symbol('npm packument')
 export const npmPackument = (document, etag) => ({ [TAGGED]: true, document, etag })
 
-// A package's whole document as npmPackument tells it, `document` null where
-// npm has none for this asker: the caller's (`packument`) where it gives one,
-// else risk's own; asked only whether it changed where `etag` is given.
+// The caller's `packument` hook's answer where given, else risk's own. Only the
+// assessed package (`authorized`) is read with the environment's npm token.
 async function taggedDocument(name, context, authorized, etag = null) {
   if (context.packument) {
     const answer = await context.packument(name, { authorized, signal: context.signal, ...etag === null ? {} : { etag } })
@@ -150,18 +100,12 @@ async function taggedDocument(name, context, authorized, etag = null) {
 }
 const packageDocument = async (name, context, authorized) => (await taggedDocument(name, context, authorized)).document ?? null
 
-// When a document says its package's first version was published, one since
-// unpublished among them: the earliest time it lists.
+// The earliest time a document lists, unpublished versions included.
 const firstPublished = doc => Object.entries(doc?.time ?? {}).filter(([key, at]) => key !== 'modified' && isTime(at)).map(([, at]) => at)
   .reduce((first, at) => first === null || Date.parse(at) < Date.parse(first) ? at : first, null)
 
-// Each version a package's document lists, as old-version.js npmOldVersion
-// picks among them: `{ version, published, publisher, known, deprecated,
-// removed }`, its publisher's account as manifest.js reads it, and whether
-// that is known; and each it lists a time of and no document, as one since
-// removed from npm, `removed`, its time alone, as npmPackageFacts reads none
-// of it. Its times' other keys (`created`, `modified`) are no versions, as
-// none of a version starts with a letter.
+// Rows for old-version.js npmOldVersion, versions only in `time` as `removed`.
+// `time`'s other keys (`created`, `modified`) start with a letter, as no version does.
 const versionsOf = doc => [...new Set([...Object.keys(doc.versions ?? {}), ...Object.keys(doc.time ?? {}).filter(key => /^\d/u.test(key))])]
 const releasesOf = (doc, deprecated = {}) => versionsOf(doc).map(version => {
   const json = doc.versions?.[version]
@@ -170,25 +114,9 @@ const releasesOf = (doc, deprecated = {}) => versionsOf(doc).map(version => {
     deprecated: Object.hasOwn(deprecated, version), removed: !json }
 })
 
-// What risk reads of `version` of a package, of the one it is compared with
-// (`oldVersion`: one, null for none, or true for the one old-version.js
-// npmOldVersion picks of its versions, by its document), and of the package:
-// `versions`, each one's `{ manifest, published, dist, repo }` (`repo` the
-// GitHub repository it names, as upstream reads one), those of them npm
-// removed since they were published (`removed`, each one's when), none
-// picked to compare a removed one with, `deprecated`, by version, whether
-// npm's security team took the package down (`takenDown`, its latest version
-// npm's placeholder, malware.js npmPlaceholder), `removals`, how many
-// versions of it npm removed, `oldVersion`, the one compared with or null,
-// and where its document was read and either the pick
-// or another account publishing each wants them, `releases`, each version it
-// lists (releasesOf), so that no more of the document is held. Its document
-// is read once at most, and not at all where all of it is kept and fresh. A
-// version's facts are kept for good, as npm never changes a version, but npm
-// may remove it: the package's, kept an hour, has which it removed, and they
-// go by that. Kept with npm's ETag, they stand past the hour while npm
-// answers the document unchanged, as does a pick made of it until one of its
-// versions settles (old-version.js npmOldVersionSettles).
+// Facts on `version`, the one it's compared with (`oldVersion`: a version, null,
+// or true to pick one) and the package. The document is read only when the cache
+// isn't fresh and npm's ETag doesn't say it's unchanged; npm may remove a version.
 export async function npmPackageFacts(name, version, oldVersion, context) {
   const { cache, now } = context
   const fresh = hit => hit != null && now - hit.at < PACKAGE_MS
@@ -240,17 +168,9 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
   return { versions: read, removed, removals: Object.keys(gone).length, deprecated, takenDown, oldVersion: old, ...releases ? { releases } : {} }
 }
 
-// npm's advisories of `version` of a package, as `npm audit` asks them, and
-// where `osv`, OSV's records npm's registry hasn't, as the malicious
-// packages' of nx's versions are (MAL-2025-41443, of GHSA-cxm3-wv7p-598c,
-// which npm's registry hasn't): upstream's `advisories` and its `osv`, which
-// sends OSV the name only where npm's registry serves it anyone. Each `{ id,
-// url?, title?, malware }`, whether it is of malware as upstream tells it, an
-// advisory of npm's an OSV record of malware names among them; kept
-// ADVISORIES_MS, those kept with no `malware` asked again, and given up on
-// once `signal` aborts. With `github`, a client of upstream's, those `repo`
-// (npmPackageFacts's) publishes too, as upstream's `repoAdvisories` reads
-// them, its listing kept in the cache: where that fails, npm's alone.
+// A version's advisories as `npm audit` asks them, plus OSV's where `osv`
+// (npm lacks malware records like MAL-2025-41443). With `github`, also `repo`'s
+// own advisories, falling back to npm's alone if that fails.
 export async function npmVersionAdvisories(name, version, osv, context, repo = null, github = null) {
   const what = `${name}@${version}`
   const repository = repo !== null && github !== null
@@ -266,17 +186,13 @@ export async function npmVersionAdvisories(name, version, osv, context, repo = n
   return rows
 }
 
-// Each version a package's document lists (releasesOf), the document read
-// anew, as npmPackageFacts reads it.
 export async function npmPackageReleases(name, context) {
   const doc = await packageDocument(name, context, true)
   if (!doc) throw new NpmRiskError('package-not-found', `npm has no package ${name}`)
   return releasesOf(doc)
 }
 
-// `promise`, given up on once `signal` aborts, its reason thrown: what it
-// waits on, which takes no signal (upstream's getTarball), left to settle
-// unheeded.
+// Rejects on abort for promises that take no signal, left to settle unheeded.
 function untilAborted(promise, signal) {
   if (!signal) return promise
   if (signal.aborted) return Promise.reject(signal.reason)
@@ -287,10 +203,8 @@ function untilAborted(promise, signal) {
   })
 }
 
-// A version's files, as compare.js takes a version, from its tarball
-// (tarball.js): the caller's (`tarball`) where it gives one, its failures
-// thrown as they are, else upstream's, given up on once `signal` aborts; with
-// `npm` its `{ name, version, manifest, published }`.
+// A version as compare.js takes one, from the caller's `tarball` reader
+// (its failures thrown as they are) or upstream's.
 export async function npmVersionFiles(name, version, { manifest, published, dist }, { cache, tarball: read, signal }) {
   const what = `${name}@${version}`
   signal?.throwIfAborted()
@@ -303,13 +217,9 @@ export async function npmVersionFiles(name, version, { manifest, published, dist
   }
 }
 
-// The version of a package's document npm installs for a dependency's spec
-// (`spec`, an alias's by its own range, `npm:name@^1`, as specs.js npmAlias
-// reads one), as npm picks one:
-// the tag it names, else its `latest` where that satisfies it, or any range
-// does (`*`, a prerelease latest too), and isn't deprecated, else the highest
-// that satisfies it, one not deprecated first; null for none, or for a spec
-// that is no range nor tag (a URL, a repository).
+// The version npm picks for a spec: its tag, else `latest` if it satisfies
+// and isn't deprecated, else the highest match, non-deprecated first; null for
+// none or a spec that's no range or tag.
 function installedVersion(doc, spec) {
   const alias = npmAlias(spec)
   const range = (alias ? alias.spec : String(spec)).trim()
@@ -322,36 +232,31 @@ function installedVersion(doc, spec) {
   return (current.length > 0 ? current : matching).reduce((best, version) => best === null || compareVersions(version, best) > 0 ? version : best, null)
 }
 
-// When a package anyone can read was first published, `{ created }`, or null
-// for one npm has none of for anyone; and for a dependency's spec (`spec`),
-// the version of it npm installs (installedVersion), `installs`: `{ version,
-// latest, published, scripts }`, its package's `latest` beside it, when it
-// was published and whether it has install scripts: its manifest's, or
-// node-gyp's for a `binding.gyp` (`gypfile`), or as the registry says
-// (`hasInstallScript`); null for none.
+// A public package's `{ created }`, or null where npm has none for anyone;
+// with `spec`, also `installs`: the version npm picks and whether it has
+// install scripts (its manifest's, node-gyp's, or as the registry says).
 export async function npmPublicFacts(name, context, spec = null) {
   const facts = await kept(context, 'risk/npm/public', spec === null ? name : `${name}@${spec}`, async () => {
     const doc = await packageDocument(name, context, false)
     if (!doc) return { at: context.now, missing: true }
-    const version = spec === null ? null : installedVersion(doc, spec)
-    return { at: context.now, created: firstPublished(doc), ...spec === null ? {} : { installs: version === null ? null
-      : { version, latest: typeof doc['dist-tags']?.latest === 'string' ? doc['dist-tags'].latest : null, published: isTime(doc.time?.[version]) ? doc.time[version] : null,
-        scripts: Boolean(npmVersionManifest(doc.versions[version]).installScripts) || doc.versions[version]?.gypfile === true || doc.versions[version]?.hasInstallScript === true } } }
+    const created = firstPublished(doc)
+    if (spec === null) return { at: context.now, created }
+    const version = installedVersion(doc, spec)
+    if (version === null) return { at: context.now, created, installs: null }
+    const json = doc.versions[version], latest = doc['dist-tags']?.latest
+    return { at: context.now, created, installs: { version, latest: typeof latest === 'string' ? latest : null, published: isTime(doc.time?.[version]) ? doc.time[version] : null,
+      scripts: Boolean(npmVersionManifest(json).installScripts) || json?.gypfile === true || json?.hasInstallScript === true } }
   }, hit => context.now - hit.at < PACKAGE_MS)
   return facts.missing ? null : { created: facts.created, ...spec === null ? {} : { installs: facts.installs } }
 }
 
-// The days a package's downloads are asked over at `now`: from the first of
-// the month before last to yesterday, as the npm viewer asks them.
+// From the first of the month before last to yesterday, as the npm viewer asks.
 const day = time => new Date(time).toISOString().slice(0, 10)
 function rangeAt(now) {
   const today = new Date(now)
   return `${day(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 2, 1))}:${day(now - DAY_MS)}`
 }
 
-// A package's downloads as kept, from npm's answer of them over a range of
-// days `asked` then: `{ at, start, end, days }`, a count a day from
-// `start`, or `{ at, none }` where npm counts none (null).
 function downloadsOf(json, asked) {
   if (json === null) return { at: asked, none: true }
   const start = Date.parse(json.start)
@@ -363,11 +268,9 @@ function downloadsOf(json, asked) {
   }
   return { at: asked, start: json.start, end: json.end, days }
 }
-// Whether downloads kept are told as they are: kept within DOWNLOADS_MS.
 const freshDownloads = (held, now) => held != null && now - held.at < DOWNLOADS_MS
 
-// A package's downloads a day over rangeAt's days when asked, `{ start, end,
-// days }`, kept a week (DOWNLOADS_MS), null where npm counts none.
+// `{ start, end, days }`, or null where npm counts none.
 export async function npmDownloads(name, context) {
   const answer = await kept(context, 'risk/npm/downloads', name,
     async () => downloadsOf(await askNpm(`${DOWNLOADS}/${rangeAt(context.now)}/${encoded(name)}`, {}, DOWNLOADS_BYTES, `${name}'s downloads`, context), context.now),
@@ -375,15 +278,9 @@ export async function npmDownloads(name, context) {
   return answer.none ? null : answer
 }
 
-// Readies, at once, the downloads assessNpm asks of each of these packages
-// (`names`) that can be, kept in `cache` as npmDownloads keeps them, so that
-// their assessments ask npm none: those kept within a week (DOWNLOADS_MS), as
-// they are, and unscoped ones, asked of npm BULK_DOWNLOADS at a time, as its downloads API
-// answers them; `ready` is told each once its downloads are kept. The rest,
-// scoped ones (it answers those only one by one) and any a bulk lookup
-// didn't answer, are left for npmReadyDownload, one at a time. npm asking to
-// be asked later is thrown (`upstream-busy`), as is any other failure, those
-// readied by then told.
+// Caches downloads for many packages so their assessments ask npm none:
+// unscoped ones in bulk lookups, calling `ready` for each cached. Scoped ones
+// and any a lookup missed are left for npmReadyDownload. Failures are thrown.
 export async function npmReadyDownloads(names, ready, { cache, signal, now = Date.now() }) {
   const context = { cache, signal, now }
   const range = rangeAt(now)
@@ -395,8 +292,7 @@ export async function npmReadyDownloads(names, ready, { cache, signal, now = Dat
     await keepMany(cache, answered.map(name => [name, downloadsOf(json[name], now)]))
     for (const name of answered) ready(name)
   }
-  // Those kept read BULK_DOWNLOADS at a time, the rest asked as they fill a
-  // lookup.
+  // Read the cache in batches, asking npm whenever a lookup fills.
   for (let at = 0; at < unique.length; at += BULK_DOWNLOADS) {
     const part = unique.slice(at, at + BULK_DOWNLOADS)
     const held = await keptMany(cache, part)
@@ -406,13 +302,10 @@ export async function npmReadyDownloads(names, ready, { cache, signal, now = Dat
     }
     while (unscoped.length >= BULK_DOWNLOADS) await ask(unscoped.splice(0, BULK_DOWNLOADS))
   }
-  // A lookup of one is answered as that package's own, not by its name.
+  // A bulk lookup of one would answer as that package's own, not keyed by name.
   if (unscoped.length > 1) await ask(unscoped)
 }
 
-// Downloads kept under each of `keys`, by key, and many kept at once: in one
-// read and one write where the cache reads and writes many at once
-// (`readMany`, `writeMany`), else a key at a time.
 const keptMany = async (cache, keys) => cache.readMany ? await cache.readMany('risk/npm/downloads', keys)
   : new Map(await Promise.all(keys.map(async key => [key, await cache.read('risk/npm/downloads', key)])))
 const keepMany = async (cache, entries) => {
@@ -420,9 +313,6 @@ const keepMany = async (cache, entries) => {
   else for (const [key, value] of entries) await cache.write('risk/npm/downloads', key, value)
 }
 
-// Readies the downloads assessNpm asks of a package, asked of npm on their
-// own where they aren't kept (npmDownloads), as npmReadyDownloads leaves a
-// scoped one's: npm asking to be asked later thrown (`upstream-busy`).
 export async function npmReadyDownload(name, { cache, signal, now = Date.now() }) {
   await npmDownloads(name, { cache, signal, now })
 }

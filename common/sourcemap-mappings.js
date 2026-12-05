@@ -1,12 +1,6 @@
-// A source map's `mappings` read and written by the format's rules
-// (ECMA-426): a line of segments to each line of the generated file, `;`
-// between lines and `,` between segments, each segment one, four or five
-// base64 VLQ values. The first is a column of the generated line, from the
-// one before on the line; the others are an index into `sources`, a line and
-// a column of that source, and an index into `names`, each from the segment
-// before, whatever its line. Read strictly: whatever the format doesn't allow
-// throws, so a listing (pretty-sourcemap.js) shows mappings as they are or
-// not at all.
+// A source map's `mappings` read and written by the format's rules (ECMA-426).
+// Read strictly: whatever the format doesn't allow throws, so a listing shows
+// mappings as they are or not at all.
 
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const DIGIT_OF = new Int8Array(128).fill(-1)
@@ -22,14 +16,9 @@ export class MappingsError extends Error {
   }
 }
 
-// `mappings` as `[line][segment]`, a segment `[column]` (mapped from no
-// source) or `[column, source, line, column]`, with `name` after those where
-// it has one, every value absolute and counted from zero. Throws a
-// MappingsError for any character not a base64 digit or separator, a value
-// cut short or past 32 bits, a segment of two, three or more than five
-// values or none (`,,`, a `,` before a `;`), or one whose column, source,
-// line or name falls outside zero, `sources` (`sourcesCount`) and `names`
-// (`namesCount`).
+// `mappings` as `[line][segment]`, a segment `[column]` or `[column, source,
+// line, column(, name)]`, every value absolute. Throws a MappingsError for
+// anything malformed or out of range of `sourcesCount` and `namesCount`.
 export function decodeMappings(mappings, sourcesCount, namesCount) {
   const lines = []
   let line = []
@@ -103,9 +92,8 @@ function vlq(number) {
   return text
 }
 
-// Lines of segments as decodeMappings reads them, each value from the one
-// before as the format writes it: a column from the one before on its line,
-// a source, line, column and name from the segment before, whatever its line.
+// Each value relative to the one before, as the format writes it: a column to
+// the one before on its line, the rest to the segment before, whatever its line.
 export function mappingsDeltas(lines) {
   let name = 0, source = 0, sourceColumn = 0, sourceLine = 0
   return lines.map(line => {
@@ -130,7 +118,5 @@ export function mappingsDeltas(lines) {
 // mappings, each value in the fewest digits.
 export const encodeDeltas = lines => lines.map(line => line.map(values => values.map(vlq).join('')).join(',')).join(';')
 
-// Lines of segments as decodeMappings reads them, written as the format
-// writes them: so for mappings as any generator writes them,
-// `encodeMappings(decodeMappings(m, …))` is `m`.
+// For mappings as any generator writes them, `encodeMappings(decodeMappings(m, …))` is `m`.
 export const encodeMappings = lines => encodeDeltas(mappingsDeltas(lines))

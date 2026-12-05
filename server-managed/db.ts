@@ -64,12 +64,9 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
   const db = new DatabaseSync(path)
   try {
     db.exec('PRAGMA journal_mode = WAL;')
-    // The bootstrap below commits each schema statement on its own: under
-    // FULL, ~120 fsyncs on a new file. Each step checks the schema before
-    // changing it and only reads outside the database, so a step lost to a
-    // power failure reruns on the next open, and WAL stays consistent under
-    // NORMAL. FULL is restored after it; the next commit's fsync of the WAL
-    // persists the bootstrap's frames too.
+    // The bootstrap commits each statement alone (~120 fsyncs under FULL). Each
+    // step is idempotent, so one lost to a power failure reruns on the next open;
+    // FULL is restored after, and the next commit's WAL fsync persists it all.
     db.exec('PRAGMA synchronous = NORMAL;')
     db.exec('PRAGMA foreign_keys = ON;')
     migrateManagedTableNames(db)
@@ -94,10 +91,7 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     ensureColumn(db, 'managed_workspace_share', 'security', 'INTEGER NOT NULL DEFAULT 0')
     migrateTeamRepoPaths(db)
     migrateSlugs(db)
-    // Migrate DBs created before a column existed (CREATE TABLE IF NOT EXISTS
-    // never alters an already-present table). Idempotent — skipped on fresh DBs.
-    const addedLastSeen = ensureColumn(db, 'managed_user', 'last_seen_at', 'INTEGER')
-    if (addedLastSeen) {
+    if (ensureColumn(db, 'managed_user', 'last_seen_at', 'INTEGER')) {
       // Session creation is known authentication activity. updated_at is not:
       // role changes and token refreshes also wrote it. Keep unknowns NULL.
       db.exec(`UPDATE managed_user SET last_seen_at = (
@@ -111,11 +105,9 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     // Existing reports are read for it as the reports page lists them
     // (report-opening.ts), and none was switched yet.
     for (const [column, type] of REPORT_OPENING_COLUMNS) ensureColumn(db, 'managed_report', column, type)
-    // Existing rows predate publication controls and were already visible.
-    // Backfill only when adding the column; newly inserted rows still use the
-    // hidden default and must be explicitly published.
-    const addedVisible = ensureColumn(db, 'managed_report', 'visible', 'INTEGER NOT NULL DEFAULT 0')
-    if (addedVisible) db.prepare('UPDATE managed_report SET visible = 1 WHERE visible = 0').run()
+    // Existing rows predate publication controls and were already visible; new
+    // rows still use the hidden default and must be explicitly published.
+    if (ensureColumn(db, 'managed_report', 'visible', 'INTEGER NOT NULL DEFAULT 0')) db.prepare('UPDATE managed_report SET visible = 1 WHERE visible = 0').run()
     ensureColumn(db, 'managed_bundle', 'uploaded_by_login', 'TEXT')
     ensureColumn(db, 'managed_bundle', 'repo_directory', "TEXT NOT NULL DEFAULT ''")
     db.exec(REPO_UPLOAD_INDEXES)

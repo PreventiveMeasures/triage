@@ -60,8 +60,6 @@ async function recorded(db: PgConnection, version: number): Promise<boolean> {
 const addColumns = (columns: readonly (readonly [string, string])[]) =>
   columns.map(([column, type]) => `ADD COLUMN IF NOT EXISTS ${column} ${type}`).join(', ')
 
-// Migration `version`, unless it is recorded: its `statements` in order,
-// then its record.
 async function migration(db: PgConnection, version: number, ...statements: string[]): Promise<void> {
   if (await recorded(db, version)) return
   for (const statement of statements) await db.query(statement)
@@ -93,7 +91,6 @@ async function migrateBundleProvenance(db: PgConnection): Promise<void> {
   await db.query('INSERT INTO managed_schema_version VALUES (20)')
 }
 
-// The migrations from 12 on, in order.
 async function migrateFrom12(db: PgConnection): Promise<void> {
   await migration(db, 12, 'ALTER TABLE managed_selected_repo ADD COLUMN IF NOT EXISTS cached_default_branch TEXT')
   await migration(db, 13, postgresSchema(BUNDLE_BUILD_LEASE_SCHEMA))
@@ -119,14 +116,11 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   await migration(db, 28, postgresSchema(GITHUB_LINK_SCHEMA), `ALTER TABLE managed_user ${addColumns(GITHUB_LINK_USER_COLUMNS)}`,
     'UPDATE managed_user SET github_name = name')
   await migration(db, 29, `ALTER TABLE managed_selected_repo ${addColumns(REPOSITORY_DEPENDENCY_REVIEW_COLUMNS)}`)
-  // The lockfiles a repository's dependency review holds to, its columns
-  // added since 29 added there too; and a team's published reviews, listed by
-  // it, indexed so.
+  // The columns added since 29, and an index listing a team's published reviews.
   await migration(db, 30, `ALTER TABLE managed_selected_repo ${addColumns(REPOSITORY_DEPENDENCY_REVIEW_COLUMNS)}`,
     'CREATE INDEX IF NOT EXISTS managed_dependency_review_team_idx ON managed_dependency_review_team(team_id, review_id)')
   await migration(db, 31, REPO_UPLOAD_INDEXES)
-  // The shasums of the tarballs a dependency review reads, none known of
-  // those written before.
+  // Tarball shasums, unknown for reviews written before.
   await migration(db, 32, `ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`)
   // The patch a dependency review is of, and where it was read, none of
   // those written before; each author's one draft of a comparison held to its
@@ -142,9 +136,8 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   // Whether a report may open on Confirmed, existing ones read for it as the
   // reports page lists them (report-opening.ts), and none switched yet.
   await migration(db, 37, `ALTER TABLE managed_report ${addColumns(REPORT_OPENING_COLUMNS)}`)
-  // When a dependency review was last published to a team, none of those
-  // published before: a time in milliseconds, so BIGINT, as postgresSchema
-  // makes SQLite's INTEGER.
+  // When a review was last published to a team: milliseconds, so BIGINT, as
+  // postgresSchema makes SQLite's INTEGER.
   await migration(db, 38, postgresSchema(`ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`))
   // A team's icon, none chosen for those created before: a GitHub id, so
   // BIGINT, as postgresSchema makes SQLite's INTEGER.
@@ -230,8 +223,6 @@ async function createUploadTrigger(db: PgConnection, type: string, createTrigger
 }
 
 type RequestConnection = { connection?: PgConnection; queue: Promise<unknown>; ended: boolean }
-// A connection whose state is unknown, discarded; a failure to release it
-// too changes nothing.
 const discardConnection = (connection?: PgConnection) => connection?.release(true).catch(() => {})
 
 function requestConnections(connect: PgConnect) {

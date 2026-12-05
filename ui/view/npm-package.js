@@ -1,8 +1,6 @@
 // The managed npm viewer: a published version opens in the bundle view as a
-// bundle of its tarball's files; `/npm` alone is a lookup page. The server
-// decides which packages a reader may open (server-managed/npm-packages.ts);
-// its answers are kept in memory only for the versions shown and compared,
-// and only for the session and role they answered.
+// bundle of its tarball's files; `/npm` alone is a lookup page. The server's
+// answers are kept in memory only, for the session and role they answered.
 import { LitElement, html, nothing } from 'lit'
 import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
@@ -54,18 +52,15 @@ export function parseNpmPackageInput(text) {
   return { name, spec }
 }
 
-// A package as typed, `spec` its version or dist-tag where it names one.
 export const npmPackageInput = (name, spec = null) => spec == null ? name : `${name}@${spec}`
 
-// The file a package's Code tab opens on: what `main` names, resolved as
-// require would for the usual spellings, else `module`, else `index.js`.
+// The files a package's Code tab opens on: `main`, else `module`, else `index.js`.
 export function npmPackageEntries(manifest, paths) {
   const files = new Set(paths)
   return [...new Set([manifest?.main, manifest?.module, 'index.js'].filter(field => typeof field === 'string').map(field => npmEntryFile(field, files)).filter(Boolean))]
 }
 
-// The bundle view's entry for a package version (no managed id, so no
-// bundle route reads it); `npm` names the version and when it was published.
+// No managed id, so no bundle route reads it.
 export function npmPackageEntry(data) {
   return {
     integrity: data.integrity, kind: 'sourcemap', name: `${data.name}@${data.version}`, size: data.tarballSize,
@@ -74,33 +69,27 @@ export function npmPackageEntry(data) {
   }
 }
 
-// Its parsed details (bundle-sources.js fileRowDetails), Code opening on
-// what `main` names.
 export function npmPackageDetails(entry, data) {
   const details = fileRowDetails(entry, data.files, data.executable)
   return {
     ...details, npm: entry.npm,
     npmEntries: npmPackageEntries(entry.npm.manifest, details.json.sources),
-    // What the server's risk tells of it, once it arrives (file-risk.js).
     risk: () => npmRisk(entry.npm),
   }
 }
 
-// The route of the version an entry names, on `tab`, at `location`.
 export function npmPackageRoute(entry, tab = 'overview', location = null) {
   if (!entry?.npm) return null
   return { view: 'npm', packageName: entry.npm.name, packageSpec: entry.npm.version, bundleTab: NPM_TABS.has(tab) ? tab : 'overview', ...location }
 }
 
-// Public versions read, for the session and role that read them, so swapping
-// or returning to one opens it at once. A private version is asked for each
-// time, so the server checks again access the reader may have lost since.
+// Public versions read, so swapping or returning to one opens it at once. A
+// private version is asked for each time, so the server re-checks access.
 const KEPT_VERSIONS = 3
 const keptVersions = new Map()
-// What else is read about a package (version list, figures, advisories), by kind and name.
+// By kind and name: version list, figures, advisories…
 const packageData = new Map()
-// What failed is asked again after a pause doubling with each failure in a
-// row, on a render scheduled for then, not on every render.
+// Failures retry after a pause doubling with each failure in a row.
 const DATA_RETRY_MS = 10_000
 const DATA_RETRY_MAX_MS = 5 * 60_000
 const sessionKept = keptForSession(keptVersions, packageData)
@@ -112,8 +101,7 @@ function keep(entry, details) {
   while (kept.size > KEPT_VERSIONS) kept.delete(kept.keys().next().value)
 }
 
-// A version, as read before in this session, else from the server: `spec` an
-// exact version or a dist-tag, which only the server resolves.
+// `spec` is an exact version or a dist-tag, which only the server resolves.
 export async function loadNpmVersion(name, spec, options) {
   const kept = sessionKept().get(`${name}@${spec}`)
   if (kept) {
@@ -128,23 +116,20 @@ export async function loadNpmVersion(name, spec, options) {
   return { entry, details }
 }
 
-// A version read ahead of loadNpmVersion's read of it, but one kept already.
 export function loadNpmVersionAhead(name, spec) {
   if (!sessionKept().has(`${name}@${spec}`)) void prefetchNpmPackage(name, spec)
 }
 
-// A version's files as a pnpm patch changes them (`patch` as a review's route
-// names it, `{ hash, repoId, commit, path }`, all but its hash optional), as
-// Review reads them: details of their own (`npmPatch` the patch as the server
-// read it), none of the version's own risk, which is of the version as npm has it.
+// A version's files as a pnpm patch (`{ hash, repoId?, commit?, path? }`)
+// changes them; no risk, as that is of the version as npm has it.
 export async function loadPatchedNpmVersion(entry, patch, options) {
   const data = await fetchNpmPackage(entry.npm.name, entry.npm.version, { ...options, patch })
   return { ...fileRowDetails({ integrity: `${entry.integrity} patch:${patch.hash}`, size: entry.size }, data.files, data.executable),
     npmPatch: { name: entry.npm.name, version: entry.npm.version, integrity: entry.integrity, patch: { ...patch, ...data.patch } } }
 }
 
-// What the server sent with a version about its package (npm-insights.ts
-// npmKnown), kept as if asked for, where the session has none ready yet.
+// What the server sent with a version about its package, kept as if asked
+// for, where the session has none ready yet.
 function keepKnown({ name, version, known }) {
   if (!known || typeof known !== 'object') return
   const keys = { stats: name, advisories: name, tags: `${name}@${version}`, socket: `${name}@${version}`, provenance: `${name}@${version}` }
@@ -154,10 +139,8 @@ function keepKnown({ name, version, known }) {
   }
 }
 
-// Something read about a package for this session, as `ask` answers and
-// `shape` keeps it: `{ status }`, 'loading', then 'ready' with what `shape`
-// gives, or 'error' until a retry; each a new object, so the view repaints.
-// One aborted is not kept, and asked again when next wanted.
+// 'loading', then 'ready' with what `shape` gives, or 'error' until a retry;
+// each a new object, so the view repaints. One aborted is asked again when next wanted.
 export function npmPackageData(kind, name, ask, shape) {
   sessionKept()
   const key = `${kind}\0${name}`
@@ -193,7 +176,6 @@ export function npmPackageData(kind, name, ask, shape) {
   return loading
 }
 
-// One repaint for answers arriving together.
 let repaintQueued = false
 function repaint() {
   if (repaintQueued) return
@@ -201,19 +183,16 @@ function repaint() {
   queueMicrotask(() => { repaintQueued = false; render() })
 }
 
-// A package's versions, newest first, dist-tags, publish `times`, when its
-// first was (`created`), whether only the server's token reaches it
-// (`private`), and whether a team lists its scope (`teamScoped`). `signal`
-// gives up the request where this is the first to ask.
+// `private`: only the server's token reaches it; `teamScoped`: a team lists
+// its scope. `signal` gives up the request where this is the first to ask.
 export function npmVersionList(name, signal = undefined) {
   return npmPackageData('versions', name, () => fetchNpmVersions(name, { signal }),
     data => ({ versions: data.versions ?? [], distTags: data.distTags ?? {}, times: data.times ?? {}, created: typeof data.created === 'string' ? data.created : null,
       private: data.private === true, teamScoped: data.teamScoped === true }))
 }
 
-// A package's versions to pick from, newest first, `version` among them
-// however the list stands: `{ id, detail, date, age? }`, its dist-tags its
-// detail, and how long ago where too recently to trust yet.
+// Newest first, `version` among them however the list stands; dist-tags as
+// `detail`, and `age` where too recent to trust yet.
 function versionChoices(list, version, now = Date.now()) {
   const tags = Map.groupBy(Object.entries(list.distTags ?? {}), ([, tagged]) => tagged)
   const versions = list.versions?.includes(version) ? list.versions : [version, ...list.versions ?? []]
@@ -224,15 +203,13 @@ function versionChoices(list, version, now = Date.now()) {
   })
 }
 
-// Too new to trust yet (risk/npm/release.js npmTooNew): under two weeks old;
-// a team-scoped package's trusted however new, none flagged till the list says.
+// A team-scoped package is trusted however new; none flagged till the list says.
 export function npmRecentRelease(list, time, now = Date.now()) {
   return list.status === 'ready' && npmTooNew(time, { minimumReleaseAge: list.teamScoped ? 0 : DEFAULT_MINIMUM_RELEASE_AGE, now })
 }
 
 const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 
-// When a version was published, and how long ago: days, months past two, years past two.
 export function npmPublished(time, now = Date.now()) {
   const days = Math.floor((now - Date.parse(time)) / DAY_MS)
   const age = days < 60 ? ago.format(-days, 'day') : days < 730 ? ago.format(-Math.floor(days / 30.44), 'month') : ago.format(-Math.floor(days / 365.25), 'year')
@@ -240,7 +217,6 @@ export function npmPublished(time, now = Date.now()) {
 }
 
 const since = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
-// How long ago a recent version was published: `3 days ago`.
 export function npmAge(time, now = Date.now()) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(time)) / 60_000))
   return minutes < 60 ? since.format(-minutes, 'minute') : minutes < 24 * 60 ? since.format(-Math.floor(minutes / 60), 'hour') : since.format(-Math.floor(minutes / (24 * 60)), 'day')
@@ -248,8 +224,6 @@ export function npmAge(time, now = Date.now()) {
 export const npmPublishedDay = time => fullDate(Date.parse(time))
 export const npmPublishedOn = time => `Published on ${npmPublishedDay(time)}`
 
-// What Compare offers a package version (bundle-compare.js `source`): its
-// package's other versions to compare with, and every version for its own side.
 export function npmCompareSource(entry) {
   const { name, version } = entry.npm
   const list = npmVersionList(name)
@@ -258,7 +232,7 @@ export function npmCompareSource(entry) {
   return {
     noun: 'version',
     base: version,
-    // As long a version as most are, tagged as the latest often is.
+    // Sizes the picker: as long a version as most, tagged as the latest often is.
     widest: { name: `${name}@10.90.90`, detail: 'latest' },
     pending: list.status === 'loading',
     error: list.status === 'error' ? `Couldn't list the versions of ${name}.` : null,
@@ -266,22 +240,19 @@ export function npmCompareSource(entry) {
     choices,
     name: id => id === entry.integrity || id === version ? entry.name : `${name}@${id}`,
     load: async id => (await loadNpmVersion(name, id)).details,
-    // In place of Packages, which a single package has no use for.
     dependencies: npmFlaggedDependencyChanges,
     openDependency,
-    // A swap or a pick on this side opens `base`, compared with `target`.
     open: (base, target, mode) => navigateToNpm(name, base, 'compare', target ? { compareSpec: target, ...compareModeField(mode) } : {}),
   }
 }
 
-// Opens a version on `bundleTab`, with the route's other `fields`; the lookup where none is named.
+// The lookup where no package is named.
 export function navigateToNpm(packageName = null, packageSpec = null, bundleTab = 'overview', fields = {}) {
   if (!isManagedUiMode() || !managedHistory?.active) return
   void managedHistory.navigate(packageName == null ? { view: 'npm' }
     : { view: 'npm', packageName, packageSpec, bundleTab, ...fields })
 }
 
-// The lookup page, or a version opening (render-bundle.js renderNpmOpening).
 function showNpmPage(lookup, opening = null) {
   state.currentView = 'npm'
   state.npmLookup = lookup
@@ -292,16 +263,13 @@ function showNpmPage(lookup, opening = null) {
   render({ animate: false })
 }
 
-// A version as npm's registry names it (`4.18.1`, `1.0.0-rc.1`), not a
-// dist-tag; none has build metadata, which npm's publish strips.
+// Not a dist-tag; none has build metadata, which npm's publish strips.
 const EXACT_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*)?$/u
 // The tabs whose first render reads the version's own risk.
 const RISK_TABS = new Set(['overview', 'compare'])
 
-// Open a `/npm` route: the lookup page, or a package version in place of the
-// bundle shown, its header showing while it opens. Answers the route the
-// page ends on, the version exact, or false; one that fails to open leaves
-// the lookup page saying why.
+// Answers the route the page ends on, the version exact, or false; one that
+// fails to open leaves the lookup page saying why.
 export async function openNpmRoute(route, isCurrent, renderSidebar) {
   const { packageName: name, packageSpec: spec = null, bundleTab: tab = 'overview' } = route
   if (name == null) {
@@ -322,10 +290,8 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
       renderSidebar()
     }
     // What its first render asks for, asked beside the version rather than
-    // after: its package's versions, and its risk where the route names it
-    // exactly on a tab that reads it, kept for that render (npmPackageData).
-    // Given up where the route is left first, as the server reads only a
-    // few at once; apart from the view's signal, which opening renews.
+    // after; given up where the route is left first, as the server reads only
+    // a few at once (apart from the view's signal, which opening renews).
     const early = new AbortController()
     npmVersionList(name, early.signal)
     if (spec != null && EXACT_VERSION.test(spec) && RISK_TABS.has(tab)) npmRisk({ name, version: spec }, null, early.signal)
@@ -353,8 +319,7 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
     state.npmReview = { bundle: entry.integrity,
       ...(route.reviewPackage ? { reviewPackage: route.reviewPackage, reviewSpec: route.reviewSpec ?? null } : {}), ...(route.patch ? { patch: route.patch } : {}),
       ...(route.basePatch ? { basePatch: route.basePatch } : {}) }
-    // Its diff drawn as its URL names it, what it doesn't name off
-    // (common/managed/routes.js), as Review's own links carry its view.
+    // Its diff drawn as its URL names it, what it doesn't name off.
     prefs.ignoreWhitespace = route.hideWhitespace === true
     prefs.ignoreTypes = route.hideTypes === true
     setPrettySource(route.pretty ?? false)
@@ -381,7 +346,7 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
   return npmPackageRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 
-// The lookup's recent searches, newest first, kept in this browser per user: a convenience, nothing to guard.
+// Kept in this browser per user: a convenience, nothing to guard.
 const RECENT_SEARCHES = 10
 const recentKey = () => `deepview.npm.recent.${state.managedSession?.id ?? 'anonymous'}`
 // The search last made, until the version it names opens (openNpmRoute).
@@ -403,7 +368,6 @@ export function forgetNpmSearch(search) {
   render()
 }
 
-// Opens what `text` names, kept among the recent searches once it opens.
 export function searchNpm(text) {
   const parsed = parseNpmPackageInput(text)
   if (!parsed) {
@@ -420,7 +384,6 @@ function submitLookup(event) {
   searchNpm(event.currentTarget.querySelector('input[name="package"]')?.value)
 }
 
-// The lookup page: a package to open, why the last didn't, and recent searches.
 export function renderNpmLookup() {
   const lookup = state.npmLookup ?? { input: '', error: null }
   const privileged = ['admin', 'manage'].includes(state.managedSession?.role)
@@ -451,10 +414,8 @@ export function renderNpmLookup() {
   </section>`
 }
 
-// What two versions' dependencies differ in, Compare's in place of Packages:
-// those the open one adds or changes flagged as risk tells them (none till
-// it arrives), each added one carrying the two versions (`compared`), for
-// when its package was first published beside them (npm-overview.js npmDependencyTags).
+// Compare's in place of Packages: changes flagged as risk tells them, each
+// added one carrying the two versions (`compared`) for npmDependencyTags.
 function npmFlaggedDependencyChanges(base, other) {
   const changes = npmDependencyChanges(base?.npm?.manifest, other?.npm?.manifest)
   const told = base?.npm && other?.npm ? npmRisk(other.npm, base.npm.version)?.dependencies : null
@@ -463,21 +424,20 @@ function npmFlaggedDependencyChanges(base, other) {
   return { removed: changes.removed, added: flagged(changes.added, told?.added).map(row => ({ ...row, compared })), changed: flagged(changes.changed, told?.changed) }
 }
 
-// Each dependency of a version flagged as its risk tells it (`held`, else
-// `added`): its flags by its key, none until it arrives.
+// Flags by dependency key, none until the risk arrives.
 const dependencyFlags = npm => {
   const told = npmRisk(npm)?.dependencies
   return new Map((told?.held ?? told?.added ?? []).map(({ key, flags }) => [key, flags]))
 }
 const keyOf = ({ kind, name }) => `${kind ?? ''}\0${name}`
 
-// The version a range names: `1.2.3`, or the lowest it takes (`^1.2.3`), an alias's too.
+// `1.2.3`, or the lowest a range takes (`^1.2.3`), an alias's too.
 const RANGE_VERSION = /^(?:[\^~]|=)?v?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)$/u
 export const npmRangeVersion = range => RANGE_VERSION.exec(npmAlias(range)?.spec ?? range.trim())?.[1] ?? null
 const aliasOf = range => npmAlias(range)?.name ?? null
 
-// A dependency Compare lists opens its package; a changed one whose ranges
-// each name a version of the same package opens its Compare between those.
+// A changed dependency whose ranges each name a version of the same package
+// opens its Compare between those.
 function openDependency({ opens, from, to }) {
   if (!opens) return
   const after = to && npmRangeVersion(to), before = from && npmRangeVersion(from)
@@ -485,8 +445,6 @@ function openDependency({ opens, from, to }) {
   else navigateToNpm(opens, after, 'compare', { compareSpec: before })
 }
 
-// The Overview's Dependencies column in place of Packages, each opening at
-// its latest, flagged as risk tells it.
 export function npmDependenciesColumn(entry) {
   const rows = npmDependencies(entry.npm.manifest)
   if (rows.length === 0) return nothing
@@ -503,10 +461,9 @@ export function npmDependenciesColumn(entry) {
     })}</ul>` })
 }
 
-// The checks a version's dependencies are flagged by, as the Overview counts them.
 const DEPENDENCY_CHECKS = [['source', 'Non-registry', () => 'From elsewhere than npm\'s registry'], ['unimported', 'Unimported', version => `Imported by nothing of ${version}`]]
 
-// Beside a version's dependency count, a chip per check any is flagged by, which in its tooltip.
+// A chip per check any dependency is flagged by, which in its tooltip.
 export function npmDependencyChecks(npm) {
   const told = dependencyFlags(npm)
   const flagged = Map.groupBy(npmDependencies(npm.manifest).flatMap(row => (told.get(keyOf(row)) ?? []).map(({ check }) => ({ ...row, check }))), ({ check }) => check)
@@ -515,8 +472,6 @@ export function npmDependencyChecks(npm) {
     <span>${label}</span><span class="npm-extension-count">${flagged.get(check).length}</span></span>`)
 }
 
-// The tags pointing to a version's publish commit, each linking to its
-// release on GitHub; nothing until they arrive (npm-insights.ts npmCommitTags).
 function npmCommitTags(entry, github) {
   const { name, version } = entry.npm
   const data = npmPackageData('tags', `${name}@${version}`, () => fetchNpmTags(name, version),
@@ -526,15 +481,11 @@ function npmCommitTags(entry, github) {
     href=${githubTagHref(github, tag)} target="_blank" rel="noopener noreferrer">${appMarkup(TAG_ICON_SVG)}<span>${tag}</span></a>`)}</span>`
 }
 
-// A file of the package as a fact names it: a button opening it in the
-// source viewer where the package has it, its path in its tooltip where its label is another.
 export function factFile(path, files, label = path) {
   const tooltip = label === path || label === `./${path}` ? nothing : `./${path}`
   return files?.has(path) ? html`<button type="button" class="bundle-entry-point" data-bundle-view-source=${path} data-tooltip=${tooltip}>${label}</button>` : label
 }
 
-// An npm account linking its profile: green where known to publish one of
-// npm's most downloaded packages, else yellow, an unknown publisher.
 function npmAccount(manifest, account, label) {
   const known = manifest.knownAccounts?.includes(account)
   return html`<a class=${`bundle-origin-link npm-account ${known ? 'is-known' : 'is-unknown'}`} href=${`https://www.npmjs.com/~${encodeURIComponent(account)}`}
@@ -546,16 +497,13 @@ function npmAccount(manifest, account, label) {
 const NPM_DEFAULT_DEPRECATION = /^\s*(Package no longer supported\.)\s+Contact Support at https:\/\/www\.npmjs\.com\/support for more info\.\s*$/u
 export const npmDeprecation = message => message.replace(NPM_DEFAULT_DEPRECATION, '$1')
 
-// The Overview's facts for a package version; `files` its file paths, once read.
+// `files` are its file paths, once read.
 export function npmOverviewMeta(entry, { prefix = '', githubFigures = nothing, provenance = nothing, provenanceNamesBuilder = false, files = null } = {}) {
   const { manifest } = entry.npm
   const github = manifest.github?.github
-  // Its repository, at the commit npm recorded, in the directory it names.
   const origin = github ? bundleOriginLinks({ repo: { github, directory: manifest.github.directory ?? '', commit: manifest.gitHead } })[0] : null
-  // When it was published: as it came with the version, else once the list arrives.
   const list = npmVersionList(entry.npm.name)
   const published = entry.npm.published ?? list.times?.[entry.npm.version]
-  // Its name and version are the header's (render-bundle.js).
   return html`<dl class="bundles-detail-meta npm-facts">
     ${entry.npm.private ? html`<dt>Access</dt><dd>Private</dd>` : nothing}
     ${manifest.deprecated ? html`<dt>Deprecated</dt><dd class="npm-deprecated">${npmDeprecation(manifest.deprecated)}</dd>` : nothing}
@@ -585,15 +533,12 @@ export function npmOverviewMeta(entry, { prefix = '', githubFigures = nothing, p
   </dl>`
 }
 
-// An install script's command, each word naming a file of the package opening it.
 const scriptCommand = (command, files) => command.split(/(\s+)/u).map(word => {
   const path = word.replace(/^\.\//u, '')
   return files?.has(path) ? factFile(path, files, word) : word
 })
 
-// The package's entry points (Main and Module one row where they name the
-// same file), its module type, bins, engines, install scripts and its
-// dependency count with chips for what calls for a look at them.
+// Main and Module share one row where they name the same file.
 export function npmOverviewExtras(entry, files = null, details = null) {
   const { manifest } = entry.npm
   const entries = ['main', 'module', 'types'].filter(field => typeof manifest[field] === 'string')
@@ -616,9 +561,7 @@ export function npmOverviewExtras(entry, files = null, details = null) {
     <dt>Dependencies</dt><dd class="npm-dependencies-fact">${npmSized('dependencies', dependencies, dependencies === 0 ? 'None' : dependencies)}${npmDependencyChecks(entry.npm)}</dd>`
 }
 
-// The version shown in the header, with the package's others to switch to as
-// Compare's pickers offer them, keeping the tab; just the version, disabled,
-// until they arrive.
+// The header's version picker, keeping the tab; disabled until the list arrives.
 class NpmVersionSelect extends LitElement {
   static properties = { name: {}, version: {}, tab: {}, list: { attribute: false } }
 

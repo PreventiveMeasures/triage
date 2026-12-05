@@ -74,10 +74,6 @@ function nodeApiMarks(tokens, language, resolve) {
   return [...lines].filter(([, name]) => name).map(([at, name]) => ({ at, html: nodeApiLink(name) }))
 }
 
-// A quoted `#include` (Objective-C's `#import` too) looks beside the including
-// file first, so a bare `"bit_reader.h"` there names a sibling. The macro's
-// strings resolve as `./` paths; other strings, `<...>` and `#include_next`
-// keep the shared rule.
 const INCLUDE_LANGUAGES = new Set(['c', 'cpp', 'objectivec'])
 
 function tokenText(token) {
@@ -86,6 +82,9 @@ function tokenText(token) {
   return tokenText(token.content)
 }
 
+// A quoted `#include` (or Objective-C `#import`) looks beside the including file first, so a
+// bare `"bit_reader.h"` names a sibling: its strings resolve as `./` paths. Other strings,
+// `<...>` and `#include_next` keep the shared rule.
 function includeResolver(token, language, resolve) {
   if (!resolve || token.type !== 'macro' || !INCLUDE_LANGUAGES.has(language) || !Array.isArray(token.content)) return resolve
   const string = token.content.findIndex(part => typeof part !== 'string' && part.type === 'string')

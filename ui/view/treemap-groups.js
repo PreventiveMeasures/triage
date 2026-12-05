@@ -1,17 +1,12 @@
-// How a treemap of a single package colors its files (bundle-treemap.js),
-// which its package's color can't tell apart: by the top-most directories
-// that do. `src/a/a.js`, `src/b/b.js` and `src/c.js` make `src/a/`, `src/b/`
-// and `src/*.js` (loose files sharing an extension name it); `package.json`,
-// `README.md` and `dist/{a,b}/…` make `*`, `dist/a/` and `dist/b/`. Where that
-// leaves one group, each extension is one.
-
+// How a single package's treemap colors its files: by the top-most directories
+// that tell them apart (`src/a/a.js`, `src/b/b.js`, `src/c.js` make `src/a/`,
+// `src/b/`, `src/*.js`). Where that leaves one group, each extension is one.
 const extensionOf = (name) => {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot).toLowerCase() : ''
 }
 
-// Each of `paths` (relative to `prefix`, which the labels name) by its
-// group's label.
+// Each of `paths` (relative to `prefix`, which the labels name) by its group's label.
 export function treemapGroups(paths, prefix = '') {
   const split = paths.map((path) => path.split('/'))
   // The directories passed through: at each level, the only directory there.

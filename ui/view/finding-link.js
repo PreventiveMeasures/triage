@@ -1,8 +1,5 @@
-// Per-finding deep links, the headless half: the URL `.mark-link` copies,
-// and what must change in `state` for a linked finding to be on screen,
-// pure state so the rules are testable without a browser (the DOM half is
-// finding-link-nav.js). A link carries a finding's identity, never report
-// contents or credentials.
+// Per-finding deep links, the headless half (state only, testable without a
+// browser). A link carries a finding's identity, never contents or credentials.
 import { buildFindingUrl, isLinkableFindingId, isManagedUiMode, knownLinkHint, state, workspacesHoldingReport } from '#client/index.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { applyFilters, matchesConfirmed, resetFilters, shouldLockConfirmed } from './filters.js'
@@ -10,13 +7,9 @@ import { getMergedGroups, getShownGroups, groupKey, groupState, linkableGroups, 
 import { configureRevalidation, isRuledOut } from './format.js'
 import { cleanupGraph2 } from './graph/state.js'
 
-// A finding's shareable URL, or null where its id is session-local
-// (isLinkableFindingId), which the next load would hand out again. A
-// workspace's carries its hint, a report's its own and its workspace's
-// where known, each a 3-byte digest of the name; no display mode. The hints
-// are read synchronously (`knownLinkHint`, primed by ingest): the clipboard
-// write in the click handler must not follow an await, and a miss leaves
-// the receiver's scan to find it.
+// Null for a session-local id, which the next load would hand out again.
+// Hints are read synchronously: the clipboard write in the click handler must
+// not follow an await, and a miss leaves the receiver's scan to find it.
 export function findingLinkFor(finding, { teamOnly = false, reportId: targetReportId } = {}) {
   if (!finding) return null
   const id = tabKey(finding)
@@ -44,10 +37,8 @@ export function reportWorkspaceFor(name, preferred = state.currentReportWorkspac
   return holders.length === 1 ? holders[0].id : null
 }
 
-// A finding id among what is loaded, by the merged groups the UI renders
-// (a per-report group's key would name nothing on screen): the visible copy
-// first, as a workspace may also hold a hidden, ruled-out one, then those
-// any lens hides (`linkableGroups`), which unhideFinding takes off.
+// By the merged groups the UI renders, the visible copy first (a workspace
+// may also hold a hidden, ruled-out one), then those a lens hides.
 export function findLoadedFinding(id) {
   for (const groups of [getMergedGroups(), linkableGroups()]) {
     for (const group of groups) {
@@ -58,17 +49,9 @@ export function findLoadedFinding(id) {
   return null
 }
 
-// `group` made reachable on screen, the view pointed at `id` in it, by
-// state alone (no render, no DOM); its gid, for the nav module to scroll
-// to. What can hide a finding that exists: another view; the graph mode,
-// which draws no cards; the triage bucket, an exclusive partition, which
-// otherwise leaves the focus view centring a different finding (kanban
-// shows every bucket, but a fullscreen column hides the others); the
-// upstream lens, which reaches inside a group (workspace-groups.js
-// mergeReportGroups), kept where every member is upstream; a ruled-out or
-// folded copy; and a filter, reset only where it excludes this group, the
-// sort kept. The linked member is selected, not whichever sibling
-// activeTabFor prefers.
+// Makes `group` reachable on screen, pointed at `id`, by state alone, and
+// returns its gid. Undoes whatever hides it: another view, graph mode, the
+// triage bucket, the upstream lens, a ruled-out or folded copy, a filter.
 export function unhideFinding(group, id) {
   state.currentView = 'findings'
   if (state.viewMode === 'graph') {
@@ -77,10 +60,9 @@ export function unhideFinding(group, id) {
   }
   const bucket = groupState(group).commonTriage
   if (state.viewMode === 'kanban') {
-    const column = bucket ?? 'untriaged'
-    if (state.kanbanExpandedColumn !== null && state.kanbanExpandedColumn !== column) {
-      state.kanbanExpandedColumn = null
-    }
+    // Kanban shows every bucket, but a fullscreen column hides the others.
+    const expanded = state.kanbanExpandedColumn
+    if (expanded !== null && expanded !== (bucket ?? 'untriaged')) state.kanbanExpandedColumn = null
   } else if (bucket !== state.shownTriage) {
     // Guarded: an equal write still wakes every autorun reading it.
     state.shownTriage = bucket
@@ -110,13 +92,9 @@ export function unhideFinding(group, id) {
     state.sortBy = sortBy
   }
   const gid = groupKey(group)
-  if (group.length > 1) {
-    state.activeTabByGroup.set(gid, id)
-  }
-  // Each mode's own selection: the table's details, the focus card, the
-  // kanban detail modal (set directly, as a card-to-card switch is: no
-  // morph without a card clicked). The lists have none; the nav module's
-  // scroll and flash are their signal.
+  if (group.length > 1) state.activeTabByGroup.set(gid, id)
+  // The kanban modal is set directly, with no morph, as a card-to-card switch
+  // is. The lists have no selection; the nav module's scroll is their signal.
   if (state.viewMode === 'table') state.tableSelectedGid = gid
   else if (state.viewMode === 'focus') state.focusGid = gid
   else if (state.viewMode === 'kanban') state.kanbanPopoverGid = gid

@@ -1,10 +1,5 @@
-// The sync badge's "N cloud" prompt: downloads peer-uploaded reports and
-// bundles from the workspace's remote inventory, each by its own session method.
-//
-//   openSyncDownloadDialog({ workspaceId, items })
-//     items: Array<{ kind: 'report', identifier: filename }
-//                 | { kind: 'bundle', identifier: integrity }>
-//   → Promise<{ downloaded, failed }>
+// The sync badge's "N cloud" prompt: downloads reports and bundles from the
+// workspace's remote inventory. Resolves `{ downloaded, failed }`.
 import { html } from 'lit'
 import { addBundleToWorkspace, state } from '#client/index.js'
 import { downloadFileFromRemote, fetchBundleFromRemote } from '../client-sync.js'
@@ -22,8 +17,7 @@ class SyncDownloadDialog extends TransferDialog {
 
   async transfer({ kind, identifier }) {
     if (kind === 'bundle') {
-      // Saves it and tells the bundle listener (the UI refreshes); this
-      // attaches it to the workspace.
+      // The fetch saves it; attaching it to the workspace is ours.
       const r = await fetchBundleFromRemote(this.workspaceId, identifier)
       if (!r.ok) return r.reason ?? 'unknown'
       await addBundleToWorkspace(identifier, this.workspaceId)

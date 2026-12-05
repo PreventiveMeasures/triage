@@ -1,10 +1,6 @@
-// The commits that release a repository, for its Pulse (repository-pulse.ts
-// commitStats): one a tag names that changes no code, only package.json
-// files (at least one, in any directory), the lockfiles beside them
-// (RELEASE_LOCKFILES) and changelogs written in Markdown (RELEASE_CHANGELOG,
-// a changeset's file among them), as `npm version` and a release's tooling
-// leave one. What each commit changes is read as Replay reads it, kept by
-// the commit (repository-changes.ts repositoryChanges).
+// The commits that release a repository, for its Pulse: tagged commits that change no code, only
+// package.json files (at least one), the lockfiles beside them and Markdown changelogs or
+// changesets, as `npm version` and release tooling leave them.
 import { type ChangesStore, type CommitChanges, repositoryChanges } from './repository-changes.ts'
 import { githubGraphql } from './github-graphql.ts'
 import { SHA, timeOf } from './github-values.ts'
@@ -60,10 +56,12 @@ async function taggedCommits(fullName: string, token: string, since: number, fet
   return tagged
 }
 
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
 // Whether a path is one a release changes: a package.json, a lockfile beside
 // one, or a changelog in Markdown.
 const releaseFile = (path: string) => {
-  const base = path.slice(path.lastIndexOf('/') + 1)
+  const base = baseName(path)
   return base === 'package.json' || RELEASE_LOCKFILES.has(base) || RELEASE_CHANGELOG.test(base) || CHANGESET.test(path)
 }
 
@@ -72,12 +70,11 @@ const releaseFile = (path: string) => {
 // GitHub listed only some files of, not.
 export function releaseChanges({ files, more }: CommitChanges): boolean {
   const paths = files.flatMap(([path, status, from]) => status === 'R' ? [path, from] : [path])
-  return !more && paths.some(path => path.slice(path.lastIndexOf('/') + 1) === 'package.json') && paths.every(releaseFile)
+  return !more && paths.some(path => baseName(path) === 'package.json') && paths.every(releaseFile)
 }
 
-// The commits since `since` that release the repository: those its tags
-// name whose changes are a release's, each read as Replay reads it (`kept`),
-// as many as RELEASES_READ, sorted.
+// The commits since `since` that release the repository, each's changes read as Replay reads
+// them (`kept`), at most RELEASES_READ, sorted.
 export async function releaseCommits(fullName: string, token: string, since: number, kept: ChangesStore, fetchImpl: typeof fetch = globalThis.fetch): Promise<string[]> {
   const tagged = [...await taggedCommits(fullName, token, since, fetchImpl)].slice(0, RELEASES_READ)
   const changes = await repositoryChanges(fullName, token, tagged, kept, fetchImpl)

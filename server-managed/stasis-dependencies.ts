@@ -1,22 +1,6 @@
-// The npm versions a repository's stasis.config.json files have Stasis reach,
-// as its dependency review holds to those it names (lockfile-scope.ts
-// stasisConfigs): what the build worker tells of the lockfile it builds
-// (bundle-build-worker.js buildStasisLockfile), kept by the repository, the
-// commit and the file's path, which never change, in this instance and in
-// the database, the versions alone (the files of each kept apart, filesKeyOf).
-// A build takes minutes, so none is waited
-// for: one not kept is told as pending (read), and its answer asks for it
-// once its review is known (build), with a priority: how many versions the
-// lockfiles beside it add that want reviews (wantingBeside). Those asked for
-// wait, and are built behind the answers one at a time, the one of highest
-// priority first, then the one asked for last; one following another at once
-// while the first of them began a minute ago or less, else as one is asked
-// for again, as its page asks. A failed one is held in this instance, then
-// built again as asked. The commit of the last one built of each file at
-// the head of a branch, as a risk scan reads one (`headAt`, when it read it
-// so), is kept too, for it to tell what it reached while one of a later
-// commit is still to be built (last): one read as the head later alone
-// replaces it, whenever each is built.
+// The npm versions a repository's stasis.config.json files have Stasis reach
+// (bundle-build-worker.js buildStasisLockfile), kept by repository, commit and path.
+// A build takes minutes, so none is awaited: one at a time behind answers, by priority.
 import { BundleBuildError, type LockfileInput, type StasisDependency, type StasisReached } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
@@ -27,22 +11,20 @@ import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type DirectoryDependencies, type PullDependencies, addedBetween, lockedAs } from './pull-dependencies.ts'
 
-// The rules they are told by, kept with them: one told by others is built again.
+// Part of every key: a bump builds every config again.
 export const STASIS_DEPENDENCIES_READ = 1
-// How long a failed build is held: GitHub's failure of it, or an unexpected
-// one (`transient`), and any other, the commit's or the build's own.
+// A transient failure (GitHub's, or an unexpected one) is held less long than
+// the commit's or the build's own.
 const TRANSIENT_HELD_MS = 60_000
 const FAILED_HELD_MS = 60 * 60_000
 const TRANSIENT = new Set(['github-rate-limited', 'github-build-failed'])
 // How long no build is tried again once one found its slot busy.
 const BUSY_MS = 10_000
-// How long after the first of them began builds follow one another at once:
-// later, the next is built when one is asked for again, lest they outlast the
-// invocation they run behind (serverless).
+// Builds follow one another at once only this long after the first began, lest
+// they outlast the (serverless) invocation they run behind.
 const FOLLOWED_WITHIN_MS = 60_000
-// How long one waits not asked for again (its page asks every 30 seconds
-// while it shows it), and how many wait at most, the one asked for longest
-// ago let go past them.
+// A build not asked for again this long is let go (its page asks every 30
+// seconds); past MAX_WAITING, the one asked for longest ago is.
 const LAPSED_MS = 2 * 60_000
 const MAX_WAITING = 500
 // How often a build under way looks whether the server is stopping.
@@ -51,21 +33,14 @@ const STOPPING_EVERY_MS = 1000
 export type StasisRead = { status: 'ready'; dependencies: StasisDependency[] } | { status: 'pending' } | { status: 'failed'; error: string; transient: boolean }
 // What a file reached as last built at the head of a branch, and of which commit (last).
 export interface StasisBuilt { commit: string; dependencies: StasisDependency[] }
-// A build an answer asks for: of the stasis.config.json at `config` of
-// `repo` at `commit`, with `token`, its asker's, told the `branch` the commit
-// is of, where its asker knows it, and its priority; `headAt` where its
-// asker read the commit as that branch's head, when (last).
+// `headAt`: when the asker read `commit` as `branch`'s head (last).
 export interface StasisWant { repo: { repoId: number; fullName: string }; token: string; commit: string; config: string; branch?: string; priority: number; headAt?: number }
 
 export interface StasisDependencyReader {
-  // What the stasis.config.json at `config` of repository `repoId` reaches at
-  // `commit`, as known now.
   read(repoId: number, commit: string, config: string): Promise<StasisRead>
   // Those of `wants` not known built behind the answer asking for them.
   build(wants: StasisWant[]): void
-  // What the stasis.config.json at `config` reached at the commit it was
-  // last built of at the head of `branch` (StasisWant `headAt`); null where
-  // none was.
+  // What `config` reached at the commit last built at `branch`'s head.
   last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null>
   // One built already, read at the head of `branch` at `headAt` (as a risk
   // scan reads it): the last built there, as one built so is.
@@ -85,11 +60,9 @@ type Head = { branch: string; at: number }
 type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
 const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
 const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
-// Where its versions are kept with the files of each the build reaches
-// (StasisReached), in the database alone, apart from them as none of their
-// reads need them; none of those built before they were kept.
+// The files each version reaches (StasisReached), kept apart in the database
+// alone, as no read of the versions needs them.
 export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
-// Where the commit it was last built of at a branch's head is kept.
 const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
@@ -190,10 +163,8 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
   }
 }
 
-// The commit each file was last built of at a branch's head, kept in `store`
-// as of when it was read as the head (`headAt`), which keeps none read so
-// before what it has, whichever instance kept that; and what that build
-// reached, as `read` tells it.
+// Kept as of when read as the head (`headAt`), so a head read earlier never
+// replaces one read later, whichever instance kept it.
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
   return {
     async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number) {
@@ -208,30 +179,17 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
   }
 }
 
-// How many versions the lockfiles in the directory of the stasis.config.json
-// at `config` add that want reviews, as a review counts them by its
-// directories' paths (pull-dependency-reviews.ts reviewedDependencies
-// `wantedIn`): none where it holds to no lockfile there, or tells no review.
+// How many versions the lockfiles beside `config` add that want reviews
+// (pull-dependency-reviews.ts reviewedDependencies `wantedIn`).
 export function wantingBeside(wantedIn: Map<string[], number>, config: string): number {
   let count = 0
   for (const [paths, wanted] of wantedIn) if (!paths.some(isStasisConfig) && paths.some(path => directoryOf(path) === directoryOf(config))) count += wanted
   return count
 }
 
-// The stasis.config.json at `config` as a directory of a review's
-// dependencies (pull-dependencies.ts DirectoryDependencies), by its own
-// path: the versions its entries reach at `head` that they didn't at `base`,
-// a pull request's merge base, and all they reach at `head`; for a default
-// branch, of no base, those alone. Each is told as the lockfiles in its
-// directory or above lock it there (`locked`; lockedVersions), a patched one
-// as the build installed it; one none of them locks told so (`unlocked`),
-// which can't be reviewed. Where a build is still to be made, that it is
-// (`stasis-pending`); where the head's failed, or GitHub failed the base's,
-// why (`stasis-failed`). A base that couldn't be built of its own, as one of
-// no such file, reaches nothing, so every version at the head is new, as
-// where it is read without its base (`baseless`), which isn't built then.
-// Each told with the builds it reads (`builds`), whether each is made yet,
-// for a page to tell how far Stasis is with them.
+// `config` as a review directory (pull-dependencies.ts): versions its entries
+// reach at `head` but not at `base`, as lockfiles there lock them. A base that
+// failed on its own (not GitHub's fault) or isn't read (`baseless`) reaches nothing.
 export async function stasisDirectory(config: string, base: string | null, head: string, read: (commit: string) => Promise<StasisRead>,
   locked: (commit: string, held: (path: string) => boolean) => Promise<CommitLockfiles>, baseless = false): Promise<DirectoryDependencies> {
   const paths = [config]
@@ -248,14 +206,9 @@ export async function stasisDirectory(config: string, base: string | null, head:
   return { ...addedBetween(paths, baseless ? [] : before === null ? now : was, now), builds }
 }
 
-// `answer`, a review's dependencies, each version its package manager alone
-// asks a review of marked so (`unreached`): one a lockfile locks that the
-// stasis.config.json in its directory, held to with it, reaches not, nor
-// does any other told; but one another lockfile, with none beside it, locks
-// too. Nothing is marked by a file whose reach isn't told (still built,
-// failed, or more than are told). `lockfiles`: each lockfile and what it
-// locks, where `answer`'s directories don't tell them apart (a default
-// branch's).
+// Marks `unreached` a version only lockfiles beside a stasis.config.json lock
+// and no told reach includes: its package manager alone asks its review.
+// `lockfiles`, where `answer`'s directories don't tell them apart (a default branch's).
 const isStasis = (dir: DirectoryDependencies) => dir.paths.length > 0 && isStasisConfig(dir.paths[0]!)
 export function withReach<T extends PullDependencies>(answer: T, lockfiles?: { path: string; packages: LockedPackage[] }[]): T {
   const beside = new Set<string>(), reached = new Set<string>()

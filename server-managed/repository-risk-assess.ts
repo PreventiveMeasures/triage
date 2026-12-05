@@ -1,38 +1,29 @@
-// A package's risk line, as a repository risk scan tells it
-// (repository-risk.ts): its version's document read and assessed, as risk
-// tells one npm removed where npm has none; and how a failure is told.
+// A package's risk line for a repository risk scan (repository-risk.ts); a
+// version npm has no document of is assessed as risk tells one npm removed.
 import { setTimeout as delay } from 'node:timers/promises'
 import { NpmRiskError, SEVERITIES, type Severity } from '../risk/index.js'
 import { GithubApiError } from './github-errors.ts'
 import { NpmPackageError, type NpmVersionDocument } from './npm-packages.ts'
 import type { RiskLine } from './repository-risk.ts'
 
-// An assessment refused as busy (`npm-busy`, by npm-risk.ts or the npm reads
-// beneath it), or that npm asked to ask later (risk's `upstream-busy`, as its
-// downloads API answers past a burst of requests), is asked again after a
-// wait, up to this many times.
+// Retries for an assessment refused as busy (`npm-busy`), or that npm asked to
+// ask later (risk's `upstream-busy`, as its downloads API does past a burst).
 export const BUSY_RETRIES = 20
 export const BUSY_WAIT_MS = 1000
 
-// How long a package's risk line, or a lockfile's advisories, is told as it
-// is: after it, a risk line is told stale and assessed again, as risk tells
-// again what of a package changes in time, and advisories asked again, as npm
-// publishes them (repository-risk.ts).
+// After this, a risk line is stale (a package's deprecation, age and downloads
+// change in time) and advisories are asked again, as npm publishes them.
 export const RISK_KEPT_MS = 60 * 60_000
 
-// The most severe of `findings`, or null for none.
 export function highestSeverity(findings: readonly { severity: Severity }[]): Severity | null {
   return SEVERITIES.find(severity => findings.some(finding => finding.severity === severity)) ?? null
 }
 
-// Why a step failed, as a line says it: an error's code, and for a lockfile
-// refused, what of it its reader refused.
+// `detail`: for a lockfile refused, what of it its reader refused.
 export type RiskFailure = { error: string; detail?: string }
 
-// What an error is known by: a GitHub or npm failure's code, or `failed`;
-// GitHub not reached with what failed (githubUnreachable), while `doing` what
-// of a repository, and risk's with what it asked of npm and how that failed,
-// where they say.
+// A GitHub or npm failure's code, else `failed`; with GitHub's or risk's detail
+// where they give one, GitHub's prefixed by what was being `doing`.
 export function failureOf(error: unknown, doing?: string): RiskFailure {
   if (error instanceof GithubApiError && error.detail) return { error: error.message, detail: doing ? `${doing}: ${error.detail}` : error.detail }
   if (error instanceof GithubApiError || error instanceof NpmPackageError) return { error: error.message }
@@ -41,8 +32,6 @@ export function failureOf(error: unknown, doing?: string): RiskFailure {
 }
 
 export const isBusy = (error: unknown) => (error instanceof NpmPackageError && error.status === 429) || (error instanceof NpmRiskError && error.code === 'upstream-busy')
-// `work` done, asked again a while after where it is refused as busy, as
-// many times as `retries`, the wait given up with `signal`.
 export async function notBusy<T>(work: () => Promise<T>, signal: AbortSignal, retries = BUSY_RETRIES): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try { return await work() } catch (error) {
@@ -58,25 +47,14 @@ export interface AssessedPackage { name: string; version: string; integrity?: st
 
 export type Assessment = { published: string | null; findings: ({ id: string; severity: Severity } & Record<string, unknown>)[]; score: { score: number } }
 
-// How many of what a finding found a risk line keeps, the first (its files,
-// dependencies or scripts; the hosts it names anew, short as each is, up to
-// TOLD_HOSTS), with how many there are (`count`), for the Packages tab's
-// tooltips (repository-risk.js); and how long a text of it (npm's
-// deprecation message, a script's command) may be.
+// How many rows of a finding (files, dependencies, scripts, hosts) a risk line
+// keeps beside their `count`, and how long one of its texts may be.
 export const TOLD_ROWS = 5
 export const TOLD_HOSTS = 10
 const TOLD_TEXT = 300
 
-// What a risk line tells of a finding: its id and severity, whether npm took
-// its package down, and of what it found (assessNpm's, risk/npm/held.js,
-// combined.js), what its tooltip says, bounded (TOLD_ROWS, TOLD_TEXT): npm's
-// deprecation message; its package's tier by downloads, and the known
-// account or scope that lowers it; the accounts that published it and the
-// one before; the scripts npm runs installing it; its files, each with what
-// it runs or reaches for (their kinds), the services it names, how it is
-// obfuscated, where it links, its size, or its longest line before and now;
-// the dependencies it takes from elsewhere than npm or imports none of, by
-// their specs; and the hosts it names anew, each where first.
+// What a risk line keeps of a finding: what its Packages tab tooltip says
+// (repository-risk.js), bounded by TOLD_ROWS and TOLD_TEXT.
 export type ToldFinding = { id: string; severity: Severity; takenDown?: true } & Record<string, unknown>
 type Row = Record<string, unknown>
 const cut = (text: unknown) => typeof text === 'string' && text.length > TOLD_TEXT ? `${text.slice(0, TOLD_TEXT - 1)}…` : typeof text === 'string' ? text : undefined
@@ -119,7 +97,6 @@ export function toldFinding({ id, severity, ...found }: { id: string; severity: 
   }
 }
 
-// What of a scan's source assessing a package asks (RepositoryRiskSource).
 export interface AssessingSource {
   // npm's document of a version; an NpmPackageError where npm has none.
   version(name: string, version: string, signal: AbortSignal): Promise<NpmVersionDocument>
@@ -130,10 +107,7 @@ export interface AssessingSource {
   removed(name: string, version: string, teamScoped: boolean, signal: AbortSignal): Promise<Assessment>
 }
 
-// A package's risk line, its version's document kept and the assessment asked
-// again after a wait while the server is busy; null once the scan stops. A
-// version npm has no document of is told as risk tells one npm removed
-// (removedOf), its malware keeping whether its package was taken down.
+// Retried while busy, the version's document read once; null once the scan stops.
 export async function assessPackage(source: AssessingSource, signal: AbortSignal, pkg: AssessedPackage, teamScoped: boolean): Promise<RiskLine | null> {
   const at = { type: 'risk', ...pkg } as const
   let doc: NpmVersionDocument | NpmPackageError | undefined
@@ -152,7 +126,6 @@ export async function assessPackage(source: AssessingSource, signal: AbortSignal
   }
 }
 
-// npm's document of a version, or its answer that it has none (a 404).
 async function documentOf(source: AssessingSource, pkg: AssessedPackage, signal: AbortSignal): Promise<NpmVersionDocument | NpmPackageError> {
   try { return await source.version(pkg.name, pkg.version, signal) } catch (error) {
     if (error instanceof NpmPackageError && error.status === 404) return error
@@ -160,8 +133,7 @@ async function documentOf(source: AssessingSource, pkg: AssessedPackage, signal:
   }
 }
 
-// A version's assessment; where risk finds npm no longer has it, as a document
-// read from where versions' are kept doesn't tell, as one npm removed.
+// A kept document doesn't tell that npm no longer has the version; risk does.
 async function assessedOf(source: AssessingSource, pkg: AssessedPackage, teamScoped: boolean, signal: AbortSignal, doc: NpmVersionDocument): Promise<Assessment> {
   try { return await source.assess(doc, teamScoped, signal) } catch (error) {
     if (!(error instanceof NpmRiskError && error.code === 'version-not-found')) throw error
@@ -169,9 +141,8 @@ async function assessedOf(source: AssessingSource, pkg: AssessedPackage, teamSco
   }
 }
 
-// A version npm has no document of, as risk tells one npm removed, as it
-// removes every one it finds malware in (`removed`): `gone`, npm's answer of
-// none, thrown where nothing tells of it.
+// npm removes every version it finds malware in; `gone` is thrown where
+// nothing tells of the version.
 async function removedOf(source: AssessingSource, pkg: AssessedPackage, teamScoped: boolean, signal: AbortSignal, gone: NpmPackageError): Promise<Assessment> {
   try { return await source.removed(pkg.name, pkg.version, teamScoped, signal) } catch (error) {
     throw error instanceof NpmRiskError && (error.code === 'version-not-found' || error.code === 'package-not-found') ? gone : error

@@ -1,9 +1,7 @@
 import { formatBytes } from './metrics.js'
 
-// Managed scan fixtures are deliberately UI-first for now. The managed API will own
-// bundle discovery, reason metadata, file previews, scan execution, and report
-// persistence; these fixtures keep the flow reviewable before those endpoints
-// exist and exercise the same states the real response will provide.
+// UI-first stand-ins for the managed scan API until its endpoints exist,
+// exercising the same states the real responses will provide.
 const SCAN_PACKAGE_NAMES = ['@acme/auth', '@acme/billing', '@acme/catalog', '@acme/checkout', '@acme/config', '@acme/crypto', '@acme/data', '@acme/identity', '@acme/notifications', '@acme/payments', '@acme/search', '@acme/storage', '@acme/telemetry', '@acme/ui', '@acme/users', '@acme/webhooks']
 const SCAN_LARGE_BUNDLE_FILES = Array.from({ length: 128 }, (_, index) => {
   const module = SCAN_PACKAGE_NAMES[index % SCAN_PACKAGE_NAMES.length]

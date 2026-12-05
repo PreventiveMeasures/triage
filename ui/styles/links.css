@@ -1,6 +1,5 @@
-/* Links view (view/render-links.js): one dropped links file as written,
-   styled as reference material. Shares the page chrome and 1200px cap with
-   the Packages / Repositories pages so the column doesn't shift. */
+/* Shares the page chrome and 1200px cap with the Packages / Repositories
+   pages so the column doesn't shift. */
 .links-view {
   max-width: 1200px;
   width: 100%;
@@ -9,7 +8,6 @@
   min-height: 0;
 }
 
-/* The file's own name and sidebar icon, first in the meta row. */
 .links-file-name {
   display: inline-flex; align-items: center; gap: .35rem;
   max-width: 22rem;
@@ -18,8 +16,7 @@
   & .file-icon { flex-shrink: 0; }
 }
 
-/* Caveats about this file (findings it names that aren't here, entries that
-   couldn't be linked): warning-shaped, as the page shows less than the file. */
+/* Caveats about this file: warning-shaped, as the page shows less than the file. */
 .links-note {
   max-width: 60ch;
   margin: 0 0 .5rem;
@@ -82,8 +79,6 @@
   margin: 0; padding: 0;
 }
 
-/* Each inset block is one original report card. Copies with the same
-   membership share the block, with one navigation chip per report. */
 .links-group-rows {
   display: flex; flex-direction: column; gap: .4rem;
   padding: .45rem .55rem;
@@ -111,8 +106,7 @@
   & .links-finding-missing { padding: .1rem .45rem; font-size: .7rem; }
 }
 
-/* A member of the original report card: id and title, with a muted
-   note for context members not explicitly named in the links file. */
+/* A card member; context members, not named in the links file, are muted. */
 .links-finding {
   display: flex; align-items: center; flex-wrap: wrap;
   gap: .25rem .6rem;
@@ -133,8 +127,6 @@
   color: var(--text);
 }
 
-/* IDs open their report row in a preview. Missing findings retain a
-   navigation link so they can still resolve after a report is imported. */
 .links-finding-id {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   cursor: default;

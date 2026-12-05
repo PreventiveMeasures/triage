@@ -12,14 +12,12 @@ export function stopManagedTeamFeed() {
   active?.controller.abort()
   active = null
 }
-// Whether the feed is connected and has told the catalog since, as each
-// connection first does: the session and catalog then need no asking
-// meanwhile ('managed-feed-closed' tells of a session or role gone).
+// Connected and has told the catalog since, as each connection first does:
+// the session and catalog then need no asking meanwhile.
 export const managedTeamFeedLive = () => active?.live === true && active.current()
 
-// A tab hidden HIDDEN_PAUSE_MS lets its feed go (the server polls a stream
-// for every tab, seen or not); shown again, it starts one, whose first event
-// catches the view up as a reconnect's does.
+// A tab hidden this long lets its feed go, as the server polls a stream for
+// every tab; shown again, the new feed's first event catches the view up.
 const HIDDEN_PAUSE_MS = 60_000
 let hiddenTimer = null
 let pausedHidden = false
@@ -43,10 +41,9 @@ globalThis.document?.addEventListener('visibilitychange', () => {
   startManagedTeamFeed()
 })
 
-// Start reads after the feed's initial invalidation, so it supplies the loading
-// baseline instead of immediately repeating the same HTTP reads. A delayed or
-// unavailable stream must not prevent HTTP loading; if that fallback wins, the
-// eventual feed event still refreshes changes made since those reads began.
+// Reads start after the feed's initial invalidation, so it supplies the loading baseline
+// without repeating the same HTTP reads. A slow or missing stream must not block HTTP loading;
+// if that fallback wins, the later feed event still refreshes changes made since the reads began.
 function initialHydration(hydrate, signal, current) {
   const { promise, resolve } = Promise.withResolvers()
   let started = false
@@ -84,23 +81,18 @@ function waitForHydration(promise, signal) {
 }
 
 // The connection belongs to the account and team, its annotation consumer to
-// the view: navigation cancels stale reads without reconnecting. A team
-// stream carries the catalog, so a catalog-only view keeps an open one (but
-// a public share's, which goes with its team). A view `loading` its team's
-// reports connects meanwhile, attaching no reads; one hydrating with the
-// `annotations` its preload asked for (preloadManagedTeam) reads them at once.
+// the view: navigation cancels stale reads without reconnecting. A team stream
+// carries the catalog, so a catalog-only view keeps an open one.
 export function startManagedTeamFeed({ catalogOnly = false, loading = false, hydrate, annotations } = {}) {
-  // Let go while hidden: the feed the view wants starts when it is shown
-  // again, though a view loading meanwhile still loads.
+  // Paused while hidden, though a view loading meanwhile still loads.
   if (pausedHidden && globalThis.document?.hidden && !hydrate) return undefined
   const session = state.managedSession, view = currentViewSignal()
   const focused = ['findings', 'files', 'links'].includes(state.currentView)
   const contentList = ['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'].includes(state.currentView)
   const wanted = (contentList || loading || focused && (!catalogOnly || active?.teamId === state.currentManagedTeam && !active.signal.aborted))
     ? state.currentManagedTeam : null
-  // Kept while live and its team still the reader's (one left goes once the
-  // catalog says so); one connecting tells no catalog, so a catalog feed
-  // opens instead.
+  // Kept while live and its team still the reader's; one still connecting
+  // tells no catalog, so a catalog feed opens instead.
   const kept = !wanted && !hydrate && !session?.publicShare && active?.teamId && managedTeamFeedLive()
     && state.managedTeams?.some(team => team.id === active.teamId) ? active : null
   const teamId = kept ? kept.teamId : wanted
@@ -133,8 +125,7 @@ export function startManagedTeamFeed({ catalogOnly = false, loading = false, hyd
   // identity so painting the hydrated view does not invalidate its consumer.
   const reports = store(state.reports)
   const previous = subscription.target
-  // One asked to hydrate them takes over one attached without (a render's,
-  // meanwhile), which would answer no hydration at all.
+  // One asked to hydrate takes over one attached without, which would answer no hydration.
   if (previous?.view === view && previous.reports === reports && !previous.signal.aborted && (!hydrate || previous.hydration)) return previous.ready
   previous?.controller.abort()
   const controller = new AbortController(), signal = AbortSignal.any([controller.signal, subscription.signal, view])
@@ -143,8 +134,7 @@ export function startManagedTeamFeed({ catalogOnly = false, loading = false, hyd
   subscription.target = target
   target.current = () => subscription.current() && !signal.aborted && subscription.target === target
     && state.currentManagedTeam === teamId && store(state.reports) === reports
-  // The view hydrates with the shared annotation read made here, so that the
-  // revision it read at is known (readTargetUpdates).
+  // The view hydrates with the annotation read made here, so its revision is known.
   target.hydration = hydrate ? initialHydration(async hydrationSignal => {
     // A preload's read is at the events its connection had told when it was
     // asked for; another connection's are all after it.
@@ -154,8 +144,7 @@ export function startManagedTeamFeed({ catalogOnly = false, loading = false, hyd
     if (success && target.current()) {
       target.version = version
       target.revision = readAnnotations?.revision() ?? null
-      // Those told since, as the reports loaded, are caught up with as one
-      // told now is: nothing read again where they tell what was read.
+      // Catch up with events told while the reports loaded.
       if (target.version < subscription.version) catchUp(subscription, target)
     }
     return success
@@ -171,9 +160,8 @@ export function startManagedTeamFeed({ catalogOnly = false, loading = false, hyd
   return target.ready
 }
 
-// A team's reports loading (ingest.js switchToManagedTeam): its feed
-// connects, and its annotations are asked for as they load, for the view's
-// hydration (startManagedTeamFeed `annotations`).
+// While a team's reports load, its feed connects and its annotations are
+// read for the view's hydration (startManagedTeamFeed `annotations`).
 export function preloadManagedTeam(signal) {
   startManagedTeamFeed({ loading: true })
   const read = createManagedAnnotationRead(state.currentManagedTeam, signal)
@@ -252,9 +240,8 @@ async function readTargetUpdates(subscription, target, signal) {
   if (target.hydration && !(await waitForHydration(target.hydration.start(), signal))) return false
   while (target.current() && !signal.aborted && target.version < subscription.version) {
     const version = subscription.version
-    // The feed's latest event tells the revision this view last read at, as an
-    // HTTP hydration that won over a slow first event did: nothing changed
-    // since, nothing to read again. A write since tells another revision.
+    // The feed's latest revision is the one this view last read at: nothing
+    // changed since.
     if (subscription.revision !== null && subscription.revision === target.revision) {
       target.version = version
       continue
@@ -266,8 +253,7 @@ async function readTargetUpdates(subscription, target, signal) {
       refreshManagedReportTriage(report.id, { signal, readAnnotations }),
       loadManagedReportComments(report.id, { signal, readAnnotations }),
     ]))
-    if (!results.every(Boolean)) return false
-    if (!target.current() || signal.aborted) return false
+    if (!results.every(Boolean) || !target.current() || signal.aborted) return false
     target.version = version
     target.revision = readAnnotations?.revision() ?? null
   }

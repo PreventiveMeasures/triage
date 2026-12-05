@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { scanScopeOptions } from '../scan/scopes.js'
+import { emit } from './emit.js'
 
 // Full scope control shared by Scan, Compare, Advisories, Treemap, and the bundle graph. Keep IDs
 // intact: presentation recognizes standard scopes, while custom bundle scopes remain selectable.
@@ -8,7 +9,7 @@ import { scanScopeOptions } from '../scan/scopes.js'
 class BundleScopeSelector extends LitElement {
   static properties = { reasons: { attribute: false }, value: { attribute: false }, label: { type: String } }
   constructor() { super(); this.reasons = []; this.value = ''; this.label = 'Choose scope' }
-  _select(value) { this.dispatchEvent(new CustomEvent('scope-change', { detail: { value }, bubbles: true, composed: true })) }
+  _select(value) { emit(this, 'scope-change', { value }) }
   // An option says itself whether it is the one chosen: a select just created takes no value, having no options yet.
   _options(scopes) { return scopes.map(scope => html`<option value=${scope.id} .selected=${live(scope.id === this.value)}>${scope.label ?? scope.id}</option>`) }
   render() {

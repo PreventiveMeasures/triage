@@ -1,9 +1,6 @@
-// Boot configuration: parse + validate every external input (env
-// vars, the optional config.json) into one immutable `Config`, failing
-// loud on malformed values so a typo surfaces at startup rather than
-// deep in `node:net` / at the first token verification. Pure parsing —
-// no backends opened or process termination. Invalid configuration throws so
-// embedding hosts can recover; app.ts handles backend selection and wiring.
+// Parses + validates env vars and the optional config.json into one `Config`,
+// so a typo fails at startup rather than deep in `node:net`. Invalid config
+// throws (embedding hosts can recover); app.ts does the wiring.
 
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
@@ -31,18 +28,13 @@ export type Config = {
   githubNewIssueLabels?: string
 }
 
-// Parse + range-validate an integer env var, throwing a clear
-// up-front message on a malformed value — a NaN from `Number("abc")`
-// otherwise surfaces as a confusing crash deep inside `node:net`
-// (`WebSocketServer({ port: NaN })`) or a 0-ms `setInterval` loop. An
-// absent var falls back to `def` (assumed in-range). One shape for
-// every integer env var so they validate + fail identically; `hint`
-// appends operator guidance (range meaning, default) to the error.
-function intEnv(name: string, def: number, min: number, max: number, hint = ''): number {
+// A NaN from `Number("abc")` would otherwise surface as a confusing crash in
+// `node:net` or a 0-ms `setInterval` loop. An absent var falls back to `def`.
+function intEnv(name: string, def: number, min: number, max: number): number {
   const raw = env[name]
   const n = raw == null ? def : Number(raw)
   if (!Number.isSafeInteger(n) || n < min || n > max) {
-    throw new Error(`Invalid ${name}: ${raw} — must be an integer in [${min}, ${max}].${hint ? ` ${hint}` : ''}`)
+    throw new Error(`Invalid ${name}: ${raw} — must be an integer in [${min}, ${max}].`)
   }
   return n
 }
@@ -130,8 +122,7 @@ Environment:
 
 type ServerConfigFile = { password?: string | null }
 
-// Optional operator-side config file. Absence is silently fine
-// (preserves the no-auth default). Parse errors fail loud so a typo
+// A missing file means no auth gate; a parse error fails loud so a typo
 // doesn't silently fall back to "no auth required".
 function readServerConfigFile(path: string): ServerConfigFile {
   let raw: string
@@ -145,15 +136,10 @@ function readServerConfigFile(path: string): ServerConfigFile {
   }
 }
 
-// Decode + length-check the REST-token HMAC secret upfront so a
-// misconfigured secret fails at boot, not at the first verification.
-// `Buffer.from(s, 'base64')` does NOT throw on invalid input — it
-// silently strips non-alphabet chars, so a typo like `+→-` decodes to
-// a DIFFERENT secret. Detect by re-encoding and comparing (modulo `=`).
+// `Buffer.from(s, 'base64')` silently strips non-alphabet chars, so a typo
+// like `+→-` decodes to a DIFFERENT secret; detect it by re-encoding and
+// comparing (modulo `=`). Trim first: copy-pasted values often end in `\n`.
 function decodeTokenSecret(raw: string): Uint8Array<ArrayBuffer> {
-  // Trim whitespace — a copy-pasted env value often ends in `\n` and
-  // Buffer.from(..., 'base64') would silently strip it, then the
-  // typo-detector below would fail with a misleading message.
   const trimmed = raw.trim()
   if (trimmed.length === 0) {
     throw new Error('OBJSTORE_TOKEN_SECRET is empty after trimming whitespace')
@@ -168,8 +154,7 @@ function decodeTokenSecret(raw: string): Uint8Array<ArrayBuffer> {
   if (decoded.byteLength !== 32) {
     throw new Error(`OBJSTORE_TOKEN_SECRET must decode to 32 bytes (got ${decoded.byteLength})`)
   }
-  // Copy into a fresh ArrayBuffer so the type matches
-  // `Uint8Array<ArrayBuffer>` (Buffer may be SharedArrayBuffer-backed).
+  // Copy: a Buffer may be SharedArrayBuffer-backed.
   return new Uint8Array(decoded)
 }
 
@@ -177,16 +162,9 @@ export function loadConfig(): Config {
   // 0 = OS-assigned ephemeral port (the test harness boots with PORT=0).
   const port = intEnv('PORT', 8765, 0, 65535)
   const host = env['HOST'] ?? '127.0.0.1'
-  // `fileURLToPath` decodes percent-escapes / non-ASCII path segments;
-  // `new URL(...).pathname` would leave `%20` raw.
   const dbPath = env['DB_PATH'] ?? fileURLToPath(new URL('./data/data.db', import.meta.url))
-  // `path.join` so a Windows DB_PATH doesn't get a mixed-separator child.
   const objstoreDir = env['OBJSTORE_DIR'] ?? join(dirname(dbPath), 'objstore')
-  // No practical upper bound beyond the safe-integer range.
   const reapIntervalMs = intEnv('OBJSTORE_REAP_INTERVAL_MS', 10 * 60 * 1000, 1, Number.MAX_SAFE_INTEGER)
-  // Off-switch for automatic orphan reaping (both the boot sweep AND the
-  // periodic timer). '1' / 'true' (case-insensitive) → disabled; anything
-  // else, including unset, leaves it ON. Same boolean shape as TRUST_PROXY.
   const reapDisabledEnv = env['OBJSTORE_REAP_DISABLED']
   const reapDisabled = reapDisabledEnv === '1' || reapDisabledEnv?.toLowerCase() === 'true'
   const debug = env['DEBUG'] === '1'
@@ -198,15 +176,12 @@ export function loadConfig(): Config {
     throw new Error(`Invalid ${configPath}: "password" must be a string or null`)
   }
   const password = rawPassword ?? null
-  // Upper bound 65_536 — bounds memory under hostile load; a deployer
-  // passing MAX_SAFE_INTEGER would silently defeat the cap. Validated
-  // here, after the config.json / password parse, to keep the
-  // error-precedence order.
+  // Validated after the config.json parse to keep the error-precedence order.
   const maxInflightPerSocket = intEnv('MAX_INFLIGHT_PER_SOCKET', 64, 1, 65_536)
 
   const neonUrl = databaseUrls().e2e
   const blobToken = env['BLOB_READ_WRITE_TOKEN'] ?? null
-  const tokenSecretB64 = env['OBJSTORE_TOKEN_SECRET'] ?? null
+  const tokenSecretB64 = env['OBJSTORE_TOKEN_SECRET']
   const tokenSecret = tokenSecretB64 ? decodeTokenSecret(tokenSecretB64) : null
 
   return {

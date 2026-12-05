@@ -44,18 +44,13 @@ import { setLoadedWorkspaceAppReports, updateWorkspaceAppMetadata } from './work
 import { beginViewNavigation, currentViewGeneration, currentViewSignal } from './view-navigation.js'
 export { beginViewNavigation, currentViewGeneration } from './view-navigation.js'
 
-// The last-viewed selection, restored on page load (local mode only;
-// managed selections live in the URL): an OPFS report filename, or `r:` +
-// JSON of its name and workspace parent; `ws:<id>` for a workspace,
-// `wrs:`/`wbs:<id>` for its report / bundle lists; `b:<integrity>` for a
-// bundle, optionally ` <tab>`. One selection at a time, last wins.
+// The last-viewed selection, restored on page load in local mode: a report
+// filename, or `r:` + JSON of its name and workspace parent; `ws:<id>`,
+// `wrs:`/`wbs:<id>` for its report / bundle lists; `b:<integrity>[ <tab>]`.
 export const LAST_FILE_KEY = 'deepview.lastFile'
-// The bundle view's tabs; 'overview' is the default and left off the
-// LAST_FILE_KEY suffix, and an unknown one (a removed tab) restores to it.
 export { BUNDLE_TABS } from '../../common/bundle-tabs.js'
 
-// Persist a bundle selection: managed, as the route (`push` adds a history
-// entry, else the current one is replaced); local, as `b:<integrity> <tab>`.
+// Managed, as the route (`push` adds a history entry); local, as LAST_FILE_KEY.
 export function persistLastBundle(integrity, tab = 'overview', { push = false } = {}) {
   if (isManagedUiMode()) {
     const entry = state.bundles.find(bundle => bundle.integrity === integrity)
@@ -70,19 +65,16 @@ export function persistLastBundle(integrity, tab = 'overview', { push = false } 
   setSecureItem(LAST_FILE_KEY, `b:${integrity}${suffix}`).catch(() => {})
 }
 
-// Every async load path captures the navigation generation and bails once
-// a newer navigation has bumped it, so two quick clicks can't interleave
-// their reports. A `null` generation is the headless `window.__loadFile`
-// path, unguarded so the print flow's repeated ingests accumulate.
+// Async loads bail once a newer navigation bumps the generation, so two quick
+// clicks can't interleave their reports. A `null` generation (headless
+// `window.__loadFile`) is unguarded so the print flow's ingests accumulate.
 const isStaleLoad = (captured) => captured !== currentViewGeneration()
 const isStale = (gen) => gen !== null && isStaleLoad(gen)
 
-// A report's entries are findings or groups of them.
 const toGroup = (entry) => (Array.isArray(entry) ? entry : [entry])
 
-// Renders wait for a frame, out of the ingest call stack: a workspace
-// parses many reports, and a render per parse would block the next one.
-// The timeout keeps headless callers without requestAnimationFrame moving.
+// Renders wait for a frame: a workspace parses many reports, and a render per
+// parse would block the next one.
 function nextAnimationFrame() {
   return new Promise((resolve) => {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolve)
@@ -99,8 +91,6 @@ async function renderAfterAnimationFrame(gen) {
   return true
 }
 
-// A new view must not open on the previous one's graph selection, hidden
-// or soloed packages, or layout.
 function resetGraph2() {
   graph2.selected = null
   graph2.focusedPkg = null
@@ -111,8 +101,7 @@ function resetGraph2() {
   cleanupGraph2()
 }
 
-// The header repo chip's URL (`url` for a single report, else none) and
-// a fresh graph.
+// `url` for a single report, else none.
 function resetRepoAndGraph(url = '') {
   state.repoUrl = url
   state.repoEditing = false
@@ -143,14 +132,12 @@ function showReportPane() {
   dropZone.classList.add('hidden')
 }
 
-// The local workspaces listing report `name` (membership is additive).
 function workspacesWith(name) {
   return listWorkspaces().filter((w) => Array.isArray(w.reports) && w.reports.includes(name))
 }
 
-// Close the sync AND presence sessions of every open workspace not in
-// `keepIds`, in lockstep: presence rides sync's `workspace-subscribe`, so
-// a presence session must never outlive its sync one.
+// In lockstep: presence rides sync's `workspace-subscribe`, so a presence
+// session must never outlive its sync one.
 function closeSessionsExcept(keepIds) {
   for (const info of triageSync.openSessions) {
     if (info && !keepIds.has(info.workspaceId)) {
@@ -160,9 +147,8 @@ function closeSessionsExcept(keepIds) {
   }
 }
 
-// The welcome surface, selection untouched: for a load that ended with
-// nothing to show. render.js owns #report's containers imperatively; they
-// are removed so their Lit views disconnect.
+// The welcome surface, selection untouched. #report's containers are removed
+// so their Lit views disconnect.
 function showEmptyMainPane() {
   report.classList.remove('active')
   replaceReport()
@@ -170,17 +156,14 @@ function showEmptyMainPane() {
   document.title = 'Triage'
 }
 
-// The two shapes an absent file takes: OPFS `NotFoundError`, or the
-// localStorage fallback's `File not found:` (storage.js).
+// OPFS `NotFoundError`, or the localStorage fallback's `File not found:`.
 function isMissingFileError(err) {
   return (err instanceof DOMException && err.name === 'NotFoundError')
     || (typeof err?.message === 'string' && err.message.startsWith('File not found:'))
 }
 
-// A dropped bundle's kind by its filename, or null: a sourcemap (`.map`)
-// or a stasis bundle (`stasis.code.br` or `stasis.tgz`, alone or after a
-// name and a dot: not any `.br` or `.tgz`). Bundles are archived as-is,
-// unvalidated.
+// A dropped bundle's kind by its filename, or null. Bundles are archived
+// as-is, unvalidated.
 export function bundleKind(name) {
   const lower = stripDownloadDup(name.toLowerCase())
   if (lower.endsWith('.map')) return 'sourcemap'
@@ -188,24 +171,15 @@ export function bundleKind(name) {
   return null
 }
 
-// Browsers name a re-downloaded duplicate `bar.stasis.code (1).br`: strip
-// one ` (N)` right before the last extension (bare digits only, so
-// `foo (final).enc` stays).
+// Browsers name a re-downloaded duplicate `bar.stasis.code (1).br` (bare
+// digits only, so `foo (final).enc` stays).
 function stripDownloadDup(name) {
   return name.replace(/ \(\d+\)(?=\.[^.]*$)/u, '')
 }
 
-// Persist one dropped report, resolving a same-name collision:
-//   - new name → save;
-//   - byte-identical content → no write, no re-upload;
-//   - different content → the conflict dialog: Replace overwrites, and
-//     re-uploads to every workspace whose remote ALREADY holds the report
-//     (one that never uploaded it would open a presence session and prompt
-//     for a password for a report the user thinks local); Rename saves
-//     under a name the dialog checked against `existingNames`; Cancel
-//     returns null.
-// Returns `{ name, content }` of what landed; `existingNames` is kept
-// current so later files of the same drop see it.
+// A same-name collision with other content asks to Replace, Rename or Cancel (null). Replace
+// re-uploads only where the remote ALREADY holds it: elsewhere it would prompt for a password
+// for a report the user thinks local. `existingNames` is kept current for the drop.
 async function importReportContent({ name, content, existingNames }) {
   const saveAs = async (as) => {
     await saveFile(as, content)
@@ -213,10 +187,8 @@ async function importReportContent({ name, content, existingNames }) {
     return { name: as, content }
   }
   if (!existingNames.has(name)) return saveAs(name)
-  // Compared on the LOGICAL content (decrypted, decompressed). A file gone
-  // since the snapshot (a sibling tab deleted it) is no collision; a locked
-  // vault or any other read failure propagates — never overwrite what the
-  // user can't currently see.
+  // Compared on the LOGICAL content. Any read failure but a missing file
+  // propagates: never overwrite what the user can't currently see.
   let existing
   try { existing = await readFile(name) }
   catch (err) {
@@ -232,10 +204,8 @@ async function importReportContent({ name, content, existingNames }) {
   })
   if (decision.action === 'cancel') return null
   if (decision.action === 'rename') return saveAs(decision.newName)
-  // Replace: save first so the upload reads the new on-disk form. While the
-  // save and uploads run, sync must not read the new bytes as an
-  // un-uploaded change; the hold is released however they went. Both are
-  // best-effort: the local replace stands.
+  // Replace: while the save and uploads run, sync must not read the new bytes
+  // as an un-uploaded change. Both are best-effort: the local replace stands.
   let release
   if (uploadableWorkspaces.length > 0) {
     try { release = await holdLocalChangeChecks(name) }
@@ -252,11 +222,8 @@ async function importReportContent({ name, content, existingNames }) {
   return { name, content }
 }
 
-// The repository the sender of a raw reports export named for a report
-// (workspace-export.js `manualRepo`), keyed on the name it LANDED under and
-// never over a URL this browser already holds — `adoptRepoUrlFor` decides
-// that inside secure-storage's per-key lock, so a sibling tab can't race
-// it. Best-effort: the report is already saved.
+// The repository a raw reports export named for a report, keyed on the name
+// it LANDED under, never over a URL this browser already holds. Best-effort.
 async function adoptImportedRepo(name, repo) {
   const url = typeof repo?.github === 'string' ? repo.github : ''
   if (!url) return
@@ -267,10 +234,8 @@ async function adoptImportedRepo(name, repo) {
   }
 }
 
-// Best-effort push of a replaced report to the workspaces whose remote
-// already holds it (callers pre-filter with isInRemoteOrCached), opening
-// each session on demand. `openPresence` MUST be awaited before `putFile`,
-// which throws for a workspace whose session isn't open yet.
+// Best-effort. `openPresence` MUST be awaited before `putFile`, which throws
+// for a workspace whose session isn't open yet.
 async function uploadReportToWorkspaces(name, workspaces) {
   let bytes
   try {
@@ -293,17 +258,15 @@ async function uploadReportToWorkspaces(name, workspaces) {
 }
 
 async function addFiles(files) {
-  // A FileList is only readable during the drop (or until the picker is
-  // reset): keep the File objects before waiting.
+  // A FileList is only readable during the drop: keep the File objects before waiting.
   files = [...files]
   if (files.length === 0) return
-  // The landing can show while /api/config is pending; follow the mode it
-  // settles on. Managed servers take uploads server-side only, so nothing
-  // here writes to disk — the one choke point for drops and the picker.
+  // The landing can show while /api/config is pending. Managed servers take
+  // uploads server-side only, so nothing here writes to disk.
   await ensureClientMode()
   if (isManagedUiMode()) return
-  // A lockfile is shown, never saved (lockfile-drop.js), so it skips the
-  // pipeline; dropped with files that are saved, it opens only if none is.
+  // A lockfile is shown, never saved; dropped with files that are saved, it
+  // opens only if none is.
   const lockfile = droppedLockfile(files, file => stripDownloadDup(file.name))
   if (lockfile) files = files.filter(file => !lockfile.taken.has(file))
   if (files.length === 0) { await openDroppedLockfile(lockfile); return }
@@ -313,17 +276,11 @@ async function addFiles(files) {
   if (isManagedUiMode()) return
   let last = null
   let lastBundleIntegrity = null
-  // Prefetched after the sidebar refreshes `state.bundles`, so existing
-  // reports' "Code →" buttons find a just-dropped bundle.
+  // Prefetched after the sidebar refreshes `state.bundles`, so "Code →" finds them.
   const newBundleIntegrities = new Set()
-  // OPFS report names, kept current by importReportContent so files of one
-  // drop see each other; re-listed after a workspace import, which saves
-  // reports out of its reach.
+  // Re-listed after a workspace import, which saves reports out of its reach.
   const existingNames = new Set(await listFiles())
-  // Unrecognised reports of a raw export, named once at the end.
   const unreadable = []
-  // One report through the collision prompt, counted for the sidebar; the
-  // last one landed is navigated to.
   const land = async (name, content, { count, source }) => {
     const saved = await importReportContent({ name, content, existingNames })
     if (saved) {
@@ -334,13 +291,11 @@ async function addFiles(files) {
   }
   for (const file of files) {
     try {
-      // Workspace exports (gzip, or encrypted) route before `file.text()`,
-      // which would mangle their bytes.
+      // Before `file.text()`, which would mangle their bytes.
       const lower = stripDownloadDup(file.name.toLowerCase())
       if (lower.endsWith('.gz') || lower.endsWith('.deepview-workspace.enc')) {
         const imported = await importWorkspaceFromGzip(file)
-        // A raw reports export is a drop of the reports in it, each taking
-        // a dragged-in report's path; one bad entry doesn't stop the rest.
+        // A raw reports export is a drop of the reports in it.
         if (imported?.kind === 'reports') {
           for (const r of imported.reports) {
             if (typeof r?.name !== 'string' || !r.name || typeof r?.content !== 'string') continue
@@ -359,8 +314,6 @@ async function addFiles(files) {
         }
         continue
       }
-      // Sourcemap / stasis bundles are archived as dropped (binary, so read
-      // as bytes), outside the report pipeline.
       const kind = bundleKind(file.name)
       if (kind) {
         const buf = new Uint8Array(await file.arrayBuffer())
@@ -381,8 +334,7 @@ async function addFiles(files) {
           await land(displayName.replaceAll('/', '__') + '.codex', json, analyzeContent(json))
         }
       } else {
-        // Only what a parser here recognises is saved. A links file takes
-        // the same path; its cached `source` tells it apart afterwards.
+        // Only what a parser here recognises is saved, links files included.
         const result = analyzeContent(content)
         if (!result.recognized) {
           throw new Error('not a recognized DeepView, DeepSec, Piolium, Claude Security, Codex, or Markdown (generic) report, and not a links file')
@@ -397,13 +349,12 @@ async function addFiles(files) {
     const n = unreadable.length
     alert(`Skipped ${n} report${n === 1 ? '' : 's'} no parser recognised: ${unreadable.join(', ')}`)
   }
-  // Refreshes state.bundles for the bundle path below.
+  // Refreshes state.bundles.
   await renderSidebar()
   if (last) {
     // A report wins over a bundle dropped beside it.
     await switchToFile(last.name, last.content)
   } else if (lastBundleIntegrity) {
-    // Open the dropped bundle's panel, set up as a sidebar click would.
     selectBundle(lastBundleIntegrity)
     persistLastBundle(lastBundleIntegrity, state.bundleDetailsTab)
     render()
@@ -415,9 +366,7 @@ async function addFiles(files) {
   void prefetchBundleHashesAfterPaint(newBundleIntegrities).catch(() => {})
 }
 
-// A dropped lockfile alone in an editor of its own, in place of the view,
-// as Home leaves it: nothing saved or reopened next visit. The drop
-// navigates before its read, so a page left meanwhile keeps the screen.
+// In place of the view, as Home leaves it: nothing saved or reopened next visit.
 function openDroppedLockfile(dropped) {
   return readAndShowLockfile(dropped, file => stripDownloadDup(file.name), (lockfile) => {
     closeSessionsExcept(new Set())
@@ -439,8 +388,7 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
   state.currentManagedReport = null
   state.currentReportWorkspace = reportWorkspaceFor(name, workspaceId)
   // A report rides the chain of every workspace it sits in, so peer edits
-  // arrive without opening the workspace. Other workspaces' sessions close;
-  // these stay warm across switches (no re-paid key derivation).
+  // arrive; these sessions stay warm across switches (no re-paid key derivation).
   const desiredWorkspaceIds = new Set(workspacesWith(name).map((w) => w.id))
   closeSessionsExcept(desiredWorkspaceIds)
   clearLoadedReports()
@@ -448,15 +396,12 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
   state.currentWorkspace = null
   state.currentLinks = null
   clearManagedReport()
-  // A links file moves to 'links' once read; through 'findings' first, a
-  // report never inherits the previous file's view.
+  // Through 'findings' first, a report never inherits the previous file's view.
   openFindingsView()
-  // The URL last typed for THIS file (saveRepoUrlFor), set before ingest
-  // so the previous file's doesn't drive the chip meanwhile.
+  // Set before ingest so the previous file's URL doesn't drive the chip meanwhile.
   resetRepoAndGraph(loadRepoUrlFor(name))
   setSecureItem(LAST_FILE_KEY, encodeReportLocation(name, state.currentReportWorkspace)).catch(() => {})
   if (content === undefined) {
-    // A failed read leaves no file selected (a newer switch owns the state).
     const unselect = async () => {
       if (isStaleLoad(gen)) return
       state.currentFile = null
@@ -466,16 +411,14 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
       content = await readFile(name)
     } catch (err) {
       if (isStaleLoad(gen)) return
-      // A locked vault: prompt to unlock, and retry on success.
       if (err && err.message?.includes('vault locked')) {
         const ok = await openPasskeyUnlockDialog()
         if (ok && !isStaleLoad(gen)) await switchToFile(name)
         else await unselect()
         return
       }
-      // A missing (or just quarantined) file isn't worth an alert. When a
-      // workspace's remote still holds it — only one that already does, as
-      // for Replace — offer the sync badge's re-download, and retry.
+      // A missing file isn't worth an alert; where a workspace's remote holds
+      // it, offer the sync badge's re-download, and retry.
       if (isMissingFileError(err)) {
         const cloudWs = workspacesWith(name).find((w) => isInRemoteOrCached(w.id, name))
         if (cloudWs) {
@@ -492,7 +435,6 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
               return
             }
           } catch (redownloadErr) {
-            // The sync badge's recovery flow still offers it.
             console.warn(`Re-download prompt for missing "${name}" failed:`, redownloadErr)
             if (isStaleLoad(gen)) return
           }
@@ -501,14 +443,12 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
         return
       }
       alert(`Failed to read ${name}: ${err.message}`)
-      state.currentFile = null
-      await renderSidebar()
+      await unselect()
       return
     }
     if (isStaleLoad(gen)) return
   }
-  // A links file carries no findings of its own (render-links.js points at
-  // those in the reports that do), so it skips ingest.
+  // A links file carries no findings of its own, so it skips ingest.
   const linked = parseLinkedFindings(content)
   if (linked) {
     state.currentLinks = { name, ...linked }
@@ -518,8 +458,8 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
     await ingestReport(name, content, gen)
   }
   if (isStaleLoad(gen)) return
-  // Sessions open AFTER ingest, which their id-sets are built from.
-  // `refreshSession` updates an already-open one, whose ids are stale.
+  // Sessions open AFTER ingest, which their id-sets are built from;
+  // `refreshSession` updates an already-open one.
   for (const id of desiredWorkspaceIds) {
     triageSync.openSession(id)
     triageSync.refreshSession(id)
@@ -529,28 +469,18 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
   return true
 }
 
-// A team is a server-backed workspace. Reuse the workspace grouping and
-// filtering lens, but fetch on demand and never create a local workspace or
-// persist report bytes. Individual reports share this navigation generation
-// so a slow team load cannot overwrite a later report click (or Home).
 export function switchToManagedDeduplication(id) {
   if (state.managedSession?.role !== 'admin') return false
-  // Reuse report hydration and the Links viewer with an in-memory management
-  // scope. No team or catalog entry is created for the link report.
+  // An in-memory management scope: no team or catalog entry is created.
   return switchToManagedTeam({ id: null, reports: [{ id }] }, id, { history: false, deduplication: true })
 }
 
-// A workspace's or team's list of its `kind`: its reports or bundles, or a
-// team's repositories or dependencies, these on their sub-tab `tab`, else
-// the one last picked, or a pull request's versions reviewed together (`pullReview`).
+// Dependencies open on `tab`, or a pull request's versions reviewed together (`pullReview`).
 export async function switchToWorkspaceContent(id, kind, { history = true, tab = state.teamDependenciesTab, pullReview = null } = {}) {
   const managed = isManagedUiMode()
   if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false
   const view = `workspace-${kind}`
   const parent = managed ? state.managedTeams.find(team => team.id === id) : listWorkspaces().find(workspace => workspace.id === id)
-  // A team's tab, only where its page shows it (managedTeamTabShown): its
-  // dependencies where its reader reviews them in it, its risk where they
-  // manage it and it has repositories to scan.
   if (!parent || !managedTeamTabShown(parent, state.managedSession, kind) || kind === 'dependencies' && !DEPENDENCY_TABS.has(tab)) return false
   if (managed && history && managedHistory.active) {
     return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab, pullReview } : {} }, state.managedTeams))
@@ -578,6 +508,8 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   return !isStaleLoad(gen)
 }
 
+// A team is a server-backed workspace: fetched on demand, never a local
+// workspace or persisted report bytes.
 export async function switchToManagedTeam(team, reportId = null, { history = true, deduplication = false } = {}) {
   if (!isManagedUiMode() || !team || !Array.isArray(team.reports)) return false
   if (history && managedHistory.active) return managedHistory.navigate(managedRouteForIds({ view: 'findings', teamId: team.id, reportId }, state.managedTeams))
@@ -586,9 +518,8 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   const hiddenReport = team.reports.find(r => r.id === reportId && r.visible === false)
   const viewSignal = currentViewSignal()
   const opened = reportId === null ? null : team.reports.find(r => r.id === reportId)
-  // The loading header replaces the previous view at once: no partially
-  // hydrated finding may stay interactive during the awaits, and a failed
-  // load goes Home rather than leave a partial view.
+  // No partially hydrated finding may stay interactive during the awaits, and
+  // a failed load goes Home rather than leave a partial view.
   closeSessionsExcept(new Set())
   clearReportSources()
   renderTriageLoading(reportId === null && !deduplication ? team.id : null)
@@ -596,23 +527,19 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   state.currentView = 'findings'
   clearLoadedReports()
   state.currentFile = opened?.filename ?? null
-  // Namespaced, in-memory workspace identity: all existing workspace lens
-  // rules apply, without registering a local workspace or sync subscription.
+  // In-memory workspace identity: workspace lens rules apply, with no local
+  // workspace or sync subscription.
   state.currentWorkspace = reportId === null ? `managed-team:${team.id}` : null
   state.currentManagedTeam = team.id
   state.currentManagedReport = reportId
-  // What will load, as the catalog names it, so a catalog that agrees finds
-  // nothing changed (managed-report-catalog.js); a link report's are known
-  // once they are in.
+  // As the catalog names them, so a catalog that agrees finds nothing changed.
   state.managedReports = deduplication ? []
     : reportId === null ? team.reports.filter(r => r.visible !== false).map(r => ({ id: r.id, filename: r.filename }))
       : opened.analyzer === LINKS_KIND ? [] : [{ id: opened.id, filename: opened.filename }]
   state.managedComments.clear()
   state.managedIssues.clear()
   state.managedReport = null
-  // The team's feed and annotations are asked for as its reports are. Its
-  // board is drawn from them without their findings' detail, the whole
-  // reports asked for beside them (managed-details.js).
+  // The board is drawn from `lite` reports, the whole ones asked for beside them.
   const preload = deduplication ? undefined : preloadManagedTeam(viewSignal)
   const details = deduplication ? null : fetchTeamReports(team.id, { reportId: hiddenReport?.id ?? null })
   void renderSidebar()
@@ -648,11 +575,8 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
     })
     if (isStaleLoad(gen)) return false
   }
-  // Every report is hydrated before the merged view becomes interactive:
-  // later edits route by the per-report ids stamped above, to a report that
-  // owns the finding. `readAnnotations` is the team feed's read
-  // (managed-feed.js, which knows its revision), else one of its own; the
-  // ids in `except` keep what they hold (replaceManagedReports).
+  // Every report is hydrated before the merged view becomes interactive, as
+  // later edits route by the per-report ids stamped above.
   const hydrate = async (signal, readAnnotations = createManagedAnnotationRead(state.currentManagedTeam, signal), except = undefined) => {
     const results = await Promise.all(findings.flatMap(entry => [
       hydrateManagedReportTriage(entry.id, { renderView: false, signal, readAnnotations, except }),
@@ -662,8 +586,7 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   }
   // A link report read as one of findings is read again for those it links.
   const annotations = selectedLink ? undefined : preload
-  // The board's folded copy is replaced by the whole reports once the view
-  // is shown (managed-details.js); details arriving sooner wait for that.
+  // The folded copy is replaced once the view is shown; details arriving sooner wait.
   const shown = Promise.withResolvers()
   let opening = null
   if (details) {
@@ -696,18 +619,12 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   return true
 }
 
-// What a view opens on (filters.js applyOpeningFilters) and the lens it is
-// read through: a later answer reopens it only while these are untouched.
+// A later answer reopens a view only while these are untouched.
 const OPENING_FIELDS = ['showRevalidation', 'upstreamOnly', 'revalidationDetailed', 'filterConfMin', 'filterConfMax', 'filterRevalidate', 'filterPartial', 'sortBy', 'severityMode']
 
-// The whole reports in place of a team board's copy, which left out rows App
-// mode doesn't show (common/managed/finding-detail.js `fold`): re-ingested,
-// the lens configured once all are in, the reader's filters kept — or, if
-// the `opening` ones stayed untouched throughout, the whole reports' own.
-// Findings the copy held keep their annotations (a reader's edits among
-// them); those it left out are hydrated from the annotations read as the
-// team opened, caught up since (managed-feed.js). The board is held inert
-// meanwhile (render.js); a failure once begun goes Home, as a failed load.
+// The whole reports in place of a team board's folded copy. The reader's
+// filters are kept unless untouched since opening; findings the copy held keep
+// their annotations. The board is inert meanwhile; a failure goes Home.
 async function replaceManagedReports(workspace, findings, { gen, hydrate, annotations, opening }) {
   const whole = new Map(workspace.map(entry => [entry.id, entry]))
   const entries = findings.map(entry => whole.get(entry.id))
@@ -736,19 +653,15 @@ async function replaceManagedReports(workspace, findings, { gen, hydrate, annota
   } finally {
     board?.removeAttribute('inert')
   }
-  // Left alone throughout, but for what the lens took of the whole reports.
   if (untouched && OPENING_FIELDS.every((key, index) => state[key] === settled[index])) applyOpeningFilters(getShownGroups())
   return true
 }
 
-// A team or report that failed to load leaves Home in place of its loading
-// view, telling why.
 async function failManagedTeamLoad(message) {
   await goHome({ history: false })
   showToast(message)
 }
 
-// The App lens a workspace's metadata asks for (workspace-app-load.js).
 function openAppLens() {
   state.showRevalidation = true
   state.upstreamOnly = false
@@ -756,10 +669,8 @@ function openAppLens() {
   configureReportRevalidation()
 }
 
-// Replace the view with every report of a local workspace merged. Each
-// report's repo URL rides its findings' `_repoFallback`, so there is no
-// global `state.repoUrl` (nor editable chip); reports gone from OPFS are
-// skipped.
+// Each report's repo URL rides its findings' `_repoFallback`, so there is no
+// global `state.repoUrl`; reports gone from OPFS are skipped.
 export async function switchToWorkspace(workspaceId) {
   if (isManagedUiMode()) return
   state.currentManagedTeam = null
@@ -768,11 +679,8 @@ export async function switchToWorkspace(workspaceId) {
   const ws = listWorkspaces().find((w) => w.id === workspaceId)
   if (!ws) return
   const gen = beginViewNavigation()
-  // Keep the target's sessions open (no re-subscribe per click; the
-  // trailing refreshSession updates their ids).
   closeSessionsExcept(new Set([workspaceId]))
   openFindingsView()
-  // Primes the workspace half of a deep link's location hint.
   void computeLinkHint('workspace', workspaceId)
   clearLoadedReports()
   state.currentFile = null
@@ -781,31 +689,22 @@ export async function switchToWorkspace(workspaceId) {
   state.currentLinks = null
   resetRepoAndGraph()
   setSecureItem(LAST_FILE_KEY, `ws:${workspaceId}`).catch(() => {})
-  // Clear the previous view while the empty workspace loads. Its header
-  // below still offers navigation to bundles when there are no findings.
   if (ws.reports.length === 0) showEmptyMainPane()
   const appToken = await workspaceAppCacheToken(ws)
   if (isStaleLoad(gen)) return
   let complete = true
-  // Every read starts at once and ingest walks them in workspace order, so
-  // the first findings don't wait for the slowest read; a failed read is
-  // null rather than a rejected batch.
+  // Every read starts at once, so the first findings don't wait for the slowest.
   const reads = ws.reports.map((name) => readFile(name).catch(() => null))
   let ingested = 0
   for (let i = 0; i < ws.reports.length; i++) {
     const content = await reads[i]
     if (isStaleLoad(gen)) return
     if (content === null) { complete = false; continue }
-    // A links file is a member with no findings to merge; its own row
-    // still opens it.
     if (parseLinkedFindings(content)) continue
-    // One paint for the whole workspace, not a graph/list pass per report.
     if (await ingestReport(ws.reports[i], content, gen, { renderView: false })) ingested++
     else complete = false
     if (isStaleLoad(gen)) return
   }
-  // Nothing painted (every member a links file, or unreadable): don't
-  // leave the previous view up.
   if (ingested === 0 && ws.reports.length > 0) showEmptyMainPane()
   if (complete && getWorkspaceAppMetadata(ws)?.appMode) openAppLens()
   const loadedReports = state.reports.slice()
@@ -814,20 +713,14 @@ export async function switchToWorkspace(workspaceId) {
     isCurrent: () => !isStaleLoad(gen) && state.currentWorkspace === workspaceId
       && ['findings', 'files'].includes(state.currentView),
   })
-  // Start the sidebar refresh with the completed snapshot, alongside the main
-  // view's first paint, without waiting for unrelated files to finish indexing.
   const sidebarRender = renderSidebar().catch((err) => console.warn('workspace sidebar:', err))
-  // What the WORKSPACE opens on, asked again now every member is in (each
-  // ingest asked it only of the first): nothing has touched the filters
-  // since that first member's reset.
+  // Asked again now every member is in (each ingest asked only of the first).
   if (ingested > 0) {
     applyOpeningFilters(getShownGroups())
     if (!(await renderAfterAnimationFrame(gen))) return
   } else renderEmptyWorkspace()
-  // Discover global links and derive metadata in the background. A cold
-  // counts cache must never delay opening this workspace or a finding link.
-  // Late promotion can update the opening defaults only while the user has
-  // left them alone; metadata still updates if they choose a different lens.
+  // In the background: a cold counts cache must never delay opening. Late
+  // promotion updates the opening defaults only while the user left them alone.
   const opening = OPENING_FIELDS.map((key) => state[key])
   void updateWorkspaceAppMetadata(ws, loadedReports, appToken, {
     complete,
@@ -841,16 +734,13 @@ export async function switchToWorkspace(workspaceId) {
       await renderAfterAnimationFrame(gen)
     },
   }).catch((err) => console.warn('workspace App metadata:', err))
-  // The sync session opens once every report is in (its id-set is built
-  // from them); refreshSession updates one kept open from before.
   triageSync.openSession(workspaceId)
   triageSync.refreshSession(workspaceId)
   openPresence(workspaceId)
   await sidebarRender
 }
 
-// Remote deletes, each best-effort ('not-found' is fine: a peer already
-// dropped it) and BEFORE the local one, so an auto-download can't re-pull
+// Best-effort and BEFORE the local delete, so an auto-download can't re-pull
 // through a remaining tag. False once a newer navigation took over.
 async function deleteFromRemotes(workspaceIds, gen, what, remove) {
   for (const wsId of workspaceIds) {
@@ -867,25 +757,19 @@ async function deleteFromRemotes(workspaceIds, gen, what, remove) {
   return true
 }
 
-// The 'wipe' choice: drop triage no remaining report reaches. A failure
-// leaves the orphans for the next prune; the removal already landed.
 async function pruneOrphans() {
   try { await pruneOrphanTriage() }
   catch (err) { console.warn('Skipped orphan-triage GC:', err) }
 }
 
-// Remove the current file from OPFS and every workspace listing it (so no
-// export or other machine resurrects it), and close the view. `triage`
-// 'wipe' also prunes orphaned triage ('keep' leaves it for a re-import);
-// `deleteFromRemoteWorkspaceIds` are the workspaces whose remote holds the
-// report (the sidebar's `isInRemoteOrCached`). Re-checks the generation
-// after every await, so a switch landing meanwhile keeps its view.
+// Also from every workspace listing it, so no export or other machine
+// resurrects it. `triage: 'wipe'` prunes orphaned triage.
 export async function deleteCurrent({ triage = 'keep', deleteFromRemoteWorkspaceIds = [] } = {}) {
   if (!state.currentFile) return
   const gen = beginViewNavigation()
   const name = state.currentFile
-  // Name-scoped and synchronous, so before any await: a stale bail must not
-  // leave a repo URL that resurfaces on a same-name re-import.
+  // Before any await: a stale bail must not leave a repo URL that resurfaces
+  // on a same-name re-import.
   removeCount(name)
   saveRepoUrlFor(name, '')
   if (!await deleteFromRemotes(deleteFromRemoteWorkspaceIds, gen, `'${name}'`, (wsId) => deletePresence(wsId, name))) return
@@ -898,9 +782,7 @@ export async function deleteCurrent({ triage = 'keep', deleteFromRemoteWorkspace
   await renderSidebar()
 }
 
-// Clear every in-memory view state and paint the empty welcome surface —
-// for goHome, deleteCurrent and leaveWorkspace alike. Navigation and sync
-// sessions are the callers' (each orders them with its own operations).
+// Navigation and sync sessions are the callers' to order with their own operations.
 function clearActiveView({ forgetLastView = true } = {}) {
   resetBundleTerminal()
   state.currentManagedTeam = null
@@ -944,20 +826,16 @@ function clearActiveView({ forgetLastView = true } = {}) {
   showEmptyMainPane()
 }
 
-// Leave the current surface when the managed server's UI mode changes, as
-// one operation: the generation bump stops in-flight loads from putting the
-// old view back, closing sessions stops local triage updates during the
-// landing paint, and the last-view pointer goes so local mode can't restore
-// the managed report (cold-start detection passes forgetLastView: false).
+// One operation: in-flight loads can't put the old view back, local triage
+// updates stop during the landing paint, and the last-view pointer goes.
 export function resetForClientModeTransition(options) {
   beginViewNavigation()
   closeSessionsExcept(new Set())
   clearActiveView(options)
 }
 
-// Back to the welcome surface (the sidebar wordmark), stored data left as
-// it is. Invalidates in-flight loads and closes the view's sync sessions,
-// which would otherwise echo edits to a chain nothing shows.
+// Closes the view's sync sessions, which would otherwise echo edits to a
+// chain nothing shows.
 export async function goHome({ history = true } = {}) {
   if (history && isManagedUiMode() && managedHistory.active) return managedHistory.navigate({ view: 'home' })
   beginViewNavigation()
@@ -967,9 +845,7 @@ export async function goHome({ history = true } = {}) {
   return true
 }
 
-// deleteCurrent for the selected bundle: its bytes, its workspace
-// listings, its hash-index entries (the "Code →" lookups), the panel
-// selection and a last-view pointer naming it.
+// deleteCurrent for the selected bundle.
 export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } = {}) {
   if (!state.selectedBundle) return
   const gen = beginViewNavigation()
@@ -998,19 +874,14 @@ export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } 
   await renderSidebar()
 }
 
-// Leave a workspace from THIS browser: its entry and persisted triage base
-// go (`onWorkspaceDeleted`); its reports stay ('detach', back to the
-// unfiled bucket) or go with their counts and repo URLs ('delete', then
-// `triage: 'wipe'` prunes orphaned triage). The server's chain is
-// untouched. The view is cleared if it showed the workspace, or — deleting
-// — one of its reports.
+// From THIS browser only: the server's chain is untouched. Its reports stay
+// ('detach') or go with their counts and repo URLs ('delete').
 export async function leaveWorkspace(workspaceId, mode = 'detach', { triage = 'keep' } = {}) {
   const ws = listWorkspaces().find((w) => w.id === workspaceId)
   if (!ws) return
   beginViewNavigation()
   const reports = Array.isArray(ws.reports) ? [...ws.reports] : []
-  // Before the entry goes, so the save loop can't emit a doomed save
-  // against a chain about to vanish.
+  // Before the entry goes, so no doomed save targets a vanishing chain.
   triageSync.closeSession(workspaceId)
   closePresence(workspaceId)
   if (mode === 'delete') {
@@ -1032,55 +903,43 @@ export async function leaveWorkspace(workspaceId, mode = 'detach', { triage = 'k
   await renderSidebar()
 }
 
-// Parse + store one report, no OPFS: for switchToFile, the workspace and
-// team loads, and the headless print flow (`window.__loadFile`), which
-// calls it repeatedly to merge inputs. `gen` (see isStaleLoad) is
-// re-checked after every await.
+// Parse + store one report, no OPFS. `gen` (see isStaleLoad) is re-checked
+// after every await.
 async function ingestReport(name, content, gen = null, { renderView = true, managedReportId = null, managedRepo = null, managedOpensAsApp = false, keepFilters = false, keepLens = false } = {}) {
   const stale = () => isStale(gen)
   try {
-    // Finish both hints before rendering the Link button. Copy remains
-    // synchronous inside its click handler, including on a cold load.
+    // Before rendering the Link button, so Copy stays synchronous in its click handler.
     await Promise.all([
       computeLinkHint('report', name),
       computeLinkHint('workspace', state.currentWorkspace || state.currentReportWorkspace),
     ])
     if (stale()) return
-    // Stored triage is awaited before the first render shows marks.
     await ensureTriageLoaded()
     if (stale()) return
-    // Managed responses are already parsed. Clone before stamping IDs so the
-    // session's cached report remains independent of the active view.
+    // Managed responses are already parsed: clone before stamping IDs, so the
+    // session's cached report stays independent of the active view.
     const { data, reason } = managedReportId === null
       ? isManagedUiMode() ? readManagedReport(content, name) : readReport(content)
       : { data: structuredClone(content), reason: null }
     if (!data) throw new Error(reason)
-    // The first report of the view gates the filter reset below.
     const isFirst = state.reports.length === 0
-    // `findings` or, for an already deduplicated report, `groups`
-    // (reportEntries). Ids are derived for findings lacking one BEFORE
-    // grouping, so imports dedupe and keep triage across reloads; in place.
+    // Ids are derived BEFORE grouping, so imports dedupe and keep triage across reloads.
     const rawEntries = reportEntries(data) ?? []
     const rawFindings = rawEntries.flatMap(toGroup)
     await backfillFindingIds(rawFindings)
     if (stale()) return
-    // The producers whose own pass judged something in this document, per
-    // producer (a re-imported export mixes a revalidated analysis with
-    // imports no pass saw): an unstamped import rides `revalidation` in the
-    // outcome filter only where its producer judged nothing
-    // (filters.js filterRevalidateKind).
+    // Per producer, as a re-imported export mixes a revalidated analysis with
+    // imports no pass saw (filters.js filterRevalidateKind).
     const judgedSources = new Set(rawFindings
       .filter(hasRevalidateStamp)
       .map((f) => f.source ?? data.source ?? null))
-    // The repo each finding's links resolve against (`state.repoUrl` can't
-    // hold N reports'): a report-level `repo.github` declaration (slug
-    // form), outranking the URL typed for it; a managed assignment, even an
-    // unassigned one, overrides the embedded one. With it, the
-    // `directory` its tree sits in (fileUrl's path prefix).
+    // A report-level `repo.github` outranks the URL typed for it; a managed
+    // assignment, even an unassigned one, overrides the embedded one.
     const reportRepo = managedRepo ?? data?.repo
     const declaredRepo = reportRepoGithub({ repo: reportRepo })
     const repoFallback = declaredRepo ?? (managedReportId == null ? loadRepoUrlFor(name) : '')
     const repoDir = repoDirectory(reportRepo)
+    const repoCommit = reportCommit(data, declaredRepo)
     // Report boundaries and every original copy are kept: workspace grouping
     // depends on the App lens.
     const depsDirectory = dependencyDirectory([{ groups: rawEntries.map(toGroup), tree: data.tree, treeDependencies: data.treeDependencies }])
@@ -1095,32 +954,22 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
           _id: state.nextFindingId++,
           _repoFallback: repoFallback,
           _repoDirectory: repoDir,
-          _repoCommit: reportCommit(data, declaredRepo),
+          _repoCommit: repoCommit,
           _reportName: name,
           _depsDirectory: depsDirectory,
           _managedReportId: managedReportId,
-          // The bundles the analyzer ran against, for "Code →" lookups.
           _bundleHashes: data.bundleHashes ?? [],
-          // Whether its team report opens as an App view on its own, by its
-          // rows or as a manager switched it, as the server told it beside the
-          // report (common/managed/team-app.js): its team then counts the
-          // finding as covered (common/finding-filters.js confirmedCoverage).
-          // Never one its content wrote, and none outside managed mode.
+          // As the server told it beside the report, never as its content
+          // wrote; its team then counts the finding as covered.
           _opensAsApp: managedReportId !== null && managedOpensAsApp === true,
         }
         inheritReportMeta(filled, data)
-        // The PRODUCER (a `source` marker, or null for DeepView's own dump):
-        // the finding's own marker first (a re-imported export stamps them
-        // per finding), else its report's — as the markdown writer's
-        // `sourceReader` reads it.
+        // The PRODUCER (null for DeepView's own dump): a re-imported export
+        // stamps it per finding.
         filled._source = filled.source ?? data.source ?? null
-        // The LAYER, settled once from the producer; a field the finding
-        // arrived with is kept.
         if (!('isApp' in filled)) filled.isApp = isAppFinding(filled, filled._source)
         filled._sourcePass = judgedSources.has(filled._source)
-        // The analyzer filter's value: the producer, else a native dump's
-        // `type`, else null (the "no analyzer" bucket).
-        filled._analyzer = filled._source ?? (filled.type ?? null)
+        filled._analyzer = filled._source ?? filled.type ?? null
         stamped.push(filled)
       }
       groups.push(stamped)
@@ -1128,18 +977,13 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
     stampSecurityGroups(groups)
     state.reports.push({
       type: data.type || 'analysis',
-      // Set by the markdown parsers; render.js titles an all-MD view by it.
       source: data.source ?? null,
       fileName: name,
       _managedReportId: managedReportId,
       groups,
-      // The report-level repo slug, or null; the header prefers it.
       repo: declaredRepo,
-      // Per-file imports / exports / hashes (the "Tree" tab).
       tree: data.tree ?? null,
-      // A team's report tells in its place how many files it holds and the
-      // dependency directory it names; the tree is asked for once its graph
-      // or Files shows (managed-trees.js).
+      // A team's report holds counts in place of its tree, asked for once shown.
       treeFiles: data.treeFiles ?? null,
       treeDependencies: data.treeDependencies ?? null,
       bundleHashes: data.bundleHashes ?? [],
@@ -1147,16 +991,10 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
     configureDepsDir(state.reports)
     if (stampUpstreamFindings(state.reports)) clearMergedGroups()
     state.revalidateConflicts = getRevalidationConflicts()
-    // The lens is restored / disabled before the opening filters are derived
-    // (leaving a conflicted workspace for one of its reports included) —
-    // except under `keepLens`: a team board's folded copy, whose left-out
-    // rows might say otherwise (render.js), and the whole reports replacing
-    // it, configured once all are in.
+    // The lens is set before the opening filters are derived, except under
+    // `keepLens` (a folded copy, whose left-out rows might say otherwise).
     configureReportRevalidation({ held: keepLens })
-    // A view's reports ingested again, whole, keep the filters its reader
-    // set. Otherwise the set opens on an auto-tuned floor, or Confirmed,
-    // over the rows the view SHOWS; a workspace asks again once all its
-    // members are in.
+    // Opening filters are tuned over the rows the view SHOWS.
     if (isFirst && !keepFilters) {
       resetFilters()
       applyOpeningFilters(getShownGroups())
@@ -1168,28 +1006,22 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
   }
 }
 
-// Headless entry point (the `print` command, src/print.js): parse and
-// render a report in-process, resolving once it has rendered. Repeated
-// calls accumulate.
+// Headless entry point for the `print` command; repeated calls accumulate.
 window.__loadFile = (name, content) => ingestReport(name, content)
 
-// Headless filter override, applied by `print` after every report loads:
-// `severities` an array (empty clears; null/undefined leaves it).
+// `severities`: an array (empty clears; null/undefined leaves it).
 window.__setFilters = ({ severities, confMin } = {}) => {
-  if (severities !== undefined && severities !== null) state.filterSeverities = new Set(severities)
+  if (severities != null) state.filterSeverities = new Set(severities)
   if (confMin !== undefined) state.filterConfMin = confMin
   render()
 }
 
-// Esc leaves fullscreen, as the toolbar's button does.
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('report-fullscreen')) {
     document.body.classList.remove('report-fullscreen')
   }
 })
 
-// Drops anywhere route through addFiles; the drop zone's own handler adds
-// its hover affordance.
 document.addEventListener('dragover', (e) => e.preventDefault())
 document.addEventListener('drop', (e) => {
   e.preventDefault()
@@ -1208,10 +1040,9 @@ dropZone.addEventListener('drop', (e) => {
   addFiles(e.dataTransfer.files)
 })
 
-// Only the `.drop-prompt-action` button opens the picker: the empty
-// surface around it is a window drag handle in WCO mode. The hidden input
-// is made on first use; its value is reset after each change so the same
-// file can be picked again.
+// Only the `.drop-prompt-action` button opens the picker: the surface around
+// it is a window drag handle in WCO mode. The value is reset after each change
+// so the same file can be picked again.
 let filePickerInput = null
 function openFilePicker() {
   if (isManagedUiMode()) return
@@ -1231,13 +1062,11 @@ function openFilePicker() {
   }
   filePickerInput.click()
 }
-// Delegated on the drop zone, so it survives the prompt's re-renders.
 dropZone.addEventListener('click', (e) => {
   const managedPage = e.target.closest('[data-managed-page]')
   if (managedPage) { void navigateToAdminPage(managedPage.dataset.managedPage); return }
   if (e.target.closest('[data-managed-login]')) { void managedLogin(state.managed?.loginPath); return }
-  // A team card's link, the route it names opened here; held with a key, it
-  // opens as the browser would, in another tab or window.
+  // Held with a key, a team card's link opens as the browser would.
   const link = e.target.closest('a[data-team-card-link]')
   if (link) {
     const route = plainClick(e) && managedHistory?.active ? parseManagedRoute(new URL(link.href)) : null

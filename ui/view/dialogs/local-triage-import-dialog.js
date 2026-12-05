@@ -10,7 +10,7 @@ class LocalTriageImportDialog extends ConfirmationDialog {
   }
 
   confirmationResult(confirmed) {
-    return { confirmed: confirmed && this.matched > 0 && !this.signal?.aborted }
+    return super.confirmationResult(confirmed && this.matched > 0)
   }
 
   render() {

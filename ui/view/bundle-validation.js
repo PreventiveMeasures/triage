@@ -1,6 +1,5 @@
-// A managed Stasis bundle's validation (server-managed/bundle-validation.ts,
-// Stasis's own) as a line of its Overview's facts (render-bundle.js), with its
-// Validate button and its details: its last one asked once and kept a while.
+// A managed Stasis bundle's validation as a line of its Overview's facts, with its
+// Validate button and details; the last one asked once and kept a while.
 import { FILE_REASONS, LOCKFILE_ERRORS, OWN_REASONS, noteOf } from '@exodus/stasis/validate-notes'
 import { html, nothing, svg } from 'lit'
 import { state } from '#client/index.js'
@@ -8,24 +7,18 @@ import { fetchBundleValidation, runBundleValidation } from './client-managed.js'
 import { icon } from './repository-tiles.js'
 import { KEEP_MS, aborted, heldAnswers } from './server-asks.js'
 
-// By bundle, where it is, and session; the bundles whose details are open.
 const validations = heldAnswers(state)
 
-// A bundle as what is held of it is named: by where it is too, as its own
-// code is checked there.
+// Keyed by where the bundle is stored too, as its own code is checked there.
 const keyOf = bundle => `${bundle.managedId}\0${bundle.repoId ?? ''}\0${bundle.repoDirectory ?? ''}`
 const STATUSES = new Set(['valid', 'invalid', 'incomplete'])
 
-// A server's validation as it is shown, none where it isn't one.
 const checkedValidation = told => STATUSES.has(told?.status) ? told : null
 
-// Bundle `bundle`'s validation as held (heldAnswers), its `validation` null
-// for none yet; held as it is while one is made (`running`), `runError`
-// where that failed.
+// `validation` is null for none yet; held as it is while one is made (`running`).
 const bundleValidation = bundle => validations.ask(keyOf(bundle), () => fetchBundleValidation(bundle.managedId),
   told => ({ validation: checkedValidation(told?.validation) }), { fresh: entry => entry.running || Date.now() < entry.until })
 
-// Bundle `bundle` validated anew, held as it is made and once it is.
 async function validate(bundle) {
   const held = validations.current()
   const key = keyOf(bundle)
@@ -49,23 +42,18 @@ const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // Why own code wasn't checked: Stasis's reasons, and the app's own where its reader may read only part of its repository.
 const OWN_UNCHECKED = { ...OWN_REASONS, 'no-access': 'you may read only part of its repository' }
 const STATUS_LABELS = { valid: 'Valid', invalid: 'Invalid', incomplete: 'Incomplete' }
-// The tone a validation's, a package's or a file's state is shown in.
 const TONE = { valid: 'passed', invalid: 'failed', incomplete: 'wanted', unverified: 'wanted', differs: 'failed', unexpected: 'failed' }
 const SAID = [['differs', 'differ'], ['unexpected', 'unexpected'], ['unverified', 'unverified']]
 // What fails packages apart from their files.
 const PACKAGES_SAID = [['lockFailures', 'failing its lockfile', 'failing their lockfile'], ['misplaced', 'installed where another is', 'installed where others are']]
 
 const when = time => time === null ? '' : new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-// What a validation says beside its state: what fails it and what it left
-// unverified, of how many files.
 function said({ counts, own }) {
   const told = SAID.filter(([kind]) => counts[kind]).map(([kind, word]) => `${counts[kind].toLocaleString('en-US')} ${word}`)
   const packages = PACKAGES_SAID.filter(([kind]) => counts[kind]).map(([kind, one, more]) => `${plural(counts[kind], 'package')} ${counts[kind] === 1 ? one : more}`)
   return `${told.length > 0 ? `${told.join(', ')}, of ` : ''}${plural(counts.files, 'file')}${packages.map(text => `; ${text}`).join('')}${own.checked ? '' : '; own code not checked'}`
 }
 
-// A package as its row tells it: its name and version, its state, and what
-// Stasis notes of it, its paths as code.
 function packageRow(pkg) {
   const note = noteOf(pkg).map(part => typeof part === 'string' ? part : html`<code>${part.path}</code>`)
   return html`<li class="bundle-validation-row"><span class="team-deps-name">${pkg.name}<span class="team-deps-version">@${pkg.version}</span></span>
@@ -92,10 +80,8 @@ function details(validation) {
   </div>`
 }
 
-// The Overview's line for `entry`, a managed Stasis bundle, as a fact of its
-// list (`<dt>`, `<dd>`): its last validation's state and what it says, its
-// Validate button, and its details; nothing for another, or while it is
-// first read. `onChange` is called as what it tells changes (render.js render).
+// The Overview's `<dt>`/`<dd>` for a managed Stasis bundle; nothing for another, or
+// while first read. `onChange` is called as what it tells changes.
 export function bundleValidationFact(entry, onChange) {
   if (!entry?.managedId || entry.kind !== 'stasis' || !state.managedSession || state.managedSession.publicShare) return nothing
   validations.changed = onChange

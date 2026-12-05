@@ -1,22 +1,8 @@
-// A header tab strip (dialogs/dialog-tabs.css), for the dialogs (re-exported
-// by their shared.js) and for a page drawing tabs as theirs are
-// (team-dependencies.js).
 import { html, nothing } from 'lit'
 
-// For a dialog opening on more than one thing — the workspace export's two
-// exports, the report export's download and print: `role="tablist"` chrome
-// and its keyboard contract, arrows walking the strip (wrapping) with
-// selection following focus.
-//
-//   tabs     [{ id, label, icon? }] in strip order
-//   current  the selected id
-//   prefix   ids are `${prefix}-tab-${id}`, panels `${prefix}-panel-${id}`
-//            (the caller labels its panel with the same pair)
-//   select   called with the id to open
-//   disabled locks the tabs that are not open (mid-export, say)
-//
-// The host re-renders on `select`, so the focus waits a frame for the
-// roving tabindex to land.
+// A `role="tablist"` header strip (dialogs/dialog-tabs.css): arrows walk it,
+// wrapping, with selection following focus. Tab ids are `${prefix}-tab-${id}`,
+// panels `${prefix}-panel-${id}`; `disabled` locks the tabs not open.
 export function dialogTabs({ tabs, current, prefix, select, disabled = false }) {
   const onKeydown = (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
@@ -27,6 +13,7 @@ export function dialogTabs({ tabs, current, prefix, select, disabled = false }) 
     if (!next || next.id === current) return
     const list = e.currentTarget
     select(next.id)
+    // The host re-renders on `select`: wait a frame for the roving tabindex.
     requestAnimationFrame(() => list.querySelector(`#${prefix}-tab-${next.id}`)?.focus())
   }
   return html`

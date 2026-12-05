@@ -28,7 +28,7 @@ export function layoutDependencyLayers(nodes, importsOf, roots, { width = 900, r
   const ordered = [...groups.keys()].toSorted((a, b) => (a ?? Infinity) - (b ?? Infinity))
   const bytes = (node) => Number.isFinite(node.size) && node.size > 0 ? node.size : 0
   for (const level of ordered) {
-    const members = groups.get(level).slice()
+    const members = groups.get(level)
     // Keep children near their preceding-level parents to reduce crossings.
     const centers = new Map(members.map((n) => {
       const ps = parents.get(n.id).map((id) => rects.get(id)).filter((p) => p && level !== null && p.level === level - 1)

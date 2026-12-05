@@ -70,7 +70,7 @@ button[aria-pressed='true'] .track {
 }
 /* App shares a frame with its adjacent detail/upstream buttons. */
 :host([borderless]) :is(button, .checkbox-mode) { height: 100%; border: 0; border-radius: 0; }
-/* Preserve the treemap header's original compact switch dimensions. */
+/* The treemap header's compact switch. */
 :host([compact]) {
   --switch-track-width: 22px;
   --switch-track-height: 12px;

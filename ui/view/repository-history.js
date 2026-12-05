@@ -1,10 +1,6 @@
-// The code viewer's Commits (render-bundle.js): a repository's commits as
-// `git log --oneline --decorate --graph [--all]` lists them, every branch's
-// or those not merged (the revision's alone where every branch needs the
-// reader's GitHub sign-in), or a directory's, in a line. One line a commit:
-// its short id, refs, subject, author and time, beside its graph
-// (history-graph.js). Read with the reader's own GitHub access
-// (GET /api/admin/repositories/history).
+// The code viewer's Commits: a repository's commits as `git log --oneline
+// --decorate --graph [--all]` lists them, every branch's or those not merged
+// (the revision's alone where every branch needs the reader's GitHub sign-in).
 import { LitElement, html, nothing, svg } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { styleMap } from './style-map.js'
@@ -90,11 +86,9 @@ function historyRead(key, ask, settle) {
   })
 }
 
-// Every branch's history read again afresh for the commit shown, its
-// branches read now rather than as the server kept them: the one held shown
-// meanwhile (`refreshing`), and kept where that read fails; once per commit
-// shown, and once more where the server answered as it kept them, when it
-// may read them again (`retryIn`, `retryAt`).
+// Every branch's history read again afresh for the commit shown, the one held
+// shown meanwhile and kept where that read fails; once per commit shown, and
+// once more where the server answered as it kept them (`retryIn`).
 function refreshHistory(key, held, ask, settle, commit) {
   const sought = held.sought
   held.sought = new Set(sought).add(commit)
@@ -116,11 +110,9 @@ function refreshHistory(key, held, ask, settle, commit) {
   })
 }
 
-// A whole repository's history read on (`settle`, as each page is read):
-// the unread branches now naming a listed commit join the branches, and the
-// next page reads on from the parents not listed and the branches not read,
-// the newest first (a parent by its child's time), ALL_STARTS at most, none
-// twice (repository-history.ts historyFrom).
+// As each page of a whole repository's history is read, the next reads on
+// from the parents not listed and the branches not read, the newest first
+// (a parent by its child's time), ALL_STARTS at most, none twice.
 function settleFrontier(entry) {
   const listed = new Set(entry.commits.map(commit => commit.sha))
   entry.branches = [...entry.branches, ...entry.unread.flatMap(({ name, sha }) => listed.has(sha) ? [{ name, sha }] : [])]
@@ -171,11 +163,9 @@ function checked(answer) {
   return { ...answer, commits, unread, pulls, openPulls }
 }
 
-// The branches not merged of those read: the commits the default branch's
-// `tip` doesn't reach, a squash merge reaching its pull request's
-// (plantedCommits), as `git log --all --not <tip>` lists them. Only those
-// newer than the oldest of the tip's own line read: one older may be merged
-// where the default branch isn't read yet.
+// The commits the default branch's `tip` doesn't reach, as `git log --all
+// --not <tip>` lists them; only those newer than the oldest of the tip's own
+// line read, as one older may be merged where the default branch isn't read yet.
 export function unmergedCommits(commits, pulls, tip) {
   const planted = plantedCommits(commits, pulls)
   const bySha = new Map(planted.map(commit => [commit.sha, commit]))
@@ -314,10 +304,8 @@ function refChips(refs, color, revision, github) {
     ? html`<span class="history-ref is-more" data-tooltip=${rest.map(ref => ref.name).join(', ')}>+${rest.length}</span>` : nothing}</span>`
 }
 
-// The history of the directory `repository` shows in `mode`
-// (RepositoryHistory.mode): its `entry` (historyRead), the `key` it is held
-// by, and `more`, reading its next page. Unmerged reads every branch's;
-// every branch's refused for want of a sign-in, the revision's.
+// The history `repository` shows in `mode`; every branch's refused for want
+// of a sign-in falls back to the revision's.
 function readHistory(repository, mode) {
   const { repoId, commit, path } = repository
   const every = mode === 'all' || mode === 'unmerged'
@@ -353,9 +341,6 @@ export function rereadHistory(key) {
   repaint()
 }
 
-// The tab's body, for the directory shown (`repository`, an entry's), its
-// repository's full name (`repo`, repository-code.js repositoryFullName,
-// once known) and branches and tags (`refs`, repositoryRefs).
 class RepositoryHistory extends Shown {
   static properties = { refs: { attribute: false } }
 
@@ -372,9 +357,6 @@ class RepositoryHistory extends Shown {
     this.watchMore(() => this._mode !== 'unmerged')
   }
 
-  // What it lists: a directory's commits ('path'), every branch's ('all'),
-  // every branch's not merged ('unmerged'), or, where every branch's needs a
-  // sign-in, the revision's ('revision').
   mode() {
     const { repoId, path } = this.repository
     if (path) return 'path'
@@ -386,9 +368,7 @@ class RepositoryHistory extends Shown {
     return readHistory(this.repository, mode)
   }
 
-  // The graph of what it holds, the squashed pull requests planted as the
-  // branches they were, or of its branches not merged, laid out again only
-  // as that changes.
+  // Laid out again only as what it draws changes.
   layout(mode, entry, defaultBranch) {
     const drawn = this._drawn
     if (drawn?.commits === entry.commits && drawn.pulls === entry.pulls && drawn.mode === mode && drawn.defaultBranch === defaultBranch) return drawn.layout
@@ -415,9 +395,8 @@ class RepositoryHistory extends Shown {
     navigateToRepositoryCode({ repoId, repo, path, commit: commit.sha, bundleTab: 'commits', ...ref ? { revision: { kind: ref.kind, name: ref.name } } : {} })
   }
 
-  // Up and down move between lines' buttons, Home and End to the first's and
-  // the last's; left and right along a line, through its links on GitHub and
-  // its button. Whichever is reached is the list's one stop for Tab.
+  // Up / down / Home / End move between lines' buttons, left and right along
+  // a line; whichever is reached is the list's one stop for Tab.
   keydown(event) {
     const lines = [...this.querySelectorAll('.history-row')]
     const line = event.target.closest('.history-row')
@@ -465,8 +444,6 @@ class RepositoryHistory extends Shown {
     const revision = shownRevision(this.repository, this.refs)
     const named = historyRefs(entry, defaultBranch)
     const focused = Math.max(0, layout.rows.findIndex(row => row.commit.sha === shown))
-    // A line's links on GitHub reached by keys along it (keydown); the rest
-    // of it, its button, named by its subject, opening its code.
     const github = githubOf(this.repo ?? this.repository.repo)
     return html`<div class="history-scroll">
       ${mode === 'all' && !entry.refreshing && !(entry.retryAt > Date.now()) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">

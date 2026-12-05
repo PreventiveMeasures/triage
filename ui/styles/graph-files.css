@@ -1,8 +1,5 @@
-/* Files tab: a card per file (imports / imported-by / exports / hashes);
-   import names link to their file's card. */
 .tree-view { display: flex; flex-direction: column; gap: .75rem; }
 
-/* Glass cards: a file's, the table's list and its details panel. */
 .tree-file,
 .tree-table-list,
 .tree-table-details {
@@ -24,9 +21,8 @@
 
 .tree-hashes { font-size: .65rem; color: var(--muted); margin-bottom: .35rem; word-break: break-all; }
 
-/* Open-in-bundle-source pill for a file whose sha512 matches a parsed
-   bundle, as `.finding-code-btn`. `vertical-align: middle` for the details
-   header, a plain block where baseline would drop it below the name. */
+/* As `.finding-code-btn`. `vertical-align: middle` for the details header, a
+   plain block where baseline would drop it below the name. */
 .tree-code-btn {
   display: inline-flex; align-items: center;
   vertical-align: middle;
@@ -63,8 +59,6 @@
   vertical-align: top;
 }
 
-/* The Files tab's own narrow toolbar: view-mode buttons and search, without
-   the findings filters. */
 .tree-toolbar {
   display: flex; gap: .75rem; flex-wrap: wrap; align-items: center;
   margin-bottom: .75rem;
@@ -107,8 +101,7 @@
 .tree-view-table.with-details { max-width: 2000px; }
 .tree-view-table.with-details > .tree-toolbar { max-width: 1200px; }
 
-/* Table mode: compact one-line rows, a details column when a file is
-   selected, as `.findings-table-layout`. */
+/* Table mode, laid out as `.findings-table-layout`. */
 .tree-view-table { display: flex; flex-direction: column; gap: .5rem; }
 
 .tree-table-layout {
@@ -161,7 +154,6 @@
   &.clean .tree-table-name { color: var(--muted); }
 }
 
-/* Size chip in the list header and the details panel. */
 .tree-file-header .tree-file-size,
 .tree-detail-name .tree-detail-size {
   color: var(--muted);

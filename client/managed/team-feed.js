@@ -9,11 +9,9 @@ function wait(ms, signal) {
   })
 }
 
-// Fetch preserves the public-share header and never puts a capability in a
-// URL. Reconnection confirms the catalog version and invalidates annotations,
-// so no replay cursor or instance affinity is needed. The caller owns the
-// subscription's lifetime; `onDrop` is told each connection ended, whatever
-// ended it, before any other is made.
+// Uses fetch so the public-share header is sent and no capability goes in a URL.
+// A reconnect confirms the catalog version and invalidates annotations, so no
+// replay cursor is needed; `onDrop` hears of each drop before reconnecting.
 export async function watchTeamFeed(teamId, { signal, onUpdate, onTeams, onClose, onDrop, reportId = null }) {
   if (getPreviewRole()) return
   let backoff = 1_000
@@ -21,10 +19,9 @@ export async function watchTeamFeed(teamId, { signal, onUpdate, onTeams, onClose
     requestSignal.throwIfAborted()
     if (event === 'close') { await onClose(); return false }
     if (event === 'triage' || event === 'teams') {
-      // Refresh requests share this connection's watchdog, not just the view's
-      // lifetime, so a stalled read cannot prevent the reconnect loop. Each
-      // event's opaque revision, where it tells one (a focused team's triage
-      // as its annotations answer it), lets the view skip a read it holds.
+      // Refreshes use this connection's watchdog so a stalled read can't block
+      // reconnecting. An event's opaque revision, when given, lets the view
+      // skip a read it already holds.
       let revision = null
       try { const parsed = JSON.parse(data); if (typeof parsed?.revision === 'string') revision = parsed.revision } catch {}
       if (await (event === 'teams' ? onTeams?.(requestSignal, revision) : onUpdate(requestSignal, revision)) === false) throw new Error('Team refresh failed')

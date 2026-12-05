@@ -33,11 +33,11 @@ function readFile(file) {
     try {
       parsed = JSON.parse(reader.result)
     } catch (err) {
-      showDropError(`Failed to parse JSON: ${err.message}`)
+      dropError.textContent = `Failed to parse JSON: ${err.message}`
       return
     }
     if (!isDeepfixLog(parsed)) {
-      showDropError('Unsupported format. Expected a deepfix log: { "file": [...entries] }')
+      dropError.textContent = 'Unsupported format. Expected a deepfix log: { "file": [...entries] }'
       return
     }
     currentData = parsed
@@ -49,8 +49,6 @@ function readFile(file) {
   }
   reader.readAsText(file)
 }
-
-function showDropError(msg) { dropError.textContent = msg }
 
 // An object of arrays of entries, the first entry found having a string
 // `type`; all empty is still a (degenerate) log.
@@ -89,8 +87,8 @@ function toolResultPreview(content) {
   if (typeof content === 'string') return firstLine(content)
   if (Array.isArray(content)) {
     // Anthropic tool_result content: [{ type: 'text', text: '...' }]
-    const first = content.find((b) => b && b.type === 'text')
-    if (first && typeof first.text === 'string') return firstLine(first.text)
+    const first = content.find((b) => b?.type === 'text')
+    if (typeof first?.text === 'string') return firstLine(first.text)
     return `${content.length} block${content.length === 1 ? '' : 's'}`
   }
   return firstLine(stringifyJSON(content))
@@ -105,27 +103,18 @@ function toolResultText(content) {
   return stringifyJSON(content)
 }
 
-// Extract a flat list of renderable blocks from an entry.
-//   kind: 'text' | 'tool_use' | 'tool_result' | 'thinking' | 'summary' | 'system' | 'unknown'
+// An entry's renderable blocks, of kind 'text' | 'tool_use' | 'tool_result' |
+// 'thinking' | 'summary' | 'system' | 'unknown'.
 function blocksOf(entry) {
-  const out = []
-  if (entry.type === 'summary') {
-    if (entry.summary) out.push({ kind: 'summary', text: String(entry.summary) })
-    return out
-  }
+  if (entry.type === 'summary') return entry.summary ? [{ kind: 'summary', text: String(entry.summary) }] : []
   if (entry.type === 'system') {
-    if (entry.content) out.push({ kind: 'system', text: String(entry.content) })
-    else if (entry.message) out.push({ kind: 'system', text: stringifyJSON(entry.message) })
-    return out
+    if (entry.content) return [{ kind: 'system', text: String(entry.content) }]
+    return entry.message ? [{ kind: 'system', text: stringifyJSON(entry.message) }] : []
   }
-  const msg = entry.message
-  if (!msg) return out
-  const content = msg.content
-  if (typeof content === 'string') {
-    out.push({ kind: 'text', text: content })
-    return out
-  }
-  if (!Array.isArray(content)) return out
+  const content = entry.message?.content
+  if (typeof content === 'string') return [{ kind: 'text', text: content }]
+  if (!Array.isArray(content)) return []
+  const out = []
   for (const b of content) {
     if (!b || typeof b !== 'object') continue
     if (b.type === 'text' && typeof b.text === 'string') out.push({ kind: 'text', text: b.text })
@@ -168,10 +157,7 @@ function renderBlock(block) {
   if (block.kind === 'text') return html`<div class="text-block">${block.text}</div>`
   if (block.kind === 'summary') return html`<div class="text-block summary-text">${block.text}</div>`
   if (block.kind === 'system') return html`<div class="text-block quiet system-text">${block.text}</div>`
-  if (block.kind === 'thinking') {
-    if (!showThinking) return nothing
-    return html`<div class="thinking-block">${block.text}</div>`
-  }
+  if (block.kind === 'thinking') return showThinking ? html`<div class="thinking-block">${block.text}</div>` : nothing
   if (block.kind === 'tool_use') {
     if (!showTools) return nothing
     const preview = toolInputPreview(block.input)
@@ -240,8 +226,7 @@ function render() {
 }
 
 function renderKeepFocus(inputId) {
-  const prev = document.getElementById(inputId)
-  const pos = prev ? prev.selectionStart : 0
+  const pos = document.getElementById(inputId)?.selectionStart ?? 0
   render()
   const el = document.getElementById(inputId)
   if (el) { el.focus(); el.setSelectionRange(pos, pos) }

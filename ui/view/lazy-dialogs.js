@@ -1,18 +1,6 @@
-// The dialogs, a bundle of their own (ui/dialogs.js) loaded the first time one
-// opens: every dialog in dialogs/, with its styles and what only dialogs use.
-// Each opener here stands for the dialog's own, under its name: it takes the
-// same arguments and returns the same promise, of the dialog's result, once
-// the bundle is in. Outside dialogs/, dialogs open through here.
-//
-// A dialog a click opens can fail to load and leave nothing behind: the click
-// did nothing, and another tries again. A dialog the app opens on its own,
-// mid-flow, is held up front instead, imported by its callers directly, where
-// they can't recover from one that didn't open:
-// - the proxy-auth notice opens when this origin's requests are redirected to
-//   a login proxy, which the bundle's would be too;
-// - the triage conflict dialog's callers keep local values, the choice lost;
-// - the passkey unlock prompt is a step of opening a file of a locked vault;
-// - the sync password prompt's save is left pending, with nothing to retry it.
+// Openers for the dialogs bundle (ui/dialogs.js), loaded on first use. A click
+// can just retry a dialog that failed to load; those the app opens mid-flow
+// (proxy auth, triage conflict, passkey unlock, sync password) are imported directly.
 import { lazyEntry } from './lazy-entry.js'
 
 const dialogs = lazyEntry('./dialogs.js')

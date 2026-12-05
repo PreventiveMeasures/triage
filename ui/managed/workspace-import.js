@@ -34,9 +34,10 @@ export function registerWorkspaceImport(ManagedPage, request) {
         if (this._local) this._plan = null
         if (this._local || this._importingTriage || this._importingContent || this._comparingTriage) {
           this._operation?.abort(); this._message = ''
-          this._error = this._comparingTriage ? 'Local data changed or was locked. Compare triage again to continue.' : this._importingContent ? 'Local data changed or was locked. Choose files again to continue.' : this._importingTriage
-            ? 'Local data changed or was locked. Import triage again to continue.'
-            : 'Local data changed or was locked. Choose the workspace again.'
+          this._error = this._comparingTriage ? 'Local data changed or was locked. Compare triage again to continue.'
+            : this._importingContent ? 'Local data changed or was locked. Choose files again to continue.'
+              : this._importingTriage ? 'Local data changed or was locked. Import triage again to continue.'
+                : 'Local data changed or was locked. Choose the workspace again.'
         }
       }
       this._blur = () => { if (this._readingLocal) this._localChanged() }

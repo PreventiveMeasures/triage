@@ -139,13 +139,10 @@ function presentDependencyDirectories(node, packageModules, sourcePaths) {
   }
   const installs = dependencyRootEcosystem(node)
   if (installs) node.dependencyRoot = installs
-  return node
 }
 
-// The ecosystem a directory dependencies install in holds, for its icon:
-// npm's for node_modules; for vendor or dependencies, the one its packages
-// are all of (Composer's, Cargo's, Soldeer's), none where they are of none or
-// several.
+// For a dependency directory's icon: npm for node_modules; for vendor or dependencies,
+// the one ecosystem its packages are all of, none where they are of none or several.
 function dependencyRootEcosystem(node) {
   if (/(?:^|\/)node_modules$/u.test(node.path)) return 'npm'
   if (!/(?:^|\/)(?:vendor|dependencies)$/u.test(node.path)) return null
@@ -180,10 +177,9 @@ export function filterBundleSourceTree(tree, query, prefix = '', accept = null) 
   return q || accept ? filter(tree, '') : tree
 }
 
-// Only fold unbranched, file-free directories. A conservative character
-// budget leaves space for indentation and issue chips in the 320px rail;
-// the three-segment limit keeps even very short paths easy to scan. Package
-// roots are semantic boundaries; only node_modules/.pnpm shares a group row.
+// Only fold unbranched, file-free directories, within a character budget that leaves
+// room for indentation and issue chips in the 320px rail. Package roots are semantic
+// boundaries; only node_modules/.pnpm shares a group row.
 export function compactSourceDirectory(name, node, depth) {
   const names = [name]
   if (node.hideSrc && node.dirs.has('src')) {
@@ -205,11 +201,8 @@ export function compactSourceDirectory(name, node, depth) {
   return { names, node }
 }
 
-// The top-most file of `paths` outside node_modules named one of `names`,
-// as high the one named first in `names`, then the first in path order: a
-// project's own package.json, its app's or workspace's where its root holds
-// none, or its index or main script, as Code opens one by default. Null where
-// there is none.
+// The top-most file outside node_modules named one of `names` (earlier names first among
+// equals, then path order), as Code opens one by default.
 export function shallowestNamed(paths, names) {
   let depth = Infinity, found = null, rank = Infinity
   for (const path of paths) {
@@ -226,14 +219,9 @@ export const DEFAULT_OPEN_ROWS = 40
 // Where dependencies install, as isOwnSourcePath (bundle-pkg-of.js) reads it.
 const DEPENDENCY_ROOT = /^(?:node_modules|dependencies|vendor)$/u
 
-// The directories a file tree (Code's, Compare's) opens by default, by path:
-// from its root's rows, each next level of directories as long as the rows
-// it shows then stay within `rows`. Where a level holds dependencies (under
-// node_modules, dependencies or vendor) that would take it past them, its
-// own directories alone open, the dependencies staying shut from then on.
-// Rows are counted as the tree draws them, a compact row as one
-// (compactSourceDirectory). The directories above the file shown open as
-// well, whatever these are. Kept for the tree.
+// The directories a file tree opens by default: each next level as long as the rows it
+// shows stay within `rows`. Where dependencies would take a level past them, its own
+// directories alone open, the dependencies staying shut from then on.
 const defaultsByTree = new WeakMap()
 export function defaultOpenDirectories(tree, rows = DEFAULT_OPEN_ROWS) {
   const kept = defaultsByTree.get(tree)

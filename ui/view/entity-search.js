@@ -1,6 +1,5 @@
-// `<entity-search>` — the Packages and Repositories toolbars' search field,
-// a bare input emitting `search-input` as `<toolbar-search>` does (events.js
-// writes the kind's state slot). Lit reuses the input and `live()` makes the
+// `<entity-search>`: the Packages and Repositories toolbars' search field,
+// emitting `search-input` as `<toolbar-search>` does. `live()` makes the
 // matching write a no-op, so the caret survives every keystroke.
 import { nothing } from 'lit'
 import { live } from 'lit/directives/live.js'

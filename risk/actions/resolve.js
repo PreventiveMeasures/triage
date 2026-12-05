@@ -177,10 +177,8 @@ async function onBranch(source, name, branch, commit) {
 }
 
 // A commit, looked for in the history where no tag names it, held to its
-// comment: by a tag on it of the version or ref the comment names, else by
-// a branch so named with it in its history (`# main`, or a `# v4` that is
-// a branch). A ref named alone that no tag nor branch is named is a note,
-// held to nothing.
+// comment: by a tag on it the comment names, else a branch so named holding it.
+// A ref named alone that no tag nor branch is named is a note, held to nothing.
 async function pinnedOf(uses, info, source, tags) {
   const commit = uses.ref, { comment } = uses
   const commented = !tags && comment ? await source.tag(info.fullName, comment) : null
@@ -203,10 +201,9 @@ async function pinnedOf(uses, info, source, tags) {
   return { commit, at: 'sha', named, findings }
 }
 
-// The versions a reference's advisories are asked of, as upstream's `github`
-// packages take them: the releases on the commit it runs (`v4.2.1`, not the
-// `v4` moving with it), else a commit by its tags, or as any release where
-// none names it, and a tag or a branch as named (a moving tag its whole line).
+// The versions a reference's advisories are asked of: the releases on the
+// commit it runs (`v4.2.1`, not the moving `v4`), else a commit by its tags or
+// itself, and a tag or a branch as named.
 function advisedVersions(at, ref, commit, named) {
   const releases = named.filter(tag => isRelease(tagVersion(tag)))
   if (releases.length > 0) return releases
@@ -216,15 +213,9 @@ function advisedVersions(at, ref, commit, named) {
 
 const RATED = new Set(['critical', 'high', 'moderate', 'low'])
 
-// A repository's advisories at `versions` (`source.advisories`), each a
-// finding: malware red, else as its source rates it, one unrated yellow. One
-// not known public is `internal`, asked of its own advisories alone, its name
-// sent to no other source; why not (`advisories-unavailable`) where they
-// couldn't be had, the rest resolved all the same. Each with what tells it
-// apart, as its row's tooltip shows it: its source, other ids, CVSS score,
-// CWEs, the range it affects, whether its source rates it (`unrated`) and,
-// where it is no vulnerability as such, what it is (`informational`); not
-// its text, which its link has.
+// A repository's advisories at `versions`, each a finding: malware red, else as
+// its source rates it, one unrated yellow. A repository not known public is
+// asked as private, its name sent to no other source.
 async function advisoryFindings(source, info, versions) {
   if (source.advisories === undefined) return []
   try {

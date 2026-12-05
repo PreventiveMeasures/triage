@@ -7,49 +7,36 @@ import { forgetFindingText } from './format.js'
 import { clearMergedGroups, getRevalidationConflicts } from './group.js'
 import { showToast } from './toast.js'
 
-// A team's board is drawn from its reports without their findings' detail
-// (`lite`), the whole reports asked for beside them (ingest.js
-// switchToManagedTeam); a popup, another view mode and an export wait for
-// them (render.js, events.js). Once in, each finding is filled in where it
-// is, or, where the board's copy left rows out (common/managed/
-// finding-detail.js), the whole reports are ingested in its place; the
-// team's finding index (client/managed/workspace.js) is built again.
+// A team's board is drawn from `lite` reports while the whole ones load.
+// Once in, each finding is filled in where it is, or, where the board's copy
+// left rows out, the whole reports are ingested in its place.
 let current = null
 
-// Whether the loaded reports are those the details are for, or are being
-// ingested in their place.
 const awaited = () => current !== null && (current.replacing || current.reports === store(state.reports))
 
-// What a view needing the loaded findings' detail shows in its place: null
-// once they have it, or need none; 'loading' while it comes; 'failed' where
-// it never will.
+// null once the loaded findings have their detail or need none, else 'loading' or 'failed'.
 export function managedDetailsWaiting() {
   if (!awaited() || current.ok) return null
   return current.done ? 'failed' : 'loading'
 }
 
-// Whether the whole reports are being ingested in place of the board's copy:
-// the view is held as it was meanwhile (render.js).
+// The view is held as it was while the whole reports replace the board's copy.
 export function managedDetailsReplacing() {
   return current?.replacing === true
 }
 
-// Whether the loaded reports' findings have their detail, once they have it
-// or never will: false for a team's whose request failed.
+// Settles once the detail is in or never will be: false where the request failed.
 export function managedDetailsReady() {
   return awaited() ? current.ready : Promise.resolve(true)
 }
 
-// The rows the board's copy left out (finding-detail.js liteWorkspace) till
-// the whole reports are in: 'rows', those beneath App rows, which another
-// lens waits for (render.js); 'app', all but its App view's, which any other
-// view waits for; false, none.
+// The rows the board's copy left out till the whole reports are in: 'rows'
+// (those beneath App rows), 'app' (all but its App view's), or false.
 export function managedDetailsFolded() {
   return awaited() && !current.ok && current.folded
 }
 
-// Meanwhile, what the rows left out tell the whole team's view offers beside
-// its App view (common/managed/team-app.js managedTeamLens), or null.
+// Meanwhile, the lens the rows left out tell the team's view offers, or null.
 export function managedDetailsLens() {
   return managedDetailsFolded() ? current.lens ?? null : null
 }
@@ -63,10 +50,9 @@ function standing(shown, signal) {
   })
 }
 
-// The loaded findings filled in from `request`'s whole reports, then
-// `loaded()`, while they are still loaded. Whole reports holding other
-// findings (a `folded` copy) are ingested in their place once the view is
-// `shown`, by `replace(workspace)`; one failing leaves the board, saying so.
+// Fills the loaded findings from `request`'s whole reports, then `loaded()`.
+// Whole reports holding other findings (a `folded` copy) are ingested by
+// `replace(workspace)` once the view is `shown`; a failure keeps the board.
 export function awaitManagedDetails(teamId, request, loaded, { folded = false, lens = null, shown = Promise.resolve(true), signal, replace } = {}) {
   const entry = current = { reports: store(state.reports), folded, lens, done: false, ok: false, replacing: false, ready: null }
   const loadedStill = () => current === entry && store(state.reports) === entry.reports
@@ -85,9 +71,8 @@ export function awaitManagedDetails(teamId, request, loaded, { folded = false, l
     if (fill || entry.ok) {
       entry.ok = true
       setManagedWorkspace(teamId, workspace)
-      // Merged rows are copies of their findings, built again with the
-      // detail; copies disagreeing on what the revalidation pass said are told
-      // apart by its prose alone (common/finding-duplicates.js).
+      // Merged rows are copies of their findings, rebuilt with the detail,
+      // whose revalidation prose alone can tell conflicting copies apart.
       clearMergedGroups()
       state.revalidateConflicts = getRevalidationConflicts()
     } else showToast('Could not load finding details. Open the team again to retry.')
@@ -96,9 +81,8 @@ export function awaitManagedDetails(teamId, request, loaded, { folded = false, l
   })()
 }
 
-// What fills each ingested finding from its report entry's member at the
-// same place (non-empty entries alone): all together, or, where any loaded
-// report or finding has no match (it changed between the reads), none.
+// Fills each finding from the member at the same place in its whole report:
+// all together, or null where any changed between the reads.
 function detailsFill(reports, workspace) {
   const whole = new Map(workspace.map(report => [report.id, report.data]))
   const pairs = []

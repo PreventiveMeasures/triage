@@ -1,19 +1,12 @@
-// A period's pull requests and issues, as the Pulse shows them
-// (repository-pulse.ts repositoryActivity), told of those the repository's
-// tabs keep (repository-pulls.ts readList) rather than searched for.
+// The Pulse's period activity (repository-pulse.ts repositoryActivity), counted
+// from the pull requests and issues the repository's tabs keep rather than searched for.
 import { LISTED, type PulseNarrowing, pulseSince } from './repository-pulse.ts'
 import type { KeptIssue, KeptPull } from './repository-pulls.ts'
 
 const DAY_MS = 24 * 60 * 60_000
 const WEEK_MS = 7 * DAY_MS
 
-// What repositoryActivity tells, of the pull requests and issues kept
-// (repository-pulls.ts readList: `pulls` and `issues`, those updated since
-// the period before it started all read): each counted by the day (UTC), as
-// a search counts it, its narrowing's `authors` by login whatever its case,
-// an app's bot (`name[bot]`) its own, not a user's of its name, and the
-// latest of each listed, as many
-// as LISTED, those merged or closed the latest of all.
+// Counted by UTC day, as a search counts them, with the latest LISTED of each listed.
 export function listedActivity(pulls: KeptPull[], issues: KeptIssue[], weeks: number, now: number = Date.now(), narrowing: PulseNarrowing | null = null) {
   const since = pulseSince(weeks, now)
   const back = weeks * WEEK_MS

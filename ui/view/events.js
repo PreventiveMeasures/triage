@@ -40,16 +40,9 @@ import { cleanupGraph2, graph2 } from './graph/state.js'
 import { hideToast, showToast } from './toast.js'
 import { managedDetailsReady } from './managed-details.js'
 
-// All interactive elements inside #report are handled by delegation here,
-// no inline handlers. Click delegates are tables of [matcher, handler]: the
-// first row whose matcher finds an element runs, unless its handler returns
-// `false` to pass the click on down the table — so more specific selectors
-// come first.
-//
-// `deep` matches along the composed path: a click inside a shadow root
-// (`<finding-card>`, `<finding-table>`, `<graph-layout>`) reaches #report
-// retargeted to the host, where `e.target.closest()` (`near`) can't see the
-// element actually clicked.
+// Click delegates are tables of [matcher, handler]: the first match runs unless
+// it returns `false`, so specific selectors come first. `deep` matches along the
+// composed path, as a shadow-root click reaches #report retargeted to the host.
 function pathClosest(e, selector) {
   for (const el of e.composedPath()) {
     if (el?.matches?.(selector)) return el
@@ -80,9 +73,8 @@ function navigateManagedReportView(view) {
   return managedHistory.navigate(managedRouteForIds({ view, teamId: state.currentManagedTeam, reportId: state.currentManagedReport }, state.managedTeams))
 }
 
-// Another OPFS report finished parsing into the finding index, which every
-// cross-report view reads. Repaint once both a frame and 350ms have passed,
-// so report loading and painting progress before a graph rebuild starts.
+// Repaint once both a frame and 350ms have passed, so report loading and
+// painting progress before a graph rebuild starts.
 let findingIndexRenderQueued = false
 subscribeToBundleFindingIndex(() => {
   if (findingIndexRenderQueued) return
@@ -93,9 +85,8 @@ subscribeToBundleFindingIndex(() => {
   setTimeout(ready, 350)
 })
 
-// The findings surface waits out a walk still filling the index: a tick
-// there rebuilds every merged row and card, so it draws once with what the
-// walk found rather than once per report.
+// The findings surface waits out a walk still filling the index: a tick there
+// rebuilds every merged row and card, so it draws once rather than per report.
 let findingIndexWalkAwaited = false
 function refreshFindingIndexView() {
   findingIndexRenderQueued = false
@@ -110,8 +101,8 @@ function refreshFindingIndexView() {
     }
     return
   }
-  // Rows with the same finding id contribute security evidence even without
-  // a links file: invalidate the cached lens in every view.
+  // Rows sharing a finding id contribute security evidence even without a
+  // links file: invalidate the cached lens in every view.
   state.findingIndexTick++
   const view = state.currentView
   // The sidebar's PACKAGES / REPOSITORIES captions read the index too.
@@ -119,13 +110,9 @@ function refreshFindingIndexView() {
   if (onFindingsView() || ['packages', 'repositories', 'links'].includes(view) || view === 'bundles' && state.selectedBundle) render()
 }
 
-// A bundle's per-file hashes landed (or a deleted bundle's were dropped).
-// Every join of a finding to bundle source goes through that index — the
-// focus view's Code panel, a card's "Code →", the Files tab's link, a Links
-// preview — and reads it during a render that usually came first: the
-// prefetch at ingest is fire-and-forget, and a reload paints before the
-// index fills. The bundle views hold their own `details.fileHashes`.
-// Coalesced, as a report's bundles finish hashing in a burst.
+// Every join of a finding to bundle source reads the hash index, usually
+// during a render that came before it filled. Coalesced, as a report's
+// bundles finish hashing in a burst.
 let hashIndexRenderQueued = false
 const readsHashIndex = () => onFindingsView() || getLinksPreview()
 subscribeToBundleHashIndex(() => {
@@ -134,16 +121,13 @@ subscribeToBundleHashIndex(() => {
   queueMicrotask(() => {
     hashIndexRenderQueued = false
     if (!readsHashIndex()) return
-    // `<finding-card>` paints from its own autorun, which an unchanged
-    // binding doesn't re-run; the tick is the state change it reads.
+    // `<finding-card>`'s autorun reads the tick; an unchanged binding wouldn't re-run it.
     state.bundleHashTick++
     render()
   })
 })
 
-// A links file entered or left the links index, which cards read for their
-// "Duplicates:" row from their own autorun (see `linksTick` in state.ts).
-// Not coalesced: the index notifies per batch, not per file it reads.
+// Not coalesced: the links index notifies per batch, not per file.
 subscribeToLinkedFindings(() => {
   state.linksTick++
   render()
@@ -160,8 +144,7 @@ function refreshActiveGraphTopPkgs() {
   else refreshGraph2TopPkgs()
 }
 
-// The node set or layout changed: drop the cached layout and the fields
-// named, then remount the canvas.
+// Drops the cached layout and the fields named, then remounts the canvas.
 function rebuildGraph(...reset) {
   graph2.layoutCache = null
   for (const field of reset) graph2[field] = null
@@ -169,9 +152,7 @@ function rebuildGraph(...reset) {
   render()
 }
 
-// Re-render keeping a scroller's position. Lit rebuilds a list's children
-// when a row's `.current` highlight or a sibling's structure changes, and a
-// rebuilt subtree resets the scroll of its scrolling ancestor.
+// A rebuilt subtree resets its scrolling ancestor's position.
 function renderPreservingScrollOf(selector, keepLeft = false) {
   const before = document.querySelector(selector)
   const top = before?.scrollTop ?? 0
@@ -184,17 +165,15 @@ function renderPreservingScrollOf(selector, keepLeft = false) {
 }
 const renderPreservingSourceScroll = () => renderPreservingScrollOf('.bundle-source-code-wrap', true)
 
-// Table renders diff in place (the persistent `<finding-table>`, render.js);
-// this guards the renders that do rebuild the scroller (cross-view re-entry).
+// Table renders diff in place; this guards those that rebuild the scroller
+// (cross-view re-entry).
 function renderPreservingTableScroll() {
   if (state.viewMode === 'table') renderPreservingScrollOf('.findings-table-list')
   else render()
 }
 
-// A search field's re-renders, one per frame. The findings search re-filters
-// and re-sorts the whole loaded set, and the bundle searches scan sources
-// inside render(), so per keystroke they would tie typing latency to that
-// cost. The query is written synchronously; a pending frame draws the newest.
+// Searches re-filter the whole set or scan sources inside render(), so per
+// keystroke they would tie typing latency to that cost.
 let searchRaf = 0
 function renderSearchNextFrame() {
   if (searchRaf) return
@@ -204,7 +183,7 @@ function renderSearchNextFrame() {
   })
 }
 
-// After the render that mounts (or re-targets) the source viewer.
+// After the render that mounts the source viewer.
 function scrollSourceLineIntoView(line, options) {
   queueMicrotask(() => {
     document.querySelector(`.bundle-source-lineno-row[data-line="${line}"]`)?.scrollIntoView(options)
@@ -216,7 +195,7 @@ function pulseCopied(el) {
   setTimeout(() => el.classList.remove('copied'), 1000)
 }
 
-// A convenience: no clipboard permission or secure context is a silent no-op.
+// No clipboard permission or secure context is a silent no-op.
 function copyWithPulse(el, text) {
   try {
     navigator.clipboard.writeText(text).then(() => {
@@ -226,9 +205,10 @@ function copyWithPulse(el, text) {
   } catch {}
 }
 
+const currentBundleFileHistory = () => bundleFileHistory(state.bundleCodeHistory, state.bundleDetails?.integrity ?? null, state.bundleSourceFile)
+
 function selectBundleSourceFile(path) {
-  const history = bundleFileHistory(state.bundleCodeHistory, state.bundleDetails?.integrity ?? null, state.bundleSourceFile)
-  state.bundleCodeHistory = visitBundleFile(history, path)
+  state.bundleCodeHistory = visitBundleFile(currentBundleFileHistory(), path)
   state.bundleSourceFile = path
 }
 
@@ -240,7 +220,6 @@ function resetBundleSourceScroll(focus = false) {
   })
 }
 
-// A file opened in the source viewer from its history or a link in it.
 function showSourceFile(clearSearch, focus) {
   state.bundleSourceFindingIdx = null
   if (clearSearch) {
@@ -257,21 +236,16 @@ function goBundleTab(tab, options) {
   if (state.selectedBundle) persistLastBundle(state.selectedBundle, tab, { push: true })
 }
 
-// Another tab of the open bundle, from its tab strip, or a source popup's
-// Code button, which keeps its file (`preserveSource`).
 function switchBundleTab(tab, options) {
   // Leaving Graph stops its canvas' rAF / observers.
   if (state.bundleDetailsTab === 'graph' && tab !== 'graph') {
     cleanupGraph2()
     document.body.classList.remove('report-fullscreen')
   }
-  // Switching tabs resets the source-viewer pointer (selectBundleTab): the
-  // modal renders over non-slide tabs whenever it's set.
   prepareNpmReviewTab(state, tab, npm => npmRisk(npm)?.oldVersion ?? null)
   goBundleTab(tab, options)
   render()
-  // Code opens a default file on entry, perhaps deep in a subtree the rail
-  // opens scrolled past.
+  // Code opens a default file, perhaps deep in a subtree the rail scrolled past.
   if (tab === 'code') {
     ensureBundleSources().then(() => {
       if (state.bundleDetailsTab === 'code') revealBundleCodeCurrent()
@@ -280,9 +254,8 @@ function switchBundleTab(tab, options) {
   }
 }
 
-// A line link pasted or typed over the open managed file changes only the
-// fragment; managed-history keeps the page. Mark the lines it names, within
-// the file, and bring them into view.
+// A line link typed over the open managed file changes only the fragment,
+// which managed-history ignores: mark and reveal the lines it names here.
 window.addEventListener('hashchange', () => {
   if (!isManagedUiMode() || getPublicShare() || state.currentView !== 'bundles' || state.bundleDetailsTab !== 'code') return
   const route = parseManagedRoute(new URL(location.href))
@@ -296,12 +269,10 @@ window.addEventListener('hashchange', () => {
   if (state.bundleSourceTargetLine) scrollSourceLineIntoView(route.line, { block: 'center' })
 })
 
-// Source links, file history, close controls and gutter dots: shared by
-// #report (Code and finding panels) and the separate source overlay slot.
+// Shared by #report and the separate source overlay slot.
 const SOURCE_CLICKS = [
-  // Managed Code's line numbers mark a line, and with Shift a range from the
-  // line clicked first; clicking the one marked line clears it. The render
-  // puts the marked lines in the URL.
+  // A line number marks a line, with Shift a range from the first; clicking
+  // the one marked line clears it.
   [near('[data-bundle-source-line]'), (el, e) => {
     const line = Number(el.dataset.bundleSourceLine)
     const bundle = state.bundleDetails?.integrity ?? null
@@ -315,8 +286,8 @@ const SOURCE_CLICKS = [
     else state.bundleSourceTargetLine = { bundle, path, line }
     renderPreservingSourceScroll()
   }],
-  // Rewrapping moves every line below the first that changes, so put back
-  // the one at the top of the code once the gutter has followed.
+  // Rewrapping moves every line below the first that changes, so restore the
+  // top line once the gutter has followed.
   [near('[data-bundle-source-wrap]'), (el) => {
     const restore = keepSourceLine(el)
     state.bundleSourceWrap = !state.bundleSourceWrap
@@ -330,15 +301,13 @@ const SOURCE_CLICKS = [
     render()
     resetBundleSourceScroll()
   }],
-  // A lockfile's packages, in the lockfile viewer, in place of its text.
   [near('[data-bundle-source-lockfile]'), () => {
     toggleLockfileView()
     render()
   }],
-  // A dropped lockfile's editor (lockfile-drop.js) closes to the landing.
   [near('[data-dropped-lockfile-close]'), () => { void goHome() }],
   [near('[data-bundle-code-history]'), (el) => {
-    const history = bundleFileHistory(state.bundleCodeHistory, state.bundleDetails?.integrity ?? null, state.bundleSourceFile)
+    const history = currentBundleFileHistory()
     const next = stepBundleFile(history, el.dataset.bundleCodeHistory === 'back' ? -1 : 1)
     const path = next.files[next.at]
     if (next.at === history.at || !bundleSourcesAsMap(state.bundleDetails).has(path)) return
@@ -360,15 +329,13 @@ const SOURCE_CLICKS = [
     }
     if (!bundleSourcesAsMap(state.bundleDetails).has(path)) return
     // Search results can hide a target that doesn't contain the query, so
-    // follow references on in Code, with its file tree.
+    // follow references in Code.
     if (state.currentView === 'bundles' && state.bundleDetailsTab === 'search') goBundleTab('code', { preserveSource: true })
     selectBundleSourceFile(path)
     showSourceFile(state.bundleDetailsTab === 'code', true)
   }],
-  // The popup's Code button: the file in its bundle's Code tab, with its
-  // file tree, at the line the popup had at its top, its marked lines kept,
-  // and over the bundle view its finding panel too. Over a finding's view,
-  // its local bundle opens on the file (selectBundle's `file`).
+  // The popup's file in its bundle's Code tab, at the line the popup had at
+  // its top, its marked lines kept.
   [near('[data-action="bundle-source-open-code"]'), (el) => {
     const path = state.bundleSourceFile
     const integrity = state.selectedBundle
@@ -399,14 +366,12 @@ const SOURCE_CLICKS = [
     selectBundleTab(state.bundleDetailsTab)
     render()
   }],
-  // The side panel's close clears the finding, leaving the modal open.
   [near('[data-action="bundle-source-panel-close"]'), () => {
     if (state.bundleSourceFindingIdx == null) return
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
-  // A gutter dot opens the side panel on the finding it indexes (into the
-  // file's findings, built in render); the same dot again dismisses it.
+  // The same gutter dot again dismisses the side panel.
   [near('[data-bundle-source-finding]'), (el) => {
     const idx = parseInt(el.dataset.bundleSourceFinding, 10)
     if (!Number.isFinite(idx)) return
@@ -415,29 +380,22 @@ const SOURCE_CLICKS = [
   }],
 ]
 
-// The dedup group whose card or source panel a click landed in, read off the
-// nearest data-gid on its path. Not `state.focusGid`: the focus view writes
-// that only on an explicit pick, so a first click straight into the card
-// would find it null.
+// Not `state.focusGid`: the focus view writes that only on an explicit pick,
+// so a first click straight into the card would find it null.
 function focusedGroupOf(e) {
   const gid = pathClosest(e, '[data-gid]')?.dataset?.gid
   return gid ? findGroupById(gid) : null
 }
-// The group's active tab, which per-tab actions (copy, link, comment, color) act on.
 function focusedTabOf(e) {
   const group = focusedGroupOf(e)
   return group && activeTabFor(group)
 }
 
-// The labeled Repo / File / Line / Description / Confidence block the copy
-// and Claude buttons hand off (the GitHub-issue link builds the same).
 function findingHandoffText(e) {
   const f = focusedTabOf(e)
   return f ? handoffBlock(f, findingRepo(f)) : null
 }
 
-// An evidence reference in the focus view loads its file into the Code panel
-// beside the card (render-finding.js evidencePanelRef).
 function followCodeNav(el, e) {
   pushFocusCode(focusedGroupOf(e), {
     integrity: el.dataset.codeNavIntegrity,
@@ -451,10 +409,8 @@ async function revealOrAlert(id, name, managedReport) {
   if (!result.ok) alert(result.reason)
 }
 
-// The package and repository list + details views share one shape: a row
-// selects, the [Issues →] shortcut opens the Issues slide `transient` (backing
-// out of it drops the selection too), and a new pick starts on Overview and
-// the slide's default `live` bucket.
+// The package and repository views share one shape. The [Issues →] shortcut
+// opens the Issues slide `transient`: backing out drops the selection too.
 const ENTITY = {
   package: { id: 'selectedPackage', version: 'selectedPackageVersion', tab: 'packageDetailsTab', triage: 'packageSlideTriage', transient: 'packageSlideTransient' },
   repository: { id: 'selectedRepository', tab: 'repositoryDetailsTab', triage: 'repositorySlideTriage', transient: 'repositorySlideTransient' },
@@ -496,11 +452,8 @@ const REPORT_CLICKS = [
     if (canViewFindingHistory(finding)) void openFindingHistoryDialog(finding)
   }],
   [deep('[data-code-nav-file]'), (el, e) => { followCodeNav(el, e) }],
-  // Back / forward through the Code panel's history (render.js).
   [deep('[data-code-history]'), (el) => { stepFocusCode(el.dataset.codeHistory === 'forward' ? 1 : -1) }],
-  // The `</>` beside a finding's code links toggles its inline preview. The
-  // Set is replaced, not mutated, so the autorun reading it sees the change;
-  // the loader's own settle render fills the snippet in.
+  // Replaced, not mutated, so the autorun reading the Set sees the change.
   [deep('[data-code-preview]'), (el) => {
     const next = new Set(state.codePreviews)
     toggleIn(next, el.dataset.codePreview)
@@ -515,8 +468,7 @@ const REPORT_CLICKS = [
       line: el.dataset.findingCodeLine,
     })
   }],
-  // A card's `[Code]` pops the bundle source viewer over the current view
-  // (the overlay slot render.js mounts) without navigating away.
+  // Pops the bundle source viewer over the current view without navigating away.
   [deep('[data-finding-code-bundle]'), (el) => {
     const integrity = el.dataset.findingCodeBundle
     const file = el.dataset.findingCodeFile
@@ -524,11 +476,9 @@ const REPORT_CLICKS = [
     state.bundleSourceFile = file || null
     state.bundleCodeHistory = null
     state.bundleSourceFindingIdx = null
-    // The modal suppresses itself in the Code and Search tabs, which show
-    // the source inline.
+    // The modal suppresses itself in the tabs that show source inline.
     if (state.bundleDetailsTab === 'code' || state.bundleDetailsTab === 'search') state.bundleDetailsTab = 'overview'
-    // `instant`: the modal pops over the view, and a smooth scroll would
-    // visibly drift the line into place.
+    // `instant`: a smooth scroll would visibly drift the line into place.
     const scrollToLine = () => {
       if (Number.isFinite(line)) scrollSourceLineIntoView(line, { block: 'start', behavior: 'instant' })
     }
@@ -545,7 +495,6 @@ const REPORT_CLICKS = [
     state.selectedBundleWorkspace = null
     state.bundleDetails = null
     render()
-    // Once openBundle has parsed and rendered, so the line row exists.
     void openBundle(integrity).then(scrollToLine)
   }],
   // Inside the row `<li>`: before the row's own handlers, or the click would
@@ -558,8 +507,7 @@ const REPORT_CLICKS = [
     openEntity('package', el.dataset.packageRowIssues, el.dataset.packageRowIssuesVersion || null, 'issues', true)
   }],
   [near('[data-repository-row-issues]'), (el) => { openEntity('repository', el.dataset.repositoryRowIssues, null, 'issues', true) }],
-  // An empty version is the package aggregate / only version slot
-  // (versionMatchesSelection in render-packages.js).
+  // An empty version is the package aggregate / only version slot.
   [near('[data-select-package]'), (el) => {
     const pkg = el.dataset.selectPackage
     const ver = el.dataset.selectPackageVersion || null
@@ -572,14 +520,12 @@ const REPORT_CLICKS = [
   }],
   [near('[data-package-tab]'), (el) => { setEntityTab('package', el.dataset.packageTab) }],
   [near('[data-action="package-slide-back"]'), () => { entitySlideBack('package') }],
-  // Links view and workspace finding report chips open the finding in its
-  // original report, keeping the row's grouping and annotations.
+  // Opens the finding in its original report, keeping its grouping and annotations.
   [deep('[data-links-report][data-links-finding]'), (el, e) => {
     e.preventDefault()
     const { linksReport: name, linksFinding: id, managedReport } = el.dataset
     if (name && id) revealOrAlert(id, name, managedReport).catch((err) => console.warn('links: reveal in report failed:', err))
   }],
-  // A report chip in the Packages and Repositories details opens that report.
   [near('[data-package-report]'), (el) => { if (el.dataset.packageReport) switchToFile(el.dataset.packageReport) }],
   [near('[data-select-repository]'), (el) => {
     const repo = el.dataset.selectRepository
@@ -591,15 +537,11 @@ const REPORT_CLICKS = [
   }],
   [near('[data-repository-tab]'), (el) => { setEntityTab('repository', el.dataset.repositoryTab) }],
   [near('[data-action="repository-slide-back"]'), () => { entitySlideBack('repository') }],
-  // The bundle view's tab strip. Tabs are paint-only over the cached
-  // bundleDetails (Graph and Terminal re-mount their slots in render.js).
   [near('[data-bundle-tab]'), (el) => {
     const tab = el.dataset.bundleTab
     if (!(BUNDLE_TABS.has(tab) || tab === 'review' && state.bundleDetails?.npm || REPOSITORY_FILELESS_TABS.has(tab) && state.bundleDetails?.repository)) return
-    // Re-clicking the active tab navigates nowhere — and must not reset the
-    // Code slide's open file — but still persists: the render-time coercions
-    // (hidden advisories / compare → overview) change the tab without
-    // persisting, and this is the one chance to repair that stale suffix.
+    // Re-clicking the active tab must not reset Code's open file, but still
+    // persists: render-time coercions change the tab without persisting.
     if (tab === state.bundleDetailsTab) {
       if (state.selectedBundle) persistLastBundle(state.selectedBundle, tab)
       return
@@ -610,9 +552,8 @@ const REPORT_CLICKS = [
     if (state.bundleDetails) delete state.bundleDetails.sourceError
     render()
   }],
-  // Overview's "Download bundle": the bytes leave the vault decrypted, with
-  // every bundled source, so a confirmation fronts the write. The entry
-  // lookup guards a stale integrity left after another tab deleted it.
+  // The bytes leave the vault decrypted, so a confirmation fronts the write.
+  // The entry lookup guards against another tab having deleted it.
   [near('[data-bundle-download]'), (el) => {
     const integrity = el.dataset.bundleDownload
     const entry = (state.bundles ?? []).find((b) => b.integrity === integrity)
@@ -628,8 +569,8 @@ const REPORT_CLICKS = [
       }
     })()
   }],
-  // SPDX / CycloneDX, serialized from the parsed inventory — if the open
-  // details still match the selected bundle a cross-tab switch could swap.
+  // Only if the open details still match the selected bundle, which a
+  // cross-tab switch could swap.
   [near('[data-bundle-export-sbom]'), (el) => {
     const format = el.dataset.bundleExportSbom
     const details = state.bundleDetails
@@ -643,26 +584,21 @@ const REPORT_CLICKS = [
       alert(`Failed to export ${cdx ? 'CycloneDX' : 'SPDX'}: ${err.message}`)
     }
   }],
-  // Search's Context pill: matches with or without their surrounding lines.
   [deep('[data-bundle-search-context]'), () => {
     state.bundleSearchContext = !state.bundleSearchContext
     renderPreservingScrollOf('.bundle-search-results')
   }],
-  // Advisories' first-visit consent; the next render's fetch sees it.
   [near('[data-advisories-consent]'), () => {
     grantAdvisoriesProxyConsent()
     render()
   }],
-  // Retry drops the sticky error; the render paints the loading line.
   [near('[data-advisories-retry]'), () => {
     retryBundleAdvisories(state.bundleDetails, render).catch(() => {})
     render()
   }],
   [near('[data-bundle-issue-report]'), (el) => { if (el.dataset.bundleIssueReport) switchToFile(el.dataset.bundleIssueReport) }],
   ...SOURCE_CLICKS,
-  // The Code slide's issue stepper (‹ ›) cycles the side panel through the
-  // open file's findings in line order, wrapping; the (idx, line) pairs ride
-  // on the stepper's container.
+  // Cycles the side panel through the open file's findings in line order, wrapping.
   [near('[data-bundle-code-issue-step]'), (el) => {
     let order = null
     try { order = JSON.parse(el.closest('[data-bundle-code-issue-order]')?.dataset.bundleCodeIssueOrder ?? 'null') } catch {}
@@ -680,8 +616,7 @@ const REPORT_CLICKS = [
   [deep('[data-bundle-view-source]'), (el) => {
     const path = el.dataset.bundleViewSource
     if (!path) return
-    // An Issues-mode result opens the side panel on its finding. The index is
-    // into the previous file's findings, so it never carries to another file.
+    // The index is into the previous file's findings, so it never carries to another file.
     const findingIdx = el.dataset.bundleViewFindingIdx === undefined ? null : parseInt(el.dataset.bundleViewFindingIdx, 10)
     const line = el.dataset.bundleViewLine ? parseInt(el.dataset.bundleViewLine, 10) : null
     const hasLine = Number.isFinite(line)
@@ -695,15 +630,11 @@ const REPORT_CLICKS = [
     selectBundleSourceFile(path)
     if (Number.isFinite(findingIdx)) state.bundleSourceFindingIdx = findingIdx
     else if (pathChanged) state.bundleSourceFindingIdx = null
-    // Mark the line a result opened; a file opened without one clears it.
     state.bundleSourceTargetLine = hasLine ? { bundle: state.bundleDetails?.integrity ?? null, path, line } : null
-    // Keep the scroll of the list the click came from.
     const list = [['.bundle-code-rail', '.bundle-code-rail-body'], ['.bundle-search-results'], ['.bundles-slide-body']].find(([within]) => el.closest(within))
     if (list) renderPreservingScrollOf(list.at(-1))
     else render()
     if (!hasLine) return
-    // Code-search hits land at the top (`data-bundle-view-scroll-block`),
-    // Issues and gutter dots centered.
     const block = el.dataset.bundleViewScrollBlock || 'center'
     ensureBundleSources().then(() => {
       if (state.bundleSourceFile === path) scrollSourceLineIntoView(line, { block, behavior: 'smooth' })
@@ -712,7 +643,7 @@ const REPORT_CLICKS = [
   }],
   [near(['reports', 'bundles', 'repositories', 'dependencies', 'risk'].map(kind => `[data-action="workspace-${kind}"]`).join(', ')), (el) => {
     const kind = el.dataset.action.slice('workspace-'.length)
-    // Dependencies' tab, from a pull request's versions reviewed together, opens its sub-tabs again.
+    // From a pull request's versions reviewed together, Dependencies reopens its sub-tabs.
     if (state.currentView !== `workspace-${kind}` || kind === 'dependencies' && state.teamDependenciesReview) {
       void switchToWorkspaceContent(state.currentManagedTeam ?? state.currentWorkspace, kind)
     }
@@ -732,8 +663,6 @@ const REPORT_CLICKS = [
     if (isManagedUiMode()) void switchToManagedTeam(currentManagedTeam(), el.dataset.workspaceReport)
     else void switchToFile(el.dataset.workspaceReport, undefined, { workspaceId: state.currentWorkspace })
   }],
-  // A team's repository, from its Repositories list: its code, at the path
-  // the team links it by where it links one.
   [near('[data-workspace-repository]'), (el) => {
     const { workspaceRepository: repoId, repositoryName: repo, repositoryPath: path } = el.dataset
     document.dispatchEvent(new CustomEvent('managed-repository-code-open', { detail: { repoId: Number(repoId), repo, path } }))
@@ -744,8 +673,6 @@ const REPORT_CLICKS = [
       void managedHistory.navigate(managedRouteForIds({ view: 'bundles', teamId: state.currentManagedTeam, bundleId, bundleTab: 'overview' }, state.managedTeams))
     } else void showStoredBundle(bundleId, 'overview', { workspaceId: state.currentWorkspace })
   }],
-  // The page header's Files toggle. The in-findings graph tears its canvas
-  // down explicitly, dropping its viewport cache and hover state cleanly.
   [near('[data-action="toggle-files"]'), () => {
     const files = state.currentView === 'files'
     if (navigateManagedReportView(files ? 'findings' : 'files')) return
@@ -754,12 +681,8 @@ const REPORT_CLICKS = [
     document.body.classList.remove('report-fullscreen')
     render()
   }],
-  // Graph controls, ahead of the generic tab handlers below. (Its severity
-  // and color chips dispatch `severity-toggle` / `color-toggle`, and its path
-  // filter an `input`, handled further down.)
-  //
-  // A Top packages row solos its package, again un-solos. Soloing drops the
-  // file selection, so the selection card shows the package.
+  // Graph controls, ahead of the generic tab handlers below. Soloing a
+  // package drops the file selection, so the selection card shows the package.
   [deep('[data-g2-pkg]'), (el) => {
     const pkg = el.dataset.g2Pkg
     graph2.solo = graph2.solo === pkg ? null : pkg
@@ -768,21 +691,18 @@ const REPORT_CLICKS = [
     refreshActiveGraphTopPkgs()
     graph2.graphState?.requestDraw?.()
   }],
-  // The canvas paints the selection ring, so redraw now rather than on the
-  // next hover.
+  // The canvas paints the selection ring: redraw now, not on the next hover.
   [deep('[data-g2-select]'), (el) => {
     graph2.selected = el.dataset.g2Select
     refreshActiveGraphSidebar()
     graph2.graphState?.requestDraw?.()
   }],
-  // Top packages' Issues / Files tabs: the right panel only.
   [deep('[data-g2-top-pkgs]'), (el) => {
     graph2.topPkgsTab = el.dataset.g2TopPkgs
     refreshActiveGraphTopPkgs()
   }],
   [deep('[data-g2-jump-findings]'), (el) => {
-    // A bundle's file isn't in `state.reports`: its findings are the
-    // bundle's Issues tab.
+    // A bundle's file isn't in `state.reports`: its findings are the Issues tab.
     if (state.currentView === 'bundles') {
       if (state.bundleDetailsTab === 'graph') cleanupGraph2()
       goBundleTab('issues')
@@ -818,16 +738,13 @@ const REPORT_CLICKS = [
     if (input) input.value = ''
     graph2.graphState?.requestDraw?.()
   }],
-  // body.report-fullscreen sizes the layout to the viewport; the stage's
-  // ResizeObserver refits the canvas.
   [deep('#g2-fullscreen'), () => { document.body.classList.toggle('report-fullscreen') }],
-  // Show all changes the file set; the selection may be filtered out.
   [deep('[data-g2-show-all]'), () => {
     graph2.showAll = !graph2.showAll
     rebuildGraph('selected')
   }],
-  // One node per file or per package. A file selection means nothing on a
-  // package canvas, and package focus goes with it; a solo'd package stays.
+  // A file selection means nothing on a package canvas, and package focus goes
+  // with it; a solo'd package stays.
   [deep('[data-g2-packages-view]'), () => {
     if (graph2.bundleLayout === 'flow') graph2.flowPackagesView = !graph2.flowPackagesView
     else if (graph2.bundleLayout === 'dependencies') {
@@ -836,8 +753,7 @@ const REPORT_CLICKS = [
     } else graph2.packagesView = !graph2.packagesView
     rebuildGraph('selected', 'focusedPkg')
   }],
-  // Findings reach the bundle graph only while Issues is on. Layouts don't
-  // depend on them, so the nodes, selection and viewport all stay.
+  // Layouts don't depend on findings, so nodes, selection and viewport stay.
   [deep('[data-g2-bundle-issues]'), () => {
     graph2.bundleIssues = !graph2.bundleIssues
     cleanupGraph2({ keepViewport: true })
@@ -851,37 +767,30 @@ const REPORT_CLICKS = [
     if (next === 'dependencies') graph2.dependencyPackagesView = false
     rebuildGraph('selected', 'solo', 'focusedPkg')
   }],
-  // The topbar's triage selector rebuilds the graph over the new file set.
   [deep('.graph2-triage-selector [data-triage-show]'), (el) => {
     const next = el.dataset.triageShow
     state.shownTriage = state.shownTriage === next ? null : next
     rebuildGraph('selected')
   }],
-  // "Package graph →": one package's intra-imports.
   [deep('[data-g2-focus-pkg]'), (el) => {
     graph2.focusedPkg = el.dataset.g2FocusPkg
     rebuildGraph()
   }],
-  // Back from package focus keeps the selection, except landing on the
-  // packages view (which focus suspended): a file picked inside the drill-in
-  // has no node there. A stale `packagesView` on a graph whose gate is off
-  // over-clears, which beats under-clearing at package altitude.
+  // A file picked inside the drill-in has no node on the packages view.
+  // Over-clearing on a stale `packagesView` beats under-clearing.
   [deep('#g2-back-to-full'), () => {
     graph2.focusedPkg = null
     if (graph2.packagesView || graph2.bundleLayout === 'layers') graph2.selected = null
     rebuildGraph()
   }],
-  // A finding's tab strip, possibly inside `<finding-table>`'s shadow DOM.
   [deep('.tab'), (el, e) => {
     if (!pathClosest(e, '.tabs')) return false
     state.activeTabByGroup.set(pathClosest(e, '[data-gid]').dataset.gid, el.dataset.tid)
     renderPreservingTableScroll()
   }],
-  // An option in the triage menu: a top-layer `popover="auto"`, so the gid
-  // is on the popover root, and the button (no popovertarget) closes it.
-  // Set-or-clear is `triageActionPlan`'s call, made once for the whole scope:
-  // a re-click must switch the group off, not flip each tab. Clearing (also
-  // Restore) writes the same 'untriaged' the kanban's untriaged column does.
+  // The menu is a top-layer popover, so the gid is on its root. Set-or-clear is
+  // decided once for the whole scope: a re-click must switch the group off,
+  // not flip each tab.
   [deep('[data-triage-action]'), (el) => {
     const popover = el.closest('.triage-menu')
     const gid = popover?.dataset.gid
@@ -895,8 +804,8 @@ const REPORT_CLICKS = [
     saveTriage()
     renderPreservingTableScroll()
   }],
-  // The active tab's comment; an empty one clears the entry rather than
-  // saving "". The dialog resolves null on cancel or an unchanged save.
+  // The dialog resolves null on cancel or an unchanged save; an empty comment
+  // clears the entry.
   [deep('.mark-comment'), (_, e) => {
     const activeTab = focusedTabOf(e)
     if (!activeTab || !canTriageFinding(activeTab)) return
@@ -918,19 +827,14 @@ const REPORT_CLICKS = [
     const text = findingHandoffText(e)
     if (text !== null) copyWithPulse(el, text)
   }],
-  // A `#finding=<id>` URL reopening the app on this finding
-  // (finding-link-nav.js). Null only for a session-local id, whose button
-  // render-finding.js withholds.
   [deep('.mark-link'), (el, e) => {
     const finding = focusedTabOf(e)
     const url = finding && findingLinkFor(finding)
     if (url) copyWithPulse(el, url)
   }],
-  // The page header's report name(s), and the Code slide's full file path.
   [deep('[data-copy-report]'), (el) => { copyWithPulse(el, el.dataset.copyReport) }],
   [deep('[data-copy-path]'), (el) => { copyWithPulse(el, el.dataset.copyPath) }],
-  // A team member's issue opens the managed dialog; otherwise the button is
-  // the GitHub link it is.
+  // A team member's issue opens the managed dialog; otherwise it is a GitHub link.
   [deep('.mark-issue'), (el, e) => {
     if (!isManagedUiMode() || !state.managedSession || state.managedSession.publicShare || !state.currentManagedTeam) return false
     const finding = focusedTabOf(e)
@@ -942,29 +846,23 @@ const REPORT_CLICKS = [
       context: { reportId: finding._managedReportId, findingId: finding.id, repository: url.pathname.split('/').slice(1, 3).join('/') },
       formUrl: url.href, title: url.searchParams.get('title') ?? '',
       finding, draftOptions: draftOptions(),
-      // The draft again once the bundle says where the evidence in
-      // dependencies is (focus-code.js), which a card need not have read.
+      // Redrafted once the bundle says where evidence in dependencies is.
       draftOptionsReady: loadBundleDependencyRepos(finding).then(draftOptions),
       renderBody: renderHighlighted, render,
     }).catch(() => showToast('Could not open issue creation. Please retry.'))
   }],
-  // Hands the finding block to Claude Code through its URL scheme.
   [deep('.mark-claude'), (el, e) => {
     const text = findingHandoffText(e)
     if (text === null) return
-    // Built outside the try: a malformed text's URIError surfaces, as before.
+    // Built outside the try, so a malformed text's URIError surfaces.
     const url = `claude://code/new?q=${encodeURIComponent(`Confirm and fix:\n\n${text}`)}`
     try {
       window.location.href = url
       pulseCopied(el)
     } catch {}
   }],
-  // The fix link (typically a PR URL), per active tab; an empty one clears
-  // it. The dialog offers to widen the edit to the whole group where the
-  // group agrees (canApplyFixToGroup) — the group as the data has it, with
-  // the revalidation rows the App lens drops from the rendered one
-  // (`groupWithPassRows`): the PR fixing the base finding fixes its
-  // re-rating too. The active tab and its pin stay on the rendered group.
+  // The group-wide offer includes the pass rows the App lens hides: the PR
+  // fixing the base finding fixes its re-rating too.
   [deep('.mark-fix'), (_, e) => {
     const gid = pathClosest(e, '[data-gid]')?.dataset.gid
     const group = gid ? findGroupById(gid) : null
@@ -979,9 +877,8 @@ const REPORT_CLICKS = [
       canApplyToGroup: canApplyFixToGroup(whole, current),
     }).then((next) => {
       if (next === null || !canEditTriage(activeTab)) return null
-      // The offer was granted before the dialog opened; `fixApplies` asks
-      // again per tab, lest a link a sync peer or another tab landed on a
-      // sibling meanwhile be overwritten.
+      // Asked again per tab, lest a link a sync peer landed on a sibling
+      // meanwhile be overwritten.
       const targets = next.scope === 'group'
         ? whole.filter((f) => canEditTriage(f) && (f === activeTab || fixApplies(f, current)))
         : [activeTab]
@@ -990,18 +887,16 @@ const REPORT_CLICKS = [
         if (patchEntry(state.triage, tabKey(f), { fix: next.value || undefined })) changed = true
       }
       if (!changed) return null
-      // A fix link is a mark `activeTabFor` picks the default tab by, so
-      // writing every sibling would swap the card under the reader: pin it.
+      // `activeTabFor` picks the default tab by fix link, so writing every
+      // sibling would swap the card under the reader: pin it.
       if (targets.length > 1) state.activeTabByGroup.set(gid, tabKey(activeTab))
       renderPreservingTableScroll()
-      // Paint first, persist after (see the kanban drop below).
       queueMicrotask(saveTriage)
       return null
     }).catch(() => {})
   }],
-  // The attention flag, per exact tab key. Un-flagging writes `false`, never
-  // undefined, so the removal is a syncable change that overrides a peer's
-  // stale `true` (TriageEntry.flagged).
+  // Un-flagging writes `false`, never undefined, so the removal syncs over a
+  // peer's stale `true`.
   [deep('[data-flag-toggle]'), (el, e) => {
     const key = el.dataset.flagToggle
     const finding = focusedGroupOf(e)?.find((f) => tabKey(f) === key)
@@ -1010,7 +905,6 @@ const REPORT_CLICKS = [
     saveTriage()
     renderPreservingTableScroll()
   }],
-  // The toolbar's triage selector: filters still apply, against that bucket.
   [near('[data-triage-show]'), (el) => {
     if (el.closest('.graph2-triage-selector')) return false
     const next = el.dataset.triageShow
@@ -1021,7 +915,6 @@ const REPORT_CLICKS = [
     state.tableSelectedGid = null
     renderPreservingTableScroll()
   }],
-  // The Files tab's rows toggle the details panel's file.
   [near('[data-tree-select]'), (el) => {
     const file = el.dataset.treeSelect
     state.filesSelectedFile = state.filesSelectedFile === file ? null : file
@@ -1034,20 +927,16 @@ const REPORT_CLICKS = [
 ]
 report.addEventListener('click', (e) => { runClicks(REPORT_CLICKS, e) })
 
-// The bundle source modal's slot is outside #report.
 document.querySelector('#bundle-source-overlay-slot')?.addEventListener('click', (e) => runClicks(SOURCE_CLICKS, e))
 
-// Opening a finding's details (table aside, kanban modal, focus card) is
-// where a partially-triaged group gets levelled (syncGroupTriage in
-// group.js); the caller's render picks up what changed. Persisted after that
-// render, like the kanban drop: these sit on click and arrow-key paths.
+// Opening a finding's details levels a partially-triaged group; persisted
+// after the caller's render, as these sit on click and arrow-key paths.
 function syncOpenedGroupTriage(gid) {
   const group = gid ? findGroupById(gid) : null
   if (group && syncGroupTriage(group)) queueMicrotask(saveTriage)
 }
 
-// `<finding-table>` dispatches this (composed) for a row click; the same
-// row again closes the details panel.
+// The same row again closes the details panel.
 report.addEventListener('row-select', (e) => {
   const gid = e.detail?.gid
   if (!gid) return
@@ -1057,13 +946,10 @@ report.addEventListener('row-select', (e) => {
   renderPreservingTableScroll()
 })
 
-// Kanban drag-and-drop: a `.kanban-card` drags onto a `.kanban-column`
-// whose `data-kanban-target` names a triage state.
 const KANBAN_DATA_TYPE = 'application/x-deepview-kanban-gid'
 
-// Write one triage target onto every tab in `targets`. Callers decide
-// set-vs-clear for the whole scope first (`triageActionPlan`), so every tab
-// of a group lands on the same answer.
+// Callers decide set-vs-clear for the whole scope first, so every tab of a
+// group lands on the same answer.
 function applyTriage(targets, target) {
   for (const f of targets) {
     if (!canEditTriage(f)) continue
@@ -1083,8 +969,7 @@ report.addEventListener('dragstart', (e) => {
   if (!gid) return
   const group = findGroupById(gid)
   if (!group || triageScope(group).length === 0) { e.preventDefault(); return }
-  // The private type is what the drop checks; text/plain shows the gid when
-  // dragged out of the app.
+  // The drop checks the private type; text/plain is for dragging out of the app.
   e.dataTransfer.setData(KANBAN_DATA_TYPE, gid)
   e.dataTransfer.setData('text/plain', gid)
   e.dataTransfer.effectAllowed = 'move'
@@ -1125,32 +1010,22 @@ report.addEventListener('drop', (e) => {
   clearKanbanDragChrome()
   if (!gid || !target) return
   const group = findGroupById(gid)
-  // A drop on its own column changes nothing.
   if (!group || (groupState(group).commonTriage ?? 'untriaged') === target) return
-  // The column names the state outright, so only the scope is a question.
   const targets = triageScope(group)
   if (targets.length === 0) return
   applyTriage(targets, target)
-  // Paint first, persist after: saveTriage's synchronous head serializes the
-  // whole triage map into localStorage, which would stall the frame the card
-  // snaps to its column in.
+  // Paint first: saveTriage synchronously serializes the whole triage map,
+  // which would stall the frame the card snaps to its column in.
   render()
   queueMicrotask(saveTriage)
 })
 
-// The kanban detail modal opens and closes through a view transition: the
-// card and modal share the transition name, and findings.css animates
-// `::view-transition-{new,old}(kanban-detail-modal)`; on close, CSS keeps the
-// card image's text size while its background follows the morph.
-//
-// Starting a transition against a still-active one makes the browser skip
-// it, running its callback synchronously against just-updated state and
-// leaving no transition able to render again, so `kanbanTransitioning`
-// swallows open / close clicks until the in-flight one settles.
+// Starting a view transition against a still-active one skips it and can
+// leave no transition able to render again, so open / close clicks are
+// swallowed until the in-flight one settles.
 let kanbanTransitioning = false
 
-// W95 and Paper open and close the dialog in place, as a window and a
-// printed page would: no flight out of the card, no fade.
+// These open and close the dialog in place, as a window and a printed page would.
 const STILL_THEMES = ['theme-w95', 'theme-paper']
 function kanbanAnimates() {
   return Boolean(document.startViewTransition)
@@ -1162,10 +1037,9 @@ function kanbanCardEl(gid) {
   return report.querySelector(`.kanban-card[data-gid="${CSS.escape(gid)}"]`)
 }
 
-// Stamp a card's size on the root as the floor of the modal's clip animation
-// (findings.css kanban-clip-*), so its "small" frame overlaps the card rather
-// than collapsing to a zero-area rect that exposes the old snapshot's edges.
-// Floored: underestimating is harmless, overestimating spoils the animation.
+// The floor of the modal's clip animation, so its "small" frame overlaps the
+// card rather than exposing the old snapshot's edges. Floored: underestimating
+// is harmless, overestimating spoils the animation.
 function updateKanbanClipVars(stampedCard) {
   const card = stampedCard ?? report.querySelector('.kanban-card')
   if (!card) return
@@ -1177,24 +1051,22 @@ function updateKanbanClipVars(stampedCard) {
   root.setProperty('--kanban-return-card-bg', getComputedStyle(card).backgroundColor)
 }
 
-// A trail of followed Code references belongs to the finding that was on
-// screen, as in the focus view: a new finding starts the panel afresh.
+// A new finding starts the Code panel afresh.
 function resetFocusCode() {
   state.focusCodeStack = []
   state.focusCodeAt = 0
 }
 
-// Every change of the dialog's finding, the close included, comes through
-// here. Once rendered, a fullscreen dialog's Code panel moves to the lines the
-// finding cites (revealFocusCodeLines): Lit reuses `.focus-code-body`, whose
-// scroll would otherwise survive the swap.
+// Every change of the dialog's finding comes through here. The Code panel is
+// revealed after each: Lit reuses `.focus-code-body`, whose scroll would
+// otherwise survive the swap.
 function setKanbanPopoverGid(next) {
   const prev = state.kanbanPopoverGid
   if (prev === next) return
   const opening = prev === null && next !== null
   const closing = prev !== null && next === null
-  // Card-to-card switches swap the modal's contents in place, with no
-  // transition, so they go through even while one is in flight.
+  // Card-to-card switches swap contents in place, so go through even while a
+  // transition is in flight.
   if (!kanbanAnimates() || (!opening && !closing)) {
     syncOpenedGroupTriage(next)
     state.kanbanPopoverGid = next
@@ -1204,17 +1076,15 @@ function setKanbanPopoverGid(next) {
     return
   }
   if (kanbanTransitioning) return
-  // Levelled past the lock only, which would swallow the click.
   syncOpenedGroupTriage(next)
   kanbanTransitioning = true
   // Opening hides the old card snapshot; closing keeps the new card visible
   // and stops its text scaling with the animated box.
   const directionClass = opening ? 'kanban-opening' : 'kanban-closing'
   document.documentElement.classList.add(directionClass)
-  // The modal has `view-transition-name: kanban-detail-modal` in CSS; the
-  // card it flies out of (or back into) gets the same name inline, so the
-  // browser pairs the two. `finished` can fail to ever settle on an odd
-  // interruption, so a timeout (the animation is ~200ms) releases the lock.
+  // The card gets the modal's transition name inline, so the browser pairs
+  // them. `finished` may never settle on an odd interruption, so a timeout
+  // (the animation is ~200ms) releases the lock.
   const settle = (transition, card) => {
     const unlock = () => {
       const el = card()
@@ -1232,8 +1102,8 @@ function setKanbanPopoverGid(next) {
   if (opening) {
     const card = kanbanCardEl(next)
     if (card) {
-      // Measuring flushes styles; the second read commits the inline name to
-      // the style tree the old snapshot is taken from.
+      // The second read commits the inline name to the style tree the old
+      // snapshot is taken from.
       updateKanbanClipVars(card)
       card.style.viewTransitionName = 'kanban-detail-modal'
       card.getBoundingClientRect()
@@ -1242,9 +1112,7 @@ function setKanbanPopoverGid(next) {
     resetFocusCode()
     settle(startViewTransition(() => {
       render()
-      // Inside the callback, so the new snapshot captures the panel already
-      // moved (the rail brings the open card into view a microtask later,
-      // still before the capture).
+      // Inside the callback, so the new snapshot captures the panel already moved.
       revealFocusCodeLines()
       // Two elements with the name would make the browser skip the pairing.
       if (card) card.style.viewTransitionName = ''
@@ -1265,8 +1133,7 @@ function setKanbanPopoverGid(next) {
   }), () => closeCard ?? kanbanCardEl(prev))
 }
 
-// Step the open modal through its column's cards, clamped at the ends, so
-// the arrows walk findings that share a triage state.
+// Through the open card's column, clamped at the ends.
 function navigateKanban(direction) {
   const current = kanbanCardEl(state.kanbanPopoverGid)
   const column = current?.closest('.kanban-column')
@@ -1279,9 +1146,8 @@ function navigateKanban(direction) {
   const nextGid = cards[nextIdx].dataset.gid
   if (!nextGid) return
   setKanbanPopoverGid(nextGid)
-  // The open card's ring is the state-driven `.active`; moving focus too
-  // keeps its `:focus-visible` ring off the originally clicked card. The
-  // modal covers the board, so the scroll is unseen until the close morph.
+  // Moving focus keeps the `:focus-visible` ring off the originally clicked
+  // card; the modal hides the scroll until the close morph.
   const card = kanbanCardEl(nextGid)
   if (card) {
     card.focus({ preventScroll: true })
@@ -1311,8 +1177,7 @@ const KANBAN_CLICKS = [
     void loading.then(() => {
       render()
       revealFocusCodeLines()
-      // Only the saved hash index, as report navigation reads; unopened
-      // bundle bodies stay unloaded.
+      // Only the saved hash index; unopened bundle bodies stay unloaded.
       const hashes = getLinksPreview()?.group?.[0]._bundleHashes
       if (Array.isArray(hashes)) {
         for (const integrity of hashes) prefetchBundleHashes(integrity).catch(() => {})
@@ -1324,8 +1189,7 @@ const KANBAN_CLICKS = [
     if (getLinksPreview()) dismissLinksPreview()
     else setKanbanPopoverGid(null)
   }],
-  // The dialog's fullscreen toggle, persisted for the next dialog. A plain
-  // render, not a view transition: the morph's clip floor is the source
+  // A plain render, not a view transition: the morph's clip floor is the
   // card's size, which would collapse the dialog and grow it back.
   [near('[data-kanban-detail-fullscreen]'), () => {
     state.kanbanDetailFullscreen = !state.kanbanDetailFullscreen
@@ -1333,12 +1197,10 @@ const KANBAN_CLICKS = [
       localStorage.setItem(KANBAN_DETAIL_FULLSCREEN_KEY, String(state.kanbanDetailFullscreen))
     } catch {}
     render()
-    // Fullscreen mounts the code panel, at the top of the file.
     revealFocusCodeLines()
   }],
-  // A column header's fullscreen toggle. Expanding a different column than
-  // the open card's unmounts that card, leaving the modal nothing to close
-  // back into, so it closes.
+  // Expanding another column unmounts the open card, leaving the modal
+  // nothing to close back into, so it closes.
   [near('[data-kanban-expand]'), (el) => {
     const key = el.dataset.kanbanExpand
     const next = state.kanbanExpandedColumn === key ? null : key
@@ -1349,26 +1211,21 @@ const KANBAN_CLICKS = [
     }
     render()
   }],
-  // The rail header's prev / next: the ← / → column walk, for the mouse.
   [near('[data-kanban-nav]'), (el) => { navigateKanban(el.dataset.kanbanNav === 'next' ? 1 : -1) }],
-  // A card in the dialog's rail. Re-clicking the open one keeps it: in the
-  // rail the active card marks position, it isn't what the dialog came from.
+  // Re-clicking the rail's open card keeps it: there it marks position.
   [near('[data-kanban-select]'), (el, e) => {
     if (endsSelection(e)) return
     if (el.dataset.gid) setKanbanPopoverGid(el.dataset.gid)
   }],
-  // A compact card's action buttons run their own delegates; a read-only fix
-  // note opens the card like the rest of it.
+  // Action buttons run their own delegates; a read-only fix note opens the card.
   [near('.kanban-action:not(.kanban-fix-note)'), () => {}],
-  // A board card opens, switches or (the open one) closes the modal. The
-  // backdrop is pointer-events: none, so this also fires for a card behind it.
+  // The backdrop is pointer-events: none, so this also fires for a card behind it.
   [near('.kanban-card[data-kanban-source]'), (el, e) => {
     if (endsSelection(e)) return
     const gid = el.dataset.gid
     if (gid) setKanbanPopoverGid(state.kanbanPopoverGid === gid ? null : gid)
   }],
-  // Inside the modal or the rail's chrome isn't outside the dialog. The path
-  // still says so when an earlier listener's navigation replaced the markup.
+  // The path still says so when an earlier listener replaced the markup.
   [deep('.kanban-detail-modal, .kanban-detail-side'), () => {}],
 ]
 report.addEventListener('click', (e) => {
@@ -1378,8 +1235,7 @@ report.addEventListener('click', (e) => {
   else if (state.kanbanPopoverGid) setKanbanPopoverGid(null)
 })
 
-// The rail header's column picker lands on the bucket's first finding, whose
-// gid rides on the option.
+// The rail header's column picker lands on the bucket's first finding.
 report.addEventListener('change', (e) => {
   const select = e.target.closest?.('[data-kanban-column]')
   if (!select) return
@@ -1387,18 +1243,14 @@ report.addEventListener('change', (e) => {
   if (gid) setKanbanPopoverGid(gid)
 })
 
-// Esc unwinds one layer per press, the topmost (key-layers.js): a dialog or
-// popover over it all closes itself, the source viewer has its own listener,
-// then the links preview or the kanban modal (not `<dialog>`s, so view
-// transitions stay in charge), then a fullscreen column.
+// Esc unwinds one layer per press, the topmost (key-layers.js).
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   const layer = findingsEscapeLayer(e, {
     sourceViewer: bundleSourceModalShown(),
     linksPreview: !!getLinksPreview(),
     kanbanModal: !!state.kanbanPopoverGid,
-    // The expansion outlives a trip to another view, where Esc belongs to
-    // whatever is on screen.
+    // The expansion outlives a trip to another view, where Esc isn't its.
     kanbanColumn: state.viewMode === 'kanban' && state.kanbanExpandedColumn !== null,
   })
   if (layer === 'links-preview') dismissLinksPreview()
@@ -1409,10 +1261,8 @@ document.addEventListener('keydown', (e) => {
   }
 })
 
-// Move the focus view's Code panel to `pos`, from a link followed in
-// `group`'s card (stack rules in focus-code-history.js). A null `pushed`
-// means the panel already shows exactly this: no entry, no repaint, just
-// back onto those lines.
+// A null `pushed` means the panel already shows `pos`: no entry, no repaint,
+// just back onto those lines.
 function pushFocusCode(group, pos) {
   if (!pos.integrity || !pos.file) return
   const history = focusCodeHistory(group)
@@ -1434,9 +1284,8 @@ function resetFocusCodeScroll() {
   }
 }
 
-// The panel's references are `role="link"` spans (render-finding.js says
-// why), so their keyboard activation is ours: Enter, and Space, which would
-// otherwise scroll the pane away from the lines asked for.
+// The panel's references are `role="link"` spans, so their keyboard
+// activation is ours; Space would otherwise scroll the pane away.
 report.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return
   const codeNav = pathClosest(e, '[data-code-nav-file]')
@@ -1445,8 +1294,6 @@ report.addEventListener('keydown', (e) => {
   followCodeNav(codeNav, e)
 })
 
-// Back (-1) / forward (+1) through the panel's history; the buttons are
-// disabled at the ends, so a no-op there only catches a stale render.
 function stepFocusCode(direction) {
   const next = stepped(state.focusCodeStack, state.focusCodeAt, direction)
   if (next === state.focusCodeAt) return
@@ -1462,16 +1309,12 @@ function setFocusGid(gid) {
   state.focusGid = gid
   resetFocusCode()
   render()
-  // Bring the active card into view in the queue without animation, which
-  // would lag an arrow-key run-through; only the sidebar scrolls.
+  // Without animation, which would lag an arrow-key run-through.
   report.querySelector('.focus-side-card.active')?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-  // And put the finding's whole cited block in view in the Code panel, when
-  // it is mounted (focus-code.js).
   revealFocusCodeLines()
 }
 
-// Step the focus through the rendered "up next" queue, clamped at the ends:
-// a wrap would surprise mid-triage. Shared by the top bar and the arrows.
+// Clamped at the ends: a wrap would surprise mid-triage.
 function navigateFocus(direction) {
   const cards = [...report.querySelectorAll('.focus-side-card[data-focus-select]')]
   if (cards.length === 0) return
@@ -1486,7 +1329,6 @@ function navigateFocus(direction) {
 
 const FOCUS_CLICKS = [
   [near('[data-focus-nav]'), (el) => { navigateFocus(el.dataset.focusNav === 'next' ? 1 : -1) }],
-  // A queue card swaps the centered finding (not on a text-selecting click).
   [near('.focus-side-card[data-focus-select]'), (el, e) => {
     if (endsSelection(e)) return
     if (el.dataset.gid) setFocusGid(el.dataset.gid)
@@ -1494,10 +1336,8 @@ const FOCUS_CLICKS = [
 ]
 report.addEventListener('click', (e) => { runClicks(FOCUS_CLICKS, e) })
 
-// The compact cards, table rows and Files rows are focusable but wired for
-// clicks (the tables above, `<finding-row>`'s `row-select`, REPORT_CLICKS's
-// `data-tree-select`), so Enter and Space click them (key-click.js says
-// when). Space would scroll the page; a held key clicks once.
+// Focusable rows wired for clicks: Enter and Space click them (key-click.js).
+// Space would scroll the page; a held key clicks once.
 report.addEventListener('keydown', (e) => {
   const el = keyClickTarget(e)
   if (!el) return
@@ -1505,8 +1345,6 @@ report.addEventListener('keydown', (e) => {
   if (!e.repeat) el.click()
 })
 
-// The focus view's pane divider (focus-splitter.js): a primary-button drag
-// resizes the split, a double-click restores 1:1.
 report.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return
   const handle = e.target.closest?.('[data-focus-splitter]')
@@ -1517,9 +1355,8 @@ report.addEventListener('dblclick', (e) => {
   if (handle) resetFocusSplit(handle)
 })
 
-// ← / → step between findings, from anywhere: in the focus view through the
-// queue, in the kanban with its modal open through the open card's column.
-// Up / down stay the reader's, to scroll a tall card.
+// ← / → step between findings from anywhere; up / down stay the reader's,
+// to scroll a tall card.
 document.addEventListener('keydown', (e) => {
   if (state.currentView !== 'findings') return
   const inFocus = state.viewMode === 'focus'
@@ -1532,7 +1369,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') direction = -1
   else return
   e.preventDefault()
-  // The pane divider is an ARIA separator: focused, it takes the arrows.
+  // A focused ARIA separator takes the arrows.
   const splitter = e.target?.closest?.('[data-focus-splitter]')
   if (splitter) {
     nudgeFocusSplit(splitter, direction * FOCUS_SPLIT_STEP)
@@ -1542,8 +1379,7 @@ document.addEventListener('keydown', (e) => {
   else navigateKanban(direction)
 })
 
-// `<color-marker>`'s dots color the active tab; the marked color again
-// clears it. A full render, as colored tabs sort first.
+// The marked color again clears it. A full render, as colored tabs sort first.
 report.addEventListener('mark-color', (e) => {
   const activeTab = focusedTabOf(e)
   if (!activeTab || !canEditTriage(activeTab)) return
@@ -1554,32 +1390,20 @@ report.addEventListener('mark-color', (e) => {
   renderPreservingTableScroll()
 })
 
-// Printing swaps two things and restores them after:
-//   - state.viewMode `table` → `list`: the table prints as row stubs, list
-//     paints every card in full (the row selection survives);
-//   - document.title → the report's name (or the loaded reports' common
-//     prefix), the saved PDF's default — after the swap's render, which
-//     writes the title.
-// beforeprint / afterprint own it, so Ctrl+P and the browser menu get the
-// same layout. `<finding-card>` renders in a microtask, which the snapshot
-// after beforeprint doesn't wait for: so prepareForPrint builds every card's
-// body synchronously, and the export dialog's print path also awaits each
-// card before window.print() (microtasks keep the user gesture). A non-null
-// `printSavedMode` is the re-entrancy guard for both.
+// Printing swaps table → list (the table prints as row stubs) and the title
+// (the saved PDF's default name), restoring both after. Cards build their
+// body synchronously, as the print snapshot won't wait for a microtask.
 let printSavedMode = null
 let printSavedTitle = null
-// The relaxed filter selection the export dialog handed back, when the user
-// dropped a filter. Print serializes the DOM, so the override holds from the
-// re-render here through the browser's print dialog to `afterprint`. Null
-// for a native Ctrl+P, which prints what is on screen.
+// The export dialog's relaxed selection, held through the browser's print
+// dialog to `afterprint`; null for a native Ctrl+P.
 let printFilterFields = null
 let printOneSamplePerGroup = false
 
 function prepareForPrint() {
   if (printSavedMode !== null) return
   if (state.reports.length === 0) {
-    // The one exit without a matching restore, so the one place a pending
-    // selection could go stale.
+    // The one exit without a matching restore.
     printFilterFields = null
     printOneSamplePerGroup = false
     return
@@ -1590,8 +1414,7 @@ function prepareForPrint() {
   if (state.viewMode === 'table') state.viewMode = 'list'
   if (printFilterFields) setFilterOverride(printFilterFields)
   if (rerender) render()
-  // Every card goes on paper, so every card needs its body, which the list
-  // surfaces build only near the viewport (finding-card.js).
+  // The lists build a card's body only near the viewport.
   for (const card of report.querySelectorAll('finding-card')) {
     card.toggleAttribute('print-one-sample', printOneSamplePerGroup)
     card.ensureRendered({ sync: true })
@@ -1625,10 +1448,9 @@ function restoreAfterPrint() {
 window.addEventListener('beforeprint', prepareForPrint)
 window.addEventListener('afterprint', restoreAfterPrint)
 
-// Print under the selection the export dialog handed back; its confirm
-// click is the user gesture that authorises window.print().
+// The dialog's confirm click is the user gesture authorising window.print().
 async function runPrint(fields, { oneSamplePerGroup = false } = {}) {
-  // Again: a print started during the dialog could otherwise race past.
+  // A print started during the dialog could otherwise race past.
   if (printSavedMode !== null) return
   printFilterFields = fields
   printOneSamplePerGroup = oneSamplePerGroup
@@ -1645,8 +1467,7 @@ async function runPrint(fields, { oneSamplePerGroup = false } = {}) {
   }
 }
 
-// A markdown export under the dialog's selection: `fields` is a relaxed
-// clone of the toolbar's, never its own state, scoped to the synchronous
+// `fields` is a relaxed clone of the toolbar's, scoped to the synchronous
 // serialization.
 function withExportFilters(fields, fn) {
   if (!fields) return fn()
@@ -1658,15 +1479,10 @@ function withExportFilters(fields, fn) {
   }
 }
 
-// The toolbar's export button (download-button.js). The dialog states the
-// filtered selection; its tabs are the ways out (`mode`): Download writes
-// the markdown — from state, not the DOM — and Print sends the page to
-// paper. View shows the file read-only instead, ending the flow.
 document.addEventListener('download-requested', async () => {
   if (state.reports.length === 0) return
   const { confirmed, view, fields, mode, oneSamplePerGroup } = await openExportConfirmDialog('download')
-  // A team's findings are written with their detail, which may still be on
-  // its way; one whose detail never came is not written without it.
+  // A team's findings are written with their detail, which may still be on its way.
   if (!(await managedDetailsReady())) {
     showToast('Could not load finding details to export. Open the team again to retry.')
     return
@@ -1683,36 +1499,27 @@ document.addEventListener('download-requested', async () => {
   withExportFilters(fields, () => downloadReportsAsMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo }))
 })
 
-// `<analyzer-select>` hands back every dimension, the clicked one updated.
 report.addEventListener('analyzer-change', (e) => {
   state.filterAnalyzer = e.detail.analyzer
   state.filterModel = e.detail.model
   state.filterValidationModel = e.detail.validationModel
   render()
 })
-// Toolbar controls handing back a value for their state slot: `<repo-filter>`,
-// `<revalidate-filter>`, and the partial chip in its Confirmed row.
 for (const [type, key] of [['repo-change', 'filterRepo'], ['revalidate-change', 'filterRevalidate'], ['partial-change', 'filterPartial']]) {
   report.addEventListener(type, (e) => {
     state[key] = e.detail.value
     render()
   })
 }
-// …and toggles flipping one: `<bundle-search>`'s `.*` (regular expressions)
-// and `Aa` (case-sensitive) modifiers, and the findings search's negation.
 for (const [type, key] of [['bundle-search-regex-toggle', 'bundleSearchRegex'], ['bundle-search-case-toggle', 'bundleSearchCase'], ['search-negate-toggle', 'filterIncludeNegate']]) {
   report.addEventListener(type, () => {
     state[key] = !state[key]
     render()
   })
 }
-// `<revalidation-switch>`'s App toggle changes which rows exist (group.js
-// drops the pass's own), which filters the toolbar offers, and what every
-// card draws. The confidence block is re-derived as a load of the new set
-// would put it (filters.js applyOpeningFilters): carried over it could hold
-// an outcome nothing reaches, or a floor tuned to the old group count.
-// configureRevalidation first: getShownGroups reads `revalidate` through
-// format.js's gate, still set to the previous render's mode.
+// The App toggle changes which rows exist, so the confidence block is
+// re-derived as a load would set it. configureRevalidation first: the shown
+// groups read `revalidate` through format.js's gate.
 report.addEventListener('revalidation-change', (e) => {
   state.showRevalidation = e.detail.on
   const hasDependencyIssues = !e.detail.on && state.reports.some((r) =>
@@ -1730,17 +1537,11 @@ report.addEventListener('revalidation-conflicts-open', () => {
     if (selected) await revealOrAlert(selected.id, selected.reportName)
   })().catch((err) => console.warn('revalidation: open conflicting finding failed:', err))
 })
-// The pill's detail icon: whether a group the pass re-examined shows the
-// rows it re-rated or the pass's row alone (group.js drawnTabs), and whether
-// `+ Partial` is offered. It changes what groups show, not which findings
-// exist, so the confidence block stays (render.js clears the partial mode
-// once its chip stops being offered).
+// Changes what groups show, not which findings exist, so the confidence block stays.
 report.addEventListener('revalidation-detail-change', (e) => {
   state.revalidationDetailed = e.detail.on === true
   render()
 })
-// The upstream lens changes which groups exist and which members they hold
-// (workspace-groups.js mergeReportGroups).
 report.addEventListener('upstream-only-change', (e) => {
   state.upstreamOnly = e.detail.on === true
   configureRevalidation(state.showRevalidation, state.upstreamOnly)
@@ -1753,9 +1554,8 @@ report.addEventListener('upstream-only-change', (e) => {
   }
   render()
 })
-// The Code rail's Files / Code / Issues / Largest tabs. Back on Files the
-// tree rebuilds at its remembered scroll-top, perhaps far from the open file;
-// Largest starts at its top, where the largest files are.
+// Back on Files the tree rebuilds at its remembered scroll-top, perhaps far
+// from the open file.
 report.addEventListener('bundle-search-mode-change', (e) => {
   const mode = e.detail?.mode
   if (!['files', 'code', 'issues', 'largest'].includes(mode)) return
@@ -1775,21 +1575,16 @@ report.addEventListener('bundle-graph-reason-change', (e) => {
   graph2.bundleReason = reason
   rebuildGraph('selected', 'solo', 'focusedPkg')
 })
-// `<bundle-compare>`'s swap, or a pick on its own side: switch to
-// `integrity` on the Compare tab, compared with `target` (which the
-// component has stashed; for a swap the old base).
+// `<bundle-compare>`'s swap, or a pick on its own side.
 report.addEventListener('bundle-swap', (e) => {
   const integrity = e.detail?.integrity
   const entry = integrity ? (state.bundles ?? []).find(b => b.integrity === integrity) : null
   if (!entry) return
-  // Both sides arrive parsed: the navigation opens one and compares against
-  // the other without reading either again, and lets go of what is left
-  // once it settles (a task later, after the views it painted updated).
+  // Both sides arrive parsed, so neither is read again; released a task
+  // after the navigation settles.
   const held = handOffBundles(e.detail.bundles ?? [])
   const release = () => { setTimeout(() => releaseHandoff(held)) }
   if (entry.managedId) {
-    // The link names the bundle compared with, the old base for a swap, in
-    // the mode Compare was in.
     const target = e.detail.target === undefined ? state.selectedBundle : e.detail.target
     const compared = state.bundles.find(b => b.integrity === target)
     const compare = compared?.managedId ? { compareId: compared.managedId, ...compareModeField(e.detail.mode) } : null
@@ -1798,16 +1593,13 @@ report.addEventListener('bundle-swap', (e) => {
   }
   void showStoredBundle(integrity, 'compare').finally(release)
 })
-// `<bundle-compare>` picked a bundle, cleared it, or switched mode: a
-// managed bundle's URL names the bundle compared with and the mode (see
-// managedCompareLocation), replaced in place as Code's open file is.
+// A managed bundle's URL names the bundle compared with and the mode.
 report.addEventListener('bundle-compare-change', (e) => {
   const { base, target, mode } = e.detail ?? {}
   if (!isManagedUiMode() || !base || base !== state.selectedBundle || state.bundleDetailsTab !== 'compare') return
   state.bundleCompare = target ? { bundle: base, target, mode: compareModeOf(mode) } : null
   persistLastBundle(base, 'compare')
 })
-// `<findings-sort>` and `<entity-sort>`.
 const SORT_KEYS = { findings: 'sortBy', packages: 'packagesSortBy', repositories: 'repositoriesSortBy' }
 report.addEventListener('sort-change', (e) => {
   const { kind, value } = e.detail
@@ -1825,8 +1617,7 @@ report.addEventListener('range-change', (e) => {
   render()
 })
 
-// The graph's path filter, from inside `<graph-layout>`'s shadow root:
-// composedPath()[0] is the real input.
+// From inside `<graph-layout>`'s shadow root: composedPath()[0] is the real input.
 report.addEventListener('input', (e) => {
   const src = e.composedPath()[0]
   if (src?.id !== 'g2-path-filter') return
@@ -1834,12 +1625,8 @@ report.addEventListener('input', (e) => {
   graph2.graphState?.requestDraw?.()
 })
 
-// `<toolbar-search>`, `<entity-search>`, `<bundle-code-search>` and
-// `<bundle-search>` (whose × clear sends an empty value): kind → [state
-// slot, render per frame]. Per frame where a keystroke's render is heavy —
-// re-filtering the findings, a Files row per matching file, scanning every
-// source. Lit reuses each `<input>` and `live()` makes the matching write a
-// no-op, so focus and caret survive the render.
+// kind → [state slot, render per frame where a keystroke's render is heavy].
+// `live()` makes the matching write a no-op, so focus and caret survive.
 const SEARCH_KEYS = {
   'findings': ['filterInclude', true],
   'files': ['filesSearch', true],
@@ -1853,17 +1640,14 @@ report.addEventListener('search-input', (e) => {
   const { kind, value } = e.detail
   const [key, perFrame] = SEARCH_KEYS[kind]
   state[key] = value
-  // Clearing the findings search ends it: drop negation, whose toggle hides
-  // while the field is empty.
+  // The negation toggle hides while the field is empty.
   if (kind === 'findings' && !value) state.filterIncludeNegate = false
   if (perFrame) renderSearchNextFrame()
   else render()
 })
 
-// A severity / color chip. The graph topbar's (kind "graph") highlight the
-// canvas, surgically: a full render would tear down its rAF loop and hover
-// state. Its chip element is composedPath()[0], inside the graph's shadow
-// root, where `e.target` is retargeted to `<graph-layout>`.
+// The graph's chips redraw surgically: a full render would tear down its rAF
+// loop and hover state.
 function chipToggle(e, value, graphSet, filterSet) {
   if (e.detail.kind !== 'graph') {
     toggleIn(filterSet, value)
@@ -1877,7 +1661,7 @@ function chipToggle(e, value, graphSet, filterSet) {
 }
 report.addEventListener('severity-toggle', (e) => { chipToggle(e, e.detail.severity, graph2.selectedSeverities, state.filterSeverities) })
 report.addEventListener('color-toggle', (e) => { chipToggle(e, e.detail.color, graph2.selectedColors, state.filterColors) })
-// `<source-filter>`: single-select, the active chip again clears it.
+// Single-select; the active chip again clears it.
 report.addEventListener('source-toggle', (e) => {
   const v = e.detail.source
   const wasActive = state.filterSources.has(v)
@@ -1885,8 +1669,7 @@ report.addEventListener('source-toggle', (e) => {
   if (!wasActive) state.filterSources.add(v)
   render()
 })
-// Annotation chips, each an independent AND filter (matchesFilters) cycling
-// '' → 'with' → 'without'. Duplicates is a single report's filter.
+// Each cycles '' → 'with' → 'without'. Duplicates is a single report's filter.
 const ANNOTATION_FILTERS = { 'comment': 'filterComment', 'issue': 'filterIssue', 'fix': 'filterFix', 'flag': 'filterFlagged', 'duplicates': 'filterDuplicates', 'cross-context': 'filterCrossContext', 'app-stacked': 'filterAppStacked', 'security': 'filterSecurity' }
 report.addEventListener('annotation-filter-toggle', (e) => {
   const key = e.detail?.key
@@ -1896,7 +1679,6 @@ report.addEventListener('annotation-filter-toggle', (e) => {
   state[slot] = v === '' ? 'with' : v === 'with' ? 'without' : ''
   render()
 })
-// `<slide-triage-tabs>`' Invalid / Deleted tabs; the active one again clears.
 report.addEventListener('slide-triage-toggle', (e) => {
   const { kind, value } = e.detail
   if (!Object.hasOwn(ENTITY, kind)) return
@@ -1911,15 +1693,12 @@ report.addEventListener('view-mode-change', (e) => {
     return
   }
   state.viewMode = e.detail.mode
-  // The kanban modal only renders in the kanban, and a stale focus gid would
-  // re-anchor the queue on what was read last, long after filters moved on.
+  // A stale focus gid would re-anchor the queue on what was read last.
   if (state.viewMode !== 'kanban') state.kanbanPopoverGid = null
   if (state.viewMode !== 'focus') state.focusGid = null
   render()
 })
 
-// `<severity-mode-switch>`: the global Corrected / Original lens, persisted
-// (state.ts reads it on boot).
 report.addEventListener('severity-mode-change', (e) => {
   const mode = e.detail?.mode
   if (mode !== 'corrected' && mode !== 'original') return
@@ -1928,9 +1707,8 @@ report.addEventListener('severity-mode-change', (e) => {
   render()
 })
 
-// `<repo-chip>` (view/repo-chip.js) owns the editing UI. Every keystroke
-// saves the URL per report, so it survives a reload uncommitted; commit and
-// cancel (which hands back the URL the edit opened with) also end editing.
+// Every keystroke saves the URL, so it survives a reload uncommitted; cancel
+// hands back the URL the edit opened with.
 report.addEventListener('repo-edit-start', () => {
   if (isManagedUiMode()) return
   state.repoEditing = true
@@ -1948,11 +1726,9 @@ report.addEventListener('repo-input', (e) => { setRepoUrl(e, false) })
 report.addEventListener('repo-commit', (e) => { setRepoUrl(e, true) })
 report.addEventListener('repo-cancel', (e) => { setRepoUrl(e, true) })
 
-// Escape closes the bundle source viewer's side panel, then the viewer —
-// except in the Code slide, where the open file is the tree's selection (no
-// overlay, no close affordance), and deselecting it would strand the reader
-// on the "pick a file" placeholder. A dialog or popover over them closes
-// first, on its own (key-layers.js).
+// Escape closes the source viewer's side panel, then the viewer, except in
+// the Code slide, where deselecting the file would strand the reader on the
+// "pick a file" placeholder.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   const panel = state.bundleSourceFindingIdx != null

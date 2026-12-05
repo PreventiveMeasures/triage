@@ -1,15 +1,6 @@
-// `<annotation-filter>` — comment | issue | fix | flag after the Sources /
-// Deps switch, or (group="context") duplicates | cross-context | App-stacked
-// | security beside App mode. Each chip cycles an independent, AND-combined
-// tri-state (`state.filterComment` … `filterSecurity`: '' → 'with' →
-// 'without' → ''; filters.js matchesFilters).
-//
-// A chip shows while some finding carries its annotation (the `has*`
-// properties, scanned by render.js over the loaded set) OR while its filter
-// is on, so a left-active filter can always be switched off. Duplicates is
-// report-only; Security needs both matching and nonmatching rows. Click
-// dispatches `annotation-filter-toggle(detail: { key })`; events.js cycles
-// the tri-state.
+// `<annotation-filter>`: chips each cycling an AND-combined tri-state filter
+// ('' → 'with' → 'without'). A chip shows while some finding carries its annotation
+// or while its filter is on, so a left-active filter can always be switched off.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { appMarkup } from './markup.js'
@@ -18,8 +9,7 @@ import { ToolbarControl } from './toolbar-control.js'
 import { state } from '#client/index.js'
 import { LINKS_ICON_SVG } from './icons.js'
 
-// The per-finding marks' glyphs (render-finding.js), inlined so this chip
-// doesn't import the finding-render module.
+// The per-finding marks' glyphs, inlined so this chip doesn't import render-finding.js.
 const COMMENT_GLYPH = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
   <path class="bubble" d="M2.5 3h11a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H8.4l-3 2.6V10.5H2.5a.5.5 0 0 1-.5-.5V3.5a.5.5 0 0 1 .5-.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 </svg>`

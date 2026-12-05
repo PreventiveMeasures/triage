@@ -86,9 +86,8 @@ export class ScanAccess {
       // The provider may have changed while key discovery was in flight.
       if (!data.managed && !provider && this.provider) return this._load(this.provider)
       if (data.catalogue) {
-        const catalogue = data.catalogue
         this._remoteModels = true
-        this.loadModels = () => Promise.resolve(catalogue)
+        this.loadModels = () => Promise.resolve(data.catalogue)
       } else if (!this._remoteModels) this._previewModels()
       this.loading = false
       this.onChange()

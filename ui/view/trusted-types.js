@@ -1,26 +1,16 @@
-// The app's Trusted Types policy. index.html's CSP sets
-// `require-trusted-types-for 'script'`, so every sink parsing HTML or loading
-// a script refuses a plain string; `trusted-types` admits Lit's own
-// `lit-html` and this policy, for the few sinks outside Lit.
-//
-// `trustedHTML` takes the markup this app writes, which markup.js decides —
-// the check `appMarkup()` makes, run inside the policy, so nothing it
-// blesses skipped it. A failing string is set as its escaped text, and
-// reported. Never a way in for data: text from a report, a user or the
-// network goes in as text (`textContent`, a Lit binding).
-//
-// `trustedScriptURL` admits a same-origin script only (the brotli fallback's
-// worker); any other URL throws at the sink, as with no policy at all.
-//
-// Without Trusted Types (Node in tests, an older browser) the markup is
-// checked all the same and both return strings.
+// The app's Trusted Types policy (index.html's CSP requires one), for the few
+// HTML and script sinks outside Lit. Without Trusted Types (Node, an older
+// browser) the markup is checked all the same and both return strings.
 import { isAppMarkup, refusedMarkup } from './markup.js'
 
+// Only markup this app writes (markup.js), checked inside the policy; anything
+// else is set as its escaped text, and reported. Data always goes in as text.
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const checkedHTML = html => isAppMarkup(html) ? html : escapeText(refusedMarkup(String(html)))
 
 const policy = globalThis.trustedTypes?.createPolicy('deepview', {
   createHTML: checkedHTML,
+  // Same-origin scripts only (the brotli fallback's worker).
   createScriptURL: (url) => {
     const parsed = new URL(url, globalThis.location.href)
     if (parsed.origin !== globalThis.location.origin) throw new TypeError(`Not a same-origin script: ${parsed.href}`)

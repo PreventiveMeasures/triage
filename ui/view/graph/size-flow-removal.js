@@ -14,10 +14,9 @@ export function memberGraph(links, rows) {
   return { ids, paths, index, groups: paths.map(file => groupOf.get(file)), next: paths.map(file => [...links.get(file)].map(to => index.get(to))) }
 }
 
-// Spread each member's `reached` bits along `next`, kept to `allowed` bits
-// (every bit when omitted), until nothing changes. Masks only grow, so
-// cycles settle without condensation. The queue is circular and holds each
-// member at most once.
+// Spread each member's `reached` bits along `next`, kept to `allowed` bits,
+// until nothing changes. Masks only grow, so cycles settle without
+// condensation. The circular queue holds each member at most once.
 export function maskSpreader(next) {
   const queue = new Int32Array(next.length), queued = new Uint8Array(next.length)
   return (reached, starts, allowed = null) => {
@@ -39,12 +38,9 @@ export function maskSpreader(next) {
   }
 }
 
-// Simulate deleting each displayed file/package from the original file graph.
-// One bit per deletion lets 32 simulations share a traversal. Keep only the
-// current batch's reachability, not a files × packages matrix or closure sets.
-// `run(visit)` calls `visit(base, mask, reached)` per batch: bit b of
-// `reached[i]` is set when `paths[i]` stays reachable from the roots once row
-// `base + b` is deleted.
+// Simulate deleting each displayed row, one bit per deletion so 32 share a
+// traversal. Per batch, bit b of `reached[i]` is set when `paths[i]` stays
+// reachable from the roots once row `base + b` is deleted.
 function removalSimulation(links, roots, rows) {
   const { ids, paths, index, groups, next } = memberGraph(links, rows)
   const starts = roots.map(file => index.get(file))

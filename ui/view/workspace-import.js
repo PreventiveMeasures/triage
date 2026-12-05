@@ -11,18 +11,10 @@ import { openWorkspaceUnlockBundleDialog } from './lazy-dialogs.js'
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { resolveTriageConflicts } from './dialogs/triage-conflict-dialog.js'
 
-// The dialogs around the pure import pipeline (client/), which does the
-// state, persistence and mutex work. A dropped `.gz` / `.enc` is one of the
-// export dialog's two kinds (`classifyGzipExport`, off one decompression):
-//
-//   { kind: 'workspace', workspace }  a bundle, merged in here (an
-//                                     encrypted one unlocked first)
-//   { kind: 'reports', reports }      a raw reports export, handed BACK:
-//                                     it lands as dragging those files in
-//                                     would (ingest.js importReportContent)
-//   null                              the unlock prompt was closed
+// A dropped `.gz` / `.enc` export: a bundle merged in (unlocked first) as `{ kind: 'workspace',
+// workspace }`, a raw reports export left to the caller as `{ kind: 'reports', reports }`, or
+// null where the unlock prompt was closed.
 export async function importWorkspaceFromGzip(file) {
-  // Read once so the magic-byte sniff and the parse share one buffer.
   const bytes = await readBundleBytes(file)
   const found = await classifyGzipExport(bytes)
   if (found.kind === 'reports') return { kind: 'reports', reports: found.reports }
@@ -33,8 +25,7 @@ export async function importWorkspaceFromGzip(file) {
     })
     if (!data) return null
   } else {
-    // Already decompressed by the classifier; the validation, and the
-    // wording of every way it can fail, is still parseWorkspaceJson's.
+    // Decompressed by the classifier; validation and its errors are still parseWorkspaceJson's.
     data = parseWorkspaceJson(found.text)
   }
 
@@ -48,10 +39,7 @@ export async function importWorkspaceFromGzip(file) {
           importedSideLabel: 'Apply imported',
         })
       } catch {
-        // A stacked modal: the user can't pick. The reports and the
-        // non-conflicting triage are already in, so say the disagreements
-        // kept the local side, and how to pick again (no re-prompt short
-        // of a fresh import).
+        // A stacked modal: the user can't pick, so the local side is kept.
         const n = conflicts.length
         alert(`Imported ${file.name}. Kept your local triage on ${n} conflicting entr${n === 1 ? 'y' : 'ies'} because another dialog is open — re-drop the file to pick again.`)
         return null

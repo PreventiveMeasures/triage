@@ -1,7 +1,5 @@
-// Workspace bundle encryption — thin domain wrapper around
-// `password-crypto.js`. The plaintext is a gzipped JSON blob
-// and the wire ships as raw bytes (not base64url); crypto + wire shape
-// are identical to the share-link side.
+// Workspace bundle encryption: the plaintext is a gzipped JSON blob shipped as
+// raw bytes (not base64url); crypto and wire shape match the share-link side.
 
 import {
   decryptWithPasswordOrThrow,

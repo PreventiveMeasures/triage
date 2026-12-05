@@ -1,15 +1,6 @@
-// `<triage-filter>` — the mark-color filter pill: one circle per color
-// (`none / red / blue / green / gray`) with its count, a click toggling the
-// color in the filter. Tooltips name the color only: marks mean whatever
-// the user assigned them.
-//
-// kind="findings" (default) reads `state.filterColors` through the
-// StateElement autorun. kind="graph" reads the `selected` property instead:
-// `graph2.*` lives outside the observed store, so events.js pushes a fresh
-// array into `el.selected` on every toggle — DO NOT drop that push.
-//
-// Click dispatches `color-toggle(detail: { color, kind })`; events.js routes
-// it by `kind`.
+// `<triage-filter>`: a circle per mark color, a click emitting `color-toggle`.
+// kind="graph" reads `selected` (`graph2.*` isn't observed): events.js pushes
+// a fresh array into it on every toggle — DO NOT drop that push.
 import { nothing } from 'lit'
 import { html } from '@rray/frontend/state-element'
 import { ToolbarControl } from './toolbar-control.js'

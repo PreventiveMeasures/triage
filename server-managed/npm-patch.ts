@@ -1,23 +1,6 @@
-// A pnpm patch of an npm package version (patchedDependencies), as its
-// dependency review reads it (pull-dependency-reviews.ts): its file, which a
-// lockfile names (locked-packages.ts `patchPath`), or which is found where it
-// names it by its hash alone (withPatchFiles), or by its hash among a
-// commit's patches (foundPatch), read of a repository at a commit, and held
-// to the hash the lockfile names it by, as pnpm 10 and later hash it
-// (hashOfPatch; one pnpm 9 names by an md5 isn't read), by which it is kept
-// for good, read of GitHub once; and applied to the version's files as pnpm applies
-// it as it installs it (patch-package's applyPatch, which pnpm 10 bundles):
-// each file it deletes, creates, renames or changes, a change's hunks each
-// found in the file as it was, where its header says, else as many as FUZZ
-// lines either side, its lines the same but for the space they end in, and
-// those it keeps kept as the file has them. pnpm 10, 11 and 12 each read a
-// patch their own way, so one is read only where none installs other than
-// it shows (parsePatch): a line outside what git writes, paths that
-// disagree, a rename that also creates or deletes, or a hunk whose missing
-// final newline the file doesn't bear out, isn't read. A file it makes
-// executable, or no longer, is so, as every pnpm makes it. Nor is a patch of
-// a file's bytes (git's binary patch) or of a mode but 644 and 755, or of a
-// file outside the package, read; and one that doesn't apply fails as a whole.
+// A pnpm patch (patchedDependencies) as a dependency review reads it: found by the sha256 its lockfile
+// names it by (pnpm 10 and later; pnpm 9's md5 isn't read), read of GitHub once and kept for good, and
+// applied as pnpm applies it (patch-package's applyPatch). One pnpm 10, 11 and 12 read differently isn't read.
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { YamlError, parseYaml } from '@preventive/lockfile/yaml.js'
@@ -35,12 +18,9 @@ import { gitPath, isPlainPath, namesBoth, pathClaims, sidePath, unquoted } from 
 import { type GithubAsked, type PullDependencies, lockfileFormat, repositoryFile } from './pull-dependencies.ts'
 import { eachOf } from './queue.ts'
 
-// Where a patch is read: its file in a repository (by its id) at a commit,
-// from the repository's root; and the patch, by its hash besides. A request
-// names its repository by its id, or by its name (`owner/name`) in its place
-// (http.ts wholeRepositoryAccess), and may leave its path out, the patch
-// looked for there (foundPatch); or the patch by its hash alone, which only
-// one kept answers (keptPatch).
+// Where a patch is read: its file in a repository (by its id) at a commit. A request may name the
+// repository by `owner/name` instead and leave the path out (foundPatch), or name the patch by its
+// hash alone, which only a kept one answers (keptPatch).
 export interface PatchSource { repoId: number; commit: string; path: string }
 export interface NpmPatch extends PatchSource { hash: string }
 export type RequestedPatch = (Omit<NpmPatch, 'repoId' | 'path'> & { repoId: number | string; path?: string }) | { hash: string }
@@ -53,10 +33,9 @@ const FUZZ = 20
 const MAX_FOUND = 100
 const FIND_AT_ONCE = 4
 
-// The patch a request names, by its hash (`hash`), its repository's id
-// (`repoId`, a number or its digits) or name, the commit and its file's
-// path or none, or by its hash alone; null where it names none, and
-// 'invalid' where it names one otherwise.
+// The patch a request names, by its hash, its repository's id (a number or its digits) or name, the
+// commit and its file's path or none, or by its hash alone; null where it names none, and 'invalid'
+// where it names one otherwise.
 export function requestedPatch({ hash, repoId, commit, path }: { hash: unknown; repoId?: unknown; commit?: unknown; path?: unknown }): RequestedPatch | null | 'invalid' {
   if ([repoId, commit, path].every(field => field == null)) return hash == null ? null : isPatchHash(hash) ? { hash } : 'invalid'
   const id = typeof repoId === 'string' && /^[1-9]\d{0,15}$/u.test(repoId) ? Number(repoId) : repoId
@@ -76,14 +55,9 @@ export const isPatchOf = (text: string, hash: string) => hashOfPatch(text) === h
 const patchFileAt = (fullName: string, token: string, path: string, commit: string) => repositoryFile(fullName, token, path, commit).then(text => text !== null
   && Buffer.byteLength(text) > MAX_PATCH_BYTES ? null : text, (err: unknown) => { if (err instanceof GithubApiError && err.message === 'github-malformed') return null; throw err })
 
-// A change a patch makes to a file at `path` of the package: deleting it,
-// creating it, renaming it from another (`from`), and its hunks, as
-// patch-package reads them: where its header says its lines are (`at`, the
-// first's index, as it reads `-0`, the first line), how many it finds
-// (`length`), and its lines, each without its LF, in runs of a kind
-// (`parts`): those it keeps, removes or adds, the last of a side told where
-// the file has no LF after it (`unended`); and whether it makes the file
-// executable, or no longer (`executable`), where it says.
+// A change a patch makes to a file, its hunks as patch-package reads them: `at` the first line's index
+// (`-0` read as the first), `length` how many it finds, and its lines without their LFs in runs of a
+// kind, `unended` where a side's last has no LF after it in the file.
 export interface HunkPart { kind: 'context' | 'deletion' | 'insertion'; lines: string[]; unended?: true }
 export interface PatchHunk { at: number; length: number; parts: HunkPart[] }
 export interface PatchedFile { path: string; from?: string; deleted?: true; created?: true; executable?: boolean; hunks: PatchHunk[] }
@@ -122,19 +96,9 @@ function readHunk(lines: string[], at: number, end: number): { hunk: PatchHunk; 
   return { hunk, next: at }
 }
 
-// A patch's files as git's diff writes them, as pnpm writes a patch: a file's
-// `diff --git` line, its headers, the paths its sides have, and its hunks.
-// One whose own lines end in CRLFs, as an editor or git's autocrlf leaves
-// one, is read as patch-package reads it: its headers but their CRs, its
-// hunks' lines with them. pnpm 10 and 11 also read hunks where git puts none
-// (with no `diff --git` line, past a blank or `index` line, after another
-// file's hunks) and pnpm 12 doesn't, so a line git doesn't write is refused,
-// but an empty one within a hunk's count, git's ` ` as an editor trims it,
-// which every pnpm reads as that, and blank lines at the end. So are a
-// `diff --git` line naming other paths
-// than its sides (pnpm 10 and 11 take one, pnpm 12 the other), a rename that
-// also creates or deletes, and a `new mode` line without its `old mode`
-// (pnpm 12 alone reads one). Throws for one it can't read, or of bytes.
+// A patch's files as git's diff writes them: headers without their CRs, hunks' lines with them, as
+// patch-package reads CRLFs. pnpm 10, 11 and 12 read anything else differently, so a line git doesn't
+// write, mismatched paths, a rename that also creates or deletes, or a lone `new mode` is refused.
 export function parsePatch(patch: string): PatchedFile[] {
   // One whose last line has no LF: pnpm 12 alone adds that line without one.
   if (patch !== '' && !patch.endsWith('\n')) throw unreadable()
@@ -219,10 +183,9 @@ function changesAt(hunk: PatchHunk, lines: string[], at: number): LineChange[] |
   return changes
 }
 
-// Whether `hunk`, found at `at` of `lines`, may say a side ends with no LF
-// (`unended`): pnpm versions apply that mark alike only where the hunk ends
-// where the file does, and the file agrees: no LF at its end for the old
-// side's mark; one, or the old side's mark, for the new side's.
+// Whether `hunk`, found at `at`, may mark a side `unended`: pnpm versions apply that alike only where
+// the hunk ends where the file does, and the file agrees: no LF at its end for the old side's mark;
+// one, or the old side's mark, for the new side's.
 function endsAgree(hunk: PatchHunk, lines: string[], at: number): boolean {
   const unended = lines.at(-1) !== ''
   const ending = at + hunk.length === lines.length - (unended ? 0 : 1)
@@ -231,11 +194,9 @@ function endsAgree(hunk: PatchHunk, lines: string[], at: number): boolean {
   return (!pushes || (ending && unended)) && (!pops || (ending && (pushes || !unended)))
 }
 
-// `text` with `hunks` applied as patch-package applies them (applyPatch):
-// each one's lines found in the text as it was, where its header says, else
-// as near as FUZZ lines either side, the nearer first, and the earlier of
-// two as near; then its changes made in turn, past the lines those before
-// added or removed.
+// `text` with `hunks` applied as patch-package applies them: each found in the text as it was, where
+// its header says, else up to FUZZ lines either side, nearer (then earlier) first; then their changes
+// made in turn, shifted by the lines those before added or removed.
 function applied(text: string, hunks: PatchHunk[]): string {
   const lines = text.split('\n')
   const changes = hunks.flatMap(hunk => {
@@ -259,12 +220,9 @@ function applied(text: string, hunks: PatchHunk[]): string {
   return lines.join('\n')
 }
 
-// A version's `files` with `patch` applied, in the order of their paths, as
-// its tarball's are read; a file it changes the text of must be text. One it
-// creates holds its first hunk's first lines, in place of any there, as
-// patch-package writes it. A file keeps its mode but where the patch says
-// otherwise. A symlink, which pnpm never installs, is none to patch. A path
-// it creates or renames to is one macOS and Windows take as written (pathClaims).
+// A version's `files` with `patch` applied, in its tarball's order. A created file holds its first
+// hunk's first lines, as patch-package writes it; a symlink, which pnpm never installs, isn't patched;
+// a path created or renamed to must be one macOS and Windows take as written (pathClaims).
 export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): NpmPackageFile[] {
   const byPath = new Map(files.map(file => [file.path, file]))
   const encoder = new TextEncoder()
@@ -296,11 +254,8 @@ export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): Npm
   return [...byPath.values()].toSorted((a, b) => pathOrder(a.path, b.path))
 }
 
-// About the bytes a patch read takes: the characters of its paths and of the
-// lines its hunks hold, and the room past them each line takes (LINE_COST)
-// and each file, hunk and part (HUNK_COST), as V8 takes it; so a patch of a
-// few long lines (a minified file's) weighs about its size, and one of many
-// short lines or tiny hunks many times it, as it takes.
+// About the bytes a read patch takes in V8: its paths' and lines' characters, plus LINE_COST a line
+// and HUNK_COST a file, hunk and part, so many short lines or tiny hunks weigh many times their size.
 const HUNK_COST = 256, LINE_COST = 40
 const held = (lines: string[]) => lines.reduce((sum, line) => sum + LINE_COST + line.length, HUNK_COST)
 export const patchWeight = (files: PatchedFile[]) => files.reduce((sum, file) => sum + HUNK_COST + file.path.length + (file.from?.length ?? 0)
@@ -312,23 +267,17 @@ export const patchWeight = (files: PatchedFile[]) => files.reduce((sum, file) =>
 export interface KeptPatch { commit: string; path: string; text: string }
 export const patchKey = (repoId: number, hash: string) => `${repoId}\0${hash}`
 
-// Patches read lately, with where each was read, by their keys, as many as
-// MAX_KEPT_PATCHES of the bytes they take (patchWeight); and the path each
-// found or kept is at (`located`): '' by its key and a commit for one not
-// found there, lest each telling look again, none for one not looked for;
-// and '' by its repository's key and a commit whose patches were all kept.
+// Patches read lately, up to MAX_KEPT_PATCHES bytes (patchWeight); and the path each is at (`located`):
+// '' by its key and a commit for one not found there, so it isn't looked for again, and '' by its
+// repository's key and a commit whose patches were all kept.
 const MAX_KEPT_PATCHES = 64 * 1024 * 1024
 export interface ReadPatch { source: PatchSource; files: PatchedFile[] }
 const patches: Lru<ReadPatch> = lru(MAX_KEPT_PATCHES, read => patchWeight(read.files))
 const located: Lru<string> = lru(100_000)
 
-// The patch `patch` names, and where it was read (`source`): as kept by its
-// repository and hash, in this instance, else beyond it (`kept`, held to its
-// hash again), wherever the request says it is; else read of repository
-// `fullName` with `token` at the commit and path it names, held to its
-// hash, and kept for good; `asked` told where GitHub was. Its file missing
-// there, or other than its hash says, or past MAX_PATCH_BYTES, fails, as
-// does one that isn't read as git writes a diff (parsePatch).
+// The patch `patch` names: as kept by its repository and hash (here, else in `kept`, checked against
+// its hash again), wherever the request says it is; else read of GitHub at the commit and path it
+// names, checked against its hash and kept for good.
 export async function readPatch(fullName: string, token: string, patch: NpmPatch, kept: KeptStore<KeptPatch>, asked?: GithubAsked): Promise<ReadPatch> {
   const key = patchKey(patch.repoId, patch.hash)
   const known = patches.get(key)
@@ -366,15 +315,9 @@ export async function keptPatch(repoIds: number[], hash: string, kept: KeptStore
   return null
 }
 
-// The patch `patch` names by its hash at a commit of its repository, its
-// file unnamed: as kept by its repository and hash (keptPatch); else among
-// the patches of the commit's files (`listed` lists them, with their bytes;
-// null where its repository isn't looked in), each `.patch` file in a
-// `patches` directory beside a pnpm lockfile or a stasis.config.json, where
-// pnpm patch-commit writes them, as many as MAX_FOUND, read of repository
-// `fullName` with `token` and each kept for good by its own hash, so a
-// commit is looked in once; `asked` told where GitHub was. One none of them
-// is fails as not found.
+// The patch `patch` names by its hash at a commit, its file unnamed: as kept (keptPatch), else among
+// the `.patch` files in a `patches` directory beside a pnpm lockfile or stasis.config.json (where pnpm
+// patch-commit writes them), up to MAX_FOUND, each kept for good by its hash so a commit is looked in once.
 export async function foundPatch(fullName: string, token: string, patch: Omit<NpmPatch, 'path'>, kept: KeptStore<KeptPatch>,
   listed: () => Promise<{ files: string[]; sizes: number[] } | null>, asked?: GithubAsked): Promise<ReadPatch> {
   const ofIt = () => keptPatch([patch.repoId], patch.hash, kept), searched = `${patchKey(patch.repoId, '')}\0${patch.commit}`
@@ -413,18 +356,9 @@ type Patched = LockedPackage & { patchHash: string; patchDir: string; version: s
 const patchedBy256 = (pkg: LockedPackage, keepNamed = false): pkg is Patched => (pkg.patchPath === undefined || keepNamed) && pkg.patchDir !== undefined
   && pkg.version !== null && isPatchHash(pkg.patchHash)
 
-// `told`, each version of its that pnpm patches by a patch its lockfile names
-// by its hash alone with its patch's file (`patchPath`), as a lockfile naming
-// one tells it: as kept by its repository and hash, else the file the
-// pnpm-workspace.yaml beside its lockfile names of it (patchedBy: its
-// version's, else its package's) at `told.head`, held to its hash and kept
-// for good, so each is found once, as many an answer as MAX_FOUND; one not
-// found left with none. With `keepNamed`, as a default branch's are told,
-// each patch whose file a lockfile names is read there and kept as well, so
-// that a link naming it by its hash alone finds it later (keptPatch).
-// `asked` told where GitHub was. A file GitHub has no text of, or past
-// MAX_PATCH_BYTES, is none; any other failure of GitHub's is the whole
-// answer's, as a lockfile's is.
+// `told` with a `patchPath` for each version its lockfile patches by hash alone: as kept, else the file
+// the pnpm-workspace.yaml beside it names at `told.head`, checked and kept for good, up to MAX_FOUND.
+// With `keepNamed` (a default branch), each patch a lockfile names is kept too, for keptPatch.
 export async function withPatchFiles<T extends PullDependencies>(told: T, repoId: number, fullName: string, token: string, kept: KeptStore<KeptPatch>,
   asked?: GithubAsked, { keepNamed = false } = {}): Promise<T> {
   const wanted = new Map<string, Patched>()

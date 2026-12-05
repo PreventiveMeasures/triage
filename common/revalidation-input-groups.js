@@ -1,8 +1,6 @@
-// Recover source-level row boundaries before hiding the App layer. App
+// Recover source-level row boundaries before hiding the App layer: App
 // deduplication alone does not make the underlying code findings equivalent.
-// Only split when every source ID is accounted for and every referenced input
-// exists in this row. Missing input lists are empty, not missing evidence for
-// an otherwise complete partition. Original findings and rows stay untouched.
+// Only split when every source ID is covered and every input exists in this row.
 export function splitRevalidationInputs(group, appFindings = null) {
   const app = appFindings ?? group.filter((f) => f.isApp)
   const source = group.filter((f) => !f.isApp)

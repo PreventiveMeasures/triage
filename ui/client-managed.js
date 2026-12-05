@@ -1,6 +1,5 @@
-// Lazy managed-client entry: authenticated API calls and Manage custom elements.
-// The runtime import in view/client-managed.js keeps this entire surface out of
-// view.js. It loads when a managed session or page is first requested.
+// Lazy managed-client entry (authenticated API calls and Manage elements),
+// imported at runtime by view/client-managed.js so it stays out of view.js.
 import './managed/pages.js'
 import './managed/links.js'
 import './managed/deduplication.js'

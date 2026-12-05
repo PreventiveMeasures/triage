@@ -1,20 +1,6 @@
-// `AppDialog` — base class for the app's modal dialogs: the shared `<dialog>`
-// chrome (dialog-base.css, `.nwd-*`) and the open / focus / resolve plumbing.
-//
-// A base class rather than an `<app-dialog>` slot wrapper: the bodies style
-// DEEP elements with the shared classes, which `::slotted` can't reach. Each
-// subclass renders into its own shadow root where the inherited styles do; the
-// CSSResult is one object, so the browser shares the adopted sheet.
-//
-// Subclasses render `html\`<dialog @close=${this._onClose}>…\`` and call
-// `this._finish(result)` to close and resolve; `_onClose` (Esc, Cancel)
-// resolves null unless overridden, and `focusInitial()` picks the first field.
-//
-// Stacking: `showModal()` stacks over an open modal rather than refusing, which
-// nested and in-flow dialogs need (the re-check dialog opening the download
-// one, a password prompt raised mid-upload). A dialog opened `exclusive`
-// refuses instead and dispatches `modal-conflict` (see firstUpdated); the
-// dialogs that open unprompted and retry later are opened so.
+// Base class for the app's modal dialogs. Not a slot wrapper: the bodies style
+// deep elements, which `::slotted` can't reach. `showModal()` stacks over an open
+// modal; one opened `exclusive` refuses with `modal-conflict` instead.
 import { LitElement, unsafeCSS } from 'lit'
 import { makeStackedModalError } from '../dom.js'
 import { hasOpenModal } from '../open-modal.js'
@@ -93,10 +79,9 @@ export class AppDialog extends LitElement {
   }
 }
 
-// Append `tagName` with `props` to <body>; resolve with its result and remove
-// it. A dialog that never showed dispatches `modal-conflict` instead, which
-// `conflict(cause)` settles: with its return value, or by throwing. Without one
-// the promise would never settle, so every `exclusive` dialog passes one.
+// Appends `tagName` with `props` to <body>, resolving its result. A dialog that
+// never showed settles by `conflict(cause)`, returning or throwing: without one
+// the promise never settles, so every `exclusive` dialog passes one.
 export function openAppDialog(tagName, props = {}, { exclusive = false, conflict } = {}) {
   return new Promise((resolve, reject) => {
     const el = Object.assign(document.createElement(tagName), props, { exclusive })

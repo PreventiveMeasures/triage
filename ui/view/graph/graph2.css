@@ -571,8 +571,7 @@
   &:hover { border-color: var(--accent); }
 }
 
-/* ── File-link list (Imported by / Imports inside selection
-   sections) ─────────────────────────────────────────────────── */
+/* ── File-link list ─────────────────────────────────────────── */
 /* About five rows, then scroll; x clipped, as `overflow-y: auto` would
    turn a `visible` x into `auto` and show a phantom scrollbar. */
 .g2-sel-file-list {

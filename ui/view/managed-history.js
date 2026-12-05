@@ -10,8 +10,6 @@ function sameFindingsPage(a, b) {
     && a.teamSlug === b.teamSlug && (a.reportSlug ?? null) === (b.reportSlug ?? null)
 }
 
-// The Code tab of one bundle, of one npm package version, or of one
-// repository directory at a commit.
 function sameBundleCode(a, b) {
   if (a?.bundleTab !== 'code' || b?.bundleTab !== 'code' || a.view !== b.view) return false
   if (a.view === 'npm') return a.packageName === b.packageName && (a.packageSpec ?? null) === (b.packageSpec ?? null)
@@ -70,15 +68,15 @@ export function createManagedHistory(browser) {
     currentPath = path
   }
 
-  // An entry of its own for `path`, already the share's.
+  // `path` already carries the share.
   function push(path) {
     browser.history.pushState({ [KEY]: generation }, '', path)
     currentPath = path
   }
 
-  // `route`'s path over the entry shown, where `same` says it is that page's
-  // (a late repaint of a previous one must not steal the URL); held as the
-  // navigation still loading's `field` where `opens(its route)`, for its end.
+  // Replaces the entry shown only where `same` says it is that page's (a late
+  // repaint of a previous one must not steal the URL); while a navigation
+  // loads, held as its `field` where `opens(its route)`.
   function replaceShown(route, same, field, opens) {
     const path = managedRoutePath(route)
     if (path == null) return
@@ -109,17 +107,14 @@ export function createManagedHistory(browser) {
       return false
     }
     // The renderer can fall back from Files when a report has no source tree.
+    const landed = typeof ok === 'object' ? ok : route
     if (typeof ok === 'object') path = managedRoutePath(ok) ?? path
-    // Rendering can select a default Focus finding, reveal a linked finding,
-    // or hide details in a list view. Commit its final selection only after
-    // this navigation succeeds; intermediate paints must not rewrite the
-    // previous page's history entry or an incoming deep link.
-    if (sameFindingsPage(pending.findingRoute, typeof ok === 'object' ? ok : route)) {
-      path = managedRoutePath(pending.findingRoute)
-    }
-    if (sameBundleCode(pending.codeRoute, typeof ok === 'object' ? ok : route)) path = managedRoutePath(pending.codeRoute)
+    // Rendering can change the selection; commit it only once this navigation
+    // succeeds, so intermediate paints can't rewrite another entry or a deep link.
+    if (sameFindingsPage(pending.findingRoute, landed)) path = managedRoutePath(pending.findingRoute)
+    if (sameBundleCode(pending.codeRoute, landed)) path = managedRoutePath(pending.codeRoute)
     restoring = null
-    // One its page showed early has its entry already (showing).
+    // A page shown early has its entry already (showing).
     if (pop || replacing || pending.shown) replace(path)
     else if (publicSharePath(path, publicShare) !== currentPath) push(publicSharePath(path, publicShare))
     return true
@@ -134,9 +129,8 @@ export function createManagedHistory(browser) {
       return
     }
     if ((!event.state?.[KEY] || event.state[KEY] === generation) && extractFindingRef(browser.location.hash)) { onHash(); return }
-    // A pasted or typed line link to the open file changes only the
-    // fragment, in an entry of its own. Adopt it, and let the Code tab
-    // follow the hash, instead of reopening the bundle.
+    // A line link to the open file changes only the fragment: adopt it and
+    // let the Code tab follow the hash, instead of reopening the bundle.
     if (!event.state?.[KEY]) {
       const route = routeAt(new URL(browser.location.href))
       const current = currentPath == null ? null : parseManagedRoute(new URL(currentPath, browser.location.href))
@@ -170,8 +164,7 @@ export function createManagedHistory(browser) {
       const path = route.view === 'home' ? `/#${encodeFindingRef(route.finding)}` : managedRoutePath(route)
       try { browser.sessionStorage?.setItem(LOGIN_FINDING, path) } catch {}
     },
-    // `onCancel` hears that a navigation still loading was cancelled with no
-    // navigation of its own to follow it (see pushRoute).
+    // `onCancel` hears that a loading navigation was cancelled with none to follow it.
     start(navigateToPage, { onCancel = null } = {}) {
       if (active) return
       active = true
@@ -202,18 +195,14 @@ export function createManagedHistory(browser) {
       replaceShown(route, sameFindingsPage, 'findingRoute',
         opening => opening.view === 'home' && opening.finding || sameFindingsPage(route, { ...opening, view: 'findings' }))
     },
-    // The file a bundle's Code tab shows, as the tab renders it. Replaced, so
-    // Back leaves the page rather than stepping through files, which the
-    // tab's own history does; held for the end of a navigation that opens
-    // the tab, like replaceFindingRoute's.
+    // Replaced, so Back leaves the page rather than stepping through files,
+    // which the tab's own history does.
     replaceCodeRoute(route) {
       if (!active || shareChanged() || !['bundles', 'npm', 'repository-code'].includes(route?.view) || route.bundleTab !== 'code') return
       replaceShown(route, sameBundleCode, 'codeRoute', opening => sameBundleCode(route, opening))
     },
-    // The page a navigation still loading opens (`route`, the one it was
-    // given) shows itself now, its header naming it as it loads: its URL
-    // with it, a new entry where the navigation adds one, which the URL it
-    // ends on replaces.
+    // A loading navigation's page shows itself early: its URL with it, in a
+    // new entry where the navigation adds one, replaced by the URL it ends on.
     showing(route) {
       const pending = restoring
       if (!active || shareChanged() || !pending || pending.route !== route || pending.shown) return
@@ -225,14 +214,12 @@ export function createManagedHistory(browser) {
     replaceRoute(route) {
       if (!active || !route || shareChanged()) return
       const path = managedRoutePath(route)
-      // A navigation still loading commits its own URL, from the state it
-      // ends in. Written now, this one would land on the entry it leaves,
-      // and match the entry it was about to push.
+      // A loading navigation commits its own URL; written now, this one would
+      // land on the entry it leaves.
       if (path != null && !restoring) replace(path)
     },
-    // A page the user moved to within the one shown, as a bundle's tab: an
-    // entry of its own, so Back returns to the page before. The latest
-    // navigation, so one still loading gives way to it.
+    // A move within the page shown, as a bundle's tab, gets an entry of its
+    // own; a navigation still loading gives way to it.
     pushRoute(route) {
       if (!active || !route || shareChanged()) return
       let path = managedRoutePath(route)

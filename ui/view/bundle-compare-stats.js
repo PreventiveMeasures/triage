@@ -21,12 +21,7 @@ function resolutionChips({ onlyBase, onlyOther, changed }) {
 }
 
 // Percent change of a byte delta against the base total; empty where the base is zero.
-function formatPct(delta, baseBytes) {
-  if (!baseBytes) return ''
-  const pct = (delta / baseBytes) * 100
-  const sign = pct > 0 ? '+' : pct < 0 ? '−' : '±'
-  return `${sign}${Math.abs(pct).toFixed(1)}%`
-}
+const formatPct = (delta, baseBytes) => baseBytes ? signed((delta / baseBytes) * 100, pct => `${pct.toFixed(1)}%`) : ''
 
 // A summary metric: its label, `from → to` as `show` formats them, and its delta.
 const metric = (label, from, to, delta, show = count, said = formatCountDelta(delta)) => html`<div class="bundle-compare-metric">
@@ -39,8 +34,7 @@ export function renderCompareStats(diff) {
   const totals = diff.totals
   const vt = diff.versionUpdates?.totals ?? { baseDeps: 0, otherDeps: 0 }
   const pct = formatPct(totals.byteDelta, totals.baseBytes)
-  // Dependency counts only where a side carries version metadata (stasis
-  // v1), rather than a hollow `0 → 0`.
+  // Dependency counts only where a side carries version metadata, rather than a hollow `0 → 0`.
   return html`<div class="bundle-compare-stats">
     ${vt.baseDeps > 0 || vt.otherDeps > 0 ? metric('Deps', vt.baseDeps, vt.otherDeps, vt.otherDeps - vt.baseDeps) : nothing}
     ${metric('Size', totals.baseBytes, totals.otherBytes, totals.byteDelta, formatBytes,

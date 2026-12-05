@@ -1,7 +1,5 @@
-// A package's downloads (npm-overview.js): its latest week's or month's and
-// its last year's, over a chart across the year with a weeks/months switch
-// and the hovered period's readout. Drawn at its own pixel width, so its
-// text keeps its shape.
+// A package's downloads over the last year, drawn at its own pixel width so
+// its text keeps its shape.
 import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLevel, npmTierLow } from '../../risk/npm/downloads.js'
@@ -9,7 +7,6 @@ import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLev
 const HEIGHT = 72
 // The plot runs to the card's right edge, as the switch over it does.
 const PAD = { top: 6, right: 0, bottom: 18, left: 40 }
-// A month's bar: at most this wide, its top end rounded.
 const BAR_WIDTH = 24
 const BAR_RADIUS = 4
 export const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
@@ -34,13 +31,11 @@ const PERIODS = {
   month: { label: 'Monthly', of: npmDownloadMonths, name: period => monthName(period.from) },
 }
 
-// `1,229 downloads, Oct 2 – Oct 8, 2026`.
 const downloadsIn = (count, when) => `${whole.format(count)} downloads, ${when}`
 
-// A month's downloads (`{ total, from }`) as a tooltip says them, `{ total, month }` (`September 2026`).
 export const npmMonthSaid = ({ total, from }) => ({ total, month: monthName(from) })
 
-// The last complete month's downloads as npmMonthSaid has them; null without one.
+// The last complete month's downloads; null without one.
 export function npmLastMonth(downloads) {
   const last = npmDownloadMonths(downloads).at(-1)
   return last ? npmMonthSaid(last) : null
@@ -91,8 +86,6 @@ class NpmDownloadsChart extends LitElement {
     this._at = Math.min(last, Math.max(0, (this._at ?? last) + moves[event.key]))
   }
 
-  // What doesn't follow the pointer, made again only when the downloads, the
-  // unit or the width change.
   willUpdate(changed) {
     const period = PERIODS[this._unit]
     const { downloads } = this
@@ -130,6 +123,7 @@ class NpmDownloadsChart extends LitElement {
     const indexAt = offsetX => Math.min(last, Math.max(0, (bars ? Math.floor : Math.round)((offsetX - PAD.left) / step)))
     const first = monthYear(periods[0].from)
     const latest = periods.at(-1)
+    const lastMonth = monthYear(latest.to)
     let marks
     if (bars) {
       const half = Math.min(BAR_WIDTH, step * .7) / 2
@@ -143,13 +137,13 @@ class NpmDownloadsChart extends LitElement {
       marks = { line, area: `${line}L${f(x(last))},${bottom}L${f(x(0))},${bottom}Z` }
     }
     return {
-      x, y, bottom, indexAt, first, last: monthYear(latest.to), ...marks,
+      x, y, bottom, indexAt, first, last: lastMonth, ...marks,
       ticks: [[0, compact.format(0)], [top, compact.format(top)]],
-      label: `${period.label} downloads over the last year, from ${first} to ${monthYear(latest.to)}; the latest ${this._unit}: ${downloadsIn(latest.total, period.name(latest))}.`,
+      label: `${period.label} downloads over the last year, from ${first} to ${lastMonth}; the latest ${this._unit}: ${downloadsIn(latest.total, period.name(latest))}.`,
     }
   }
 
-  // One of its figures in short with its unit (`1.2K/week`), in full in its tooltip.
+  // `1.2K/week`, in full in its tooltip.
   _stat(label, figure, per) {
     return html`<div class="npm-stat"><dt class="sr-only">${label}</dt>
       <dd data-tooltip=${figure?.tooltip || nothing}>${this._figure(figure, per)}</dd></div>`
@@ -167,7 +161,6 @@ class NpmDownloadsChart extends LitElement {
         class=${unit === this._unit ? '' : 'is-held'} aria-hidden=${unit === this._unit ? nothing : 'true'}>${this._figure(this._latest?.[unit], unit)}</span>`)}</dd></div>`
   }
 
-  // Weekly or monthly, and the readout of the period under the pointer, which keeps its line while there is none.
   _controls(at) {
     return html`<div class="npm-downloads-controls">
       <span class="bundles-overview-sort" role="group" aria-label="Downloads by">

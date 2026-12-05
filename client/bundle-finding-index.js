@@ -1,32 +1,10 @@
+// OPFS-wide finding index over every stored report (not just the loaded
+// state.reports), keyed by fileHash, package and repository. Walks are
+// incremental: already-indexed reports skip the read on later walks.
 import { stampIndexedFindings, usesReportIgnore } from './ignored-triage.js'
 import { isManagedUiMode, loadRepoUrlFor, onRepoUrlChanged } from './state.ts'
 import { dropReportRows, indexReportRow } from './bundle-finding-rows.js'
 export { findingTitleForId, reportRowsCitingFindingIds, reportRowsForFindingIds, reportsForFindingId } from './bundle-finding-rows.js'
-// OPFS-wide finding index — loads every report stored in OPFS
-// (not just the currently-active state.reports) and caches its
-// findings under two complementary indexes:
-//
-//   - byHash: keyed by `fileHash` so the bundle details panel
-//     (Issues tab + Graph view) can match a bundle's source
-//     fingerprints against findings from every report the user
-//     has ever dropped.
-//   - byPackage: keyed by `packageOf(file)` so the cross-report
-//     Packages view can render aggregate counts without depending
-//     on the small subset of reports loaded into state.reports.
-//
-// Indexing is incremental and idempotent: the first call kicks a
-// background walk of `listFiles()`; each report is JSON.parsed and
-// scanned for findings. Subsequent calls re-scan the OPFS file
-// list so newly-dropped reports get indexed without restart, but
-// already-indexed reports skip the readFile. Reports that don't
-// JSON.parse (DeepSec / Claude Security markdown, Codex CSV
-// imports — they're parsed at ingest time, not on disk) are
-// silently skipped.
-//
-// Subscribers fire after each report finishes indexing so any
-// open view (Bundles' Issues tab, Packages page) can repaint
-// progressively as findings come in.
-
 import { addFindingToBucket, dropKeyFromBucket, indexFindingByVersion, isPlaceholderNpmPackage, newBucket, packageVersionOf, pruneVersionSlot, recomputeBucketReports } from './bundle-finding-versions.js'
 import { listFiles, onFileMutated, readFile } from './storage.js'
 import { dropForeignRepo } from '../common/finding-repo.js'
@@ -34,42 +12,17 @@ import { findingTitle, isAppFinding, loadFindings, reportEntries, reportRepoGith
 
 const byHash = new Map()
 const byPackage = new Map()
-// Mirror of `byPackage` for own-source findings (anything whose
-// path doesn't sit under `node_modules/` / `dependencies/`),
-// keyed by the finding's repo URL — `f.repo?.github` when the
-// analyzer stamped one, else the per-report `_repoFallback`
-// the user typed. Powers the cross-report Repositories view,
-// which complements Packages: most findings end up in one of the
-// two (third-party deps in Packages, own source in Repositories),
-// but analyzer-stamped own-source findings (a `package.npm.name`
-// stamped on a `src/...` file — the analyzer labelling the user's
-// own project as a "package") appear in BOTH indexes. Findings
-// without any repo signal aren't indexed here — there's nothing
-// to bucket them under.
+// Own-source findings (not under node_modules/ or dependencies/), keyed by
+// repo URL. Own-source findings the analyzer stamped a package name on
+// appear in both byPackage and byRepo.
 const byRepo = new Map()
-// Reverse index: which (hash, key), (pkg, key) and (repo, key)
-// entries did each report contribute? Lets `invalidateName` prune
-// precisely on a file delete / overwrite without re-scanning
-// every report. Audit round-8 H1.
+// Report name → the (hash|pkg|repo, key) entries it contributed, so
+// `invalidateName` prunes precisely without re-scanning every report.
 const contributionsByName = new Map()
 
-// Package extractor — prefers the analyzer-stamped `f.package.npm.name`
-// (the report finding shape carries `package: { npm: { name, version? } }`
-// when the analyzer was able to identify the upstream package directly),
-// EXCEPT the `solidity-bundle@0.0.0` placeholder it stamps when it
-// couldn't determine the package (see `isPlaceholderNpmPackage`) — that
-// one is ignored so the finding falls through to path extraction (and
-// drops out of the view entirely when its path is own source) rather
-// than opening a bogus `solidity-bundle` row.
-// Otherwise matches `node_modules/<pkg>/...` and `dependencies/<pkg>/...`
-// against the file path (both conventions are common). Walks past pnpm's
-// synthetic `.pnpm/<name>@<ver>/node_modules/<name>` shim so
-// `@noble/hashes` / `ws` / etc. surface as themselves rather than
-// under `.pnpm`. Returns null when the finding carries no stamped
-// package AND the path is OWN source (`src/...`, `tests/...`, repo-root
-// files) — the Packages view only aggregates third-party deps; own
-// source clutters the page with "src" / "tests" / "playground"
-// pseudo-packages that aren't what the user thinks of as a package.
+// The stamped `package.npm.name` (unless it's the placeholder), else the
+// package dir under node_modules/ or dependencies/, skipping pnpm's `.pnpm`
+// shim. Null for own source: the Packages view only aggregates deps.
 function packageOf(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
@@ -82,32 +35,15 @@ function packageOf(f) {
   return null
 }
 
-// Pure path-based deps test, used to gate `indexFindingByRepo`. Lighter
-// than `packageOf` because the stamp (`f.package.npm.name`) doesn't
-// disqualify a finding from the Repositories view — the analyzer often
-// stamps the user's own project name on own-source findings, and those
-// still belong under the project's repo bucket. Only a file path that
-// physically lives in `node_modules/` / `dependencies/` should be
-// repos-exempt (it's unambiguously a dep, not user code).
+// Path-only, unlike packageOf: analyzers often stamp the user's own project
+// name on own-source findings, which still belong under its repo bucket.
 function fileIsInDepsPath(f) {
   if (typeof f?.file !== 'string') return false
   return /(?:^|\/)(?:node_modules|dependencies)\//u.test(f.file)
 }
 
-// Extracts the repo "key" the Repositories view buckets under.
-// Prefers the analyzer-stamped `repo.github` (a `user/repo` slug
-// or full URL) so findings from the same upstream repo merge
-// regardless of which report dropped them. Falls back to:
-//   1. `f._repoFallback` — set by `ui/view/ingest.js` on
-//      findings already in `state.reports` (stamps `loadRepoUrlFor
-//      (reportName)`).
-//   2. `reportFallback` — the per-report repo passed in by the
-//      index walker: the report's own `repo.github` declaration
-//      when it carries one, else the URL the user typed. Findings
-//      parsed straight from OPFS bytes don't go through ingest, so
-//      `_repoFallback` is absent; the walker resolves it instead.
-// Returns null when no signal is available — those findings
-// simply don't appear in Repositories.
+// The analyzer-stamped `repo.github`, else ingest's `_repoFallback`, else
+// the walker's per-report repo (findings read from OPFS skip ingest).
 function repoOf(f, reportFallback) {
   if (typeof f.repo?.github === 'string' && f.repo.github) return f.repo.github
   if (typeof f._repoFallback === 'string' && f._repoFallback) return f._repoFallback
@@ -117,12 +53,8 @@ function repoOf(f, reportFallback) {
 const indexed = new Set()
 const listeners = new Set()
 let activeRun = null
-// Set to `true` when `indexOne` rolls back a mid-flight invalidation —
-// the just-indexed bytes were stale and the report needs another pass
-// to pick up the post-invalidate state (new file content via saveFile,
-// or new fallback URL via saveRepoUrlFor). `ensureBundleFindingsIndexed`
-// reads + clears the flag after each walk and re-walks when set, so a
-// rolled-back name doesn't sit unindexed until the next external trigger.
+// Set when `indexOne` rolls back a mid-flight invalidation, so the walk
+// re-runs rather than leaving that report unindexed.
 let needsRescan = false
 
 export function subscribeToBundleFindingIndex(callback) {
@@ -136,84 +68,42 @@ function notify() {
   }
 }
 
-// Synchronous lookup for the open bundle's hash → findings join.
-// Returns the same Finding objects cached during indexing (all
-// fields preserved) so the Issues tab and graph dim logic read them
-// as-is. Exposes only the deduped list; the bucket's internal Set
-// stays hidden.
 export function findingsForFileHash(hash) {
   return byHash.get(hash)?.list ?? []
 }
 
-// Total hash-keyed findings currently indexed across every OPFS
-// report. The bundle Issues tab's empty state reads it to tell
-// "nothing is indexed yet — drop a report" (0) apart from "findings
-// exist, none reference this bundle's files" (> 0). O(buckets), and
-// only consulted when the tab has nothing to list.
+// Lets the bundle Issues tab's empty state tell "nothing indexed yet" (0)
+// from "nothing references this bundle".
 export function indexedHashFindingCount() {
   let n = 0
   for (const bucket of byHash.values()) n += bucket.list.length
   return n
 }
 
-// Snapshot of the OPFS-wide package index for the cross-report
-// Packages view. Returns Map<pkg, { findings, files, reports }>;
-// findings is the deduped Finding[] (one entry per dedupe key),
-// files is Map<file, Finding[]> for the package, and reports is
-// Set<reportName>. Mutating the returned objects is safe — the
-// index uses internal storage, callers see the live structure
-// (don't need to copy on read since the views just iterate).
+// The live Map<pkg, bucket>, not a copy.
 export function getPackagesIndex() {
   return byPackage
 }
 
-// Snapshot of the OPFS-wide repository index for the cross-report
-// Repositories view. Same shape as the Packages index (Map<repoKey,
-// { findings, files, reports, … }>), but only own-source findings
-// (those NOT in node_modules / dependencies) get indexed — deps
-// stay Packages-only. Repo key comes from `repoOf(f)` above.
 export function getRepositoriesIndex() {
   return byRepo
 }
 
-// Companion lookup: list of OPFS report names that contain a given
-// finding (deduped — a finding present in N reports returns all N
-// names). Keyed by the dedupe id under findingDedupeKey, so callers
-// pass a finding object and get back the reports its dedupe key
-// matched during indexing. Empty array when the finding wasn't
-// indexed (shouldn't happen for findings returned by
-// findingsForFileHash, but a defensive default keeps the UI safe).
+// Names of the OPFS reports holding `finding` under `hash`.
 export function reportsForFinding(hash, finding) {
-  const bucket = byHash.get(hash)
-  if (!bucket) return []
-  const reports = bucket.reports.get(findingDedupeKey(finding))
-  return reports ? [...reports] : []
+  return [...byHash.get(hash)?.reports.get(findingDedupeKey(finding)) ?? []]
 }
 
-// Per-package / per-repo lookup of contributing reports —
-// fallback path for findings without a `fileHash` (markdown-
-// parsed Codex / Claude Security findings, mostly). The
-// hash-keyed `reportsForFinding` returns nothing for those, so
-// the Packages / Repositories Issues views need a hash-free
-// path that walks the `_keyReports` map on the matching bucket.
+// Hash-free lookups, for findings without a `fileHash` (mostly markdown-parsed).
 export function reportsForFindingByPackage(pkg, finding) {
-  const bucket = byPackage.get(pkg)
-  if (!bucket) return []
-  const set = bucket._keyReports.get(findingDedupeKey(finding))
-  return set ? [...set] : []
+  return [...byPackage.get(pkg)?._keyReports.get(findingDedupeKey(finding)) ?? []]
 }
 export function reportsForFindingByRepo(repo, finding) {
-  const bucket = byRepo.get(repo)
-  if (!bucket) return []
-  const set = bucket._keyReports.get(findingDedupeKey(finding))
-  return set ? [...set] : []
+  return [...byRepo.get(repo)?._keyReports.get(findingDedupeKey(finding)) ?? []]
 }
 
-// Dedupe key — preferred form is the analyzer's stable `id`; falls
-// back to a (severity, description, file, line, fileHash) tuple
-// when the report doesn't carry ids (older / hand-rolled inputs).
-// Preserve distinct ignore scopes of one id before aggregate triage filtering;
-// only copies within the same scope can share a finding and its report origins.
+// The analyzer's `id` where present, else a content tuple. Copies of one id
+// under different ignore scopes stay distinct.
 function findingDedupeKey(f) {
   const identity = f.id ? `id:${f.id}` : `c:${f.severity ?? ''}|${f.description ?? ''}|${f.file ?? ''}|${f.line ?? ''}`
   return JSON.stringify([identity, usesReportIgnore(f)])
@@ -221,28 +111,16 @@ function findingDedupeKey(f) {
 
 function rememberContribution(name, kind, ref) {
   let entry = contributionsByName.get(name)
-  if (!entry) {
-    entry = { hash: [], pkg: [], repo: [] }
-    contributionsByName.set(name, entry)
-  }
+  if (!entry) contributionsByName.set(name, entry = { hash: [], pkg: [], repo: [] })
   entry[kind].push(ref)
 }
 
-// Hash-keyed bucket update. Returns true when the bucket gained
-// new content (either a fresh dedupe key or a new origin report
-// against an existing key — both cases warrant a subscriber
-// repaint so dependent UI picks up the change).
+// True when the bucket gained a key or a new report for an existing key.
 function indexFindingByHash(f, key, name) {
   let bucket = byHash.get(f.fileHash)
-  if (!bucket) {
-    bucket = { keys: new Set(), list: [], reports: new Map() }
-    byHash.set(f.fileHash, bucket)
-  }
+  if (!bucket) byHash.set(f.fileHash, bucket = { keys: new Set(), list: [], reports: new Map() })
   let reportSet = bucket.reports.get(key)
-  if (!reportSet) {
-    reportSet = new Set()
-    bucket.reports.set(key, reportSet)
-  }
+  if (!reportSet) bucket.reports.set(key, reportSet = new Set())
   const wasNewReport = !reportSet.has(name)
   reportSet.add(name)
   if (wasNewReport) rememberContribution(name, 'hash', { hash: f.fileHash, key })
@@ -252,38 +130,16 @@ function indexFindingByHash(f, key, name) {
   return true
 }
 
-// Package-keyed bucket update. Independent of fileHash so all
-// findings inside `node_modules/` / `dependencies/` paths surface
-// in the Packages view, even when the analyzer didn't stamp a
-// content hash. Findings outside those dirs (own source) are
-// skipped — the page only aggregates third-party deps. Returns
-// false when the file isn't part of a package.
-//
-// `byVersion` mirrors the top-level bucket shape, keyed by the
-// version pulled out of the file path (`packageVersionOf`). The
-// version is null when the path doesn't expose one (plain
-// `node_modules/<pkg>/...`, no pnpm shim); that null slot acts as
-// the "unknown" sub-bucket so unversioned installs still surface
-// under the package. The Packages view splits the row by version
-// when more than one version slot is populated.
+// Independent of fileHash, so unhashed findings still reach the Packages
+// view. Returns false when the file isn't part of a package.
 function indexFindingByPackage(f, key, name) {
   const pkg = packageOf(f)
   if (!pkg) return false
   const version = packageVersionOf(f)
   let pBucket = byPackage.get(pkg)
   if (!pBucket) {
-    // `repos` is the Set of every analyzer-stamped `f.repo.github`
-    // value seen across the package's findings. The Packages overview
-    // surfaces it as an upstream link when the set collapses to a
-    // single non-conflicting entry; multiple entries (rare — the
-    // analyzer disagreed on which repo owns the package) suppress the
-    // link rather than guess. `byVersion` holds the per-version
-    // sub-buckets. `_repoReports` is the per-repo refcount keyed by
-    // contributing report name — needed so `invalidateName` can drop
-    // a repo URL once its last contributor is gone, otherwise stale
-    // entries would block the `size === 1` upstream-link rule
-    // forever. All three ride alongside the standard bucket shape
-    // and are pruned in `invalidateName`. Audit round-8 H1.
+    // `repos` feeds the upstream link, shown only while it holds exactly one
+    // entry; `_repoReports` refcounts each by report so a stale one is dropped.
     pBucket = { ...newBucket(), repos: new Set(), byVersion: new Map(), _repoReports: new Map() }
     byPackage.set(pkg, pBucket)
   }
@@ -294,53 +150,26 @@ function indexFindingByPackage(f, key, name) {
     reps.add(name)
   }
   indexFindingByVersion(pBucket, version, f, key, name)
-  // `addFindingToBucket` returns wasNewReport so a `notify()` fires and
-  // Packages-view subscribers repaint when an existing key gains a
-  // fresh contributing report (common for markdown findings without a
-  // `fileHash`), not only when the key itself is new. Audit round-12 M-A.
   const wasNewReport = addFindingToBucket(pBucket, key, name, f)
-  // `rememberContribution` runs unconditionally — `_repoReports.add(name)`
-  // above also runs unconditionally, and `invalidateName` keys its repo
-  // sweep on `contrib.pkg` containing at least one entry for the (pkg,
-  // name) tuple. Gating on `wasNewReport` would couple the sweep to a
-  // subtle "first-finding-always-wasNewReport-true" invariant; redundant
-  // entries are no-ops in the cleanup loop (`if (!krSet) continue`).
+  // Unconditional, like the `_repoReports` add above: invalidateName's repo
+  // sweep needs a `contrib.pkg` entry; duplicates are no-ops there.
   rememberContribution(name, 'pkg', { pkg, key, file: f.file, version })
   return wasNewReport
 }
 
-// Repository-keyed bucket update. Mirror of indexFindingByPackage
-// but for findings whose FILE PATH is not under `node_modules/` or
-// `dependencies/`. Stamped `package.npm.name` does NOT exclude a
-// finding from Repositories — analyzers routinely stamp the user's
-// own project name on own-source findings (so the project surfaces as
-// a "package" in Packages), and those findings still belong under
-// the project's repo bucket via `repoOf`'s chip-URL fallback.
-// Findings under deps paths stay Packages-only — they're
-// unambiguously third-party. Findings with no repo signal AT ALL
-// (no `repo.github`, no `_repoFallback`, no chip URL) are skipped.
 function indexFindingByRepo(f, key, name, reportFallback) {
   if (fileIsInDepsPath(f)) return false
   const repo = repoOf(f, reportFallback)
   if (!repo) return false
   let rBucket = byRepo.get(repo)
-  if (!rBucket) {
-    rBucket = newBucket()
-    byRepo.set(repo, rBucket)
-  }
-  // Mirror of indexFindingByPackage — a new contributing report against
-  // an existing key still warrants a Repositories-view repaint, so
-  // surface wasNewReport. Audit round-12 M-A.
+  if (!rBucket) byRepo.set(repo, rBucket = newBucket())
   const wasNewReport = addFindingToBucket(rBucket, key, name, f)
   if (wasNewReport) rememberContribution(name, 'repo', { repo, key, file: f.file })
   return wasNewReport
 }
 
-// Drop everything `name` contributed to byHash / byPackage / byRepo
-// and clear it from `indexed` so the next `ensureBundleFindingsIndexed`
-// re-processes it (after `saveFile` overwrite) or skips it (after
-// `deleteFile`). Per-file invalidation walks the reverse-index
-// `contributionsByName`; no full re-scan. Audit round-8 H1.
+// Drop everything `name` contributed and un-mark it, so the next walk
+// re-indexes it (overwrite) or skips it (delete). True when anything went.
 function invalidateName(name) {
   const contrib = contributionsByName.get(name)
   contributionsByName.delete(name)
@@ -363,9 +192,6 @@ function invalidateName(name) {
     }
     if (bucket.keys.size === 0) byHash.delete(hash)
   }
-  // `cleanedPkgs` dedupes the repo refcount walk: multiple `contrib.pkg`
-  // entries can land in the same package, but `_repoReports` only needs
-  // one sweep per package per invalidation.
   const cleanedPkgs = new Set()
   for (const { pkg, key, file, version } of contrib.pkg) {
     const pBucket = byPackage.get(pkg)
@@ -374,24 +200,13 @@ function invalidateName(name) {
     if (!krSet) continue
     if (krSet.delete(name)) dirty = true
     if (krSet.size === 0) dropKeyFromBucket(pBucket, key, file, findingDedupeKey)
-    // Mirror prune on the per-version sub-bucket. The contribution
-    // remembered the version this finding landed under, so we
-    // surgically drop the report from that slot without re-scanning
-    // every version. The version helpers live in their own module
-    // (`bundle-finding-versions.js`); `findingDedupeKey` is
-    // threaded in so they don't need to reach back into this file.
     pruneVersionSlot(pBucket, version, key, file, name, findingDedupeKey)
-    // Drop `name` from every repo refcount on this package, removing
-    // any repo whose last contributor we just deleted. Without this,
-    // `pBucket.repos` would leak entries from overwritten / deleted
-    // reports, breaking the Packages view's `repos.size === 1`
-    // upstream-link rule (a depleted repo would stick around and
-    // either suppress the link or surface as a stale canonical URL).
+    // A repo left in `repos` after its last report goes would break the
+    // single-repo upstream-link rule.
     if (!cleanedPkgs.has(pkg)) {
       cleanedPkgs.add(pkg)
-      for (const repo of [...pBucket._repoReports.keys()]) {
-        const reps = pBucket._repoReports.get(repo)
-        if (!reps?.delete(name)) continue
+      for (const [repo, reps] of pBucket._repoReports) {
+        if (!reps.delete(name)) continue
         if (reps.size === 0) {
           pBucket._repoReports.delete(repo)
           pBucket.repos.delete(repo)
@@ -402,8 +217,6 @@ function invalidateName(name) {
     if (pBucket._keyReports.size === 0) byPackage.delete(pkg)
     else recomputeBucketReports(pBucket)
   }
-  // Same shape for the repository index — own-source findings only,
-  // keyed by repo URL. See the package path above for the rationale.
   for (const { repo, key, file } of contrib.repo) {
     const rBucket = byRepo.get(repo)
     if (!rBucket) continue
@@ -419,43 +232,21 @@ function invalidateName(name) {
 
 async function indexOne(name) {
   if (indexed.has(name)) return false
-  // Mark up front so concurrent ensureBundleFindingsIndexed calls
-  // don't double-process the same report.
+  // Marked up front so a concurrent walk skips it.
   indexed.add(name)
   try {
-    // Read without keeping its text: the walk reads every report on disk.
+    // Not kept: the walk reads every report on disk.
     const content = await readFile(name, { keep: false })
-    // The same read ingest.js does — every format, `groups` or
-    // `findings`, ids derived where the report stamped none — so a
-    // markdown-format report surfaces in Packages / Repositories, and
-    // a finding here carries the id the viewer's copy of it carries.
-    // EVERY finding is indexed, `fileHash` or not: the hash-keyed
-    // bucket filters on fileHash separately, and the Packages view
-    // wants the rest.
+    // The same read ingest.js does, so every format is indexed and ids match
+    // the viewer's copies.
     const report = await loadFindings(content)
     if (!report) return false
     const { data, findings } = report
     if (findings.length === 0) return false
-    // Run-level meta (type / model / think / effort / exportsMode) is
-    // inherited from the report header, field by field, under the same
-    // rule the report view follows — see @preventive/report/src/meta.js (which also
-    // holds the source-marked opt-out). The bundle viewer's source
-    // panel reads these through prettyModel + the meta chain; without
-    // the inheritance the chain stays empty for every finding that
-    // doesn't carry per-finding meta inline (most do not). In-place
-    // mutation is safe: bucket dedupe + the index pass don't rely on
-    // the absence of meta fields, and nothing has held the finding
-    // before this point.
     stampIndexedFindings(findings, data)
-    stampSecurityGroups(reportEntries(data).map((entry) => Array.isArray(entry) ? entry : [entry]), { source: data.source })
-    // Per-report repo — the LAST fallback when neither
-    // `f.repo.github` nor `f._repoFallback` is present (the
-    // latter never is on freshly-parsed OPFS findings — that
-    // stamp lives only on the ingest path's stamped copies).
-    // A report-level `repo.github` declaration wins over the URL
-    // the user typed into the header chip, matching what ingest
-    // stamps and what the header shows; slug form buckets these
-    // findings with analyzer-stamped ones for the same repo.
+    const rows = reportEntries(data).map((entry) => Array.isArray(entry) ? entry : [entry])
+    stampSecurityGroups(rows, { source: data.source })
+    // A report-level `repo.github` wins over the URL the user typed, as in ingest.
     let reportFallback = reportRepoGithub(data) ?? ''
     if (!reportFallback) {
       try { reportFallback = loadRepoUrlFor(name) } catch {}
@@ -470,16 +261,12 @@ async function indexOne(name) {
       if (f.file && indexFindingByPackage(f, key, name)) added = true
       if (f.file && indexFindingByRepo(f, key, name, reportFallback)) added = true
     }
-    // loadFindings derived ids on the parser's objects in place. Read the
-    // original entries to retain grouping for both `findings` and `groups`,
-    // including grouped markdown exports, using this same report read.
-    for (const [index, raw] of reportEntries(data).entries()) {
-      const members = (Array.isArray(raw) ? raw : [raw]).filter((f) => f?.id)
+    // The original entries keep the report's grouping; loadFindings derived
+    // ids on these same objects in place.
+    for (const [index, entry] of rows.entries()) {
+      const members = entry.filter((f) => f?.id)
       if (members.length === 0) continue
       const row = { report: name, index,
-        // Built from the raw report rather than from ingest's objects, so
-        // each member carries the layer answer too, under the same
-        // report-marker fallback ingest resolves into `_source`.
         members: members.map((f) => {
           const source = f.source ?? data.source ?? null
           return { id: f.id, title: findingTitle(f), source, revalidate: revalidateKindOf(f), isApp: f.isApp ?? isAppFinding(f, source), isSecurity: f.isSecurity,
@@ -488,59 +275,32 @@ async function indexOne(name) {
       }
       if (indexReportRow(name, row)) added = true
     }
-    // Mid-flight `invalidateName` detection (audit round-12 M-B).
-    // `onFileMutated` runs synchronously when `saveFile` /
-    // `deleteFile` fires; if one landed between our
-    // `indexed.add(name)` above and now, `invalidateName(name)`
-    // ran with empty `contributionsByName[name]` and only cleared
-    // the `indexed` marker. The bytes we just bucketed are
-    // therefore stale (the new content hasn't been re-indexed
-    // yet). Roll our just-added contributions back so the next
-    // `ensureBundleFindingsIndexed` walk re-indexes against the
-    // fresh content (saveFile case) or leaves the buckets clean
-    // (deleteFile case — listFiles won't return the name).
+    // An invalidation landed mid-read: what was just indexed is stale, so
+    // roll it back and have the walk re-run.
     if (!indexed.has(name)) {
       invalidateName(name)
-      // Signal the outer walk to retry — the saveFile / saveRepoUrlFor
-      // that cleared `indexed.has(name)` mid-flight wants the report
-      // re-processed against the fresh state, but without this flag the
-      // walk would silently finish and leave the name unindexed.
       needsRescan = true
       return false
     }
     return added
   } catch {
-    // Transient read / parse error. Drop the `indexed` marker so
-    // the next walk retries instead of memoizing the failure for
-    // the rest of the page session. Audit round-12 M-B.
+    // Let the next walk retry rather than memoizing a transient failure.
     indexed.delete(name)
     return false
   }
 }
 
-// Kicks a background walk of every OPFS report. Idempotent — a
-// concurrent caller waits on the same in-flight promise; subsequent
-// calls after that resolves walk listFiles again to pick up any
-// newly-dropped reports without re-parsing the ones already
-// indexed. Returns when every (currently-listed) report is
-// indexed.
+// Concurrent callers share the in-flight walk; resolves once every listed
+// report is indexed.
 export function ensureBundleFindingsIndexed() {
   if (isManagedUiMode()) return Promise.resolve()
   if (activeRun) return activeRun
   activeRun = (async () => {
     try {
-      // Re-walk while `needsRescan` is set — `indexOne` flips the flag
-      // when its mid-flight rollback fires, so a `saveFile` or
-      // `saveRepoUrlFor` racing the walk gets picked up here instead
-      // of waiting for the next external trigger. Already-indexed
-      // names are no-ops on the second pass (the `indexed.has(name)`
-      // guard short-circuits) so the retry is cheap.
       do {
         needsRescan = false
-        const names = await listFiles()
-        for (const name of names) {
-          const added = await indexOne(name)
-          if (added) notify()
+        for (const name of await listFiles()) {
+          if (await indexOne(name)) notify()
         }
       } while (needsRescan)
     } finally {
@@ -557,41 +317,14 @@ export function bundleFindingsWalk() {
   return activeRun
 }
 
-// Subscribe to the storage layer's mutation events so file-level
-// changes prune (delete) or evict-then-re-index-on-next-walk (save)
-// without the caller having to invoke us. Audit round-8 H1.
-//
-// Every save (including overwrites) goes through `invalidateName` to
-// drop the OLD content's contributions; the next
-// `ensureBundleFindingsIndexed` walk re-processes the file because
-// it's no longer in the `indexed` Set. Deletes prune in place — no
-// re-index because the file is gone.
-//
-// `notify()` after a successful invalidate so subscribers (Bundles
-// Issues tab, Packages page) repaint immediately rather than
-// waiting for the next index walk.
+// Saves and deletes drop the old contributions; the next walk re-indexes saves.
 onFileMutated((name) => {
   if (invalidateName(name)) notify()
 })
 
-// Per-report repo-URL changes drop the `reportFallback` arg threaded
-// into `indexFindingByRepo` for findings without their own
-// `f.repo.github`. The index reads `loadRepoUrlFor(name)` once at
-// indexOne time, so without an invalidation hook a user typing a
-// fresh URL into the chip wouldn't see their own-source findings
-// surface in the Repositories view (their only repo signal moved
-// but the index still holds the pre-URL state). Invalidate to drop
-// the stale contributions, then kick a fresh walk so indexOne picks
-// up the new fallback.
-//
-// Known gap: cross-tab repo-URL changes (via `propagateRepoUrlChanges
-// FromStorage` in state.ts) and bulk imports (`importRepoUrls`) DON'T
-// fire `onRepoUrlChanged` — the former doesn't know which names
-// changed under the hood, the latter rewrites the whole map. Either
-// path leaves the index stale until the next file mutation or page
-// reload picks it up. Acceptable: the dominant interaction is the
-// in-tab chip, and bulk imports are typically followed by report
-// re-loads anyway.
+// The repo URL is read once per indexOne, so re-index on a change. Known gap:
+// cross-tab changes and `importRepoUrls` don't fire this, leaving the index
+// stale until the next file mutation or reload.
 onRepoUrlChanged((name) => {
   if (invalidateName(name)) notify()
   ensureBundleFindingsIndexed().catch(() => {})

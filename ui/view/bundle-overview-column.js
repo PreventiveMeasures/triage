@@ -1,8 +1,7 @@
 import { html, nothing } from 'lit'
 
-// A column of a bundle's Overview (render-bundle.js) or a package's
-// (npm-overview.js): its title and count in its head, `extra` after them and
-// `tools` at the head's end; its `body`, a list's where `list`.
+// A column of a bundle's or package's Overview: `extra` follows the title and
+// count, `tools` sit at the head's end.
 export function overviewColumn({ title, count, extra = nothing, tools = nothing, body, list = false, className = '' }) {
   return html`<section class=${`bundles-overview-col ${className}`}>
     <header class="bundles-overview-col-head">

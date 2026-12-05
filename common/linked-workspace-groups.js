@@ -1,11 +1,6 @@
-// Explicit links combine already-resolved workspace App rows. This is a view
-// grouping, not report deduplication: each report's revalidation answer has
-// already been checked in its own row, and links never create report conflicts.
-//
-// `visibleTabs` decides which tabs may BRIDGE two rows; `retainedTabs` (the
-// same projection unless the caller says otherwise) decides which tabs the
-// combined row keeps. They part when a display choice shows a row more of
-// itself without meaning to re-draw the workspace's row boundaries.
+// Explicit links combine already-resolved workspace App rows: a view grouping,
+// not report deduplication, so links never create report conflicts.
+// `visibleTabs` decides which tabs may bridge two rows; `retainedTabs` which the combined row keeps.
 export function mergeLinkedWorkspaceGroups(groups, duplicatesOf, visibleTabs, retainedTabs = visibleTabs) {
   const parent = groups.map((_, i) => i)
   const find = (i) => {

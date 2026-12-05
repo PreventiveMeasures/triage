@@ -64,20 +64,13 @@ header h3 { margin: 0; }
   &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 }
 
-/* A row per source line, number then line, as two grid columns because
-   the lines wrap and a number must span its line's rows. Chunks of a few
-   hundred lines (export-view-chunks.js) are each a grid with
-   `content-visibility: auto`, so off-screen chunks skip layout and paint;
-   a skipped chunk stands in as its line count times the line height
-   (`--evd-chunk-lines`). One gutter width on the container
-   (`--evd-lineno-width`, the last line's digits) aligns them all. `div`s,
-   not `pre`: `white-space: pre` on a grid would make text between rows
-   anonymous cells. */
+/* Number and line as two grid columns, since a wrapped line's number spans
+   its rows; one gutter width on the container aligns every chunk. `div`s, not
+   `pre`, whose `white-space` would make text between rows anonymous cells. */
 .evd-lines {
   --evd-gutter: calc(var(--evd-lineno-width, 3ch) + 1.4rem);
   padding: .5rem 0;
-  /* The gutter tint and rule painted once for the whole height: cells
-     exist only in rendered chunks. */
+  /* Painted once for the whole height: cells exist only in rendered chunks. */
   background-image: linear-gradient(
     to right,
     rgb(from var(--text) r g b / .03) 0 calc(var(--evd-gutter) - 1px),

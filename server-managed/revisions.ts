@@ -15,19 +15,15 @@ export function revisionSchema(postgres = false): string {
         BEGIN IF EXISTS (SELECT 1 FROM managed_revision_rows) THEN ${update} END IF; RETURN NULL; END $$;`
     }
     for (const table of tables) {
-      if (postgres) {
-        sql += `DROP TRIGGER IF EXISTS ${table}_revision ON ${table};`
-        for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
-          sql += `DROP TRIGGER IF EXISTS ${table}_revision_${event} ON ${table};
+      if (postgres) sql += `DROP TRIGGER IF EXISTS ${table}_revision ON ${table};`
+      for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+        sql += postgres
+          ? `DROP TRIGGER IF EXISTS ${table}_revision_${event} ON ${table};
             CREATE TRIGGER ${table}_revision_${event} AFTER ${event} ON ${table}
             REFERENCING ${event === 'DELETE' ? 'OLD' : 'NEW'} TABLE AS managed_revision_rows
             FOR EACH STATEMENT EXECUTE FUNCTION managed_${column}_changed();`
-        }
-      } else {
-        for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
-          sql += `CREATE TRIGGER IF NOT EXISTS ${table}_revision_${event}
+          : `CREATE TRIGGER IF NOT EXISTS ${table}_revision_${event}
             AFTER ${event} ON ${table} BEGIN ${update} END;`
-        }
       }
     }
   }

@@ -1,7 +1,5 @@
-// Boot-time prompt while the passkey vault is enabled (`deepview.passkey.v1`
-// metadata present) but locked in this tab. The passkey's PRF output derives
-// the session key, and triage and OPFS reads start succeeding. Dismissable:
-// the app stays usable, and view.js keeps the locked banner up.
+// Boot-time prompt while the passkey vault is enabled but locked in this tab.
+// Dismissable: the app stays usable, and view.js keeps the locked banner up.
 import { html, nothing, unsafeCSS } from 'lit'
 import { unlockEncryption } from '#client/index.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'

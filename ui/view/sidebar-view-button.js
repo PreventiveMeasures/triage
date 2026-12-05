@@ -1,8 +1,6 @@
-// `<sidebar-view-button>` — the Packages / Repositories buttons beside the
-// sidebar search. The `.active` highlight follows `state.currentView`
-// through the autorun; `count` (from the OPFS-wide indexes, module Maps no
-// observer sees) is pushed by renderSidebar(), and 0 renders nothing. The
-// click bubbles to sidebar.js's delegate, which routes on `kind`.
+// `<sidebar-view-button>`: the Packages / Repositories buttons beside the
+// sidebar search. renderSidebar() pushes `count` (from module Maps no observer
+// sees), and 0 renders nothing. The click bubbles to sidebar.js's delegate.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { StateElement, html } from '@rray/frontend/state-element'

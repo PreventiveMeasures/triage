@@ -1,30 +1,6 @@
-// `<analyzer-select>` — the toolbar dropdown filtering findings along
-// run-meta dimensions: analyzer and model, and in App mode the validation
-// model too. A 30px trigger pill like the sort select, opening a custom
-// popover with one column per dimension, so the user can pick an analyzer,
-// a model, or both (the analyzer+model pairs the header combo tags show).
-//
-// The validation model is that of a revalidation pass's own row; Model is
-// then that of every other row, the scans App mode folds under the pass's.
-// A row matches each where any of its rows does (filters.js matchesRunRow).
-//
-// Per column: single-select with toggle-off plus an "All …" row clearing
-// the dimension. The panel stays open after a pick (a combination takes two
-// clicks) and closes through native `popover="auto"` (outside click /
-// Escape / trigger) in the top layer, where no `overflow` parent clips it.
-//
-// Each value's count is CROSS-FILTERED by the other dimensions' selection
-// (filters.js runFilterCounts), so a combination that doesn't exist reads
-// 0 and dims, though it stays clickable. Counts are groups over the rows
-// left after the source / confidence / outcome selectors and the lens.
-//
-// A row click dispatches `analyzer-change` with EVERY dimension in
-// `detail` (`{ analyzer, model, validationModel }`, the clicked one
-// updated); events.js writes the state and renders.
-//
-// Properties: `analyzers` / `models` / `validationModels`, each column's
-// ordered values (strings or `null`, from render.js; `validationModels`
-// empty outside App mode), and `groups`, the rows the counts run over.
+// `<analyzer-select>`: the toolbar dropdown filtering findings by analyzer, model and,
+// in App mode, validation model, one popover column each. The panel stays open after a
+// pick (a combination takes two clicks); each count is cross-filtered by the other columns.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
@@ -33,20 +9,14 @@ import { state } from '#client/index.js'
 import { NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, runFilterCounts, runFilterValue } from './filters.js'
 import { SOURCE_LABELS } from '@preventive/report'
 
-// Producers named by a `source` marker read as the report library names
-// them; unknown keys verbatim.
 const analyzerLabel = (a) => a == null ? '(none)' : SOURCE_LABELS[a] ?? a
 
-// "(no model)" rather than "(none)": the trigger shows the value bare
-// (`Claude Security · (no model)`), where "(none)" wouldn't say which
+// Not "(none)": the trigger shows the value bare, where "(none)" wouldn't say which
 // dimension it came from.
 const modelLabel = (m) => m == null ? '(no model)' : m
 
-// The columns, in order. `values` / counts are the `${dim}s` property and
-// runFilterCounts key. A column shows when its values reach `min`: the
-// analyzer and model columns only where they vary, the validation model's
-// with a single value too (Model then means the scans beneath the passes,
-// and a row with no pass matches none; filters.js runFiltersOffered).
+// A column's values are the `${dim}s` property, shown when they reach `min`: the
+// validation model's with a single value too, as a row with no pass then matches none.
 const DIMENSIONS = [
   { dim: 'analyzer', heading: 'Analyzer', allLabel: 'All analyzers', stateKey: 'filterAnalyzer',
     sentinel: NULL_ANALYZER_SENTINEL, labelOf: analyzerLabel, min: 2, picked: analyzerLabel },
@@ -62,8 +32,7 @@ class AnalyzerSelect extends ToolbarControl {
     models:    { attribute: false },
     validationModels: { attribute: false },
     groups:    { attribute: false },
-    // Mirrors the popover's open state (set from `beforetoggle`), so
-    // opening triggers an update whose `updated()` re-measures the panel:
+    // Opening triggers an update whose `updated()` re-measures the panel:
     // `beforetoggle` fires while it is still display:none.
     _open: { state: true },
   }
@@ -81,9 +50,7 @@ class AnalyzerSelect extends ToolbarControl {
     const shown = DIMENSIONS.filter((d) => this[`${d.dim}s`].length >= d.min)
     if (shown.length === 0) return nothing
     const counts = runFilterCounts(this.groups)
-    // The selection reads like the header combo tags (`security · opus 4 7`,
-    // `validated by opus 4 7`); unfiltered, it names the first dimension
-    // that varies.
+    // Reads like the header combo tags; unfiltered, it names the first dimension that varies.
     const selected = DIMENSIONS.flatMap((d) => {
       const want = runFilterValue(state[d.stateKey], d.sentinel)
       return want === undefined ? [] : [d.picked(want)]
@@ -108,9 +75,7 @@ class AnalyzerSelect extends ToolbarControl {
     </div>`
   }
 
-  // One dimension column: heading, the "All …" clear row, then a row per
-  // value with its count. Plain toggle buttons (`aria-pressed`) in a
-  // labelled group, not a `listbox`, which would promise arrow-key
+  // Toggle buttons in a group, not a `listbox`, which would promise arrow-key
   // navigation the popover doesn't implement.
   _column({ dim, heading, allLabel, stateKey, sentinel, labelOf }, counts) {
     const current = state[stateKey]
@@ -148,10 +113,8 @@ class AnalyzerSelect extends ToolbarControl {
     if (this._open) this._position()
   }
 
-  // Drop the panel below the trigger, left edges aligned; clamp into the
-  // viewport and flip above when the bottom would clip. Re-run from
-  // `updated()` while open, correcting the `beforetoggle` pass's fallback
-  // measurements and any shift from a re-render while picking.
+  // Below the trigger, or above where the bottom would clip. Re-run from `updated()`,
+  // correcting the `beforetoggle` pass's fallback measurements.
   _position() {
     const pop = this.querySelector('.analyzer-menu')
     const btn = this.querySelector('.analyzer-btn')

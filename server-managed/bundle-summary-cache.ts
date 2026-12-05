@@ -6,16 +6,13 @@ import { bundleCommitHash } from '../common/bundle-commit.js'
 import type { OpenedBlob } from './blob-store.ts'
 import type { BundleCacheRecord, BundleCacheStorage, BundleSummary } from './bundle-cache.ts'
 
-// Version 3 adds the optional source commit; version 4 counts lines of code
-// without blank lines; version 5 adds a Stasis bundle's format version and
-// versioned package count. Older bundles use bounded backfill; until it
-// reaches one, catalogs serve its version 4 summary, which lacks only those.
+// v5 adds a Stasis bundle's format version and versioned package count. Until
+// bounded backfill reaches an older bundle, catalogs serve its v4 summary.
 export const SUMMARY_FILENAME = 'v5-summary.json'
 const PREVIOUS_SUMMARY_FILENAME = 'v4-summary.json'
 const RETRY_MS = 5 * 60_000
 const BACKFILL_LIMIT = 4
 type CachedSummary = BundleSummary | { retryAt: number } | { previous: BundleSummary }
-// Whether a summary is kept of a bundle: a Stasis bundle's or a sourcemap's.
 const summarized = (record: BundleCacheRecord) => record.kind === 'stasis' || record.kind === 'sourcemap'
 
 async function readCurrentSummary(storage: BundleCacheStorage, id: string): Promise<CachedSummary> {
@@ -27,7 +24,7 @@ async function readCurrentSummary(storage: BundleCacheStorage, id: string): Prom
   }
 }
 
-// A cached file's bytes, read whole and its stream destroyed; null past `max`.
+// Null past `max` bytes.
 export async function readCachedBytes(cached: OpenedBlob, max: number): Promise<Buffer | null> {
   try {
     const chunks: Buffer[] = []

@@ -9,13 +9,9 @@ export const MAX_STASIS_TGZ_BYTES = 512 * 1024 * 1024
 
 const base64 = bytes => btoa(Array.from(bytes, byte => String.fromCodePoint(byte)).join(''))
 
-// The Bundle of a .stasis.tgz's bytes, as Stasis reads one (src/parse.js
-// readStasisTgz): its tar gunzipped, nothing past its gzip but zeros, and
-// unpacked with @preventive/archive, then Bundle.fromTar's, its
-// stasis.lock.json first and every file held to the digest it attests. fromTar asks each file's
-// digest as it reads it, so each is worked out first (SHA-512, as Stasis's
-// sha512integrity). Throws naming what is wrong, as Stasis does. With the
-// bytes its tar takes (`size`), about what holding the bundle takes.
+// As Stasis reads one (src/parse.js readStasisTgz). fromTar asks each file's
+// digest synchronously as it reads it, so each is worked out first. `size` is
+// the tar's bytes, about what holding the bundle takes.
 export async function readStasisTgz(bytes, { limit = MAX_STASIS_TGZ_BYTES } = {}) {
   const tar = await decompress(bytes, 'gzip', { limit })
   const entries = unpack(tar)

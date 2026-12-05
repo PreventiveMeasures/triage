@@ -2,10 +2,9 @@ import { revalidateKindOf } from '@preventive/report'
 import { mergeReportDuplicateFields } from './finding-duplicates.js'
 import { splitRevalidationInputs } from './revalidation-input-groups.js'
 
-// Reports retain their original rows. Merge only this derived view, so two
-// application findings that refer to the same source issue keep their own
-// context, verdicts, and tabs. Code mode removes pass findings BEFORE deciding
-// which rows may merge; imports from other analyzers remain App findings.
+// Merges only this derived view: reports keep their rows, so App findings on one
+// source issue keep their own context, verdicts and tabs. Code mode drops pass
+// findings BEFORE deciding merges; other analyzers' imports stay App findings.
 export function mergeReportGroups(reports, { showRevalidation = true, upstreamOnly = false, hideRuledOut = false, merges = [] } = {}) {
   const rows = []
   const ruledOutIds = new Set()
@@ -70,8 +69,7 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
       else union(first, index)
     }
   }
-  // Explicit hints are retained for callers supplying already-deduplicated rows.
-  // Normal report loading no longer needs them: all original rows are retained.
+  // Explicit hints, for callers supplying already-deduplicated rows.
   for (const merge of merges) {
     let first = null
     for (const id of merge) {
@@ -93,11 +91,8 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
     const ids = original.map((f) => f.id).filter(Boolean)
     if (component.length === 1 && new Set(ids).size === ids.length && merges.length === 0) {
       const app = reports.length > 1 && original.find((f) => f.isApp)
-      if (app) {
-        const group = [...original]
-        group.workspaceKey = app.id ?? String(app._id)
-        groups.push(...splitOutput(component, group, showRevalidation, upstreamOnly))
-      } else groups.push(...splitOutput(component, original, showRevalidation, upstreamOnly))
+      const group = app ? Object.assign([...original], { workspaceKey: app.id ?? String(app._id) }) : original
+      groups.push(...splitOutput(component, group, showRevalidation, upstreamOnly))
       continue
     }
     const rowConflicts = new Map()

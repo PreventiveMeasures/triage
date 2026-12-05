@@ -373,7 +373,6 @@ export class SizeFlowChart {
       if (hit) {
         this.overlay.dataset.tooltip = hit.node ? flowNodeTooltip(hit.node, this.host.minSize, this.model.metric) : flowEdgeTooltip(hit.edge, this.model)
         this.overlay.setAttribute('aria-label', this.overlay.dataset.tooltip)
-        this.overlay.style.cursor = 'default'
       }
       this.requestDraw()
     }

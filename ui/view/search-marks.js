@@ -3,27 +3,18 @@
 // (render-bundle.js) and Compare's Code rail (bundle-compare-code.js).
 import { html, nothing } from 'lit'
 
-// The Code rail's hit rows fit ~40 mono chars at the default rail
-// width before the CSS ellipsis, so a match further along would be
-// marked but off screen. When the first match sits past
-// RAIL_HIT_VISIBLE chars of text (indentation doesn't count — the row
-// collapses it), start the row RAIL_HIT_LEAD chars before the match
-// behind a `…`. RAIL_HIT_MAX caps the rendered text.
+// The Code rail's hit rows fit ~40 mono chars before the CSS ellipsis, so
+// a first match past RAIL_HIT_VISIBLE chars of text (indentation collapses)
+// starts the row RAIL_HIT_LEAD chars before it, behind a `…`.
 const RAIL_HIT_MAX = 200
 const RAIL_HIT_VISIBLE = 28
 const RAIL_HIT_LEAD = 12
 
-function clipRailHit(text, ranges) {
+export function railHitText(text, ranges) {
   const first = ranges.length > 0 ? ranges[0][0] : 0
   const indent = text.length - text.trimStart().length
   const from = first - indent > RAIL_HIT_VISIBLE ? first - RAIL_HIT_LEAD : 0
-  return sliceSearchLine(text, ranges, from, RAIL_HIT_MAX)
-}
-
-// A rail hit's text: clipped (clipRailHit) behind a `…` where its head was
-// cut, its matches marked.
-export function railHitText(text, ranges) {
-  const clip = clipRailHit(text, ranges)
+  const clip = sliceSearchLine(text, ranges, from, RAIL_HIT_MAX)
   return html`${clip.clipped ? html`<span class="bundle-search-clip">…</span>` : nothing}${renderSearchMarks(clip.text, clip.ranges)}`
 }
 

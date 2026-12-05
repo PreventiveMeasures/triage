@@ -26,10 +26,8 @@ export function fileContents(base, other, path, { kind, basePath = path }) {
   return { before, after }
 }
 
-// A comparison's import resolutions that differ (computeResolutionDiff) as
-// one list, as the Overview lists them: those one side records alone, each
-// of a file the two hold alike, then those repointed. The same list each time
-// it is asked of one comparison's, so a view handed it again draws as it was.
+// A comparison's differing import resolutions as one list. The same array for the
+// same comparison, so a view handed it again draws as it was.
 const rowsOf = new WeakMap()
 const NO_ROWS = Object.freeze([])
 export function resolutionRows(resolutions) {

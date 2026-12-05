@@ -1,8 +1,5 @@
-// Hydrate the drop zone's supported-formats list: index.html's empty
-// `<span class="drop-supported-icon" data-icon="…">` placeholders get the
-// glyphs the sidebar rows draw (the report stickers and links glyph of
-// file-display.js, the bundle / workspace glyphs of icons.js), once at boot.
-// Stasis has its own logo in index.html.
+// Fills the drop zone's supported-formats placeholders (index.html's
+// `.drop-supported-icon[data-icon]`) once at boot, with the sidebar rows' glyphs.
 import { render } from 'lit'
 import { FILE_ICONS } from './file-display.js'
 import { BUNDLE_ICON_SVG, GITHUB_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'

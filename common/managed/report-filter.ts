@@ -70,10 +70,9 @@ export function filterReportContent(content: string, perms: ViewerPermissions, f
   return filtered === data ? content : JSON.stringify(filtered)
 }
 
-// repo, when supplied, is the server's authoritative assignment (including an
-// explicit unassigned value). Finding-specific repos still describe their source,
-// but for those `ours` (when given) says are none of ours, which are removed for
-// every viewer (common/finding-repo.js withoutStrayRepos).
+// `repo`, when supplied, is the server's authoritative assignment (an explicit
+// unassigned value included). Finding repos that `ours` says aren't ours are
+// removed for every viewer (common/finding-repo.js withoutStrayRepos).
 export function filterReportData(data: unknown, perms: ViewerPermissions, repo?: unknown, securityIds?: Set<string>, ours?: ReadonlySet<string>): unknown {
   if (ours) data = withoutStrayRepos(data, ours)
   if (perms.dependencies && perms.security) return data
@@ -83,7 +82,8 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   if (!key) return data
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.
-  const reportRepo = reportRepoGithub({ repo: repo === undefined ? report['repo'] : repo })
+  const assigned = repo === undefined ? report['repo'] : repo
+  const reportRepo = reportRepoGithub({ repo: assigned })
   const read = (original: unknown) => {
     const finding = projectFinding(original, report)
     return finding && dropForeignRepo(finding, reportRepo)
@@ -99,7 +99,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
     if (github) githubOrgs.add(github)
     if (npm) npmScopes.add(npm)
   }
-  addOrgs({ ...report, repo: repo === undefined ? report['repo'] : repo })
+  addOrgs({ ...report, repo: assigned })
   for (const finding of groups.flat()) {
     if (finding['isApp'] !== true && !isDependency(finding)) addOrgs(finding)
   }

@@ -1,7 +1,6 @@
-// Where a link's finding is: its report or workspace, resolved before what
-// is loaded is looked in, as the same id can show in a workspace and each
-// of its reports, and a loaded copy must not override the one the link
-// names.
+// A link's report or workspace is resolved before what is loaded is searched:
+// the same id can show in a workspace and each of its reports, and a loaded
+// copy must not override the one the link names.
 import { computeLinkHint, findReportWithFinding, isManagedUiMode, reportForHint, state, workspaceForHint } from '#client/index.js'
 import { loadManagedFindings } from '../../common/managed/report-content.ts'
 import { fetchTeamReports } from './client-managed.js'
@@ -52,11 +51,7 @@ export async function locateLinkedFinding(ref, navigation) {
     const hit = await inReport(name)
     if (hit) return hit
   }
-  if (ws) {
-    if (state.currentWorkspace !== ws.id) await openWorkspace(ws.id)
-    const hit = findLoadedFinding(ref.id)
-    if (hit) return hit
-  }
+  if (ws && state.currentWorkspace !== ws.id) await openWorkspace(ws.id)
   const loadedHit = findLoadedFinding(ref.id)
   if (loadedHit) return loadedHit
 
@@ -67,10 +62,9 @@ export async function locateLinkedFinding(ref, navigation) {
   return found ? await inReport(found) : null
 }
 
-// A managed link resolves only within the signed-in user's team catalogue
-// and permission-filtered report endpoint. Only the finding has to match: a
-// managed URL's team and report, like E2E hints, say which copy to prefer,
-// and an unmatched one falls back to the finding's identity.
+// Resolved only within the signed-in user's teams and permission-filtered
+// reports. Only the finding has to match: the URL's team and report, like
+// E2E hints, say which copy to prefer.
 async function locateManagedFinding(ref, { openManagedReport, readTeam = fetchTeamReports, isCurrent = () => true }) {
   const session = state.managedSession
   const current = () => isCurrent() && isManagedUiMode()
@@ -108,12 +102,9 @@ async function locateManagedFinding(ref, { openManagedReport, readTeam = fetchTe
     return null
   }
 
-  // A managed URL names the copy to open, a report's in a team or the team's
-  // own (common/managed/routes.js resolveManagedRoute), and that copy opens
-  // even if another report holds the id too. Where it is gone, not this
-  // user's, or without the finding, the nearest copy does: another report of
-  // its team; then its report in another team; then any, as a link naming
-  // neither finds one below.
+  // The named copy opens even if another report holds the id too. Where it
+  // is gone, not this user's, or lacks the finding: another report of its
+  // team, then its report in another team, then any (below).
   if (ref.teamId || ref.reportId) {
     const named = teams.find(team => team.id === ref.teamId)
     const holders = teams.filter(team => ref.reportId && team.reports.some(report => report.id === ref.reportId))

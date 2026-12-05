@@ -22,12 +22,9 @@ export function bundleReasons(details, sourcePaths) {
   return reasons
 }
 
-// What a bundle's views filter by, each by its id: a reason (`reason:<name>`),
-// or one of its entry points instead (`entry:<path>`), by the files it reaches
-// through the recorded imports. Entry points are offered only where some
-// reason records more than one of them, a bundle recording no reasons
-// counting as one: with one each, a reason's files already are its entry
-// point's.
+// What a bundle's views filter by: a reason (`reason:<name>`), or an entry
+// point (`entry:<path>`) by the files it reaches. Entry points are offered only
+// where some reason (or a bundle with none) records more than one of them.
 export function bundleScopes(details, sourcePaths) {
   const given = sourcePaths && [...sourcePaths]
   const reasons = bundleReasons(details, given)

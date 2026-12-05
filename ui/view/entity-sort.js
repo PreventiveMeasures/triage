@@ -1,13 +1,6 @@
-// `<entity-sort>` — the Packages and Repositories toolbars' sort dropdown,
-// emitting `sort-change` for events.js to write `state.${kind}SortBy`
-// (report.css draws the host's chevron).
-//
-// The sort is bound twice, as in `<findings-sort>`: `?selected=` on the
-// options for a freshly built element's first paint — Lit commits the
-// select's own bindings before its options exist — and `.value=` through
-// `live()` for later renders, where a stale-filter clear must move a value
-// the user already picked. These pages rebuild their slot on cross-view
-// entry (render.js), so a return with a non-default sort is a first paint.
+// `<entity-sort>`: the Packages and Repositories toolbars' sort dropdown. Bound
+// twice, as `<findings-sort>`: `?selected=` for the first paint (Lit sets the
+// select's value before its options exist), `.value=` with `live()` after.
 import { nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { StateElement, html } from '@rray/frontend/state-element'

@@ -12,11 +12,9 @@
   max-width: 1200px;
 }
 
-/* Off-screen rows (the table holds thousands) skip style, layout and
-   paint, so cost scales with the viewport; a two-line estimate stands in
-   until `auto` remembers a row's real size (their DOM is lazy too:
-   finding-row.js, lazy-render.js). Open popovers live in the top layer,
-   outside the containment. Not in print, to sidestep fragmentation quirks. */
+/* Off-screen rows skip style, layout and paint, so cost scales with the
+   viewport; a two-line estimate stands in until `auto` remembers a row's
+   real size. Not in print, to sidestep fragmentation quirks. */
 @media not print {
   finding-row {
     content-visibility: auto;

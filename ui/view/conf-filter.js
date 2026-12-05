@@ -1,23 +1,6 @@
-// `<conf-filter>` — the `Confidence [0—10]` dual-thumb range of the
-// findings toolbar: `<range-slider>` + its `<conf-range-mirror>` label (both
-// generic; the mirror suppresses drag updates itself). A drag's
-// `range-input` touches no state; events.js writes `filterConfMin`/`Max`
-// on the release's `range-change`. Each edge opts out of its half: 0
-// includes unrated findings, 10 caps nothing (filters.js matchesFilters).
-//
-// The block also carries the revalidation-outcome dropdown
-// (`<revalidate-filter>`) where the loaded set reaches an outcome. They are
-// one control in two modes: picking an outcome REPLACES the range (filters.js
-// then skips confidence), which keeps its numbers for when the outcome is
-// cleared. Replaced is `visibility`, not `display`, so the block keeps its
-// width and the toolbar doesn't reflow; the outcome spans the reserved box
-// (toolbar.css).
-//
-// The range needs every finding on screen to have a spot on the 0—10 scale
-// (render.js hasAnyConfidence) and the dropdown doesn't, so a blocked range
-// is DISABLED (`range-disabled`) rather than dropped, reading 0—10 as
-// render.js resets the bounds. An outcome replaces a disabled range too:
-// left up, the dimmed range would leave the outcome no room to paint.
+// `<conf-filter>`: the findings toolbar's Confidence range and, where the loaded set
+// has outcomes, the revalidation-outcome dropdown. A picked outcome replaces the range
+// by `visibility`, not `display`, so the toolbar doesn't reflow.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
@@ -43,8 +26,7 @@ class ConfFilter extends ToolbarControl {
     const high = state.filterConfMax
     const outcomes = this.revalidateOptions ?? []
     const disabled = this.rangeDisabled
-    // With no dropdown, a stale outcome must not blank the range that is
-    // the whole control.
+    // With no dropdown, a stale outcome must not blank the range that is the whole control.
     const replaced = outcomes.length > 0 && Boolean(state.filterRevalidate)
     const title = disabled ? 'No confidence range: some findings on screen carry no confidence score' : nothing
     return html`<span class=${classMap({ 'conf-range-label': true, replaced, disabled })} data-tooltip=${title}>Confidence</span>

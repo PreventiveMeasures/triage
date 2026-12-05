@@ -1,24 +1,15 @@
-// A lockfile dropped in local or e2e mode (ingest.js addFiles), shown and
-// never saved: it opens alone in an editor of its own, the Code tab's pane
-// with no file tree (render-bundle.js renderDroppedLockfile), on its packages
-// in the lockfile viewer, as View lockfile shows them. It is kept in memory
-// only, while its view is up (state.droppedLockfile); the next lockfile
-// dropped, or Home, replaces it.
+// A lockfile dropped in local or e2e mode is shown, never saved: it is kept in
+// memory only while its view is up, and the next drop or Home replaces it.
 import { lockfileConfig, lockfileFormat, lockfileManifest } from './lockfile-view.js'
 import { beginViewNavigation, currentViewGeneration } from './view-navigation.js'
 
-// Each drop's bundle of its own, so a lockfile read or highlighted for an
-// earlier drop is never taken for this one's (lockfile-view.js reads, keyed
-// by bundle and path).
+// Each drop gets a bundle of its own, so lockfile-view.js's reads, keyed by
+// bundle and path, never mistake an earlier drop's for this one's.
 let drops = 0
 
-// The lockfiles among a drop's files, which no report reader takes: the one
-// to show is the last, with the manifest dropped beside it that names its
-// project's dependencies where the lockfile doesn't, a package.json or a
-// composer.lock's composer.json (lockfileManifest), and a yarn.lock's
-// .yarnrc.yml (`config`). Null when the drop has none. `nameOf`
-// names a file as it was saved, a download's ` (1)` left out; `taken` holds
-// every file this answers for.
+// The last lockfile among a drop's files, with the manifest and config dropped
+// beside it, or null. `nameOf` names a file as saved (a download's ` (1)` left
+// out); `taken` holds every file this answers for.
 export function droppedLockfile(files, nameOf) {
   const lockfiles = files.filter(file => lockfileFormat(nameOf(file)) !== null)
   const lockfile = lockfiles.at(-1)
@@ -29,10 +20,8 @@ export function droppedLockfile(files, nameOf) {
   return { lockfile, manifest, ...config && { config }, taken: new Set([...lockfiles, ...manifest ? [manifest] : [], ...config ? [config] : []]) }
 }
 
-// Read a dropped lockfile and `show` it, as the page's latest navigation from
-// the drop on: whatever the page goes to while it is read (Home, the sidebar,
-// a later drop, however soon its own read ends) keeps the screen, and `fail`
-// tells of a read that failed only while the drop is still the latest.
+// The drop is a navigation: wherever the page goes while it is read keeps the
+// screen, and `fail` reports a failed read only while the drop is still the latest.
 export async function openDroppedLockfile(dropped, nameOf, show, fail) {
   const navigation = beginViewNavigation()
   const latest = () => navigation === currentViewGeneration()
@@ -48,13 +37,13 @@ export async function openDroppedLockfile(dropped, nameOf, show, fail) {
   return true
 }
 
-// The dropped lockfile as the Code tab's pane takes a bundle's file: a bundle
-// of it alone, holding beside it the manifest and config its reader takes.
+// A bundle of the dropped lockfile alone, with the manifest and config its reader takes.
 export async function readDroppedLockfile({ lockfile, manifest, config }, nameOf) {
   const name = nameOf(lockfile)
+  const format = lockfileFormat(name)
   const sources = [[name, await lockfile.text()]]
-  if (manifest) sources.push([lockfileManifest(lockfileFormat(name)), await manifest.text()])
-  if (config) sources.push([lockfileConfig(lockfileFormat(name)), await config.text()])
+  if (manifest) sources.push([lockfileManifest(format), await manifest.text()])
+  if (config) sources.push([lockfileConfig(format), await config.text()])
   return {
     name,
     details: {

@@ -1,8 +1,6 @@
-// A button copying the comment a server's host formats of one's own
-// dependency reviews (server-managed/dependency-review-comments.ts), given it
-// as `text`: of a review, or of those of a pull request's versions; none
-// where there is none, as where the host formats none, or they aren't one's
-// own, which the server never asks it to format.
+// A button copying `text`, the comment the server's host formats of one's own
+// dependency reviews (server-managed/dependency-review-comments.ts); nothing
+// where there is none.
 import { LitElement, html, nothing } from 'lit'
 import { COPY_ICON } from './lit-icons.js'
 

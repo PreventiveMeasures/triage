@@ -1,10 +1,6 @@
-// Risk's pages, each a scope it scans (ui/managed/repository-risk.js): every
-// connected repository, `/manage/risk/all`; a team's, by its slug,
-// `/manage/risk/team/<slug>`; or one repository, by its id,
-// `/manage/risk/repository/<repo id>`; a team or a repository still to
-// choose, without one. A route naming no scope (`riskScope`) is a team's
-// still to choose, Risk's own page, `/manage/risk`, opening there, as links
-// from before Risk left Repositories, `/manage/repositories/risk`, do.
+// Risk's pages by scope: `/manage/risk/all`, `/manage/risk/team[/<slug>]`,
+// `/manage/risk/repository[/<repo id>]`. No `riskScope` means a team still to
+// choose, as `/manage/risk` and the old `/manage/repositories/risk` open.
 const RISK_SCOPES = Object.freeze({ all: 'all', team: 'team', repo: 'repository' })
 const isRiskTarget = (scope, target) => scope === 'team' ? typeof target === 'string' && /^[A-Za-z0-9_-]+$/u.test(target)
   : scope === 'repo' && Number.isSafeInteger(target) && target > 0

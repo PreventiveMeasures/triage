@@ -1,7 +1,6 @@
-// Lazy proxy for managed API calls and Manage custom elements.
-// Mirrors view/client-sync.js: the heavy module is dynamically imported via a
-// variable path so esbuild keeps it — and any future managed payload — out of
-// the main view bundle. The browser resolves the path against the page URL.
+// Lazy proxy for managed API calls and Manage custom elements. The heavy module is
+// imported via a variable path so esbuild keeps it out of the main view bundle; the
+// browser resolves the path against the page URL.
 import { state } from '#client/index.js'
 import { managedHistory } from './managed-history.js'
 import { canViewFindingHistory } from './finding-history.js'
@@ -16,8 +15,7 @@ let managedModule = null
 export function getPreviewRole() { return managedModule?.getPreviewRole() ?? null }
 export function clearPreviewRole() { managedModule?.setPreviewRole(null) }
 export function resetManagedAppState() { forgetGithubUsers(); githubUsersSession = null; managedModule?.resetManagedAppState() }
-// The session the GitHub users kept came to: another user's, or another
-// role's, forgets them.
+// Another user's or role's session forgets the GitHub users kept.
 let githubUsersSession = null
 export function setManagedAppSession(session) {
   const key = session ? `${session.id}\0${session.role}` : null
@@ -40,8 +38,7 @@ export function loadManagedBundle() {
       managedModule = await import(path)
       return managedModule
     } catch (err) {
-      // Don't pin a rejected promise — a transient failure would replay
-      // forever; reset so the next call retries from scratch.
+      // Don't pin a rejected promise: a transient failure would replay forever.
       loadPromise = null
       throw err
     }
@@ -49,11 +46,10 @@ export function loadManagedBundle() {
   return loadPromise
 }
 
-// The managed module's `name`, called with `args` once it has loaded. The
-// proxies below are hoisted declarations: managed-pull-requests.js, which
+// The proxies below must stay hoisted declarations: managed-pull-requests.js, which
 // this module imports, takes fetchFixes as it is evaluated.
 async function call(name, args) { return (await loadManagedBundle())[name](...args) }
-// And one whose answer names GitHub users, known as it arrives (github-users.js).
+// For an answer naming GitHub users, known as it arrives.
 function callKnowing(name, args) { return knowingGithubUsers(() => call(name, args)) }
 
 export function probeSession(...args) { return call('probeSession', args) }
@@ -69,8 +65,6 @@ export function fetchRepositoryHistory(...args) { return callKnowing('fetchRepos
 export function fetchRepositoryChanges(...args) { return call('fetchRepositoryChanges', args) }
 export function fetchRepositoryTree(...args) { return call('fetchRepositoryTree', args) }
 
-// The first read an Activity view opening on `tab` makes, read ahead of it
-// (bundle-data.js prefetchActivity).
 export async function prefetchActivity(repoId, tab, options) {
   (await loadManagedBundle()).prefetchActivity(repoId, tab, options)
 }
@@ -115,9 +109,8 @@ export async function openManagedShareDialog(team) {
   return (await loadManagedBundle()).openManagedShareDialog(team, '', state.managedSession)
 }
 
-// `render` is the caller's: API-only consumers (finding-link resolution
-// among them) must not load the renderer or touch the DOM, so this module
-// never imports it.
+// `render` is the caller's: API-only consumers must not load the renderer or touch
+// the DOM, so this module never imports it.
 export async function openManagedIssueDialog({ render, ...props }) {
   const isCurrent = () => state.managedSession?.id === props.session.id
     && state.managedSession?.csrfToken === props.session.csrfToken && state.currentManagedTeam === props.teamId

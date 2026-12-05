@@ -1,9 +1,6 @@
-// A tile of the code viewer's Issues, Pull requests or Agents tab
-// (repository-issues.js, repository-agents.js) in a popup, as a kanban card
-// opens: an issue or pull request, read as it opens (GET
-// /api/admin/repositories/item), with the package versions new to a pull
-// request's lockfiles (pull-dependencies.js); or an agent's session. An issue
-// or pull request it names opens in its place, Back returning.
+// A tile of the code viewer's Issues, Pull requests or Agents tab in a popup, as
+// a kanban card opens: an issue or pull request, read as it opens, or an agent's
+// session. An issue or pull request it names opens in its place, Back returning.
 import { html, nothing, unsafeCSS } from 'lit'
 import { autorun } from '@rray/frontend/state-management'
 import { state as clientState } from '#client/index.js'
@@ -55,8 +52,8 @@ class RepositoryItemDialog extends AppDialog {
   }
 
   // Redrawn as the shown pull request's dependencies are read, and as what is
-  // known of the repository's items changes (repository-items.js). The
-  // helper's target is opened here, so the first render shows it.
+  // known of the repository's items changes. The helper's target is opened here,
+  // so the first render shows it.
   connectedCallback() {
     super.connectedCallback()
     this._unsubscribe = subscribePullDependencies(pull => {
@@ -172,10 +169,9 @@ class RepositoryItemDialog extends AppDialog {
       ? html`<dependency-review-copy .text=${entry.formatted} .label=${'Copy your dependency reviews'}></dependency-review-copy>` : nothing}</h4>${body}</section>`
   }
 
-  // Per directory, the versions new to its lockfiles (new packages first) or
-  // why they couldn't tell; a stasis.config.json the review holds to counts
-  // as one, of what its entries reach. A review's terms and failures lead,
-  // and the other versions wanting reviews come last, apart.
+  // Per directory, the versions new to its lockfiles (new packages first) or why
+  // they couldn't tell. A review's terms and failures lead, and the other
+  // versions wanting reviews come last, apart.
   renderAdded(entry) {
     const { lockfiles, cut, review } = entry
     const told = lockfiles.filter(dir => dir.error || dir.added.length > 0)
@@ -197,10 +193,9 @@ class RepositoryItemDialog extends AppDialog {
       ${cut ? html`<p class="repo-item-quiet">It changes more files, or lockfiles in more directories, than are read; those past them aren’t told.</p>` : nothing}`
   }
 
-  // What leaves versions wanting reviews: an unread baseline commit (or some
-  // of its lockfiles, the first few named), versions the server's reviewed
-  // dependencies didn't answer for. Comment reviews are noted only where
-  // reviews count otherwise too (`byComments` not).
+  // What leaves versions wanting reviews: an unread baseline commit (or some of
+  // its lockfiles), versions the server didn't answer for. Comment reviews are
+  // noted only where reviews count otherwise too (`byComments` not).
   renderReviewTerms({ unasked, baselineError, baselineUnread = [], commentReviews, commentsFailed, byComments, lockfiles }) {
     const named = baselineUnread.slice(0, 5)
     return html`${baselineError ? html`<p class="repo-item-quiet" role="alert">The versions its lockfiles locked at that commit couldn’t be read (${baselineError}), so every version wants its reviews.</p>` : nothing}
@@ -226,13 +221,9 @@ class RepositoryItemDialog extends AppDialog {
     </div>`
   }
 
-  // A version new to a lockfile, opening in the app's npm viewer where it is
-  // npm's: reviewed where the review is in effect and the reader reviews,
-  // against its base (npm-delta.js reviewBase: the version it was, or one the
-  // host names), a patched one as patched, its patch read at `head`, the
-  // commit its lockfiles were read at; else compared with the version it was.
-  // One wanting reviews shows the lines it changes (npm-delta.js). `other`:
-  // another version its lockfiles lock, by its version alone, reviewed whole.
+  // A version new to a lockfile, an npm one opening in the app's npm viewer: to
+  // review against its base (reviewBase) where the reader can, a patch read at
+  // `head`; else compared with the version it was. `other`: reviewed whole.
   renderPackage(pkg, review = null, other = false, head = null) {
     const { name, version, source, from, dev, was } = pkg
     const npm = (source === 'registry' || source === 'mirror') && version

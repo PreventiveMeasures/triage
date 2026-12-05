@@ -1,15 +1,6 @@
-// Whether a stored report may be switched to open on Confirmed (Manage →
-// Reports), told of its content alone: where its pass leaves Confirmed rows of
-// its own but it is no App view on its own, by the stricter rule App mode
-// keeps (common/workspace-app.js confirmedDefaultOffered). A switched report's
-// findings count as covered wherever Confirmed would hide them
-// (common/finding-filters.js confirmedCoverage), both for the outcome a view
-// opens on and for its team's App mode.
-//
-// Read as a report is uploaded, and kept (managed_report confirmed_offered):
-// its bytes never change. One uploaded before the column is read as the
-// reports page lists it, a bounded share of them each time, or as its switch
-// is asked for.
+// Whether a stored report may be switched to open on Confirmed (Manage → Reports), told of its
+// content alone (common/workspace-app.js confirmedDefaultOffered). Its bytes never change, so it is
+// read once and kept (managed_report confirmed_offered); older reports are read as they are listed.
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import { readManagedReport } from '../common/managed/report-content.ts'
 import { managedReportConfirmedDefaultOffered } from '../common/managed/team-app.js'
@@ -17,9 +8,8 @@ import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb } from './db.ts'
 import { eachOf } from './queue.ts'
 
-// Of a report's parsed content, its findings' IDs backfilled first as a team's
-// are (team-reports.ts), which it changes in place. A report whose rows cannot
-// be read this way has no switch to offer.
+// Its findings' IDs are backfilled first, in place, as a team's are (team-reports.ts).
+// A report whose rows cannot be read this way has no switch to offer.
 export async function confirmedDefaultOffered(filename: string, data: unknown): Promise<boolean> {
   try {
     const findings = (reportEntries(data) ?? []).flatMap(entry => Array.isArray(entry) ? entry : [entry])
@@ -41,7 +31,7 @@ async function readStored(store: BlobStore, report: { id: string; filename: stri
   return data == null ? false : confirmedDefaultOffered(report.filename, data)
 }
 
-// The same, kept.
+// readStored, keeping the answer where there is one.
 export async function readConfirmedOffered(db: ManagedDb, store: BlobStore, report: { id: string; filename: string }): Promise<boolean | null> {
   const offered = await readStored(store, report)
   if (offered !== null) await db.setReportsConfirmedOffered([{ id: report.id, offered }])
@@ -63,7 +53,6 @@ export async function withConfirmedOffered<T extends { id: string; filename: str
     budget -= report.byteSize
     return true
   })
-  if (unread.length === 0) return [...reports]
   const read = new Map<string, boolean>()
   await eachOf(unread, LISTING_READS_AT_ONCE, async report => {
     const offered = await readStored(store, report).catch((error: unknown) => {

@@ -6,10 +6,9 @@ export function managedIssueFor(finding) {
     ? state.managedIssues.get(finding?.id) ?? null : null
 }
 export function automaticFixFor(finding) { return managedIssueFor(finding)?.autoFix ?? '' }
-// The one link a kanban card has room for: the manual Fix wins, then the
-// pull request linked to the saved issue (or the one it duplicates), then the
-// issue it was closed as a duplicate of, whose status is the one tracked,
-// then the issue itself.
+// The one link a kanban card has room for: the manual Fix, then the PR linked to the saved
+// issue (or the one it duplicates), then the issue it was closed as a duplicate of (whose
+// status is the one tracked), then the issue itself.
 export function cardLinkFor(finding, entry) {
   const issue = managedIssueFor(finding)
   return entry?.fix || issue?.autoFix || issue?.duplicateOf || issue?.url || ''

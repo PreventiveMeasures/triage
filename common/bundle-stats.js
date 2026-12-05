@@ -28,13 +28,14 @@ export function bundleCodeStats(lineCounts, fileSizes) {
   let bytes = 0, lines = 0
   for (const [path, count] of lineCounts) {
     const language = bundleLanguageOf(path)
+    const size = fileSizes.get(path) ?? 0
     const stat = languages.get(language.key) ?? { ...language, files: 0, lines: 0, bytes: 0 }
     stat.files++
     stat.lines += count
-    stat.bytes += fileSizes.get(path) ?? 0
+    stat.bytes += size
     languages.set(language.key, stat)
     lines += count
-    bytes += fileSizes.get(path) ?? 0
+    bytes += size
   }
   return { files: lineCounts.size, lines, bytes, languages: [...languages.values()]
     .toSorted((a, b) => b.lines - a.lines || a.label.localeCompare(b.label)) }

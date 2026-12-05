@@ -3,20 +3,11 @@ import { getPublicShare, publicShareBootstrapPath } from './public-share.js'
 import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
 import { unpackTeamReport } from '../../common/managed/finding-values.js'
-// Managed-mode client auth. Loaded lazily (see ui/view/client-managed.js) so
-// this managed-only code stays out of the main view bundle, mirroring
-// client/sync. For now it covers the session lifecycle against the managed
-// server (server-managed/): probe the current session, hand off to the GitHub
-// OAuth login, and log out. Future managed-client features can grow here.
+// Managed-mode client, loaded lazily to stay out of the main view bundle.
 
-// GET /api/auth/session → the signed-in user + CSRF token, or null when the
-// request is unauthenticated. A known session can survive transient failures
-// during background revalidation. The returned shape is what the sidebar
-// keeps on `state.managedSession` (renderAuthStatus reads `.login`; logout
-// reads `.csrfToken`). While an admin views as another user, it is that
-// user's, with the admin as `viewer`. `sent` resolves to the session GET
-// /api/config sent (null signed out), sparing this request; one it did not
-// send or that cannot be read is asked for instead.
+// The signed-in user + CSRF token, null signed out, or `fallback` on a transient
+// failure; an admin viewing as another user gets theirs, with `viewer` set.
+// `sent` is the session /api/config already sent; fetched only if unreadable.
 export async function probeSession({ fallback = null, sent } = {}) {
   const preloaded = getPublicShare() || getPreviewRole() !== null ? undefined : await sent
   if (preloaded === null) return null
@@ -54,10 +45,9 @@ function sessionFrom(body) {
   }
 }
 
-// The server's App classification of a team's published workspace: App teams
-// open collapsed to their findings. A team none of whose reports open in App
-// mode alone (`appReports: 0`) collapses too, to its `findings`; a mixed one
-// stays expanded. An unknown one is left out (expanded); a malformed count too.
+// The server's App classification of a team's workspace. App teams open
+// collapsed, as do teams with `appReports: 0` (to their `findings`); mixed
+// teams, and unknown ones (null), stay expanded.
 function teamApp(app) {
   const count = key => Number.isSafeInteger(app?.[key]) && app[key] >= 0
   if (app?.appMode === false) return { appMode: false, ...count('appReports') && { appReports: app.appReports }, ...count('findings') && { findings: app.findings } }
@@ -80,13 +70,9 @@ function bundleCommitInfo(info) {
 // else null.
 const teamIcon = icon => Number.isSafeInteger(icon?.id) && icon.id > 0 && typeof icon.login === 'string' ? { id: icon.id, login: icon.login } : null
 
-// GET /api/teams → the signed-in user's teams, each with its icon where one is chosen, its repos and the reports and bundles
-// attached to them ([{ id, slug, name, icon?: { id, login }, repos: [{ repoId, fullName, path }], reports: [{ id, slug, filename, analyzer, repoFullName, repoDirectory, findings?, bundleId? }],
-// bundles: [{ id, slug, integrity, filename, byteSize, repoId, repoDirectory, repoFullName, commitInfo }] }]), or [] when
-// unauthenticated. A failed background refresh keeps the provided fallback.
-// Kept on `state.managedTeams` and shown in the
-// sidebar's per-user Teams section. Never throws, so a probe failure can't break
-// the session refresh.
+// GET /api/teams → the signed-in user's teams with their repos, reports and
+// bundles, or [] when unauthenticated; a failed background refresh keeps
+// `fallback`. Never throws, so a probe failure can't break the session refresh.
 export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
   const share = getPublicShare()
   const shared = share ? await getJson(publicShareBootstrapPath(share), null, { signal }) : null
@@ -131,9 +117,6 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
     }))
 }
 
-// GET /api/reports/<id> → parsed, filtered data and the authoritative server repo.
-// Keep them together so viewing does not depend on a stale sidebar catalogue.
-// The caller renders it WITHOUT caching to OPFS. null on failure / no access.
 function responseLinks(body) {
   if (body?.links === undefined) return []
   return Array.isArray(body.links) && body.links.every(row => Array.isArray(row) && row.length >= 2 && row.every(id => typeof id === 'string')) ? body.links : null
@@ -145,6 +128,8 @@ function reportContent(body) {
   return { data: body.data, repo: body.repo, ...(body.links ? { links: body.links } : {}) }
 }
 
+// GET /api/reports/<id> → its data with the authoritative server repo, so
+// viewing doesn't depend on a stale sidebar catalogue. Null on failure.
 export async function fetchReport(id, { signal } = {}) {
   return reportContent(await getJson(`/api/reports/${encodeURIComponent(id)}`, null, { signal }))
 }
@@ -288,11 +273,9 @@ export async function deleteReportComment(reportId, commentId, version, csrfToke
   } catch { return 0 }
 }
 
-// POST /api/reports/<id>/triage → push locally-changed triage entries
-// (`{ <findingId>: entry | null }`; null clears the server's row), sending the
-// double-submit CSRF token the server requires for mutations. Resolves with
-// the HTTP status — 0 on a network failure — so the caller can tell a batch
-// the server refused as sent (4xx) from one that may land on a retry.
+// Pushes changed triage entries (`{ <findingId>: entry | null }`, null clears
+// the server's row). Resolves with the HTTP status, 0 on network failure, so the
+// caller can tell a refused batch (4xx) from one that may land on a retry.
 export async function pushReportTriage(id, entries, csrfToken, teamId) {
   try {
     const res = await managedFetch(`/api/reports/${encodeURIComponent(id)}/triage${teamQuery(teamId)}`, {

@@ -49,11 +49,9 @@ export const graph2 = {
   keptViewport: null,
 }
 
-// `keepViewport`: the next attachment of the SAME view (see
-// attachGraph2Interaction) takes over this one's pan and zoom instead
-// of refitting. Only a re-attach of the graph on screen asks for it;
-// every other teardown (layout, Packages, focus, reason, navigation)
-// refits as before.
+// `keepViewport`: the next attachment of the SAME view takes over this one's
+// pan and zoom instead of refitting. Only a re-attach of the graph on screen
+// asks for it.
 export function cleanupGraph2({ keepViewport = false } = {}) {
   if (graph2.graphState?._cleanup) graph2.graphState._cleanup({ keepViewport })
   else if (!keepViewport) graph2.keptViewport = null

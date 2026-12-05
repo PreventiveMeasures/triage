@@ -25,8 +25,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
     }))
     const session = state.managedSession
-    // `risk` where its Risk shows (managedTeamTabShown), a scan the
-    // reader's alone: another session's or role's scans afresh.
+    // `risk` keys the scan by session and role, so another one scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team, reports, bundles, canReadRepositoryCode(session)), dependencyReview: managedTeamTabShown(team, session, 'dependencies'),
       risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
@@ -45,9 +44,8 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   }
 }
 
-// A team's repositories (managedTeamRepositories), with how many of its
-// `reports` and `bundles` are in each. `available` where the reader may open
-// their code (repository-code.js).
+// A team's repositories, with how many of its `reports` and `bundles` are in
+// each, `available` where the reader may open their code.
 function teamRepositories(team, reports, bundles, browsable) {
   const repositories = managedTeamRepositories(team).map(repository => ({ ...repository, reports: 0, bundles: 0, available: browsable }))
   const named = new Map(repositories.map(repository => [repository.name, repository]))
@@ -57,19 +55,15 @@ function teamRepositories(team, reports, bundles, browsable) {
   return repositories
 }
 
-// What a team shows, the tab of each, by its icon and name, and the view it
-// is (Files is its findings' too); its dependencies only where its reader
-// reviews them in it, its risk only where they scan it and it has
-// repositories to (managedTeamTabShown).
+// A team's tabs; Dependencies and Risk only where managedTeamTabShown says.
+// Files is the Findings tab's too.
 const TEAM_TABS = [['findings', 'Findings', FINDINGS_ICON_SVG], ['reports', 'Reports', REPORT_ICON_SVG], ['bundles', 'Bundles', BUNDLE_ICON_SVG],
   ['repositories', 'Repositories', REPO_ICON_SVG], ['dependencies', 'Dependencies', DEPENDENCIES_ICON_SVG], ['risk', 'Risk', RISK_ICON_SVG]]
 const teamTabShown = (kind, context) => kind === 'dependencies' ? context.dependencyReview : kind === 'risk' ? context.risk != null : true
 const teamTab = view => view === 'findings' || view === 'files' ? 'findings' : view.slice(10)
 
-// A team's header, its title and `statusBar` (its findings' severities) and
-// its tabs, each counting what it shows in a bubble, Findings `findings` (the
-// team's, as its catalog counts them, where the view has none of its own).
-// It is a bundle's slide header, so it shares the native titlebar as they do.
+// A team's header: its title, `statusBar` and tabs with their counts. A
+// bundle's slide header, so it shares the native titlebar as they do.
 export function teamHeaderTemplate(context, view, { findings = context.findings, statusBar = nothing } = {}) {
   const shown = teamTab(view)
   const counts = { findings, reports: context.reports.length, bundles: context.bundles.length, repositories: context.repositories.length }
@@ -83,8 +77,7 @@ export function teamHeaderTemplate(context, view, { findings = context.findings,
   </header></bundle-slide-header>`
 }
 
-// Report triage loading (render.js renderTriageLoading): its status, under
-// a team's header, Findings selected, where `context` is a team's.
+// Report triage loading (render.js renderTriageLoading), under a team's header.
 export function triageLoadingTemplate(context) {
   return html`${context?.scope === 'team' ? teamHeaderTemplate(context, 'findings') : nothing}<p class="triage-loading" role="status">Loading report triage…</p>`
 }
@@ -109,8 +102,7 @@ export function filesButtonTemplate(count, view) {
   return count > 1 ? toggleButton('toggle-files', view === 'files', `${count} files`) : nothing
 }
 
-// A team's repository, as its Repositories list shows it: by name, the paths
-// it is linked by under it, opening its code where the reader may browse it.
+// A team's repository row, opening its code where the reader may browse it.
 function repositoryRowTemplate(item) {
   const stats = [item.reports ? `${item.reports.toLocaleString()} report${item.reports === 1 ? '' : 's'}` : null,
     item.bundles ? `${item.bundles.toLocaleString()} bundle${item.bundles === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
@@ -134,8 +126,7 @@ const listDate = time => {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
 }
 
-// The commit a bundle is of, where its catalog knows it, as a row tells it
-// under its name: its short hash, its first tag and its date.
+// A bundle's commit, where known: its short hash, first tag and date.
 function commitTemplate(bundle) {
   const hash = bundleCommitHash(bundle?.commitInfo?.sha ?? bundle?.summary?.commit)
   if (!hash) return nothing
@@ -145,8 +136,7 @@ function commitTemplate(bundle) {
     time == null ? nothing : html`<span class="workspace-content-date">${listDate(time)}</span>`}`
 }
 
-// A bundle's name, its Stasis archive's suffix muted (`.stasis.code.br`,
-// `.stasis.tgz`): what it is of reads first.
+// A bundle's name, its Stasis archive's suffix muted, so what it is of reads first.
 const STASIS_SUFFIX = /\.stasis\.(?:code\.br|tgz)$/u
 function bundleNameTemplate(name) {
   const suffix = STASIS_SUFFIX.exec(name)?.[0]
@@ -155,14 +145,8 @@ function bundleNameTemplate(name) {
 
 const counted = (n, noun, nouns = `${noun}s`) => Number.isFinite(n) ? `${n.toLocaleString()} ${n === 1 ? noun : nouns}` : nothing
 
-// A report's or a bundle's row, in its list's columns (report.css): what
-// made it, by its mark (a report's producer; a bundle's kind, Stasis by its
-// own, named for a screen reader); its name, and Hidden where it is, and
-// under it the repository it is of, by GitHub's mark, and its directory
-// there, and its commit (a report's, its bundle's, where its team lists
-// that); then a report's findings and producer, or a bundle's size, and its
-// files and its lines, each in its place whether known or not, so either
-// stays in its column. One not here says so.
+// A report's or a bundle's row, in its list's columns (report.css): each cell
+// rendered whether known or not, so the rest stay in their columns.
 function contentRowTemplate(kind, item) {
   const report = kind === 'reports'
   const repo = item.repoFullName ? `${item.repoFullName}${item.repoDirectory ? `/${item.repoDirectory}` : ''}` : null
@@ -202,10 +186,8 @@ export function renderWorkspaceContent(context, kind) {
         : html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
   }
-  // Its repositories' risk, as Manage's Risk scans a team's (one element a
-  // team and reader: repository-risk.js), the scan started as it opens; its
-  // tooltips wired as render.js wires a Manage page's, which the page's own
-  // bundle can't (repository-risk.js installTooltips).
+  // Manage's Risk for the team (repository-risk.js), its tooltips wired here,
+  // which the page's own bundle can't (repository-risk.js installTooltips).
   if (kind === 'risk' && context.scope === 'team') {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.risk == null ? html`<p class="workspace-content-empty">${canScanTeamRisk(context.session)

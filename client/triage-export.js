@@ -3,45 +3,25 @@ import { allowsReportIgnores, bucketOf, isReportIgnoreScoped, patchEntry, setRep
 import { importRepoUrls, readRepoUrlMap, state } from './state.ts'
 import { SESSION_ID_RE, buildPersistedTriageEntries, migrateLocalStoredIgnores, saveTriage } from './triage.js'
 
-// Pure-logic side of the global triage backup. The DOM-touching
-// layer (file picker, anchor-click download, dialog) lives in
-// `ui/view/triage-export-dialog.js` and calls into here.
-//
-// Difference from `client/workspace-export.js`: that one slices
-// triage by report-membership of a single workspace; this one
-// dumps the full persisted-id set and ALL saved repo URLs in one
-// shot so a user can move their full triage state to another
-// machine / browser. No reports / workspaces ride along — just
-// the keyed-by-finding-id triage map and the keyed-by-report-name
-// repo URL map.
+// The global triage backup: every persisted triage entry and repo URL, no
+// reports (unlike `client/workspace-export.js`). The dialog lives in
+// `ui/view/triage-export-dialog.js`.
 
 const EXPORT_VERSION = 1
 
-// Build the export payload object. Reads from in-memory `state.*`
-// for triage (mirroring `saveTriage`'s session-id filter) and the
-// repo-URL map from secure-storage (the latter is the source of
-// truth — `state.repoUrl` only holds the active report's URL).
-// `readRepoUrlMap` reads through the secure-storage cache, NOT raw
-// localStorage: under an enabled vault the slot holds an encrypted
-// envelope that `JSON.parse` can't read, so a raw read would export
-// an empty map and silently lose every URL.
+// Repo URLs come through secure-storage, which decrypts under an enabled
+// vault; `state.repoUrl` holds only the active report's.
 export function buildTriageExportPayload() {
-  const entries = buildPersistedTriageEntries()
-
-  const repoUrls = readRepoUrlMap()
-
+  const triage = buildPersistedTriageEntries()
   return {
     version: EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
-    triage: entries,
-    repoUrls,
+    triage,
+    repoUrls: readRepoUrlMap(),
   }
 }
 
-// Filename uses an ISO-like timestamp so multiple exports sort
-// chronologically in the user's downloads folder. Colons / dots
-// are illegal on Windows; replaced with hyphens. Seconds-precision
-// is enough — same-second exports are exceedingly rare.
+// Sorts chronologically; colons and dots are illegal in Windows names.
 function timestampFilename() {
   const dt = new Date().toISOString().replaceAll(/[:.]/gu, '-').slice(0, 19)
   return `deepview-triage-${dt}.json.gz`
@@ -79,30 +59,14 @@ export async function parseTriageExportGzip(file) {
   return payload
 }
 
-// Apply an imported payload to the in-memory state + persisted
-// stores (triage via `saveTriage`, repo URLs via secure-storage).
-// `mode` is one of:
-//   * 'replace'         — drop every persisted-id entry first,
-//                         then install the imported set verbatim.
-//   * 'prefer-imported' — merge; on key collision the imported
-//                         value overwrites the current one.
-//   * 'prefer-current'  — merge; on key collision the current
-//                         value wins (only fills gaps).
-//
-// Session-only ids (numeric `_id` from a report without uuids) are
-// never touched in any mode — they wouldn't have been in the
-// backup anyway, and clearing them mid-session would orphan live
-// triage on the open report.
+// `mode`: 'replace' drops persisted entries first; 'prefer-imported' and
+// 'prefer-current' merge, the named side winning collisions. Session-only
+// ids are never touched: they aren't in backups and hold live triage.
 export async function applyTriageImport(payload, mode) {
   if (!['replace', 'prefer-imported', 'prefer-current'].includes(mode)) {
     throw new Error(`Unknown merge mode: ${mode}`)
   }
-  // Re-validate payload shape: callers may hand us a programmatically
-  // built object that bypassed `parseTriageExportGzip`. Without this,
-  // a missing/null `triage` or `repoUrls` would mutate state in
-  // `replace` mode and then crash on `Object.entries(undefined)` —
-  // half-applied import in memory; the persisted blob diverges. Audit
-  // round-14 TE-1.
+  // Validated before any mutation, so a bad payload never half-applies.
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid payload: not an object')
   }
@@ -130,8 +94,6 @@ export async function applyTriageImport(payload, mode) {
     if (typeof v.color === 'string' && v.color && (!keepCurrent || !map.get(id)?.color)) {
       patchEntry(map, id, { color: v.color })
     }
-    // Triage bucket — preferred form is `triage:`; legacy `deleted: true`
-    // entries map to 'deleted', matching the load path in triage.js.
     const triageVal = bucketOf(v)
     if (triageVal && (!keepCurrent || !bucketOf(map.get(id)))) {
       patchEntry(map, id, { triage: triageVal })
@@ -142,15 +104,11 @@ export async function applyTriageImport(payload, mode) {
     if (typeof v.fix === 'string' && v.fix && (!keepCurrent || !map.get(id)?.fix)) {
       patchEntry(map, id, { fix: v.fix })
     }
-    // Tri-state attention flag — adopt both `true` and the explicit
-    // `false` tombstone. prefer-current fills only when local has NO flag
-    // at all (undefined), not merely when it's `false`.
+    // `false` is a tombstone, so prefer-current fills only an unset flag.
     if (typeof v.flagged === 'boolean' && (!keepCurrent || map.get(id)?.flagged === undefined)) {
       patchEntry(map, id, { flagged: v.flagged })
     }
-    // Per-report ignore: mutex with non-ignored triage states. Skip the
-    // ignoredReports merge when this id ended up with a triage
-    // state (same rule the cross-tab apply path enforces).
+    // Report ignores are exclusive with other triage states.
     if (Array.isArray(v.ignoredReports) && allowsReportIgnores(map.get(id))) {
       for (const r of v.ignoredReports) {
         if (typeof r !== 'string') continue
@@ -162,21 +120,8 @@ export async function applyTriageImport(payload, mode) {
   await migrateLocalStoredIgnores()
   await saveTriage()
 
-  // Repo URLs — merge per mode through secure-storage's per-key Web
-  // Lock (keys are OPFS report names, values URLs). The whole RMW
-  // runs inside the lock with a fresh in-lock hydrate of the
-  // decrypted disk view, so it can't clobber a concurrent cross-tab
-  // `saveRepoUrlFor` and never writes plaintext over an encrypted
-  // slot. A raw localStorage RMW would also fail to decrypt under an
-  // enabled vault (current parses to `{}`, collapsing every mode into
-  // an overwrite).
-  //
-  // Best-effort: the triage entries are already merged and persisted
-  // by now, so a SECONDARY repo-URL write failure (e.g. a sibling tab
-  // locking the vault mid-import, making secure-storage refuse the
-  // plaintext write) must not surface as a blanket "Import failed"
-  // that contradicts the triage import that actually landed. Report
-  // it in the result instead of throwing.
+  // Best-effort: triage has already landed, so a repo-URL failure (say, a
+  // sibling tab locking the vault) is reported rather than thrown.
   let repoUrlsApplied = 0
   let repoUrlError = null
   try {

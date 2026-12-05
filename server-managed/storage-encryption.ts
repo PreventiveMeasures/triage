@@ -180,9 +180,8 @@ async function convertStoredReport(raw: RawObjectStorage, db: StorageDb, key: St
 }
 
 // Startup enables encryption before constructing stores; validate the persisted
-// requirement even when this adapter is opened without a key.
-// `known` is the state the caller read a moment before, where it found it
-// enabled, so a cold start reads it once.
+// requirement even when this adapter is opened without a key. `known`: the
+// enabled state the caller just read, so a cold start reads it once.
 async function storagePolicy(db: StorageDb, key: StorageKey | null, known: StorageEncryptionState | null) {
   let enabled = known ?? await db.getStorageEncryption()
   let checkedAt = Date.now()

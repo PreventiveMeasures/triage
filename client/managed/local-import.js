@@ -82,10 +82,9 @@ export function createManagedLocalImportSource(deps = defaultDeps) {
           const content = kind === 'report' ? await deps.readFile(value) : await deps.readBundle(value)
           access.check()
           const file = new File([content], item.label, { type: kind === 'report' ? 'text/plain' : 'application/octet-stream' })
-          // Start the upload synchronously after the last guard. Later local
-          // changes or a vault lock cannot recall an already sent upload.
-          // Box the upload promise so the lock covers only the local read and
-          // handoff, not the server response. Release the mutation guard here too.
+          // Start the upload synchronously after the last guard; later changes
+          // can't recall it. Boxed so the lock covers only the local read and
+          // handoff, not the server response.
           try {
             const result = Promise.resolve(upload(file))
             // Web Locks may settle on a later task than an immediate rejection.

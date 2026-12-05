@@ -1,48 +1,30 @@
-// The characters a text holds that can make it read other than it runs, or
-// hide text in it: control and bidirectional characters, and the invisible
-// characters a payload or a name no one sees can be spelled in (variation
-// selectors, Hangul fillers, tags), and letters out of place in a word of
-// another script (mixedScripts). Shared with a code viewer that shows each
-// as a labelled box (ui/view/control-chars.js), which leaves what spells an
-// emoji, a recommended flag or a line's end as it is (passed), and marks
-// each letter out of place.
+// Characters that make a text read other than it runs or hide text in it:
+// controls, bidi controls, invisible characters and letters out of place in a
+// word of another script. Shared with ui/view/control-chars.js, which boxes each.
 
-// What a text holds beyond printing characters and its line breaks: the C0
-// controls other than tab, line feed and carriage return, DEL, the C1
-// controls, and the bidirectional controls that can make code read other than
-// it runs ("Trojan Source"); and the invisible characters that can hide text
-// in it (invisibleCharacters), as a payload hidden in
-// variation selectors or a variable named by a Hangul filler.
+// C0 controls but tab, LF and CR, DEL, C1, and the bidi controls of
+// "Trojan Source".
 export const CONTROLS = /(?![\t\n\r])\p{Cc}|[\u202A-\u202E\u2066-\u2069]/gu
 const NON_ASCII = /\P{ASCII}/u
 
-// What shows as nothing, or as another character, where a viewer draws it as
-// text: the controls but tab and line feed (C0, DEL, C1), the format
-// characters (Cf: zero-width ones, the bidi controls, tags), lone surrogates
-// (Cs; `u` reads a pair as the one character it spells), private use (Co) and
-// unassigned (Cn) code points, the line and paragraph separators, spaces other
-// than a space, the default-ignorable characters and the Braille blank. A code
-// viewer boxes each (ui/view/control-chars.js), and a source map's listing
-// writes a line holding one as JSON (common/sourcemap-listing.js).
+// What a viewer would draw as nothing or as another character. `\p{Cs}` only
+// matches lone surrogates, as `u` reads a pair as one.
 // eslint-disable-next-line no-control-regex
 export const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\u3000\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}]/u
 
-// A file's text: `kind` 'ascii' or 'utf8', by whether it holds anything past
-// ASCII, else 'binary' (which the server tells by its bytes, sending no
-// text); `controls` the control and invisible characters a text holds, and
-// its letters out of place (mixedScripts), how often by code point, or null
-// for none.
+// `kind` 'ascii', 'utf8' or 'binary' (no text: the server tells by bytes);
+// `controls` counts by code point of what CONTROLS, invisibleCharacters and
+// mixedScripts find, or null for none.
 export function npmTextEncoding(text) {
   if (typeof text !== 'string') return { kind: 'binary', controls: null }
   const controls = new Map()
-  for (const [char] of text.matchAll(CONTROLS)) controls.set(char.codePointAt(0), (controls.get(char.codePointAt(0)) ?? 0) + 1)
-  // The invisible characters are all past ASCII, as is a letter of any
-  // script but Latin, which a word of mixed scripts holds: looked for in a
-  // text that has any, from its first.
+  const count = code => controls.set(code, (controls.get(code) ?? 0) + 1)
+  for (const [char] of text.matchAll(CONTROLS)) count(char.codePointAt(0))
+  // Invisible characters and non-Latin letters are all past ASCII.
   const past = text.search(NON_ASCII)
   if (past !== -1) {
     for (const [code, times] of invisibleCharacters(text, past) ?? []) controls.set(code, times)
-    mixedScripts(text, (at, code) => controls.set(code, (controls.get(code) ?? 0) + 1), past)
+    mixedScripts(text, (_, code) => count(code), past)
   }
   return { kind: past === -1 ? 'ascii' : 'utf8', controls: controls.size > 0 ? controls : null }
 }
@@ -55,20 +37,14 @@ const EMOJI_AFTER = /^(?=\p{Emoji})\p{Extended_Pictographic}/u
 const PICTOGRAPH_BEFORE = /(?=\p{Emoji})\p{Extended_Pictographic}$/u
 const KEYCAP_BASE = /^[\d#*]$/u
 const isTag = code => code >= 0xe0020 && code <= 0xe007f
-// The subdivision flags Unicode recommends (RGI), their tags spelling the
-// subdivision after a black flag: England's, Scotland's and Wales's. Others
-// show as a black flag and their tags as nothing, as a payload in them would.
+// The RGI subdivision flags (tags after a black flag). Others show as a black
+// flag with invisible tags, as a payload in them would.
 const FLAGS = new Set(['gbeng', 'gbsct', 'gbwls'])
 const tagged = (text, from, to) => to - from === 10 ? String.fromCodePoint(...Array.from({ length: 5 }, (_, i) => text.codePointAt(from + 2 * i) - 0xe0000)) : ''
 
-// Where to go on from where `code` at `at` in `text` stays text, else -1 for
-// one to show. A CR before a newline is part of the line end, as is one that
-// ends `text` where `lineEnd` says a newline follows it. A joiner between two
-// emoji joins them into one, a recommended subdivision flag's tags, up to the
-// cancel tag, name its region (FLAGS), and the text or emoji presentation
-// selector after a pictograph, or the emoji one between a keycap's digit, #
-// or * and its mark, draws it; after a letter or a digit alone it is another
-// name.
+// Where to go on from when `code` at `at` is part of ordinary text (a CRLF, a
+// ZWJ between emoji, an RGI flag's tags, a presentation selector on a
+// pictograph or keycap), else -1 for one to show.
 export function passed(text, at, code, lineEnd) {
   if (code === 0x0d && (text[at + 1] === '\n' || lineEnd && at + 1 === text.length)) return at + 1
   if (code === 0x200d && EMOJI_BEFORE.test(text.slice(Math.max(0, at - 4), at)) && EMOJI_AFTER.test(text.slice(at + 1, at + 3))) return at + 1
@@ -82,19 +58,12 @@ export function passed(text, at, code, lineEnd) {
   return -1
 }
 
-// Those text is hidden in, as a file's Invisible chars label counts them
-// (readability.js), where they show: variation selectors (a payload, a
-// byte a selector), Hangul fillers (a name no one sees) and tags (ASCII no one
-// sees). Not the format characters, a BOM or a zero-width space, which text
-// has its uses for, nor the other marks that show as nothing (the combining
-// grapheme joiner, the Khmer inherent vowels and the Mongolian free variation
-// selectors), which tables of the characters a name may hold, as JavaScript
-// parsers have, hold too; nor what of these hides nothing (benign).
+// Characters text can be hidden in: variation selectors (a byte each),
+// Hangul fillers (an unseen name) and tags (unseen ASCII). Not BOMs or
+// zero-width spaces, which text has uses for.
 export const INVISIBLE = /[\u115F\u1160\u3164\uFFA0\u{E0001}\u{E0020}-\u{E007F}]|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/u
-// The code units they are in, to look for them by, faster than by code point:
-// the high surrogate starting those past the Basic Multilingual Plane (tags,
-// the selectors' supplement) too, told apart from its others once found. No
-// `u`, which would read a pair as the one code point it spells.
+// Searching by code unit is faster; \uDB40 is the high surrogate of the
+// astral ones, checked against INVISIBLE once found. No `u` flag, so pairs split.
 // eslint-disable-next-line require-unicode-regexp
 const INVISIBLE_UNITS = /[\uFE00-\uFE0F\u115F\u1160\u3164\uFFA0\uDB40]/g
 // A table's code points, from its ranges in hex (`30 2018-2019`).
@@ -102,12 +71,9 @@ const codePoints = ranges => new Set(ranges.split(' ').flatMap(range => {
   const [from, to = from] = range.split('-').map(digits => Number.parseInt(digits, 16))
   return Array.from({ length: to - from + 1 }, (_, i) => from + i)
 }))
-// The variation sequences Unicode registers, which hide nothing, though Code
-// shows their selectors after a letter or a digit, another name there: VS1 to
-// VS14's on other than an ideograph (StandardizedVariants.txt, Unicode
-// 18.0.0), each selector's bases, as an HTML entity table's math symbols, and
-// the emoji with a text and an emoji presentation, VS15 and VS16 after each
-// (emoji-variation-sequences.txt), as a heading's anchor keeps one (`#`).
+// Registered variation sequences, which hide nothing: each selector's bases
+// for VS1-VS14 on non-ideographs (StandardizedVariants.txt, Unicode 18.0.0),
+// and the emoji taking VS15/VS16 (emoji-variation-sequences.txt).
 const STANDARDIZED = new Map([
   [0xfe00, '30 1000 1002 1004 1010-1011 1015 1019-101a 101c-101d 1022 1031 1075'
     + ' 1078 107a 1080 2018-2019 201c-201d 210b 2110 2112 211b 212c 2130-2131'
@@ -170,14 +136,9 @@ function codePointBefore(text, at) {
 }
 const within = (code, ...ranges) => code !== undefined && ranges.some(([from, to]) => code >= from && code <= to)
 
-// Whether the one shown as `code` at `at` hides nothing: a Hangul filler
-// composing Hangul (the initial consonant's before a vowel, a syllable with
-// none, or the vowel's after an initial consonant, one with none), or a
-// compatibility or halfwidth jamo's among those jamo, as a codepage's table
-// lists them, though not one after a syllable, a name that reads as it; a
-// variation sequence Unicode registers; a block of selectors written out as a
-// range in a table (`VS1-VS16`); or an emoji's presentation selector doubled,
-// as copying text leaves it.
+// Whether `code` at `at` hides nothing: a Hangul filler composing Hangul or
+// among jamo in a codepage table, a registered variation sequence, a selector
+// block written as a range (`VS1-VS16`), or a doubled emoji presentation selector.
 function benign(text, at, code) {
   const end = at + (code > 0xffff ? 2 : 1)
   const after = text.codePointAt(end), before = codePointBefore(text, at)
@@ -193,9 +154,8 @@ function benign(text, at, code) {
   }
 }
 
-// How many of each a text holds, by code point, or null for none: each one
-// a code viewer shows (passed), visited alone, not each character it shows. `from`:
-// where to look from, as the first character past ASCII, since all of them are.
+// Counts by code point of the INVISIBLE characters a viewer would show, or
+// null for none. `from`: the first non-ASCII index, as all of them are past it.
 export function invisibleCharacters(text, from = 0) {
   let found = null
   INVISIBLE_UNITS.lastIndex = from
@@ -212,26 +172,19 @@ export function invisibleCharacters(text, from = 0) {
   return found
 }
 
-// Letters out of place in a word of more than one script, as a look-alike
-// spells a name or a host other than the one it reads as (`food` or
-// `google.com` with a Cyrillic `o`, U+043E): a word a run of letters, marks,
-// digits, `_` and `$`, those of Common and Inherited script of none, as are
-// the default-ignorables (Invisible's fillers). As UTS #39's Highly
-// Restrictive level has it, a word of one script is fine, as is one of Latin,
-// Han and kana, of Latin, Han and Bopomofo, or of Latin, Han and Hangul. Not
-// a word wholly of a script that reads as another (`ape` spelled in
-// Cyrillic), as most of some scripts' words would be.
+// Letters out of place in a word of mixed scripts, as a look-alike spells
+// `google.com` with a Cyrillic `o`. Allowed mixes follow UTS #39's Highly
+// Restrictive level; Common, Inherited and default-ignorables have no script.
 const WORD = String.raw`\p{L}\p{M}\p{Nd}_$`
 const NONE = String.raw`\p{sc=Zyyy}\p{sc=Zinh}\p{Default_Ignorable_Code_Point}`
-// A word's character of a script but Latin, which one of mixed scripts
-// holds: past Latin-1, as all are, told first, which passes the rest faster.
+// A non-Latin word character; the past-Latin-1 lookahead skips the rest fast.
 const FOREIGN = new RegExp(String.raw`(?=[^\0-\xFF])[[${WORD}]--[\p{sc=Latn}${NONE}]]`, 'gv')
 export const NON_LATIN = new RegExp(FOREIGN.source, 'v')
 const NO_SCRIPT = new RegExp(`[${NONE}]`, 'uy')
 const WORD_CHAR = new RegExp(`[${WORD}]`, 'uy')
 
-// The scripts by their codes (Unicode 17.0.0), the most met first: those this
-// engine knows, as one with older tables knows no letter of a newer script.
+// Script codes (Unicode 17.0.0), most common first, filtered to those this
+// engine's tables know.
 const SCRIPTS = ('Latn Cyrl Grek Hani Hira Kana Hang Bopo Arab Hebr Armn Geor Thai Deva Adlm Aghb Ahom Armi Avst Bali Bamu'
   + ' Bass Batk Beng Berf Bhks Brah Brai Bugi Buhd Cakm Cans Cari Cham Cher Chrs Copt Cpmn Cprt Diak Dogr Dsrt'
   + ' Dupl Egyp Elba Elym Ethi Gara Glag Gong Gonm Goth Gran Gujr Gukh Guru Hano Hatr Hluw Hmng Hmnp Hung Ital'
@@ -252,20 +205,19 @@ const isOf = ({ char }, text, at) => {
   char.lastIndex = at
   return char.test(text)
 }
-// The script of the character at `at`, the last found tried first.
+// The last script found is tried first.
 let last = UNKNOWN
 function scriptAt(text, at) {
   if (!isOf(last, text, at)) last = SCRIPTS.find(script => isOf(script, text, at)) ?? UNKNOWN
   return last.code
 }
 
-// A script's name by its code, and the script a code point is of.
 const SCRIPT_NAMES = new Intl.DisplayNames('en', { type: 'script' })
 export const scriptName = code => SCRIPT_NAMES.of(code)
 export const scriptOf = code => scriptAt(String.fromCodePoint(code), 0)
 
-// A run read a stretch at a time, as a regular expression's loop over a
-// megabyte past Latin-1 runs out of stack: where one from `at` stops.
+// Runs are read a stretch at a time: a regex loop over a megabyte past
+// Latin-1 runs out of stack.
 const STRETCH = 4096
 function runEnd(run, text, at) {
   for (let from = at; ; from = run.lastIndex) {
@@ -274,27 +226,20 @@ function runEnd(run, text, at) {
     if (run.lastIndex - from < STRETCH) return run.lastIndex
   }
 }
-// A pattern's loop over a run of `unit`s (a source, or what makes one where
-// it holds such a loop) read so in one match, as one of alternatives runs
-// out within Latin-1 too: whole stretches (a lookahead's, matched again by
-// its name), then up to one more a unit at a time, at least one after any
-// stretch, so each end is read one way, and what backtracks into it tries
-// them in turn as the loop would. Its units each read one way, or another
-// only to end the run (a string's `\` before CRLF), as a stretch short of
-// its length tries every way. Each of its names its own.
+// A loop over `unit`s (a source, or a function making one) that doesn't run
+// out of stack: atomic whole stretches via a named lookahead, then up to one
+// more unit by unit, so backtracking still tries each end as the loop would.
 let stretches = 0
 export function stretched(unit) {
   const name = `stretch${stretches++}`, source = typeof unit === 'function' ? unit : () => unit
   return String.raw`(?:(?:(?=(?<${name}>(?:${source()}){${STRETCH}}))\k<${name}>)+(?:${source()}){1,${STRETCH}}|(?:${source()}){0,${STRETCH}})`
 }
-// A word; one of `scripts` or of no script; and a passage of such words and
-// what lies between them.
+// A word; a word of `scripts` (or none); a passage of those and what's between.
 const WORD_RUN = new RegExp(`[${WORD}]{0,${STRETCH}}`, 'uy')
 const scriptsOf = scripts => `[${scripts.map(code => String.raw`\p{sc=${code}}`).join('')}${NONE}]`
 const wordOf = scripts => new RegExp(String.raw`[[${WORD}]&&${scriptsOf(scripts)}]{0,${STRETCH}}`, 'vy')
 const passageOf = scripts => new RegExp(String.raw`[^[${WORD}]--${scriptsOf(scripts)}]{0,${STRETCH}}`, 'vy')
-// The words of the scripts UTS #39 allows together; and a script's word and
-// passage, made once asked for, its passage of those it is allowed with.
+// Script mixes UTS #39 allows; a script's word and passage are built lazily.
 const TOGETHER = [['Latn', 'Hani', 'Hira', 'Kana'], ['Latn', 'Hani', 'Bopo'], ['Latn', 'Hani', 'Hang']]
 const ALLOWED = TOGETHER.map(wordOf)
 const RUNS = new Map()
@@ -304,7 +249,6 @@ function runsOf(script) {
 }
 const covers = (word, text, start, end) => runEnd(word, text, start) === end
 
-// Where the word holding `at` starts, from `floor` on.
 function wordStart(text, at, floor) {
   let start = at
   while (start > floor) {
@@ -316,9 +260,8 @@ function wordStart(text, at, floor) {
   return start
 }
 
-// Each letter of a word of mixed scripts but its main script's, the most of
-// its letters' (Latin on a tie, else the first), to `found`: counted, then
-// visited, none kept, as a word can be a megabyte long.
+// Reports each letter not of the word's main script (Latin on a tie, else the
+// first). Two passes, nothing kept, as a word can be a megabyte long.
 function misplaced(text, start, end, found) {
   const letters = visit => {
     for (let at = start; at < end; at += text.codePointAt(at) > 0xffff ? 2 : 1) {
@@ -335,11 +278,9 @@ function misplaced(text, start, end, found) {
   })
 }
 
-// Each letter out of place in a text, in order, as `found(at, code point, its
-// script, its word's)`, by their scripts' codes; `from`: where to look from,
-// as the first character past ASCII. From a word holding a letter of a script
-// but Latin, the passage of that script's words is read as one run; the word
-// it stops at, holding a letter of another, is read whole, and on from it.
+// Calls `found(at, code point, script, word's script)` for each letter out of
+// place, in order. From a non-Latin letter, its script's passage is read as one
+// run; the word it stops at is checked whole.
 export function mixedScripts(text, found, from = 0) {
   FOREIGN.lastIndex = from
   for (let floor = 0; FOREIGN.test(text); FOREIGN.lastIndex = floor) {

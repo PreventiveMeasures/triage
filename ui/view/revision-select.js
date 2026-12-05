@@ -1,11 +1,6 @@
-// A revision of a repository: a branch, a tag or a commit, its kind switched
-// by the buttons before it, its name typed or picked among the repository's
-// (`refs`: `{ defaultBranch, branches, tags }`). Shared by Create a bundle
-// (ui/managed/create-bundle.js) and the code viewer's header
-// (repository-code.js). The host owns `kind` and `name`: each change is a
-// `revision-change` event, `detail.how` saying what made it: `kind` (a kind
-// picked, `name` the default branch for a branch, else ''), `input` (typed),
-// `pick` (a suggestion picked) or `submit` (Enter with none active).
+// A repository revision (branch, tag or commit), typed or picked from `refs`.
+// The host owns `kind` and `name`: each change is a `revision-change` event
+// whose `detail.how` is `kind`, `input`, `pick` or `submit`.
 import { LitElement, css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
@@ -83,10 +78,8 @@ export class RevisionSelect extends LitElement {
     /* Its ring shows where the keyboard moved focus into it, as the
        repository picker's does, not where a pointer did. */
     .revision.keyboard:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-    /* The name as wide as it is, a full commit's included, as far as the
-       host lets it (its widest is its max-content), else as the host is,
-       down to as narrow as the host's least, the name then clipped as an
-       input clips it: its track sized by the name, never at least by it. */
+    /* The name as wide as it is, as far as the host lets it, else clipped
+       as an input clips it: its track sized by the name, never at least by it. */
     .revision-size { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; align-self: stretch; min-width: 0; }
     .revision-size > input, .revision-size::after { grid-area: 1 / 1; }
     .revision-size > input { width: 100%; }

@@ -3,10 +3,8 @@ import { bundlesForFileHash, state } from '#client/index.js'
 import { SEVERITIES, formatBytes } from './format.js'
 import { totalFindings, treeAnchor } from './file-counts.js'
 
-// A file's Code button: the first bundle holding a file of this hash (the
-// cross-report hash index, filled lazily as bundles parse), through the
-// finding-card's `data-finding-code-*` attributes and events.js handler.
-// None until some bundle has it.
+// A file's Code button, opening the first bundle holding a file of this hash (the hash index
+// fills lazily as bundles parse) through the finding card's `data-finding-code-*` handler.
 function fileCodeButton(fileHash) {
   if (!fileHash) return nothing
   const match = bundlesForFileHash(fileHash)[0]
@@ -20,11 +18,8 @@ function fileCodeButton(fileHash) {
   >Code</button>`
 }
 
-// The Files tab: `table` (default), a compact row per file with its
-// finding-count chips, a click opening a details panel (imports, imported
-// by, exports, hashes) as the findings table does; or `list`, every file
-// a card with those sections inline. The toolbar holds the two modes, a
-// case-insensitive path search and its `N of M`.
+// The Files tab: `table`, a row per file opening a details panel, or `list`, every file a
+// card with those details inline.
 export function renderTreeView(treeData, findingCounts) {
   const { allFiles, lowerFiles, importedBy } = treeIndex(treeData)
 
@@ -33,7 +28,6 @@ export function renderTreeView(treeData, findingCounts) {
     ? allFiles.filter((f, i) => lowerFiles[i].includes(search))
     : allFiles
 
-  // A target in the tree links to its card (list mode's navigation).
   const linkOrText = (target) => treeData[target]
     ? html`<a href=${`#${treeAnchor(target)}`}><span class="name">${target}</span></a>`
     : html`<span class="name">${target}</span>`
@@ -58,8 +52,7 @@ export function renderTreeView(treeData, findingCounts) {
   </div>`
 
   if (state.filesViewMode === 'table') {
-    // A search hiding the selected file closes its panel. `.with-details`
-    // widens the wrapper for the split, as the findings tab's does.
+    // A search hiding the selected file closes its panel.
     const selected = state.filesSelectedFile && Object.hasOwn(treeData, state.filesSelectedFile)
       && (!search || state.filesSelectedFile.toLowerCase().includes(search))
       ? state.filesSelectedFile
@@ -73,8 +66,7 @@ export function renderTreeView(treeData, findingCounts) {
             const issues = totalFindings(findingCounts.get(file))
             const isSel = file === selected
             const sizeLabel = formatBytes(treeData[file].size)
-            // A disclosure for the details panel: Enter / Space click it
-            // (events.js, key-click.js).
+            // Enter / Space click it (key-click.js).
             return html`<div
               class=${`tree-table-row${isSel ? ' selected' : ''}${issues === 0 ? ' clean' : ''}`}
               data-tree-select=${file}
@@ -101,7 +93,6 @@ export function renderTreeView(treeData, findingCounts) {
     </div>`
   }
 
-  // List mode — card layout, filtered by the toolbar's search input.
   return html`<div class="tree-view">
     ${toolbar}
     ${empty}
@@ -122,11 +113,9 @@ export function renderTreeView(treeData, findingCounts) {
   </div>`
 }
 
-// The tree's files sorted, case-folded for the search, and the inverse
-// adjacency (file → the files that import it), kept for the tree they
-// were read from: the tab draws on every keystroke of its search, and
-// the merged tree is the same map until the loaded reports change
-// (file-counts.js mergeReportsTree).
+// The tree's files sorted, case-folded, and who imports each, kept for the tree: the tab
+// draws on every keystroke of its search, and the merged tree stays the same map until the
+// loaded reports change (file-counts.js mergeReportsTree).
 let lastIndex = { treeData: null, allFiles: [], lowerFiles: [], importedBy: new Map() }
 function treeIndex(treeData) {
   if (lastIndex.treeData === treeData) return lastIndex
@@ -143,8 +132,6 @@ function treeIndex(treeData) {
   return lastIndex
 }
 
-// A file's hashes / imports / imported-by / exports, in the list card and
-// the table's details panel alike.
 function fileSections(entry, incoming, linkOrText) {
   const sections = [['imports', entry.imports, linkOrText], ['imported by', incoming, linkOrText],
     ['exports', entry.exports, (ex) => html`<span class="name">${ex}</span>`]]
@@ -158,7 +145,6 @@ function fileSections(entry, incoming, linkOrText) {
     </div>` : nothing}`)}`
 }
 
-// The table view's details panel for the selected file.
 function renderFileDetails(entry, file, incoming, linkOrText) {
   const sizeLabel = formatBytes(entry.size)
   return html`

@@ -1,8 +1,6 @@
-// Source text as Chromium can show it. It paints none of a run of text over
-// 2^21 characters, so long text goes in as text nodes of at most 2^20. It
-// lays out nothing wider than 2^25px either: at a code viewer's ch of about
-// 7.5px, two for a tab or a wide glyph, a line over 2^25 / 15 characters may
-// not fit, so a viewer wraps such a line whether it wraps lines or not.
+// Source text as Chromium can show it: no run of text over 2^21 characters
+// paints, so long text goes in as nodes of at most 2^20; nothing over 2^25px
+// lays out, so a viewer always wraps a line over 2^25 / 15 (2ch of ~7.5px each).
 import { controlParts, hasControls } from './control-chars.js'
 
 export const TEXT_NODE_MAX = 2 ** 20
@@ -20,9 +18,8 @@ function textNodes(text) {
   return nodes
 }
 
-// Text as a viewer renders it: as text nodes, and the characters it would
-// show as nothing as boxes (control-chars.js), or as itself where it can be.
-// `lineEnd` says a newline follows the text, as one does a diff's line.
+// Text as a viewer renders it: text nodes, and invisible characters as boxes
+// (control-chars.js), or the text itself where it can be. `lineEnd`: a newline follows.
 export function sourceText(text, lineEnd = false) {
   if (text.length <= TEXT_NODE_MAX && !hasControls(text)) return text
   return controlParts(text, lineEnd).flatMap(part => typeof part === 'string' ? textNodes(part) : [part])

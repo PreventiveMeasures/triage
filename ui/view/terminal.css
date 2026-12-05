@@ -32,7 +32,6 @@
   user-select: none;
 }
 
-/* Clickable command suggestions, plain accent text. */
 .banner .cmd { color: var(--accent); }
 .banner .cmd:hover { text-decoration: underline; }
 
@@ -103,7 +102,6 @@
    command starts in the same column before and after Enter. */
 .form .sigil { flex: 0 0 auto; user-select: none; margin: 0 1ch; }
 
-/* The input and its ghost-suggestion overlay. */
 .input-wrap {
   flex: 1 1 auto;
   min-width: 0;
@@ -144,10 +142,8 @@
   color: transparent;
 }
 
-/* Transient hints from the shell's `notes` channel (a hidden entry `ls`
-   skipped, a glob left literal), over the top-right of the transcript and
-   removed on their own timers; inert, so clicks, selection and the
-   scrollbar work through them. */
+/* Transient hints from the shell's `notes` channel over the transcript's
+   top-right, inert so clicks, selection and the scrollbar work through them. */
 .notes {
   position: absolute;
   top: 8px;

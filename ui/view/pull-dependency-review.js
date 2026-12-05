@@ -74,21 +74,16 @@ for (const name of Object.keys(PackageReview.properties)) {
     set(value) { (this._drawn ??= {})[name] = value; this.requestUpdate() } })
 }
 
-// The reader's own review of a version, as its row ends with it: once its
-// reviews are read, the one it shows (their draft, else their latest
-// published one); before, as the pull request's answer tells it (`told`,
-// the server's `draft` against the version it is reviewed against, then
-// `yours`), so each row tells it before its versions are read. Their
-// published review of it against another version, which it shows none of,
-// marked so all the same, as the Dependencies tab marks it.
+// The reader's own review of a version, ending its row: the one it shows once its reviews are
+// read, else as the pull request's answer (`told`) has it, so each row tells it early. One
+// published against another version is marked all the same, as the Dependencies tab does.
 function ownMark(unit, told) {
   const read = unit.status === 'ready' && !unit._loading, shown = read ? unit._shownReview : null
   if (shown) return shown.publishedAt != null && shown.revokedAt === null ? yoursMark({ status: shown.status, partial: unit._summary.coverage === 'partial' }) : reviewBadge(shown)
   if (!read && told.draft) return reviewBadge({ publishedAt: null, revokedAt: null })
   return told.yours ? yoursMark(told.yours) : nothing
 }
-// How many of its files are checked, of how many: before its versions are
-// read, of a draft the answer tells, how many it checks.
+// How many of its files are checked, of how many; before its versions are read, as the answer's draft tells.
 function checkedCount(unit, told) {
   if (unit.status === 'ready') return `${unit._summary.checkedFiles}/${unit._summary.totalFiles}`
   if (unit.status === 'error') return '!'
@@ -185,10 +180,8 @@ export class PullDependencyReview extends LitElement {
     for (const unit of this._units.values()) unit._panel = null
     this.querySelector(':scope > dialog')?.close?.(); this._panel = null
   }
-  // Those publishable published in one request (POST /api/npm/reviews/publish),
-  // each told its own answer, each saving meanwhile; the pull request's
-  // dependencies its reader didn't review, its copy button's reviews among
-  // them, told with them, else asked for again, as are those others show.
+  // Those publishable published in one request (POST /api/npm/reviews/publish), which answers
+  // with the pull request's dependencies left to its reader, else they are asked for again.
   async _publishAll() {
     const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return

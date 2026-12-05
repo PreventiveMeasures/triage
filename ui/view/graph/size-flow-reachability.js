@@ -1,8 +1,6 @@
-// Count exact reachable bytes for many overlapping DAG closures without
-// retaining a quadratic matrix of per-node reachable sets. One bit represents
-// one component in the current batch; unions propagate in reverse topological
-// order. Equal masks share their weighted sum, which is common in chains and
-// diamonds. Working memory remains proportional to the graph.
+// Exact reachable bytes for many overlapping DAG closures in memory linear in
+// the graph: one bit per component in a batch of 32, unions propagated in
+// reverse topological order. Equal masks share their sum.
 export function batchedReachability(next, order, weights, unknown, remaining) {
   const masks = new Int32Array(next.length)
   const totals = remaining.map(() => ({ size: 0, missing: 0 }))

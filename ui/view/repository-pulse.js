@@ -1,16 +1,6 @@
-// The code viewer's Pulse tab (render-bundle.js): how the repository moves
-// (GET /api/admin/repositories/pulse) over the week, month, quarter or year
-// the reader picks, whole weeks to today as GitHub counts them (Sunday
-// first, UTC). Its figures, each beside the same days a period earlier
-// where counted by the day; then the period alone, a column a day in a week
-// or a month, else a week: commits (releases and those with agents apart)
-// and lines, a column hovered, read by keys or clicked for its contributors;
-// the contributors ranked, one clicked the plots theirs alone; the pull
-// requests, direct commits and issues; and when commits are made. A year
-// still being read, or counted by GitHub, is asked again a while apart.
-// Every answer holds the whole year, so another period shows at once from
-// the year last read, only its pull requests and issues waited for; with no
-// year read yet, the last period read shows, faded.
+// The code viewer's Pulse tab: how the repository moves over the period the
+// reader picks, whole weeks to today as GitHub counts them (Sunday first, UTC).
+// Every answer holds the whole year, so another period shows at once from it.
 import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryPulse, fetchRepositoryPulseItems } from './client-managed.js'
@@ -20,11 +10,9 @@ import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeek
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
 import { KEEP_MS, RETRY_MS, keptRead, modeButtons, number, readingBody, sessionKept, shownElements } from './activity-reads.js'
 
-// The year's commits not all read yet: asked again this long apart; GitHub
-// computing its statistics (of a year too large to read): this long. Each
-// answer reading no more, or failing, waits twice as long as the last, up
-// to MAX_WAIT_MS; none read further for STALLED_MS, asked again as the pulse
-// is next drawn.
+// How long apart a year still being read, or counted by GitHub, is asked
+// again; each answer reading no more doubles the wait, up to MAX_WAIT_MS.
+// None read further for STALLED_MS waits till the pulse is next drawn.
 const READING_MS = 1_000
 const PENDING_MS = 5_000
 const MAX_WAIT_MS = 30_000
@@ -133,9 +121,7 @@ const waitFor = (answer, stalls = 0) => {
   return wait === null ? null : Math.min(MAX_WAIT_MS, wait * 2 ** stalls)
 }
 
-// The pulse of repository `repoId` over `weeks` weeks, as held, else read
-// (held-read.js): 'loading', then 'ready' with its `answer`, or 'error'. One
-// whose year is not read whole yet, or whose statistics GitHub is still
+// One whose year is not read whole yet, or whose statistics GitHub is still
 // computing, is asked again till it is (askAgain).
 function pulseRead(repoId, weeks) {
   const key = `${repoId}\0${weeks}`
@@ -148,11 +134,9 @@ function pulseRead(repoId, weeks) {
   return read
 }
 
-// The year, or GitHub's statistics, asked for again `wait` later, as long as
-// waitFor says: more slowly after each answer reading no more, or failing,
-// afresh as soon as one reads more or the server still reads it behind its
-// answer (`behind`, however long a page takes); none read further for
-// STALLED_MS, not till the pulse is drawn again (pulseRead).
+// Asked again `wait` later, as long as waitFor says: more slowly after each
+// answer reading no more, or failing, afresh as soon as one reads more or the
+// server still reads behind its answer (`behind`).
 function askAgain(key, entry, repoId, weeks, wait) {
   entry.asking = true
   setTimeout(() => {
@@ -213,22 +197,18 @@ function periodSince(weeks, now) {
 
 // Whether a year's statistics are counted whole from `since` on: all of
 // it, or read as far back.
-const wholeSince = (stats, since) => stats.from === null || stats.from === undefined || stats.from < since
+const wholeSince = (stats, since) => stats.from == null || stats.from < since
 
-// A period of `weeks` weeks as the year another answer holds (`year`) shows
-// it, `own` its own answer where read: its pull requests and issues, none
-// while it reads, and how its own year is read; when commits are made the
-// other period's, said so (`otherPunch`).
+// A period as the year another answer holds (`year`) shows it, with its own
+// answer's pull requests and issues where read (`own`).
 function withYear(own, year, weeks, now) {
   return { weeks, since: own?.since ?? periodSince(weeks, now), ...Object.fromEntries(LIST_KINDS.map(kind => [kind, own?.[kind] ?? null])),
     stats: { ...year.stats, otherPunch: year.weeks !== weeks }, reading: own?.reading ?? null, pulls: own?.pulls ?? null, pending: own?.pending ?? false }
 }
 
-// The period's figures, `now` in its last day: its commits, and those of the
-// same days a period earlier (a week's Sunday to Thursday beside the week
-// before's) where the year reaches that far back; those with agents, and the
-// releases, where counted; its lines, where GitHub counts them; and how many
-// made commits.
+// The period's figures, `now` in its last day, each beside the same days a
+// period earlier (a week's Sunday to Thursday beside the week before's) where
+// the year reaches that far back.
 export function pulseSummary(answer, now = Date.now()) {
   const { stats, since } = answer
   if (!stats) {
@@ -274,10 +254,8 @@ export function periodContributors(contributors, since, until = Number.POSITIVE_
     .toSorted((a, b) => b.commits - a.commits || (a.login ?? a.name).localeCompare(b.login ?? b.name))
 }
 
-// The year's statistics as one contributor's commits (`key`, contributorKey)
-// fill them: each week's commits and lines, and, where the server counted
-// their days (`byDays`), each day's, those with agents, releases and those
-// pushed directly.
+// The year's statistics as one contributor's commits fill them; by the day
+// only where the server counted their days (`byDays`).
 export function contributorStats(stats, key) {
   const theirs = stats.contributors.filter(person => contributorKey(person) === key)
   const byDays = theirs.length > 0 && theirs.every(person => person.days)
@@ -311,10 +289,8 @@ function directIn(stats, from, until, person, now) {
 }
 
 // The period's columns, `now` in its last day: a day each in a week or a
-// month, else a week each; each from when till when, its commits, releases
-// and those with agents (null where not counted), its lines (null where not
-// counted so, as a day's where GitHub counts a week's), and whether it is
-// yet to come.
+// month, else a week each; what isn't counted so (a day's lines where GitHub
+// counts a week's) is null.
 export function pulseColumns(answer, now = Date.now()) {
   const { stats, since, weeks: span } = answer
   const lines = stats.lines === true
@@ -423,15 +399,11 @@ function narrowedWords(narrowing) {
 const moreToggle = (rest, all, toggle) => rest > 0 ? html`<button type="button" class="history-link pulse-more" @click=${toggle}>${all
   ? 'Fewer' : `and ${plural(rest, 'more', 'more')}`}</button>` : nothing
 
-// The tab's body, for the repository a directory shown (`repository`, an
-// entry's) is in, by its full name (`repo`, repository-code.js
-// repositoryFullName, once known).
 class RepositoryPulse extends Shown {
   static properties = {
-    // The column pointed at or read with the keyboard (`typed`), and the one
-    // picked for its contributors, by when it starts; all the contributors
-    // shown, or the first of them; and the one whose commits alone the plots
-    // show, by contributorKey, whatever the period.
+    // The column pointed at or read with the keyboard (`typed`), the one
+    // picked for its contributors (by when it starts), and the contributor
+    // whose commits alone the plots show (by contributorKey).
     _column: { state: true }, _typed: { state: true }, _picked: { state: true }, _everyone: { state: true }, _person: { state: true },
     // All the commits pushed directly listed, or the first of them.
     _allDirect: { state: true },
@@ -459,9 +431,6 @@ class RepositoryPulse extends Shown {
     this.periodShown()
   }
 
-  // Another period shown, picked or as its route names it: none of its
-  // columns pointed at or picked, its contributors and the commits pushed
-  // directly the first of them.
   periodShown() {
     Object.assign(this, { _column: null, _picked: null, _everyone: false, _allDirect: false })
     this.requestUpdate()
@@ -472,8 +441,6 @@ class RepositoryPulse extends Shown {
     repaint()
   }
 
-  // The shown period's year, or statistics, asked for anew, as many times
-  // again.
   render() {
     if (!this.repository) return nothing
     const { repoId } = this.repository
@@ -481,10 +448,8 @@ class RepositoryPulse extends Shown {
     const entry = pulseRead(repoId, weeks)
     if (entry.status === 'ready') keep(repoId, entry)
     const now = Date.now()
-    // The period's answer where it holds its year, counted whole as far back
-    // as the period starts, else as the year last read shows it, where read
-    // so far back; with none read, while it reads, the last period read,
-    // faded.
+    // The period's own answer where it holds its year whole, else as the year
+    // last read shows it; with none read, the last period read, faded.
     const own = entry.status === 'ready' ? entry.answer : null
     const year = lastYear.get(repoId)
     const answer = own?.stats && wholeSince(own.stats, own.since) ? own : year && entry.status !== 'error' && wholeSince(year.stats, periodSince(weeks, now))
@@ -546,8 +511,6 @@ class RepositoryPulse extends Shown {
     own === 0 ? `no commits${releases}` : `${number(summary.agents)} of ${plural(own, 'commit')}${releases}`)
   }
 
-  // What a pulse waits for: while it is asked again, `asking`; after, `left`,
-  // and a button asking again (`again`).
   renderTile(label, value, note, detail, more = nothing) {
     return html`<div class="pulse-tile">
       <span class="pulse-tile-label">${label}</span>
@@ -564,13 +527,9 @@ class RepositoryPulse extends Shown {
       .map(([kind, count]) => count > 0 ? html`<span class=${kind} style=${styleMap({ '--share': `${count / (additions + deletions)}` })}></span>` : nothing)}</span>`
   }
 
-  // The period alone, a column a day or a week: commits (those with agents
-  // atop the rest, releases at their foot), and under them lines added above
-  // a line and removed below it; each column named, today's marked, a week's
-  // figures written on its days, a month's weekends shaded. A column pointed
-  // at, or read by the arrow keys, is marked in both with its figures beside
-  // it (renderTip); clicked, or Enter, the contributors are its till it is
-  // again, or Escape. A contributor picked, their commits alone.
+  // Commits a column a day or a week, lines added and removed under them. A
+  // column pointed at, or read by the arrow keys, shows its figures beside it;
+  // clicked, or Enter, the contributors are its till it is again, or Escape.
   renderActivity(entry, now) {
     const { answer } = entry
     const person = this._person === null ? null : answer.stats.contributors.find(item => contributorKey(item) === this._person) ?? null
@@ -590,9 +549,8 @@ class RepositoryPulse extends Shown {
     const commits = niceScale(Math.max(...columns.map(column => column.commits)))
     const lines = stats.lines === true && columns.every(column => column.additions !== null)
       ? niceScale(Math.max(...columns.flatMap(column => [column.additions, column.deletions]))) : null
-    // Commits with agents apart wherever they are counted, the year holding
-    // any: a period, or a contributor, with none all without; and releases
-    // so too.
+    // Commits with agents, and releases, apart wherever they are counted and
+    // the year holds any.
     const apart = { agents: withAny(answer.stats, 'agents') && columns.some(column => column.agents !== null),
       releases: withAny(answer.stats, 'releases') && columns.some(column => column.releases !== null) }
     const split = apart.agents || apart.releases
@@ -607,9 +565,8 @@ class RepositoryPulse extends Shown {
     // A day's figure written on its bar, in a week.
     const figure = (item, text) => written && !item.future ? html`<span class="pulse-figure">${text}</span>` : nothing
     const bar = (kind, value, parts = nothing) => html`<span class=${`pulse-bar${kind}`} style=${styleMap({ '--value': `${value}` })}>${parts}</span>`
-    // Commits with agents atop a column's, those without them under them,
-    // releases at its foot, as the legend names them left to right; commits
-    // with agents not apart, the rest over releases.
+    // Top to bottom as the legend names them left to right: with agents,
+    // without, releases.
     const parts = item => {
       const releases = apart.releases ? item.releases : 0
       const rest = item.commits - releases
@@ -778,10 +735,8 @@ class RepositoryPulse extends Shown {
     </figure>`
   }
 
-  // The pull requests, the direct commits where the period has any, and the
-  // issues, but where it has none beside direct commits: which, by the
-  // period's alone, never by what a pick narrows them to. A panel each, for
-  // the grid to lay out by how many.
+  // Which lists show goes by the period's alone, never by what a pick
+  // narrows them to; the grid lays them out by how many.
   renderLists(answer, narrowing, now) {
     const period = answer.stats ? directIn(answer.stats, answer.since, Number.POSITIVE_INFINITY, null, now) : null
     const commits = period !== null && period.count > 0
@@ -793,9 +748,7 @@ class RepositoryPulse extends Shown {
   }
 
   // The latest commits pushed to the branch directly, of the period or as
-  // narrowed: each its subject, short id, author and when, linking to it on
-  // GitHub; DIRECT_SHOWN, the rest a click away; and how many older than the
-  // server lists (the year's latest).
+  // narrowed; the server lists only the year's latest.
   renderDirect(direct, narrowing) {
     const repo = this.repo ?? this.repository.repo
     const { to, scope } = narrowedWords(narrowing)
@@ -816,11 +769,9 @@ class RepositoryPulse extends Shown {
     </section>`
   }
 
-  // What the lists are narrowed to by a column or contributor picked: the
-  // column's days (`from` to `to`, YYYY-MM-DD, `to` null for the period's
-  // on; `since` till `until` by time), named (`when`); the contributor
-  // (`person`) and the GitHub accounts they committed as (`authors`, `nobody`
-  // where none); null, neither picked.
+  // What the lists are narrowed to by a column or contributor picked: days
+  // as YYYY-MM-DD (`to` null for the period's on), and the GitHub accounts
+  // the contributor committed as (`nobody` where none); null, neither picked.
   narrowing(answer, now) {
     const column = this._picked === null || !answer.stats ? null : pulseColumns(answer, now).find(item => item.from === this._picked) ?? null
     const people = this._person === null || !answer.stats ? null : answer.stats.contributors.filter(item => contributorKey(item) === this._person)
@@ -831,11 +782,8 @@ class RepositoryPulse extends Shown {
       since: column?.from ?? answer.since, until: column?.to ?? Number.POSITIVE_INFINITY, person: people ? this._person : null }
   }
 
-  // The latest pull requests merged or opened, or issues closed or opened,
-  // as the reader picks, of the period or as narrowed: each its state,
-  // title, number, author and when, opening its popup; the rest on GitHub,
-  // narrowed alike. None while they read, nor for a contributor whose
-  // commits name no GitHub account.
+  // The latest pull requests or issues, of the period or as narrowed; the
+  // rest on GitHub, narrowed alike.
   renderList(answer, items, narrowing = null) {
     const [title, kinds] = LISTS[items]
     const [kind, , search] = kinds.find(([name]) => name === shownLists[items])

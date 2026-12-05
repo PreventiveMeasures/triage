@@ -37,8 +37,7 @@ class ManagedFixLink extends HoverPreviewElement {
     :host([compact]) .fix-link { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
     :host([compact]) .fix-link svg { width: 14px; height: 14px; }
     :host([compact]) .status { margin: 0; font-size: 1rem; line-height: 1; }
-    /* A fifth wider than the comment previews: a pull request's or an
-       issue's description runs long. */
+    /* Wider than the comment previews: a description runs long. */
     .preview { width: min(28.8rem, calc(100vw - 24px)); }
     .preview.wide { width: min(43.2rem, calc(100vw - 24px)); }
     /* W95 (styles/w95.css): on the tooltips' yellow. */

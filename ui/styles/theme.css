@@ -2,13 +2,7 @@
 
 /* Default = dark; other themes are `body.theme-${name}` (view/theme.js).
    `prefers-color-scheme` is deliberately ignored: dark-by-default is part of
-   the product (an IDE panel, not a document). The graph canvas keeps its own
-   per-theme palette in view/graph/canvas.js (a CSS-var read per frame costs
-   too much).
-   Matte glass: the body holds a soft radial gradient (--gradient-stop-*);
-   chrome panels use the translucent `--surface` + `backdrop-filter:
-   var(--glass-blur)`. `--surface-active` stays opaque so selected states read
-   as a deliberate tint. */
+   the product (an IDE panel, not a document). */
 :root {
   /* Neutral grays: a blue cast added up to a bluish UI; the body gradient
      carries the color. */
@@ -27,7 +21,7 @@
      `--medium`'s (same hue): that one is a badge FILL tuned for black text,
      this one is TEXT and darkens on pale surfaces as --warning does. */
   --yellow: #d29922;
-  /* GitHub's purple, for an IMPORTANT alert (md-quote.css). */
+  /* GitHub's purple, for an IMPORTANT alert. */
   --purple: #a371f7;
   /* Triage marker palette; custom properties cross the shadow boundary, so
      `<color-marker>` and the global swatches share it. */
@@ -35,7 +29,6 @@
   --marker-blue:  oklch(.72 .15 240deg);
   --marker-green: oklch(.74 .15 145deg);
   --marker-gray:  oklch(.55 .01 260deg);
-  /* Bookmark magenta, darker on pale themes. */
   --bookmark-color: oklch(.74 .20 325deg);
   /* Bug-class severities (DeepSec HIGH_BUG / BUG): earthy tones apart from the
      vuln palette, white text on both. */
@@ -72,10 +65,8 @@
   --graph-hover-bg: rgb(255 255 255 / .04);
   --graph-divider: rgb(60 60 60 / .5);
 
-  /* Marker backgrounds for the `<finding-row>` / `<finding-card>` /
-     `<finding-table>` shadow DOMs (light-DOM class rules can't reach in). The
-     `-tab-border` companion lets pale themes outline a tab darker than its
-     fill. */
+  /* For the finding shadow DOMs, which light-DOM class rules can't reach. The
+     `-tab-border` companion lets pale themes outline a tab darker than its fill. */
   --mark-red-bg: #6b1820;   --mark-red-tab-border: #6b1820;
   --mark-blue-bg: #1a2f5a;  --mark-blue-tab-border: #1a2f5a;
   --mark-green-bg: #1a4a2a; --mark-green-tab-border: #1a4a2a;
@@ -84,18 +75,12 @@
      on the dark themes' gray `--low`, white on the pale themes' slate. */
   --badge-low-text: #000;
 
-  /* Native controls (checkboxes, radios, range, progress) take the accent. */
   accent-color: var(--accent);
-
-  /* Dark native chrome (select popups, date pickers); pale themes flip it. */
   color-scheme: dark;
-
-  /* Global scrollbar tint, inherited, off each theme's `--border`. */
   scrollbar-color: var(--border) transparent;
   scrollbar-width: thin;
 }
 
-/* What the pale themes (light, paper, pink) share. */
 body:is(.theme-light, .theme-paper, .theme-pink) {
   color-scheme: light;
   --critical: #cf222e;
@@ -154,7 +139,6 @@ body.theme-paper {
   --graph-divider: rgb(208 215 222 / .7);
 }
 
-/* Paper shares the light palette, with white surfaces and black chrome. */
 body.theme-paper {
   --bg: #fff;
   --theme-bar: #fff;
@@ -274,9 +258,8 @@ body.theme-paper {
     --header-column-gap: 1.25rem;
     --header-tag-padding: .625rem;
   }
-  /* A repository's Activity views run flush with the slide's header,
-     as its Code tab does: their bar, scroll areas and the overlays
-     and player along Replay's edges drop their side insets. */
+  /* A repository's Activity views run flush with the slide's header, as its
+     Code tab does. */
   & :is(.history-bar, .issues-scroll, .pulse-scroll, .replay-controls) { padding-inline: 0; }
   & .history-commit { padding-right: 0; }
   & .history-note { margin-inline: 0; }
@@ -300,8 +283,6 @@ body.theme-paper {
   }
 }
 
-/* Green (`DeepView.setTheme('green')`): the dark structure with a
-   terminal-green palette, a mono font and a faint phosphor glow. */
 body.theme-green {
   color-scheme: dark;
   --bg: #050a05;
@@ -340,7 +321,6 @@ body.theme-green {
   & .drop-prompt-intro { font-size: .9rem; }
 }
 
-/* Pink: the light structure, every neutral tilted magenta. */
 body.theme-pink {
   --bg: #ffebf4;
   --theme-bar: #ffe4ee;
@@ -382,7 +362,6 @@ body {
   /* No tap flash: it reads as a web artifact in a desktop app. */
   -webkit-tap-highlight-color: transparent;
   text-rendering: optimizelegibility;
-  /* No elastic overscroll bounce at the viewport edges. */
   overscroll-behavior: none;
 }
 
@@ -408,11 +387,9 @@ button:not(:disabled):active,
   opacity: .7;
 }
 
-/* Native UI shows the arrow cursor over chrome and labels and doesn't
-   drag-select them. Light DOM only; shadow components set their own. The
-   suffix wildcards follow this project's chrome class naming so new chrome
-   inherits it — a heuristic, so foreign class names need the exemption
-   below (`.token`). */
+/* Native UI shows the arrow cursor over chrome and doesn't drag-select it.
+   Light DOM only. The suffix wildcards follow this project's chrome class
+   naming, a heuristic: foreign class names need the exemption below (`.token`). */
 button,
 summary,
 select,
@@ -490,11 +467,8 @@ h6,
   -webkit-user-select: none;
 }
 
-/* Text entry and copyable content (paths in `.mono`, pre / code) get
-   selection and the text cursor back, even inside chrome containers.
-   `.token`: Prism writes class names the wildcards above match
-   (`token class-name`, `attr-name`, …; tests/code-token-select.test.js), and
-   a wildcard on the span beats `pre` / `code`'s inherited value. Same
+/* Text entry and copyable content get selection and the text cursor back. `.token`:
+   Prism's class names (`class-name`, `attr-name`, …) match the wildcards above. Same
    specificity as the wildcards, so keep this rule below them. */
 input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='reset'],
   [type='color'], [type='range'], [type='file'], [type='image']),
@@ -543,8 +517,6 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
 }
 #app-toast.warning { border-color: var(--warning); }
 
-/* The main column scrolls on its own; body is height-bound with overflow
-   hidden. */
 #main-content {
   flex: 1; min-width: 0; display: flex; flex-direction: column;
   overflow-y: auto; overscroll-behavior: none; scrollbar-gutter: stable;
@@ -561,22 +533,18 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
 }
 
 /* Window controls overlay (installed PWA, Chromium desktop): the OS controls
-   paint over the page. The page background becomes a drag handle and the
-   theme toggle moves under the controls. */
+   paint over the page. */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
-  /* The OS controls' width on the right (Windows / Linux): the halo's extent
-     and the inset for top bars (.bundles-slide-bar etc.). */
+  /* The OS controls' width on the right (Windows / Linux). */
   :root {
     --wco-right-toolbar: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
     --wco-titlebar-height: max(env(titlebar-area-height, 33px), 33px);
   }
 
-  /* The drag rectangle sits on a childless ::before, not body: Chromium makes
-     app-region inherit, so body's drag would spread to later containers and
-     cover earlier no-drag controls regardless of z-index. ::before is
-     collected before the content's no-drag exclusions, and ignores hit
-     testing. */
+  /* The drag region sits on a childless ::before, not body: Chromium makes
+     app-region inherit, so body's drag would cover earlier no-drag controls
+     regardless of z-index. */
   body::before {
     content: '';
     position: fixed;

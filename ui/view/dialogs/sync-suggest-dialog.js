@@ -1,9 +1,6 @@
-// Opens on its own when reports of the workspace on screen differ from their
-// cloud copies in a way sync can't settle (a change that never uploaded, or two
-// copies with nothing showing which is newer: `differingReports` in
-// client/sync/objstore-presence.js), so the badge's quiet "N differ" isn't
-// missed. "Sync" hands over to the re-check dialog. When and how often is
-// view/sync-suggest.js's business.
+// Opens on its own when reports on screen differ from their cloud copies in a
+// way sync can't settle, so the badge's quiet "N differ" isn't missed (when:
+// view/sync-suggest.js). "Sync" hands over to the re-check dialog.
 import { html, nothing, unsafeCSS } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'

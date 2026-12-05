@@ -21,11 +21,9 @@ function catalogTags(commitInfo, hash) {
   return hash && commitInfo?.sha === hash && Array.isArray(commitInfo.tags) ? commitInfo.tags.filter(tag => typeof tag === 'string' && tag) : []
 }
 
-// The `data-tooltip-commit-info` value (see tooltip.js) for `hash`, from the
-// `commitInfo` a managed catalog sends with a bundle, when it is for that
-// commit: its subject, author and date, and its tags when the
-// tooltip names `repository`, the one they were cached for. A commit is the
-// same in every repository that has it (a fork's network); its tags are not.
+// The `data-tooltip-commit-info` value (tooltip.js) for `hash`. Tags only when
+// `repository` is the one they were cached for: a commit is the same in every
+// repository of a fork network, its tags are not.
 export function bundleCommitTooltip(commitInfo, hash, repository = null) {
   const cachedFor = typeof commitInfo?.github === 'string' && typeof repository === 'string' && repository.toLowerCase() === commitInfo.github.toLowerCase()
   const tags = cachedFor ? catalogTags(commitInfo, hash) : []
@@ -35,11 +33,9 @@ export function bundleCommitTooltip(commitInfo, hash, repository = null) {
     authorName: details.authorName, authorLogin: details.authorLogin, date: details.committedAt ?? details.authoredAt } : {}) })
 }
 
-// `commitInfo` is what a managed catalog sends for the bundle (see
-// server-managed/bundle-commits.ts): the cached details of its recorded commit
-// and the tags that point to it, which ride on that commit's link. Tags link
-// to the repository they were cached for, the one the bundle is stored at,
-// which can differ from the one its stamp names.
+// `commitInfo` is what a managed catalog sends (server-managed/bundle-commits.ts).
+// Tags link to the repository they were cached for, the one the bundle is
+// stored at, which can differ from the one its stamp names.
 export function bundleOriginLinks(bundle, prefix = '', commitInfo = null) {
   const links = []
   const github = reportRepoGithub(bundle)
