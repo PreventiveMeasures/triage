@@ -1,8 +1,6 @@
-// Loading a published version for the npm package viewer (npm-packages.ts):
-// its tarball, kept on disk as bundle builds keep theirs, else read from the
-// registry, its files unpacked from it, and the viewer's response built from
-// them, each shared by the readers asking for it meanwhile and held to a few
-// versions at once per process; its files kept a little while after.
+// Loading a published version for the npm package viewer: its tarball (kept on disk, else read
+// from the registry), its files and the viewer's response, each shared by concurrent readers and
+// held to a few versions at once per process; its files kept a little while after.
 import { Buffer } from 'node:buffer'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -23,11 +21,9 @@ const TARBALL_TIMEOUT_MS = 120_000
 // its response) as one, as they read its tarball and unpack it once between
 // them; each can hold a tarball, its tar, its files and their encoded JSON.
 const MAX_ACTIVE_LOADS = 4
-// How long a public version's files are kept once unpacked, and what they
-// may take between them, the least lately read going first past it:
-// Compare's requests for a pair of versions, and the Code tab's, come one
-// after another, each loading the same files. A private version's are never
-// kept, as nothing else of it is past its readers.
+// How long a public version's files are kept once unpacked, and what they may take between them:
+// Compare's and the Code tab's requests come one after another, each loading the same files.
+// A private version's are never kept, as nothing else of it is past its readers.
 const UNPACKED_KEPT_MS = 60_000
 const MAX_UNPACKED_BYTES = 128 * 1024 * 1024
 
@@ -36,11 +32,9 @@ export interface NpmLoad<T> { result: Promise<T>; release: () => void }
 
 interface Load { job: Promise<unknown>; readers: number; settled: boolean; slot: string }
 
-// Loads by what they read; readers asking for the same share one. A load
-// keeps its place among the active ones until its work is done and each
-// reader has released it, as a reader does once its response is written or
-// abandoned, so what responses still hold counts too. Places by the slot
-// their loads share, with how many hold each and how many places it takes.
+// Loads by what they read; readers asking for the same share one. A load keeps its place until
+// its work is done and each reader has released it (once its response is written or abandoned),
+// so what responses still hold counts too. Places by the slot their loads share.
 const loads = new Map<string, Load>()
 const slots = new Map<string, { holding: number; places: number }>()
 const placesTaken = () => [...slots.values()].reduce((sum, slot) => sum + slot.places, 0)
@@ -69,11 +63,9 @@ export function loadPlaces({ files, bytes }: { files: number; bytes: number }): 
   return Math.min(MAX_ACTIVE_LOADS, Math.max(1, Math.ceil(files / MAX_NPM_PACKAGE_FILES), Math.ceil(bytes / MAX_NPM_PACKAGE_BYTES)))
 }
 
-// A load among the active ones, by `key`, refused as `busy` past them: a
-// repository directory's (repository-code.ts) as a package's, each holding
-// alike a tarball, its tar, its files and their encoded JSON. Loads of one
-// `slot` take one place between them, or `places` (loadPlaces) where they
-// hold more.
+// A load among the active ones, by `key`, refused as `busy` past them: a repository directory's as
+// a package's, each holding a tarball, its tar, its files and their encoded JSON. Loads of one
+// `slot` take one place between them, or `places` (loadPlaces) where they hold more.
 export function sharedLoad<T>(key: string, work: () => Promise<T>, busy: string,
   { slot = key, places = 1 }: { slot?: string; places?: number } = {}): NpmLoad<T> {
   let load = loads.get(key)
@@ -152,12 +144,9 @@ async function downloadTarball(url: string, token: string | null): Promise<Buffe
   return bytes
 }
 
-// The version's tarball, its bytes held to the document's sha512, and to its
-// shasum where it tells one, wherever they come from: kept in the cache,
-// where bundle builds keep what they fetch with the token, or in npm's; else
-// downloaded, and then kept. Bytes matching the hashes the reader's own
-// document names are the tarball that reader may download, wherever they
-// were kept and whoever fetched them.
+// The version's tarball, kept in the cache or npm's, else downloaded and kept, its bytes held to
+// the document's sha512 and shasum: bytes matching the hashes the reader's own document names are
+// the tarball that reader may download, wherever they were kept and whoever fetched them.
 async function readTarball(doc: NpmVersionDocument): Promise<Uint8Array> {
   const expected = sha512Of(doc.dist.integrity), shasum = doc.dist.shasum, url = doc.dist.tarball
   if (!url.startsWith(`${NPM_REGISTRY}/${doc.name}/-/`) || URL.parse(url)?.href !== url || expected === null
@@ -213,10 +202,8 @@ function unpackedOf(doc: NpmVersionDocument): Promise<Unpacked> {
   })
 }
 
-// A gzipped tarball's files, its top directory left out, as npm extracts
-// a package's: a repository tree's as GitHub archives it, too, its symlinks
-// let climb as readNpmTar's `symlinksAbove` says, and its tar stream and
-// files bounded as `options` give, a package's bounds unless given.
+// A gzipped tarball's files, its top directory left out, as npm extracts a package's (a repository
+// tree's too), bounded as `options` give, a package's bounds unless given.
 export async function readTarballFiles(tarball: Uint8Array, { maxTarBytes = MAX_TAR_BYTES, ...options }: TarReading & { maxTarBytes?: number } = {}): Promise<NpmPackageFile[]> {
   let tar: Uint8Array
   try { tar = await decompress(tarball, 'gzip', { limit: maxTarBytes }) }
@@ -237,16 +224,9 @@ export function loadNpmFiles(doc: NpmVersionDocument): NpmLoad<NpmPackageFile[]>
   return shared('files', doc, async () => (await unpackedOf(doc)).files)
 }
 
-// The version as the viewer reads it, as brotli-encoded JSON: `{ name,
-// version, private, integrity, tarballSize, published, manifest, files,
-// known }`, its files as npmFileRows gives them, and with them, as its files
-// are encoded, when it was published where that is kept (`published`, asked
-// then, else null) and what `known` gives: what is kept about its package
-// (npm-insights.ts npmKnown), which the viewer need not then ask for. Encoding
-// is where a load holds the most, so it takes its place among the active
-// loads until its body is done, and readers asking meanwhile share that body,
-// the first one's manifest, `published` and `known` in it; the body is not
-// kept once its readers are done, its files a little while (unpackedOf).
+// The version as the viewer reads it, as brotli-encoded JSON, with what is kept about its package
+// (`known`, npm-insights.ts npmKnown) so the viewer need not ask. Encoding is where a load holds
+// the most, so it holds its place until the body is done; concurrent readers share the first's body.
 export function loadNpmPackageBody(doc: NpmVersionDocument, known: () => object = () => ({}),
   published: () => Promise<string | null> = npmPublishTime(doc).read): NpmLoad<Buffer> {
   return shared('package', doc, async () => {

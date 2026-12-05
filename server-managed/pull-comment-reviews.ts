@@ -1,15 +1,6 @@
-// The reviews of dependencies an open pull request's comments make, as the
-// host's parser reads them (reviewed-dependencies.ts `parseComments`): its
-// comments, its reviews' own, whatever their state, and those on lines of
-// its diff, read of GitHub's GraphQL API, as many as MAX_COMMENTS, with
-// whether it is open, kept in this instance KEPT_MS; none of one not open;
-// the parser's answer to the same kept PARSED_KEPT_MS.
-// A review counts only where its user is one of their authors and the app's
-// user that account is (by its numeric id, else its login, its linked
-// accounts' too) publishes reviews to a team counting for the repository
-// (`reviewers`): by that user, as their reviews here are, each once among
-// them (pull-dependency-reviews.ts), as of its time, else their latest
-// comment's. They count for the pull request alone, never stored.
+// The reviews of dependencies an open pull request's comments make, as the host's parser reads
+// them (reviewed-dependencies.ts `parseComments`). A review counts only where its author's app
+// user publishes reviews to a team counting for the repository; never stored.
 import { createHash } from 'node:crypto'
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
 import { githubGraphql } from './github-graphql.ts'
@@ -127,7 +118,8 @@ function counted(answer: CommentReview[], read: Authored[], reviewers: Map<strin
     const login = typeof review?.user === 'string' ? review.user.toLowerCase() : ''
     const reviewer = reviewers.get(login)
     if (!reviewer || !latest.has(login) || !Array.isArray(review.dependencies)) return []
-    const time = Number.isFinite(when(review.time)) ? when(review.time) : latest.get(login)!
+    const stated = when(review.time)
+    const time = Number.isFinite(stated) ? stated : latest.get(login)!
     return review.dependencies.flatMap(dependency => {
       const { name, version, integrity, patchHash, status } = dependency ?? {}
       if (typeof name !== 'string' || typeof version !== 'string' || typeof integrity !== 'string' || !VERDICTS.has(status)) return []
@@ -137,11 +129,9 @@ function counted(answer: CommentReview[], read: Authored[], reviewers: Map<strin
   })
 }
 
-// The reviews pull request `number`'s comments make, as the host's parser
-// reads them, of the versions still wanting one, none where it isn't open
-// (the parser then not asked); `reviewers` the app's users
-// the accounts are, by their logins in lower case, of those whose reviews
-// count for the repository.
+// The reviews pull request `number`'s comments make of the versions still wanting one, none where
+// it isn't open (the parser then not asked); `reviewers` maps accounts to the app's users whose
+// reviews count for the repository, by lowercase login.
 export function commentReviews({ fullName, number, token, parse, reviewers, fetchImpl = globalThis.fetch }: {
   fullName: string; number: number; token: string; parse: NonNullable<ReviewedDependencies['parseComments']>
   reviewers: (accounts: { login: string; githubId: number | null }[]) => Promise<Map<string, string>>; fetchImpl?: typeof fetch

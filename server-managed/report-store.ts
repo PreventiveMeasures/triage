@@ -12,12 +12,9 @@ const COMPRESSED_ONLY_MAX = 16_384
 
 export function createReportStore(legacy: BlobStore, compressed: BlobStore,
   replaceLegacy: (id: string, bytes: Buffer) => Promise<unknown>): BlobStore {
-  // Reports this store wrote, converted, or found with only the compressed
-  // copy. Uploads write only that copy and nothing writes an original again,
-  // so their reads stop asking storage for one, each a miss (and, encrypted,
-  // a row read too). A compressed copy missing there asks for the original
-  // after all. An original left by a conversion that failed is never in it:
-  // the next read finds that original and resumes the conversion.
+  // Reports this store wrote, converted, or found with only the compressed copy: nothing writes
+  // an original again, so their reads skip asking for one. An original left by a failed
+  // conversion is never listed, so the next read finds it and resumes the conversion.
   const compressedOnly = new Set<string>()
   function remember(id: string): void {
     compressedOnly.delete(id)
@@ -37,11 +34,9 @@ export function createReportStore(legacy: BlobStore, compressed: BlobStore,
       if (stored) return decoded(stored)
       compressedOnly.delete(id)
     }
-    // Keep the original available until conversion succeeds. Concurrent reads
-    // can finish using an already-open stream while another reader converts it.
-    // Both copies are asked for at once, the original answering where it is
-    // still there: one round trip of storage for a report not known yet, as
-    // a cold instance knows none.
+    // Keep the original until conversion succeeds; concurrent reads may finish an open stream
+    // meanwhile. Both copies are asked for at once: one storage round trip for a report not
+    // known yet, as on a cold instance.
     const [original, stored] = await Promise.allSettled([legacy.open(id), compressed.open(id)])
     const unused = (copy: PromiseSettledResult<OpenedBlob | null>) => { if (copy.status === 'fulfilled') copy.value?.stream.destroy() }
     if (original.status === 'rejected') { unused(stored); throw original.reason }
@@ -66,8 +61,7 @@ export function createReportStore(legacy: BlobStore, compressed: BlobStore,
     open,
     async get(id) {
       const stored = await open(id)
-      if (!stored) return null
-      return readBytes(stored)
+      return stored ? readBytes(stored) : null
     },
     async delete(id) {
       compressedOnly.delete(id)

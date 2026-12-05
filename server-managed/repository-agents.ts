@@ -1,20 +1,6 @@
-// What the code viewer's Agents tab reconstructs agents' sessions
-// from (GET /api/admin/repositories/agents, common/managed/agent-tasks.ts):
-// a page of the repository's pull requests, the most recently updated first,
-// as kept for the Pulse too (repository-pulls.ts readPulls), those past
-// them searched for, and of its default branch's commits, the newest first,
-// those no pull request merged, read from its history as the Commits tab
-// keeps it, the
-// marks an agent left kept with each (repository-history.ts commitMarks),
-// whether a pull request brought one looked up for those marked alone, and
-// kept by the commit; on the first page, its latest issues and the newest of
-// its agents' branches (GitHub lists branches by name alone, so every one an
-// agent's prefix names is read, as many as fifty pages of each, and the newest
-// kept). Each artifact's own texts (never comments: an agent links its
-// session in a pull request's body and its commits' messages) are read here
-// for the marks an agent leaves, and a pull request's labels for one naming
-// an agent, and those alone are answered, never the texts. GraphQL alone
-// gives them, so it needs a token.
+// What the code viewer's Agents tab reconstructs agents' sessions from: the repository's pull requests,
+// its default branch's commits no pull request merged, and on the first page its latest issues and agents'
+// branches. Their texts are read only for the marks agents leave, never answered; GraphQL needs a token.
 import { type AgentAuthor, type AgentBranch, type AgentCommit, type AgentIssue, type AgentPull, type AgentSignals, type AppAgent, agentSignals } from '../common/managed/agent-tasks.ts'
 import { GITHUB_AGENTS, type GithubAgentAccount, type GithubAgentId, githubAgent } from '../common/managed/github-agents.ts'
 import { AGENT_BRANCH_PREFIXES, APP_AGENTS } from './app-agents.ts'
@@ -30,8 +16,7 @@ const AGENT_COMMITS_PAGE = 100
 const AGENT_ISSUES = 100
 const AGENT_BRANCHES = 500
 const CLOSES = 5
-// A pull request's labels read, for one naming an agent: GitHub's most a
-// page.
+// A pull request's labels read, for one naming an agent: GitHub's most a page.
 const LABELS = 100
 const MAX_TITLE = 1000
 // Commits whether a pull request brought each is looked up of, in a query,
@@ -62,19 +47,16 @@ const BRANCHES_QUERY = `query($owner: String!, $name: String!, $prefix: String!,
 const MAX_BRANCH_PAGES = 50
 // What a commit of the default branch is read by.
 const COMMIT_FIELDS = 'oid messageHeadline message committedDate additions deletions author { email user { login databaseId } } associatedPullRequests(first: 1) { totalCount }'
-// The newest of the commits from the default branch's head the app agents'
-// accounts authored, by their GitHub no-reply addresses, however far back: a
-// bot's commits pushed with no pull request here (as before a repository
-// moved) may lie deeper than pages are read on to.
+// The newest commits from the default branch's head the app agents' accounts authored, by their
+// no-reply addresses, however far back: a bot's commits pushed with no pull request here (as before
+// a repository moved) may lie deeper than pages are read on to.
 const AUTHORED_QUERY = `query($owner: String!, $name: String!, $head: GitObjectID!, $emails: [String!]!) {
   repository(owner: $owner, name: $name) {
     object(oid: $head) { ... on Commit { history(first: ${AGENT_COMMITS_PAGE}, author: { emails: $emails }) { nodes { ${COMMIT_FIELDS} } } } }
   }
 }`
-// What a pull request is read by, for its row (pull): its texts for the
-// marks an agent leaves in them (its body, its last commit's message, its
-// merge commit's), never answered; its commits counted beside (`commits {
-// totalCount }`, as the reads of it ask theirs).
+// What a pull request is read by, for its row (pull): its texts for the marks an agent leaves in them,
+// never answered. Its commits are counted beside (`commits { totalCount }`), as its readers ask theirs.
 export const AGENT_PULL_FIELDS = `number title state isDraft createdAt updatedAt author { __typename ${ACTOR} } body headRefName isCrossRepository
   headRepositoryOwner { login } additions deletions last: commits(last: 1) { nodes { commit { message } } } mergeCommit { message }
   closingIssuesReferences(first: ${CLOSES}) { nodes { number } } labels(first: ${LABELS}) { nodes { name } }`
@@ -181,13 +163,9 @@ async function pulledCommits(fullName: string, token: string, shas: string[], ke
   return new Set(shas.filter(sha => known.get(sha) === true))
 }
 
-// Where commits listed stop: those the cursor named but left unread still
-// unlisted (`left`, newer than those below the commits read from the rest),
-// then the parents of those listed not listed, the newest first (each by its
-// child's time), as the Commits tab reads on from (repository-history.js):
-// each read in its turn, as many as ALL_BRANCHES an answer, none dropped
-// till MAX_FRONTIER are left (a cursor's length bounded, a URL's); null
-// where none are.
+// Where commits listed stop, as the Commits tab reads on from: those the cursor named but left unread
+// (`left`), then the unlisted parents of those listed, newest first by their child's time, as many as
+// MAX_FRONTIER (a cursor's length is bounded, a URL's); null where none are.
 function frontier(commits: HistoryCommit[], left: string[]) {
   const listed = new Set(commits.map(commit => commit.sha))
   const at = new Map<string, number>()
@@ -217,10 +195,8 @@ export interface BranchTips {
   write(sha: string, tip: BranchTip): Promise<void>
 }
 
-// A branch an agent's prefix names (`name`), its tip (`sha`) committed `at`,
-// as the Agents tab shows it: its tip's author, and the marks an agent left
-// on it, its tip's message's, its author's account an agent's, or its name
-// under an agent's prefix, as agent-tasks.ts agentSignals tells them.
+// A branch an agent's prefix names, as the Agents tab shows it: its tip's author, and the marks an
+// agent left on it: its tip's message's, its author's account an agent's, or its name's prefix.
 function agentBranch({ name, at }: { name: string; at: number | null }, tip: BranchTip | undefined): AgentBranch {
   const author = authorOf(tip?.author)
   const authored = author ? githubAgent(author.login, author.id) : null
@@ -249,11 +225,9 @@ async function prefixHeads(owner: string, name: string, prefix: string, token: s
   return found
 }
 
-// The newest of the agents' branches, those each prefix names, as many as
-// AGENT_BRANCHES of each, of the repository's branches as kept (`heads`, as
-// the Commits tab reads them; those it stops short of, `cut`, listed by each
-// prefix), their tips as kept (`tips`), those not looked up, TIPS a query,
-// and kept.
+// The newest of the agents' branches, AGENT_BRANCHES of each prefix, of the repository's branches as
+// kept (`heads`; where they stop short, `cut`, listed by each prefix), with their tips as kept, else
+// looked up, TIPS a query, and kept.
 async function agentBranches(fullName: string, token: string, { heads, cut }: { heads: Head[]; cut: boolean }, tips: BranchTips, fetchImpl: typeof fetch) {
   const [owner, name] = fullName.split('/') as [string, string]
   const all = cut ? (await Promise.all(AGENT_BRANCH_PREFIXES.map(prefix => prefixHeads(owner, name, prefix, token, fetchImpl)))).flat() : heads
@@ -289,26 +263,20 @@ async function authoredCommits(fullName: string, token: string, head: string, ke
   return nodes
 }
 
-// What its answers are kept by, with their cursors (http.ts
-// handleRepositoryAgents): bumped as what a page reads, or how it tells an
-// agent, changes (with AGENT_MARKS_READ, app-agents.ts, where commits' marks
-// do), so that no answer an older server kept is sent for a day.
+// What its answers are kept by, with their cursors: bump it as what a page reads, or how it tells an
+// agent, changes (with AGENT_MARKS_READ where commits' marks do), so no answer an older server kept is sent.
 export const AGENTS_READ_VERSION = 9
 
-// A cursor of the default branch's commits: those the pages before stopped
-// at (frontier), as many as MAX_FRONTIER, commas between, the first
-// ALL_BRANCHES of them read next; one an older server gave, GitHub's,
-// `<oid> <offset>`, read on from its commit.
+// A cursor of the default branch's commits: those the pages before stopped at (frontier), commas
+// between, the first ALL_BRANCHES of them read next; an older server's, `<oid> <offset>`, read on
+// from its commit.
 const MAX_FRONTIER = 4 * ALL_BRANCHES
 export const COMMITS_CURSOR = new RegExp(`^(?:[\\da-f]{40}(?:,[\\da-f]{40}){0,${MAX_FRONTIER - 1}}|[\\da-f]{40} \\d{1,9})$`, 'u')
 const startsOf = (cursor: string) => cursor.split(/[ ,]/u).filter(part => SHA.test(part))
 
-// A cursor of the pull requests: the last listed, by when it was updated and
-// its number (`<ms>.<number>`), those below it read next; of a search's page
-// all updated together, the time it searched by and where its page ended too
-// (`~<ms>~<cursor>`), those updated with them read on through the same
-// search; any other, as an older server gave (GitHub's), read from the
-// newest again.
+// A cursor of the pull requests: the last listed, `<ms>.<number>` by when it was updated; of a search's
+// page all updated together, also `~<ms>~<cursor>`, the time searched by and where its page ended, to
+// read on through the same search. Any other, as an older server gave, reads from the newest again.
 const POSITION = /^(\d{1,15})\.(\d{1,10})(?:~(\d{1,15})~([\w+/=-]{1,200}))?$/u
 const positionOf = (item: AgentPull) => `${item.updatedAt ?? 0}.${item.number}`
 // Those updated by a time, as GitHub's search takes it, to the second; any
@@ -323,22 +291,16 @@ interface AuthoredCommits {
   read(key: string): Promise<AuthoredCommit[] | null>
   write(key: string, commits: AuthoredCommit[]): Promise<void>
 }
-// What the repository's tabs read and keep together (http.ts): its pull
-// requests and its issues (repository-pulls.ts PullList, IssueList), each
-// read as far back as their first page where none are, and those updated
-// since read as they are (keptList), its default branch's head (defaultTip),
-// its branches, as the Commits tab reads them (`heads`, whether they stop
-// short of some, `cut`), their tips (`tips`), and the commits its app
-// agents' accounts authored (`authored`).
+// What the repository's tabs read and keep together: its pull requests and issues, its default
+// branch's head, its branches as the Commits tab reads them (`heads`, `cut` where they stop short of
+// some), their tips, and the commits its app agents' accounts authored.
 export interface Kept { pulls(): Promise<PullList>; issues(): Promise<IssueList>; head(): Promise<string | null>; heads(): Promise<{ heads: Head[]; cut: boolean }>
   tips: BranchTips
   authored: AuthoredCommits }
 
-// A page of the repository's pull requests, the most recently updated
-// first, below the one `cursor` names (none: from the newest): of those kept
-// (`kept`), as far back as every one is read; past them, as GitHub's search
-// finds those updated before, a page a query. With where it reads on from,
-// null where none are left: past every one kept where all are.
+// A page of the repository's pull requests, most recently updated first, below the one `cursor` names:
+// of those kept, as far back as every one is read; past them, as GitHub's search finds those updated
+// before. With where it reads on from, null where none are left.
 async function agentPulls(fullName: string, token: string, cursor: string | null, kept: Kept['pulls'], fetchImpl: typeof fetch) {
   const at = cursor === null ? null : POSITION.exec(cursor)
   const [time, past] = at ? [Number(at[1]), Number(at[2])] : [Number.POSITIVE_INFINITY, 0]
@@ -382,15 +344,9 @@ async function latestIssues(fullName: string, token: string, kept: Kept['issues'
   return (data?.repository?.issues?.nodes ?? []).flatMap(node => issue(node) ?? [])
 }
 
-// A page of what the repository's agents left: its pull requests below the
-// one the cursor `pulls` names, as kept (`kept`, agentPulls), its default
-// branch's commits on from those `commits` names, as its history is kept
-// (`pages`, historyFrom: the first page from its head, as kept), whether a
-// pull request brought those marked kept (`pulled`) (the first page where
-// neither is named, with its latest issues, as kept, its agents' branches
-// and the commits the app agents' accounts authored, and the app agents it
-// may name), and the cursors reading on from each, null where either is
-// read whole.
+// A page of what the repository's agents left: its pull requests and default branch commits on from
+// `cursors`, and on the first page (neither named) its latest issues, agents' branches and the app
+// agents it may name; with the cursors reading on from each, null where either is read whole.
 export async function repositoryAgents(fullName: string, token: string, cursors: { pulls: string | null; commits: string | null }, pages: HistoryPages,
   pulled: CommitPulls, kept: Kept, fetchImpl: typeof fetch = globalThis.fetch) {
   const first = cursors.pulls === null && cursors.commits === null

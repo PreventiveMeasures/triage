@@ -41,11 +41,9 @@ export function scopedDirectory(path: string, scopes: (string | null)[]): Reposi
 
 interface RepositoryBrowserUser { githubUserId: number | null; token: string | null }
 
-// Told of a repository GitHub renamed or transferred since it was connected,
-// once a reader has named it as GitHub names it now (`repo`, its `fullName`
-// and `htmlUrl`): its name before (`from`), and whether GitHub still sends
-// that name to it (`redirected`), as it does unless another repository has
-// taken the name since. For the name to be kept (http.ts).
+// Told of a repository GitHub renamed or transferred since it was connected, once a reader names it
+// as GitHub does now: its name before (`from`), and whether GitHub still redirects that name to it
+// (`redirected`), as it does unless another repository has taken the name since.
 export type RepositoryRenamed = (repo: SelectedRepo, from: string, redirected: boolean) => Promise<void>
 
 // A repository's page on GitHub, by its name.
@@ -55,16 +53,9 @@ function credentialFailure(err: unknown): err is GithubApiError {
   return err instanceof GithubApiError && ([401, 404].includes(err.status) || err.message === 'github-status-403')
 }
 
-// GitHub's answer on a user's access to a repository, as checkAccess reads it:
-// the repository's metadata, which credential reads it (the user's token, the
-// App installation's, or none, as for a public repository read anonymously)
-// and the permission level GitHub told, where it was asked. Kept per user, by
-// their GitHub id and token, and per repository, by its id, name and
-// installation, for config.repositoryAccessCacheMs; only access granted is kept.
-// One answered for a user with a token is kept no longer once GitHub rejects
-// that token (`userToken`, hashed), whichever credential reads it: a private
-// repository's was granted on who that token told GitHub they are. The next
-// check asks GitHub, falling back to the installation's or none as it does.
+// GitHub's answer on a user's access to a repository: its metadata, which credential reads it, and
+// the permission level told. Kept per user and token and per repository for repositoryAccessCacheMs,
+// only where granted, and dropped once GitHub rejects the user's token, as access was granted on it.
 type RepoMetadata = { id?: unknown; full_name?: unknown; private?: unknown; visibility?: unknown; default_branch?: unknown; archived?: unknown; owner?: unknown }
 type AccessVerdict = { until: number; data: RepoMetadata; credential: 'user' | 'app' | 'none'; level: string | null; userToken: string | null }
 type VerdictCache = { get(): AccessVerdict | undefined; set(verdict: Omit<AccessVerdict, 'until' | 'userToken'>): void }
@@ -105,11 +96,9 @@ function verdictCache(config: ManagedConfig, user: RepositoryBrowserUser, repo: 
   }
 }
 
-// Create once per HTTP request. Coalesce concurrent credential lookups, and
-// keep GitHub's answer on each user's access to each repository a while
-// (verdictCache), never sharing credentials or answers across users. A
-// repository GitHub renamed or transferred is read by the name GitHub gives
-// it now, `renamed` told (currentMetadata).
+// Create once per HTTP request. Coalesce concurrent credential lookups, and keep GitHub's answer on
+// each user's access a while (verdictCache), never sharing credentials or answers across users. A
+// repository GitHub renamed or transferred is read by its current name, `renamed` told.
 export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryBrowserUser, fetchImpl: typeof fetch = globalThis.fetch,
   renamed?: RepositoryRenamed) {
   const tokens = new Map<number, Promise<string | null>>()
@@ -141,20 +130,16 @@ export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryB
         if (!cached) tokens.set(repo.installationId, token)
         return token
       }
-      // Its Dependabot alerts, with the token of the installation GitHub tells
-      // covers it, where the user's own access lets them see them, GitHub
-      // asked with their own token where their level doesn't tell
-      // (dependabot-access.ts).
+      // Its Dependabot alerts, read with the installation's token where the user's own access lets
+      // them see them.
       return repositoryReader(repo, user.token, installationToken, getIdentity, fetchImpl, verdictCache(config, user, repo, fetchImpl), renamed).then(reader => ({ ...reader,
         dependabotAlerts: () => appDependabotAlerts(config, repo, { identity: getIdentity, permission: reader.permission, userToken: () => user.token }, fetchImpl) }))
     },
   }
 }
 
-// The files of the tree `tree` (its id) of the repository `fullName`, and of
-// every tree under it, as GitHub lists them at once with `token`, a reader's
-// (readToken): how many and their bytes, or null where GitHub cuts the
-// listing short, as it does past 100,000 entries.
+// How many files the tree `tree` and every tree under it hold, and their bytes, as GitHub lists them
+// at once with a reader's `token`; null where GitHub cuts the listing short (past 100,000 entries).
 export async function repositoryTreeFiles(fullName: string, token: string | null, tree: string, fetchImpl: typeof fetch = globalThis.fetch) {
   if (!SHA.test(tree)) throw new GithubApiError(400, 'bad-tree')
   const url = `${repoApi(fullName)}/git/trees/${tree}?recursive=1`
@@ -172,11 +157,9 @@ export async function repositoryTreeFiles(fullName: string, token: string | null
 
 type Access = { data: RepoMetadata; token: string | null; level: string | null }
 
-// The metadata of `repo` as GitHub has it now (`metadata`, of a URL): asked by
-// its name, else, where GitHub moved that name (a rename or a transfer:
-// github-moved) or names another repository by it since, by its id,
-// which neither changes. Where GitHub names it otherwise now, `repo` is named
-// so, and `renamed` told. Throws where GitHub tells of no repository of its id.
+// The metadata of `repo` as GitHub has it now: asked by its name, else, where GitHub moved that name
+// or names another repository by it, by its id, which never changes. Where GitHub names it otherwise
+// now, `repo` is renamed so and `renamed` told. Throws where GitHub has no repository of its id.
 export async function currentMetadata(repo: SelectedRepo, metadata: (url: string) => Promise<unknown>, renamed: RepositoryRenamed | undefined): Promise<RepoMetadata> {
   let movedTo: number | null = null, named: RepoMetadata | null = null
   try { named = await metadata(repoApi(repo.fullName)) as RepoMetadata } catch (err) {
@@ -196,11 +179,9 @@ export async function currentMetadata(repo: SelectedRepo, metadata: (url: string
   return data
 }
 
-// GitHub asked whether the user may read `repo`: its metadata, read with
-// `token` (the reader's credential so far), else the installation's, else
-// none (currentMetadata, `repo` named as GitHub names it now); and of one not
-// public, the user's permission, read with the installation's. What it told,
-// the token reading it, and the level asked.
+// GitHub asked whether the user may read `repo`: its metadata, read with the reader's credential so
+// far, else the installation's, else none; and of one not public, the user's permission, read with
+// the installation's. What it told, the token reading it, and the level asked.
 async function askAccess(repo: SelectedRepo, start: string | null, userToken: string | null, installationToken: () => Promise<string | null>,
   getIdentity: () => Promise<GithubIdentity>, fetchImpl: typeof fetch, renamed: RepositoryRenamed | undefined): Promise<Access> {
   let token = start
@@ -219,12 +200,9 @@ async function askAccess(repo: SelectedRepo, start: string | null, userToken: st
       return githubJson(url, token, fetchImpl)
     }
   }
-  // A repository last known private asks who the user is, and mints the
-  // installation token its permission is asked with, as it asks for its
-  // metadata, not after. Each is asked once a request (the token once for
-  // concurrent requests too, github-app.ts), so a failure is answered where
-  // it is awaited. One made public since mints a token it never waits for,
-  // kept for later requests.
+  // A repository last known private asks who the user is and mints its installation token alongside
+  // its metadata, not after. Each is asked once a request, so a failure is answered where awaited;
+  // one made public since mints a token it never waits for, kept for later requests.
   if (repo.private && userToken) {
     getIdentity().catch(() => {})
     if (repo.installationId != null) installationToken().catch(() => {})
@@ -271,10 +249,8 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
     level = access.level
     return access.data
   }
-  // Each read by the name GitHub gives the repository now. Access kept from
-  // before GitHub moved that name (verdictCache) is asked again where a read
-  // finds it moved, once a reader, which finds the name it has now
-  // (currentMetadata); the read is made again by that name.
+  // Each read by the name GitHub gives the repository now: where a read finds it moved, access is
+  // asked again (once a reader), finding its current name, and the read is made again by that name.
   let asking: Promise<unknown> | undefined
   const read = async (suffix: string) => {
     const name = repo.fullName

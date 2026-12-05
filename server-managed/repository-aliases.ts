@@ -22,14 +22,9 @@ export interface RepositoryAliasStore {
   saveRepositoryAlias(sessionId: string, id: string | null, input: unknown): Promise<RepositoryAlias>
   deleteRepositoryAlias(sessionId: string, id: string): Promise<void>
   getRepositoryImportLocation(github: string, directory: string, filePrefix?: string): Promise<{ repoId: number | null; directory: string }>
-  // Connected repository `repo.repoId`, which GitHub renamed or transferred
-  // since it was named `from`, named as GitHub names it now (`fullName`,
-  // `htmlUrl`), and `from` an alias of the whole of it, as reports and
-  // bundles made before name it: where GitHub still sends `from` to it
-  // (`redirected`) and nothing here has that name, no repository connected
-  // (active or not) nor an alias of a whole repository. Resolves whether it
-  // was renamed here: false where it is no longer named `from`, as where
-  // another request renamed it first.
+  // Renames connected repository `repo.repoId` from `from` as GitHub names it now, adding `from`
+  // as a whole-repository alias where GitHub still redirects it and nothing here has that name.
+  // False where it is no longer named `from` (another request renamed it first).
   renameRepository(repo: { repoId: number; fullName: string; htmlUrl: string }, from: string, redirected: boolean): Promise<boolean>
 }
 
@@ -45,10 +40,8 @@ export async function resolveRepositoryImportLocation(db: ManagedDb, github: str
   return db.getRepositoryImportLocation(github, directory, filePrefix)
 }
 
-// The names our repositories go by: each active one's as connected, and each
-// alias's of one of them, as reports from before a rename name it
-// (renameRepository). For a finding's `repo` to tell ours by
-// (common/finding-repo.js ourRepoSlugs).
+// The names our repositories go by: each active one's as connected, and each of its aliases',
+// as reports from before a rename name it. For a finding's `repo` to tell ours by.
 export async function ourRepositoryNames(db: Pick<ManagedDb, 'listSelectedRepos' | 'listRepositoryAliases'>): Promise<string[]> {
   const [repos, aliases] = await Promise.all([db.listSelectedRepos(), db.listRepositoryAliases()])
   const active = new Set(repos.map(repo => repo.repoId))

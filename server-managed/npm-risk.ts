@@ -1,45 +1,6 @@
-// What calls for a look at an npm version, as risk tells it (risk/), for the
-// managed viewer: risk is asked on the server alone, its records kept where
-// each belongs by its type (risk/npm/registry.js, assess.js):
-//
-// - `risk/npm/assessments`, what of an assessment holds whatever the time,
-//   and `risk/npm/summaries`, the same without its files' stamps: a public
-//   package's in the public npm cache, as its pretty-printed files are
-//   (storage-payload.ts PUBLIC_CACHE), by a hash of its key; a private one's
-//   in this instance's memory alone.
-// - `risk/npm/versions`, what a version's document says, which npm never
-//   changes once published: a public package's in the database's upstream
-//   cache table, shared by every instance; a private one's in memory.
-// - `risk/npm/downloads`, a package's downloads a day, which risk tells as
-//   kept for a week: a public package's in the database too, so that another
-//   instance, or this one restarted, asks npm's downloads API, which answers
-//   some 40 lookups a minute, none of them again that week, each removed a
-//   day past it (npm-kept.ts pruneKept); a private one's in memory.
-// - `risk/npm/packages`, `risk/npm/old-versions`, `risk/npm/public` and
-//   `risk/npm/advisories`, which risk asks again after an hour: a public
-//   package's in memory and in the database too, read from memory first, so
-//   that a cold instance, as a serverless one starts, reads no whole document
-//   of npm's again that one before it read within the hour; by a hash of
-//   their type and key, as a dependency's spec runs to any length, each
-//   removed a day on, and one past 256 KiB as JSON (a package's deprecated
-//   versions, its messages and all, run long) in memory alone. A private
-//   one's in memory.
-// - `npm/tarballs`: none asked, as tarballs are read as the viewer's loads
-//   read them, kept where they keep them (npm-loads.ts loadNpmTarball), and
-//   an assessment kept needs none.
-// - Upstream's own, as risk asks a version's repository's advisories (its
-//   listing, `github/advisories`, and `npm/public`): `upstream`, the caller's
-//   store of them (known-listings.ts), else none.
-//
-// What memory keeps is held to 2,000 records and 64 MiB as JSON, the first
-// kept going first.
-//
-// A cache failure is a miss, never a failed assessment. Packages' documents
-// are read as every other npm document here is, within their bounds and
-// shared budget (npm-packages.ts readNpmPackument), and tarballs as the
-// viewer's loads read them, bounded as they arrive and among the loads made
-// at once. Assessments made at once are bounded as those loads are, each
-// unpacking up to two tarballs: one past them is refused as busy.
+// What calls for a look at an npm version, as risk tells it, asked on the server alone. A public package's
+// records are shared (assessments and summaries in the public npm cache, others in the database or memory
+// by type); a private one's stay in this instance's memory. A cache failure is a miss, never a failure.
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { Client } from '@preventive/upstream/github.js'
@@ -82,8 +43,8 @@ function remember(key: string, value: unknown) {
 
 const digest = (type: string, key: string) => createHash('sha256').update(`${type}\0${key}`).digest('hex')
 const hashed = (type: string, key: string) => `risk/${digest(type, key)}`
-// What of a public package is kept in the database by its key, and for how
-// long its downloads are: risk's week, and a day more.
+// What of a public package is kept in the database by its key (npm's downloads API answers some 40
+// lookups a minute), and for how long its downloads are: risk's week, and a day more.
 const IN_DATABASE = new Set(['risk/npm/versions', 'risk/npm/downloads'])
 const IN_NPM_CACHE = new Set(['risk/npm/assessments', 'risk/npm/summaries'])
 const DOWNLOADS_KEPT_MS = 8 * 24 * 60 * 60_000
@@ -103,12 +64,9 @@ export interface NpmRiskStores {
   debug?: boolean | undefined
 }
 
-// A cache that reads and writes many of a type at once too, as risk's
-// readying of downloads asks (npmReadyDownloads), and reads records of any
-// types at once, as risk reads a package's record and its versions'
-// (registry.js npmPackageFacts): one read and one write of the database each,
-// not one a key, as a request's queries take turns on its connection
-// (db-neon.ts).
+// A cache that also reads and writes many records at once, as risk readies downloads and reads a
+// package's record with its versions': one database read and write each, not one a key, as a
+// request's queries take turns on its connection (db-neon.ts).
 export interface NpmRiskCache extends CacheStore {
   readEach(entries: [type: string, key: string][]): Promise<unknown[]>
   readMany(type: string, keys: string[]): Promise<Map<string, unknown>>
@@ -119,8 +77,6 @@ export interface NpmRiskCache extends CacheStore {
 // that what is kept of it can be shared.
 export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, isPublic: boolean): NpmRiskCache {
   const warn = (what: string, error: unknown) => { if (debug) console.warn(`managed: risk cache ${what} failed:`, error) }
-  // The rows under `prefix` kept `keptMs` before `at` removed, as rows under
-  // it are written (pruneKept).
   const prune = (prefix: string, keptMs: number, at: number) => pruneKept(db, prefix, keptMs, at, error => { warn('prune', error) })
   const memoryKey = (type: string, key: string) => `${isPublic ? '' : 'private\0'}${type}\0${key}`
   // Whether a record of `type` is read of the database: unless it is one
@@ -189,10 +145,9 @@ export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, i
   return cache
 }
 
-// A version's tarball as the viewer's loads read it (npm-loads.ts), its bytes
-// held to the integrity its reader's document names: given up on, and the
-// load released, once `signal` aborts, the load going on for its other
-// readers, so that a reader gone holds no assessment's place.
+// A version's tarball as the viewer's loads read it, held to the integrity its reader's document
+// names; given up on and released once `signal` aborts (the load going on for its other readers),
+// so that a reader gone holds no assessment's place.
 async function tarballOf(doc: NpmVersionDocument | undefined, signal: AbortSignal): Promise<Uint8Array> {
   if (!doc) throw new NpmPackageError(502, 'upstream-invalid')
   signal.throwIfAborted()
@@ -205,24 +160,9 @@ async function tarballOf(doc: NpmVersionDocument | undefined, signal: AbortSigna
   }
 }
 
-// The version `doc` names assessed against `old`'s, where given, each as the
-// reader's readNpmVersion read it, or against the one risk picks of its
-// versions (`'pick'`, assessNpm `oldVersion: true`), its document read as the
-// open version's is where its tarball is wanted: trusted however new and however few
-// download it where a team lists its scope (`teamScoped`), its own packages;
-// else held to risk's minimum release age and flagged as unpopular. A new
-// dependency on a package of a scope a team lists (`ownScope`, asked once a
-// scope) is told no tier nor age, as an own package. Its
-// documents are read with npm's token where the reader may have it
-// (`privileged`, as readNpmVersion), its dependencies' without; what is kept
-// of it is shared only where neither version is private, and OSV is asked of
-// its advisories only where it isn't, a private package's name never sent to
-// OSV, as it never is to Socket (http.ts); with `github`, its repository's
-// too where it isn't private (assessNpm `github`). A `spare` one, no
-// reader waiting on it, is made only within MAX_SPARE_ASSESSMENTS, and tells
-// its dependencies without asking npm of their packages (assessNpm
-// `dependencies`), nor its advisories, which a scan asks of a lockfile's
-// packages at once (repository-risk.ts), nor its files' stamps.
+// The version `doc` names assessed against `old`, or the one risk picks (`'pick'`). A team's own scope
+// (`teamScoped`, `ownScope`) is trusted however new or unpopular. What is kept is shared only where neither
+// version is private, whose name is never sent to OSV. A `spare` one asks npm of no dependencies, advisories nor stamps.
 export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick' | null,
   { teamScoped, ownScope = () => Promise.resolve(false), fromEmpty = false, privileged, signal, spare = false, github = null, ...stores }: NpmRiskStores & { teamScoped: boolean;
     ownScope?: (scope: string) => Promise<boolean>; fromEmpty?: boolean; privileged: boolean; signal: AbortSignal; spare?: boolean; github?: Client | null }): Promise<NpmAssessment> {
@@ -248,16 +188,9 @@ export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick
     tarball: async (_name, version) => tarballOf(await documentOf(version), signal) }))
 }
 
-// The malware finding npmRisk would tell of the version `doc` names, alone
-// (risk npmMalware): its package taken down by npm, and npm's advisories of
-// malware naming it, OSV's too where it isn't private, read and kept as
-// npmRisk reads and keeps them, but its repository's, which a caller wanting
-// them asks itself (as http.ts npmAdvisories does); none of its tarball nor
-// its dependencies read, so none of the assessments' places taken. Its
-// package's whole document as `packument` reads it, where given, as for its
-// reader (`privileged`) it would be read: a caller reading it too reads it
-// once. Null where none tells of any; an NpmRiskError where npm has no such
-// version, nor malware explaining one removed, or can't be asked.
+// The malware finding npmRisk would tell of `doc`'s version alone (risk npmMalware), reading neither
+// tarball nor dependencies, so taking no assessment's place. `packument`, where given, reads its
+// package's document, so a caller reading it too reads it once. Null where none tells of any.
 export function npmRiskMalware(doc: NpmVersionDocument, { privileged, signal, packument, ...stores }: NpmRiskStores & { privileged: boolean; signal: AbortSignal;
   packument?: () => Promise<Record<string, unknown> | null> }): Promise<Finding | null> {
   return npmMalware(doc.name, doc.version, { cache: npmRiskCache(stores, !doc.private), signal, osv: !doc.private,
@@ -273,17 +206,9 @@ async function bounded(spare: boolean, assess: () => Promise<NpmAssessment>): Pr
   try { return await assess() } finally { assessing-- }
 }
 
-// A version npm has no document of, as risk tells one npm removed, as it
-// removes every one it finds malware in (assessNpm): its package taken down
-// by npm, as a scan's (`spare`), and its advisories of malware, npm's and,
-// where anyone can read its package, OSV's, which alone has some of those
-// npm removed (nx's), a private package's name never sent to OSV. Its
-// package's document read anonymously, else with npm's token alone where
-// that reads more for this reader (`privileged`, npmTokenReads), and kept as
-// a private package's is; no
-// tarball read, nothing of the version being left. Spare, within
-// MAX_SPARE_ASSESSMENTS as a scan's others are. An NpmRiskError where
-// nothing tells of it.
+// A version npm has no document of, as it removes every one it finds malware in: its package taken
+// down and its malware advisories, npm's and, for a public package, OSV's (which alone has some npm
+// removed). Its document read anonymously, else with npm's token where that reads more; spare.
 export function npmRiskRemoved(name: string, version: string,
   { teamScoped, privileged, signal, ...stores }: NpmRiskStores & { teamScoped: boolean; privileged: boolean; signal: AbortSignal }): Promise<NpmAssessment> {
   return bounded(true, async () => {
@@ -297,15 +222,9 @@ export function npmRiskRemoved(name: string, version: string,
   })
 }
 
-// What a scan readies before assessing its packages (repository-risk.ts):
-// their downloads, as risk asks them, kept where a public package's are
-// (npmRiskCache), so that their assessments wait on npm's downloads API for
-// none. At once, those kept and unscoped ones, in bulk, all public, as only a
-// scoped package can be private; each other one on its own
-// (npmReadyScanDownload), kept only where npm counts some, which it does of
-// public packages alone: a private one's none, as of one it has no such
-// package of, isn't kept where public ones are, for its assessment to ask
-// its own where private ones are.
+// What a scan readies before assessing its packages: their downloads, kept where a public package's are.
+// Unscoped ones (all public) in bulk; each scoped one alone, kept only where npm counts some, as it does
+// of public packages alone, so a private one's assessment asks its own.
 export const npmReadyScanDownloads = (names: string[], ready: (name: string) => void, stores: NpmRiskStores, signal: AbortSignal) =>
   npmReadyDownloads(names, ready, { cache: npmRiskCache(stores, true), signal })
 export function npmReadyScanDownload(name: string, stores: NpmRiskStores, signal: AbortSignal) {

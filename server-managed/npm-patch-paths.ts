@@ -62,11 +62,9 @@ export function namesBoth(rest: string, before: string, after: string): boolean 
 // which pnpm 12 may leave out a file a patch creates.
 export const isPlainPath = (path: string) => path.split('/').every(name => name === name.trim() && name.toLowerCase() !== 'node_modules')
 
-// Takes each path a patch creates or renames a file to, refusing one macOS or
-// Windows may take for another spelled otherwise (NPM_PATH_FOLDS): one of the
-// package's `paths`, a directory of one, or one taken before. So `License`
-// beside `LICENSE`, or `Lib/a.js` beside `lib/`, which pnpm versions may
-// write over the other, or into it.
+// Takes each path a patch creates or renames a file to, refusing one macOS or Windows may take
+// for another spelled otherwise (NPM_PATH_FOLDS) among the package's `paths`, their directories
+// and those taken before: `License` beside `LICENSE`, or `Lib/a.js` beside `lib/`.
 export function pathClaims(paths: Iterable<string>): (path: string) => void {
   // By each fold, the spelling of each path and directory; '' for several.
   const spelled = NPM_PATH_FOLDS.map(() => new Map<string, string>())

@@ -1,18 +1,6 @@
-// What an open pull request's reviews say, as the code viewer's Pull requests
-// tab and a pull request's popup show it (repository-issues.ts): who
-// reviewed it and how, each by their latest review and the commit it was on,
-// its author's own aside (the replies GitHub makes reviews of in a thread);
-// whose review is requested, and how many more than those read; its review
-// threads open and resolved, the latest read (open ones are, mostly, those
-// lately opened), the gravest open one by the P0–P3 badge Codex marks a
-// finding with; and
-// Codex's own, which it keeps in a comment of its own (its summary, edited in
-// place) rather than in reviews, reviewing only where it finds something:
-// the commit its code review and its security review were last on, either
-// one still running, asked for again since, or failed since. A review an
-// agentic workflow (gh-aw) posted, as GitHub Actions' bot, names its
-// workflow by the marker gh-aw leaves (`<!-- gh-aw-workflow-id: NAME -->`), in
-// the popup, which reads reviews' bodies.
+// What an open pull request's reviews say, for the code viewer's Pull requests tab and popup:
+// reviewers and requests, review threads, and Codex's reviews, which it keeps in a summary comment
+// edited in place rather than in reviews (it reviews only where it finds something).
 import { githubAgent } from '../common/managed/github-agents.ts'
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
 import type { GraphqlError } from './github-graphql.ts'
@@ -31,12 +19,9 @@ const LAST_COMMENTS = 20
 const MAX_TITLE = 200
 const MAX_PATH = 1000
 
-// The fields a pull request's reviews are read by, its threads' places and
-// links with them for its popup (`detail`). A team requested is no reviewer
-// read, but one of those requested GitHub names no one for: reading a team
-// needs its organization's Members permission, and a query reading one
-// without it fails whole (as one naming an EnterpriseTeam, which GitHub's
-// docs name and its API knows none of, does).
+// The fields a pull request's reviews are read by, with its threads' places and links for its popup
+// (`detail`). Requested teams are not read: that needs the organization's Members permission, and a
+// query reading one without it (or naming an EnterpriseTeam, unknown to the API) fails whole.
 export const reviewFields = (threads: number, detail: boolean) => `headRefOid
   latestReviews(first: ${REVIEWERS}) { totalCount nodes { author { ${ACTOR} } state submittedAt commit { oid }${detail ? ' body' : ''} } }
   reviewRequests(first: ${REQUESTS}) { totalCount nodes { requestedReviewer { __typename ... on User { login databaseId } ... on Bot { login databaseId }
@@ -129,12 +114,9 @@ function codexOf(node: ReviewNode) {
 
 type Reviewer = { login: string | null; id: number | null; workflow?: string; state: string | null; requested: boolean; commit: string | null; at: number | null }
 
-// The reviewers, each once: by their latest review, its state and commit;
-// whose is requested (again, for one who reviewed), a user, a bot (Copilot's
-// code review, asked for, is its bot's) or an imported account's mannequin.
-// Codex's reviews are its summary's where it has one (`codex`). How many
-// requested GitHub named no one for, a team among them, as `unnamed`,
-// counted with those past the ones read.
+// The reviewers, each once, by their latest review, and whose review is requested (again, for one
+// who reviewed). Left out: the author's own (GitHub makes their thread replies reviews), and Codex's
+// where it has a summary (`codex`). Requests GitHub names no one for (teams) count as `unnamed`.
 function reviewersOf(node: ReviewNode, author: string | null, codex: boolean) {
   const own = author?.toLowerCase()
   const reviewers: Reviewer[] = (node.latestReviews?.nodes ?? []).flatMap(review => {
@@ -162,10 +144,8 @@ function reviewersOf(node: ReviewNode, author: string | null, codex: boolean) {
   return { reviewers, unnamed }
 }
 
-// Its review threads, the latest read: how many are open and resolved,
-// whether more than those read are, the gravest open one; and, for its popup (`detail`), each
-// open one: its gravity, title, file and line, whether its code changed
-// since, who opened it and where it is on GitHub.
+// Its review threads, the latest read: how many are open and resolved, whether there are more, the
+// gravest open one by the P0–P3 badge Codex marks findings with; and each open one for its popup (`detail`).
 function threadsOf(node: ReviewNode, detail: boolean) {
   const threads = (node.reviewThreads?.nodes ?? []).filter(Boolean) as NonNullable<Thread>[]
   const open = threads.filter(thread => thread.isResolved !== true)
@@ -185,10 +165,8 @@ function threadsOf(node: ReviewNode, detail: boolean) {
   }) }
 }
 
-// A pull request's reviews (`author` its author's login), for its tile or,
-// with its threads listed, its popup (`detail`); null where none was read, or
-// GitHub refused its reviews, requests or threads (reviewsRefused), rather
-// than none.
+// A pull request's reviews (`author` its author's login), for its tile or, with its threads listed,
+// its popup (`detail`); null where none was read, or GitHub refused them (reviewsRefused).
 export function pullReviews(node: ReviewNode, author: string | null, detail = false) {
   if (node.headRefOid === undefined || node.latestReviews === null || node.reviewRequests === null || node.reviewThreads === null) return null
   const codex = codexOf(node)

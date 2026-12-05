@@ -1,11 +1,6 @@
-// Reading a directory of a repository at a commit for the managed code viewer
-// (GET /api/admin/repositories/code): its tree's tarball as GitHub archives
-// it, verified against the tree's id and kept in upstream's disk cache as
-// bundle builds keep theirs (getRepoTreeTarball), and its files as the npm
-// viewer reads a package's (npm-packages.ts npmFileRows). Readers asking for
-// the same directory meanwhile share its body, a load among the npm viewer's
-// active ones (npm-loads.ts sharedLoad). The default branch's head's bodies
-// are kept in byte storage, for the next to open them (repositoryCodeKept).
+// Reading a directory of a repository at a commit for the managed code viewer: its tree's tarball
+// as GitHub archives it, its files read as the npm viewer reads a package's. Concurrent readers
+// share a body; the default branch head's bodies are kept in byte storage (repositoryCodeKept).
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { encodeBrotli } from './brotli.ts'
@@ -20,19 +15,16 @@ import { type NpmLoad, loadPlaces, readTarballFiles, sharedLoad } from './npm-lo
 // as the viewer holds every file in memory: its files' count and bytes.
 export const MAX_REPOSITORY_CODE_FILES = 80_000
 export const MAX_REPOSITORY_CODE_BYTES = 256 * 1024 * 1024
-// The tarball they come in, bounded in proportion as a package's is: its tar
-// stream, headers and padding included, and its entries, as many again as
-// files, as GitHub's has one for each directory too. Its paths are compared
-// as git holds them, which may differ only in case.
+// The tarball they come in, bounded in proportion as a package's is; entries twice the files, as
+// GitHub's has one for each directory too. Paths are compared as git holds them, which may differ
+// only in case.
 const REPOSITORY_TAR = { maxFiles: MAX_REPOSITORY_CODE_FILES, maxBytes: MAX_REPOSITORY_CODE_BYTES, maxEntries: 2 * MAX_REPOSITORY_CODE_FILES, maxTarBytes: 384 * 1024 * 1024, foldPaths: false }
 // What the files may take as the viewer's JSON, written as one string: short
 // of the longest V8 holds (2^29 - 24 characters).
 const MAX_REPOSITORY_CODE_JSON_LENGTH = 384 * 1024 * 1024
 
-// Whether a directory's files fit, by GitHub's listing of its tree and every
-// tree under it (repository-browser.ts repositoryTreeFiles): asked before
-// its tarball is, which may run to hundreds of MiB. One GitHub cut short
-// (null) has too many.
+// Whether a directory's files fit, by GitHub's listing of its trees, asked before its tarball,
+// which may run to hundreds of MiB. One GitHub cut short (null) has too many.
 export function repositoryCodeFits(files: RepositoryCodeFiles | null): files is RepositoryCodeFiles {
   return files !== null && files.files <= MAX_REPOSITORY_CODE_FILES && files.bytes <= MAX_REPOSITORY_CODE_BYTES
 }
@@ -45,11 +37,8 @@ interface RepositoryCodeFiles { files: number; bytes: number }
 // which weigh its load among the active ones.
 interface RepositoryCodeInput { repoId: number; repo: string; commit: string; path: string; tree: string; listed: RepositoryCodeFiles }
 
-// A package's refusals, as a directory's: past the bounds, or an archive
-// @preventive/archive refuses, as it does one holding a symlink that climbs
-// past the repository's root, or an absolute one, or one readNpmTar does as
-// installers would lay it out other than as one set of files, which GitHub's
-// archives, under one top directory with no hard links, never are.
+// A package's refusals, as a directory's: past the bounds, or an archive refused (a symlink
+// climbing past the repository's root, or an absolute one).
 const DIRECTORY_ERRORS: Record<string, [number, string]> = { 'package-too-large': [413, 'directory-too-large'], 'bad-tarball': [422, 'directory-unreadable'],
   'tarball-conflict': [422, 'directory-unreadable'] }
 const directoryError = (err: unknown) => {
@@ -57,10 +46,8 @@ const directoryError = (err: unknown) => {
   return as ? new NpmPackageError(...as) : err
 }
 
-// The directory as the viewer reads it, as brotli-encoded JSON: `{ repoId,
-// repo, commit, path, tree, files }`, its files as npmFileRows gives them,
-// by their paths in the directory, from `tarball`, the tree's, as upstream
-// verifies it with its symlinks let climb `symlinksAbove` levels.
+// The directory as the viewer reads it, as brotli-encoded JSON, its files as npmFileRows gives
+// them, from `tarball`, the tree's, with its symlinks let climb `symlinksAbove` levels.
 export function loadRepositoryCodeBody(input: RepositoryCodeInput, tarball: (symlinksAbove: number) => Promise<Uint8Array>): NpmLoad<Buffer> {
   const { repoId, repo, commit, path, tree, listed } = input
   // A symlink may reach the repository's root, as a monorepo package's
@@ -86,13 +73,9 @@ export function loadRepositoryCodeBody(input: RepositoryCodeInput, tarball: (sym
 // The form of the bodies kept, bumped as what a body holds changes
 // (npmFileRows): one kept in another is none to read.
 const KEPT_CODE_VERSION = 3
-// The largest body kept. Source text runs, as brotli's JSON, to a third of
-// its bytes or less, and a directory's binary files are named, not held, so
-// this keeps one of some 200 MiB of text: nearly every directory that opens
-// at all (MAX_REPOSITORY_CODE_BYTES). One past it would take as much byte
-// storage as hundreds of ordinary directories, and hold a serverless
-// invocation a while uploading it: it is sent as ever, and read again the
-// next time.
+// The largest body kept: some 200 MiB of source text as brotli's JSON, nearly every directory that
+// opens at all. One past it would take the storage of hundreds of ordinary directories and hold a
+// serverless invocation uploading it; it is sent as ever, and read again the next time.
 export const MAX_KEPT_CODE_BYTES = 64 * 1024 * 1024
 
 // A directory as kept: the repository by its id and name, the commit and the
@@ -126,29 +109,9 @@ async function readKept(storage: CacheStorage, key: string): Promise<Buffer | nu
   } finally { stream.destroy() }
 }
 
-// The directories of repositories' default branches' heads, as
-// loadRepositoryCodeBody encodes them, kept in the managed byte storage
-// (`storage`: Vercel Blob, else the filesystem, encrypted at rest where
-// storage is: storage-payload.ts REPOSITORY_CODE_CACHE), so that one opened
-// again, on any instance, asks GitHub for no tarball, and is neither unpacked
-// nor encoded again; by the commit `heads` keeps for each repository, the
-// head as last read (npm-kept.ts codeHeadStore). Most opens read the head:
-// `/repo/<repo id>` opens it, and its route then names its commit, as do its
-// directories opened from it and a reload. A read naming the default branch
-// (`''`, or `heads/` and its name) takes its head as GitHub resolves it for
-// the commit kept, the directories kept at any other removed (`own`ed,
-// behind its answer); any other read, of a commit, a tag or another branch,
-// reads and keeps a directory only where what it resolves to is the commit
-// kept. Nothing kept is per reader, and each is read only once the reader's
-// own access has named its commit. A body names what it was read of, so
-// instances disagreeing on the head meanwhile, as at a push, only cost a
-// directory read again: one kept for a head since moved on removes itself.
-// The head is kept with the repository's name, which each body's key holds,
-// so a repository renamed has what was kept under its name before removed
-// as a read next names its head. A head is written only for a repository
-// still `active` after it, as one removed meanwhile has its head removed
-// after (remove). Byte storage, as the database, is an optimization: its
-// failures read as a directory kept nowhere, and keep nothing.
+// The directories of repositories' default branch heads (`heads`, as last read), kept in byte
+// storage for any instance to reopen without a tarball. Nothing kept is per reader, and each is read
+// only once the reader's own access has named its commit. Storage failures just keep nothing.
 export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptCodeHead>, active: (repoId: number) => Promise<boolean>,
   own: (work: Promise<unknown>) => void, debug = false) {
   const warn = (what: string) => (error: unknown) => { if (debug) console.warn(`managed: kept repository code ${what} failed:`, error) }
@@ -163,9 +126,9 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
     await storage.delete(String(repoId))
   }
   return {
-    // Whether a read of `ref` at repository `repoId`, by its name `repo`,
-    // resolved to `commit` with `defaultBranch` GitHub's, reads and keeps
-    // its directories.
+    // Whether a read of `ref` resolved to `commit` reads and keeps its directories: one of the
+    // default branch (`''` or `heads/<name>`) moves the head kept there, removing what was kept at
+    // the old one; any other only where it resolves to the head kept.
     async at({ repoId, repo, commit }: Omit<KeptCodeAt, 'path'>, ref: string, defaultBranch: string): Promise<boolean> {
       if (!SHA.test(commit)) return false
       const kept = await headOf(repoId)
@@ -185,12 +148,8 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
       }
       return true
     },
-    // The body kept of the directory `at` names, or null: a load among the
-    // active ones (npm-loads.ts sharedLoad), as one read from GitHub is, a
-    // place of them, as it holds no more than a package may
-    // (MAX_KEPT_CODE_BYTES), till each reader has released it; readers
-    // asking for it meanwhile share it, and none is read where every place
-    // is taken (`repository-busy`).
+    // The body kept of the directory `at` names, or null: a load among the active ones, one place
+    // as it holds no more than a package may (MAX_KEPT_CODE_BYTES); concurrent readers share it.
     read(at: KeptCodeAt): NpmLoad<Buffer | null> {
       const key = keptKey(at)
       const name = storageNames.get(storage) ?? storageNames.set(storage, ++storagesNamed).get(storage)!
@@ -199,10 +158,8 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
         return null
       }), 'repository-busy')
     },
-    // The directory's body kept, behind its answer, where it is no larger
-    // than MAX_KEPT_CODE_BYTES; and removed again, with the rest of its
-    // commit's, where the head kept is another by then, as when it moved on
-    // or the repository was renamed or removed meanwhile.
+    // Keeps the directory's body, behind its answer; removed again with the rest of its commit's
+    // where the head kept is another by then (moved on, or the repository renamed or removed).
     keep(at: KeptCodeAt, body: Buffer): void {
       const key = keptKey(at)
       const kept = keeping.get(storage) ?? keeping.set(storage, new Set()).get(storage)!

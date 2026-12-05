@@ -1,16 +1,6 @@
-// The managed npm package viewer: a published version's files, read from the
-// registry's tarball, for the Overview and Code tabs the bundle view shows.
-//
-// Anyone with workspace access may read a public package. A private one also
-// needs an npm token for its scope on the server (npm-token.js), and a reader
-// with access to it: an admin or manager, or a member of a visible team
-// listing its scope (team-npm-scopes.ts).
-// For everyone else, a version is public only when the registry answers for
-// it without credentials, asked on every request and never from a cache:
-// upstream's caches, which bundle builds fill using the token, hold no
-// answer here. Its tarball may come from them (npm-loads.ts), as only bytes
-// matching the integrity that anonymous answer gives are served; else it is
-// read without credentials too, and held to that integrity.
+// The managed npm package viewer: a published version's files, read from the registry's tarball.
+// A version is public only when the registry answers for it without credentials, never from upstream's
+// caches (filled with the token); a private one needs the server's token and a reader with access.
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -64,23 +54,18 @@ export function canReadPrivateNpm(reader: NpmReader, name: string): boolean {
 export const npmScopesCount = (role: Role, names: readonly string[]): boolean =>
   role !== 'admin' && role !== 'manage' && names.some(name => npmPackageScope(name) !== null)
 
-// Whether a read of `name` that npm answers none anonymously is asked again
-// with the server's token: by a reader with private access (`privileged`),
-// where there is a token and the package is scoped, as npm's private packages
-// always are. Else the anonymous answer is the reader's.
+// Whether a read of `name` that npm answers none anonymously is asked again with the server's token:
+// by a reader with private access (`privileged`), where there is a token and the package is scoped, as
+// npm's private packages always are.
 export const npmTokenReads = (name: string, privileged: boolean): boolean => privileged && npmPackageScope(name) !== null && npmTokenFor(name) !== null
 
 function registryUrl(name: string, spec?: string): string {
   return `${NPM_REGISTRY}/${name}${spec === undefined ? '' : `/${encodeURIComponent(spec)}`}`
 }
 
-// What an upstream (npm's registry and APIs, Socket, GitHub) answers, read
-// whole: null where it says it has none (`absent`, 404 unless said). Asked
-// without redirects, and given up on after `ms`, 30 seconds unless said, or
-// once `signal` aborts, its abort rethrown as it is; a 502 where it can't be
-// asked, answers otherwise or stops, and `upstream-too-large` past `limit`
-// bytes (readLimited). `answered` sees the response first, its status and
-// headers.
+// What an upstream (npm, Socket, GitHub) answers, read whole without redirects: null where it says it
+// has none (`absent`). Given up on after `ms` or once `signal` aborts, its abort rethrown as is; a 502
+// where it can't be asked or answers otherwise, `upstream-too-large` past `limit` bytes.
 export async function askUpstream(url: string, { limit, ms = 30_000, signal, absent = [404], answered, ...init }: Omit<RequestInit, 'signal'>
   & { limit: number; ms?: number; signal?: AbortSignal; absent?: number[]; answered?: (res: Response) => void }): Promise<Buffer | null> {
   try {
@@ -125,11 +110,9 @@ function documentOf(body: Buffer): Record<string, unknown> {
   return json
 }
 
-// A registry document with npm's ETag for it, or null where the registry has
-// none for this caller: 404, or 401/403 as it answers some private packages
-// asked anonymously. Credentials go only with `token`; nothing is cached on
-// either side, but for public whole documents (publicWholeDocument). With
-// `etag`, `unchanged` where npm answers that it still is the one so tagged.
+// A registry document with npm's ETag, or null where the registry has none for this caller: 404, or
+// 401/403 as it answers some private packages asked anonymously. With `etag`, `unchanged` where npm says
+// it still is the one so tagged. Nothing is cached here (see publicWholeDocument).
 interface Tagged { json: Record<string, unknown>; etag: string | null }
 type DocumentOptions = { accept: string; limit: number; signal: AbortSignal; etag?: string | undefined }
 async function registryDocument(url: string, { token, accept, limit, signal, etag }: DocumentOptions & { token: string | null }): Promise<Tagged | 'unchanged' | null> {
@@ -145,11 +128,9 @@ async function registryDocument(url: string, { token, accept, limit, signal, eta
 let documentCache: string | null = null
 export const setNpmDocumentCache = (dir: string | null) => { documentCache = dir === null ? null : resolve(dir) }
 
-// A package's whole document as npm answers anyone (`url` its own), kept on
-// disk where the server keeps them (setNpmDocumentCache) with npm's ETag, and
-// asked for again each time with it: npm answers 304, and nothing more, while
-// it is unchanged. Null where npm has none for anyone, nothing then kept.
-// With the caller's own `etag`, asked with that instead, as registryDocument.
+// A package's whole document as npm answers anyone, kept on disk (setNpmDocumentCache) with npm's ETag
+// and asked for again each time with it, npm answering 304 while it is unchanged. Null where npm has
+// none for anyone, nothing then kept. With the caller's own `etag`, asked with that instead.
 async function publicWholeDocument(name: string, url: string, { limit, signal, etag: held }: Omit<DocumentOptions, 'accept'>): Promise<Tagged | 'unchanged' | null> {
   const path = documentCache === null ? null : upstreamCachePath(documentCache, 'npm/packuments', `${name}.json.gz`)
   const kept = path === null || held ? null : await readKeptJson(path, limit)
@@ -167,12 +148,9 @@ async function publicWholeDocument(name: string, url: string, { limit, signal, e
   return { json, etag }
 }
 
-// Whole documents being asked of npm as anyone asks, by URL and limit:
-// readers asking for one meanwhile share it, as opening a version asks for
-// its package's for its versions, its advisories and its risk at once; each
-// gives up on it alone once its own signal aborts, and it is given up on once
-// they all have. None is asked with the token. Read alike by every reader,
-// none changing it.
+// Public whole documents being asked of npm, by URL and limit: readers asking meanwhile share one ask,
+// as opening a version asks for its package's several times at once. Each reader gives up alone once
+// its own signal aborts, and the ask is given up once they all have.
 type Answer = Tagged | 'unchanged' | null
 const wholeAsks = new Map<string, { asked: Promise<Answer>; controller: AbortController; readers: number }>()
 
@@ -213,12 +191,9 @@ function sharedWholeDocument(name: string, url: string, { limit, signal, etag }:
   })
 }
 
-// Asked anonymously first, unless its caller knows npm has none for anyone
-// (`anonymous` false): a reader without private access stops there. One
-// with it asks again with the token where npmTokenReads says so, and the
-// answer is private. A whole document (`whole`) anyone may read is kept
-// (publicWholeDocument), and asked once for those asking at once
-// (sharedWholeDocument). `unchanged` only where asked with an `etag`.
+// Asked anonymously first, unless the caller knows npm has none for anyone (`anonymous` false), then
+// with the token where npmTokenReads says so, the answer private. A public whole document (`whole`) is
+// kept and shared by those asking at once; `unchanged` only where asked with an `etag`.
 async function readDocument(name: string, url: string, privileged: boolean,
   { whole = false, anonymous = true, ...options }: DocumentOptions & { whole?: boolean; anonymous?: boolean }) {
   const open = anonymous ? whole ? await sharedWholeDocument(name, url, options) : await registryDocument(url, { ...options, token: null }) : null
@@ -250,7 +225,6 @@ export interface NpmVersionDocument {
 
 const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null
 
-// The version `json`, a document of package `name`, tells of.
 function versionDocument(name: string, json: Record<string, unknown>, isPrivate: boolean): NpmVersionDocument {
   const dist = json['dist']
   if (json['name'] !== name || typeof json['version'] !== 'string' || !isNpmPackageSpec(json['version']) || !plainObject(dist)
@@ -273,15 +247,9 @@ export interface NpmVersionStore {
   write(name: string, version: string, json: Record<string, unknown>): Promise<void>
 }
 
-// The version a spec names, a dist-tag resolved by the registry, with its
-// dist. Null where the registry has none for this reader. With `store`, an
-// exact version kept there for less than a day (VERSION_KEPT_MS) is read from
-// it, not asked of npm, and a public one npm answers is kept. npm never
-// changes a version's files, but its document can change: a deprecation, the
-// package made private (a scoped one can be), the version removed (which whoever
-// reads it from a store learns elsewhere too: risk does). A day bounds each.
-// One kept with no shasum, as none was before it was kept (npmVersionFields),
-// is asked of npm again, which tells one of each version.
+// The version a spec names (a dist-tag resolved by the registry); null where it has none for this
+// reader. With `store`, an exact version kept there with a shasum for under VERSION_KEPT_MS is read from
+// it, as a version's document can change (deprecated, made private, removed); a public one asked is kept.
 export const VERSION_KEPT_MS = 24 * 60 * 60_000
 export function readNpmVersion(name: string, spec: string, privileged: boolean, signal: AbortSignal, store?: NpmVersionStore): Promise<NpmVersionDocument | null> {
   if (!isNpmPackageName(name) || !isNpmPackageSpec(spec)) return Promise.reject(new NpmPackageError(400, 'bad-package'))
@@ -314,22 +282,16 @@ export function readTogether(store: NpmVersionStore, versions: { name: string; v
   } }
 }
 
-// Each version package `name`'s document `json` lists, newest published
-// first, its abbreviated document's and its whole one's alike; a document of
-// another package, or of no versions, is npm's answer gone wrong
-// (`upstream-invalid`).
+// The versions package `name`'s document lists, abbreviated or whole, newest published first; a
+// document of another package, or of no versions, is npm's answer gone wrong.
 export function npmListedVersions(name: string, json: Record<string, unknown>): string[] {
   if (json['name'] !== name || !plainObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
   return Object.keys(json['versions']).filter(isNpmPackageSpec).toReversed()
 }
 
-// The package's dist-tags and versions, newest published first, from its
-// abbreviated document; with `times`, from its whole one, which alone has
-// when each was published, `times` by version (ISO dates), and `created`,
-// when its first version was, one since unpublished among them: the earliest
-// time it lists, which npm's own `created` can postdate, as a placeholder's
-// does for a package npm took down. With `spare`, as a read no reader waits
-// on (withDocumentBudget). Null where the registry has none for this reader.
+// The package's dist-tags and versions, newest first. With `times`, from its whole document: each
+// version's publish time, and `created`, the earliest time it lists (npm's own can postdate it, as for
+// a package npm took down). `spare` as withDocumentBudget takes it. Null where npm has none for the reader.
 export function readNpmVersions(name: string, privileged: boolean, signal: AbortSignal, { times = false, spare = false } = {}) {
   if (!isNpmPackageName(name)) return Promise.reject(new NpmPackageError(400, 'bad-package'))
   return withDocumentBudget(PACKUMENT_BYTES, async () => {
@@ -351,12 +313,9 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
   }, spare)
 }
 
-// A package's whole document as npm has it for this reader, for risk
-// (npm-risk.ts), within the bounds and budget every document read here is
-// held to; null where npm has none for this reader, or the name is none npm
-// takes. With `anonymous` false, where npm is known to have none for anyone,
-// it is asked only with the token (readDocument). With `etag`, as risk holds
-// one (npm-risk.ts), `unchanged` where npm says it still is that one.
+// A package's whole document as npm has it for this reader, for risk (npm-risk.ts), within the same
+// bounds and budget; null where npm has none or the name isn't one it takes. With `anonymous` false it
+// is asked only with the token; with `etag`, `unchanged` where npm says it still is that one.
 export function readNpmTaggedPackument(name: string, privileged: boolean, signal: AbortSignal, { anonymous = true, etag }: { anonymous?: boolean; etag?: string | undefined } = {}) {
   if (!isNpmPackageName(name)) return Promise.resolve(null)
   return withDocumentBudget(PACKUMENT_BYTES, () => readDocument(name, registryUrl(name), privileged,
@@ -369,10 +328,9 @@ export async function readNpmPackument(name: string, privileged: boolean, signal
 
 const isPublishTime = (value: string | undefined) => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
 
-// When each version was published, by `name@version`, as whole documents read
-// with `times` have said: a version keeps its time once published, so it is
-// kept for as long as the server runs, the first noted going first past a
-// bound, and answered only with the version, once its reader's access is.
+// When each version was published, by `name@version`, as whole documents read with `times` said: it
+// never changes, so it's kept while the server runs, oldest first out past the bound, and answered
+// only with the version, once its reader's access is.
 const PUBLISH_TIMES = 100_000
 const publishTimes = new Map<string, string>()
 
@@ -383,13 +341,9 @@ export interface NpmPublishTimeStore {
   write(name: string, version: string, at: string): Promise<void>
 }
 
-// When `doc` was published: as noted here, else as `store` keeps a public
-// version's, so that another instance, or this one restarted, has it before
-// it reads the whole document again. The store is read once, at once, beside
-// whatever its caller reads meanwhile, a failure read as none; `read` looks
-// here again as it is asked, as the whole document read meanwhile may have
-// noted it by then, and `keep` keeps there the time noted here where it read
-// none.
+// When `doc` was published: as noted here, else as `store` keeps it, for another instance or a restart.
+// The store is read at once, a failure read as none; `read` looks here again, as a whole document read
+// meanwhile may have noted it, and `keep` stores the time noted here where the store had none.
 export function npmPublishTime(doc: Pick<NpmVersionDocument, 'name' | 'version' | 'private'>, store?: NpmPublishTimeStore) {
   const noted = () => publishTimes.get(`${doc.name}@${doc.version}`) ?? null
   const kept = store && !doc.private ? store.read(doc.name, doc.version).catch(() => null) : Promise.resolve(null)
@@ -418,21 +372,9 @@ export const pathOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 // and whether two paths one on macOS or Windows conflict (`foldPaths`), as they do unless given.
 export interface TarReading { symlinksAbove?: number; maxEntries?: number; maxFiles?: number; maxBytes?: number; foldPaths?: boolean }
 
-// The regular files of a tar stream, by package path, as npm and pnpm install
-// them (risk's npmTarLayout): each name as stored past its first component,
-// whatever the archive used (`package/`, a release's own directory, `.`), and
-// a file under no directory at its name, as pnpm installs it. The stream is
-// read by @preventive/archive, which refuses one malformed, a name that would
-// climb out of it, an absolute symlink or one past `symlinksAbove` levels
-// above it, any unless given, and a name repeated as another entry, and
-// gives up past `maxEntries` before reading on. Every file is read, whether
-// or not an installer installs it, a hard link as its target's bytes, a
-// symlink for where it points. Where
-// the files conflict (two that differ at one path, as under two top
-// directories, or at two paths one on macOS or Windows unless `foldPaths` is
-// false, a file within another), it is refused as `tarball-conflict`,
-// never read as one installer does. Directories and devices hold no file
-// content and are skipped.
+// The regular files of a tar stream by package path, as npm and pnpm install them (npmTarLayout): each
+// name past its first component. A malformed stream, a name or symlink climbing out, or files that
+// conflict (`tarball-conflict`) are refused, never read as one installer would.
 export function readNpmTar(tar: Uint8Array, { symlinksAbove = NPM_SYMLINKS_ABOVE, maxEntries = MAX_NPM_TAR_ENTRIES, maxFiles = MAX_NPM_PACKAGE_FILES,
   maxBytes = MAX_NPM_PACKAGE_BYTES, foldPaths = true }: TarReading = {}): NpmPackageFile[] {
   let entries: Entry[]
@@ -468,11 +410,9 @@ function jsonLength(text: string): number {
 // A row's brackets, size, null and digest, past its strings.
 const ROW_LENGTH = 80
 
-// The files as the viewer gets them: `[path, bytes, text]`, text null for a
-// file that is not UTF-8, which instead carries its bytes' sha256, so a
-// comparison of two versions tells a changed one from an unchanged one; a
-// symlink so too, its target last. They may take `maxLength` characters of
-// JSON, a package's unless given.
+// The files as the viewer gets them: `[path, size, text]`, or for a file not UTF-8, or a symlink (its
+// target last), its bytes' sha256 in place of text, so a comparison tells a changed file from an
+// unchanged one. They may take `maxLength` characters of JSON.
 export function npmFileRows(files: NpmPackageFile[], maxLength = MAX_NPM_JSON_LENGTH): ([string, number, string] | [string, number, null, string, string?])[] {
   let length = 0
   return files.map(({ path, bytes, link }) => {

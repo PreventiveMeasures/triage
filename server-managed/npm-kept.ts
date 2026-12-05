@@ -1,28 +1,6 @@
-// What the npm viewer and repository risk scans keep in the database
-// (managed_upstream_cache, upstream-cache.ts), beyond the instance, so that
-// neither asks for it again on every read, nor after a restart or on another
-// instance: public versions' documents, of the fields read of them
-// (npm-manifest.ts npmVersionFields), for a day (readNpmVersion asks npm again
-// then, as a version can be deprecated, its package made private, or itself
-// removed), and when each was published, for a month (npmPublishTimeStore);
-// and, for scans, each package's risk line, for as long as a scan
-// keeps it, and what a scan read of GitHub, for a day, and of npm's
-// advisories, for an hour (repository-risk.ts); and what the code viewer read
-// of a repository's GitHub, its issues, pull requests and agents' work, for a
-// day (http.ts keptAnswer), and its history, a page from a commit at a time,
-// for a month (repository-history.ts historyFrom), as are the files each of
-// its commits changes and holds (repository-changes.ts), its trees as the
-// code viewer reads them (codeTreeStore), the packages a pull request's
-// lockfiles add (pull-dependencies.ts), and the lockfiles a commit lists and
-// each one's packages, as its dependency review reads them
-// (commit-lockfiles.ts); and the commit the code viewer keeps its
-// directories at, for as long as it does (codeHeadStore); and what a team's
-// Dependencies tab was last told of each repository, by its reader, for a
-// week (teamDependencyStore). Each store removes
-// its own rows kept longer than that as it writes, at most once an hour a
-// database (pruneKept), so that rows no read will take again don't pile up.
-// The database is an optimization: a failure reads as a miss, and writes
-// nothing.
+// What the npm viewer, the code viewer and risk scans keep in the database (managed_upstream_cache)
+// so none asks again on every read, after a restart or on another instance. Each store prunes its own
+// expired rows as it writes (pruneKept). An optimization: a failure reads as a miss, and writes nothing.
 import { createHash } from 'node:crypto'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmPublishTimeStore, type NpmVersionStore, VERSION_KEPT_MS } from './npm-packages.ts'
@@ -45,18 +23,15 @@ export interface KeptStore<T> {
 // When each database last had the rows under each prefix removed.
 const PRUNE_EVERY_MS = 60 * 60_000
 const pruned = new WeakMap<UpstreamCacheStore, Map<string, number>>()
-// Who sees each database's prunes through (index.ts: its app, which waits
-// for them before closing it, and on serverless keeps its invocation alive
-// till they settle), as a write no longer waits for one.
+// Who sees each database's prunes through (its app, which waits for them before closing it, and on
+// serverless keeps its invocation alive till they settle), as a write doesn't wait for one.
 const pruneOwners = new WeakMap<UpstreamCacheStore, (prune: Promise<unknown>) => void>()
 export function ownKeptPrunes(db: UpstreamCacheStore, own: (prune: Promise<unknown>) => void) {
   pruneOwners.set(db, own)
 }
 
-// Removes the rows under `prefix` kept `keptMs` before `at`, at most once an
-// hour a database, as rows under it are written: here, and risk's downloads
-// (npm-risk.ts), each one run handed to the database's owner. A failure is
-// `warn`ed of, and removes nothing.
+// Removes the rows under `prefix` kept `keptMs` before `at`, at most once an hour a database, each
+// run handed to the database's owner. A failure is `warn`ed of, and removes nothing.
 export function pruneKept(db: UpstreamCacheStore, prefix: string, keptMs: number, at: number, warn: (error: unknown) => void): Promise<void> {
   const times = pruned.get(db) ?? pruned.set(db, new Map()).get(db)!
   if (at - (times.get(prefix) ?? -Infinity) < PRUNE_EVERY_MS) return Promise.resolve()
@@ -97,10 +72,8 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
     },
     async write(key, value, at) {
       try { await db.setUpstreamCacheEntry(keyOf(key), JSON.stringify({ at, value }), at) } catch (error) { warn('write', error) }
-      // Behind the write, not before it is done: the prune reads the whole
-      // table (no index serves its prefix), which no writer need wait on.
-      // Its hour is marked before it runs, so writes meanwhile start none,
-      // and its database's owner sees it through (ownKeptPrunes).
+      // Behind the write: the prune reads the whole table (no index serves its prefix), which no
+      // writer need wait on. Its hour is marked before it runs, so writes meanwhile start none.
       void prune(at)
     },
     async remove(key) {
@@ -142,14 +115,9 @@ export function npmPublishTimeStore(db: UpstreamCacheStore, debug = false): NpmP
 // Risk lines, each kept `keptMs`, for good where Infinity, a scan telling one
 // past RISK_KEPT_MS as stale (repository-risk.ts).
 export const riskLineStore = <T>(db: UpstreamCacheStore, keptMs: number, debug = false): KeptStore<T> => keptStore<T>(db, 'repository-risk/lines', keptMs, debug)
-// What a scan read, each read for keptMs (repository-risk.ts): of GitHub, a
-// repository's lockfiles as listed at a commit (`listings`) and a lockfile's
-// packages by its blob (`lockfiles`), for SCAN_READ_KEPT_MS; of npm, a
-// lockfile's advisories by its blob (`advisories`), for RISK_KEPT_MS; the
-// repositories a scan in parts told whole (`progress`); a repository's
-// Actions' files by the commit read (`action-files`), and the actions and
-// reusable workflows of others they name, each resolved (`actions`), of
-// public repositories alone (repository-actions.ts).
+// What a scan read: of GitHub, lockfile listings at a commit and a lockfile's packages by its blob;
+// of npm, a lockfile's advisories by its blob; the repositories a scan in parts told whole; Actions'
+// files by commit, and others' actions they name, resolved (public repositories alone).
 export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository-risk/${type}`, keptMs, debug)
 // What the code viewer read of a repository (http.ts readWholeRepository), by
@@ -180,10 +148,8 @@ export const commitPullStore = <T>(db: UpstreamCacheStore, debug = false): KeptS
 // Pulse and the Agents tab read them (repository-pulls.ts readPulls), by its
 // id: kept as its history's pages are, those updated since read on.
 export const pullListStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/pulls', HISTORY_PAGE_KEPT_MS, debug)
-// A branch's tip, by its repository and commit, as the Agents tab looks it
-// up (repository-agents.ts agentBranches), and the commits the app agents'
-// accounts authored from a head, by it (authoredCommits): kept as the
-// history is, neither changing.
+// A branch's tip, by its repository and commit, and the commits the app agents' accounts authored
+// from a head, by it: neither changes.
 export const branchTipStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/branch-tips', HISTORY_PAGE_KEPT_MS, debug)
 export const authoredCommitStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/agents-authored', HISTORY_PAGE_KEPT_MS, debug)
 // A repository's issues, the most recently updated first, as the Pulse and
@@ -198,19 +164,14 @@ export const historyChangeStore = <T>(db: UpstreamCacheStore, debug = false): Ke
 // repositoryTree), by the commit, which never change: kept as its history's
 // pages are.
 export const historyTreeStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository/trees', HISTORY_PAGE_KEPT_MS, debug)
-// What the code viewer read of a repository's trees (http.ts
-// repositoryTreesOf), which never changes once a commit or tree names it: the
-// tree at a directory of a commit, by the repository's id, the commit and the
-// directory (`trees`), how many files a tree holds and their bytes, by
-// the repository's id and the tree's (`tree-files`), and a directory's
-// listing at a commit, by them (`listings`): kept as its history's pages are.
+// What the code viewer read of a repository's trees, which never changes once a commit or tree names
+// it: a directory's tree at a commit (`trees`), a tree's file count and bytes (`tree-files`), and a
+// directory's listing at a commit (`listings`).
 export const codeTreeStore = <T>(db: UpstreamCacheStore, type: 'trees' | 'tree-files' | 'listings', debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository/code-${type}`, HISTORY_PAGE_KEPT_MS, debug)
-// The commit the code viewer keeps a repository's directories at in byte
-// storage, its default branch's head as last read, and the repository's
-// name they are kept under (repository-code.ts repositoryCodeKept), by the
-// repository's id: kept until the head moves, the repository is renamed or
-// it is removed, one for each repository.
+// The commit the code viewer keeps a repository's directories at in byte storage (its default
+// branch's head as last read) and the name they are kept under, by the repository's id: kept until
+// the head moves, or the repository is renamed or removed.
 export const codeHeadStore = (db: UpstreamCacheStore, debug = false): KeptStore<{ commit: string; repo: string }> =>
   keptStore<{ commit: string; repo: string }>(db, 'repository/code-heads', Infinity, debug)
 // The packages a repository's pull request's lockfiles add
@@ -220,29 +181,22 @@ export const pullDependencyStore = <T>(db: UpstreamCacheStore, debug = false): K
 // The lines a version changes against another, or none (npm-delta.ts), by
 // both sides' integrities, each kept HISTORY_PAGE_KEPT_MS.
 export const npmDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/deltas', HISTORY_PAGE_KEPT_MS, debug)
-// The same, of public versions alone, by their names and versions
-// (npm-delta.ts versionDeltaKey), which npm never gives other files: read
-// without their integrities, so without asking npm, or keeping what it tells
-// of them, for them. Each read for VERSION_DELTA_KEPT_MS alone, pruned or not.
+// The same, of public versions alone, by their names and versions, which npm never gives other
+// files: read without their integrities, so without asking npm. Each read for VERSION_DELTA_KEPT_MS
+// alone, pruned or not.
 export const VERSION_DELTA_KEPT_MS = 30 * 24 * 60 * 60_000
 export const npmVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/version-deltas', VERSION_DELTA_KEPT_MS, debug)
-// The same of those of which either is private, kept apart: read only with
-// the dependencies of a repository that locks the version, as anyone who
-// reads those may be told its lines (npm-delta.ts countedDeltas), npm read
-// with the server's one token whoever asks. Each read for VERSION_DELTA_KEPT_MS alone.
+// The same where either is private, kept apart: read only with the dependencies of a repository
+// that locks the version, whose readers may be told its lines, as npm is read with the server's one
+// token whoever asks. Each read for VERSION_DELTA_KEPT_MS alone.
 export const privateVersionDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/private-version-deltas', VERSION_DELTA_KEPT_MS, debug)
-// The versions a repository's lockfiles locked at the commit its dependencies
-// are reviewed since (pull-dependency-reviews.ts reviewBaseline), by the
-// commit, which never change: kept as its history's pages are, never stored
-// as reviews.
+// The versions a repository's lockfiles locked at the commit its dependencies are reviewed since,
+// by the commit, which never change; never stored as reviews.
 export const reviewBaselineStore = (db: UpstreamCacheStore, debug = false): KeptStore<{ versions: string[]; unread: string[] }> =>
   keptStore<{ versions: string[]; unread: string[] }>(db, 'repository/review-baselines', HISTORY_PAGE_KEPT_MS, debug)
-// What a repository's dependency review read of GitHub (pull-dependencies.ts
-// LockfileStore): the lockfiles a commit lists (`listings`), by the commit,
-// and a lockfile's packages with what their reviews are held to
-// (`lockfiles`), by its blob, which never change: kept as its history's
-// pages are, apart from a scan's (scanReadStore), which reads them without
-// what their reviews are held to.
+// What a repository's dependency review read of GitHub: the lockfiles a commit lists (`listings`),
+// and a lockfile's packages with what their reviews are held to (`lockfiles`), by its blob; kept
+// apart from a scan's (scanReadStore), which reads them without that.
 export const lockfileReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles', debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository/review-${type}`, HISTORY_PAGE_KEPT_MS, debug)
 // The pnpm patches a repository's dependency reviews read (npm-patch.ts), by
@@ -253,19 +207,13 @@ export const patchStore = (db: UpstreamCacheStore, debug = false): KeptStore<Kep
 // what its reader could check and the rules they were made by: kept a month
 // after they were made, as what they check never changes.
 export const bundleValidationStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'bundles/validations', HISTORY_PAGE_KEPT_MS, debug)
-// What a team's Dependencies tab (http.ts handleTeamDependencies) was last
-// told whole of a repository, by its reader, the repository, its review's
-// setting and what was asked: its default branch's line and its pull
-// requests' dependencies, sent first as kept while they are read again, then
-// replaced. Each kept TEAM_DEPENDENCIES_KEPT_MS, as one a week old still
-// shows a reader more than nothing while it is read.
+// What a team's Dependencies tab was last told whole of a repository, by its reader, the repository,
+// its review's setting and what was asked: sent first while read again, then replaced. Kept a week,
+// as one a week old still shows a reader more than nothing.
 export const TEAM_DEPENDENCIES_KEPT_MS = 7 * 24 * 60 * 60_000
 export const teamDependencyStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'teams/dependencies', TEAM_DEPENDENCIES_KEPT_MS, debug)
-// What a risk scan told whole of a repository (repository-risk.ts
-// KeptRepository), but its Dependabot alerts, by its reader, the repository
-// and a team's directories in it, compressed: told first as a scan of it
-// opens, while it is read again (http.ts handleRepositoryRisk). Kept as a
-// team's Dependencies are.
+// What a risk scan told whole of a repository, but its Dependabot alerts, by its reader, the
+// repository and a team's directories in it, compressed: told first as a scan of it opens.
 export const riskKeptStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'repository-risk/kept', TEAM_DEPENDENCIES_KEPT_MS, debug)
 // What a repository's stasis.config.json has Stasis reach at a commit
 // (stasis-dependencies.ts): the versions, never the lockfile, by the

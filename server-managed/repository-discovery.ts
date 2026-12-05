@@ -12,10 +12,9 @@ interface Entry {
   value: Promise<ConnectedRepo[]>
 }
 
-// One directory per HTTP handler. Searches/pages reuse discovery, but selected
-// flags still come from the database on every request. User results are scoped
-// to both the managed identity and its current GitHub credential. This cache is
-// only for discovery; connecting a repo still verifies fresh installation access.
+// One per HTTP handler, caching discovery only: selected flags come from the database on every
+// request, user results are scoped to the managed identity and its current GitHub credential,
+// and connecting a repo still verifies fresh installation access.
 export class RepositoryDiscovery {
   private readonly cache = new Map<string, Entry>()
   private readonly config: ManagedConfig
@@ -61,10 +60,8 @@ export class RepositoryDiscovery {
         const repositories = await this.read(key, async () => filterInstalledRepos(this.config, await installed(), token, this.fetchImpl))
         return { repositories, tokenMissing: false }
       }
-      // Installations only deduplicate the public picker. Their failure must
-      // not block otherwise readable public repos or look like a stale login.
-      // Cache the two sources separately so failed installation discovery is
-      // retried without caching a degraded combined list for another minute.
+      // Installations only deduplicate the public picker: their failure must not block readable
+      // public repos or look like a stale login. Cached apart so a failure is retried, not cached.
       const [userRepos, installedRepos] = await Promise.all([
         this.read(key, () => listUserRepos(token)),
         installed().catch((err: unknown) => {

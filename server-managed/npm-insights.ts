@@ -1,16 +1,6 @@
-// Figures and advisories for the npm package viewer's Overview, beside a
-// version's files (npm-packages.ts, npm-loads.ts): the package's downloads
-// over the last year, from npm's public downloads API; its GitHub
-// repository's stars, forks and open issues; and its advisories across every
-// published version, as `npm audit` has them and as its repository publishes
-// them on GitHub, asked as bundle advisories ask (bundle-advisories.ts); and
-// Socket's scores and alerts for a version. All of it is public: npm is asked
-// without the server's token, Socket only about a version npm answers for
-// without one (http.ts), and a repository's figures, tags and advisories are
-// asked for, and kept, only where GitHub says it is public. Each
-// answer is kept for an hour, a failure not at all; the reader's access to
-// the package is checked on every request before any of it is answered
-// (http.ts handleNpm).
+// Downloads, GitHub figures, advisories and Socket's report for the npm package viewer's Overview.
+// All of it is public: npm and Socket are asked without the server's token, and a repository's
+// figures, tags and advisories only where GitHub says it is public. Kept an hour; failures not at all.
 import type { Advisory, CacheStore } from '@preventive/upstream/advisories.js'
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
 import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
@@ -64,7 +54,6 @@ async function askDownloadRange(range: string, name: string): Promise<NpmDownloa
   return json === null ? null : readDownloads(json)
 }
 
-// One package's downloads as npm's range API gives them.
 function readDownloads(json: unknown): NpmDownloads {
   if (!plainObject(json) || !isDay(json['start']) || !isDay(json['end']) || !Array.isArray(json['downloads'])) throw new NpmPackageError(502, 'upstream-invalid')
   const start = Date.parse(json['start'])
@@ -96,11 +85,9 @@ const SOCKET_SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, mid
 const SOCKET_ALERTS = 50
 const SOCKET_NOTE_CHARS = 4000
 
-// Socket's report on a version: its scores, each 0 to 1 (null where Socket
-// gave none), and the alerts it raises, such as malware, most severe first,
-// each with the file it was found in, by its path in the package (the
-// tarball's root left out, as the package's files have it), where it names
-// one, and Socket's note on it.
+// Socket's scores, each 0 to 1 (null where it gave none), and its alerts, such as malware, most
+// severe first, each with the file it was found in by its path in the package (the tarball's root
+// left out), and Socket's note on it.
 export interface NpmSocketAlert { type: string; severity: string; category: string | null; file: string | null; note: string | null }
 export interface NpmSocketReport { scores: Record<typeof SOCKET_SCORES[number], number> | null; alerts: NpmSocketAlert[] }
 
@@ -191,14 +178,9 @@ async function countOpenPulls(repo: string, token: string | null): Promise<numbe
 // won't follow, anywhere but to the repository by its id, or a second.
 const NONE = new Set([301, 302, 307, 308, 404])
 
-// What GitHub answers for `repo`, or where it was renamed or transferred, for
-// the repository it is now (its `full_name`), where it says it is public,
-// with the token it was asked with: `token`, or none where that is revoked.
-// Upstream follows GitHub's redirect for such a repository to it by its id
-// (`followRedirect`), once, with the same token. Null where GitHub has no such
-// repository to show, or it is not public; anything else fails, to be asked
-// again next time. Public is `visibility: 'public'`, as github-app.ts
-// requires: an internal repository answers `private: false`.
+// The repository GitHub answers for `repo` (following a rename or transfer), with the token that
+// answered: `token`, or none where it is revoked. Null where GitHub has none or it isn't public:
+// `visibility: 'public'`, as github-app.ts requires, since an internal one answers `private: false`.
 async function publicRepo(repo: string, token: string | null): Promise<{ json: Record<string, unknown> & { full_name: string }; auth: string | null } | null> {
   const ask = (auth: string | null) => createClient({ token: auth, userAgent: USER_AGENT }).getRepo({ repo, followRedirect: true }) as Promise<unknown>
   let auth = token, json: unknown
@@ -275,11 +257,9 @@ async function askTags(repo: string, sha: string, version: string, token: string
 const commitTags = kept<string[] | null>(500, tags => tags !== null)
 const tagsKey = (repo: string, sha: string, version: string) => `${repo.toLowerCase()}\0${sha}\0${version}`
 
-// The tags of a public repository (owner/name) that point to `sha`, a
-// version's publish commit, among those naming its `version` (`v1.2.3`,
-// `pkg@1.2.3`, …), as GitHub's GraphQL API finds them by name. GraphQL needs
-// a token: the reader's own (`githubToken`, asked for only where the tags
-// aren't kept), where they have one; without, none are asked.
+// The tags of a public repository that point to `sha`, a version's publish commit, among those
+// GitHub's GraphQL API finds by `version` (`v1.2.3`, `pkg@1.2.3`, …). GraphQL needs a token: the
+// reader's own, asked for only where the tags aren't kept; without one, none are asked.
 export async function npmCommitTags(repo: string, sha: string, version: string, githubToken: () => Promise<string | null>): Promise<string[]> {
   return await commitTags(tagsKey(repo, sha, version), async () => {
     const token = await githubToken()
@@ -287,20 +267,16 @@ export async function npmCommitTags(repo: string, sha: string, version: string, 
   }) ?? []
 }
 
-// An advisory on the package, with the versions it covers as their indexes in
-// the list it was asked with: npm's (`registry`), or one its repository
-// publishes on GitHub before GitHub reviews it into npm's (`repository`); its
-// text (markdown) where its source has one; `malware` where upstream tells it
-// is of malware, any of its rows.
+// An advisory on the package, `affected` the indexes of the versions it covers in the list asked:
+// npm's (`registry`), or one its repository publishes before GitHub reviews it into npm's
+// (`repository`); `details` is markdown.
 export interface NpmAdvisory {
   id: string; source: Advisory['source']; ghsa?: string; url?: string; title?: string; severity?: string; cvss?: number; cwe: string[]; range?: string
   details?: string; malware?: true; affected: number[]
 }
 
-// `versions` those `affected` indexes; `repository` false where the
-// repository's advisories could not be had (GitHub refusing, its rate limit
-// spent), leaving npm's alone; `keptAt`, where GitHub couldn't give them but
-// their listing was kept before, however long ago, when it was.
+// `repository` false where the repository's advisories could not be had, leaving npm's alone;
+// `keptAt` when their listing was kept, where GitHub couldn't give them but one was kept before.
 export interface NpmAdvisoryList { versions: string[]; advisories: NpmAdvisory[]; repository: boolean; keptAt?: string }
 
 export interface NpmAdvisoryOptions {
@@ -321,12 +297,9 @@ async function askAdvisories(name: string, versions: string[], { githubToken, re
   // Every version upstream takes, as it checks each one it is asked about.
   const asked = versions.filter(version => isExactVersion(version))
   if (asked.length === 0) return { versions, advisories: [], repository: true }
-  // Its repository's own advisories are asked for only where GitHub says, now
-  // and not from an answer kept, that it is public, and that repository is the
-  // one asked, by the name GitHub gives it now where it was renamed or
-  // transferred: the list is kept for every reader of the package, and the
-  // reader's token could read a private repository's, or a listing of one
-  // kept for another reader.
+  // The repository's advisories are asked for only where GitHub says now, not from a kept answer,
+  // that it is public, by its current name: the list is kept for every reader of the package, and
+  // the reader's token could read a private repository's.
   let github: string | null = null, named: string | null = null, repository = true
   try {
     named = await repo()
@@ -340,14 +313,9 @@ async function askAdvisories(name: string, versions: string[], { githubToken, re
     return fetchBundleAdvisories(packages, signal, { debug, repoAdvisories: listed !== null, details: true, ...client, cache: store(signal) })
   }
   let result = repository ? await ask(github, cache, { githubToken: github === null ? null : await githubToken() }) : null
-  // Where GitHub can't say whether it is public, or refuses its listing, its
-  // listing as last kept is taken instead, however old (lastListing), as
-  // audits take a kept listing for any reader: only public repositories
-  // publish advisories (upstream-cache.ts). GitHub is asked nothing for it:
-  // upstream asks for a listing only once npm has answered, and where it
-  // won't take the kept one, which leaves npm's alone, as where none is kept.
-  // An audit failing otherwise is npm's, not asked a third time. Neither list
-  // is kept, so GitHub is asked again next time.
+  // Where GitHub can't say whether it is public, or refuses its listing, the listing last kept is
+  // taken instead, however old, with GitHub asked nothing (only public repositories publish
+  // advisories); failing that, npm's alone. Neither list is kept, so GitHub is asked again next time.
   let keptAt: string | undefined
   if (result === null || (result.status !== 200 && github !== null)) {
     const unreached = github ?? named
@@ -369,16 +337,9 @@ async function askAdvisories(name: string, versions: string[], { githubToken, re
   return { versions, repository, ...keptAt && { keptAt }, advisories: mergedAdvisories(result.body, versions) }
 }
 
-// Upstream's advisories as NpmAdvisory tells them, those covering none of
-// `versions` left out, the worst first. npm's registry answers an advisory
-// once a range it covers, and upstream answers the versions OSV's record of
-// it, or its repository, covers beyond npm's under the same id, in a row of
-// their own (as hermes-engine's GHSA-f5x2-xv93-4p23: npm's `<=0.4.3`, OSV's
-// fixed in 0.5.2): here it is one row, the first's (npm's, then OSV's, then
-// the repository's, as upstream orders them) with what it lacks taken from
-// the rest, its ranges joined as semver joins them, the versions and CWEs
-// they cover together, and the worst severity and highest score of them: a
-// version only the repository reports keeps the severity it gives.
+// Upstream answers an advisory in a row per source (npm's, then OSV's, then the repository's) under
+// one id: merged into the first, with what it lacks from the rest, ranges, versions and CWEs joined,
+// and the worst severity and highest score. Advisories covering none of `versions` are left out.
 function mergedAdvisories(rows: Advisory[], versions: string[]): NpmAdvisory[] {
   const index = new Map(versions.map((version, i) => [version, i]))
   const merged = new Map<string, NpmAdvisory>()
@@ -420,15 +381,9 @@ export function npmAdvisories(name: string, versions: string[], options: NpmAdvi
   return advisoryLists(key, () => askAdvisories(name, versions, options))
 }
 
-// What is kept about a version's package, each part as its own route answers
-// it (http.ts handleNpm), for the version's response to carry: its figures,
-// where those of the repository its latest version names are kept too; its
-// advisories, where kept for a version list that has this version; the tags
-// of its publish commit (`sha`, in `repo`, the repository it names);
-// Socket's report on it; and npm's provenance for it (npm-provenance.ts).
-// Nothing is asked for: what isn't kept is left out, for the viewer to ask
-// for. A private package's name never leaves for Socket, so its report is
-// none, nor is it asked for provenance.
+// What is already kept about a version's package, each part as its own route answers it, for the
+// version's response to carry; nothing is asked for. A private package's name never leaves for
+// Socket or provenance, so those are null for it.
 export interface NpmKnown {
   stats?: { name: string; downloads: NpmDownloads | null; github: NpmGithubStats | null }
   advisories?: { name: string } & NpmAdvisoryList

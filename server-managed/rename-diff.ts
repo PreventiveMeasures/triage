@@ -1,18 +1,6 @@
-// Compare's diff of a JavaScript file minified on both sides with the names a
-// minifier renamed alike hidden (GET /api/bundles/:id/rename-diff, GET
-// /api/npm/rename-diff): both sides pretty-printed, as the pretty-print toggle
-// has them (pretty-print.ts), then diffed by @preventive/compare's
-// renamedDiffs in a worker, off the event loop and two at a time per process,
-// with whitespace changes shown and hidden both. Answered as Brotli-encoded
-// JSON, `{ before, blocks, reason, reads, assumed, marks, ignoringWhitespace }`
-// (rename-diff-worker.js), the two files' hashes, `hash` and `otherHash`, and
-// those of the two copies diffed, `prettyHash` and `otherPrettyHash`, which
-// the viewer checks are those it asked about and draws: one file's asked for
-// by both its sides' paths and hashes, or every pair a comparison's viewer
-// diffs so, a line each (renamedPairs). The last few answers are kept in
-// memory by both files' hashes, a private npm version's never, each side read
-// again through the pretty-print cache first, which checks that its source
-// holds a file of that hash. Access is the caller's to check.
+// Compare's diff of a JavaScript file minified on both sides, with the names a minifier renamed
+// alike hidden: both sides pretty-printed, then diffed in a worker off the event loop. Answers carry
+// the files' and the diffed copies' hashes for the viewer to check. Access is the caller's to check.
 import { Buffer } from 'node:buffer'
 import { promisify } from 'node:util'
 import { brotliDecompress } from 'node:zlib'
@@ -72,10 +60,8 @@ const workers = workerTurns({ what: 'rename diff', active: MAX_ACTIVE_DIFFS, wai
 const kept = new Map<string, Buffer>()
 const pending = new Map<string, Promise<Buffer>>()
 
-// Whether a worker's answer is one as rename-diff-worker.js gives it, its
-// blocks taking the old side it answered to the new one asked of, whitespace
-// changes shown and hidden: checked again here, apart from the worker, as an
-// answer that is not would hide a change.
+// Whether a worker's answer is well-formed and its blocks take the old side to the new one,
+// checked here apart from the worker, as an answer that does not would hide a change.
 function answers(diff: unknown, original: string, after: string): diff is RenameDiff {
   const { before, blocks, reason, reads, assumed, marks, ignoringWhitespace } = (diff ?? {}) as Partial<RenameDiff>
   const strings = (list: unknown) => Array.isArray(list) && list.every(item => typeof item === 'string')
@@ -129,10 +115,9 @@ async function encoded(diff: RenameDiff, { base, other }: RenameDiffRequest, [be
   return encodeBrotli(Buffer.from(JSON.stringify({ ...diff, hash: base.hash, otherHash: other.hash, prettyHash, otherPrettyHash })))
 }
 
-// The answer for the two files a request names, Brotli-encoded, `texts`
-// reading both sides pretty-printed (and so checking each is its source's):
-// kept by their hashes where `keep`, readers asking for one meanwhile sharing
-// it. A minute for it, its wait for a worker included.
+// The Brotli-encoded answer for the two files a request names, `texts` reading both sides
+// pretty-printed (checking each is its source's); kept by their hashes where `keep`, readers
+// asking meanwhile sharing it.
 export async function renameDiffOf(request: RenameDiffRequest, texts: () => Promise<[string, string]>, keep = true): Promise<OpenedBlob> {
   return opened(await answerOf(request, texts, keep))
 }
@@ -141,10 +126,8 @@ export async function renameDiffOf(request: RenameDiffRequest, texts: () => Prom
 // only where no answer is kept or on its way; others are read first, as
 // reading them checks they are.
 async function answerOf(request: RenameDiffRequest, texts: () => Promise<[string, string]>, keep: boolean, verified = false): Promise<Buffer> {
-  // Sides not kept are formatted again for each diff (pretty-print.ts), so
-  // they are read in its turn: the files a Diff view asks for at once wait
-  // here rather than being refused by the formats running. Within its minute
-  // too, its turn not held past it by a version's files still downloading.
+  // Sides not kept are formatted again for each diff, so they are read in its turn: files a Diff
+  // view asks for at once wait here rather than being refused, within the same deadline.
   if (!keep) {
     const deadline = Date.now() + DIFF_TIMEOUT_MS
     let sides: [string, string] = ['', '']
@@ -182,20 +165,14 @@ async function answerOf(request: RenameDiffRequest, texts: () => Promise<[string
 
 const decompress = promisify(brotliDecompress)
 
-// What a minifier renames, by its path's extension.
-const renamable = ({ extension }: PrettyRequest) => RENAMABLE.has(extension)
-
 // One of a comparison's pairs of files (renamedPairs), its sides named as a
 // request names them, with its answer as renameDiffOf sends it, or why it has
 // none, as a PrettyError tells it.
 export type RenamedLine = { path: string; hash: string; otherPath: string; otherHash: string } & (Partial<RenameDiff> | { error: string; status: number })
 
-// The files that changed between a comparison's two sides, as its viewer
-// pairs them (ui/view/bundle-comparison.js prepareComparison): at one path as
-// the other side lays them out, or renamed within a package, as the bundles
-// record their packages; every file there, those that can be formatted by
-// their texts and the rest by their hashes. A file the viewer pairs otherwise
-// (its files are its resources too) it asks about alone.
+// The files that changed between a comparison's two sides, paired as its viewer pairs them
+// (ui/view/bundle-comparison.js prepareComparison): formattable ones by their texts, the rest by
+// their hashes. A file the viewer pairs otherwise it asks about alone.
 export function comparedFiles(sides: readonly [ComparedSide, ComparedSide]) {
   const [olds, news] = sides.map(({ files, hashes }) => {
     const texts = new Map(files.map(file => [file.path, file.text]))
@@ -206,18 +183,15 @@ export function comparedFiles(sides: readonly [ComparedSide, ComparedSide]) {
   return computeBundleDiff(olds, news, path => bundlePkgOf(path, { packageDir: packageDirs?.get(path) }), layout).files
 }
 
-// The pairs of JavaScript files minified on both sides that changed between a
-// comparison's two sides, paired as its viewer pairs them (comparedFiles),
-// each diffed as renameDiffOf diffs it, from both sides' copies, kept or
-// made, as they are iterated: in path order, one after another, leaving a
-// worker to the files a viewer asks for alone (a pair it reads otherwise, one
-// it shows first).
+// The changed pairs of minified JavaScript files between a comparison's sides (comparedFiles),
+// diffed lazily in path order, one at a time, leaving a worker free for files a viewer asks
+// about alone.
 export function renamedPairs([base, other]: readonly [ComparedSide, ComparedSide], keep = true): AsyncGenerator<RenamedLine> {
   const formattable = ({ files }: ComparedSide) => new Map(files.map(file => [file.path, file]))
   const [olds, news] = [formattable(base), formattable(other)]
   const pairs = comparedFiles([base, other]).changed.flatMap(({ path, basePath = path }) => {
     const [from, to] = [olds.get(basePath), news.get(path)]
-    return from && to && from.hash !== to.hash && [from, to].every(file => renamable(file) && needsPrettyPrint(file.path, file.text)) ? [[from, to] as const] : []
+    return from && to && from.hash !== to.hash && [from, to].every(file => RENAMABLE.has(file.extension) && needsPrettyPrint(file.path, file.text)) ? [[from, to] as const] : []
   }).toSorted(([, a], [, b]) => pathOrder(a.path, b.path))
   return (async function* () {
     for (const [from, to] of pairs) {

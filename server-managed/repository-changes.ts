@@ -1,15 +1,6 @@
-// The files each commit changes, as the code viewer's Replay plays them
-// (GET /api/admin/repositories/changes), as `git log --name-status` lists
-// them: each file's path and whether the commit added (`A`), modified (`M`),
-// removed (`D`) or renamed (`R`, with the path it had) it, as GitHub's REST
-// API lists a commit's files (GET /repos/:owner/:repo/commits/:sha), a
-// page of FILES_PAGE at a time, as many as MAX_FILES, `more` where it had
-// more. What a commit changes never changes, so each is kept by the commit
-// (`kept`), whole, read of GitHub once; what a reader is answered, only the
-// files within the directory they asked of (changesWithin). And the files a
-// commit holds, which Replay starts from (GET /api/admin/repositories/tree),
-// as GitHub lists its tree at once (repositoryTree), kept as well.
-
+// The files each commit changes, as the code viewer's Replay plays them, as `git log --name-status`
+// lists them; and the files a commit holds, which Replay starts from (repositoryTree). Neither ever
+// changes, so each is kept by the commit, read of GitHub once.
 import { GithubApiError } from './github-errors.ts'
 import { githubJson, repoApi } from './github-requests.ts'
 import { SHA } from './github-values.ts'
@@ -113,20 +104,9 @@ export async function repositoryChanges(fullName: string, token: string | null, 
   return new Map(asked.map(sha => [sha, found.get(sha) ?? null]))
 }
 
-// The files a commit (or a tree) holds, as many as MAX_TREE_FILES, each by its path and
-// its bytes (`sizes`, in the same order), as
-// GitHub lists its tree and every tree under it at once
-// (GET /repos/:owner/:repo/git/trees/:tree?recursive=1); where GitHub cuts
-// that listing short (past 100,000 entries or 7 MB, as a large repository's
-// is), as GitHub advises: the tree's own entries listed alone, and each tree
-// in it read so in turn, as many at once as TREES_PARALLEL (treeByTrees).
-// Its blobs, not its directories nor submodules, sorted by path; past
-// MAX_TREE_FILES those nearest its root of those read, `cut` where some are
-// left out: more files than MAX_TREE_FILES, a tree's own entries cut short,
-// or more trees to read than MAX_TREE_READS.
-// Null for a commit GitHub has none of. Kept by the commit and the rules it
-// is read by (TREES_READ), a tree kept by older ones (without sizes, the
-// last) read again.
+// The blobs a commit (or a tree) holds, sorted by path, with their bytes (`sizes`, in the same order):
+// past MAX_TREE_FILES those nearest its root, `cut` where some are left out. Null for a commit GitHub
+// has none of. Kept by the commit and TREES_READ, the rules it is read by: bump it to read trees again.
 export const MAX_TREE_FILES = 75_000
 export const TREES_READ = 3
 const MAX_TREE_READS = 400
@@ -182,15 +162,9 @@ function blobsOf(entries: TreeEntry[], prefix: string, files: Blob[]) {
   }
 }
 
-// The files under the commit's tree, `commit`, onto `files`, its trees read
-// a round at a time, those nearest the root first: its own entries, then
-// each tree in it whole, or, where that is cut short, alone in turn, and so
-// on. Each round read whole, whatever answers first, but for trees no file
-// of which could be kept: as deep as, or deeper than, the files nearest the
-// root, as many as MAX_TREE_FILES, of those read (files of a tree are at
-// least a level deeper than it is). As many trees read in all as
-// MAX_TREE_READS, those of a round first in its order. Whether some were
-// left out.
+// Where GitHub cuts a recursive listing short (past 100,000 entries or 7 MB), the files under `commit`
+// onto `files`, trees read a level at a time as GitHub advises, nearest the root first, skipping those
+// too deep for any file to be kept, MAX_TREE_READS in all. Whether some were left out.
 async function treeByTrees(commit: string, listing: TreeListing, files: Blob[]): Promise<boolean> {
   let cut = false, reads = 1, round = [{ tree: commit, prefix: '', recursive: false }]
   const atDepth: number[] = []
@@ -234,11 +208,9 @@ async function treeByTrees(commit: string, listing: TreeListing, files: Blob[]):
   return cut
 }
 
-// The files commit `commit` holds within the directory `path` ('' the whole
-// repository), as repositoryTree reads them: its whole tree's within it; where
-// that is cut short, some of the directory's perhaps among those left out,
-// the directory's own tree read so (directoryTree), kept by its id, the files
-// nearest it kept. Null for a commit GitHub has none of.
+// The files commit `commit` holds within the directory `path` ('' the whole repository): its whole
+// tree's within it, or, where that is cut short, the directory's own tree read so (kept by its id).
+// Null for a commit GitHub has none of.
 export async function directoryFiles(fullName: string, token: string | null, commit: string, path: string, kept: TreeStore,
   fetchImpl: typeof fetch = globalThis.fetch): Promise<CommitTree | null> {
   const whole = await repositoryTree(fullName, token, commit, kept, fetchImpl)

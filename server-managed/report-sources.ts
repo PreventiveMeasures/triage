@@ -40,13 +40,7 @@ function sourceCacheFilename(report: ReportRecord, bundle: ManagedBundle, permis
 // Match the report's spelling exactly, then an unambiguous path suffix. Never
 // guess between duplicate basenames or treat a bundle path as a disk pathname.
 function selectSources(sourcePaths: Set<string>, sources: Map<string, string>) {
-  const byBasename = new Map<string, string[]>()
-  for (const file of sources.keys()) {
-    const basename = file.split('/').at(-1)!
-    const candidates = byBasename.get(basename) ?? []
-    candidates.push(file)
-    byBasename.set(basename, candidates)
-  }
+  const byBasename = Map.groupBy(sources.keys(), file => file.split('/').at(-1)!)
   const files = new Map<string, string>(), paths = new Map<string, string>()
   function add(path: unknown) {
     if (typeof path !== 'string' || !path || paths.has(path)) return
@@ -92,10 +86,9 @@ async function oursFor(db: ManagedDb, repo: { github: string | null }): Promise<
   return ourRepoSlugs([...await ourRepositoryNames(db), repo.github])
 }
 
-// Immutable report hashes share a derivative across duplicate uploads. Bundle
-// identity and visibility are part of the key: a broader viewer's sources must
-// never populate a restricted response. Group derivatives by hash and filename
-// format so each format's permissions can be removed after its last deletion.
+// Immutable report hashes share a derivative across duplicate uploads. Bundle identity and
+// visibility are part of the key: a broader viewer's sources must never populate a restricted
+// response. Grouped by hash and filename format so each can be removed after its last deletion.
 export function createReportSourcesCache(storage: CacheStorage, db: ManagedDb, reports: BlobStore, bundles: BundleStore, sourcemapEdges?: SourcemapEdges) {
   const pending = new Map<string, { reportId: string; job: Promise<boolean> }>()
   const enqueue = inTurns(1)
@@ -158,8 +151,7 @@ export function createReportSourcesCache(storage: CacheStorage, db: ManagedDb, r
       try { return { ...await storage.open(target), repo } }
       catch (error) { if (!(error instanceof CacheMissError)) throw error }
       if (!(await ensure(target, report, bundle, permissions, repo, sourcePaths))) return null
-      const opened = await storage.open(target)
-      return { ...opened, repo }
+      return { ...await storage.open(target), repo }
     },
     async deleteBundle(id: string) {
       const prefix = `${bundleDirectory(id)}/`

@@ -1,19 +1,6 @@
-// The lines a version of a package changes against another, or against none,
-// its whole package's (GET /api/npm/delta), as a list of versions wanting
-// reviews tells them beside each: added and removed (`additions`,
-// `deletions`), as git's --numstat counts them, of their text files, a
-// renamed one diffed with what it was; each file's fewest as Compare can
-// draw it (`best`); and whether a binary file, which they count none of,
-// was added, removed or changed (`binary`), one moved as it was not. Worked
-// out in a worker, off the event loop, as many at once per process as
-// MAX_ACTIVE, both sides' files read together only once their turn has come,
-// those waiting past MAX_WAITING refused, each waiting a minute at most and
-// counting in a minute at most; one asked again meanwhile sharing the
-// first's; and kept by both sides' integrities, in this instance and beyond
-// it (`kept`), what a version holds never changing, but for one whose copies
-// weren't all printed in time (`partial`). Its pretty-printed copies are
-// Compare's, read and kept as Compare keeps them (`copies`). Access is the
-// caller's to check.
+// The lines a version of a package changes against another, or none (GET /api/npm/delta): text files'
+// additions and deletions as git's --numstat counts them, each file's fewest as Compare can draw it
+// (`best`), and whether a binary file changed. Worked out in a worker. Access is the caller's to check.
 import { createHash } from 'node:crypto'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
@@ -125,10 +112,8 @@ type Side = { integrity: string; files: () => Promise<NpmPackageFile[]>; copies?
 // A delta's key: the integrities of the version it is against, or none, and of the version; and, against one, whether
 // they are `alike`, two unpatched versions of one package, as Compare proves types and prints code of those alone.
 export const deltaKey = (base: string | null, other: string, alike = true) => `${COUNTING}\0${base !== null && !alike ? 'apart\0' : ''}${base ?? '(empty)'}\0${other}`
-// The same of two public versions by their names and versions (`(empty)`
-// for none), as npm never gives one other files, the first as the pnpm patch
-// `patchHash` names changes it where one does, whose hash names its text:
-// its key in npmVersionDeltaStore.
+// The same of two public versions by their names and versions (`(empty)` for none), as npm never
+// gives one other files; the first as the pnpm patch `patchHash` names changes it, where one does.
 export const versionDeltaKey = (name: string, version: string, otherName: string, otherVersion: string, patchHash: string | null = null) =>
   `${COUNTING}\0${name}@${version}\0${otherVersion === '(empty)' ? '(empty)' : `${otherName}@${otherVersion}`}${patchHash === null ? '' : `\0patch:${patchHash}`}`
 // Those of `keys` (versionDeltaKey) kept, by key, as of `now`: one kept past
@@ -142,11 +127,9 @@ export async function keptVersionDeltas(keys: string[], kept: KeptStore<NpmDelta
   return found
 }
 
-// The delta of `other` (its integrity, and how to read its files) against
-// `base`, or none, as held, else shared with one asked before it, else
-// looked for where it is kept, else worked out and kept: shared from before
-// it is looked for, lest those asked together each look, find none, and work
-// it out. `alike` as deltaKey has it.
+// The delta of `other` against `base`, or none: held, else shared with one asked before it, else
+// kept, else worked out and kept. Shared from before it is looked for, lest those asked together
+// each look, find none, and work it out.
 export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelta> | null = null, alike = true): Promise<NpmDelta> {
   const key = deltaKey(base?.integrity ?? null, other.integrity, alike)
   const known = deltas.get(key)
@@ -209,19 +192,9 @@ async function worked(key: string, base: Side | null, other: Side, kept: KeptSto
   return delta
 }
 
-// The lines the versions wanting reviews of `answers` (dependencies'
-// answers: pull requests', default branches', bundles') change, as their rows
-// show them (reviewBase), against a version of their package or another's,
-// a patched one's as its patch changes it, where they are counted already:
-// kept by their names (npmVersionDeltaStore, and privateVersionDeltaStore of
-// private ones, as their readers read what the repository locks), else, of
-// public versions npm answered for in a day (npmVersionStore), by their
-// integrities, as npmDelta keys them, then kept by their names too. Only
-// those `answers` list are told, of repositories their reader reads whole,
-// whose lockfiles name them. `[name, version,
-// base, delta]` each, or, of one patched or against another package's
-// version, `[name, version, base, patchHash, baseName, delta]`
-// (npm-delta.js seedNpmDeltas); none counted here, nor npm asked.
+// The lines the versions wanting reviews in `answers` change against their rows' bases (reviewBase),
+// where counted already: kept by their names, else by the integrities of public versions npm answered
+// for in a day. `[name, version, base, delta]` each, or `[name, version, base, patchHash, baseName, delta]`.
 type DeltaAsked = { name: string; version: string; base: string; baseName: string; patch: string | null }
 export async function countedDeltas(db: UpstreamCacheStore, answers: object[], debug = false): Promise<unknown[][]> {
   const asked = new Map<string, DeltaAsked>()

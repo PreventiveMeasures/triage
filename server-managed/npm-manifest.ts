@@ -1,7 +1,5 @@
-// What a published version's document tells of it as the npm viewer's
-// Overview shows it (npmManifest), and the fields of the document read for it
-// and for the version itself (npm-packages.ts readNpmVersion), the rest
-// stripped where it is kept (npmVersionFields).
+// What a published version's document tells of it as the npm viewer's Overview shows it
+// (npmManifest), and the fields of the document kept for it and the version (npmVersionFields).
 import publishers from '@preventive/publishers/npm.js'
 import { getRepo } from '@preventive/upstream/package.js'
 
@@ -37,10 +35,9 @@ function gitlabProject(repository: unknown): string | null {
   return project && !project.split('/').some(part => /^\.+$/u.test(part)) ? project : null
 }
 
-// The fields the Overview shows, in the shapes package.json gives them; each
-// left out where the document has none, or has another shape. A homepage that
-// leads only where its repository does (the repository, its directory there,
-// or its readme, npm's homepage where the package names none) is left out.
+// The fields the Overview shows, in the shapes package.json gives them; each left out where the
+// document has none, or has another shape. A homepage that leads only to its repository (or its
+// directory or readme there, npm's default homepage) is left out.
 export function npmManifest(json: Record<string, unknown>): Record<string, unknown> {
   const pick: Record<string, unknown> = {}
   for (const key of ['description', 'license', 'homepage', 'main', 'module', 'types', 'type', 'deprecated', 'gitHead']) {
@@ -67,8 +64,8 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   const known = [...new Set([publisher, account?.name])].filter(name => name && KNOWN_PUBLISHERS.has(name.toLowerCase()))
   if (known.length > 0) pick['knownAccounts'] = known
   if (Array.isArray(json['keywords'])) pick['keywords'] = json['keywords'].filter(item => typeof item === 'string').slice(0, 50)
-  if (typeof json['bin'] === 'string') pick['bin'] = { [String(json['name'])]: json['bin'] }
-  else if (stringRecord(json['bin'])) pick['bin'] = stringRecord(json['bin'])
+  const bin = typeof json['bin'] === 'string' ? { [String(json['name'])]: json['bin'] } : stringRecord(json['bin'])
+  if (bin) pick['bin'] = bin
   for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies', 'engines']) {
     const record = stringRecord(json[key])
     if (record && Object.keys(record).length > 0) pick[key] = record
@@ -95,10 +92,8 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   return pick
 }
 
-// Of a version's document, the fields readNpmVersion and npmManifest read,
-// of `dist` and `scripts` only theirs, and of a provenance statement only that
-// there is one: what is kept of it (npm-kept.ts), so that both read a kept one
-// as they read npm's.
+// What is kept of a version's document (npm-kept.ts): the fields readNpmVersion and npmManifest
+// read, of `dist` and `scripts` only theirs, and of a provenance statement only that there is one.
 const VERSION_FIELDS = ['name', 'version', 'description', 'license', 'homepage', 'main', 'module', 'types', 'type', 'deprecated', 'gitHead', 'author', '_npmUser',
   'maintainers', 'keywords', 'bin', 'dependencies', 'peerDependencies', 'optionalDependencies', 'engines', 'hasInstallScript', 'repository', 'bugs']
 const DIST_FIELDS = ['tarball', 'integrity', 'shasum', 'unpackedSize', 'fileCount']
