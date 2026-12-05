@@ -148,6 +148,7 @@ export function fetchTeamAnnotations(...args) { return call('fetchTeamAnnotation
 // Those of a team default to the one shown.
 export function fetchReportTriage(id, teamId = state.currentManagedTeam, options) { return call('fetchReportTriage', [id, teamId, options]) }
 export function fetchFixes(...args) { return call('fetchFixes', args) }
+export function fetchTeamProgress(...args) { return call('fetchTeamProgress', args) }
 export function fetchReportComments(id, teamId = state.currentManagedTeam, options) { return call('fetchReportComments', [id, teamId, options]) }
 export function saveReportComment(reportId, entry, csrfToken, teamId = state.currentManagedTeam) {
   return call('saveReportComment', [reportId, entry, csrfToken, teamId])

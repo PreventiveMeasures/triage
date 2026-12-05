@@ -1,4 +1,4 @@
-import type { GithubFixStatus, GithubIssueClosedReason } from '../common/github-pr.ts'
+import type { GithubFixRef, GithubFixStatus, GithubIssueClosedReason } from '../common/github-pr.ts'
 import type { ManagedSql } from './sql.ts'
 
 export interface GithubMetadata {
@@ -51,6 +51,11 @@ export interface GithubCommitStore {
 // A stable repository ID survives renames, as in the PR metadata keys.
 export function githubCommitKey(repoId: number, sha: string): string {
   return `${repoId}:${sha}`
+}
+
+// An issue's or pull request's metadata key, by its repository's stable ID.
+export function githubFixKey(repoId: number, kind: GithubFixRef['kind'], number: number): string {
+  return `${repoId}:${kind}:${number}`
 }
 
 // Successful GitHub reads are shared and retained without eviction. The stable

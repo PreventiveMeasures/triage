@@ -14,6 +14,9 @@
 //   DELETE /api/auth/profile/accounts/<id> → CSRF, unlinks a linked GitHub account | 401/403/404
 //   GET  /api/oauth/github/link  → 302 to GitHub to link another account (+ state cookie); the callback lands on /my/profile
 //   GET  /api/teams              → the current user's teams + their reports and bundles | 401
+//   GET  /api/teams/progress     → each of the user's teams' findings In progress and Fixed and the GitHub issues (open,
+//        closed) and pull requests (open, merged) linked to them, by their cached status, GitHub not asked; and all of them
+//        together, each counted once (team-progress.ts) | 401
 //   GET  /api/teams/<id>/fixes → PR/issue metadata from visible findings' stored Fix links
 //   GET  /api/teams/<id>/reports → all reports and links filtered through this team | 401/404
 //   GET  /api/teams/<id>/feed    → SSE notifications for visible triage and comments | 401/404
@@ -231,7 +234,8 @@ import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
-import { lookupFixes, storedFixUrls } from './github-pulls.ts'
+import { lookupFixes, storedFixUrls, workspaceFixUrls } from './github-pulls.ts'
+import { teamProgress } from './team-progress.ts'
 import { lookupIssueLinks } from './github-issue-links.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { IssueError, MAX_ISSUE_BODY_BYTES, createGithubIssue, parseIssueContext, prepareGithubIssue } from './github-issues.ts'
@@ -342,6 +346,7 @@ const BUNDLE_SET_REPO_PATH = '/api/admin/bundles/set-repo'
 const BUNDLE_SET_VISIBLE_PATH = '/api/admin/bundles/set-visible'
 const BUNDLE_PREFIX = '/api/admin/bundles/'
 const MY_TEAMS_PATH = '/api/teams'
+const MY_TEAM_PROGRESS_PATH = '/api/teams/progress'
 const MY_REPORT_PREFIX = '/api/reports/'
 const REPORT_QUERY_PATH = '/api/reports/query'
 const MY_REPORT_TRIAGE_SUFFIX = '/triage'
@@ -398,6 +403,15 @@ const MANAGED_DATA_PREFIXES = ['/api/admin', '/api/reports', '/api/bundles', '/a
 const VIEW_PREFIXES = [...MANAGED_DATA_PREFIXES, '/api/auth', '/api/oauth']
 const underPrefix = (path: string, prefixes: readonly string[]) => prefixes.some(prefix => path === prefix || path.startsWith(prefix + '/'))
 
+// GET /api/teams/progress: the landing's counts of the user's teams.
+async function handleTeamProgress(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
+  const snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
+  if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
+  // A team of no reports has no findings to count.
+  const teamIds = snapshot.teams.filter(team => team.reports.length > 0).map(team => team.id)
+  sendJson(res, 200, await teamProgress(deps.db, deps.reportStore, session.id, teamIds))
+}
+
 async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string, reportId: string | null): Promise<void> {
   const s = await readWorkspaceSession(res, deps, cookie, { handed: true })
   if (!s) return
@@ -409,7 +423,7 @@ async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, 
   const visibleIds = new Set(issues.map(issue => issue.findingId))
   // A saved issue's duplicate is read with it, as a kept redirect is followed:
   // its status even where only cached metadata can be shown.
-  const urls = [...new Set([...manualUrls, ...issues.flatMap(issue => [issue.issueUrl, issue.autoFixUrl, issue.duplicateOfUrl].filter(url => url !== null))])]
+  const urls = workspaceFixUrls(manualUrls, issues)
   await recheckTeam(deps.db, s.session.id, snapshot)
   const result = issues.length > 0
     ? await lookupIssueLinks(deps.config, deps.db, snapshot, urls, storedIssues.filter(issue => visibleIds.has(issue.findingId)))
@@ -6478,6 +6492,10 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     if (path === MY_TEAMS_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       await handleMyTeams(res, deps, workspaceSession!.session); return
+    }
+    if (path === MY_TEAM_PROGRESS_PATH) {
+      if (method !== 'GET') { send405(res, 'GET'); return }
+      await handleTeamProgress(res, deps, workspaceSession!.session); return
     }
     // Teams: list / create on the exact path; the link mutations are POST-only
     // action sub-paths (each carries its ids in the JSON body).

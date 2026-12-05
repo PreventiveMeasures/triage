@@ -169,6 +169,69 @@
   & .drop-prompt-intro { max-width: 52rem; }
 }
 
+/* All teams' progress, set in the heading as figures, not buttons: a kind
+   each, its name over its done of its total and those still open, over its
+   meter; one under another where narrow. */
+.managed-progress-totals {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 15rem)); gap: 1.25rem 2.5rem;
+  margin-top: 1.75rem;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.managed-progress-figure {
+  display: flex; flex-direction: column; gap: .5rem;
+  margin: 0;
+
+  & dt {
+    display: flex; align-items: center; gap: .4rem;
+    color: var(--muted);
+    font-size: .75rem; font-weight: 500; white-space: nowrap;
+  }
+  & dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: .625rem .75rem; margin: 0; }
+  & .managed-progress-meter { flex-basis: 100%; height: 6px; }
+}
+
+/* Its done, large, of its total, smaller, both muted but the done. */
+.managed-progress-value {
+  color: var(--muted);
+  font-size: .8125rem; font-weight: 500; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+
+  & b { color: var(--text); font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -.02em; }
+  & span { font-size: 1.125rem; letter-spacing: -.01em; }
+}
+
+.managed-progress-aside { margin-left: auto; color: var(--muted); font-size: .75rem; white-space: nowrap; }
+
+@container (width < 640px) {
+  .managed-progress-totals { grid-template-columns: minmax(0, 20rem); }
+}
+
+/* A kind's meter: its share done, in the color done is in its source,
+   triage's Fixed (toolbar.css) for findings, GitHub's closed and merged
+   for issues and pull requests, over a track a lighter step of it. */
+.managed-progress-meter {
+  --fill: var(--purple);
+
+  position: relative;
+  display: block; height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fill) 22%, transparent);
+  border-radius: 999px;
+
+  &::before {
+    content: ''; position: absolute; inset: 0 auto 0 0;
+    width: var(--done, 0%);
+    background: var(--fill);
+    border-radius: inherit;
+  }
+}
+
+[data-kind='findings'] .managed-progress-meter { --fill: var(--green); }
+
+:is(.managed-progress-figure, .managed-progress-item) svg { display: block; flex-shrink: 0; }
+
 .managed-team-list { display: grid; gap: .5rem; }
 
 /* The landing's cards: a team, a managed page, a workspace. */
@@ -261,7 +324,6 @@
 /* Its buttons: its other links and its main one, counting in a pill. */
 .managed-team-link,
 .managed-team-findings {
-  display: flex; align-items: center;
   color: var(--text);
   border: 1px solid var(--border);
   line-height: 1; white-space: nowrap;
@@ -283,7 +345,7 @@
 
 /* Its other links, muted till hovered. */
 .managed-team-link {
-  gap: .375rem;
+  display: flex; align-items: center; gap: .375rem;
   color: var(--muted);
   height: 1.625rem;
   padding: 0 .5rem;
@@ -295,26 +357,51 @@
   & .n { min-width: 1.125rem; margin-left: auto; padding: .125rem .35rem; font-size: .625rem; text-align: center; }
 }
 
-/* Its main button, its findings, centered at its end, set apart from its
-   other links: opened from anywhere on the card but those. */
+/* Its main button, its findings, at its end, set apart from its other
+   links: opened from anywhere on the card but those. As wide on every card,
+   its progress under its name and count where it was read, the chevron
+   beside both. As tall as the card's content and its links' columns,
+   reaching as they do into its padding, so the card is no taller for it. */
 .managed-team-findings {
-  gap: .45rem; flex-shrink: 0;
-  min-width: 10rem; height: 2.25rem;
-  margin-left: 1.9375rem;
-  padding: 0 .625rem 0 .875rem;
+  display: grid; grid-template-columns: auto 1fr auto; align-content: center; align-items: center; gap: 0 .45rem;
+  flex-shrink: 0; align-self: stretch;
+  width: 17.5rem;
+  margin-block: -.375rem; margin-left: 1.9375rem;
+  padding: .375rem .625rem .375rem .875rem;
   background: color-mix(in srgb, var(--text) 5%, var(--surface));
   border-radius: var(--ui-radius, 7px);
   font-size: .8125rem; font-weight: 600;
 
   &::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius, 10px); }
-  & .n { padding: .2rem .45rem; font-size: .6875rem; }
-  & svg { flex-shrink: 0; margin-left: auto; color: var(--muted); }
+  & > .n { justify-self: start; padding: .2rem .45rem; font-size: .6875rem; }
+  & > svg { grid-area: 1 / 3 / span 2; color: var(--muted); }
+}
+
+/* Its progress: a kind each, its icon, its meter and its done of its total,
+   on one line, apart by its margin, not a gap, so a button of none centers
+   its name as before. */
+.managed-team-progress {
+  display: flex; align-items: center; gap: .875rem;
+  grid-area: 2 / 1 / auto / span 2;
+  min-width: 0; overflow: hidden;
+  margin-top: .4375rem;
+  color: var(--muted);
+  font-size: .6875rem; font-weight: 500; line-height: 1.2;
+}
+
+.managed-progress-item {
+  display: inline-flex; align-items: center; gap: .3125rem;
+  white-space: nowrap;
+
+  & .managed-progress-meter { width: 1.25rem; flex-shrink: 0; }
+  & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 }
 
 /* Too narrow for its other links beside it, a card sets them in a row of
    their own under its name, its main button staying at its end. */
 @container (width < 820px) {
   .managed-team-card { flex-wrap: wrap; row-gap: .625rem; }
+  .managed-team-findings { flex: 1 1 15rem; width: auto; max-width: 20rem; }
   .managed-team-links { flex-wrap: wrap; order: 1; flex-basis: 100%; gap: .25rem; }
   .managed-team-stack { display: flex; gap: .25rem; min-width: 0; margin-block: 0; }
 }

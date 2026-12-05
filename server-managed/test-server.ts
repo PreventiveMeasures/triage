@@ -185,8 +185,10 @@ const reportMetadata = reportFixtures.map(({ content, ...metadata }) => ({
 }))
 
 // The IDs of a fixture report's findings, read as the managed server reads it.
-const findingIds = (report: { content: string; filename: string }) =>
-  (readManagedReport(report.content, report.filename).data.findings as { id: string }[]).map(finding => finding.id)
+const findingIds = (report: { content: string; filename: string }) => {
+  const { findings } = readManagedReport(report.content, report.filename).data
+  return Array.isArray(findings) ? (findings as { id: string }[]).map(finding => finding.id) : []
+}
 // A fixture report's repository, as the managed server answers it beside the report.
 const reportRepo = (report: { repoId: number | null; repoDirectory: string }) =>
   ({ github: repoById(report.repoId)?.fullName ?? null, directory: report.repoDirectory })
@@ -1695,6 +1697,24 @@ function appAvatarFixture(url: URL, method: string, res: ServerResponse): boolea
   return true
 }
 
+// The landing's counts (team-progress.ts) of the fixture's teams: their
+// findings In progress and Fixed by the in-memory triage, each once in the
+// total; and, as no GitHub is read, a few issues and pull requests a team.
+function fixtureProgress() {
+  const idsOf = (team: (typeof teamFixtures)[number]) => new Set(teamReportRefs(team).flatMap(ref => {
+    const report = reportById(ref.id)
+    return report ? findingIds(report) : []
+  }))
+  const progress = (ids: Set<string>, items: number) => {
+    const states = [...ids].map(id => triage.get(id)?.triage)
+    return { inprogress: states.filter(state => state === 'inprogress').length, fixed: states.filter(state => state === 'fixed').length,
+      issues: { open: items, closed: 2 * items }, pulls: { open: items, merged: 3 * items } }
+  }
+  const teams = teamFixtures.map((team, index) => ({ id: team.id, ids: idsOf(team), items: index % 3 }))
+  return { teams: Object.fromEntries(teams.map(team => [team.id, progress(team.ids, team.items)])),
+    total: progress(new Set(teams.flatMap(team => [...team.ids])), teams.reduce((sum, team) => sum + team.items, 0)) }
+}
+
 // The reads answered by their path alone, GET only.
 const READS = new Map<string, () => unknown>([
   ['/api/config', () => ({ mode: 'managed', managed: { loginPath: '/api/test/login', cookieName: 'managed_test_session' } })],
@@ -1705,6 +1725,7 @@ const READS = new Map<string, () => unknown>([
     const teams = currentTeams()
     return { teams, revision: teamCatalogRevision(teams) }
   }],
+  ['/api/teams/progress', fixtureProgress],
 ])
 
 function handle(req: IncomingMessage, res: ServerResponse): void {

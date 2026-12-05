@@ -272,6 +272,13 @@
     & .managed-team-card:active:has(:is(.managed-team-link, .managed-team-repositories):active):not(:disabled) {
       box-shadow: var(--w95-raised);
     }
+    /* A meter is a progress bar sunk into its panel, its share done blue. */
+    & .managed-progress-meter {
+      --fill: var(--w95-title);
+
+      background: #fff; border-radius: 0;
+      box-shadow: var(--w95-status);
+    }
     /* The default button: a black ring inside its bevel. */
     & :is(.drop-prompt-action, .npm-review-primary, .managed-team-findings) {
       box-shadow: var(--w95-default);

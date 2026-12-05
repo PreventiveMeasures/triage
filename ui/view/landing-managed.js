@@ -1,13 +1,18 @@
 import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { styleMap } from './style-map.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, PROGRESS_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
 import { managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from './managed-sidebar.js'
+import { landingTeamProgress } from './managed-team-progress.js'
 import { teamIcon } from './team-icon.js'
 
+// The landing's latest options, painted again as its teams' progress lands
+// or its loading deadline passes (`pendingLanding`).
+let landingOptions = null
 let pendingLanding = null
 
 // A card's link to `href`, whose route a plain click opens in place
@@ -17,7 +22,61 @@ const cardLink = (className, href, content, repo = nothing) => href
   ? html`<a class=${className} href=${href} draggable="false" data-team-card-link data-repository-name=${repo}>${content}</a>`
   : html`<span class=${className}>${content}</span>`
 
-const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
+const numberOf = count => count.toLocaleString()
+const countPill = count => count == null ? nothing : html` <span class="n">${numberOf(count)}</span>`
+
+// What a team's progress (fetchTeamProgress) counts, or all teams', each
+// kind its done of its total, the rest open: its findings Fixed of those In
+// progress or Fixed, and the issues closed and pull requests merged of those
+// linked to them, open or so. Each by its icon, its meter in its color:
+// triage's Fixed (toolbar.css), GitHub's closed and merged.
+const KINDS = [
+  { kind: 'findings', label: 'Findings', icon: PROGRESS_ICON_SVG, one: 'finding', doneWord: 'fixed', openWord: 'in progress',
+    counts: progress => [progress.fixed, progress.inprogress] },
+  { kind: 'issues', label: 'Issues', icon: ISSUE_ICON_SVG, one: 'issue', doneWord: 'closed', openWord: 'open',
+    counts: progress => [progress.issues.closed, progress.issues.open] },
+  { kind: 'pulls', label: 'Pull requests', icon: PULL_ICON_SVG, one: 'pull request', doneWord: 'merged', openWord: 'open',
+    counts: progress => [progress.pulls.merged, progress.pulls.open] },
+]
+// Each kind of `progress`, with its done, open and total.
+const kindsOf = progress => KINDS.map(kind => {
+  const [done, open] = kind.counts(progress)
+  return { ...kind, done, open, total: done + open }
+})
+// A kind's counts in words: "3 of 4 pull requests merged, 1 open".
+const described = ({ one, doneWord, openWord, done, open, total }) =>
+  `${numberOf(done)} of ${numberOf(total)} ${one}${total === 1 ? '' : 's'} ${doneWord}${open > 0 ? `, ${numberOf(open)} ${openWord}` : ''}`
+// Its meter: the share done, to a tenth of a percent, filled in its color
+// over a track of it.
+const meter = ({ done, total }) => html`<span class="managed-progress-meter" aria-hidden="true"
+  style=${styleMap({ '--done': `${total > 0 ? Math.round(1000 * done / total) / 10 : 0}%` })}></span>`
+
+// A team's progress, a line of its Findings button under its name, a kind
+// each it counts any of: its icon, its meter, and its done of its total,
+// told in full to a screen reader; none where it counts nothing.
+function teamProgressTemplate(progress) {
+  const kinds = progress ? kindsOf(progress).filter(kind => kind.total > 0) : []
+  if (kinds.length === 0) return nothing
+  return html`<span class="managed-team-progress">${kinds.map(kind =>
+    html`<span class="managed-progress-item" data-kind=${kind.kind}>${appMarkup(kind.icon)}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`)}</span>`
+}
+
+// All teams' progress, figures set in the landing's heading, not buttons:
+// a kind each, by its name, its done of its total and those open, over its
+// meter, every finding and item once however many teams share it.
+function progressTotalsTemplate(total) {
+  if (!total) return nothing
+  return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">${kindsOf(total).map(kind => html`
+    <dl class="managed-progress-figure" data-kind=${kind.kind}>
+      <dt>${appMarkup(kind.icon)}<span>${kind.label}</span></dt>
+      <dd>
+        <span class="managed-progress-value" aria-hidden="true"><b>${numberOf(kind.done)}</b>${kind.total > 0 ? html`<span> / ${numberOf(kind.total)}</span>` : nothing} ${kind.doneWord}</span>
+        ${kind.open > 0 ? html`<span class="managed-progress-aside" aria-hidden="true">${numberOf(kind.open)} ${kind.openWord}</span>` : nothing}
+        ${meter(kind)}
+        <span class="sr-only">${described(kind)}</span>
+      </dd>
+    </dl>`)}</div>`
+}
 
 const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
 
@@ -57,9 +116,10 @@ function teamLinks(team, session) {
 
 // A team's card: its name, over the repositories it covers; its lists and
 // its tools, each a column of the two where it has both; then its main
-// button, its findings, counted where its catalog counts them, opened from
-// anywhere on the card but its other links.
-function teamCardTemplate(team, teams, session) {
+// button, its findings, counted where its catalog counts them, over its
+// progress where it was read, opened from anywhere on the card but its
+// other links.
+function teamCardTemplate(team, teams, session, progress) {
   const { lists, tools } = teamLinks(team, session)
   const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
     teamPageHref(team, teams, link.page), html`${appMarkup(link.icon)}<span>${link.label}</span>${countPill(link.count)}`))}</div>` : nothing
@@ -70,7 +130,7 @@ function teamCardTemplate(team, teams, session) {
       ${teamRepositoriesTemplate(team, teams, session)}
     </div>
     ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
-    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${CHEVRON}`)}
+    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${teamProgressTemplate(progress)}${CHEVRON}`)}
   </div>`
 }
 
@@ -79,21 +139,23 @@ export function updateManagedLanding(options) {
   const landing = document.querySelector('#drop-zone')
   const slot = landing?.querySelector('.managed-landing')
   if (!slot) return
+  landingOptions = options
   const managed = serverMode === 'managed'
   // Session and initial team loading share one deadline, so quick responses
   // paint neither a login prompt nor an empty team landing in between.
   const waiting = managed && (session ? session.role !== 'none' && teamsPending : sessionPending)
-  if (!waiting) {
+  if (waiting) {
+    pendingLanding ??= { elapsed: false, timer: setTimeout(() => {
+      pendingLanding.elapsed = true
+      updateManagedLanding(landingOptions)
+    }, 1000) }
+  } else {
     clearTimeout(pendingLanding?.timer)
     pendingLanding = null
-  } else if (pendingLanding) pendingLanding.options = options
-  else {
-    pendingLanding = { options, elapsed: false, timer: setTimeout(() => {
-      pendingLanding.elapsed = true
-      updateManagedLanding(pendingLanding.options)
-    }, 1000) }
   }
   const deferLanding = waiting && !pendingLanding.elapsed
+  const progress = landingTeamProgress({ managed, session, teams, shown: !waiting && !landing.classList.contains('hidden') },
+    () => updateManagedLanding(landingOptions))
   landing.dataset.serverMode = managed ? 'managed' : 'local'
   landing.setAttribute('aria-label', managed ? deferLanding ? session ? 'Loading teams' : 'Loading session' : session?.role === 'none' ? 'No workspace access' : session ? 'Team findings' : 'Log in' : 'Drop reports here')
   const localCopy = landing.querySelector('.drop-local-copy')
@@ -125,10 +187,11 @@ export function updateManagedLanding(options) {
       <p class="drop-prompt-intro">${nonemptyTeams.length > 0
         ? 'Review the security findings shared with your account and turn them into clear next steps.'
         : 'Reports shared with your teams will appear here.'}</p>
+      ${nonemptyTeams.length > 0 ? progressTotalsTemplate(progress?.total) : nothing}
     </div>
     ${nonemptyTeams.length > 0 ? html`
       <nav class="managed-team-list" aria-label="Teams">
-        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session))}
+        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session, progress?.teams.get(team.id)))}
       </nav>
     ` : html`<p class="managed-landing-empty">No team reports are available yet.</p>`}
     <nav class="managed-content-links" aria-label="Content and activity">

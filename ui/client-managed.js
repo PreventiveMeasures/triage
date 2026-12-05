@@ -17,6 +17,7 @@ export async function loadWorkspaceImportPage() {
 export { openFindingHistoryDialog, openManagedIssueDialog, openManagedShareDialog } from './view/lazy-dialogs.js'
 export * from '../client/managed/session.js'
 export * from '../client/managed/profile.js'
+export { fetchTeamProgress } from '../client/managed/team-progress.js'
 export { watchTeamFeed } from '../client/managed/team-feed.js'
 export { fetchReport, fetchReports, fetchTeamReports, fetchTeamTrees } from './managed/report-data.js'
 export { fetchManagedLinkWorkspace } from './managed/deduplication-data.js'
