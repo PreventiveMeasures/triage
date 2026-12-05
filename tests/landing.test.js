@@ -258,14 +258,12 @@ test('managed landing counts each team\'s progress in its Findings button, each 
   const meter = String.raw`<span class="managed-progress-meter" aria-hidden="true"\s+style=--done: ([^>]*)><\/span>`
   // Each card's Findings button, its progress after its name: a kind each,
   // by its icon, its meter's share, the done of the total shown, and the
-  // same in words, told to screen readers and the tooltip.
+  // same in words, told to screen readers alone: no tooltip.
   const findings = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
     const button = /<a class=managed-team-findings[^>]*>([\s\S]*?)<\/a>/u.exec(card)[1]
-    const item = new RegExp(String.raw`<span class="managed-progress-item" data-kind=(\w+) data-tooltip=([^>]*)>(<svg[\s\S]*?<\/svg>)${meter}<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span><\/span>`, 'gu')
-    return [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1], [...button.matchAll(item)].map(([, kind, tooltip, svg, done, shown, told]) => {
-      assert.equal(tooltip, told)
-      return `${kind}: ${icons[svg]} ${done} ${shown} (${told})`
-    })]
+    const item = new RegExp(String.raw`<span class="managed-progress-item" data-kind=(\w+)>(<svg[\s\S]*?<\/svg>)${meter}<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span><\/span>`, 'gu')
+    return [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1], [...button.matchAll(item)].map(([, kind, svg, done, shown, told]) =>
+      `${kind}: ${icons[svg]} ${done} ${shown} (${told})`)]
   })
   // The heading's figures, a kind each: its icon and name, then its done of
   // its total and those open as shown, its meter's share, and in words.
@@ -293,6 +291,7 @@ test('managed landing counts each team\'s progress in its Findings button, each 
     ['Unread', []],
   ])
   assert.equal(cardOf('Busy').findings, 'Findings → /team/busy', 'its progress after its name and count')
+  assert.doesNotMatch(managedText(), /data-tooltip/u, 'no count has a tooltip')
   assert.match(managedText(), /<div class="managed-landing-hero">(?:(?!<\/div>\s*<nav)[\s\S])*<div class="managed-progress-totals" role="group"/u, 'the totals sit in the heading')
   assert.doesNotMatch(managedText(), /<(?:a|button)[^>]*>(?:(?!<\/(?:a|button)>)[\s\S])*managed-progress-figure/u, 'no total is a button or a link')
   assert.deepEqual(figures(), [

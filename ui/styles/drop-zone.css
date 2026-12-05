@@ -379,8 +379,7 @@
 }
 
 /* Its progress: a kind each, its icon, its meter and its done of its total,
-   on one line. Its counts sit above the button's reach, for their tooltips;
-   clicked, they open it. */
+   on one line. */
 .managed-team-progress {
   display: flex; align-items: center; gap: .875rem;
   grid-area: 2 / 1 / auto / span 2;
@@ -390,7 +389,6 @@
 }
 
 .managed-progress-item {
-  position: relative; z-index: 1;
   display: inline-flex; align-items: center; gap: .3125rem;
   white-space: nowrap;
 

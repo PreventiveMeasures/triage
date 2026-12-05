@@ -46,14 +46,13 @@ const meter = ([finished, unfinished]) => html`<span class="managed-progress-met
 
 // A team's progress, a line of its Findings button under its name, a kind
 // each it counts any of: its icon, its meter, and its done of its total,
-// told in full to a screen reader and in its tooltip; none where it counts
-// nothing.
+// told in full to a screen reader; none where it counts nothing.
 function teamProgressTemplate(progress) {
   const kinds = progress ? KINDS.filter(kind => kind.count(progress).some(count => count > 0)) : []
   if (kinds.length === 0) return nothing
   return html`<span class="managed-team-progress">${kinds.map(kind => {
     const counts = kind.count(progress), told = described(kind, counts)
-    return html`<span class="managed-progress-item" data-kind=${kind.kind} data-tooltip=${told}>${appMarkup(kind.icon)}${meter(counts)}<b aria-hidden="true">${numberOf(counts[0])}/${numberOf(counts[0] + counts[1])}</b><span class="sr-only">${told}</span></span>`
+    return html`<span class="managed-progress-item" data-kind=${kind.kind}>${appMarkup(kind.icon)}${meter(counts)}<b aria-hidden="true">${numberOf(counts[0])}/${numberOf(counts[0] + counts[1])}</b><span class="sr-only">${told}</span></span>`
   })}</span>`
 }
 
