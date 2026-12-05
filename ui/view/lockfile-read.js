@@ -97,9 +97,8 @@ function yarnProject(manifest) {
   }
 }
 
-// What npm 6's project asks for by its package.json (`manifest`, its text),
-// dev and optional included: each where npm finds it from the project, in
-// its node_modules, as a package or a link; null without one that reads.
+// What npm 6's project asks for, by its package.json: each where npm finds it
+// from the project; null without one that parses.
 function npmLegacyProject(manifest, packages, links) {
   if (typeof manifest !== 'string') return null
   let project
@@ -112,11 +111,8 @@ function npmLegacyProject(manifest, packages, links) {
   }))
 }
 
-// Yarn 4's yarn.lock, read with the root package.json's `resolutions`
-// (`manifest`, its text) and the catalogs of its `.yarnrc.yml` (`yarnrc`,
-// its text), as yarn reads it (server-managed/locked-packages.ts): each
-// workspace an importer, by its directory, a package's entry one node by its
-// first descriptor, as its descriptors share it.
+// Each workspace an importer by its directory, each entry a package keyed by
+// its first descriptor.
 async function yarn4(text, manifest, yarnrc) {
   const [{ parseYarn4Lockfile }, { parseYaml }] = await Promise.all([import('@preventive/lockfile/yarn4.js'), import('@preventive/lockfile/yaml.js')])
   const parsed = what => { try { return what() } catch { return null } }
@@ -155,11 +151,9 @@ function composerRequires(manifest, meeting) {
 // against ranges, as only what is locked is drawn.
 const READERS = {
   // A dependency npm finds nowhere, or one a package bundles, has no target.
-  // npm 6's (`lockfileVersion: 1`) has none of the project's, nor names a
-  // tarball's package or a repository's: the project asks for what its
-  // package.json does (`manifest`, its text), as npm finds each from it, or
-  // without one, what nothing else does (inferredProject); and each is named
-  // by its folder.
+  // npm 6's names neither what the project asks for, which its package.json
+  // does (else inferredProject), nor a tarball's or repository's package,
+  // named by its folder.
   async npm(text, manifest) {
     const { parseNpmLockfile } = await import('@preventive/lockfile/npm.js')
     const read = parseNpmLockfile(text, { checkVersions: false })
@@ -204,13 +198,12 @@ const READERS = {
     return read
   },
 
-  // Yarn 1's yarn.lock's importers come from the project's package.json
-  // (`manifest`, its text), which alone says what the project asks for;
-  // without one, or of a project with workspaces, whose package.json files
-  // aren't looked for, it has none.
+  // A yarn.lock's importers come from the project's package.json (`manifest`,
+  // its text), which alone says what the project asks for; without one, or of
+  // a project with workspaces, whose package.json files aren't looked for, it
+  // has none.
   async yarn(text, manifest, { yarnrc } = {}) {
-    // Yarn 2 and later write another format, which only the text tells apart:
-    // Yarn 4's is read (yarn4), an earlier one's refused.
+    // Yarn 2 and later write another format, which only the text tells apart.
     if (/^__metadata:/mu.test(text)) return await yarn4(text, manifest, yarnrc)
     const { parseYarn1Lockfile } = await import('@preventive/lockfile/yarn1.js')
     const project = yarnProject(manifest)
@@ -372,9 +365,9 @@ const READERS = {
 
 // A lockfile of `format` (lockfileFormat's), with the manifest beside it that
 // the format's project is named by, its text, where it has one
-// (lockfileManifest); a yarn.lock of Yarn 4 with the `.yarnrc.yml` beside it
-// too (`yarnrc`, its text), for its catalogs; and, with `env`, pnpm's env
-// document's packages. A format not read rejects, as a lockfile not read does.
+// (lockfileManifest), and Yarn 4's `.yarnrc.yml` (`yarnrc`); and, with `env`,
+// pnpm's env document's packages. A format not read rejects, as a lockfile
+// not read does.
 export async function readLockfile(format, text, { manifest, yarnrc, env = false } = {}) {
   if (!Object.hasOwn(READERS, format)) throw new TypeError(`readLockfile: ${format} lockfiles are not read`)
   return await READERS[format](text, manifest, { env, yarnrc })

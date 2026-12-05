@@ -3750,12 +3750,11 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
 
 // GET /api/admin/repositories/risk/lockfile?repoId=&commit=&path=: a lockfile
 // a risk scan reads (locked-packages.ts) at `commit`, for its page to show
-// what depends on a package in it: its text, and the package.json beside a
-// yarn.lock or npm 6's package-lock.json, which its reader there takes (null
-// for none), and beside Yarn 4's, its `.yarnrc.yml` too, for its catalogs
-// (`yarnrc`). For admins, or managers of the team it names (`team`, of whose
-// repositories and directories alone: riskRepository), with their own GitHub
-// access, as the scan reads the repository.
+// what depends on a package in it: its text, and what its reader there takes
+// beside it (null for none): a yarn.lock's or npm 6's package.json, and Yarn
+// 4's .yarnrc.yml (`yarnrc`). For admins, or managers of the team it names
+// (`team`, of whose repositories and directories alone: riskRepository), with
+// their own GitHub access, as the scan reads the repository.
 const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
 async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)

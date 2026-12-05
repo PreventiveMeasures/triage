@@ -176,8 +176,7 @@ const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lo
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
-// Yarn 1's, or Yarn 4's without its package.json files); development where
-// only devDependencies do. Malware's either way.
+// Yarn 1's); development where only devDependencies do. Malware's either way.
 const KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
 // Advisories of those, and of the actions and reusable workflows the
 // workflows use; all's of both.

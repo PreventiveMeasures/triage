@@ -36,8 +36,8 @@ const READ_FORMATS: ReadonlySet<LockfileFormat> = new Set(['npm', 'pnpm', 'yarn'
 // How long the source's `listings` and `lockfiles` are read for: what
 // GitHub has at a commit or a blob doesn't change, how it is read here may.
 export const SCAN_READ_KEPT_MS = 24 * 60 * 60_000
-// The lockfiles' reader, in the `sha` its reads are kept by: one kept by an
-// earlier reader, which refused npm 6's and Yarn 4's, is read again.
+// In what reads are kept by: bumped where lockfiles are read otherwise, so
+// earlier reads aren't reused (2: npm 6's and Yarn 4's, refused before).
 const LOCKFILE_READER = 2
 // How many of a repository's lockfiles are read at once: each one GitHub is
 // asked for where it isn't kept, then parsed.
@@ -155,12 +155,8 @@ async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key:
 }
 
 // A lockfile's line, its packages or why they couldn't be had: as kept by its
-// blob, else read from GitHub and kept; with the `sha` it is kept by, its
-// blob's and the reader's (LOCKFILE_READER), a yarn.lock's with its
-// package.json files' too (yarnManifests), which alone say what only
-// devDependencies need, and its `.yarnrc.yml`'s catalogs (yarnConfig), which
-// Yarn 4's `catalog:` ranges are read by: each of which changes while it may
-// not.
+// blob, else read from GitHub and kept; with the `sha` it is kept by, which
+// covers the reader and, of a yarn.lock, the files read beside it.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
   { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const

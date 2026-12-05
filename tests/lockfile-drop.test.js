@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import './_polyfills.js'
+import { yarn4CatalogLockfile } from './_yarn4-lockfiles.js'
 
 const { droppedLockfile, openDroppedLockfile, readDroppedLockfile } = await import('../ui/view/lockfile-drop.js')
 const { beginViewNavigation } = await import('../ui/view/view-navigation.js')
@@ -76,6 +77,22 @@ describe('readDroppedLockfile', () => {
     })
     assert.equal(read.status, 'ready', read.message)
     assert.deepEqual(read.lockfile.importers['.'], { version: '1.2.3', dependencies: ['ms@^2.0.0'] })
+  })
+
+  it('holds the .yarnrc.yml dropped beside a Yarn 4 yarn.lock, whose catalogs it is read by', async t => {
+    t.after(() => { state.bundleSourceLockfile = false })
+    const config = file('.yarnrc.yml', 'catalog:\n  left-pad: 1.3.0\n'), lock = file('yarn.lock', yarn4CatalogLockfile)
+    const manifest = file('package.json', JSON.stringify({ dependencies: { debug: '4.3.4', 'left-pad': 'catalog:' }, resolutions: { ms: '2.1.2' } }))
+    const dropped = droppedLockfile([config, manifest, lock], nameOf)
+    assert.deepEqual(dropped, { lockfile: lock, manifest, config, taken: new Set([lock, manifest, config]) })
+    assert.equal(droppedLockfile([file('pnpm-lock.yaml'), config], nameOf).config, undefined, 'none beside another lockfile')
+    const { details, name } = await readDroppedLockfile(dropped, nameOf)
+    state.bundleSourceLockfile = true
+    const read = await new Promise(resolve => {
+      const pending = viewedLockfile(details, name, bundleSourcesAsMap(details).get(name), bundleSourcesAsMap(details), () => resolve(pending))
+    })
+    assert.equal(read.status, 'ready', read.message)
+    assert.deepEqual(read.lockfile.importers['.'].dependencies, ['debug@npm:4.3.4', 'left-pad@npm:1.3.0'])
   })
 })
 

@@ -29,6 +29,9 @@ export function lockfileFormat(path) {
 // composer.json.
 const MANIFESTS = new Map([['yarn', 'package.json'], ['composer', 'composer.json']])
 export const lockfileManifest = format => MANIFESTS.get(format) ?? null
+// Yarn 4's .yarnrc.yml, whose catalogs its `catalog:` ranges need.
+const CONFIGS = new Map([['yarn', '.yarnrc.yml']])
+export const lockfileConfig = format => CONFIGS.get(format) ?? null
 
 // Lockfiles read, by bundle and path, the most recent last; a few kept, as a
 // large one's graph is large.
@@ -37,7 +40,7 @@ const reads = new Map()
 
 // A lockfile's read while the toggle is on, begun the first time it is
 // wanted, `notify` called once it ends; null while it is off. `sources` are
-// the bundle's files, where a lockfile finds its manifest (lockfileManifest).
+// the bundle's files, where a lockfile finds its manifest and config.
 export function viewedLockfile(details, path, content, sources, notify) {
   if (!state.bundleSourceLockfile) return null
   const format = lockfileFormat(path)
@@ -46,10 +49,10 @@ export function viewedLockfile(details, path, content, sources, notify) {
   const read = touch(reads, key, KEPT_READS, () => true, () => ({ status: 'loading' }))
   if (read.status === 'loading' && !read.started) {
     read.started = true
-    const manifestName = lockfileManifest(format)
-    const manifest = manifestName === null ? undefined : sources.get(`${path.slice(0, path.lastIndexOf('/') + 1)}${manifestName}`)
+    const beside = name => name === null ? undefined : sources.get(`${path.slice(0, path.lastIndexOf('/') + 1)}${name}`)
+    const manifest = beside(lockfileManifest(format)), yarnrc = beside(lockfileConfig(format))
     import('./lockfile-read.js')
-      .then(({ readLockfile }) => readLockfile(format, content, { manifest }))
+      .then(({ readLockfile }) => readLockfile(format, content, { manifest, yarnrc }))
       .then(lockfile => Object.assign(read, { status: 'ready', lockfile: { id: key, ...lockfile } }))
       .catch(err => Object.assign(read, { status: 'error', message: err instanceof Error ? err.message : String(err) }))
       .finally(notify)
