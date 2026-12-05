@@ -11,7 +11,7 @@ mock.module('../client/index.js', { namedExports: {
 } })
 const { updateManagedLanding } = await import('../ui/view/landing-managed.js')
 const { renderLandingWorkspaces } = await import('../ui/view/landing-workspaces.js')
-const { GITHUB_ICON_SVG, ISSUE_CLOSED_ICON_SVG, ISSUE_OPEN_ICON_SVG, MERGED_ICON_SVG, PULL_ICON_SVG, REPO_ICON_SVG } = await import('../ui/view/icons.js')
+const { GITHUB_ICON_SVG, ISSUE_ICON_SVG, PROGRESS_ICON_SVG, PULL_ICON_SVG, REPO_ICON_SVG } = await import('../ui/view/icons.js')
 
 const managedSlot = {}, workspaceSlot = {}
 const landing = {
@@ -245,7 +245,7 @@ test('managed landing links a team\'s tabs, its findings the main one, Dependenc
   assert.doesNotMatch(managedText(), /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /u)
 })
 
-test('managed landing counts each team\'s progress in its Findings button, the parts it has any of, and all teams\' in its heading', () => {
+test('managed landing counts each team\'s progress in its Findings button, each kind\'s done of its total, and all teams\' in its heading', () => {
   const progress = (inprogress, fixed, issues, pulls) => ({ inprogress, fixed, issues: { open: issues[0], closed: issues[1] }, pulls: { open: pulls[0], merged: pulls[1] } })
   const teams = [
     { id: 'busy', slug: 'busy', name: 'Busy', reports: ['a', 'b'] },
@@ -254,23 +254,27 @@ test('managed landing counts each team\'s progress in its Findings button, the p
     { id: 'unread', slug: 'unread', name: 'Unread', reports: ['a'] },
   ]
   const text = markup => markup.replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()
-  const icons = { [ISSUE_OPEN_ICON_SVG]: 'issue-open', [ISSUE_CLOSED_ICON_SVG]: 'issue-closed', [PULL_ICON_SVG]: 'pull', [MERGED_ICON_SVG]: 'merged' }
-  // Each card's Findings button, its progress after its name: a triage
-  // state's count as it reads, an issue's or pull request's by its icon,
-  // the number shown, and its name told to screen readers and the tooltip.
+  const icons = { [PROGRESS_ICON_SVG]: 'progress', [ISSUE_ICON_SVG]: 'issue', [PULL_ICON_SVG]: 'pull' }
+  const meter = String.raw`<span class="managed-progress-meter" aria-hidden="true"\s+style=--done: ([^>]*)><\/span>`
+  // Each card's Findings button, its progress after its name: a kind each,
+  // by its icon, its meter's share, the done of the total shown, and the
+  // same in words, told to screen readers and the tooltip.
   const findings = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
     const button = /<a class=managed-team-findings[^>]*>([\s\S]*?)<\/a>/u.exec(card)[1]
-    return [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1], [...button.matchAll(/<span class="managed-progress-item" ([^>]*)>(<i><\/i><b>[^<]*<\/b>[^<]*|<svg[\s\S]*?<\/svg><b[^>]*>[^<]*<\/b><span class="sr-only">[^<]*<\/span>)<\/span>/gu)]
-      .map(([, attributes, content]) => {
-        const triage = /data-triage=(\w+)/u.exec(attributes)?.[1]
-        if (triage) return `${triage}: ${text(content)}`
-        const [, svg, shown, told] = /^(<svg[\s\S]*?<\/svg>)<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span>$/u.exec(content)
-        assert.match(attributes, new RegExp(`data-tooltip=${told.replaceAll(' ', '\\s')}`, 'u'))
-        return `${icons[svg]} ${shown} (${told})`
-      })]
+    const item = new RegExp(String.raw`<span class="managed-progress-item" data-kind=(\w+) data-tooltip=([^>]*)>(<svg[\s\S]*?<\/svg>)${meter}<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span><\/span>`, 'gu')
+    return [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1], [...button.matchAll(item)].map(([, kind, tooltip, svg, done, shown, told]) => {
+      assert.equal(tooltip, told)
+      return `${kind}: ${icons[svg]} ${done} ${shown} (${told})`
+    })]
   })
-  const figures = () => [...managedText().matchAll(/<div class="managed-progress-figure"><dt>([\s\S]*?)<span>([^<]*)<\/span><\/dt><dd>([^<]*)<\/dd><\/div>/gu)]
-    .map(([, mark, label, count]) => `${icons[/<svg[\s\S]*<\/svg>/u.exec(mark)?.[0]] ?? /data-triage=(\w+)/u.exec(mark)[1]} ${label} ${count}`)
+  // The heading's figures, a kind each: its icon and name, then its done of
+  // its total and those open as shown, its meter's share, and in words.
+  const figures = () => [...managedText().matchAll(/<dl class="managed-progress-figure" data-kind=(\w+)>\s*<dt>(<svg[\s\S]*?<\/svg>)<span>([^<]*)<\/span><\/dt>\s*<dd>([\s\S]*?)<\/dd>\s*<\/dl>/gu)]
+    .map(([, kind, svg, label, figure]) => {
+      const value = /^\s*<span class="managed-progress-value" aria-hidden="true">(<b>[^<]*<\/b>(?:<span>[^<]*<\/span>)?[^<]*)<\/span>\s*(?:<span class="managed-progress-aside" aria-hidden="true">([^<]*)<\/span>\s*)?/u.exec(figure)
+      const [, done, told] = new RegExp(String.raw`^${meter}\s*<span class="sr-only">([^<]*)<\/span>\s*$`, 'u').exec(figure.slice(value[0].length))
+      return `${kind}: ${icons[svg]} ${label} ${text(value[1])}${value[2] ? ` · ${value[2]}` : ''} ${done} (${told})`
+    })
   updateManagedLanding({ serverMode: 'managed', session, teams })
   assert.deepEqual(findings().map(([, items]) => items), [[], [], [], []], 'none till progress is read')
   assert.deepEqual(figures(), [])
@@ -279,16 +283,29 @@ test('managed landing counts each team\'s progress in its Findings button, the p
     total: progress(3, 1200, [2, 5], [1, 4]),
   } })
   assert.deepEqual(findings(), [
-    ['Busy', ['inprogress: 3 in progress', 'fixed: 1,200 fixed', 'issue-open 2 (2 open issues)', 'pull 1 (1 open pull request)', 'merged 4 (4 merged pull requests)']],
+    ['Busy', [
+      'findings: progress 99.8% 1,200/1,203 (1,200 of 1,203 findings fixed, 3 in progress)',
+      'issues: issue 0% 0/2 (0 of 2 issues closed, 2 open)',
+      'pulls: pull 80% 4/5 (4 of 5 pull requests merged, 1 open)',
+    ]],
     ['Quiet', []],
-    ['Issues alone', ['issue-closed 1 (1 closed issue)']],
+    ['Issues alone', ['issues: issue 100% 1/1 (1 of 1 issue closed)']],
     ['Unread', []],
   ])
   assert.equal(cardOf('Busy').findings, 'Findings → /team/busy', 'its progress after its name and count')
   assert.match(managedText(), /<div class="managed-landing-hero">(?:(?!<\/div>\s*<nav)[\s\S])*<div class="managed-progress-totals" role="group"/u, 'the totals sit in the heading')
   assert.doesNotMatch(managedText(), /<(?:a|button)[^>]*>(?:(?!<\/(?:a|button)>)[\s\S])*managed-progress-figure/u, 'no total is a button or a link')
-  assert.deepEqual(figures(), ['inprogress In progress 3', 'fixed Fixed 1,200', 'issue-open Open issues 2', 'issue-closed Closed issues 5',
-    'pull Open pull requests 1', 'merged Merged pull requests 4'])
+  assert.deepEqual(figures(), [
+    'findings: progress Findings 1,200 / 1,203 fixed · 3 in progress 99.8% (1,200 of 1,203 findings fixed, 3 in progress)',
+    'issues: issue Issues 5 / 7 closed · 2 open 71.4% (5 of 7 issues closed, 2 open)',
+    'pulls: pull Pull requests 4 / 5 merged · 1 open 80% (4 of 5 pull requests merged, 1 open)',
+  ])
+  updateManagedLanding({ serverMode: 'managed', session, teams, progress: { teams: new Map(), total: progress(0, 2, [0, 0], [0, 0]) } })
+  assert.deepEqual(figures(), [
+    'findings: progress Findings 2 / 2 fixed 100% (2 of 2 findings fixed)',
+    'issues: issue Issues 0 closed 0% (0 of 0 issues closed)',
+    'pulls: pull Pull requests 0 merged 0% (0 of 0 pull requests merged)',
+  ], 'a kind none counts of, none of a total')
   updateManagedLanding({ serverMode: 'managed', session, teams: [], progress: { teams: new Map(), total: progress(1, 0, [0, 0], [0, 0]) } })
   assert.deepEqual(figures(), [], 'no totals without a team to show')
 })

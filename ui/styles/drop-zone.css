@@ -169,59 +169,67 @@
   & .drop-prompt-intro { max-width: 52rem; }
 }
 
-/* All teams' progress, set in the heading as figures, not buttons: each a
-   name over its number, findings, issues and pull requests apart, a rule
-   between; wrapped two a row where narrow. */
+/* All teams' progress, set in the heading as figures, not buttons: a kind
+   each, its name over its done of its total and those still open, over its
+   meter; one under another where narrow. */
 .managed-progress-totals {
-  display: flex; flex-wrap: wrap; row-gap: 1rem;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 15rem)); gap: 1.25rem 2.5rem;
   margin-top: 1.75rem;
   user-select: text;
   -webkit-user-select: text;
 }
 
-.managed-progress-group {
-  display: flex; gap: 2rem;
-  margin: 0; padding-inline: 1.75rem;
-
-  &:first-child { padding-left: 0; }
-  & + & { border-left: 1px solid var(--border); }
-}
-
 .managed-progress-figure {
-  display: flex; flex-direction: column; gap: .4rem;
+  display: flex; flex-direction: column; gap: .5rem;
+  margin: 0;
 
   & dt {
     display: flex; align-items: center; gap: .4rem;
     color: var(--muted);
     font-size: .75rem; font-weight: 500; white-space: nowrap;
   }
-  & dd {
-    margin: 0;
-    color: var(--text);
-    font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -.02em;
-    font-variant-numeric: tabular-nums;
-  }
+  & dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: .625rem .75rem; margin: 0; }
+  & svg { display: block; flex-shrink: 0; }
+  & .managed-progress-meter { flex-basis: 100%; height: 6px; }
 }
+
+/* Its done, large, of its total, smaller, both muted but the done. */
+.managed-progress-value {
+  color: var(--muted);
+  font-size: .8125rem; font-weight: 500; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+
+  & b { color: var(--text); font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -.02em; }
+  & span { font-size: 1.125rem; letter-spacing: -.01em; }
+}
+
+.managed-progress-aside { margin-left: auto; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 
 @container (width < 640px) {
-  .managed-progress-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1rem; }
-  .managed-progress-group { display: contents; }
+  .managed-progress-totals { grid-template-columns: minmax(0, 20rem); }
 }
 
-/* A count's mark: a triage state's dot, in its color (toolbar.css
-   triage-state-*), or an issue's or pull request's icon, in GitHub's. */
-:is(.managed-progress-figure, .managed-progress-item) {
-  & i {
-    width: 7px; height: 7px; flex-shrink: 0;
-    border-radius: 50%;
-    background: var(--muted);
+/* A kind's meter: its share done, in the color done is in its source,
+   triage's Fixed (toolbar.css) for findings, GitHub's closed and merged
+   for issues and pull requests, over a track a lighter step of it. */
+.managed-progress-meter {
+  --fill: var(--purple);
+
+  position: relative;
+  display: block; height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fill) 22%, transparent);
+  border-radius: 999px;
+
+  &::before {
+    content: ''; position: absolute; inset: 0 auto 0 0;
+    width: var(--done, 0%);
+    background: var(--fill);
+    border-radius: inherit;
   }
-  & [data-triage='inprogress'], &[data-triage='inprogress'] i { background: var(--warning); }
-  & [data-triage='fixed'], &[data-triage='fixed'] i { background: var(--green); }
-  & svg { display: block; flex-shrink: 0; }
-  & [data-tone='open'], &[data-tone='open'] svg { color: var(--green); }
-  & [data-tone='done'], &[data-tone='done'] svg { color: var(--purple); }
 }
+
+[data-kind='findings'] .managed-progress-meter { --fill: var(--green); }
 
 .managed-team-list { display: grid; gap: .5rem; }
 
@@ -349,16 +357,17 @@
   & .n { min-width: 1.125rem; margin-left: auto; padding: .125rem .35rem; font-size: .625rem; text-align: center; }
 }
 
-/* Its main button, its findings, centered at its end, set apart from its
-   other links: opened from anywhere on the card but those. As wide on every
-   card, its progress under its name and count where it was read, the
-   chevron beside both. */
+/* Its main button, its findings, at its end, set apart from its other
+   links: opened from anywhere on the card but those. As wide on every card,
+   its progress under its name and count where it was read, the chevron
+   beside both. As tall as the card's content and its links' columns,
+   reaching as they do into its padding, so the card is no taller for it. */
 .managed-team-findings {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem .45rem;
-  flex-shrink: 0;
-  width: 16.5rem; min-height: 2.25rem;
-  margin-left: 1.9375rem;
-  padding: .5rem .625rem .5rem .875rem;
+  display: grid; grid-template-columns: auto 1fr auto; align-content: center; align-items: center; gap: .4375rem .45rem;
+  flex-shrink: 0; align-self: stretch;
+  width: 17.5rem;
+  margin-block: -.375rem; margin-left: 1.9375rem;
+  padding: .375rem .625rem .375rem .875rem;
   background: color-mix(in srgb, var(--text) 5%, var(--surface));
   border-radius: var(--ui-radius, 7px);
   font-size: .8125rem; font-weight: 600;
@@ -369,23 +378,24 @@
   & > svg { grid-area: 1 / 3 / span 2; flex-shrink: 0; color: var(--muted); }
 }
 
-/* Its progress: its findings' triage in words, then its issues and pull
-   requests by their icons, each set kept whole on its line. Its counts sit
-   above the button's reach, for their tooltips; clicked, they open it. */
+/* Its progress: a kind each, its icon, its meter and its done of its total,
+   on one line. Its counts sit above the button's reach, for their tooltips;
+   clicked, they open it. */
 .managed-team-progress {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem;
+  display: flex; align-items: center; gap: .875rem;
   grid-area: 2 / 1 / auto / span 2;
+  min-width: 0; overflow: hidden;
   color: var(--muted);
   font-size: .6875rem; font-weight: 500; line-height: 1.2;
 }
 
-.managed-progress-set { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
-
 .managed-progress-item {
   position: relative; z-index: 1;
-  display: inline-flex; align-items: center; gap: .3rem;
+  display: inline-flex; align-items: center; gap: .3125rem;
+  white-space: nowrap;
 
-  & i { width: 6px; height: 6px; }
+  & svg { display: block; flex-shrink: 0; }
+  & .managed-progress-meter { width: 1.25rem; flex-shrink: 0; }
   & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 }
 
@@ -393,7 +403,7 @@
    their own under its name, its main button staying at its end. */
 @container (width < 820px) {
   .managed-team-card { flex-wrap: wrap; row-gap: .625rem; }
-  .managed-team-findings { flex: 1 1 14rem; width: auto; max-width: 20rem; }
+  .managed-team-findings { flex: 1 1 15rem; width: auto; max-width: 20rem; }
   .managed-team-links { flex-wrap: wrap; order: 1; flex-basis: 100%; gap: .25rem; }
   .managed-team-stack { display: flex; gap: .25rem; min-width: 0; margin-block: 0; }
 }

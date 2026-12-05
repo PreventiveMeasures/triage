@@ -1,7 +1,8 @@
 import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_CLOSED_ICON_SVG, ISSUE_OPEN_ICON_SVG, MANAGE_ICON_SVG, MERGED_ICON_SVG, NPM_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { styleMap } from './style-map.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, PROGRESS_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
@@ -19,53 +20,60 @@ const cardLink = (className, href, content, repo = nothing) => href
 
 const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
 
-// What a team's progress (fetchTeamProgress) counts, or all teams': its
-// findings by their triage, each by its color (toolbar.css triage-state-*),
-// and the issues and pull requests linked to them, each by its icon and its
-// color as GitHub marks it: open green, closed and merged purple.
-const TRIAGE_COUNTS = [
-  { state: 'inprogress', label: 'In progress', count: progress => progress.inprogress },
-  { state: 'fixed', label: 'Fixed', count: progress => progress.fixed },
-]
-const GITHUB_COUNTS = [
-  { tone: 'open', icon: ISSUE_OPEN_ICON_SVG, label: 'Open issues', one: 'open issue', count: progress => progress.issues.open },
-  { tone: 'done', icon: ISSUE_CLOSED_ICON_SVG, label: 'Closed issues', one: 'closed issue', count: progress => progress.issues.closed },
-  { tone: 'open', icon: PULL_ICON_SVG, label: 'Open pull requests', one: 'open pull request', count: progress => progress.pulls.open },
-  { tone: 'done', icon: MERGED_ICON_SVG, label: 'Merged pull requests', one: 'merged pull request', count: progress => progress.pulls.merged },
+// What a team's progress (fetchTeamProgress) counts, or all teams', each
+// kind its done of its total, the rest open: its findings Fixed of those In
+// progress or Fixed, and the issues closed and pull requests merged of those
+// linked to them, open or so. Each by its icon, its meter in its color:
+// triage's Fixed (toolbar.css), GitHub's closed and merged.
+const KINDS = [
+  { kind: 'findings', label: 'Findings', icon: PROGRESS_ICON_SVG, one: 'finding', done: 'fixed', open: 'in progress',
+    count: progress => [progress.fixed, progress.inprogress] },
+  { kind: 'issues', label: 'Issues', icon: ISSUE_ICON_SVG, one: 'issue', done: 'closed', open: 'open',
+    count: progress => [progress.issues.closed, progress.issues.open] },
+  { kind: 'pulls', label: 'Pull requests', icon: PULL_ICON_SVG, one: 'pull request', done: 'merged', open: 'open',
+    count: progress => [progress.pulls.merged, progress.pulls.open] },
 ]
 const numberOf = count => count.toLocaleString()
-// `count` of a GitHub item, in words: "1 open issue", "2 open issues".
-const phrase = (item, count) => `${numberOf(count)} ${item.one}${count === 1 ? '' : 's'}`
+// A kind's counts in words: "3 of 4 pull requests merged, 1 open".
+function described({ one, done, open }, [finished, unfinished]) {
+  const total = finished + unfinished
+  return `${numberOf(finished)} of ${numberOf(total)} ${one}${total === 1 ? '' : 's'} ${done}${unfinished > 0 ? `, ${numberOf(unfinished)} ${open}` : ''}`
+}
+// Its meter: the share done, to a tenth of a percent, filled in its color
+// over a track of it.
+const meter = ([finished, unfinished]) => html`<span class="managed-progress-meter" aria-hidden="true"
+  style=${styleMap({ '--done': `${finished + unfinished > 0 ? Math.round(1000 * finished / (finished + unfinished)) / 10 : 0}%` })}></span>`
 
-// A team's progress, a line of its Findings button, of the counts it has any
-// of: its findings In progress and Fixed by their names, then its issues and
-// pull requests by their icons, each named to a screen reader and in its
-// tooltip; none where it counts nothing.
+// A team's progress, a line of its Findings button under its name, a kind
+// each it counts any of: its icon, its meter, and its done of its total,
+// told in full to a screen reader and in its tooltip; none where it counts
+// nothing.
 function teamProgressTemplate(progress) {
-  if (!progress) return nothing
-  const triage = TRIAGE_COUNTS.filter(item => item.count(progress) > 0)
-  const github = GITHUB_COUNTS.filter(item => item.count(progress) > 0)
-  if (triage.length + github.length === 0) return nothing
-  return html`<span class="managed-team-progress">
-    ${triage.length > 0 ? html`<span class="managed-progress-set">${triage.map(item => html`<span class="managed-progress-item" data-triage=${item.state}><i></i><b>${numberOf(item.count(progress))}</b> ${item.label.toLowerCase()}</span>`)}</span>` : nothing}
-    ${github.length > 0 ? html`<span class="managed-progress-set">${github.map(item => {
-      const label = phrase(item, item.count(progress))
-      return html`<span class="managed-progress-item" data-tone=${item.tone} data-tooltip=${label}>${appMarkup(item.icon)}<b aria-hidden="true">${numberOf(item.count(progress))}</b><span class="sr-only">${label}</span></span>`
-    })}</span>` : nothing}
-  </span>`
+  const kinds = progress ? KINDS.filter(kind => kind.count(progress).some(count => count > 0)) : []
+  if (kinds.length === 0) return nothing
+  return html`<span class="managed-team-progress">${kinds.map(kind => {
+    const counts = kind.count(progress), told = described(kind, counts)
+    return html`<span class="managed-progress-item" data-kind=${kind.kind} data-tooltip=${told}>${appMarkup(kind.icon)}${meter(counts)}<b aria-hidden="true">${numberOf(counts[0])}/${numberOf(counts[0] + counts[1])}</b><span class="sr-only">${told}</span></span>`
+  })}</span>`
 }
 
 // All teams' progress, figures set in the landing's heading, not buttons:
-// each count by its name, its dot or icon beside it, every finding and item
-// once however many teams share it; findings, issues and pull requests apart.
+// a kind each, by its name, its done of its total and those open, over its
+// meter, every finding and item once however many teams share it.
 function progressTotalsTemplate(total) {
   if (!total) return nothing
-  const figure = (label, mark, count) => html`<div class="managed-progress-figure"><dt>${mark}<span>${label}</span></dt><dd>${numberOf(count)}</dd></div>`
-  return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">
-    <dl class="managed-progress-group">${TRIAGE_COUNTS.map(item => figure(item.label, html`<i data-triage=${item.state}></i>`, item.count(total)))}</dl>
-    <dl class="managed-progress-group">${GITHUB_COUNTS.slice(0, 2).map(item => figure(item.label, html`<span data-tone=${item.tone}>${appMarkup(item.icon)}</span>`, item.count(total)))}</dl>
-    <dl class="managed-progress-group">${GITHUB_COUNTS.slice(2).map(item => figure(item.label, html`<span data-tone=${item.tone}>${appMarkup(item.icon)}</span>`, item.count(total)))}</dl>
-  </div>`
+  return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">${KINDS.map(kind => {
+    const [finished, unfinished] = kind.count(total)
+    return html`<dl class="managed-progress-figure" data-kind=${kind.kind}>
+      <dt>${appMarkup(kind.icon)}<span>${kind.label}</span></dt>
+      <dd>
+        <span class="managed-progress-value" aria-hidden="true"><b>${numberOf(finished)}</b>${finished + unfinished > 0 ? html`<span> / ${numberOf(finished + unfinished)}</span>` : nothing} ${kind.done}</span>
+        ${unfinished > 0 ? html`<span class="managed-progress-aside" aria-hidden="true">${numberOf(unfinished)} ${kind.open}</span>` : nothing}
+        ${meter([finished, unfinished])}
+        <span class="sr-only">${described(kind, [finished, unfinished])}</span>
+      </dd>
+    </dl>`
+  })}</div>`
 }
 
 const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
