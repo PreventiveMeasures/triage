@@ -187,6 +187,21 @@ test('workspace refresh saves the derived Fix and exposes both links through sco
   assert.ok(data.reports[reportId].includes('shared-finding'))
 })
 
+test('scoped annotations keep a saved issue\'s Fix named by its repository\'s name before GitHub renamed it, as its fixes do', async t => {
+  const f = await fixture(t), store = memoryStore()
+  const reportId = await seedReport(f.db, store, f.session.userId)
+  await f.db.setReportVisible(reportId, true)
+  const request = harness(f.db, store)
+  t.mock.method(globalThis, 'fetch', (url, init) => response(...[...JSON.parse(init.body).query.matchAll(/item: (issue|pullRequest)\(number: (\d+)\)/gu)]
+    .map(match => match[1] === 'issue' ? issue([pull(3)]) : pull(Number(match[2])))))
+  assert.equal((await request('/api/teams/team/fixes', { session: f.session, method: 'GET' })).status, 200)
+  assert.equal((await f.db.getManagedIssue('shared-finding')).autoFixUrl, pullUrl(3))
+  assert.ok(await f.db.renameRepository({ repoId: 1, fullName: 'org/renamed', htmlUrl: 'https://github.com/org/renamed' }, 'org/repo1', true))
+  const annotations = await request('/api/teams/team/annotations', { session: f.session, method: 'GET' })
+  assert.equal(annotations.status, 200)
+  assert.deepEqual(JSON.parse(annotations.body).issues, { 'shared-finding': { url: issueUrl, autoFix: pullUrl(3), duplicateOf: null } })
+})
+
 test('a link naming a repository as GitHub named it before a rename is read under its name now, and kept as it', async t => {
   const f = await fixture(t)
   assert.ok(await f.db.renameRepository({ repoId: 1, fullName: 'org/renamed', htmlUrl: 'https://github.com/org/renamed' }, 'org/repo1', true))

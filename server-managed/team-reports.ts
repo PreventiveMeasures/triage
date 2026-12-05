@@ -330,7 +330,10 @@ export async function loadTeamAnnotations(db: ManagedDb, store: BlobStore, snaps
   const all = findingIdsOf(workspace), ids = findingIdsOf(visible)
   const revision = await teamAnnotationRevision(db, snapshot, [...all])
   const { triage, comments, issues: savedIssues } = await db.getAnnotations([...ids])
-  const issues = Object.fromEntries(visibleManagedIssues(savedIssues, snapshot)
+  // A Fix or duplicate saved under a repository's name before GitHub renamed
+  // it is the team's by its aliases, as its fixes are (handleWorkspaceFixes).
+  const aliases = savedIssues.some(issue => issue.autoFixUrl || issue.duplicateOfUrl) ? await db.listRepositoryAliases() : []
+  const issues = Object.fromEntries(visibleManagedIssues(savedIssues, snapshot, aliases)
     .map(issue => [issue.findingId, { url: issue.issueUrl!, autoFix: issue.autoFixUrl, duplicateOf: issue.duplicateOfUrl }]))
   const entries = Object.fromEntries(triage.map(row => [row.findingId, triageWireEntry(row)]))
   const annotated = new Set([...triage.map(row => row.findingId), ...comments.map(comment => comment.findingId), ...Object.keys(issues)])
