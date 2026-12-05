@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { mergeRows, rowTriage } from '../server-managed/team-progress.ts'
 import { allowedRepositories } from '../server-managed/workspace-repositories.ts'
 
 const config = {
@@ -79,6 +80,38 @@ test('progress counts each team\'s In progress and Fixed findings and its linked
   })
   assert.deepEqual(response.body.total, { inprogress: 2, fixed: 2, issues: { open: 1, closed: 1 }, pulls: { open: 2, merged: 1 } },
     'a finding or item two teams share counts once')
+})
+
+test('findings count by their rows as the findings view merges them, a row once however many findings it holds, in the bucket it shows in', async t => {
+  const f = await fixture(t)
+  const app = (id, ...sources) => [{ id, file: 'src/x.js', isApp: true }, ...sources.map(source => ({ id: source, file: `src/${source}.js`, isApp: false }))]
+  // An App finding and its duplicate, each over source findings, one of them
+  // both's: one row, [app, dup, s1, s2, s3].
+  await f.seed('app', { findings: [app('app', 's1', 's2'), app('mixed', 'm1', 'm2'), app('half', 'h1', 'h2')] })
+  await f.seed('again', { findings: [app('dup', 's2', 's3')] })
+  await f.seed('linked', { source: 'links', findings: [], links: [['app', 'dup']] })
+  await f.db.setTriageEntries([
+    ...['app', 'dup', 's1', 's2', 's3'].map(id => [id, { triage: 'fixed' }]),
+    // Its findings differing: in neither, as the view shows it.
+    ['mixed', { triage: 'fixed' }], ['m1', { triage: 'inprogress' }],
+    // Some triaged, the rest none: the bucket they agree on.
+    ['half', { triage: 'inprogress' }], ['h1', { triage: 'inprogress' }],
+  ], f.session.userId, 'alice', Date.now())
+  const { body } = await f.send()
+  assert.deepEqual(body.teams.team, { ...none, inprogress: 1, fixed: 1 })
+  assert.deepEqual(body.teams.wide, { ...none, inprogress: 1, fixed: 1 })
+  assert.deepEqual(body.total, { ...none, inprogress: 1, fixed: 1 }, 'a row two teams share counts once')
+})
+
+test('a row is in the bucket its findings agree on, and rows of several workspaces are one where they share an App finding, or have none and share any', () => {
+  const triage = new Map([['a', { triage: 'fixed', color: null }], ['b', { triage: null, color: 'red' }], ['c', { triage: 'fixed', color: 'red' }],
+    ['d', { triage: 'fixed', color: 'blue' }], ['e', { triage: 'inprogress', color: null }]])
+  assert.deepEqual([['a', 'x'], ['a', 'c'], ['a', 'e'], ['a', 'b'], ['c', 'd'], ['x']].map(ids => rowTriage(ids, triage)), ['fixed', 'fixed', null, null, null, null],
+    'one triaged none but colored differs from one triaged, as two colors differ')
+  const merged = mergeRows([{ ids: ['a', 's1'], app: ['a'] }, { ids: ['a', 's1', 's2'], app: ['a'] }, { ids: ['b', 's1'], app: ['b'] },
+    { ids: ['x'], app: [] }, { ids: ['x', 'y'], app: [] }, { ids: ['s1'], app: [] }])
+  assert.deepEqual(merged.map(row => row.ids.toSorted()), [['a', 's1', 's2'], ['b', 's1'], ['x', 'y'], ['s1']],
+    'App rows sharing a source finding are two, as a workspace keeps them')
 })
 
 test('progress reads only the reader\'s teams, and none of a signed-out request', async t => {
