@@ -10,7 +10,7 @@ import { getTarball, setCacheDir } from '@preventive/upstream/npm.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
-import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPackageError, canReadPrivateNpm, npmExecutablePaths, npmFileText, npmPublishTime, npmTarballFilename, readNpmPackument, readNpmTar, readNpmVersion,
+import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPackageError, canReadPrivateNpm, npmExecutablePaths, npmFileText, npmPublishTime, npmTarballFilename, readNpmPackument, readNpmTaggedPackument, readNpmTar, readNpmVersion,
   readNpmVersions, readTogether, setNpmDocumentCache } from '../server-managed/npm-packages.ts'
 import { npmManifest, npmVersionFields } from '../server-managed/npm-manifest.ts'
 import { npmPublishTimeStore, npmVersionStore, ownKeptPrunes, riskLineStore } from '../server-managed/npm-kept.ts'
@@ -1251,6 +1251,31 @@ test('a private package\'s whole document, read with the server\'s token, is nev
   assert.deepEqual(await readNpmPackument('@team/secret', true, signal), doc)
   assert.deepEqual(asked, [[null, 404], [null, 200], [null, 404], [null, 200]], 'asked anonymously, then with the token, never with an ETag')
   await assert.rejects(readFile(join(dir, 'npm/packuments', '@team+secret.json.gz')), { code: 'ENOENT' })
+  assert.equal(await readNpmTaggedPackument('@team/secret', true, signal, { etag: 'W/"private"' }), 'unchanged', 'but with the one risk keeps')
+  assert.deepEqual(asked.slice(-2), [['W/"private"', 404], ['W/"private"', 304]])
+})
+
+test('a scan past the hour asks npm only whether its package\'s document changed, by the ETag risk keeps, and reads no files\' stamps', async t => {
+  const pkg = packageOf('scan-tagged', '1.0.0', { 'package.json': '{}', 'index.js': 'eval(x)\n' }, { dependencies: {} })
+  const asked = []
+  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
+    const url = String(input)
+    if (url === pkg.doc.dist.tarball) return Promise.resolve(new Response(pkg.tgz))
+    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
+    const given = new Headers(init.headers).get('if-none-match')
+    asked.push(given)
+    return Promise.resolve(given === 'W/"one"' ? new Response(null, { status: 304 })
+      : Response.json({ name: pkg.doc.name, versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }, { headers: { etag: 'W/"one"' } }))
+  })
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const doc = { ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }
+  const scan = () => npmRisk(doc, 'pick', { db, teamScoped: false, privileged: false, signal: new AbortController().signal, spare: true })
+  const first = await scan()
+  assert.deepEqual([first.findings.some(({ id }) => id === 'held-runs-code'), first.files], [true, {}])
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  assert.deepEqual((await scan()).findings, first.findings)
+  assert.deepEqual(asked, [null, 'W/"one"'])
 })
 
 test('a package\'s first version was published when the earliest time its whole document lists says, one since unpublished among them', async t => {

@@ -106,3 +106,13 @@ export function npmOldVersion(version, releases, now) {
     row => vouched(row) >= RANKS.maintainer || now - time(row) >= SETTLED_MS)
   return prefer(rows, row => !row.deprecated)[0]?.version ?? null
 }
+
+// When time alone could next change npmOldVersion's pick for `version`, as the
+// next of `releases` below it settles (SETTLED_MS); null where none is yet to.
+export function npmOldVersionSettles(version, releases, now) {
+  const open = parsed(version)
+  return releases.reduce((next, row) => {
+    const at = Date.parse(row.published) + SETTLED_MS, of = parsed(row.version)
+    return open && of && compared(of, open) < 0 && at > now && (next === null || at < next) ? at : next
+  }, null)
+}

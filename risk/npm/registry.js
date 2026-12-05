@@ -10,11 +10,12 @@
 // - `risk/npm/packages`, `<name>`: the versions npm says are deprecated, those
 //   it removed (each one's when), and whether it took the package down, as
 //   `at` a time, asked again after an hour, as npm deprecates and removes a
-//   version any time.
+//   version any time, with npm's `etag` for its document where known.
 // - `risk/npm/old-versions`, `<name>@<version>`: the version it is compared
 //   with where risk picks it (old-version.js npmOldVersion), or none, as `at`
 //   a time, picked again after an hour, as npm publishes and deprecates
-//   versions any time and those it has grow older.
+//   versions any time and those it has grow older; with the `etag` of the
+//   document it was picked of, and when time alone could change it (`settles`).
 // - `risk/npm/public`, `<name>`: when a package anyone can read was first
 //   published, or `{ missing: true }`, as `at` a time, asked again after an
 //   hour.
@@ -41,7 +42,7 @@ import { npmTokenFor } from '../../common/npm-token.js'
 import { npmVersionManifest } from './manifest.js'
 import { npmAlias } from './specs.js'
 import { npmPlaceholder } from './malware.js'
-import { npmOldVersion } from './old-version.js'
+import { npmOldVersion, npmOldVersionSettles } from './old-version.js'
 import { npmTarballVersion } from './tarball.js'
 import { DAY_MS } from './downloads.js'
 
@@ -108,15 +109,17 @@ async function jsonOf(res, limit, what) {
   try { return JSON.parse(await new Blob(chunks).text()) } catch { throw new NpmRiskError('upstream-invalid', `npm's answer for ${what} isn't JSON`) }
 }
 
-// What npm answers `url` as JSON (jsonOf), null where it answers 404; given up
-// on after REQUEST_MS, or once the caller's `signal` aborts, its abort
-// rethrown as it is. `upstream-busy` where npm asks to be asked later (429),
-// as its downloads API does past a burst of requests;
+// What npm answers `url` as JSON (jsonOf), null where it answers 404, or 304
+// to a conditional ask; given up on after REQUEST_MS, or once the caller's
+// `signal` aborts, its abort rethrown as it is. `upstream-busy` where npm asks
+// to be asked later (429), as its downloads API does past a burst of requests;
 // `upstream-unavailable` where it can't be asked or answers otherwise.
-async function askNpm(url, headers, limit, what, { signal }) {
+// `answered` sees the response first.
+async function askNpm(url, headers, limit, what, { signal }, answered = () => {}) {
   try {
     const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(REQUEST_MS), ...signal ? [signal] : []]) })
-    if (res.status === 404) { await res.body?.cancel(); return null }
+    answered(res)
+    if (res.status === 404 || res.status === 304) { await res.body?.cancel(); return null }
     if (!res.ok) { await res.body?.cancel(); throw new NpmRiskError(res.status === 429 ? 'upstream-busy' : 'upstream-unavailable', `npm answered ${res.status} for ${what}`) }
     return await jsonOf(res, limit, what)
   } catch (error) {
@@ -125,13 +128,27 @@ async function askNpm(url, headers, limit, what, { signal }) {
   }
 }
 
-// A package's whole document, null where npm has none for this asker: the
-// caller's (`packument`) where it gives one, else risk's own.
-function packageDocument(name, context, authorized) {
-  if (context.packument) return context.packument(name, { authorized, signal: context.signal })
+// A `packument` hook's answer with npm's ETag for its document, so that risk
+// asks next only whether it changed, handing the hook that `etag`: `document`
+// undefined where npm answers it hasn't.
+const TAGGED = Symbol('npm packument')
+export const npmPackument = (document, etag) => ({ [TAGGED]: true, document, etag })
+
+// A package's whole document as npmPackument tells it, `document` null where
+// npm has none for this asker: the caller's (`packument`) where it gives one,
+// else risk's own; asked only whether it changed where `etag` is given.
+async function taggedDocument(name, context, authorized, etag = null) {
+  if (context.packument) {
+    const answer = await context.packument(name, { authorized, signal: context.signal, ...etag === null ? {} : { etag } })
+    return answer?.[TAGGED] ? answer : npmPackument(answer, null)
+  }
   const secret = authorized && name.startsWith('@') ? npmTokenFor(name) : null
-  return askNpm(`${REGISTRY}/${name}`, secret ? { authorization: `Bearer ${secret}` } : {}, PACKUMENT_BYTES, name, context)
+  let res
+  const document = await askNpm(`${REGISTRY}/${name}`, { ...secret && { authorization: `Bearer ${secret}` }, ...etag !== null && { 'if-none-match': etag } }, PACKUMENT_BYTES, name, context,
+    answered => { res = answered })
+  return npmPackument(res.status === 304 && etag !== null ? undefined : document, res.headers.get('etag'))
 }
+const packageDocument = async (name, context, authorized) => (await taggedDocument(name, context, authorized)).document ?? null
 
 // When a document says its package's first version was published, one since
 // unpublished among them: the earliest time it lists.
@@ -169,22 +186,32 @@ const releasesOf = (doc, deprecated = {}) => versionsOf(doc).map(version => {
 // is read once at most, and not at all where all of it is kept and fresh. A
 // version's facts are kept for good, as npm never changes a version, but npm
 // may remove it: the package's, kept an hour, has which it removed, and they
-// go by that.
+// go by that. Kept with npm's ETag, they stand past the hour while npm
+// answers the document unchanged, as does a pick made of it until one of its
+// versions settles (old-version.js npmOldVersionSettles).
 export async function npmPackageFacts(name, version, oldVersion, context) {
   const { cache, now } = context
   const fresh = hit => hit != null && now - hit.at < PACKAGE_MS
   const picked = cache && oldVersion === true ? await cache.read('risk/npm/old-versions', `${name}@${version}`) : null
-  const given = oldVersion === true ? fresh(picked) ? picked.oldVersion : undefined : oldVersion
+  const lasts = picked?.etag != null && (picked.settles === null || now < picked.settles)
+  const given = oldVersion === true ? fresh(picked) || lasts ? picked.oldVersion : undefined : oldVersion
+  let tagged = null
   if (cache && given !== undefined) {
     const wanted = given === null ? [version] : [version, given]
     const [pkg, ...facts] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
     const gone = at => Object.hasOwn(pkg.removed, at)
-    if (fresh(pkg) && 'removed' in pkg && wanted.every((at, i) => facts[i] || gone(at))) {
-      return { versions: new Map(wanted.flatMap((at, i) => gone(at) ? [] : [[at, facts[i]]])), removed: new Map(wanted.filter(gone).map(at => [at, pkg.removed[at]])),
-        removals: Object.keys(pkg.removed).length, deprecated: pkg.deprecated, takenDown: pkg.takenDown, oldVersion: given }
+    const stands = oldVersion !== true || fresh(picked) || picked.etag === pkg?.etag
+    if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at))) {
+      const known = () => ({ versions: new Map(wanted.flatMap((at, i) => gone(at) ? [] : [[at, facts[i]]])), removed: new Map(wanted.filter(gone).map(at => [at, pkg.removed[at]])),
+        removals: Object.keys(pkg.removed).length, deprecated: pkg.deprecated, takenDown: pkg.takenDown, oldVersion: given })
+      if (fresh(pkg)) return known()
+      if (pkg.etag) {
+        tagged = await taggedDocument(name, context, true, pkg.etag)
+        if (tagged.document === undefined) { await cache.write('risk/npm/packages', name, { ...pkg, at: now }); return known() }
+      }
     }
   }
-  const doc = await packageDocument(name, context, true)
+  const { document: doc, etag } = tagged ?? await taggedDocument(name, context, true)
   if (!doc) throw new NpmRiskError('package-not-found', `npm has no package ${name}`)
   const removed = new Map()
   const factsOf = at => {
@@ -207,8 +234,8 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
   const gone = Object.fromEntries(Object.entries(doc.time ?? {}).filter(([at, when]) => at !== 'created' && at !== 'modified' && isTime(when) && !doc.versions?.[at]))
   if (cache) {
     await Promise.all([...read].map(([at, fact]) => cache.write('risk/npm/versions', `${name}@${at}`, fact)))
-    await cache.write('risk/npm/packages', name, { at: now, deprecated, takenDown, removed: gone })
-    if (oldVersion === true) await cache.write('risk/npm/old-versions', `${name}@${version}`, { at: now, oldVersion: old })
+    await cache.write('risk/npm/packages', name, { at: now, deprecated, takenDown, removed: gone, etag })
+    if (oldVersion === true) await cache.write('risk/npm/old-versions', `${name}@${version}`, { at: now, oldVersion: old, etag, settles: releases && npmOldVersionSettles(version, releases, now) })
   }
   return { versions: read, removed, removals: Object.keys(gone).length, deprecated, takenDown, oldVersion: old, ...releases ? { releases } : {} }
 }

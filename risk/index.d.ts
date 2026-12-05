@@ -44,15 +44,16 @@ export interface AssessNpmOptions {
   // Where what is read is kept, by type (risk/npm/registry.js and assess.js
   // name each): `npm/tarballs`, `risk/npm/versions`, `risk/npm/packages`,
   // `risk/npm/old-versions`, `risk/npm/public`, `risk/npm/downloads`,
-  // `risk/npm/advisories` and `risk/npm/assessments`. One that reads records
+  // `risk/npm/advisories`, `risk/npm/assessments` and `risk/npm/summaries`. One that reads records
   // of any types at once (`readEach`, each null where none is kept) is read
   // so where risk reads several together.
   cache?: (CacheStore & { readEach?(entries: [type: string, key: string][]): Promise<unknown[]> }) | false
   // Asks for a package's whole document in risk's stead, as the managed
   // server does within its bounds: null where npm has none for this asker.
   // `authorized` whether it may be asked with the caller's npm token: the
-  // package assessed, not its dependencies.
-  packument?: (name: string, options: { authorized: boolean; signal: AbortSignal | undefined }) => Promise<Record<string, unknown> | null>
+  // package assessed, not its dependencies. With `etag`, one an npmPackument
+  // it answered told, asked only whether it changed since.
+  packument?: (name: string, options: { authorized: boolean; signal: AbortSignal | undefined; etag?: string }) => Promise<Record<string, unknown> | NpmPackument | null>
   // Reads a version's tarball, gzipped, in place of upstream's getTarball, as
   // the managed server does within its bounds: `version` the one assessed or
   // `oldVersion`, that one only where its files could change what is found.
@@ -75,6 +76,9 @@ export interface AssessNpmOptions {
   // to be sent, as upstream sends it none npm's registry doesn't serve
   // anyone. True unless given.
   osv?: boolean
+  // Whether each file's stamps are told (`files`), as a scan needs none, and
+  // reads a hundredth of what is kept without them. True unless given.
+  files?: boolean
   // A client of upstream's (its github.js createClient): with `advisories`,
   // those the version's GitHub repository publishes count too, its listing
   // kept in `cache` (`github/advisories`, and `npm/public`, upstream's own).
@@ -147,6 +151,11 @@ export interface RiskScore {
   raised: { id: string; severity: Severity }[]
   lowered?: { days: number; tier: number | null; by: number }
 }
+
+// A `packument` answer with npm's ETag for its document (`etag`), for risk to
+// ask next only whether it changed: `document` undefined where npm said it hadn't.
+export interface NpmPackument { document: Record<string, unknown> | null | undefined; etag: string | null }
+export function npmPackument(document: Record<string, unknown> | null | undefined, etag: string | null): NpmPackument
 
 export interface NpmAssessment {
   name: string

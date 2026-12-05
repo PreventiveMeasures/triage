@@ -80,12 +80,13 @@ It keeps what it reads in `cache`, each record under its own type, so the caller
 | --- | --- | --- | --- |
 | `npm/tarballs` | `<name>@<version>` | a version's tarball, its bytes (upstream's `getTarball`, checked against its integrity) | never |
 | `risk/npm/versions` | `<name>@<version>` | what its document says: manifest, publish time, dist | never |
-| `risk/npm/packages` | `<name>` | its deprecated versions, those npm removed, and whether npm took it down | asked again after an hour |
-| `risk/npm/old-versions` | `<name>@<version>` | the version risk picked to compare it with, or none (`oldVersion: true`) | picked again after an hour |
+| `risk/npm/packages` | `<name>` | its deprecated versions, those npm removed, whether npm took it down, and npm's ETag for its document | asked again after an hour, only whether it changed where the ETag is kept |
+| `risk/npm/old-versions` | `<name>@<version>` | the version risk picked to compare it with, or none (`oldVersion: true`), with the ETag of the document it was picked of and when time alone could change it (`settles`) | picked again after an hour, unless npm says the document is unchanged and it hasn't settled |
 | `risk/npm/advisories` | `<name>@<version>` | npm's advisories of it, and where `osv`, OSV's records of it npm's registry hasn't (upstream's `osv`) | asked again after an hour |
 | `risk/npm/public` | `<name>`, or `<name>@<spec>` for a dependency nothing imports | when a public package (a dependency) was first published, and for a spec, the version it installs (`installs`) | asked again after an hour |
 | `risk/npm/downloads` | `<name>` | its downloads a day, and when they were asked; `npmReadyDownloads` keeps many at once, unscoped ones in one lookup of 128, and `npmReadyDownload` one, so that assessments ask npm none | asked again after a week, as the tier they put it in hardly moves in one |
 | `risk/npm/assessments` | `<reading>/<name>@<version>[..<old>][~<removals>]` | what of an assessment holds whatever the time | read anew when `RISK_VERSION` moves, and a pair another account published as npm removes a version, as its publishers' standings may change |
+| `risk/npm/summaries` | as `risk/npm/assessments` | the same without its files' stamps, a hundredth of it, read where `files` is false | as `risk/npm/assessments` |
 
 A cache may also offer the optional `readEach(entries)`, which reads records of any types at once.
 Each entry is `[type, key]`, and the answers come back in the same order, with null where nothing is kept.
@@ -125,7 +126,8 @@ Risk is bounded, however a package is made:
 
 A caller that holds its reads of npm to its own bounds asks for documents and tarballs itself:
 
-- `packument: (name, { authorized, signal }) => document | null`, where `authorized` is true for the package assessed, not its dependencies.
+- `packument: (name, { authorized, signal, etag }) => document | null`, where `authorized` is true for the package assessed, not its dependencies.
+  It may answer `npmPackument(document, etag)` with npm's ETag, and is then later handed that `etag` to ask only whether the document changed, answering `npmPackument(undefined, etag)` where npm says it hasn't.
 - `tarball: (name, version, { signal }) => bytes`, gzipped, for the version assessed or the one compared with.
 
 The managed server does both: its documents stay within the budget they all share, and its tarballs are read as the viewer loads them.

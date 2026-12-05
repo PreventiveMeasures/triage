@@ -556,6 +556,33 @@ test('against the version risk picks: an attack\'s own earlier version passed ov
   assert.equal(await pickedOf(), '1.0.0', 'none published within a day of one npm since removed, its time kept')
 })
 
+test('past the hour, a package\'s document asked only whether it changed, by npm\'s ETag, its pick kept until one of its versions settles', async t => {
+  const files = { 'package.json': '{}' }
+  const versions = [version('tagged', '1.0.0', files, { dependencies: {} }, ago(400)), version('tagged', '1.1.0', files, { dependencies: {} }, ago(20)),
+    version('tagged', '1.2.0', files, { dependencies: {} }, ago(1)), version('tagged', '2.0.0', files, { dependencies: {} }, ago(29.95))]
+  npm(t, [{ name: 'tagged', versions, latest: '1.2.0' }])
+  const answered = globalThis.fetch
+  let etag = '"one"'
+  const tagged = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (String(input) !== `${REGISTRY}/tagged`) return answered(input, init)
+    const given = new Headers(init?.headers).get('if-none-match')
+    tagged.push(given)
+    return given === etag ? new Response(null, { status: 304, headers: { etag } }) : new Response((await answered(input, init)).body, { headers: { etag } })
+  })
+  const cache = store()
+  const assess = now => assessNpm('tagged', '1.2.0', { oldVersion: true, now, cache, downloads: false, advisories: false })
+  assert.equal((await assess(NOW)).oldVersion, '1.0.0', '1.1.0 not on npm a month yet')
+  assert.equal((await assess(NOW + 2 * HOUR)).oldVersion, '1.0.0')
+  assert.equal((await assess(NOW + 2.5 * HOUR)).oldVersion, '1.0.0')
+  assert.deepEqual(tagged, [null, '"one"'], 'unchanged an hour on, kept another hour, however 2.0.0, above it, settled meanwhile')
+  versions[2].doc.deprecated = 'pulled'
+  etag = '"two"'
+  assert.ok(ids(await assess(NOW + 4 * HOUR)).includes('deprecated'), 'changed, read again')
+  assert.equal((await assess(NOW + 11 * DAY)).oldVersion, '1.1.0', 'picked again once 1.1.0 settled')
+  assert.deepEqual(tagged, [null, '"one"', '"one"', null])
+})
+
 test('an account\'s standing on a package: known, one of its maintainers, on it three months or first to publish it, or new to it', () => {
   const row = (publisher, days) => ({ publisher, published: days === null ? null : ago(days) })
   const releases = [row('creator', 400), row('alice', 200), row('bob', 60), row(null, 30), row('carol', 10), row('carol', null), { publisher: null, published: ago(5), removed: true }]
@@ -821,10 +848,18 @@ test('what is read is kept by type, and an assessment kept needs no tarball', as
   const first = await assessNpm('kept', '1.1.0', { oldVersion: '1.0.0', now: NOW, cache })
   assert.deepEqual(ids(first), ['held-install-scripts', 'held-runs-code', 'new-hosts', 'popularity'], 'its install script and the eval it holds, kept from 1.0.0; a host named anew; few downloads')
   assert.deepEqual(first.findings.at(-1), { id: 'popularity', severity: 'critical', tier: null, level: 'is-unpopular' })
-  assert.deepEqual([...cache.written].toSorted(), ['npm/tarballs', 'risk/npm/advisories', 'risk/npm/assessments', 'risk/npm/downloads', 'risk/npm/packages', 'risk/npm/versions'])
+  assert.deepEqual([...cache.written].toSorted(), ['npm/tarballs', 'risk/npm/advisories', 'risk/npm/assessments', 'risk/npm/downloads', 'risk/npm/packages', 'risk/npm/summaries', 'risk/npm/versions'])
   asked.length = 0
   assert.deepEqual(await assessNpm('kept', '1.1.0', { oldVersion: '1.0.0', now: NOW, cache }), first)
   assert.deepEqual(asked, [], 'everything kept: npm isn\'t asked')
+  const read = []
+  const scan = () => assessNpm('kept', '1.1.0', { oldVersion: '1.0.0', now: NOW, cache: { ...cache, read: (type, key) => { read.push(type); return cache.read(type, key) } }, files: false })
+  assert.deepEqual(await scan(), { ...first, files: {} })
+  assert.ok(read.includes('risk/npm/summaries') && !read.includes('risk/npm/assessments'), 'without its files, its summary alone read')
+  for (const key of cache.kept.keys()) if (key.startsWith('risk/npm/summaries ')) cache.kept.delete(key)
+  read.length = 0
+  assert.deepEqual(await scan(), { ...first, files: {} })
+  assert.ok(read.includes('risk/npm/assessments') && [...cache.kept.keys()].some(key => key.startsWith('risk/npm/summaries ')), 'one kept before summaries were read whole, its summary kept')
   asked.length = 0
   await assessNpm('kept', '1.1.0', { oldVersion: '1.0.0', now: NOW + DAY, cache })
   assert.deepEqual(asked.toSorted(), [`${REGISTRY}/kept`, ADVISORIES, `${REGISTRY}/kept/latest`, OSV].toSorted(),
