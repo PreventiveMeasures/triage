@@ -192,6 +192,8 @@ function judge(pkg: LockedPackage, bases: string[] | 'any', { state, reviews, ba
   return { review: told, wants: passing < state.required }
 }
 
+// The versions of a directory's rows that want reviews, each way it is locked.
+const wanted = (rows: { wanting: LockedPackage[] }[]) => rows.flatMap(({ wanting }) => wanting.map(shown))
 // The reader's own draft of a version (`pkg`, as it is locked), against the
 // version its row is reviewed against (`base`, reviewBase, null for its whole
 // package's): how many files it gives a verdict; none where they have none.
@@ -215,7 +217,8 @@ interface Telling { baseless?: boolean; vouched?: Set<string>; drafted?: Drafted
 // Each it adds is told the reader's draft of it (`draft`, where `drafted`
 // finds one); where `remaining`, those the reader reviewed (`yours`) are
 // left out of what it adds before they are cut to MAX_ADDED, and counted
-// in `more` no more, though they still count as wanting reviews.
+// in `more` no more, nor among those its review wants (`remainingToReview`,
+// told in place of `toReview`, which still holds them all for Stasis).
 function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null,
   { baseless = false, vouched = new Set(), drafted = null, namedBases = false, remaining = false }: Telling = {}) {
   if ('error' in dir) return dir
@@ -249,11 +252,12 @@ function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null,
     return { ...version, ...judged.review, ...judged.yours ? { yours: judged.yours } : {}, ...draft ? { draft } : {} }
   }
   return { ...told, ...baseless || remaining ? { more: Math.max(0, listed.length - MAX_ADDED) + past } : {}, added: listed.slice(0, MAX_ADDED).map(row),
-    toReview: own.flatMap(({ wanting }) => wanting.map(shown)),
+    toReview: wanted(own), ...remaining ? { remainingToReview: wanted(listed) } : {},
     unreviewed: others.filter(({ judged }) => judged.wants).map(({ pkg, judged }) => ({ ...shown(pkg), ...judged.review, ...judged.yours ? { yours: judged.yours } : {} })),
     unsupported, moreLocked }
 }
-function capped<T extends { toReview: unknown[]; unreviewed: unknown[]; unsupported: unknown[] }>({ toReview: _toReview, ...dir }: T) {
+function capped<T extends { toReview: unknown[]; remainingToReview?: unknown[]; unreviewed: unknown[]; unsupported: unknown[] }>({ toReview: _toReview,
+  remainingToReview: _remaining, ...dir }: T) {
   return { ...dir, unreviewed: dir.unreviewed.slice(0, MAX_UNREVIEWED), moreUnreviewed: Math.max(0, dir.unreviewed.length - MAX_UNREVIEWED),
     unsupported: dir.unsupported.slice(0, MAX_UNREVIEWED), moreUnsupported: Math.max(0, dir.unsupported.length - MAX_UNREVIEWED) }
 }
@@ -323,7 +327,8 @@ export function heldDependencies<T extends PullDependencies>(told: T, scope: Loc
 // told theirs against the version its row reviews it against (`draft`,
 // reviewBase), as a page reviewing them together continues it, all read
 // at once rather than as each version opens. Where `remaining`, those it
-// adds that `user` reviewed (`yours`) are left out (reviewedDirectory).
+// adds that `user` reviewed (`yours`) are left out (reviewedDirectory), and
+// of how many want reviews (`toReview`), as that page tells what is left.
 export async function reviewedDependencies(told: PullDependencies, state: RepoReviewState | null,
   { baseline = null, baselineUnread = [], baselineError = null, reviewed = null, commentReviews = null, namedBases = new Map(), wantedIn = new Map(), user = null,
     drafts = null, remaining = false }: {
@@ -410,7 +415,7 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
   return { ...answered, cut, lockfiles: dirs.map(dir => 'unreviewed' in dir ? capped(dir) : dir), review: { required: state.required,
     since: reviewed ? null : state.since, canReview: state.canReview, ...reviewed ? { reviewedDependencies: true } : {}, ...reviewed?.base ? { reviewedBases: true } : {},
     ...reviewed?.parseComments ? { byComments: true } : {},
-    toReview: distinct(listed.map(dir => dir.toReview), versionKey), unreviewed: distinct(listed.map(dir => dir.unreviewed), versionKey),
+    toReview: distinct(listed.map(dir => dir.remainingToReview ?? dir.toReview), versionKey), unreviewed: distinct(listed.map(dir => dir.unreviewed), versionKey),
     unsupported: distinct(listed.map(dir => dir.unsupported), sourceKey),
     ...unasked > 0 ? { unasked } : {}, ...baselineError && !reviewed ? { baselineError } : {},
     ...comments.reviews.length > 0 ? { commentReviews: new Set(comments.reviews.map(review => review.reviewer)).size } : {}, ...comments.failed ? { commentsFailed: true } : {},

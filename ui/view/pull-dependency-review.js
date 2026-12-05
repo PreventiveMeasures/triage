@@ -136,11 +136,12 @@ export class PullDependencyReview extends LitElement {
 
   willUpdate() {
     const pull = this.pull
-    this._answer = pull && this._repository ? pullDependencies(pull.repoId, pull.number, true) : null
+    // Its versions its reader didn't review alone, as the server tells them (`remaining`).
+    this._answer = pull && this._repository ? pullDependencies(pull.repoId, pull.number, true, { remaining: true }) : null
     if (this._answer?.status !== 'ready' || !this._answer.review?.canReview) return
     // Each version as the answer tells it now, the reader's reviews of it with it.
     this._told = new Map(addedVersions(this._answer).versions.map(pkg => [versionKey(pkg), pkg]))
-    // Versions listed once stay, though their reviews pass since.
+    // Versions listed once stay, though their reviews pass since, or their reader's published review leaves them out.
     const size = this._units.size
     for (const pkg of reviewableVersions(this._answer)) {
       if (!this._units.has(versionKey(pkg))) this._units.set(versionKey(pkg), new PackageReview(this, pkg, { review: this._answer.review, repoId: pull.repoId, head: this._answer.head }))
@@ -186,8 +187,8 @@ export class PullDependencyReview extends LitElement {
   }
   // Those publishable published in one request (POST /api/npm/reviews/publish),
   // each told its own answer, each saving meanwhile; the pull request's
-  // dependencies, its copy button's reviews among them, told with them,
-  // else asked for again.
+  // dependencies its reader didn't review, its copy button's reviews among
+  // them, told with them, else asked for again, as are those others show.
   async _publishAll() {
     const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return
@@ -206,7 +207,7 @@ export class PullDependencyReview extends LitElement {
         } catch (error) { if (key === unit._key && error.name !== 'AbortError') unit._error = error.message }
       }
       for (const { unit } of asked) unit._saving = true
-      const told = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal, { repoId, number })
+      const told = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal, { repoId, number, remaining: true })
       for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(told.results[at])) published++
       pull = told.pull
     } catch (error) {
@@ -217,8 +218,8 @@ export class PullDependencyReview extends LitElement {
       this._publishing = false
     }
     // Its copy button tells them at once, as read again with them, else once read again.
-    if (pull) seedPullDependencies(repoId, [[number, pull]], true)
-    else staleReviews([{ repoId, number }])
+    if (pull) seedPullDependencies(repoId, [[number, pull]], true, { remaining: true })
+    staleReviews([{ repoId, number }], { remaining: !pull })
     this._notice = `Published ${plural(published, 'review')}${published < units.length ? `; ${units.length - published} failed` : ''}.`
     if (published === units.length) this._closePanel()
   }

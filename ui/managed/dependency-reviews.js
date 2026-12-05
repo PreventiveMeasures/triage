@@ -56,9 +56,10 @@ export function dependencyReviews(context, change, csrfToken, signal) {
 // takes: `{ results }`, each one's `{ review }`, or `{ error }`, why not, in
 // their order. A request failing after one answered leaves those answered as
 // they are and the rest told why, unsent. Of a pull request's versions
-// (`pullRequest`, `{ repoId, number }`), its last request names it, and its
-// dependencies as read again once they are published are told too (`pull`,
-// as GET pull-dependencies?review=1 tells them), where the server read them.
+// (`pullRequest`, `{ repoId, number, remaining? }`), its last request names
+// it, and its dependencies as read again once they are published are told
+// too (`pull`, as GET pull-dependencies?review=1 tells them, with
+// remaining=1 where `remaining`), where the server read them.
 export async function publishDependencyReviews(publications, csrfToken, signal, pullRequest = null) {
   const results = []
   let pull = null

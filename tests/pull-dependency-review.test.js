@@ -71,10 +71,12 @@ mock.module('../ui/view/bundle-comparison.js', { namedExports: {
 } })
 mock.module('../ui/view/npm-compare-source.js', { namedExports: { npmComparisonSource: () => ({ choices: [], options: [] }) } })
 let answer = null
-const seeded = [], staled = []
+// Each asked of its answer, seeded, and made old with whether those of what remains to its reader are too.
+const asks = [], seeded = [], staled = []
 mock.module('../ui/view/pull-dependencies.js', { namedExports: {
-  ...await import('../ui/view/pull-dependencies.js'), pullDependencies: () => answer, staleReviews: pulls => { staled.push(...pulls) }, subscribePullDependencies: () => () => {},
-  seedPullDependencies: (repoId, answers, review) => { seeded.push([repoId, answers, review]) },
+  ...await import('../ui/view/pull-dependencies.js'), pullDependencies: (...args) => { asks.push(args); return answer },
+  staleReviews: (pulls, { remaining = true } = {}) => { staled.push(...pulls.map(pull => [pull, remaining])) }, subscribePullDependencies: () => () => {},
+  seedPullDependencies: (repoId, answers, review, options) => { seeded.push([repoId, answers, review, options]) },
 } })
 mock.module('../ui/view/managed-history.js', { namedExports: { managedHistory: null } })
 for (const path of ['bundle-compare.js', 'bundle-code-splitter.js', 'bundle-selector.js']) mock.module(`../ui/view/${path}`, { namedExports: {} })
@@ -131,6 +133,13 @@ test('only of a repository its team\'s Dependencies reach, for one who reviews t
     assert.match(text(element.render()), said)
     assert.equal(element._units.size, 0)
   }
+})
+
+test('it asks for the versions its reader didn\'t review alone, apart from those its pull request\'s card shows', () => {
+  answer = pullAnswer()
+  asks.length = 0
+  page().willUpdate()
+  assert.deepEqual(asks, [[7, 850, true, { remaining: true }]])
 })
 
 test('one tree names each version, patched ones and those only a lockfile asks for as such, the one shown holding its own tree of files; how many above, as its card tells', async () => {
@@ -206,8 +215,9 @@ test('Finalize publishes each whole draft with its own verdict and note; partial
   assert.deepEqual(requests.map(([asked, change]) => [asked.package, change.action, change.finalStatus, change.finalComment, change.teamIds]),
     [['debug', 'publish', 'accept', 'All read.', ['two']], ['esr', 'publish', 'request-changes', '', ['two']]])
   assert.deepEqual(batches.map(batch => batch.length), [2], 'in one request')
-  assert.deepEqual(pullsAsked.at(-1), { repoId: 7, number: 850 }, 'naming its pull request')
-  assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the server reading it none again with them, the pull request read again, its copy telling them')
+  assert.deepEqual(pullsAsked.at(-1), { repoId: 7, number: 850, remaining: true }, 'naming its pull request, read again as it asks for it')
+  assert.deepEqual(staled.at(-1), [{ repoId: 7, number: 850 }, true],
+    'the server reading it none again with them, the pull request read again, as it asks for it and as others do, its copy telling them')
   assert.equal(units.ms._activeReview?.publishedAt, null)
   const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
   assert.match(rows[0], /^">debug[^]*<span class="team-deps-yours" role="img" aria-label=Your review: Accept><span class=npm-review-verdict-icon accept aria-hidden="true">✓<\/span><\/span>/u,
@@ -301,8 +311,8 @@ test('the pull request\'s dependencies, read again with the reviews published, a
   pulled = { number: 850, lockfiles: [], formatted: 'Copied anew' }
   const [stale, seeds] = [staled.length, seeded.length]
   try { await element._publishAll() } finally { pulled = null }
-  assert.deepEqual(seeded.slice(seeds), [[7, [[850, { number: 850, lockfiles: [], formatted: 'Copied anew' }]], true]])
-  assert.equal(staled.length, stale, 'not asked for again')
+  assert.deepEqual(seeded.slice(seeds), [[7, [[850, { number: 850, lockfiles: [], formatted: 'Copied anew' }]], true, { remaining: true }]], 'held as it asks for it')
+  assert.deepEqual(staled.slice(stale), [[{ repoId: 7, number: 850 }, false]], 'not asked for again, but as others show it')
   assert.equal(element._notice, 'Published 1 review.')
 })
 

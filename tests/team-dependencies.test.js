@@ -866,6 +866,28 @@ test('a version the reader reviewed, still wanting reviews, others\' or the host
   }
 })
 
+test('a card links to review its versions together where one is left to its reader, or one past those it lists may be; where they reviewed each, it tells how many alone', async () => {
+  TEAM.push(32)
+  branches[32] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
+  pulls[32] = { items: [pull(1), pull(2), pull(3)], more: false }
+  const mine = name => wants(name, { reviews: 1, yours: { status: 'accept' } })
+  Object.assign(dependencies, {
+    '32#1': { cut: false, review: terms, lockfiles: [dir({ added: [mine('one'), mine('two')] })] },
+    '32#2': { cut: false, review: terms, lockfiles: [dir({ added: [mine('three'), wants('four')] })] },
+    '32#3': { cut: false, review: terms, lockfiles: [dir({ added: [mine('five'), mine('six')], more: 1 })] },
+  })
+  Object.assign(state, { managedSession: { id: 'together', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesSort: 'fewest' })
+  try {
+    const cards = cardsOf(await read(shown([repo(32, 'org/mine')])))
+    const linked = cards.map(card => [nameOf(card), /class="team-deps-together" href=\/team\/deps\/dependencies\/review\/32\/\d/u.test(card)]).toSorted()
+    assert.deepEqual(linked, [['mine#1', false], ['mine#2', true], ['mine#3', true]])
+    assert.match(cards.find(card => nameOf(card) === 'mine#1'), /<span class="team-deps-count">2 deps<\/span>/u)
+  } finally {
+    // Its lines read by no team's after.
+    TEAM.splice(TEAM.indexOf(32), 1)
+  }
+})
+
 test('a card\'s own versions shown whole up to fifteen, more folded to ten; those another lists up to six, more folded to three; the rest behind "and N more"', async () => {
   TEAM.push(17)
   branches[17] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }

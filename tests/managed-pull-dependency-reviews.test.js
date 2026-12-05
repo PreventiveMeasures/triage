@@ -335,6 +335,22 @@ test('the client reads the host\'s bases as told, a version two directories add 
     [['dual', { name: 'dual', version: '1.5.0' }, 0], ['lone', null, 0], ['odd', null, 0]], 'the one still wanting reviews, against its own base; one named oddly, none')
 })
 
+test('the client tells a version two directories add the reader\'s draft of it only where its directory reviews it against the version it is merged against', async () => {
+  const { addedVersions, checked } = await import('../ui/view/pull-dependencies.js')
+  const row = (name, fields) => ({ name, version: '2.0.0', source: 'registry', reviews: 0, ...fields })
+  const told = checked({ lockfiles: [
+    { paths: ['package-lock.json'], more: 0, added: [row('example', { draft: { checked: 3 } }), row('kept', { was: ['1.0.0'], draft: { checked: 2 } }), row('later', {})] },
+    { paths: ['web/package-lock.json'], more: 0, added: [row('example', { was: ['1.0.0'] }), row('kept', { was: ['1.0.0'] }),
+      row('later', { was: ['1.0.0'], draft: { checked: 4 } }), row('later', { draft: { checked: 1 } })] }],
+  review: { required: 1, canReview: true } })
+  assert.deepEqual(addedVersions(told).versions.map(pkg => [pkg.name, pkg.was ?? null, pkg.draft?.checked ?? null]),
+    [['example', ['1.0.0'], null], ['kept', ['1.0.0'], 2], ['later', ['1.0.0'], 4]],
+    'a whole package\'s draft none of an update\'s; one against the version merged, whichever directory tells it')
+  const based = checked({ lockfiles: [{ paths: ['package-lock.json'], more: 0, added: [row('dual', { base: { name: 'dual', version: '1.0.0' }, reviews: 1, draft: { checked: 5 } })] },
+    { paths: ['web/yarn.lock'], more: 0, added: [row('dual', { base: { name: 'dual', version: '1.5.0' } })] }], review: { required: 1, canReview: true, reviewedBases: true } })
+  assert.deepEqual(addedVersions(based).versions.map(pkg => [pkg.base, pkg.draft ?? null]), [[{ name: 'dual', version: '1.5.0' }, null]], 'nor one against another base the host names')
+})
+
 test('read without its base, a version its comments alone pass is still told, as the host takes them in only once it is merged', async () => {
   const [commented, wanting] = [at('commented', '1.0.0'), at('wanting', '1.0.0')]
   const told = { base: mergeBase, head, cut: false, baseless: true, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [commented, wanting],
@@ -864,7 +880,7 @@ test('where the host formats dependency reviews, a pull request tells the reader
   assert.deepEqual([Object.hasOwn(none, 'formatted'), Object.hasOwn(none, 'formattedVersions')], [false, false], 'one with no review of its versions told none')
 })
 
-test('an open pull request\'s versions tell the reader\'s own drafts of them; reviews of them published together are answered with it read again, its copy telling them; with `remaining`, those they reviewed left out', async t => {
+test('an open pull request\'s versions tell the reader\'s own drafts of them; with `remaining`, those they reviewed left out, of those wanting reviews too; reviews of them published together are answered with it read again so, its copy telling them', async t => {
   const db = openSqliteManagedDb(':memory:')
   // Its commits' lockfiles other than those others read of them, forgotten after.
   coldInstance()
@@ -906,25 +922,27 @@ test('an open pull request\'s versions tell the reader\'s own drafts of them; re
   // Published with its pull request named: answered with it read again.
   const path = '/api/npm/reviews/publish'
   const publication = { ...reviewing, reviewId: draft.id, revision: draft.revision, teamIds: ['one'], finalStatus: 'accept', finalComment: '' }
-  for (const pullRequest of [{ repoId: 1 }, { repoId: '1', number: 5 }, { repoId: 1, number: 0 }, 'org/repo#5']) {
+  for (const pullRequest of [{ repoId: 1 }, { repoId: '1', number: 5 }, { repoId: 1, number: 0 }, { repoId: 1, number: 5, remaining: 'yes' }, 'org/repo#5']) {
     assert.deepEqual((await send(path, { who: 'alice', body: { reviews: [publication], pullRequest } })).body, { error: 'bad-pull-request' }, JSON.stringify(pullRequest))
   }
   const refused = (await send(path, { who: 'alice', body: { reviews: [{ ...publication, revision: draft.revision + 1 }], pullRequest: { repoId: 1, number: 5 } } })).body
   assert.deepEqual([refused.results[0].error, Object.hasOwn(refused, 'pull')], ['review-conflict', false], 'none read again where none is published')
-  const published = await send(path, { who: 'alice', body: { reviews: [publication], pullRequest: { repoId: 1, number: 5 } } })
+  // As reviewing them together publishes them: read again with `remaining`.
+  const published = await send(path, { who: 'alice', body: { reviews: [publication], pullRequest: { repoId: 1, number: 5, remaining: true } } })
   assert.equal(published.status, 200, JSON.stringify(published.body))
   assert.ok(published.body.results[0].review.publishedAt)
   const { pull } = published.body
   assert.deepEqual([pull.number, pull.formatted, pull.formattedVersions], [5, 'ms@2.1.3 by alice', [{ name: 'ms', version: '2.1.3' }]], 'its copy telling hers at once')
-  assert.deepEqual(rows(pull).ms, { reviews: 1, yours: { status: 'accept' } }, 'counted, hers, her draft gone')
+  assert.deepEqual([Object.keys(rows(pull)), pull.lockfiles[0].more, pull.review.toReview], [['left-pad'], 0, 1], 'hers left out, and of those wanting reviews')
   assert.ok(pull.users, 'with the app\'s users it names')
-  const { users: _users, ...asked } = (await ask({})).body
+  const { users: _users, ...asked } = (await ask({ remaining: '1' })).body
   const { users: _told, ...told } = pull
   assert.deepEqual(told, asked, 'as GET pull-dependencies tells it, but the lines its rows hold already')
-  // Reviewed by her: left out with `remaining`, as are its lines; another's still told it.
-  const remaining = (await ask({ remaining: '1' })).body
-  assert.deepEqual([Object.keys(rows(remaining)), remaining.lockfiles[0].more, remaining.review.toReview], [['left-pad'], 0, 2], 'its review\'s terms as they are')
-  assert.deepEqual(Object.keys(rows((await ask({ remaining: '1' }, 'bob')).body)), ['left-pad', 'ms'])
+  // Without `remaining`, hers told her, counted, her draft gone; with it, another's still told it, of those wanting reviews.
+  const all = (await ask({})).body
+  assert.deepEqual([rows(all).ms, all.review.toReview], [{ reviews: 1, yours: { status: 'accept' } }, 2])
+  const bobs = (await ask({ remaining: '1' }, 'bob')).body
+  assert.deepEqual([Object.keys(rows(bobs)), bobs.review.toReview], [['left-pad', 'ms'], 2])
 })
 
 test('the reviews a pull request gives to copy leave out those the reader\'s own comments on it make already, and those of versions the host passes', async t => {
@@ -1726,7 +1744,7 @@ test('each version it adds is told the reader\'s own draft of it against the ver
   assert.deepEqual(asked, [])
 })
 
-test('with `remaining`, those it adds that the reader reviewed are left out, before those told are cut, and counted no more; its review\'s terms as they are', async () => {
+test('with `remaining`, those it adds that the reader reviewed are left out, before those told are cut, and counted no more, nor among those wanting reviews; its review\'s other terms as they are', async () => {
   const added = Array.from({ length: MAX_ADDED + 2 }, (_, n) => at(`new-${String(n).padStart(3, '0')}`, '1.0.0'))
   const review = (pkg, reviewer, more = {}) => ({ id: `${pkg.name}-${reviewer}`, ...passing(pkg, reviewer), ...more })
   // Mine of the first three, partial, rejecting and accepting; another's of the fourth.
@@ -1738,10 +1756,15 @@ test('with `remaining`, those it adds that the reader reviewed are left out, bef
   assert.deepEqual([all.lockfiles[0].added.length, all.lockfiles[0].more], [MAX_ADDED, 2])
   assert.deepEqual([left.lockfiles[0].added.length, left.lockfiles[0].more], [MAX_ADDED - 1, 0], 'each the reader reviewed left out, partial and rejecting ones too, the rest told')
   assert.deepEqual(left.lockfiles[0].added.slice(0, 2).map(one => [one.name, one.yours ?? null, one.reviews]), [['new-003', null, 1], ['new-004', null, 0]])
-  assert.deepEqual(left.review, all.review, 'how many want reviews told as they are')
+  assert.deepEqual([all.review.toReview, left.review.toReview], [MAX_ADDED + 2, MAX_ADDED - 1], 'how many want reviews, but those the reader reviewed')
+  assert.deepEqual({ ...left.review, toReview: all.review.toReview }, all.review, 'its other terms as they are')
   // Past those its directory holds, still counted.
   const held = await reviewedDependencies({ ...told, lockfiles: [{ ...told.lockfiles[0], more: 7, added: added.slice(0, MAX_ADDED) }] }, state, { user: 'me', remaining: true })
-  assert.deepEqual([held.lockfiles[0].added.length, held.lockfiles[0].more], [MAX_ADDED - 3, 7])
+  assert.deepEqual([held.lockfiles[0].added.length, held.lockfiles[0].more, held.review.toReview], [MAX_ADDED - 3, 7, MAX_ADDED - 3])
+  // Stasis asked to build first where most want reviews, the reader's or not.
+  const wantedIn = new Map()
+  await reviewedDependencies(told, state, { user: 'me', remaining: true, wantedIn })
+  assert.deepEqual([...wantedIn.values()], [MAX_ADDED + 2])
   // No asker: none theirs, none left out.
   assert.equal((await reviewedDependencies(told, state, { remaining: true })).lockfiles[0].more, 2)
 })
