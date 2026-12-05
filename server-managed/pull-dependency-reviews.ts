@@ -35,8 +35,9 @@ import type { LockedPackage } from './locked-packages.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isEvery, reviewedIn } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
 import { type AddedPackage, type DirectoryDependencies, type GithubAsked, type LockfileStore, MAX_ADDED, type PullDependencies, lockedAs, lockedWith } from './pull-dependencies.ts'
-import type { PublishedReview, RepoReviewState } from './repository-dependency-reviews.ts'
+import type { DraftReview, PublishedReview, RepoReviewState, ReviewedVersionKey } from './repository-dependency-reviews.ts'
 import { type ReviewedBase, type ReviewedDependencies, type ReviewedDependency, askBases, askReviewed } from './reviewed-dependencies.ts'
+import { reviewBase } from '../common/managed/npm-packages.js'
 
 // The other versions told unreviewed, and those told unsupported, of each
 // directory, those past them counted.
@@ -191,6 +192,16 @@ function judge(pkg: LockedPackage, bases: string[] | 'any', { state, reviews, ba
   return { review: told, wants: passing < state.required }
 }
 
+// The reader's own draft of a version (`pkg`, as it is locked), against the
+// version its row is reviewed against (`base`, reviewBase, null for its whole
+// package's): how many files it gives a verdict; none where they have none.
+type Drafted = (pkg: LockedPackage, base: { name: string; version: string } | null) => { checked: number } | null
+// How a directory is told (reviewedDirectory): read without its base
+// (`baseless`); those of npm's registry locked with no integrity that
+// `lookup` passed (`vouched`); each version it adds with the reader's draft
+// of it (`drafted`), against its base as the host names it (`namedBases`),
+// else as it was; and only those the reader didn't review (`remaining`).
+interface Telling { baseless?: boolean; vouched?: Set<string>; drafted?: Drafted | null; namedBases?: boolean; remaining?: boolean }
 // A directory as the client is told it: what it adds, as many as MAX_ADDED,
 // each version with its review (`review`, as judged), those past them judged
 // as they are, against the versions they were, as is every one its lockfiles
@@ -201,7 +212,12 @@ function judge(pkg: LockedPackage, bases: string[] | 'any', { state, reviews, ba
 // aren't checked; without `review`, what it adds alone. Read without its
 // base (`baseless`), it tells only those it adds that pass none, or pass by
 // its comments alone, which the host doesn't take in till it is merged.
-function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null, baseless = false, vouched: Set<string> = new Set()) {
+// Each it adds is told the reader's draft of it (`draft`, where `drafted`
+// finds one); where `remaining`, those the reader reviewed (`yours`) are
+// left out of what it adds before they are cut to MAX_ADDED, and counted
+// in `more` no more, though they still count as wanting reviews.
+function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null,
+  { baseless = false, vouched = new Set(), drafted = null, namedBases = false, remaining = false }: Telling = {}) {
   if ('error' in dir) return dir
   const { locked, moreLocked, added, ...told } = dir
   if (!review) return { ...told, added: baseless ? [] : added.slice(0, MAX_ADDED).map(shown), ...baseless ? { more: 0 } : {} }
@@ -220,13 +236,19 @@ function reviewedDirectory(dir: DirectoryDependencies, review: Judge | null, bas
     const as = reviewedAs(pkg)
     return as === 'version' || as === 'skip' || (as === 'integrity' && vouched.has(askedOf(pkg)[0])) ? [] : [{ ...shown(pkg), unsupported: as }]
   })
-  const listed = baseless ? own.filter(({ judged }) => judged.wants || 'unsupported' in judged.review || 'commented' in judged.review) : own
-  // Each row against the base of the way it is locked that it is told by.
+  const kept = baseless ? own.filter(({ judged }) => judged.wants || 'unsupported' in judged.review || 'commented' in judged.review) : own
+  const listed = remaining ? kept.filter(({ judged }) => !judged.yours) : kept
+  // Those it adds past those it holds (as many as MAX_LOCKED), never judged here.
+  const past = baseless || told.more === 0 ? 0 : Math.max(0, told.more + MAX_ADDED - added.length)
+  // Each row against the base of the way it is locked that it is told by,
+  // with the reader's draft of it against that base.
   const row = ({ pkg, judged }: (typeof own)[number]) => {
     const { base: _base, ...rest } = shown(pkg as AddedPackage), { base } = judged.variant as AddedPackage
-    return { ...rest, ...base ? { base } : {}, ...judged.review, ...judged.yours ? { yours: judged.yours } : {} }
+    const version = { ...rest, ...base ? { base } : {} }
+    const draft = drafted?.(judged.variant, reviewBase(version, { reviewedBases: namedBases }))
+    return { ...version, ...judged.review, ...judged.yours ? { yours: judged.yours } : {}, ...draft ? { draft } : {} }
   }
-  return { ...told, ...baseless ? { more: Math.max(0, listed.length - MAX_ADDED) } : {}, added: listed.slice(0, MAX_ADDED).map(row),
+  return { ...told, ...baseless || remaining ? { more: Math.max(0, listed.length - MAX_ADDED) + past } : {}, added: listed.slice(0, MAX_ADDED).map(row),
     toReview: own.flatMap(({ wanting }) => wanting.map(shown)),
     unreviewed: others.filter(({ judged }) => judged.wants).map(({ pkg, judged }) => ({ ...shown(pkg), ...judged.review, ...judged.yours ? { yours: judged.yours } : {} })),
     unsupported, moreLocked }
@@ -296,14 +318,22 @@ export function heldDependencies<T extends PullDependencies>(told: T, scope: Loc
 // lockfiles than are read (`cut`). Those of directories none of whose
 // lockfiles the review holds to (`lockfiles`, lockfile-scope.ts, told in its
 // terms where not every one) are left out (heldDependencies).
+// Where `drafts` reads `user`'s own drafts (listOwnDraftReviews), and they
+// publish to a team counting for the repository, each version it adds is
+// told theirs against the version its row reviews it against (`draft`,
+// reviewBase), as a page reviewing them together continues it, all read
+// at once rather than as each version opens. Where `remaining`, those it
+// adds that `user` reviewed (`yours`) are left out (reviewedDirectory).
 export async function reviewedDependencies(told: PullDependencies, state: RepoReviewState | null,
-  { baseline = null, baselineUnread = [], baselineError = null, reviewed = null, commentReviews = null, namedBases = new Map(), wantedIn = new Map(), user = null }: {
+  { baseline = null, baselineUnread = [], baselineError = null, reviewed = null, commentReviews = null, namedBases = new Map(), wantedIn = new Map(), user = null,
+    drafts = null, remaining = false }: {
     baseline?: Set<string> | null; baselineUnread?: string[]; baselineError?: string | null; reviewed?: ReviewedDependencies | null; commentReviews?: CommentReviews | null
-    namedBases?: Map<string, ReviewedBase>; wantedIn?: Map<string[], number>; user?: string | null } = {}) {
+    namedBases?: Map<string, ReviewedBase>; wantedIn?: Map<string[], number>; user?: string | null
+    drafts?: ((versions: ReviewedVersionKey[]) => Promise<DraftReview[]>) | null; remaining?: boolean } = {}) {
   const scope = state?.lockfiles ?? EVERY_LOCKFILE
   const answered = heldDependencies(told, scope)
   const baseless = told.baseless === true
-  if (!state) return { ...answered, lockfiles: answered.lockfiles.map(dir => reviewedDirectory(dir, null, baseless)) }
+  if (!state) return { ...answered, lockfiles: answered.lockfiles.map(dir => reviewedDirectory(dir, null, { baseless })) }
   const { cut } = answered
   let held = answered.lockfiles
   // Reviews published here count but where the host reads those pull
@@ -369,10 +399,11 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
     const latest = reviewsOf(pkg, mine).reduce<PublishedReview | null>((one, other) => one && one.time >= other.time ? one : other, null)
     return latest ? { yours: { status: latest.status, ...latest.full ? {} : { partial: true as const } } } : {}
   }
+  const drafted = await draftedIn(held, user && state.canReview ? drafts : null)
   const dirs = held.map(dir => reviewedDirectory(dir, (pkg, bases) => {
     const judged = judge(pkg, bases, context)
     return { ...judged.wants && passed.has(askedOf(pkg)[0]) ? { review: { reviewed: true as const }, wants: false } : judged, ...yours(pkg) }
-  }, baseless, vouching.passed))
+  }, { baseless, vouched: vouching.passed, drafted, namedBases: Boolean(reviewed?.base), remaining }))
   const unread = baselineUnread.filter(path => heldTo(scope, path))
   const listed = dirs.filter(dir => 'unreviewed' in dir)
   for (const dir of listed) wantedIn.set(dir.paths, distinct([dir.toReview], versionKey))
@@ -384,6 +415,21 @@ export async function reviewedDependencies(told: PullDependencies, state: RepoRe
     ...unasked > 0 ? { unasked } : {}, ...baselineError && !reviewed ? { baselineError } : {},
     ...comments.reviews.length > 0 ? { commentReviews: new Set(comments.reviews.map(review => review.reviewer)).size } : {}, ...comments.failed ? { commentsFailed: true } : {},
     ...unread.length > 0 && !reviewed ? { baselineUnread: unread.slice(0, MAX_UNREVIEWED) } : {}, ...isEvery(scope) ? {} : { lockfiles: scope } } }
+}
+
+// The reader's own drafts of the versions `dirs` add, as `drafts` reads them
+// (none where it is none), all at once: each version's of its integrity and
+// patch, against the base its row reviews it against (Drafted).
+async function draftedIn(dirs: DirectoryDependencies[], drafts: ((versions: ReviewedVersionKey[]) => Promise<DraftReview[]>) | null): Promise<Drafted> {
+  const adding = dirs.flatMap(dir => 'error' in dir ? [] : dir.added.filter(pkg => reviewedAs(pkg) === 'version'))
+  const asked = [...new Map(adding.map(pkg => [`${pkg.name}@${pkg.version}`, { name: pkg.name, version: pkg.version! }])).values()]
+  const own = Map.groupBy(drafts && asked.length > 0 ? await drafts(asked) : [], draft => `${draft.package}@${draft.version}`)
+  return (pkg, base) => {
+    const hashes = hashesOf(pkg)
+    const draft = own.get(`${pkg.name}@${pkg.version}`)?.find(one => hashes.includes(one.integrity) && (one.patchHash ?? '') === (pkg.patchHash ?? '')
+      && one.basePackage === (base?.name ?? null) && one.baseVersion === (base?.version ?? null))
+    return draft ? { checked: draft.checked } : null
+  }
 }
 
 // The package versions a pull request's lockfiles lock that its reviews here

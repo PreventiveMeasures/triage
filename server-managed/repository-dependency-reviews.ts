@@ -43,6 +43,15 @@ export interface RepoReviewState extends Omit<RepoDependencyReview, 'enabled'> {
 // A package version whose published reviews are asked.
 export interface ReviewedVersionKey { name: string; version: string }
 
+// A reader's own unpublished review of a version (their draft, one a
+// comparison): its package, version, npm's integrity of it and its patch's
+// hash, the version it is compared with (none for a whole package's), and
+// how many files it gives a verdict (`checked`). One compared with a
+// version as a patch changes it is none a pull request's row reviews.
+export interface DraftReview {
+  package: string; version: string; integrity: string; patchHash?: string; basePackage: string | null; baseVersion: string | null; checked: number
+}
+
 export interface RepositoryDependencyReviewStore {
   listRepoDependencyReviews(): Promise<Map<number, RepoDependencyReview>>
   // One repository's, none where it isn't connected.
@@ -66,6 +75,9 @@ export interface RepositoryDependencyReviewStore {
   // `repoIds` were published, to it or to one more team, or revoked, at
   // `since` or after, each once.
   changedReviewVersions(repoIds: number[], since: number, versions: ReviewedVersionKey[]): Promise<ReviewedVersionKey[]>
+  // `user`'s own drafts of `versions` (DraftReview), as a pull request's
+  // versions are told the reader's own reviews of them.
+  listOwnDraftReviews(user: string, versions: ReviewedVersionKey[]): Promise<DraftReview[]>
 }
 
 type SettingRow = { repoId: number; enabled: number; required: number; since: string | null; lockfiles: string | null }
@@ -107,6 +119,31 @@ async function publishedReviews(db: ManagedSql, repoId: number, versions: Review
       found.push({ id: row.id, package: row.package, version: row.version, integrity: row.integrity, ...row.patchHash ? { patchHash: row.patchHash } : {},
         basePackage: row.basePackage, baseVersion: row.baseVersion,
         reviewer: row.userId ?? `login:${row.userLogin.toLowerCase()}`, login: row.userLogin, status: row.status, full, time: Number(row.publishedAt) })
+    }
+  }
+  return found
+}
+
+// `user`'s own drafts of `versions`, a couple of hundred versions a query,
+// as publishedReviews reads published ones, each with how many files it
+// gives a verdict: those against a version as a patch changes it left out.
+async function draftReviews(db: ManagedSql, user: string, versions: ReviewedVersionKey[]): Promise<DraftReview[]> {
+  const found: DraftReview[] = []
+  for (let at = 0; at < versions.length; at += VERSIONS_AT_ONCE) {
+    const asked = versions.slice(at, at + VERSIONS_AT_ONCE)
+    const keys = new Set(asked.map(({ name, version }) => `${name}@${version}`))
+    const [names, numbers] = [[...new Set(asked.map(({ name }) => name))], [...new Set(asked.map(({ version }) => version))]]
+    const rows = await db.prepare(`SELECT r.package, r.version, r.integrity, r.patch_hash AS patchHash, NULLIF(r.base_package, '') AS basePackage,
+        NULLIF(r.base_version, '') AS baseVersion,
+        (SELECT COUNT(DISTINCT e.file) FROM managed_dependency_file_review e WHERE e.review_id = r.id AND e.status IS NOT NULL) AS checked
+      FROM managed_dependency_review r
+      WHERE r.user_id = ? AND r.ecosystem = 'npm' AND r.published_at IS NULL AND r.base_patch_hash = ''
+        AND r.package IN (${names.map(() => '?').join(',')}) AND r.version IN (${numbers.map(() => '?').join(',')})`).all(user, ...names, ...numbers) as
+      { package: string; version: string; integrity: string; patchHash: string; basePackage: string | null; baseVersion: string | null; checked: number | string }[]
+    for (const row of rows) {
+      if (!keys.has(`${row.package}@${row.version}`)) continue
+      found.push({ package: row.package, version: row.version, integrity: row.integrity, ...row.patchHash ? { patchHash: row.patchHash } : {},
+        basePackage: row.basePackage, baseVersion: row.baseVersion, checked: Number(row.checked) })
     }
   }
   return found
@@ -169,6 +206,7 @@ export function repositoryDependencyReviewMethods(db: ManagedSql): RepositoryDep
       }
       return [...found.values()]
     },
+    listOwnDraftReviews: (user, versions) => draftReviews(db, user, versions),
     async repoDependencyReviewState(repoId, user, versions, read) {
       const now = read === undefined ? await readSetting(repoId) : read
       if (!now?.enabled) return null

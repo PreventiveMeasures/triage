@@ -71,13 +71,16 @@ export const versionKey = pkg => `${pkg.name}@${pkg.version ?? ''}\0${pkg.patch?
 // `reviews` pass it, `rejected`, how many review it in its pull request's
 // comments alone, `commented`, and its `reviewers`), whether only its
 // lockfile asks for it (`unreached`), the `base` the host names to review it
-// against, and the reader's own latest published review (`yours`).
+// against, the reader's own latest published review (`yours`), and their
+// draft of it against the version it is reviewed against (`draft`, how many
+// files it checks), where it is one the pull request adds.
 function checkedVersion(pkg) {
   if (typeof pkg?.name !== 'string') return []
-  const { was, base, reviews, rejected, commented, reviewers, baseline, reviewed, unsupported, patch, unreached, yours, ...version } = pkg
+  const { was, base, reviews, rejected, commented, reviewers, baseline, reviewed, unsupported, patch, unreached, yours, draft, ...version } = pkg
   const by = checkedReviewers(reviewers)
   return [{ ...version, ...Array.isArray(was) && was.length > 0 && was.every(other => typeof other === 'string') ? { was } : {},
     ...VERDICTS.has(yours?.status) ? { yours: { status: yours.status, ...yours.partial === true ? { partial: true } : {} } } : {},
+    ...count(draft?.checked) === null ? {} : { draft: { checked: draft.checked } },
     ...typeof base?.name === 'string' && typeof base.version === 'string' ? { base: { name: base.name, version: base.version } } : {},
     ...typeof patch?.hash === 'string' ? { patch: { hash: patch.hash, ...isPatchPath(patch.path) ? { path: patch.path } : {} } } : {},
     ...unreached === true ? { unreached } : {},
@@ -291,7 +294,7 @@ export const addedVersions = answer => once('added', answer, ({ lockfiles, revie
     if (!had) { all.set(key, pkg); continue }
     const { reviews: _reviews, baseline: _baseline, reviewed: _reviewed, unsupported: _unsupported, reviewers: _reviewers, base: _base, ...version } = had
     all.set(key, { ...version, ...pkg.was || had.was ? { was: [...new Set([...had.was ?? [], ...pkg.was ?? []])] } : {}, ...patchedOf(had, pkg),
-      ...!had.yours && pkg.yours ? { yours: pkg.yours } : {}, ...bothReviewed(had, pkg, review) })
+      ...!had.yours && pkg.yours ? { yours: pkg.yours } : {}, ...!had.draft && pkg.draft ? { draft: pkg.draft } : {}, ...bothReviewed(had, pkg, review) })
   }
   const versions = [...all.values()]
   const fresh = versions.filter(pkg => !pkg.was)

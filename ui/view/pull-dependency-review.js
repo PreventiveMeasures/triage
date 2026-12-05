@@ -10,7 +10,7 @@ import { patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-r
 import { reviewBadge, reviewProgress, reviewTitle, yoursMark } from './npm-review-presentation.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { npmComparisonSource } from './npm-compare-source.js'
-import { depsCount, pullDependencies, reviewableVersions, staleReviews, subscribePullDependencies, unreachedMark, versionKey } from './pull-dependencies.js'
+import { addedVersions, depsCount, pullDependencies, reviewableVersions, seedPullDependencies, staleReviews, subscribePullDependencies, unreachedMark, versionKey } from './pull-dependencies.js'
 import { reviewBase } from './npm-delta.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { sourcePackageIcon } from './source-file-icon.js'
@@ -74,15 +74,37 @@ for (const name of Object.keys(PackageReview.properties)) {
     set(value) { (this._drawn ??= {})[name] = value; this.requestUpdate() } })
 }
 
-function packageRow(unit) {
-  const { pkg, target } = unit, shown = unit._shownReview, summary = unit._summary
+// The reader's own review of a version, as its row ends with it: once its
+// reviews are read, the one it shows (their draft, else their latest
+// published one); before, as the pull request's answer tells it (`told`,
+// the server's `draft` against the version it is reviewed against, then
+// `yours`), so each row tells it before its versions are read. Their
+// published review of it against another version, which it shows none of,
+// marked so all the same, as the Dependencies tab marks it.
+function ownMark(unit, told) {
+  const read = unit.status === 'ready' && !unit._loading, shown = read ? unit._shownReview : null
+  if (shown) return shown.publishedAt != null && shown.revokedAt === null ? yoursMark({ status: shown.status, partial: unit._summary.coverage === 'partial' }) : reviewBadge(shown)
+  if (!read && told.draft) return reviewBadge({ publishedAt: null, revokedAt: null })
+  return told.yours ? yoursMark(told.yours) : nothing
+}
+// How many of its files are checked, of how many: before its versions are
+// read, of a draft the answer tells, how many it checks.
+function checkedCount(unit, told) {
+  if (unit.status === 'ready') return `${unit._summary.checkedFiles}/${unit._summary.totalFiles}`
+  if (unit.status === 'error') return '!'
+  return told.draft ? `${told.draft.checked}/…` : '…'
+}
+
+// A version's row, `told` as the pull request's answer tells it now.
+function packageRow(unit, told = unit.pkg) {
+  const { pkg, target } = unit
   return html`${sourcePackageIcon('npm')}<span class="bundle-code-tree-dirname pull-review-package-label" data-tooltip-truncated data-tooltip=${unit.title}>
       <span class="pull-review-package-name">${pkg.name}</span><span class="pull-review-package-version">${target
         ? `${target.name === pkg.name ? target.version : `${target.name}@${target.version}`} → ` : 'new '}${pkg.version}</span>${unit._patch
         ? html`<span class="team-deps-patched">patched</span>` : nothing}</span>${unreachedMark(pkg)}
-    ${shown?.publishedAt != null && shown.revokedAt === null ? yoursMark({ status: shown.status, partial: summary.coverage === 'partial' }) : shown ? reviewBadge(shown) : nothing}
+    ${ownMark(unit, told)}
     <npm-delta .name=${pkg.name} .version=${pkg.version} .base=${target?.version ?? '(empty)'} .baseName=${target?.name ?? pkg.name} .patch=${unit._patch}></npm-delta>
-    <span class="bundle-compare-code-dir-count">${unit.status === 'ready' ? `${summary.checkedFiles}/${summary.totalFiles}` : unit.status === 'error' ? '!' : '…'}</span>`
+    <span class="bundle-compare-code-dir-count">${checkedCount(unit, told)}</span>`
 }
 
 export class PullDependencyReview extends LitElement {
@@ -116,6 +138,8 @@ export class PullDependencyReview extends LitElement {
     const pull = this.pull
     this._answer = pull && this._repository ? pullDependencies(pull.repoId, pull.number, true) : null
     if (this._answer?.status !== 'ready' || !this._answer.review?.canReview) return
+    // Each version as the answer tells it now, the reader's reviews of it with it.
+    this._told = new Map(addedVersions(this._answer).versions.map(pkg => [versionKey(pkg), pkg]))
     // Versions listed once stay, though their reviews pass since.
     const size = this._units.size
     for (const pkg of reviewableVersions(this._answer)) {
@@ -161,12 +185,15 @@ export class PullDependencyReview extends LitElement {
     this.querySelector(':scope > dialog')?.close?.(); this._panel = null
   }
   // Those publishable published in one request (POST /api/npm/reviews/publish),
-  // each told its own answer, each saving meanwhile.
+  // each told its own answer, each saving meanwhile; the pull request's
+  // dependencies, its copy button's reviews among them, told with them,
+  // else asked for again.
   async _publishAll() {
     const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return
     this._publishing = true
-    let published = 0
+    const { repoId, number } = this.pull
+    let published = 0, pull = null
     // Each one's continuation saved first, one at a time, as each loads both
     // its versions; one refused (changed in another tab, say) told why on it alone.
     const asked = []
@@ -179,8 +206,9 @@ export class PullDependencyReview extends LitElement {
         } catch (error) { if (key === unit._key && error.name !== 'AbortError') unit._error = error.message }
       }
       for (const { unit } of asked) unit._saving = true
-      const results = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal)
-      for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(results[at])) published++
+      const told = await publishDependencyReviews(asked.map(one => one.publication), this.session.csrfToken, this._controller.signal, { repoId, number })
+      for (const [at, { unit, key }] of asked.entries()) if (key === unit._key && unit._published(told.results[at])) published++
+      pull = told.pull
     } catch (error) {
       if (error.name === 'AbortError') return
       for (const unit of units) unit._error = error.message
@@ -188,8 +216,9 @@ export class PullDependencyReview extends LitElement {
       for (const { unit, key } of asked) if (key === unit._key) unit._saving = false
       this._publishing = false
     }
-    // Its copy button tells them once read again.
-    staleReviews([{ repoId: this.pull.repoId, number: this.pull.number }])
+    // Its copy button tells them at once, as read again with them, else once read again.
+    if (pull) seedPullDependencies(repoId, [[number, pull]], true)
+    else staleReviews([{ repoId, number }])
     this._notice = `Published ${plural(published, 'review')}${published < units.length ? `; ${units.length - published} failed` : ''}.`
     if (published === units.length) this._closePanel()
   }
@@ -229,7 +258,8 @@ export class PullDependencyReview extends LitElement {
   _tree(shown, files) {
     return html`<ul class="bundle-code-tree root" aria-label="Versions to review">${[...this._units.values()].map(unit => html`<li
       class=${classMap({ 'bundle-code-tree-dir': true, 'pull-review-package': true, current: unit === shown })}><details ?open=${unit === shown}>
-      <summary @click=${event => { event.preventDefault(); this._select(unit) }}><span class="bundle-code-tree-chevron" aria-hidden="true"></span>${packageRow(unit)}</summary>
+      <summary @click=${event => { event.preventDefault(); this._select(unit) }}><span class="bundle-code-tree-chevron" aria-hidden="true"></span>${packageRow(unit,
+        this._told?.get(unit.key))}</summary>
       ${unit === shown ? files : nothing}</details></li>`)}</ul>`
   }
 

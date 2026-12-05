@@ -87,6 +87,20 @@ export async function checkRepositoryDependencyReviews(db) {
   assert.equal(await db.repoDependencyReview(999), null)
   assert.ok(state.reviews.every(review => review.integrity === sri('pkg@1.0.0') && Number.isSafeInteger(review.time)), 'each when it was published')
   assert.deepEqual((await db.listRepoReviewTeams()).get(1), [{ id: 'one', name: 'one' }], 'the teams whose reviews count, neither one that reviews none nor a hidden one')
+  // A reader's own drafts of the versions asked, each with how many files it checks.
+  const patchHash = 'ab'.repeat(32)
+  for (const [at, file] of ['index.js', 'lib.js'].entries()) {
+    const [draft] = await db.listOwnDependencyReviews(users.alice.userId, null).then(page => page.reviews.filter(one => one.publishedAt === null && one.patchHash === patchHash))
+    await db.changeDependencyReview({ ...context('pkg', '2.0.0', '1.0.0'), patchHash }, users.alice.sid, { action: 'save', reviewId: draft?.id ?? null,
+      revision: draft?.revision ?? null, entryId: null, entry: { file, status: at ? 'reject' : 'accept', comment: '' } }, Date.now())
+  }
+  await db.changeDependencyReview({ ...context('pkg', '2.0.0', '1.0.0'), basePatchHash: 'cd'.repeat(32) }, users.alice.sid, { action: 'save', reviewId: null, revision: null,
+    entryId: null, entry: { file: 'index.js', status: 'accept', comment: '' } }, Date.now())
+  assert.deepEqual(await db.listOwnDraftReviews(users.alice.userId, [{ name: 'pkg', version: '2.0.0' }, pkg]), [{ package: 'pkg', version: '2.0.0', integrity: sri('pkg@2.0.0'),
+    patchHash, basePackage: 'pkg', baseVersion: '1.0.0', checked: 2 }], 'of its patch, against a version, though neither one against a patched base nor those published')
+  assert.deepEqual(await db.listOwnDraftReviews(users.bob.userId, [pkg, { name: 'other', version: '0.6.0' }]), [{ package: 'pkg', version: '1.0.0', integrity: sri('pkg@1.0.0'),
+    basePackage: 'pkg', baseVersion: '0.6.0', checked: 1 }], 'whole, its patch none, of the versions asked alone, though another package asked has its base\'s version')
+  assert.deepEqual([await db.listOwnDraftReviews(users.carol.userId, [pkg]), await db.listOwnDraftReviews(users.bob.userId, [])], [[], []], 'none of another\'s, nor where none is asked')
   for (const [who, canReview] of [['admin', true], ['bob', true], ['carol', false], ['manager', false]]) {
     assert.equal((await db.repoDependencyReviewState(1, users[who].userId, [])).canReview, canReview, `${who} ${canReview ? 'publishes' : 'publishes none'} to a team that counts`)
   }

@@ -6,6 +6,9 @@ import { templateText as text } from './_lit.js'
 
 // The server's reviews, kept as it keeps them, each request noted.
 const TEAMS = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }], batches = [], requests = []
+// The pull request's dependencies the server tells read again with a publication, where it does; each pull request it was asked of.
+let pulled = null
+const pullsAsked = []
 // The packages whose publication the server refuses, and why.
 const refusing = new Map()
 let stored = []
@@ -31,12 +34,13 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {}, fetchNpmDeltas() {}, fetchPullDependencies() {}, fetchPullDependenciesOf() {},
   dependencyReviews: (...args) => { requests.push(args); return Promise.resolve(answerReviews(args[0], args[1])) }, discardDependencyReview() {}, latestDependencyReview() {},
   // Drafts published together, one request: each noted as one alone would be.
-  publishDependencyReviews: (publications, csrfToken) => {
+  publishDependencyReviews: (publications, csrfToken, _signal, pullRequest) => {
     batches.push(publications)
-    return Promise.resolve(publications.map(({ context, change }) => {
+    pullsAsked.push(pullRequest)
+    return Promise.resolve({ results: publications.map(({ context, change }) => {
       requests.push([context, change, csrfToken])
       return refusing.has(context.package) ? { error: refusing.get(context.package) } : answerReviews(context, change)
-    }))
+    }), pull: pulled })
   },
 } })
 const details = (name, version, code = `module.exports = '${version}'\n`) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
@@ -67,9 +71,10 @@ mock.module('../ui/view/bundle-comparison.js', { namedExports: {
 } })
 mock.module('../ui/view/npm-compare-source.js', { namedExports: { npmComparisonSource: () => ({ choices: [], options: [] }) } })
 let answer = null
-const staled = []
+const seeded = [], staled = []
 mock.module('../ui/view/pull-dependencies.js', { namedExports: {
   ...await import('../ui/view/pull-dependencies.js'), pullDependencies: () => answer, staleReviews: pulls => { staled.push(...pulls) }, subscribePullDependencies: () => () => {},
+  seedPullDependencies: (repoId, answers, review) => { seeded.push([repoId, answers, review]) },
 } })
 mock.module('../ui/view/managed-history.js', { namedExports: { managedHistory: null } })
 for (const path of ['bundle-compare.js', 'bundle-code-splitter.js', 'bundle-selector.js']) mock.module(`../ui/view/${path}`, { namedExports: {} })
@@ -201,7 +206,8 @@ test('Finalize publishes each whole draft with its own verdict and note; partial
   assert.deepEqual(requests.map(([asked, change]) => [asked.package, change.action, change.finalStatus, change.finalComment, change.teamIds]),
     [['debug', 'publish', 'accept', 'All read.', ['two']], ['esr', 'publish', 'request-changes', '', ['two']]])
   assert.deepEqual(batches.map(batch => batch.length), [2], 'in one request')
-  assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the pull request read again, its copy telling them')
+  assert.deepEqual(pullsAsked.at(-1), { repoId: 7, number: 850 }, 'naming its pull request')
+  assert.deepEqual(staled.at(-1), { repoId: 7, number: 850 }, 'the server reading it none again with them, the pull request read again, its copy telling them')
   assert.equal(units.ms._activeReview?.publishedAt, null)
   const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
   assert.match(rows[0], /^">debug[^]*<span class="team-deps-yours" role="img" aria-label=Your review: Accept><span class=npm-review-verdict-icon accept aria-hidden="true">✓<\/span><\/span>/u,
@@ -284,3 +290,41 @@ test('a version the server is too busy to read just now is told reading still, a
   assert.equal(versionsRead.filter(read => read === 'busy@2.0.0').length, 2)
 })
 
+
+test('the pull request\'s dependencies, read again with the reviews published, are held as told, its copy telling them at once, none asked again', async () => {
+  answer = pullAnswer()
+  stored = []
+  const element = page(), units = await loaded(element)
+  for (const file of ['index.js', 'package.json']) await units.debug._setFileStatus(file, 'accept')
+  await element._beginPublish()
+  element._pickTeams(new Set(['one']))
+  pulled = { number: 850, lockfiles: [], formatted: 'Copied anew' }
+  const [stale, seeds] = [staled.length, seeded.length]
+  try { await element._publishAll() } finally { pulled = null }
+  assert.deepEqual(seeded.slice(seeds), [[7, [[850, { number: 850, lockfiles: [], formatted: 'Copied anew' }]], true]])
+  assert.equal(staled.length, stale, 'not asked for again')
+  assert.equal(element._notice, 'Published 1 review.')
+})
+
+test('before its versions are read, each row tells the reader\'s own review of it as the answer does: their draft and how many files it checks, else their published verdict; once read, its own', async () => {
+  answer = pullAnswer()
+  answer.lockfiles[0].added[0] = { ...answer.lockfiles[0].added[0], draft: { checked: 1 }, yours: { status: 'accept' } }
+  answer.lockfiles[0].added[1] = { ...answer.lockfiles[0].added[1], yours: { status: 'reject', partial: true } }
+  stored = []
+  versionsHeld = Promise.withResolvers()
+  const element = page()
+  try {
+    element.willUpdate()
+    const units = Object.fromEntries([...element._units.values()].map(unit => [unit.pkg.name, unit]))
+    const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
+    assert.match(rows[0], /^">debug[^]*npm-review-badge [^]*Draft[^]*bundle-compare-code-dir-count">1\/…</u, 'a draft, how many it checks of all not known yet')
+    assert.doesNotMatch(rows[0], /team-deps-yours/u, 'the draft told before the one published')
+    assert.match(rows[1], /^">ms[^]*team-deps-yours" role="img" aria-label=Your review: Reject, partial[^]*dir-count">…</u)
+    assert.doesNotMatch(rows[2], /team-deps-yours|npm-review-badge/u, 'none of the reader\'s')
+  } finally { versionsHeld.resolve(); versionsHeld = null }
+  const units = await loaded(element)
+  const rows = text(element._tree(units.debug, '')).split('pull-review-package-name').slice(1)
+  assert.doesNotMatch(rows[0], /Draft/u, 'read, its own: none here, the draft the answer told of another base')
+  assert.match(rows[0], /team-deps-yours" role="img" aria-label=Your review: Accept/u, 'their published one marked, as the Dependencies tab marks it')
+  assert.match(rows[0], /dir-count">0\/2</u)
+})
