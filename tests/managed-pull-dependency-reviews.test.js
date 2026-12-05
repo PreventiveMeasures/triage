@@ -632,7 +632,9 @@ function lockfileBuilds(t, reached = () => []) {
 
 function api(db, users, more = {}) {
   const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {}, ...more })
-  return async (path, { who = 'admin', body } = {}) => {
+  // Its lines, where it answers lines (readLines), as `who` asks.
+  const lines = (t, path, { who = 'admin', body } = {}) => readLines(t, handler, path, users[who].setCookie.split(';')[0], { body, headers: { 'x-csrf-token': users[who].csrfToken } })
+  return Object.assign(async (path, { who = 'admin', body } = {}) => {
     const session = users[who]
     const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { url: path, method: body ? 'POST' : 'GET',
       headers: { cookie: session.setCookie.split(';')[0], 'x-csrf-token': session.csrfToken } })
@@ -641,7 +643,7 @@ function api(db, users, more = {}) {
     const res = Object.assign(new EventEmitter(), { status: 0, body: '', writeHead(status) { this.status = status }, end(value) { this.body = JSON.parse(value); this.writableEnded = true } })
     await handler(req, res)
     return res
-  }
+  }, { lines })
 }
 
 test('an admin sets a repository\'s review: whether it is enabled, how many reviews each version needs, the commit it is reviewed since, and the lockfiles it holds to', async t => {
@@ -880,7 +882,7 @@ test('where the host formats dependency reviews, a pull request tells the reader
   assert.deepEqual([Object.hasOwn(none, 'formatted'), Object.hasOwn(none, 'formattedVersions')], [false, false], 'one with no review of its versions told none')
 })
 
-test('an open pull request\'s versions tell the reader\'s own drafts of them; with `remaining`, those they reviewed left out, of those wanting reviews too; reviews of them published together are answered with it read again so, its copy telling them', async t => {
+test('an open pull request\'s versions tell the reader\'s own drafts of them; with `remaining`, those they reviewed left out, of those wanting reviews too; reviews of them published together are told it read again so after them, its copy telling them', async t => {
   const db = openSqliteManagedDb(':memory:')
   // Its commits' lockfiles other than those others read of them, forgotten after.
   coldInstance()
@@ -926,12 +928,13 @@ test('an open pull request\'s versions tell the reader\'s own drafts of them; wi
     assert.deepEqual((await send(path, { who: 'alice', body: { reviews: [publication], pullRequest } })).body, { error: 'bad-pull-request' }, JSON.stringify(pullRequest))
   }
   const refused = (await send(path, { who: 'alice', body: { reviews: [{ ...publication, revision: draft.revision + 1 }], pullRequest: { repoId: 1, number: 5 } } })).body
-  assert.deepEqual([refused.results[0].error, Object.hasOwn(refused, 'pull')], ['review-conflict', false], 'none read again where none is published')
-  // As reviewing them together publishes them: read again with `remaining`.
-  const published = await send(path, { who: 'alice', body: { reviews: [publication], pullRequest: { repoId: 1, number: 5, remaining: true } } })
-  assert.equal(published.status, 200, JSON.stringify(published.body))
-  assert.ok(published.body.results[0].review.publishedAt)
-  const { pull } = published.body
+  assert.deepEqual([refused.results[0].error, Object.hasOwn(refused, 'pull')], ['review-conflict', false], 'none read again where none is published, answered at once')
+  // As reviewing them together publishes them: read again with `remaining`,
+  // told after what was published, as lines.
+  const published = await send.lines(t, path, { who: 'alice', body: { reviews: [publication], pullRequest: { repoId: 1, number: 5, remaining: true } } })
+  assert.deepEqual([published.status, published.headers['content-type'], published.ended, published.lines.length], [200, 'application/x-ndjson', true, 2], JSON.stringify(published.lines))
+  assert.ok(published.lines[0].results[0].review.publishedAt, 'what was published first')
+  const { pull } = published.lines[1]
   assert.deepEqual([pull.number, pull.formatted, pull.formattedVersions], [5, 'ms@2.1.3 by alice', [{ name: 'ms', version: '2.1.3' }]], 'its copy telling hers at once')
   assert.deepEqual([Object.keys(rows(pull)), pull.lockfiles[0].more, pull.review.toReview], [['left-pad'], 0, 1], 'hers left out, and of those wanting reviews')
   assert.ok(pull.users, 'with the app\'s users it names')

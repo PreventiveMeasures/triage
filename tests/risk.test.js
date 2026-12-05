@@ -1114,8 +1114,12 @@ test('the advisories a version\'s repository publishes, with a client to ask Git
   assert.deepEqual(listed, ['org/mono'], 'GitHub asked for the repository\'s listing once, for every package and version of it')
   assert.equal(await malware('mono-a', '1.0.0', { github: null, now: NOW + DAY }), undefined, 'without a client, none')
   assert.equal(await malware('mono-a', '1.0.0', { advisories: false, now: NOW + 2 * DAY }), undefined, 'without `advisories`, none')
-  assert.deepEqual(await npmMalware('mono-a', '1.0.0', { now: NOW + 3 * DAY, cache, github }), await malware('mono-a', '1.0.0', { now: NOW + 3 * DAY }),
-    'its malware alone, as its assessment tells it')
+  const assessed = await malware('mono-a', '1.0.0', { now: NOW + 3 * DAY })
+  const calls = globalThis.fetch.mock.callCount()
+  assert.deepEqual(await npmMalware('mono-a', '1.0.0', { now: NOW + 3 * DAY, cache, github }), assessed, 'its malware alone, as its assessment tells it')
+  assert.deepEqual(await npmMalware('mono-a', '1.0.0', { now: NOW + 3 * DAY, cache }), assessed,
+    'its advisories kept with its repository\'s told one asking without a client, as they hold npm\'s')
+  assert.equal(globalThis.fetch.mock.callCount(), calls, 'nothing asked again')
   assert.equal(await npmMalware('mono-a', '1.0.0', { now: NOW + 4 * DAY, cache }), null, 'without a client, none')
 })
 

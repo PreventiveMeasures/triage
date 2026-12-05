@@ -180,8 +180,8 @@ export class PullDependencyReview extends LitElement {
     for (const unit of this._units.values()) unit._panel = null
     this.querySelector(':scope > dialog')?.close?.(); this._panel = null
   }
-  // Those publishable published in one request (POST /api/npm/reviews/publish), which answers
-  // with the pull request's dependencies left to its reader, else they are asked for again.
+  // Those publishable published in one request (POST /api/npm/reviews/publish), shown published
+  // at once; the pull request's dependencies left to its reader are told after, else asked for again.
   async _publishAll() {
     const units = this._drafts.filter(unit => this._publishable(unit))
     if (this._publishing || units.length === 0) return
@@ -210,11 +210,12 @@ export class PullDependencyReview extends LitElement {
       for (const { unit, key } of asked) if (key === unit._key) unit._saving = false
       this._publishing = false
     }
-    // Its copy button tells them at once, as read again with them, else once read again.
-    if (pull) seedPullDependencies(repoId, [[number, pull]], true, { remaining: true })
-    staleReviews([{ repoId, number }], { remaining: !pull })
     this._notice = `Published ${plural(published, 'review')}${published < units.length ? `; ${units.length - published} failed` : ''}.`
     if (published === units.length) this._closePanel()
+    // Its copy button tells them once read again after them, else once asked for again.
+    const read = await pull
+    if (read) seedPullDependencies(repoId, [[number, read]], true, { remaining: true })
+    staleReviews([{ repoId, number }], { remaining: !read })
   }
 
   // Why nothing is shown, where it isn't.
