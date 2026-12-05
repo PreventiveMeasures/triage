@@ -3043,6 +3043,25 @@ body.report-fullscreen {
   container: bundle-advisories / inline-size;
 }
 .bundle-advisories-recheck:disabled { opacity: .6; }
+/* How fresh its repositories' advisories are, beside the recheck: GitHub's
+   mark, a bar of those fresh from GitHub then those cached, the rest unknown,
+   and how many fresh of all, as Stasis's builds are shown
+   (.team-deps-progress). */
+.bundle-advisories-github {
+  display: inline-flex; align-items: center; gap: .375rem;
+  color: var(--muted); font-size: .78rem; cursor: default;
+
+  & > svg { display: block; flex: none; width: 12px; height: 12px; }
+}
+.bundle-advisories-progress {
+  display: flex; flex: none; width: 4rem; height: 4px; border-radius: 2px; overflow: hidden; background: var(--border);
+
+  & > span { flex: none; height: 100%; transition: width .3s ease; }
+  & > .is-fresh { background: var(--accent); }
+  & > .is-cached { background: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+}
+.bundle-advisories-progress-n { flex: none; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .bundle-advisories-progress > span { transition: none; } }
 .bundle-advisories-scan {
   display: inline-flex; align-items: center; gap: .3rem;
 

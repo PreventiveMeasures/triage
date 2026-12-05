@@ -11,7 +11,8 @@ import { bundleKind } from './ingest.js'
 import { bundlePackageVersions } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { isDirectoryEcosystem, malformedDirectoryPackage } from '../../common/managed/directory-packages.ts'
-import { SCAN_ICON_SVG } from './icons.js'
+import { GITHUB_ICON_SVG, SCAN_ICON_SVG } from './icons.js'
+import { styleMap } from './style-map.js'
 import { advisoryRow } from './advisory-parts.js'
 import './bundle-scope-selector.js'
 import { openAdvisoryDetailsDialog, openWhyDialog } from './lazy-dialogs.js'
@@ -173,8 +174,8 @@ async function fetchLocalAdvisories(query) {
 // The bundle's advisories in its scope, asked for once, with its packages'
 // repositories' advisories as the server last had them; `repoAdvisories`
 // (recheckBundleAdvisories) asks again, rechecking those repositories too,
-// the results meanwhile kept. The repositories GitHub didn't answer for
-// (`unchecked`) have their advisories as last known.
+// the results meanwhile kept. How fresh each repository's advisories are
+// (`repositories`, repositoryStates), where the server tells it.
 export async function ensureBundleAdvisories(details, renderFn, repoAdvisories = false) {
   if (!details?.integrity || (!details.managedId && !hasConsent())) return
   const cache = advisoryCache(details), key = cacheKey(details)
@@ -188,7 +189,7 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
   let query = details.managedId ? new Map() : bundlePackageVersions(details, reasons.files(selected))
   if (!repoAdvisories) cache.set(key, { state: 'loading', query })
   try {
-    let json, skipped = [], unchecked = []
+    let json, repositories = null, skipped = []
     if (details.managedId) {
       // Fetch full descriptions only on an explicit repository recheck.
       const result = await fetchBundleAdvisories(details.managedId, undefined, selected, repoAdvisories, repoAdvisories)
@@ -198,11 +199,11 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
         : new Map(Object.entries(result.packages).map(([name, versions]) => [name, new Set(versions)]))
       json = result.advisories
       skipped = Array.isArray(result.skipped) ? result.skipped : []
-      unchecked = Array.isArray(result.unchecked) ? result.unchecked.filter(repo => typeof repo === 'string') : []
+      repositories = repositoryStates(result.repositories)
     } else {
       json = query.size > 0 ? await fetchLocalAdvisories(query) : {}
     }
-    cache.set(key, { state: 'ok', byPackage: groupAdvisories(json), query, skipped, unchecked })
+    cache.set(key, { state: 'ok', byPackage: groupAdvisories(json), query, skipped, repositories })
   } catch (err) {
     const reason = err?.message ?? 'fetch-failed'
     cache.set(key, repoAdvisories && ![401, 403, 404].includes(err?.status)
@@ -213,6 +214,16 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
 }
 
 export const recheckBundleAdvisories = (details, renderFn) => ensureBundleAdvisories(details, renderFn, true)
+
+// The server's account of the repositories whose advisories it read: how
+// many fresh from GitHub, and which cached (last known, older than 90
+// minutes) or unknown (never had); null where it tells none.
+function repositoryStates(told) {
+  const names = list => Array.isArray(list) ? list.filter(repo => typeof repo === 'string') : []
+  if (!told || !Number.isSafeInteger(told.fresh) || told.fresh < 0) return null
+  const states = { fresh: told.fresh, cached: names(told.cached), unknown: names(told.unknown) }
+  return states.fresh + states.cached.length + states.unknown.length > 0 ? states : null
+}
 
 // The error state's Retry (events.js `data-advisories-retry`): a failed
 // lookup asked again, so a passing failure doesn't wedge the tab; nothing
@@ -269,6 +280,7 @@ export function renderBundleAdvisoriesTab(details, renderFn = () => {}, onScan =
     ${summary !== nothing || reasons.length > 0 || actions ? html`<div class="bundle-advisories-toolbar">
     ${summary}
     ${reasons.length > 0 || actions ? html`<div class="bundle-advisories-scopes">
+    ${actions ? renderRepositoryProgress(entry) : nothing}
     ${actions ? renderRepositoryRecheck(details, entry, renderFn) : nothing}
     ${reasons.length > 0 ? html`<bundle-scope-selector
       .reasons=${reasons} .value=${scope.selected} label="Choose advisory scope"
@@ -296,6 +308,32 @@ function renderRepositoryRecheck(details, entry, renderFn) {
   </button>`
 }
 
+// Repositories named at most in the progress bar's tooltip, of each kind.
+const REPOSITORIES_NAMED = 5
+const formatCount = new Intl.NumberFormat('en-US')
+
+// How fresh the advisories of the bundle's packages' repositories are, by
+// GitHub's mark, as Stasis's builds are shown (team-dependencies.js
+// stasisProgress): a bar of those fresh from GitHub, then those cached, the
+// rest unknown, and how many fresh of all; which aren't, in its tooltip.
+function renderRepositoryProgress(entry) {
+  const states = entry?.state === 'ok' ? entry.repositories : null
+  if (!states) return nothing
+  const { fresh, cached, unknown } = states
+  const total = fresh + cached.length + unknown.length
+  const named = (repos, what) => {
+    const more = repos.length - REPOSITORIES_NAMED
+    return repos.length === 0 ? [] : [`${formatCount.format(repos.length)} ${what} (${repos.slice(0, REPOSITORIES_NAMED).join(', ')}${more > 0 ? ` and ${formatCount.format(more)} more` : ''})`]
+  }
+  const said = `Advisories of ${formatCount.format(total)} ${total === 1 ? 'repository' : 'repositories'} on GitHub: ${
+    [`${formatCount.format(fresh)} fresh`, ...named(cached, 'cached, as last known'), ...named(unknown, 'unknown, never had yet')].join('; ')}.`
+  const width = count => ({ width: `${count / total * 100}%` })
+  return html`<span class="bundle-advisories-github" role="status" data-tooltip=${said}>${appMarkup(GITHUB_ICON_SVG)}<span class="bundle-advisories-progress"
+    role="progressbar" aria-label="Repositories’ advisories fresh from GitHub" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${fresh}><span
+    class="is-fresh" style=${styleMap(width(fresh))}></span><span class="is-cached" style=${styleMap(width(cached.length))}></span></span><span
+    class="bundle-advisories-progress-n">${formatCount.format(fresh)}/${formatCount.format(total)}</span></span>`
+}
+
 function renderAdvisoriesSummary(details, entry) {
   if (!details || (!details.managedId && !hasConsent()) || entry?.state !== 'ok') return nothing
   const totalPackagesQueried = entry.query.size
@@ -312,21 +350,6 @@ function renderNoAdvisories(details, entry) {
   const count = entry.query.size
   if (count === 0 && entry.skipped.length > 0) return html`No packages could be audited.`
   return html`No advisories for the ${count} ${entry.skipped.length > 0 ? 'audited ' : ''}${count === 1 ? 'package' : 'packages'} in ${advisoryScope(details).selected ? 'this scope' : 'this bundle'}.`
-}
-
-// Repositories named at most before the rest are counted.
-const UNCHECKED_NAMED = 5
-
-// The repositories GitHub didn't answer for: their advisories as last known,
-// none where none ever were.
-function renderUnchecked(unchecked) {
-  const named = unchecked.slice(0, UNCHECKED_NAMED)
-  const more = unchecked.length - named.length
-  return html`<div class="bundle-advisories-empty bundle-advisories-unchecked" role="status">
-    GitHub didn’t answer for ${unchecked.length === 1 ? 'the repository' : `${unchecked.length} repositories`}
-    ${named.map((repo, i) => html`${i > 0 ? ', ' : ''}<span class="mono">${repo}</span>`)}${more > 0 ? ` and ${more} more` : ''}:
-    ${unchecked.length === 1 ? 'its' : 'their'} last known advisories are shown.
-  </div>`
 }
 
 function renderAdvisoriesBody(details, entry) {
@@ -346,15 +369,13 @@ function renderAdvisoriesBody(details, entry) {
   }
   const empty = entry.byPackage.size === 0
     ? html`<div class="bundle-advisories-empty"><span>${renderNoAdvisories(details, entry)}</span></div>` : nothing
-  const { unchecked } = entry
-  if (entry.byPackage.size === 0 && entry.skipped.length === 0 && unchecked.length === 0 && !entry.repositoryError) return empty
+  if (entry.byPackage.size === 0 && entry.skipped.length === 0 && !entry.repositoryError) return empty
   const worst = list => Math.min(...list.map((a) => severityRank(a.severity)))
   const sections = [...entry.byPackage.entries()].toSorted(([na, la], [nb, lb]) => worst(la) - worst(lb) || na.localeCompare(nb))
   return html`${empty}<div class="bundle-advisories">
     ${entry.repositoryError ? html`<div class="bundle-advisories-empty is-error" role="alert">
       Repository recheck failed: ${entry.repositoryError}. Previous results are shown.
     </div>` : nothing}
-    ${unchecked.length > 0 ? renderUnchecked(unchecked) : nothing}
     ${entry.skipped.length > 0 ? html`<section class="bundle-advisories-skipped" aria-label="Dependencies not audited">
       <h3>Not audited</h3>
       <ul>${entry.skipped.map(pkg => html`<li><span class="mono">${packageKey(pkg)}@${pkg.version}</span>: ${pkg.because}</li>`)}</ul>

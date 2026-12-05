@@ -69,29 +69,32 @@ test('a listing is answered as known however old, one not known as none, neither
   assert.equal(asked.github.length, 2, 'fresh: not asked again')
 })
 
-test('a recheck asks each listing first, however fresh, waited on until it aborts at most: one GitHub fails or is still giving answered as known, unchecked', async t => {
+test('a recheck asks each listing first, however fresh, but one GitHub gave in the last ten minutes, waited on until it aborts at most: one GitHub fails or is still giving answered as known, unchecked', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const gate = Promise.withResolvers()
   const asked = stub(t, { 'org/down': 503, 'org/slow': [], 'org/up': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep')],
-    'org/fresh': [repoAdvisory('GHSA-4567-89cf-ghjm', 'dep'), repoAdvisory('GHSA-5678-9cfg-hjmp', 'dep')] })
+    'org/fresh': [repoAdvisory('GHSA-4567-89cf-ghjm', 'dep'), repoAdvisory('GHSA-5678-9cfg-hjmp', 'dep')], 'org/rechecked': [repoAdvisory('GHSA-6789-cfgh-jmpq', 'dep')] })
   const answered = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     if (String(input) === listingUrl('org/slow')) await gate.promise
     return answered(input, init)
   })
   await keep(db, 'org/down', ['GHSA-3456-789c-fghj'], 3 * HOUR)
-  await keep(db, 'org/fresh', ['GHSA-4567-89cf-ghjm'], 60_000)
+  await keep(db, 'org/fresh', ['GHSA-4567-89cf-ghjm'], 30 * 60_000)
+  await keep(db, 'org/rechecked', [], 60_000)
   const recheck = new AbortController(), work = behind()
   const store = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, recheck: recheck.signal })
   assert.deepEqual((await store.read('github/advisories', 'org/up')).advisories.map(({ ghsa }) => ghsa), ['GHSA-2345-6789-cfgh'], 'asked, and read as kept then')
   assert.deepEqual((await store.read('github/advisories', 'org/down')).advisories.map(({ ghsa }) => ghsa), ['GHSA-3456-789c-fghj'], 'as last known')
   assert.deepEqual((await store.read('github/advisories', 'org/fresh')).advisories.map(({ ghsa }) => ghsa), ['GHSA-4567-89cf-ghjm', 'GHSA-5678-9cfg-hjmp'],
-    'kept a minute ago, asked again: one published since told')
+    'kept half an hour ago, asked again: one published since told')
+  assert.deepEqual((await store.read('github/advisories', 'org/rechecked')).advisories, [], 'kept a minute ago: as kept, not asked again')
   const slow = store.read('github/advisories', 'org/slow')
   setTimeout(() => { recheck.abort() }, 20)
   assert.deepEqual((await slow).advisories, [])
   assert.deepEqual([...store.unchecked].toSorted(), ['org/down', 'org/slow'])
+  assert.deepEqual(Object.fromEntries(store.states), { 'org/up': 'fresh', 'org/down': 'cached', 'org/fresh': 'fresh', 'org/rechecked': 'fresh', 'org/slow': 'unknown' })
   gate.resolve()
   await work.settled()
   assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/fresh', 'org/slow', 'org/up'])
@@ -126,7 +129,7 @@ test('a wait asks only a listing not fresh, waited on until it aborts at most: o
   assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/old', 'org/slow'], 'the fresh one not asked')
 })
 
-test('a wait joins a listing asked behind though still in turn, rather than asking GitHub of it again', async t => {
+test('a wait or a recheck takes a listing still in turn behind answers ahead of them, GitHub asked of it once', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   // The first four asked behind under way till `gate` lets them, the fifth in turn.
@@ -139,16 +142,44 @@ test('a wait joins a listing asked behind though still in turn, rather than aski
   })
   for (const repo of repos) await keep(db, repo, ['GHSA-2345-6789-cfgh'], 3 * HOUR)
   const work = behind()
+  t.after(() => { gate.resolve(); return work.settled() })
   const known = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work })
   for (const repo of repos) await known.read('github/advisories', repo)
   const waiting = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, wait: new AbortController().signal })
-  const read = waiting.read('github/advisories', 'org/e')
-  await new Promise(resolve => { setTimeout(resolve, 20) })
-  assert.deepEqual(asked.github, [], 'not asked out of turn')
+  assert.equal((await waiting.read('github/advisories', 'org/e')).advisories.length, 2, 'as GitHub gave it, the four before it still under way')
+  assert.deepEqual(asked.github, ['org/e'])
   gate.resolve()
-  assert.equal((await read).advisories.length, 2, 'as GitHub gave it')
   await work.settled()
-  assert.deepEqual(asked.github.toSorted(), repos, 'each once')
+  assert.deepEqual(asked.github.toSorted(), repos, 'each once, the fifth not again in its turn')
+})
+
+test('a recheck asks GitHub eight listings at a time, each recheck going on from where the last stopped', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const repos = Array.from({ length: 30 }, (_, i) => `org/r${i}`)
+  stub(t, Object.fromEntries(repos.map(repo => [repo, []])))
+  let most = 0, open = 0
+  const answered = globalThis.fetch, asked = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    asked.push(String(input))
+    most = Math.max(most, ++open)
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    open--
+    return answered(input, init)
+  })
+  const work = behind()
+  // A recheck given 50ms: some answered, the rest unknown.
+  const first = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, recheck: AbortSignal.timeout(50) })
+  await Promise.all(repos.map(repo => first.read('github/advisories', repo)))
+  assert.equal(most, 8)
+  const fresh = [...first.states.values()].filter(state => state === 'fresh').length
+  assert.ok(fresh > 0 && fresh < repos.length, `some answered: ${fresh}`)
+  await work.settled()
+  // The rest asked behind were kept meanwhile: the next recheck asks none again.
+  asked.length = 0
+  const next = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, recheck: AbortSignal.timeout(5000) })
+  await Promise.all(repos.map(repo => next.read('github/advisories', repo)))
+  assert.deepEqual([asked.length, [...next.states.values()].every(state => state === 'fresh')], [0, true])
 })
 
 test('a listing is kept however long GitHub took to give it', async t => {
@@ -178,7 +209,7 @@ test('a recheck answers each listing as GitHub gave it, though it can\'t be kept
   await work.settled()
 })
 
-test('a bundle\'s advisories have its repositories\' as known, nothing waited on nor looked up; a recheck looks up and asks, failing nothing', async t => {
+test('a bundle\'s advisories have its repositories\' as known, nothing waited on nor looked up; a recheck looks up and asks, failing nothing; each told fresh, cached or unknown', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const asked = stub(t, { 'org/dep': 503 })
@@ -186,13 +217,15 @@ test('a bundle\'s advisories have its repositories\' as known, nothing waited on
   const packages = [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/dep' }, { ecosystem: 'npm', name: 'unnamed', versions: ['1.0.0'] }]
   const work = behind()
   const known = await fetchKnownBundleAdvisories(packages, new AbortController().signal, { db, behind: work })
-  assert.deepEqual([known.status, known.body.map(row => [row.name, row.id, row.source]), known.unchecked], [200, [['dep', 'GHSA-2345-6789-cfgh', 'repository']], undefined])
+  assert.deepEqual([known.status, known.body.map(row => [row.name, row.id, row.source]), known.repositories], [200, [['dep', 'GHSA-2345-6789-cfgh', 'repository']],
+    { fresh: 0, cached: ['org/dep'], unknown: [] }])
   const lookups = () => asked.other.filter(url => url.endsWith('/1.0.0'))
   assert.deepEqual(lookups(), [], 'no package\'s repository looked up')
   await work.settled()
   assert.deepEqual(asked.github, ['org/dep'], 'the stale one asked behind')
   const rechecked = await fetchKnownBundleAdvisories(packages, new AbortController().signal, { recheck: true, db, behind: work })
-  assert.deepEqual([rechecked.status, rechecked.body.map(row => row.id), rechecked.unchecked], [200, ['GHSA-2345-6789-cfgh'], ['org/dep']])
+  assert.deepEqual([rechecked.status, rechecked.body.map(row => row.id), rechecked.repositories], [200, ['GHSA-2345-6789-cfgh'], { fresh: 0, cached: ['org/dep'], unknown: [] }],
+    'GitHub failing: as last known')
   assert.deepEqual(lookups(), ['https://registry.npmjs.org/unnamed/1.0.0'], 'the one naming none looked up')
   await work.settled()
 })

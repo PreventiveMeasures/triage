@@ -8,6 +8,10 @@ import type { NpmVersionStore } from './npm-packages.ts'
 import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
+// How long a reader's recheck waits on GitHub for its repositories' listings
+// (fetchKnownBundleAdvisories), and an audit's whole time with one.
+export const RECHECK_WAIT_MS = 30_000
+export const advisoriesTimeout = (recheck: boolean) => ADVISORIES_TIMEOUT_MS + (recheck ? RECHECK_WAIT_MS : 0)
 
 function advisoryGithubClient(token: string | null, signal: AbortSignal): Client {
   const authenticated = createClient({ token, userAgent: USER_AGENT })
@@ -101,23 +105,27 @@ const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) 
 // packages' repositories publish as known (known-listings.ts): each listing
 // as kept, however old, none asked of GitHub before the answer, nor any
 // package's repository looked up where it names none. With `recheck`, each
-// listing is asked of GitHub first, waited on for half the audit's time at
-// most, and each package's repository looked up where it names none, as
-// upstream's `repoAdvisories` does; those not had by then `unchecked`, and
+// listing not rechecked lately is asked of GitHub first, waited on for
+// RECHECK_WAIT_MS at most, and each package's repository looked up where it
+// names none, as upstream's `repoAdvisories` does; those not had by then
 // answered as known. GitHub is asked with the token `githubToken` gives.
+// How each repository's listing was answered (`repositories`): how many
+// fresh, and which cached or unknown, lowercased.
+export type ListedRepositories = { fresh: number; cached: string[]; unknown: string[] }
 export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
   recheck?: boolean; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
-}): Promise<{ status: 200; body: Advisory[]; unchecked?: string[] } | { status: 502; body: { error: string } }> {
+}): Promise<{ status: 200; body: Advisory[]; repositories?: ListedRepositories } | { status: 502; body: { error: string } }> {
   const github = lazyGithubClient(githubToken)
   const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true),
-    recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS / 2)]) : undefined })
+    recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined })
   const named = (pkg: Package) => recheck || pkg.github !== undefined
   const audit = (part: Package[], repoAdvisories: boolean) => fetchBundleAdvisories(part, signal, { debug, repoAdvisories, details, github, cache })
   const [repositories, rest] = await Promise.all([audit(packages.filter(named), true), audit(packages.filter(pkg => !named(pkg)), false)])
   if (repositories.status !== 200) return repositories
   if (rest.status !== 200) return rest
-  const unchecked = recheck ? [...cache.unchecked].toSorted() : []
-  return { status: 200, body: [...repositories.body, ...rest.body].toSorted(byPackage), ...unchecked.length > 0 ? { unchecked } : {} }
+  const of = (state: string) => [...cache.states].flatMap(([repo, told]) => told === state ? [repo] : []).toSorted()
+  return { status: 200, body: [...repositories.body, ...rest.body].toSorted(byPackage),
+    ...cache.states.size > 0 ? { repositories: { fresh: of('fresh').length, cached: of('cached'), unknown: of('unknown') } } : {} }
 }
 
 // Those `asked` by the GitHub repository each version names, as its document
