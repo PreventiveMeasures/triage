@@ -3155,6 +3155,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // Kept in the database so a scan in parts goes on on whichever instance answers.
     listings: scanReadStore(deps.db, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
     lockfiles: scanReadStore(deps.db, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
+    lockfileKeys: scanReadStore(deps.db, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
     audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
     // Each lockfile's audit is bounded on its own, so one npm doesn't answer
     // fails alone and the scan carries on.

@@ -281,8 +281,8 @@ function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone
       const repo = repos[repoId]
       if (repo.error) throw repo.error instanceof Error ? repo.error : new GithubApiError(404, repo.error)
       if (repo.archived) return { archived: true }
-      return { commit: 'a'.repeat(40),
-        file(path) { read.push(path); return Promise.resolve(repo.files[path]) },
+      return { commit: repo.commit ?? 'a'.repeat(40),
+        file(path) { read.push(path); return repo.files[path] instanceof Error ? Promise.reject(repo.files[path]) : Promise.resolve(repo.files[path]) },
         lockfiles() {
           listed.push(repoId)
           if (repo.lockfilesError instanceof Error) return Promise.reject(repo.lockfilesError)
@@ -327,16 +327,34 @@ const scan = (source, signal = new AbortController().signal, caches = riskCaches
 // An assessment that finds nothing, its score none (assessNpm `score`).
 const noneFound = { published: null, findings: [], score: { score: 0 } }
 const onePnpmRepo = { 1: { fullName: 'org/one', lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }], files: { 'pnpm-lock.yaml': pnpmLockfile } } }
+const devOf = lines => lines.find(line => line.type === 'lockfile').packages.map(({ name, dev }) => `${name}${dev ? ' (dev)' : ''}`)
 const risksOf = lines => lines.filter(line => line.type === 'risk').toSorted((a, b) => a.name.localeCompare(b.name) || (a.integrity ?? '').localeCompare(b.integrity ?? ''))
 
 test('a scan reads a yarn.lock with the package.json beside it, as it alone tells what only devDependencies need, and keeps it by both', async () => {
   const manifest = JSON.stringify({ dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } })
-  const repo = files => ({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], files: { 'web/yarn.lock': yarnLockfile, ...files } } })
-  const devOf = lines => lines.find(line => line.type === 'lockfile').packages.map(({ name, dev }) => `${name}${dev ? ' (dev)' : ''}`)
+  const repo = (files, commit) => ({ 1: { fullName: 'org/one', commit, lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], files: { 'web/yarn.lock': yarnLockfile, ...files } } })
   const caches = riskCaches()
   assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({ 'web/package.json': manifest }), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad (dev)'])
-  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({}), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad'],
+  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({}, 'b'.repeat(40)), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad'],
     'none told dev with none beside it: not kept by the lockfile alone')
+})
+
+test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but where GitHub failed to give one', async () => {
+  const manifest = JSON.stringify({ dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } })
+  const caches = riskCaches()
+  const scanned = async beside => {
+    const source = sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }],
+      files: { 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') } } }, () => Promise.resolve(noneFound))
+    const dev = devOf(await Array.fromAsync(scan(source, undefined, caches)))
+    return [source.read.toSorted(), dev]
+  }
+  const all = ['web/.yarnrc.yml', 'web/package.json', 'web/yarn.lock']
+  assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']])
+  assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'read again where GitHub failed')
+  assert.deepEqual(await scanned(manifest), [[], ['@scope/thing', 'left-pad (dev)']], 'kept by commit, one GitHub has none of too')
+  caches.lockfiles = riskCaches().lockfiles
+  assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
+  assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
 })
 
 test('a scan reads npm 6’s and Yarn 4’s lockfiles for their packages, Yarn 4’s with its package.json files and .yarnrc.yml', async () => {
