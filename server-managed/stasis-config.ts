@@ -25,9 +25,9 @@ export function configEntryKey(directory: string, entry: string): string | null 
 
 // Only a `*` within a name is globbed here: other syntax alone (`app/[id].ts`)
 // names its literal path, as Stasis takes a pattern matching nothing; a `**`, or
-// other syntax beside a `*` (`src/*.{js,ts}`), is skipped.
+// other syntax beside a `*` (`src/*.{js,ts}`), is skipped, kept in `unexpanded`.
 export type ConfigEntry = { entry: string; key: string; pattern: boolean }
-export type ConfigEntries = { file: string; entries: ConfigEntry[] }
+export type ConfigEntries = { file: string; entries: ConfigEntry[]; unexpanded: string[] }
 
 // A trailing `/` would match directories alone.
 function patternKind(entry: string): 'path' | 'pattern' | 'none' {
@@ -44,7 +44,7 @@ export function parseStasisConfig(text: string, directory = ''): ConfigEntries |
   if (entries === undefined) return null
   if (!plainObject(entries)) throw new Error(`${file}: entries must be an object of each entry's stasis bundle options`)
   const named = new Map<string, string>()
-  const told: ConfigEntry[] = []
+  const told: ConfigEntry[] = [], unexpanded: string[] = []
   for (const entry of Object.keys(entries)) {
     const what = `${file}: entries ${JSON.stringify(entry)}`
     const key = configEntryKey(directory, entry)
@@ -56,9 +56,10 @@ export function parseStasisConfig(text: string, directory = ''): ConfigEntries |
     if (named.has(key)) throw new Error(`${what} names the same entry as ${JSON.stringify(named.get(key))}`)
     named.set(key, entry)
     const kind = patternKind(entry)
-    if (kind !== 'none') told.push({ entry, key, pattern: kind === 'pattern' })
+    if (kind === 'none') unexpanded.push(entry)
+    else told.push({ entry, key, pattern: kind === 'pattern' })
   }
-  return { file, entries: told }
+  return { file, entries: told, unexpanded }
 }
 
 // A name as a pattern's part matches it, as Node's glob does: each `*` any

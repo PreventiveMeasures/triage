@@ -35,6 +35,7 @@ test('a key holding a `*` is a pattern of it; one of glob syntax but no `*` is i
     { entry: 'a?.js', key: 'a?.js', pattern: false },
     { entry: 'bin/*', key: 'bin/*', pattern: true },
   ])
+  assert.deepEqual(config({ 'src/**/*.ts': {}, 'bin/*': {}, 'lib/*/': {} }).unexpanded, ['src/**/*.ts', 'lib/*/'], 'those skipped')
   assert.deepEqual(keys({ '*.ts': {}, './*.js': {}, '.*.js': {} }), ['*.ts', '*.js', '.*.js'])
 })
 

@@ -2484,7 +2484,7 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       const access = repositoryAccessIn(await repositoryGrants(deps, owner), target.repoId, directory)
       if (!access) return { refused: 'no-repository' as const }
       if (access.virtualEntries !== null) return { refused: 'target-scope' as const }
-      return { refused: null, admin: owner.role === 'admin', repo: access.repo, scopes: access.scopes }
+      return { refused: null, owner, repo: access.repo, scopes: access.scopes }
     }
     try {
       const access = await authorize()
@@ -2513,7 +2513,8 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       if (current.refused !== null) return ended('skipped', current.refused)
       if (!sameRepository(current.repo, access.repo)) return ended('skipped', 'repository-changed')
       if (scopedDirectory(built.directory, current.scopes) !== null) return ended('skipped', 'build-scope')
-      const bundleId = await keepScheduledBundle(deps, target, current.admin, built, input.conditions)
+      const bundleId = await keepScheduledBundle(deps, target, current.owner, built, input.conditions)
+      if (bundleId === null) return ended('skipped', 'bundle-conflict')
       return { state: 'built', commit, error: null, scanStatus: await submitScheduledScans(bundleId, target) }
     } catch (error) {
       // Not run now where its slot was another's, or the server is stopping.
@@ -2528,17 +2529,21 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
 
 // As storeUploadedBundle keeps a build, authorized as its uploader, the
 // schedule's owner, has access as it is stored. An identical bundle already
-// kept keeps its name, which is its uploader's to change.
-async function keepScheduledBundle(deps: ManagedHttpDeps, target: ScheduledTarget, admin: boolean,
-  built: { bytes: Buffer; directory: string; filename: string }, buildConditions: BundleBuildConditions | null): Promise<string> {
+// kept keeps its name, which is its uploader's to change, and is none (null)
+// where the owner can't read it, as sendUploadedBundle's bundle-conflict.
+async function keepScheduledBundle(deps: ManagedHttpDeps, target: ScheduledTarget, owner: StoredUser,
+  built: { bytes: Buffer; directory: string; filename: string }, buildConditions: BundleBuildConditions | null): Promise<string | null> {
   const id = randomUUID(), integrity = bundleIntegrity(built.bytes), kind = bundleKind(built.filename)
   const existing = await deps.db.getBundleByIntegrity(integrity) ?? await insertBundleBytes(deps, {
     id, integrity, filename: built.filename, kind, provenance: 'build', buildConditions,
     uploadedBy: target.owner.id, uploadedByLogin: target.owner.login, repoId: target.repoId, repoDirectory: built.directory,
   }, built.bytes, { asUploader: true })
-  if (existing) await deps.db.reuseBundle(existing.id, { provenance: 'build', filename: built.filename, kind, rename: false, buildConditions })
+  if (existing) {
+    await deps.db.reuseBundle(existing.id, { provenance: 'build', filename: built.filename, kind, rename: false, buildConditions })
+    if (!(await canAccessBundle(deps, owner, existing.id))) return null
+  }
   const kept = existing?.id ?? id
-  await deps.db.linkReportsToBundle(integrity, kept, admin ? undefined : target.owner.id)
+  await deps.db.linkReportsToBundle(integrity, kept, owner.role === 'admin' ? undefined : owner.id)
   prebuildBundle(deps, kept)
   return kept
 }

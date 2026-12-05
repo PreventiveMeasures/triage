@@ -7,6 +7,7 @@ import { mock, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import * as builder from '../server-managed/bundle-build.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from '../server-managed/bundle-build-leases.ts'
+import { bundleIntegrity } from '../server-managed/bundle.ts'
 
 let build
 mock.module('../server-managed/bundle-build.ts', { namedExports: { ...builder, buildScheduledBundle: (...args) => build(...args) } })
@@ -26,6 +27,7 @@ const TREE = {
   'apps/cli': { 'stasis.lock.json': null, 'package.json': null },
   libs: { 'package.json': null },
   big: { 'stasis.lock.json': null, 'stasis.config.json': Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`e${i}.js`, {}])) },
+  globbed: { 'stasis.lock.json': null, 'stasis.config.json': { 'index.js': {}, 'src/**/*.ts': {} }, 'index.js': null },
 }
 
 // Each config blob's id, by its directory; GitHub refusing to read them while `configLimited`.
@@ -177,10 +179,27 @@ test('a lockfile whose build slot is another\'s waits for the next runner, its t
 
 test('a config whose entries a build can\'t take whole fails, none of it built', async t => {
   const f = await fixture(t)
-  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'big/stasis.lock.json' }]), due - 1)
-  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 1 }))
-  assert.deepEqual(await f.results('admin', mine.id), { 'big/stasis.lock.json': ['failed', 'too-many-entries'] })
+  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'big/stasis.lock.json' },
+    { repoId: 1, path: 'globbed/stasis.lock.json' }]), due - 1)
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 2 }))
+  assert.deepEqual(await f.results('admin', mine.id), { 'big/stasis.lock.json': ['failed', 'too-many-entries'],
+    'globbed/stasis.lock.json': ['failed', 'config-patterns'] })
   assert.equal(f.builds.length, 0)
+})
+
+test('an identical bundle its owner can\'t read is not theirs for being built again', async t => {
+  const f = await fixture(t)
+  const integrity = bundleIntegrity(Buffer.from('bundle of /apps/web'))
+  await f.db.insertBundle({ id: 'unassigned', integrity, filename: 'web.stasis.code.br', kind: 'stasis', byteSize: 1,
+    uploadedBy: f.users.admin.userId, uploadedByLogin: 'admin', repoId: null }, 1)
+  const input = name => scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name })
+  const theirs = await f.db.saveScanSchedule(f.users.manager.sid, null, input('Apps'), due - 1)
+  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, input('Mine'), due - 1)
+  assert.deepEqual(await f.runner.run(), counts({ queued: 2, built: 1, skipped: 1 }))
+  assert.deepEqual(await f.results('manager', theirs.id), { 'apps/web/stasis.lock.json': ['skipped', 'bundle-conflict'] })
+  assert.deepEqual(await f.results('admin', mine.id), { 'apps/web/stasis.lock.json': ['built', 'unsupported'] }, 'an admin reads every bundle')
+  assert.deepEqual((await f.db.listBundles()).map(({ id }) => id), ['unassigned'])
+  assert.equal(await f.db.userCanReadBundle(f.users.manager.userId, 'unassigned'), false)
 })
 
 test('one run at a time: a runner asked again meanwhile answers with the run under way', async () => {

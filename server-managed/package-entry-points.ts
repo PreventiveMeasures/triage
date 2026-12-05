@@ -83,10 +83,12 @@ const tooMany = () => new BundleBuildError(422, 'too-many-entries')
 
 // The entries a stasis.config.json in `directory` lists, as repository paths a server build
 // takes. A pattern's are the files it matches, as `list` lists the directories below the
-// file's ('' for its own). Past MAX_ENTRY_POINTS, the first; with `strict`, it throws instead.
+// file's ('' for its own). Past MAX_ENTRY_POINTS, the first, and none of a pattern not
+// expanded here (`**`); with `strict`, either throws instead.
 export async function configEntryPoints(text: string, directory: string, list: (path: string) => Promise<ConfigListing | null> = () => Promise.resolve(null),
   strict = false): Promise<string[]> {
   const config = parseStasisConfig(text, directory)
+  if (strict && config && config.unexpanded.length > 0) throw new BundleBuildError(422, 'config-patterns')
   const paths: string[] = []
   for (const key of config ? await configEntries(config, list) : []) {
     const path = directory ? `${directory}/${key}` : key
@@ -121,7 +123,7 @@ export async function readPackageEntryPoints(sha: string, directory: string, rea
 // A stasis.config.json whose entries Stasis can't tell lists none here; building them reports
 // why (config-invalid). Its patterns are matched in `listing`, its directory's contents, and the
 // trees below it. With `strict`, for a build, entries it can't tell all of throw (GitHub's
-// failure to read them, or too-many-entries) rather than listing some or none.
+// failure to read them, too-many-entries or config-patterns) rather than listing some or none.
 export async function readConfigEntryPoints(sha: string, directory: string, read: (suffix: string) => Promise<unknown>, listing: unknown = [],
   strict = false): Promise<string[]> {
   try {
