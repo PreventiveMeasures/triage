@@ -22,6 +22,7 @@ export const DEFAULT_MINIMUM_RELEASE_AGE: number
 // (`upstream-too-large`) or answered what can't be read (`upstream-invalid`).
 // `message` tells which request and why.
 export class NpmRiskError extends Error {
+  constructor(code: string, message?: string)
   code: string
 }
 

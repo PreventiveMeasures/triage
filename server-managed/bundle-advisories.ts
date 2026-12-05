@@ -35,6 +35,29 @@ function advisoryGithubClient(token: string | null, signal: AbortSignal): Client
   }
 }
 
+// Why upstream's audit failed: past its deadline or a request's
+// (`upstream-timeout`), refused as busy (`upstream-busy`), else
+// `upstream-unavailable`; and, where it is known, how (`detail`): which
+// service answered what, by its host, the connection that failed, or what
+// upstream found wrong with an answer. Never an answer's text.
+export type AuditFailure = { error: 'upstream-timeout' | 'upstream-busy' | 'upstream-unavailable'; detail?: string }
+const SERVICES: Record<string, string> = { 'registry.npmjs.org': 'npm’s registry', 'api.osv.dev': 'OSV', 'osv-vulnerabilities.storage.googleapis.com': 'OSV',
+  'api.github.com': 'GitHub', 'github.com': 'GitHub', 'raw.githubusercontent.com': 'GitHub' }
+const isNamed = (value: unknown, name: string) => (value as { name?: unknown } | null | undefined)?.name === name
+function auditFailure(error: unknown, signal: AbortSignal): AuditFailure {
+  if (isNamed(error, 'TimeoutError') || (signal.aborted && isNamed(signal.reason, 'TimeoutError'))) return { error: 'upstream-timeout' }
+  const message = error instanceof Error ? error.message : ''
+  // Upstream names the URL it asked in its HTTP errors, and in those of an answer it couldn't read.
+  const host = /^[A-Z]+ https?:\/\/([^/\s:]+)/u.exec(message)?.[1] ?? /\bfrom https?:\/\/([^/\s:]+)/u.exec(message)?.[1]
+  const service = host === undefined ? undefined : SERVICES[host] ?? host
+  if (error instanceof HttpError) return { error: error.status === 429 ? 'upstream-busy' : 'upstream-unavailable', ...service !== undefined && { detail: `${service} answered ${error.status}` } }
+  const code = (error as { cause?: { code?: unknown } } | null | undefined)?.cause?.code
+  if (error instanceof TypeError && typeof code === 'string') return { error: 'upstream-unavailable', detail: `No connection (${code})` }
+  // Upstream's own checks of an answer say what was wrong with it, not what it said.
+  if ((error as { code?: unknown } | null | undefined)?.code === 'ERR_ASSERTION') return { error: 'upstream-unavailable', detail: message.replace(/^advisories: /u, '').slice(0, 200) }
+  return { error: 'upstream-unavailable', ...service !== undefined && { detail: `${service} answered unexpectedly` } }
+}
+
 // The managed caller supplies its user's token when available; public shares
 // remain anonymous. Upstream sends this credential only to GitHub and returns
 // published advisories, matching versions across npm, OSV and repository rows:
@@ -52,7 +75,7 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
   { debug = false, repoAdvisories = false, details = false, githubToken = null, github, cache }: {
     debug?: boolean; repoAdvisories?: boolean; details?: boolean; githubToken?: string | null; github?: Client; cache?: CacheStore | undefined
   } = {}): Promise<
-  { status: 200; body: Advisory[] } | { status: 502; body: { error: string } }
+  { status: 200; body: Advisory[] } | { status: 502; body: { error: string }; why: AuditFailure }
 > {
   let onAbort: (() => void) | undefined
   try {
@@ -75,13 +98,14 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
     const options = { github: client, repoAdvisories, details, osv: true, ...(cache && { cache }) }
     return { status: 200, body: await Promise.race([advisories(packages, options), deadline]) }
   } catch (error) {
-    // Answered as upstream's failure alone: logged, its message, or with
-    // `debug` the whole error, but for a request its client gave up on. One
-    // past its deadline (aborted with a TimeoutError, as AbortSignal.timeout
-    // and the bundle route's timer abort) is the server giving up: logged.
-    const cancelled = signal.aborted && (signal.reason as { name?: unknown } | undefined)?.name !== 'TimeoutError'
+    // Answered as upstream's failure alone (`why` for the server's own
+    // telling, auditFailure): logged, its message, or with `debug` the whole
+    // error, but for a request its client gave up on. One past its deadline
+    // (aborted with a TimeoutError, as AbortSignal.timeout and the bundle
+    // route's timer abort) is the server giving up: logged.
+    const cancelled = signal.aborted && !isNamed(signal.reason, 'TimeoutError')
     if (!cancelled) console.warn('managed: advisories failed:', debug || !(error instanceof Error) ? error : error.message)
-    return { status: 502, body: { error: 'upstream-unavailable' } }
+    return { status: 502, body: { error: 'upstream-unavailable' }, why: auditFailure(error, signal) }
   } finally {
     if (onAbort) signal.removeEventListener('abort', onAbort)
   }

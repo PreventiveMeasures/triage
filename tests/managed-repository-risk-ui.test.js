@@ -176,6 +176,27 @@ test('an advisory\'s title tells in its tooltip all its id\'s does, however wide
   assert.doesNotMatch(text, /data-tooltip-truncated data-tooltip=Vercel/u)
 })
 
+test('why npm’s advisories couldn’t be had for lockfiles is told in its tooltip, those failing alike together', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  const paths = ['a/yarn.lock', 'b/yarn.lock', 'c/yarn.lock']
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: paths.map(path => ({ path, format: 'yarn' })) },
+    ...paths.map(path => ({ type: 'lockfile', repo: 1, path, format: 'yarn', packages: [{ name: 'ms', version: '2.0.0', source: 'registry' }] })),
+    { type: 'advisories', repo: 1, path: 'a/yarn.lock', error: 'upstream-timeout', detail: 'No answer from npm’s registry and OSV within 30 s' },
+    { type: 'advisories', repo: 1, path: 'b/yarn.lock', error: 'upstream-unavailable', detail: 'OSV answered 400' },
+    { type: 'advisories', repo: 1, path: 'c/yarn.lock', error: 'upstream-unavailable', detail: 'OSV answered 400' },
+  ]) page._apply(line)
+  assert.match(templateText(page.render()), new RegExp(String.raw`npm’s advisories couldn’t be had for <span data-tooltip=npm’s advisories couldn’t be had
+Timed out \(No answer from npm’s registry and OSV within 30 s\): org/one/a/yarn\.lock
+Failed \(OSV answered 400\): org/one/b/yarn\.lock, org/one/c/yarn\.lock \.tooltipContent=[^]*?>3 lockfiles</span>\.`, 'u'))
+  page._apply({ type: 'advisories', repo: 1, path: 'a/yarn.lock', advisories: [] })
+  page._apply({ type: 'advisories', repo: 1, path: 'b/yarn.lock', advisories: [] })
+  assert.match(templateText(page.render()), /couldn’t be had for <span data-tooltip=npm’s advisories couldn’t be had\nFailed \(OSV answered 400\): org\/one\/c\/yarn\.lock [^]*?>org\/one\/c\/yarn\.lock<\/span>\./u,
+    'one had since no longer named')
+})
+
 test('packages only devDependencies need, in every lockfile that locks them, are tagged dev and listed by their risk among the rest; their advisories toggled apart, malware\'s shown either way', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'

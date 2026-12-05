@@ -436,7 +436,8 @@ test('a github package is asked of OSV only where github.com serves its reposito
   assert.deepEqual(osv, ['org/open'], 'a private repository\'s name, or one GitHub has none of, never sent to OSV')
   assert.deepEqual(listed.toSorted(), ['/repos/org/gone/security-advisories', '/repos/org/open/security-advisories', '/repos/org/secret/security-advisories'])
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ message: 'API rate limit exceeded' }, { status: 403 })))
-  assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { githubToken: 'viewer-token' }), { status: 502, body: { error: 'upstream-unavailable' } },
+  assert.deepEqual(await fetchBundleAdvisories(packages, signal(), { githubToken: 'viewer-token' }),
+    { status: 502, body: { error: 'upstream-unavailable' }, why: { error: 'upstream-unavailable', detail: 'GitHub answered 403' } },
     'where github.com doesn\'t say, the audit fails, none sent to OSV')
 })
 
@@ -450,7 +451,8 @@ for (const status of [401, 403, 429, 500]) {
       return Promise.resolve(Response.json({ message: 'Rejected' }, { status }))
     })
     const result = await fetchBundleAdvisories([{ ecosystem: 'github', name: 'org/dep', versions: ['1.0.0'] }], signal(), { githubToken: 'viewer-token' })
-    assert.deepEqual(result, { status: 502, body: { error: 'upstream-unavailable' } })
+    assert.deepEqual(result, { status: 502, body: { error: 'upstream-unavailable' },
+      why: { error: status === 429 ? 'upstream-busy' : 'upstream-unavailable', detail: `GitHub answered ${status}` } })
     assert.deepEqual(credentials, status === 401 ? ['Bearer viewer-token', null] : ['Bearer viewer-token'])
   })
 }
@@ -466,7 +468,7 @@ test('an aborted audit does not retry a rejected GitHub token', async t => {
     return Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 }))
   })
   const result = await fetchBundleAdvisories([{ ecosystem: 'github', name: 'org/dep', versions: ['1.0.0'] }], controller.signal, { githubToken: 'revoked' })
-  assert.deepEqual(result, { status: 502, body: { error: 'upstream-unavailable' } })
+  assert.deepEqual(result, { status: 502, body: { error: 'upstream-unavailable' }, why: { error: 'upstream-unavailable' } })
   assert.equal(calls, 1)
 })
 
@@ -476,12 +478,36 @@ test('an aborted caller stops waiting for an audit and late transport failures a
   const result = fetchBundleAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }], controller.signal)
   await started.promise
   controller.abort()
-  assert.deepEqual(await result, { status: 502, body: { error: 'upstream-unavailable' } })
+  assert.deepEqual(await result, { status: 502, body: { error: 'upstream-unavailable' }, why: { error: 'upstream-unavailable' } })
   transport.reject(new Error('late network failure'))
 })
 
 test('a registry response for a package outside the authorized inventory fails the audit', async t => {
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ other: [] })))
   assert.deepEqual(await fetchBundleAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }], signal()),
-    { status: 502, body: { error: 'upstream-unavailable' } })
+    { status: 502, body: { error: 'upstream-unavailable' }, why: { error: 'upstream-unavailable', detail: 'the registry answered for "other", which was not asked' } },
+    'what upstream found wrong with the answer told, never what it said')
+})
+
+test('a failed audit is told why for the server\'s own telling: past its deadline, which service answered what, or the connection lost', async t => {
+  const npm = [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }]
+  const answering = answer => t.mock.method(globalThis, 'fetch', (url, options) => {
+    const told = answer(String(url), options)
+    if (told) return told
+    if (String(url).endsWith('/latest')) return Promise.resolve(Response.json({ name: 'dep', version: '1.0.0' }))
+    if (String(url).endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
+    return Promise.resolve(Response.json({ results: JSON.parse(options.body).queries.map(() => ({})) }))
+  })
+  answering(url => url.endsWith('/v1/querybatch') ? Promise.resolve(Response.json({ code: 3, message: 'Invalid query' }, { status: 400 })) : null)
+  assert.deepEqual((await fetchBundleAdvisories(npm, signal())).why, { error: 'upstream-unavailable', detail: 'OSV answered 400' })
+  t.mock.restoreAll()
+  answering(url => url.endsWith('/advisories/bulk') ? Promise.resolve(new Response('Too Many Requests', { status: 429 })) : null)
+  assert.deepEqual((await fetchBundleAdvisories(npm, signal())).why, { error: 'upstream-busy', detail: 'npm’s registry answered 429' })
+  t.mock.restoreAll()
+  answering(() => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) })))
+  assert.deepEqual((await fetchBundleAdvisories(npm, signal())).why, { error: 'upstream-unavailable', detail: 'No connection (ECONNRESET)' })
+  t.mock.restoreAll()
+  answering(() => new Promise(() => {}))
+  const late = await fetchBundleAdvisories(npm, AbortSignal.timeout(20))
+  assert.deepEqual([late.status, late.why], [502, { error: 'upstream-timeout' }], 'past its deadline')
 })

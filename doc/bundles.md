@@ -198,6 +198,9 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
   It also has the advisories the packages' own GitHub repositories publish, as last known, never waiting on GitHub.
   A package's repository is the one its version's document names, known once the version has been assessed; a repository listing not known yet counts as none.
   Listings older than 90 minutes, or not known yet, are fetched in the background, alongside the package assessments: a lockfile whose repositories weren't all known is checked again as soon as GitHub answers, and its advisories update where they changed. Where some of its packages' repositories aren't known until those packages are assessed, it's checked once more at the end of the scan. On Vercel, where a scan runs in parts, a check still pending when a part ends is carried to the next part.
+  Up to 4 lockfiles are audited at once, and up to 4 have their repositories' advisories looked up at once, separately, so a lookup never holds up another lockfile's audit.
+- A lockfile whose npm advisories couldn't be had within 30 seconds, or that npm's registry or OSV refused, is named above the advisories, with why in its tooltip: timed out, which service answered which HTTP status, a lost connection, or what was wrong with an answer, never the answer's text.
+  The failure is kept for 10 minutes, so scans in that time show it again without asking.
 - A lockfile that cannot be read (`lockfile-unreadable`), except test fixtures and examples, which are skipped silently.
 - A repository GitHub could not be reached for (`github-unreachable`), with what failed but never GitHub's text.
 

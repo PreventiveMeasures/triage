@@ -52,7 +52,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
-import { type AdvisoryRow, type Audit, type AuditSource, type PendingAudit, type ToldAudit, auditAgain, auditLockfiles, pend, resumedAudit } from './repository-risk-audit.ts'
+import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PendingAudit, type ToldAudit, auditAgain, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
 import { type DependabotAlertRow, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
@@ -146,8 +146,9 @@ export type RiskLine = Extract<RepositoryRiskLine, { type: 'risk' }>
 // its head) even where all else is kept.
 const READ_AHEAD = 6
 // How many lockfiles' advisories are asked of npm at once, those of the
-// repositories read ahead as they are read, each told in its turn.
-// As many are had again at once, as GitHub answers for their packages'
+// repositories read ahead as they are read, each told in its turn; as many
+// have their repositories' looked up at once, apart (auditTurns). As many
+// are had again at once, as GitHub answers for their packages'
 // repositories (auditAgain), apart from those.
 const AUDITS_AT_ONCE = 4
 // How long a part's progress, written as it ends (`progress`), is waited on.
@@ -176,7 +177,7 @@ interface Scan {
   // The repositories told whole, this part or one before (ScanProgress).
   told: Map<number, ToldRepository>
   actions: ReturnType<typeof resolvingActions> | null
-  audits: ReturnType<typeof inTurns>
+  audits: AuditTurns
   // The lockfiles told with their repositories' advisories not all known
   // fresh, had again meanwhile, AUDITS_AT_ONCE (`retells`), each with what to
   // have once the rest is done where it may change once more.
@@ -499,7 +500,7 @@ export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source:
   const actions = source.actions ? resolvingActions({ source: source.actions, signal: running, tell: line => { lines.add(line) }, memory: caches.actions,
     answers: caches.actionAnswers, store: source.actionLines }) : null
   const scan: Scan = { source, caches, signal: running, lines, lookups: queue(running), seen: new Map(), dev: new Map(), stale: new Map(), reach: stasisReach(),
-    turn: null, told: new Map(), actions, audits: inTurns(AUDITS_AT_ONCE), retells: inTurns(AUDITS_AT_ONCE), again: [], keptFirst: kept, keeping: [] }
+    turn: null, told: new Map(), actions, audits: auditTurns(AUDITS_AT_ONCE), retells: inTurns(AUDITS_AT_ONCE), again: [], keptFirst: kept, keeping: [] }
   // A failure of the scan itself kept, to throw once the lines before it are
   // told, and the scan stopped.
   const failed: unknown[] = []
