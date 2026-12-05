@@ -359,13 +359,14 @@
 
 /* Its main button, its findings, at its end, set apart from its other
    links: opened from anywhere on the card but those. As wide on every card,
-   its findings' progress after its name and count where it was read, its
-   pull requests' under them and its issues' at the start of that line, the
-   room they leave before the chevron at its end. As tall as the card's
-   content and its links' columns, reaching as they do into its padding, so
-   the card is no taller for it. */
+   its progress where it was read: its findings' under its name, its issues'
+   after its name and count, its pull requests' under those, where they are
+   on every card but one counting into the tens of thousands; the room they
+   leave before the chevron at its end. As tall as the card's content and
+   its links' columns, reaching as they do into its padding, so the card is
+   no taller for it. */
 .managed-team-findings {
-  display: grid; grid-template-columns: auto auto auto 1fr auto; align-content: center; align-items: center; gap: 0 .45rem;
+  display: grid; grid-template-columns: auto minmax(3.25rem, auto) auto 1fr auto; align-content: center; align-items: center; gap: 0 .45rem;
   flex-shrink: 0; align-self: stretch;
   width: 17.5rem;
   margin-block: -.375rem; margin-left: 1.9375rem;
@@ -377,16 +378,15 @@
   &::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius, 10px); }
   & > .n { justify-self: start; padding: .2rem .45rem; font-size: .6875rem; }
   & > svg { grid-area: 1 / 5 / span 2; color: var(--muted); }
-  /* The findings' over the pull requests', from the same edge, their meters
-     and numbers in line: the findings' set in by the icon they have none of. */
-  & > [data-kind='findings'] { grid-area: 1 / 3; padding-left: calc(12px + .3125rem); }
+  & > [data-kind='issues'] { grid-area: 1 / 3; }
   /* Its second line apart by their margin, not a gap, so a button of none
      centers its name as before. */
-  & > [data-kind='issues'] { grid-area: 2 / 1 / auto / span 2; justify-self: start; margin-top: .4375rem; }
+  & > [data-kind='findings'] { grid-area: 2 / 1 / auto / span 2; justify-self: start; margin-top: .4375rem; }
   & > [data-kind='pulls'] { grid-area: 2 / 3; margin-top: .4375rem; }
-  /* Their column as narrow as its button leaves it: their meters narrower,
+  /* The issues' over the pull requests', their meters and numbers in line,
+     their column as narrow as its button leaves it: their meters narrower,
      not the button wider, where their numbers and its count are wide. */
-  & > :is([data-kind='findings'], [data-kind='pulls']) { min-width: 0; }
+  & > :is([data-kind='issues'], [data-kind='pulls']) { min-width: 0; }
 }
 
 /* A kind's progress: its icon, its meter and its done of its total, its

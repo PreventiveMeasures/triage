@@ -56,8 +56,8 @@ const meter = ({ done, total }) => html`<span class="managed-progress-meter" ari
 const progressItem = kind => html`<span class="managed-progress-item" data-kind=${kind.kind}>${kind.icon ? appMarkup(kind.icon) : nothing}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`
 
 // A team's progress in its Findings button, a kind each it counts any of,
-// set by its kind (drop-zone.css): its findings' at the end of its name and
-// count, its pull requests' under them, its issues' at the start of their line.
+// set by its kind (drop-zone.css): its findings' under its name, its issues'
+// after its name and count, its pull requests' under those.
 const teamProgressTemplate = progress => progress ? kindsOf(progress).filter(kind => kind.total > 0).map(progressItem) : nothing
 
 // All teams' progress, figures set in the landing's heading, not buttons:
