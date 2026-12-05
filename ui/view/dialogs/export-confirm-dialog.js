@@ -1,12 +1,6 @@
-// What the toolbar's export button opens, its two TABS the two exports:
-// Markdown writes the file, Print sends the page to paper. Both emit only the
-// findings the active filters show (export-summary.js), so it restates that
-// selection: the counts, and the filters in words, each droppable from this
-// export with its ×. Dropping works on a CLONE of the filter state
-// (filters.js cloneFilterFields), so the toolbar is left as it was either way.
-//
-// Native Ctrl+P / menu printing can't wait on an async confirm, so only the
-// in-app button (`download-requested`) comes through here.
+// The toolbar export button's dialog, a tab per export. Both export only what
+// the active filters show, so it restates them, each droppable from this export
+// alone (on a clone). Ctrl+P can't wait on an async confirm, so never comes here.
 import { html, nothing, unsafeCSS } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { dialogTabs } from '../header-tabs.js'
@@ -15,9 +9,8 @@ import { exportSelectionSummary } from '../export-summary.js'
 import exportConfirmCSS from './dialog-export-confirm.css'
 import tabsCSS from './dialog-tabs.css'
 
-// Named for what comes out; the committing button says what happens
-// (Download / Print). Ids are the caller's export modes. Markdown leads: it
-// always has something to give, where the page may be the wrong shape to print.
+// Ids are the caller's export modes. Markdown leads: it always has something
+// to give, where the page may be the wrong shape to print.
 const TABS = [
   { id: 'download', label: 'Markdown', icon: MARKDOWN_ICON },
   { id: 'print', label: 'Print', icon: PRINT_ICON },
@@ -66,9 +59,8 @@ class ExportConfirmDialog extends AppDialog {
     this.renderRoot.querySelector(this.included === 0 ? 'button[data-role="cancel"]' : 'button.primary')?.focus()
   }
 
-  // `action`: 'cancel' | 'view' | 'confirm'. `fields` is null for the
-  // toolbar's own selection, which spares the caller an override (and print a
-  // re-render); `mode` is the tab confirmed under, which decides the export.
+  // `action`: 'cancel' | 'view' | 'confirm'. `fields` is null for the toolbar's
+  // own selection, which spares the caller an override (and print a re-render).
   _finish(action) {
     if (this._settled) return
     super._finish({
@@ -84,9 +76,8 @@ class ExportConfirmDialog extends AppDialog {
   _onView = () => this._finish('view')
   _onConfirm = () => this._finish('confirm')
 
-  // Recounts under the relaxed clone. A filter is described while it still
-  // narrows something, so a cleared one's row goes; focus moves to the row
-  // that took its place, or the last, for dropping several by keyboard.
+  // Recounts under the relaxed clone. Focus moves to the row that took the
+  // dropped one's place, or the last, for dropping several by keyboard.
   async _onDropFilter(key) {
     const at = this.filters.findIndex((f) => f.key === key)
     if (at === -1) return
@@ -154,9 +145,7 @@ class ExportConfirmDialog extends AppDialog {
       : isPrint
         ? 'Prints only the findings matching your current filters — the same set shown on screen. Use the toolbar to change the selection first.'
         : 'Downloads a Markdown file of the findings matching your current filters — the same set shown on screen. Use the toolbar to change the selection first.'
-    // The tab strip is the header. Flipping tabs recounts nothing: both
-    // exports run over the same selection. View (Download only) shows the
-    // Markdown it would write; for Print the page is the preview.
+    // Flipping tabs recounts nothing: both exports run over the same selection.
     return html`<dialog @close=${this._onClose}>
       <header>${dialogTabs({ tabs: TABS, current: this.mode, prefix: 'ecd', select: (id) => { this.mode = id } })}</header>
       <div
@@ -193,8 +182,8 @@ customElements.define('export-confirm-dialog', ExportConfirmDialog)
 // is a cancel.
 export function openExportConfirmDialog(mode = 'download') {
   const { included, excluded, total, filters, fields, bucketLabel, ...summary } = exportSelectionSummary(mode)
-  // The one thing the two bases disagree on, and the reader may flip to Print
-  // later: take it on the print basis now rather than recount per tab click.
+  // The one thing the two modes disagree on: taken on the print basis now
+  // rather than recounted per tab click.
   const focusedOnly = mode === 'print' ? summary.focusedOnly : exportSelectionSummary('print').focusedOnly
   return openAppDialog('export-confirm-dialog', { mode, included, excluded, total, filters, fields, bucketLabel, focusedOnly }, {
     conflict: () => ({ confirmed: false, view: false, fields: null, mode }),

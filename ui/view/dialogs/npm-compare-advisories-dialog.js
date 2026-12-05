@@ -1,8 +1,6 @@
 // Compare's advisories between two npm versions (npm-overview.js
-// npmCompareBadges): `groups` of rows as the Overview's Advisories column
-// draws them, each `{ status, heading, rows }`, the status `new`, `kept` or
-// `fixed`. Discarded, as the advisory details dialog is, if the session the
-// advisories were read in changes while it is open (`isCurrent`).
+// npmCompareBadges), `groups` of `{ status, heading, rows }`. Discarded if the
+// session they were read in changes while it is open (`isCurrent`).
 import { html, nothing, unsafeCSS } from 'lit'
 import { autorun } from '@rray/frontend/state-management'
 import { AppDialog, openAppDialog } from './app-dialog.js'

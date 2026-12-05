@@ -1,8 +1,6 @@
 // Receiver side of a `#share=…` link, in two stages: the password decrypts the
-// payload to `{ id, name, privateKey }`, then the name (the sender's, editable)
-// attaches it. It won't resolve a name colliding with a local workspace's, and
-// says so when the workspace is attached already. URL replacement and
-// `attachSharedWorkspace` are the boot handler's (view.js).
+// payload, then a name (the sender's, editable, not colliding with a local
+// workspace's) attaches it. Attaching is the boot handler's (view.js).
 import { html, nothing, unsafeCSS } from 'lit'
 import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName } from '#client/index.js'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
@@ -62,8 +60,7 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
     const sanitised = sanitizeWorkspaceName(this._name)
     if (!sanitised) return
     // Against the live list, not the unlock-time snapshot: a sibling tab or an
-    // import may have attached the same workspace meanwhile, which flips to
-    // the already-attached stage. `attachSharedWorkspace` stays the authority.
+    // import may have attached the same workspace meanwhile.
     const existing = workspaceWithId(this._decoded.id)
     if (existing) {
       this._existingById = existing
@@ -147,10 +144,8 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
 
 customElements.define('workspace-unlock-link-dialog', WorkspaceUnlockLinkDialog)
 
-// Resolves `{ id, name, privateKeyBase64 }`: the sender's workspace identity
-// (shipped, or re-derived from the key by `decodeShareLink`) under the name
-// chosen here; null on cancel or when it is attached already. Rejects when
-// another modal is open.
+// Resolves `{ id, name, privateKeyBase64 }` under the name chosen here; null on
+// cancel or when it is attached already. Rejects when another modal is open.
 export function openWorkspaceUnlockLinkDialog({ encoded } = {}) {
   return openAppDialog('workspace-unlock-link-dialog', { encoded: encoded ?? '' }, { exclusive: true, conflict: rejectStacked })
 }

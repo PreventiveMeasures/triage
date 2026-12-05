@@ -34,10 +34,8 @@ header { padding-right: 1.5rem; }
 .rec-status-uploaded,
 .rec-status-reuploaded { color: var(--accent); }
 .rec-status-updated { color: var(--high); }
-/* Waiting on the user — a choice (`differs`) or a retry (`failed`, and
-   `check-failed`: the verification download errored, health unknown) —
-   amber, as a tinted chip so "local updated"'s orange isn't mistaken for
-   it; `missing` (nothing to restore from) is the terminal red. */
+/* Waiting on the user (a choice or a retry): amber, as a tinted chip so
+   "local updated"'s orange isn't mistaken for it. */
 .rec-status-differs,
 .rec-status-failed,
 .rec-status-check-failed {

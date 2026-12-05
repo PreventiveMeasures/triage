@@ -1,16 +1,6 @@
-// Re-checks the workspace's remote objstore from the sync badge's "N cloud".
-// `recheckRemoteStorage` re-fetches the server's listing and each object,
-// re-uploads from a matching local copy any whose bytes are gone (a persistent
-// 503: row present, content-addressed blob missing), and compares each healthy
-// report with the local copy: the provably older is brought in line, else the
-// row "differs" and the user keeps one (`resolveReportDifference`; "Use cloud
-// for all" does every such row). Rows update live through onList / onItem,
-// each status explained on hover with its reason. Healthy objects not held
-// locally can be pulled through the download dialog.
-//
-//   openObjstoreRecoveryDialog({ workspaceId, cloudCount, localFileNames, localBundles, autoRun })
-//     `autoRun` starts at once (the badge's "N differ": already asked for).
-//     → Promise<{ items, counts } | null>   (null if closed before any re-check)
+// Re-checks the workspace's remote objstore from the sync badge's "N cloud"
+// (`recheckRemoteStorage`). Where neither copy is provably newer the row
+// "differs" and the user keeps one. Resolves null if closed before any re-check.
 import { html, nothing, unsafeCSS } from 'lit'
 import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
@@ -21,11 +11,9 @@ import recoveryCSS from './dialog-recovery.css'
 
 const copies = (n) => (n === 1 ? 'copy' : 'copies')
 
-// Each status's row label, hover text, and the summary of how many have it.
 // "local updated" / "cloud updated" name the copy that CHANGED. 'failed' is a
-// held copy whose re-UPLOAD errored; 'check failed' a verifying DOWNLOAD that
-// did (transport, session, decrypt), so its health is unknown, unlike a
-// confirmed 'missing'.
+// re-UPLOAD that errored; 'check-failed' a verifying DOWNLOAD that did, so its
+// health is unknown, unlike a confirmed 'missing'.
 const STATUS = {
   checking: { label: 'checking…', hint: 'Checking the cloud copy…' },
   good: { label: 'available', hint: 'The cloud copy is intact.', summary: (n) => `${n} available` },
@@ -104,8 +92,7 @@ class ObjstoreRecoveryDialog extends AppDialog {
   }
 
   _onRecheck = async () => {
-    // Not while a row's choice is in flight: it would judge copies mid-change
-    // (review r4099376963; presence also re-fetches a copy that went stale).
+    // Not while a row's choice is in flight: it would judge copies mid-change.
     if (this._running || this._bulk || this._resolving.size > 0) return
     this._running = true
     this._error = null
@@ -184,9 +171,8 @@ class ObjstoreRecoveryDialog extends AppDialog {
     const plural = this.cloudCount === 1 ? '' : 's'
     const objects = this.cloudCount > 0 ? html`the <strong>${this.cloudCount}</strong> remote` : 'remote'
     const downloadable = this._ran ? this._downloadableItems().length : 0
-    // From two differing rows up (for one, its own "Use cloud copy" is the
-    // same): then the footer holds it and "Re-check again" alone, leaving by
-    // the corner ×, until no row differs.
+    // From two differing rows up (for one, its own "Use cloud copy" does it);
+    // the footer then drops Download and Cancel, leaving by the corner ×.
     const useCloud = this._differingRows().length > 1 || this._bulk
     // The pinned corner × leads the source, where a reader tabbing in meets it.
     return html`<dialog @close=${this._onClose}>

@@ -1,15 +1,6 @@
-// A read-only look at what the export confirm dialog's Download would write,
-// from its View: the exact Markdown, a line to a row against a number gutter,
-// Prism-highlighted. Lines wrap, unlike the code panels: this is prose, and
-// wrapping is why there is a row per line (a gutter beside one block would
-// drift).
-//
-// A big report is tens of thousands of lines, so it's shown in CHUNKS
-// (export-view-chunks.js picks where they end, where Markdown allows a cut),
-// each its own box under `content-visibility: auto`. A chunk starts as one
-// text node, so find-in-page sees the whole document from the first paint;
-// its rows are built straight into it once it nears the viewport
-// (view/lazy-render.js). Lit renders only the shells and never looks inside.
+// The export confirm dialog's View: the Markdown Download would write, a row per
+// line, in chunks under `content-visibility: auto`. A chunk is one text node (for
+// find-in-page) until it nears the viewport; Lit renders only the empty shells.
 import { html, nothing, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
@@ -26,10 +17,9 @@ const COPY_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidd
   <rect x="5.5" y="5" width="8" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 </svg>`
 
-// The rows of lines [start, end) as one HTML string (a template per line would
-// be a parse per line): `rows` is Prism's markup per line, else the lines
-// escaped. Each line keeps its newline inside the cell: copied cells serialise
-// as blocks, and an empty block (a blank line) would otherwise vanish.
+// Lines [start, end) as one HTML string: `rows` is Prism's markup per line, else
+// the lines are escaped. Each keeps its newline inside the cell: copied cells
+// serialise as blocks, and an empty one (a blank line) would otherwise vanish.
 function rowsHtml(lines, start, end, rows = null) {
   let out = ''
   for (let i = start; i < end; i++) {
@@ -82,8 +72,7 @@ class ExportViewDialog extends AppDialog {
     const copyLabel = this._copied === 'done' ? 'Copied' : this._copied === 'failed' ? 'Copy failed' : 'Copy'
     const copyHint = this._copied === 'failed' ? 'Select the text and copy it by hand' : nothing
     // Close leads the source, pinned in the corner where a reader tabbing in
-    // meets it. The chunks are shells `updated` fills; `--evd-chunk-lines`
-    // sizes one while skipped (dialog-export-view.css).
+    // meets it. `--evd-chunk-lines` sizes a chunk while skipped.
     return html`<dialog @close=${this._onClose}>
       <button
         type="button"
@@ -115,10 +104,8 @@ class ExportViewDialog extends AppDialog {
     </dialog>`
   }
 
-  // Each new shell gets its text, and is watched until it nears the viewport,
-  // once. Not on a host already removed (a `modal-conflict` removes it before
-  // Lit runs this), which would hand the shared observer a detached copy of
-  // the report nothing unwatches.
+  // Not on a host already removed (a `modal-conflict` removes it before Lit runs
+  // this), which would hand the shared observer a detached copy nothing unwatches.
   updated() {
     if (!this.isConnected) return
     for (const el of this.renderRoot.querySelectorAll('.evd-chunk:not([data-watched])')) {
@@ -159,12 +146,9 @@ class ExportViewDialog extends AppDialog {
     }, 1500)
   }
 
-  // One chunk's rows in Prism's colour (Prism loads on demand, so the first
-  // chunk stays text until it lands). A chunk cut from a table's body goes to
-  // Prism with the table's header and delimiter lines in front (`tableLead`),
-  // dropped from the answer. The markup is trusted only when it splits into as
-  // many lines as the chunk has: plain text against right numbers beats colour
-  // against wrong ones. Not into a removed element.
+  // A chunk cut from a table's body goes to Prism with the table's header lines
+  // in front (`tableLead`). The markup is used only when it splits into as many
+  // lines as the chunk has: plain text against right numbers beats colour.
   async _paint(el, index) {
     const chunk = this._chunks[index]
     if (!chunk || chunk.asked) return

@@ -12,8 +12,7 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
 
   static properties = { _name: { state: true }, _url: { state: true }, _copied: { state: true } }
 
-  // The typed password, the link (which embeds the private key), and the raw
-  // key the open helper set.
+  // The link embeds the private key.
   static secrets = { _password: '', _confirm: '', _url: '', privateKeyBase64: '' }
 
   constructor() {

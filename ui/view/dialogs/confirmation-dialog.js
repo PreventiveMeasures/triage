@@ -2,10 +2,9 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { AppDialog } from './app-dialog.js'
 import listCSS from './dialog-list.css'
 
-// The prompts that ask before something is deleted, detached or let out:
-// Cancel takes focus, so a stray Enter backs out, and they resolve
-// `{ confirmed }` plus what `confirmationResult` adds. An aborted `signal`
-// cancels, before or after opening.
+// Prompts before something is deleted, detached or let out. Cancel takes focus,
+// so a stray Enter backs out; an aborted `signal` cancels, before or after
+// opening. They resolve `{ confirmed }` plus what `confirmationResult` adds.
 export class ConfirmationDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
 
@@ -70,9 +69,8 @@ export const radioOption = ({ name, value, current, change, title }, detail) => 
 
 export const optionHint = (text) => html`<span class="lwd-option-hint">${text}</span>`
 
-// What becomes of the triage a deletion leaves no report to reach: nothing to
-// ask when none is stranded, else keep (the default: reapplied should a
-// matching report be imported) or wipe.
+// What becomes of the triage a deletion leaves no report to reach: keep
+// (reapplied should a matching report be imported) or wipe.
 export function orphanedTriage({ name, orphaned, shared, current, change, subject, sharedSubject = subject }) {
   if (orphaned === 0) {
     return html`<p class="lwd-note">${shared === 0 ? `No local triage is attached to ${subject}.`

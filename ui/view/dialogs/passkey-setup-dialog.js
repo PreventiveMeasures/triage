@@ -1,9 +1,6 @@
-// Opt-in to passkey-derived encryption at rest of triage and OPFS reports,
-// from the sidebar's "Enable encryption". Resolves true once the vault is on
-// and unlocked and current local data sealed under the new passkey. The sweep
-// is passkey-vault's enableEncryption, inside the vault's Web Lock so a sibling
-// tab can't race it; this collects the passkey's label (the hostname by
-// default) and shows progress.
+// Opt-in to passkey-derived encryption at rest, from the sidebar's "Enable
+// encryption". Resolves true once the vault is on and local data is sealed; the
+// sweep is passkey-vault's enableEncryption, inside the vault's Web Lock.
 import { html, nothing, unsafeCSS } from 'lit'
 import { enableEncryption, hasOrphanedUserId, isEncryptionEnabled, isPasskeyEnvironmentSupported, migrateOpfsBundlesEncrypt, migrateOpfsFilesEncrypt, migrateSecureStorageToEncrypted, migrateTriageToEncrypted, onVaultStateChange, wipeAllVaultData } from '#client/index.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
@@ -114,9 +111,8 @@ class PasskeySetupDialog extends AppDialog {
     this._phase = 'Clearing previous vault state…'
     try {
       await wipeAllVaultData({ refuseIfEnabled: true })
-      // In-memory state outlives the wipe (bundle and finding indices, the
-      // storage read cache, rendered UI naming deleted files), as on the lock
-      // overlay's wipe; setup is run again after.
+      // In-memory state (indices, the read cache, rendered UI naming deleted
+      // files) outlives the wipe; setup is run again after the reload.
       location.reload()
     } catch (err) {
       this._error = `Could not clear previous vault state: ${err?.message ?? err}`

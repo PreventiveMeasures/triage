@@ -1,8 +1,6 @@
-// `<download-button>` — the export affordance at the right of the findings
-// toolbar's first row, beside the app lens. Shown on the findings view with
-// a report loaded, except in the graph and the kanban board, which don't
-// read on paper. A click emits `download-requested`: events.js confirms the
-// selection, then writes the markdown or prints, by the dialog's tab.
+// `<download-button>`: the findings toolbar's export button, emitting
+// `download-requested` (events.js). Hidden in the graph and kanban views,
+// which don't read on paper.
 import { nothing } from 'lit'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'

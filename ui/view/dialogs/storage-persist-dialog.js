@@ -1,13 +1,6 @@
-// "How do I actually get persistent storage", from the sidebar's
-// storage-at-risk banner when a `persist()` request comes back denied. The
-// denial is silent on Chromium and structural on Safari, so the dialog says
-// what each engine wants:
-//   chromium — never prompts; grants silently to sites its importance ranking
-//              accepts (installed, bookmarked, engaged), re-evaluated on every
-//              request, so Try again helps after the user installs/bookmarks.
-//   firefox  — a real prompt, whose dismissal is remembered until cleared.
-//   webkit   — Safari and every iOS browser: persist() doesn't exempt a normal
-//              tab from ITP's 7-day cleanup, only installing does. No Try again.
+// What each engine wants for persistent storage, from the sidebar's banner once
+// `persist()` is denied: Chromium grants silently to sites it ranks important;
+// Firefox remembers a dismissed prompt; WebKit exempts only installed apps.
 import { html, nothing, unsafeCSS } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { requestPersistentStorage } from '#client/index.js'

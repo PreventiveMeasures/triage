@@ -1,8 +1,6 @@
 // Shown when a dropped report's name matches a local report with different
 // content, instead of a silent overwrite that would leave workspace copies out
-// of step with the cloud (saveFile doesn't touch remote). Replace overwrites
-// (callers re-upload to every workspace listing the name), Rename saves under a
-// new name checked against `existingNames`, Cancel skips the file.
+// of step with the cloud (saveFile doesn't touch remote).
 import { html, nothing } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { onEnter } from './shared.js'
@@ -13,14 +11,13 @@ class ImportConflictDialog extends ConfirmationDialog {
 
   constructor() {
     super()
-    // Replace is pre-selected, the likeliest intent of a re-drop; Cancel still
-    // has focus, so a stray Enter writes nothing.
+    // The likeliest intent of a re-drop; Cancel still has focus.
     this._choice = 'replace'
     // Seeded by the open helper, so the suggestion is in the first paint.
     this._newName = ''
   }
 
-  get _trimmed() { return (this._newName ?? '').trim() }
+  get _trimmed() { return this._newName.trim() }
 
   confirmationResult(confirmed) {
     if (!confirmed) return { action: 'cancel' }
@@ -48,8 +45,8 @@ class ImportConflictDialog extends ConfirmationDialog {
   }
 
   // The message for the rule `trimmed` breaks, or null. NUL separates
-  // `state.ignoredIds` keys and slashes break OPFS keys, both of which saveFile
-  // would reject behind a generic alert.
+  // `state.ignoredIds` keys and slashes break OPFS keys, which saveFile would
+  // reject behind a generic alert.
   _renameError(trimmed) {
     if (!trimmed) return 'Enter a new name.'
     if (trimmed === this.reportName) return 'Pick a name different from the original.'
@@ -96,8 +93,7 @@ class ImportConflictDialog extends ConfirmationDialog {
 customElements.define('import-conflict-dialog', ImportConflictDialog)
 
 // Resolves `{ action: 'replace' | 'cancel' }` or `{ action: 'rename', newName }`.
-// Opened from `addFiles`, perhaps over another modal (it stacks); one that
-// can't show cancels, so the import flow doesn't hang and the user can re-drop.
+// One that can't show cancels, so the import flow doesn't hang.
 export function openImportConflictDialog({ name, workspaceNames, existingNames } = {}) {
   const existing = existingNames instanceof Set ? existingNames : new Set(existingNames ?? [])
   return openAppDialog('import-conflict-dialog', {
@@ -110,7 +106,7 @@ export function openImportConflictDialog({ name, workspaceNames, existingNames }
 
 // `original` with `-N` before its extension, N the first not in `taken`. Not
 // " (N)", which the drop router reads as a browser's download-duplicate marker
-// (`stripDownloadDup` in ingest.js). An existing `-N` is replaced, not stacked.
+// (`stripDownloadDup` in ingest.js).
 function suggestUniqueName(original, taken) {
   if (typeof original !== 'string' || original.length === 0) return ''
   const dot = original.lastIndexOf('.')

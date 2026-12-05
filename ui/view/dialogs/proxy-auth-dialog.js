@@ -1,7 +1,6 @@
 // Shown when reconnects are redirected to an authentication proxy
-// (client/sync/proxy-auth-detect.ts, `triageSync.proxyAuthRequired`), as an
-// expired Cloudflare Access session does: only a reload re-runs its login.
-// Triage is saved locally, so it only offers one; the reload is the caller's.
+// (client/sync/proxy-auth-detect.ts), as an expired Cloudflare Access session
+// does: only a reload, which is the caller's, re-runs its login.
 import { html } from 'lit'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 

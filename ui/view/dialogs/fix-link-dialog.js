@@ -35,9 +35,8 @@ class FixLinkDialog extends AppDialog {
     this._finish(this._trimmed === this.initial.trim() ? null : { value: this._trimmed, scope: 'finding' })
   }
 
-  // Resolves even unchanged: the siblings are the point, and may lack it. Not
-  // when empty, which would be a group-wide delete without Clear's warning;
-  // removing stays per finding.
+  // Resolves even unchanged: the siblings may lack it. Not when empty, which
+  // would be a group-wide delete without Clear's warning.
   _onApplyToGroup = () => {
     if (this._trimmed) this._finish({ value: this._trimmed, scope: 'group' })
   }
@@ -82,10 +81,8 @@ class FixLinkDialog extends AppDialog {
 
 customElements.define('fix-link-dialog', FixLinkDialog)
 
-// Resolves `{ value, scope }` on a commit: the trimmed link ('' on Clear),
-// scope 'finding' for Save and Clear, 'group' for Apply to whole group. Null on
-// cancel or an unchanged save. The caller owns the group, so it says whether
-// to offer it (`canApplyFixToGroup` in group.js).
+// Resolves `{ value, scope }`: the trimmed link ('' on Clear), scope 'group' for
+// Apply to whole group, else 'finding'. Null on cancel or an unchanged save.
 export function openFixLinkDialog({ initial = '', finding = null, canApplyToGroup = false } = {}) {
   return openAppDialog('fix-link-dialog', { initial: initial ?? '', finding, canApplyToGroup })
 }

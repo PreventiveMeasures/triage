@@ -54,8 +54,7 @@ dialog {
   &::backdrop { background: rgb(from var(--theme-bar) r g b / .55); backdrop-filter: blur(2px); }
 }
 
-/* One `<header><h3>` per dialog; addressed by type so bodies need no
-   `*-head` class. Per-dialog layers override just the margin. */
+/* One `<header><h3>` per dialog, addressed by type. */
 header h3 {
   margin: 0 0 .6rem; font-size: 1rem; font-weight: 600;
 }
@@ -117,9 +116,8 @@ header h3 {
 }
 
 /* W95 (styles/w95.css): a dialog is a Windows 95 window — no dimming, the
-   heading in the navy title bar (an empty block makes room for it), the
-   close × its caption button, bevelled 75px buttons with the default one
-   ringed, sunken fields. */
+   heading in the title bar (an empty block makes room for it), the close ×
+   its caption button. */
 :host-context(body.theme-w95) {
   & dialog {
     border: 0;

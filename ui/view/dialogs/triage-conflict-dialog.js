@@ -1,11 +1,6 @@
-// Per-property triage conflicts, for workspace import (view/workspace-import.js)
-// and report-attach hydration (view/hydration-conflict.js). One card per
-// finding, with its context once and a choice per conflicting property.
-//
-// Unavoidable, with no default: each choice's radios are `required` and Apply
-// is the form's submit (the bulk buttons set them all), Esc is blocked, and
-// there's no Cancel, so no silent "keep all local" exit. Only a dialog that
-// couldn't open rejects, which the callers turn into keep-local.
+// Per-property triage conflicts: a card per finding, a choice per conflicting
+// property. Unavoidable, with no default: the radios are `required`, Esc is
+// blocked and there's no Cancel, so no silent "keep all local" exit.
 import { html, nothing, unsafeCSS } from 'lit'
 import { isHttpUrl } from '../format.js'
 import { AppDialog, openAppDialog, rejectStacked } from './app-dialog.js'
@@ -16,10 +11,9 @@ import { findingLocation, severityBadge } from './shared.js'
 const none = html`<em>none</em>`
 const emptyText = html`<span class="comment-text"><em>empty</em></span>`
 
-// The properties in a card's order (the finding card's action row), each with
-// its label, its summary noun and how a value shows. '' is the unset side of
-// an unset-vs-set disagreement (triage-sync.ts); flags come as 'flagged' /
-// 'not flagged' (triage-changeset normFlagged).
+// In the finding card's action-row order: label, summary nouns, value template.
+// '' is the unset side of an unset-vs-set disagreement; flags come as
+// 'flagged' / 'not flagged'.
 const PROPERTIES = {
   // Swatch hues are the global `--marker-*` properties, as the in-app picker's.
   color: ['Color', 'color', 'colors', (color) => color ? html`<span class="color">
@@ -148,11 +142,9 @@ class TriageConflictDialog extends AppDialog {
 
 customElements.define('triage-conflict-dialog', TriageConflictDialog)
 
-// Resolves a `${id}:${property}` → 'local' | 'imported' map once every
-// conflict is decided. Rejects when it can't open, so the caller can say the
-// decisions were skipped (the merge then keeps local). `findingLookup`:
-// Map<id, { severity, file, line, description }>; `labels` overrides
-// DEFAULT_LABELS, for "import bundle" or "report attach".
+// Resolves a `${id}:${property}` → 'local' | 'imported' map once every conflict
+// is decided; rejects when it can't open (the merge then keeps local).
+// `findingLookup`: Map<id, { severity, file, line, description }>.
 export function resolveTriageConflicts(conflicts, findingLookup, labels = {}) {
   return openAppDialog('triage-conflict-dialog', {
     conflicts, findingLookup, labels: { ...DEFAULT_LABELS, ...labels },

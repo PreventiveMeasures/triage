@@ -68,9 +68,8 @@ class CommentDialog extends AppDialog {
 
 customElements.define('comment-dialog', CommentDialog)
 
-// `finding` gives the context (severity, file, line, description, all
-// optional), `initial` the current comment. Resolves the trimmed new text ('' on
-// Clear), or null on cancel or an unchanged save: a no-op for callers.
+// Resolves the trimmed new text ('' on Clear), or null on cancel or an
+// unchanged save. `finding` gives the context, `initial` the current comment.
 export function openCommentDialog({ initial = '', finding = null } = {}) {
   return openAppDialog('comment-dialog', { initial: initial ?? '', finding })
 }

@@ -1,10 +1,5 @@
 // The sync badge's "M local" prompt: uploads reports and bundles to the
-// workspace's remote inventory, each by its own session method.
-//
-//   openSyncUploadDialog({ workspaceId, items })
-//     items: Array<{ kind: 'report', identifier: filename }
-//                 | { kind: 'bundle', identifier: integrity, label?: string }>
-//   → Promise<{ uploaded, failed }>, each entry `{ kind, identifier }`
+// workspace's remote inventory. Resolves `{ uploaded, failed }`.
 import { html } from 'lit'
 import { readFileBytes } from '#client/index.js'
 import { putBundleToRemote, putFile } from '../client-sync.js'

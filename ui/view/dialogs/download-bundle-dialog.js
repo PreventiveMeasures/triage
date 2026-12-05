@@ -1,7 +1,5 @@
-// Fronts the bundle Overview's "Download bundle": the file is plaintext and
-// carries every source the bundle holds, and with the vault on it drops the
-// encryption the stored copy has. Not what a one-click download suggests, so
-// it asks first.
+// Fronts the bundle Overview's "Download bundle": the file is plaintext, even
+// with the vault on, and carries every source the bundle holds, so it asks first.
 import { html } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
