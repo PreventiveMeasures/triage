@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createClient } from '@preventive/upstream/github.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient } from '../server-managed/bundle-advisories.ts'
+import { fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from '../server-managed/bundle-advisories.ts'
 import { knownListings } from '../server-managed/known-listings.ts'
 import { OSV, osvNone } from './_managed-npm.js'
 
@@ -214,13 +214,54 @@ test('what packages\' repositories publish is told as known, upstream asked only
   gate.resolve()
   await work.settled()
   assert.deepEqual(asked.github.toSorted(), ['org/dep', 'org/unseen'], 'the old and the unknown listing asked behind')
-  const waited = await fetchKnownRepositoryAdvisories(packages, new AbortController().signal, { db, github, behind: work, wait: true })
+  const waited = await fetchKnownRepositoryAdvisories(packages, new AbortController().signal, { db, github, behind: work, wait: new AbortController().signal })
   assert.deepEqual([waited.advisories.map(row => [row.name, row.id]), waited.again], [[['dep', 'GHSA-3456-789c-fghj'], ['new', 'GHSA-4567-89cf-ghjm']], false])
   assert.equal(asked.github.length, 2, 'fresh now: not asked again')
   await db.setUpstreamCacheEntry('github/advisories/org/dep', '{}', Date.now())
-  const rechecked = await fetchKnownRepositoryAdvisories(packages.slice(0, 1), new AbortController().signal, { db, github, behind: work, wait: true })
+  const rechecked = await fetchKnownRepositoryAdvisories(packages.slice(0, 1), new AbortController().signal, { db, github, behind: work, wait: new AbortController().signal })
   assert.deepEqual([rechecked.advisories.map(row => row.id), rechecked.again, asked.github.length], [['GHSA-3456-789c-fghj'], false, 3], 'one not kept as upstream keeps it asked first, waited on')
   await work.settled()
+})
+
+test('what packages\' repositories publish, waited on till the wait is up, is told as last known of those GitHub hasn\'t given by then', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const gate = Promise.withResolvers()
+  stub(t, { 'org/dep': [repoAdvisory('GHSA-3456-789c-fghj', 'dep')] }, gate.promise)
+  await keep(db, 'org/dep', ['GHSA-2345-6789-cfgh'], 3 * HOUR)
+  const wait = new AbortController(), work = behind()
+  setTimeout(() => { wait.abort() }, 20)
+  const known = await fetchKnownRepositoryAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/dep' }], new AbortController().signal,
+    { db, github: createClient({ token: null }), behind: work, wait: wait.signal })
+  assert.deepEqual([known.advisories.map(row => row.id), known.again], [['GHSA-2345-6789-cfgh'], true])
+  gate.resolve()
+  await work.settled()
+})
+
+test('a name whose versions name different repositories has each version\'s repository\'s advisories', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  stub(t, {})
+  await keep(db, 'org/old', ['GHSA-2345-6789-cfgh'], 0)
+  await keep(db, 'org/new', ['GHSA-3456-789c-fghj'], 0)
+  const known = await fetchKnownRepositoryAdvisories([{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/old' },
+    { ecosystem: 'npm', name: 'dep', versions: ['1.5.0'], github: 'org/new' }], new AbortController().signal, { db, github: createClient({ token: null }), behind: behind() })
+  assert.deepEqual(known.advisories.map(row => [row.id, row.versions]).toSorted(), [['GHSA-2345-6789-cfgh', ['1.0.0']], ['GHSA-3456-789c-fghj', ['1.5.0']]])
+})
+
+test('packages\' versions are given by the repository each one\'s kept document names, those not kept unknown', async () => {
+  const documents = { 'moved@1.0.0': 'https://github.com/org/old', 'moved@2.0.0': 'https://github.com/org/new', 'moved@2.1.0': 'git+https://github.com/Org/New.git',
+    'plain@1.0.0': 'https://github.com/org/plain', 'none@1.0.0': undefined }
+  const store = { readMany: versions => Promise.resolve(new Map(versions.flatMap(({ name, version }) => {
+    const key = `${name}@${version}`
+    return Object.hasOwn(documents, key) ? [[key, { at: 0, json: { name, version, ...documents[key] && { repository: documents[key] } } }]] : []
+  }))) }
+  const asked = [{ name: 'moved', versions: ['1.0.0', '2.0.0', '2.1.0'] }, { name: 'plain', versions: ['1.0.0'] }, { name: 'none', versions: ['1.0.0'] }]
+  const told = await versionsRepositories(store, asked)
+  assert.deepEqual(told.packages.map(({ name, versions, github }) => [name, versions, github.toLowerCase()]),
+    [['moved', ['1.0.0'], 'org/old'], ['moved', ['2.0.0', '2.1.0'], 'org/new'], ['plain', ['1.0.0'], 'org/plain']])
+  assert.equal(told.unknown, false)
+  assert.equal((await versionsRepositories(store, [{ name: 'plain', versions: ['1.0.0', '9.9.9'] }])).unknown, true, 'one not kept')
 })
 
 test('a lazy client asks for its token once, as first needed, and asks GitHub with it for whatever it is asked', async t => {

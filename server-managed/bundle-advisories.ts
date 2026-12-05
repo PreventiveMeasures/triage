@@ -1,7 +1,10 @@
 import { type Advisory, type CacheStore, type Package, advisories } from '@preventive/upstream/advisories.js'
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
+import { getRepo } from '@preventive/upstream/package.js'
 import { USER_AGENT } from './github-requests.ts'
 import { knownListings } from './known-listings.ts'
+import { lru } from './lru.ts'
+import type { NpmVersionStore } from './npm-packages.ts'
 import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
@@ -117,19 +120,57 @@ export async function fetchKnownBundleAdvisories(packages: Package[], signal: Ab
   return { status: 200, body: [...repositories.body, ...rest.body].toSorted(byPackage), ...unchecked.length > 0 ? { unchecked } : {} }
 }
 
+// Those `asked` by the GitHub repository each version names, as its document
+// kept (npm-kept.ts) does, as a scan keeps them assessing each: a package's
+// versions naming one repository together, and those naming another apart;
+// and whether any version's document isn't kept, its repository unknown. A
+// version's never changes once published, so each is held here too (null
+// where it names none).
+const versionRepositories = lru<string | null>(50_000)
+export async function versionsRepositories(store: NpmVersionStore, asked: { name: string; versions: string[] }[]): Promise<{ packages: { name: string; versions: string[]; github: string }[]; unknown: boolean }> {
+  const versions = asked.flatMap(({ name, versions: each }) => each.map(version => ({ name, version })))
+  const unread = versions.filter(({ name, version }) => versionRepositories.get(`${name}@${version}`) === undefined)
+  const kept = unread.length > 0 ? await store.readMany?.(unread).catch(() => null) : null
+  for (const [key, { json }] of kept ?? []) {
+    try { versionRepositories.set(key, getRepo(json).github ?? null) } catch {}
+  }
+  const named = new Map<string, { name: string; versions: string[]; github: string }>()
+  let unknown = false
+  for (const { name, version } of versions) {
+    const github = versionRepositories.get(`${name}@${version}`)
+    unknown ||= github === undefined
+    if (!github) continue
+    const key = `${name}\0${github.toLowerCase()}`
+    const pkg = named.get(key)
+    if (pkg) pkg.versions.push(version)
+    else named.set(key, { name, versions: [version], github })
+  }
+  return { packages: [...named.values()], unknown }
+}
+
 // What packages' repositories (`github`) publish of their versions, as
 // upstream's `repoAdvisories` tells them, their listings as known
 // (known-listings.ts): upstream asked of those a listing names alone, its
 // registry's and OSV's ones left out. GitHub not waited on, but with `wait`,
-// which asks each listing not fresh first, until `signal` aborts. `again`
-// where one wasn't had fresh.
-export async function fetchKnownRepositoryAdvisories(packages: (Package & { github: string })[], signal: AbortSignal, { db, github, behind, wait = false, debug = false }: {
-  db: UpstreamCacheStore; github: Client; behind: (work: Promise<unknown>) => void; wait?: boolean; debug?: boolean
+// which asks each listing not fresh first, until `wait` aborts: one not had
+// by then as known. `again` where one wasn't had fresh. A name given with
+// more than one repository, its versions naming each, is asked of each.
+export async function fetchKnownRepositoryAdvisories(packages: (Package & { github: string })[], signal: AbortSignal, { db, github, behind, wait, debug = false }: {
+  db: UpstreamCacheStore; github: Client; behind: (work: Promise<unknown>) => void; wait?: AbortSignal | undefined; debug?: boolean
 }): Promise<{ advisories: Advisory[]; again: boolean }> {
-  const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true), wait: wait ? signal : undefined })
+  const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true), wait })
   const listed = await Promise.all(packages.map(pkg => cache.read(LISTINGS, pkg.github.toLowerCase()) as Promise<{ advisories: { ranges?: { ecosystem?: string; name?: string }[] }[] }>))
   const named = packages.filter((pkg, at) => listed[at]!.advisories.some(({ ranges }) => ranges?.some(range => range.ecosystem === pkg.ecosystem && range.name === pkg.name)))
-  const audited = named.length === 0 ? null : await fetchBundleAdvisories(named, signal, { debug, repoAdvisories: true, github, cache })
-  if (audited && audited.status !== 200) throw new Error(audited.body.error)
-  return { advisories: audited?.body.filter(row => row.source === 'repository') ?? [], again: cache.unchecked.size > 0 }
+  // Upstream takes a name with one repository an audit: one with more in as many.
+  const audits: (typeof named)[] = [], seen = new Map<string, number>()
+  for (const pkg of named) {
+    const key = `${pkg.ecosystem}\0${pkg.name}`
+    const at = seen.get(key) ?? 0
+    seen.set(key, at + 1)
+    ;(audits[at] ??= []).push(pkg)
+  }
+  const audited = await Promise.all(audits.map(part => fetchBundleAdvisories(part, signal, { debug, repoAdvisories: true, github, cache })))
+  const failed = audited.find(each => each.status !== 200)
+  if (failed) throw new Error((failed.body as { error: string }).error)
+  return { advisories: audited.flatMap(each => (each.body as Advisory[]).filter(row => row.source === 'repository')), again: cache.unchecked.size > 0 }
 }

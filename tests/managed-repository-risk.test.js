@@ -1075,6 +1075,19 @@ test('a lockfile’s advisories are told without its repositories’ where those
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
+test('a lockfile’s advisories told with its repositories’ are told as they were where those can’t be had again', async () => {
+  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
+  const known = { ecosystem: 'npm', source: 'repository', name: 'left-pad', id: 'GHSA-known', aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] }
+  const asked = []
+  source.repositories = (_packages, _signal, wait) => {
+    asked.push(wait)
+    return wait ? Promise.reject(new Error('down')) : Promise.resolve({ advisories: [known], again: true })
+  }
+  const lines = await Array.fromAsync(scan(source))
+  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(({ advisories }) => advisories.map(({ id }) => id)), [['GHSA-is-number', 'GHSA-known']])
+  assert.deepEqual(asked, [false, true, true])
+})
+
 // A Dependabot alert, as dependabot-alerts.ts reads one, of `name` in
 // `manifest`, its advisory `ghsa`.
 const alertOf = (number, name, ghsa, manifest, more = {}) => ({ number, url: `https://github.com/org/one/security/dependabot/${number}`, manifest, name, ghsa,

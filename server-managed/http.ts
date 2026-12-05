@@ -175,7 +175,7 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
@@ -219,7 +219,6 @@ import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './t
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.ts'
 import { createClient } from '@preventive/upstream/github.js'
-import { getRepo } from '@preventive/upstream/package.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
@@ -3811,26 +3810,6 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // to name them as the app does (withLineUsers).
 const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' && 'alerts' in line ? line.alerts.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) : []
 
-// The GitHub repository each package's versions name, of those `asked`, as
-// their documents kept (npm-kept.ts) do, as a scan keeps them assessing each:
-// a package none of whose versions is kept unknown. A version's never changes
-// once published, so each is held here too (null where it names none).
-const versionRepositories = lru<string | null>(50_000)
-async function versionsRepositories(store: NpmVersionStore, asked: { name: string; versions: string[] }[]): Promise<Map<string, string | null>> {
-  const versions = asked.flatMap(({ name, versions: each }) => each.map(version => ({ name, version })))
-  const unread = versions.filter(({ name, version }) => versionRepositories.get(`${name}@${version}`) === undefined)
-  const kept = unread.length > 0 ? await store.readMany?.(unread).catch(() => null) : null
-  for (const [key, { json }] of kept ?? []) {
-    try { versionRepositories.set(key, getRepo(json).github ?? null) } catch {}
-  }
-  const repos = new Map<string, string | null>()
-  for (const { name, version } of versions) {
-    const repo = versionRepositories.get(`${name}@${version}`)
-    if (repo !== undefined && !repos.get(name)) repos.set(name, repo)
-  }
-  return repos
-}
-
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
@@ -3950,11 +3929,10 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     // package's as its versions' kept documents name it, as known, GitHub
     // asked with the admin's token behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
-      const named = await versionsRepositories(versions, asked)
-      const packages = asked.flatMap(pkg => { const github = named.get(pkg.name); return github ? [{ ecosystem: 'npm' as const, ...pkg, github }] : [] })
-      const known = await fetchKnownRepositoryAdvisories(packages, wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : scanning,
-        { db: deps.db, github: repositoriesGithub, behind: work => { trackBehind(deps, work) }, wait, debug: deps.config.debug })
-      return { advisories: known.advisories, again: known.again || named.size < asked.length }
+      const { packages, unknown } = await versionsRepositories(versions, asked)
+      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: deps.db, github: repositoriesGithub,
+        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
+      return { advisories: known.advisories, again: known.again || unknown }
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()

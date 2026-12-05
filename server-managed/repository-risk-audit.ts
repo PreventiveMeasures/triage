@@ -94,13 +94,13 @@ const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Num
 
 // `audit`, where it has advisories, with those its packages' repositories
 // publish, as known (or `waits` times on, as had by the time `signal`
-// aborts): without them where they can't be had, as no audit fails for them.
-// Asked again twice at most.
-async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, waits = 0): Promise<ToldAudit> {
+// aborts): where they can't be had, as `last` told it, without them at
+// first, as no audit fails for them. Asked again twice at most.
+async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, waits = 0, last = audit): Promise<ToldAudit> {
   if (!source.repositories || !Array.isArray(audit)) return { audit, again: null }
   const found = await source.repositories(asked, signal, waits > 0).catch(() => null)
-  const told = found && found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
-  return { audit: told, again: waits >= 2 || (found && !found.again) ? null : next => withRepositories(source, audit, asked, next, waits + 1) }
+  const told = found === null ? last : found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
+  return { audit: told, again: waits >= 2 || (found && !found.again) ? null : next => withRepositories(source, audit, asked, next, waits + 1, told) }
 }
 
 // A lockfile's audit `told` had again (its `again`), told by `tell` where it
