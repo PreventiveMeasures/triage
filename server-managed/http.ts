@@ -55,8 +55,9 @@
 //        description's Markdown | 400/401/403/404/409/429/502
 //   GET /api/admin/repositories/pull-dependencies?repoId=&number= → the package versions a pull request's npm, pnpm and
 //        Yarn 1 lockfiles lock that they didn't at its merge base, an update's with those it was, by directory; with review=1, each's
-//        review, where its repository reviews dependencies; with numbers=1,2,3 (twenty at most) in place of number, those of each,
-//        { pulls }, one GitHub fails told { number, error } | 400/401/403/404/409/429/502
+//        review, where its repository reviews dependencies, with the reader's own draft of it; with review=1&remaining=1, those the
+//        reader reviewed left out, of what each adds and of how many want reviews; with numbers=1,2,3 (twenty at most) in place
+//        of number, those of each, { pulls }, one GitHub fails told { number, error } | 400/401/403/404/409/429/502
 //   GET /api/admin/repositories/branch-dependencies?repoId= → the versions the default branch's lockfiles lock that want review, where
 //        its review is in effect for the reader, GitHub not asked where it reviews none | 400/401/403/404/409/429/502
 //   GET /api/admin/repositories/lockfiles?repoId= → the lockfiles of the default branch its dependency review reads, and its stasis.config.json files, by their
@@ -127,7 +128,9 @@
 //   GET/POST /api/npm/reviews → read private/team reviews; save, publish, revoke or continue a set; a patched version's
 //        (patchHash) changed with where its patch is (patchRepoId, patchCommit, patchPath) | 400/401/403/404/409/422
 //   POST /api/npm/reviews/publish → publish several drafts at once, `{ reviews: [{ …context, reviewId, revision, teamIds,
-//        finalStatus, finalComment }] }`, each answered in `results` as POST /api/npm/reviews would | 200/400/401/403
+//        finalStatus, finalComment }], pullRequest?: { repoId, number, remaining? } }`, each answered in `results` as POST
+//        /api/npm/reviews would, and, once one is published, the pull request's dependencies read again (`pull`), as GET
+//        pull-dependencies with review=1 (and remaining=1, where `remaining`) tells them, its copy button's reviews with them | 200/400/401/403
 //   POST /api/npm/reviews/discard → author discards an unpublished review and its file rows | 400/401/403/409
 //   GET /api/npm/reviews/latest → latest own review for exact target bytes, across all bases | 400/401/403
 //   GET /api/npm/reviews/team?teamId=&beforeTime=&beforeId= → the reviews published to a team, the latest first, for one who
@@ -2694,12 +2697,18 @@ function itemNumber(text: string | null): number | null {
 // each's answer, else `{ number, error }` where GitHub fails it, with one
 // check of its access before and one after, but where each was kept. With
 // `review=1`, the lines its versions wanting reviews change, where they are
-// counted already (`deltas`, teamDeltas), as a team's Dependencies tells them.
+// counted already (`deltas`, teamDeltas), as a team's Dependencies tells them;
+// and each version it adds told the reader's own draft of it (`draft`,
+// pull-dependency-reviews.ts reviewedDependencies), as reviewing them
+// together shows it before each is read. With `remaining=1` too, those the
+// reader reviewed (`yours`) left out of what each adds, of how many want
+// reviews (`toReview`), and so of the lines told, as that page asks for them.
 const MAX_ASKED_PULLS = 20
 const PULLS_AT_ONCE = 3
 async function handleRepositoryPullDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const repoId = askedRepoId(query)
   const review = query.get('review') === '1'
+  const remaining = query.get('remaining') === '1'
   // As an open one's tile on the Pull requests tab asks (`listed=1`): each
   // by the commits the page it is of names, where one kept names them
   // (keptPullCommits); else by its number, kept a while, as a popup's.
@@ -2707,14 +2716,15 @@ async function handleRepositoryPullDependencies(res: ServerResponse, deps: Manag
   const listed = query.get('numbers')
   const numbers = listed === null ? [itemNumber(query.get('number'))] : listed.split(',').map(text => itemNumber(text))
   if (repoId === null || numbers.length > MAX_ASKED_PULLS || numbers.some(number => number === null) || new Set(numbers).size < numbers.length
-    || !['1', null].includes(query.get('review')) || !['1', null].includes(query.get('listed'))) { sendJson(res, 400, { error: 'bad-request' }); return }
+    || !['1', null].includes(query.get('review')) || !['1', null].includes(query.get('listed')) || !['1', null].includes(query.get('remaining'))
+    || (remaining && !review)) { sendJson(res, 400, { error: 'bad-request' }); return }
   await answerWholeRepository(res, deps, cookie, repoId, async (fullName, token, user) => {
     const commits = tiles ? await keptPullCommits(deps, repoId, numbers as number[]) : new Map<number, PullCommits>()
     if (listed === null) {
-      const answer = await pullDependencyAnswer(deps, fullName, token, user, repoId, numbers[0]!, review, commits.get(numbers[0]!))
+      const answer = await pullDependencyAnswer(deps, fullName, token, user, repoId, numbers[0]!, review, commits.get(numbers[0]!), undefined, remaining)
       return review ? { ...answer, value: { ...answer.value, ...await withDeltas(deps, [answer.value]) } } : answer
     }
-    const answers = await pullDependencyAnswers(deps, fullName, token, user, repoId, numbers as number[], review, commits)
+    const answers = await pullDependencyAnswers(deps, fullName, token, user, repoId, numbers as number[], review, commits, undefined, remaining)
     return { value: { pulls: answers.value, ...review ? await withDeltas(deps, answers.value) : {} }, kept: answers.kept }
   })
 }
@@ -2724,11 +2734,12 @@ async function handleRepositoryPullDependencies(res: ServerResponse, deps: Manag
 // does, else `{ number, error }` where GitHub fails it; and whether all of
 // them were kept. The Stasis builds they want asked for together, once all
 // are known, so the one of highest priority is built first; or added to
-// `wants`, where given, for its caller to ask for with others.
+// `wants`, where given, for its caller to ask for with others. Where
+// `remaining`, each without the versions its reader reviewed.
 async function pullDependencyAnswers(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number, numbers: number[], review: boolean,
-  commits: Map<number, PullCommits> | undefined, wants?: StasisWant[]) {
+  commits: Map<number, PullCommits> | undefined, wants?: StasisWant[], remaining = false) {
   const asking = wants ?? []
-  const answers = await eachOf(numbers, PULLS_AT_ONCE, number => pullDependencyAnswer(deps, fullName, token, user, repoId, number, review, commits?.get(number), asking)
+  const answers = await eachOf(numbers, PULLS_AT_ONCE, number => pullDependencyAnswer(deps, fullName, token, user, repoId, number, review, commits?.get(number), asking, remaining)
     .catch((err: unknown) => {
       // GitHub asked, though it failed: its access asked again after.
       if (err instanceof GithubApiError) return { value: { number, error: err.message }, kept: false }
@@ -2743,8 +2754,10 @@ async function pullDependencyAnswers(deps: ManagedHttpDeps, fullName: string, to
 // as a page of its repository's open pull requests read them (`commits`,
 // kept and read again as that page is), else as kept by its number. The
 // Stasis builds it wants asked for once its review is known (askBuilds).
+// Each version it adds told its reader's own draft of it, and where
+// `remaining`, those they reviewed left out (reviewedDependencies).
 async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, token: string, user: StoredUser, repoId: number, number: number, review: boolean,
-  commits?: PullCommits, wants?: StasisWant[]) {
+  commits?: PullCommits, wants?: StasisWant[], remaining = false) {
   const kept = pullDependencyKept(deps, repoId)
   const reading: { told?: PullDependencies } = {}
   // Where its review is on, those of lockfiles it leaves out told to none,
@@ -2798,7 +2811,7 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
   const patched = state ? await withPatchFiles(told, repoId, fullName, token, patchStore(deps.db, deps.config.debug), asked) : told
   const bases = new Map<string, ReviewedBase>(), wantedIn = new Map<string[], number>()
   const dependencies = await reviewedDependencies(patched, state, { baseline, baselineUnread: unread, baselineError: error, reviewed, commentReviews: noting, namedBases: bases, user: user.id,
-    wantedIn })
+    wantedIn, drafts: versions => deps.db.listOwnDraftReviews(user.id, versions), remaining })
   askBuilds(deps, wanted, wantedIn, wants)
   // The comment the host formats of the reader's reviews of its versions, for
   // its copy button, but those its comments make of theirs already; with the
@@ -5671,6 +5684,11 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
 // too busy for them (notBusy); the session and the reader's access checked
 // again once all are, then each published in turn, one refused none of the
 // others. One that names no publication refuses them all (400, `at` its place).
+// Where they are of a pull request's versions (`pullRequest`, `{ repoId,
+// number, remaining? }`), and one is published, its dependencies are read
+// again (publishedPull), those its reader reviewed left out where
+// `remaining`, and told with them (`pull`), its copy button's reviews among
+// them, so its reader needn't ask for them again.
 const PREPARED_AT_ONCE = 4
 const HEAVY_AT_ONCE = 2
 async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
@@ -5682,6 +5700,8 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
   if (!body) return
   const listed = body['reviews']
   if (!Array.isArray(listed) || listed.length === 0 || listed.length > MAX_PUBLISHED_REVIEWS) { sendJson(res, 400, { error: 'bad-review' }); return }
+  const pull = body['pullRequest'] === undefined ? null : pullRequestOf(body['pullRequest'])
+  if (pull === 'bad') { sendJson(res, 400, { error: 'bad-pull-request' }); return }
   const asked: AskedChange[] = []
   for (const [at, item] of listed.entries()) {
     const one = plainObject(item) ? askedChange({ ...item, action: 'publish' }) : 'bad-review-context'
@@ -5707,11 +5727,45 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
     const done: (Refusal | { review: DependencyReview })[] = []
     for (const one of prepared) done.push('error' in one ? one : await one.commit(checked.session.id, current))
     const formatted = await withFormatted(deps.reviewedDependencies ?? null, current.userId, done.flatMap(one => 'error' in one ? [] : [one.review]))
+    const read = pull && formatted.length > 0 ? await publishedPull(deps, cookie, pull) : null
+    if (controller.signal.aborted) return
     let next = 0
-    sendJson(res, 200, { results: done.map(one => 'error' in one ? { error: one.error, status: one.status } : { review: formatted[next++] }) })
+    sendJson(res, 200, { results: done.map(one => 'error' in one ? { error: one.error, status: one.status } : { review: formatted[next++] }), ...read ? { pull: read } : {} })
   } catch (err) {
     if (!controller.signal.aborted) throw err
   } finally { res.off('close', onClose) }
+}
+
+// The pull request a publication names its versions of (`{ repoId, number }`),
+// and whether it is read again as its versions its reader didn't review
+// (`remaining`), else 'bad'.
+interface PublishedPull { repoId: number; number: number; remaining: boolean }
+function pullRequestOf(value: unknown): PublishedPull | 'bad' {
+  if (!plainObject(value)) return 'bad'
+  const { repoId, number, remaining = false } = value
+  return Number.isSafeInteger(repoId) && (repoId as number) > 0 && itemNumber(String(number)) === number && typeof remaining === 'boolean'
+    ? { repoId: repoId as number, number: number as number, remaining } : 'bad'
+}
+
+// Pull request `pull`'s dependencies with their review, as GET
+// pull-dependencies?review=1 tells them (pullDependencyAnswer, but the lines
+// its rows hold already), with remaining=1 where `remaining`, read again as its reader's reviews of its
+// versions were just published, for its copy button (`formatted`) to tell
+// them at once; its reader's access to the whole of its repository asked
+// afresh, before and after, as answerWholeRepository asks it. None where
+// they read no longer all of it, or it couldn't be read: its reader then asks
+// for it again, the reviews published all the same.
+async function publishedPull(deps: ManagedHttpDeps, cookie: string | undefined, { repoId, number, remaining }: PublishedPull): Promise<object | null> {
+  try {
+    const access = await wholeRepositoryAccess(deps, cookie, repoId)
+    if ('error' in access) return null
+    const read = await readWholeRepositoryOf(deps, access, (fullName, token, user) => pullDependencyAnswer(deps, fullName, token, user, repoId, number, true, undefined, undefined, remaining),
+      () => wholeRepositoryAccess(deps, cookie, repoId))
+    return 'error' in read ? null : await withAppUsers(deps.db, read.value)
+  } catch (err) {
+    console.warn('dependency reviews: failed to read the pull request published of again', err instanceof Error ? err.message : err)
+    return null
+  }
 }
 
 // GET /api/npm/deltas?versions=[[name, version, otherVersion, patch?, otherName?], …]:

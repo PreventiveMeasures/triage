@@ -37,6 +37,7 @@ const { repositoryLabel, repositoryOpenPulls } = await import('../server-managed
 const { checkRepositoryDependencyReviews, context, people, publish } = await import('./_managed-repository-dependency-reviews.js')
 const { readLines } = await import('./_managed-lines.js')
 const { npmDeltaStore, npmVersionStore } = await import('../server-managed/npm-kept.ts')
+const { packageOf, registry: npmRegistry } = await import('./_managed-npm.js')
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
@@ -332,6 +333,22 @@ test('the client reads the host\'s bases as told, a version two directories add 
   assert.equal(told.review.reviewedBases, true)
   assert.deepEqual(addedVersions(told).versions.map(pkg => [pkg.name, pkg.base ?? null, pkg.reviews]),
     [['dual', { name: 'dual', version: '1.5.0' }, 0], ['lone', null, 0], ['odd', null, 0]], 'the one still wanting reviews, against its own base; one named oddly, none')
+})
+
+test('the client tells a version two directories add the reader\'s draft of it only where its directory reviews it against the version it is merged against', async () => {
+  const { addedVersions, checked } = await import('../ui/view/pull-dependencies.js')
+  const row = (name, fields) => ({ name, version: '2.0.0', source: 'registry', reviews: 0, ...fields })
+  const told = checked({ lockfiles: [
+    { paths: ['package-lock.json'], more: 0, added: [row('example', { draft: { checked: 3 } }), row('kept', { was: ['1.0.0'], draft: { checked: 2 } }), row('later', {})] },
+    { paths: ['web/package-lock.json'], more: 0, added: [row('example', { was: ['1.0.0'] }), row('kept', { was: ['1.0.0'] }),
+      row('later', { was: ['1.0.0'], draft: { checked: 4 } }), row('later', { draft: { checked: 1 } })] }],
+  review: { required: 1, canReview: true } })
+  assert.deepEqual(addedVersions(told).versions.map(pkg => [pkg.name, pkg.was ?? null, pkg.draft?.checked ?? null]),
+    [['example', ['1.0.0'], null], ['kept', ['1.0.0'], 2], ['later', ['1.0.0'], 4]],
+    'a whole package\'s draft none of an update\'s; one against the version merged, whichever directory tells it')
+  const based = checked({ lockfiles: [{ paths: ['package-lock.json'], more: 0, added: [row('dual', { base: { name: 'dual', version: '1.0.0' }, reviews: 1, draft: { checked: 5 } })] },
+    { paths: ['web/yarn.lock'], more: 0, added: [row('dual', { base: { name: 'dual', version: '1.5.0' } })] }], review: { required: 1, canReview: true, reviewedBases: true } })
+  assert.deepEqual(addedVersions(based).versions.map(pkg => [pkg.base, pkg.draft ?? null]), [[{ name: 'dual', version: '1.5.0' }, null]], 'nor one against another base the host names')
 })
 
 test('read without its base, a version its comments alone pass is still told, as the host takes them in only once it is merged', async () => {
@@ -861,6 +878,71 @@ test('where the host formats dependency reviews, a pull request tells the reader
   assert.deepEqual(given.map(input => [input.pullRequest, input.reviews.map(review => review.reviewer)]), [[{ repository: 'org/repo', number: 5 }, ['alice']]])
   const none = (await ask('carol')).body
   assert.deepEqual([Object.hasOwn(none, 'formatted'), Object.hasOwn(none, 'formattedVersions')], [false, false], 'one with no review of its versions told none')
+})
+
+test('an open pull request\'s versions tell the reader\'s own drafts of them; with `remaining`, those they reviewed left out, of those wanting reviews too; reviews of them published together are answered with it read again so, its copy telling them', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  // Its commits' lockfiles other than those others read of them, forgotten after.
+  coldInstance()
+  t.after(() => { coldInstance(); return db.close() })
+  const users = await people(db)
+  const formatDependencyReviews = input => Promise.resolve(input.reviews.map(review => `${review.new.name}@${review.new.version} by ${review.reviewer}`).join('\n'))
+  const send = api(db, users, { reviewedDependencies: { lookup: () => Promise.resolve(false), formatDependencyReviews } })
+  await db.setRepoDependencyReview(1, { enabled: true, required: 2, since: null })
+  // ms as npm has it, its lockfiles locking it by npm's integrity of it.
+  const [before, after] = [packageOf('ms', '2.1.2', { 'index.js': 'old\n' }), packageOf('ms', '2.1.3', { 'index.js': 'new\n', 'package.json': '{"name":"ms","version":"2.1.3"}' })]
+  const locked = ({ doc }) => ({ version: doc.version, resolved: doc.dist.tarball, integrity: doc.dist.integrity })
+  npmRegistry(t, [after, before])
+  const npm = globalThis.fetch
+  github(t, { compared: PULL.compared, files: { [mergeBase]: { 'package-lock.json': npmLockfile({ ms: locked(before), kept: registry('kept', '1.0.0') }) },
+    [head]: { 'package-lock.json': npmLockfile({ ms: locked(after), kept: registry('kept', '1.0.0'), 'left-pad': registry('left-pad', '1.3.0') }) } } })
+  const gh = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, init) => (new URL(typeof input === 'string' ? input : input.url).hostname === 'api.github.com' ? gh : npm)(input, init))
+  const ask = (query, who = 'alice') => send(`/api/admin/repositories/pull-dependencies?${new URLSearchParams({ repoId: '1', number: '5', review: '1', ...query })}`, { who })
+  const rows = answer => JSON.parse(JSON.stringify(Object.fromEntries(answer.lockfiles[0].added.map(({ name, reviews, yours, draft }) => [name, { reviews, yours, draft }]))))
+  // Her draft of ms against the version it was, both its files checked.
+  const reviewing = { ecosystem: 'npm', package: 'ms', version: '2.1.3', integrity: after.doc.dist.integrity, basePackage: 'ms', baseVersion: '2.1.2',
+    baseIntegrity: before.doc.dist.integrity }
+  let draft = null
+  for (const file of ['index.js', 'package.json']) {
+    draft = await db.changeDependencyReview(reviewing, users.alice.sid, { action: 'save', reviewId: draft?.id ?? null, revision: draft?.revision ?? null, entryId: null,
+      entry: { file, status: 'accept', comment: '' } }, Date.now())
+  }
+  const drafted = (await ask({})).body
+  assert.deepEqual(rows(drafted), { 'left-pad': { reviews: 0 }, ms: { reviews: 0, draft: { checked: 2 } } }, 'her draft told, how many files it checks')
+  assert.equal(drafted.formatted, undefined)
+  assert.deepEqual(rows((await ask({}, 'bob')).body).ms, { reviews: 0 }, 'none of hers told another')
+  assert.deepEqual(Object.keys(rows((await ask({ remaining: '1' })).body)), ['left-pad', 'ms'], 'a draft but reviewed none')
+  for (const bad of [{ review: '', remaining: '1' }, { remaining: '2' }]) {
+    const query = new URLSearchParams({ repoId: '1', number: '5', ...bad })
+    if (bad.review === '') query.delete('review')
+    assert.equal((await send(`/api/admin/repositories/pull-dependencies?${query}`, { who: 'alice' })).status, 400, JSON.stringify(bad))
+  }
+
+  // Published with its pull request named: answered with it read again.
+  const path = '/api/npm/reviews/publish'
+  const publication = { ...reviewing, reviewId: draft.id, revision: draft.revision, teamIds: ['one'], finalStatus: 'accept', finalComment: '' }
+  for (const pullRequest of [{ repoId: 1 }, { repoId: '1', number: 5 }, { repoId: 1, number: 0 }, { repoId: 1, number: 5, remaining: 'yes' }, 'org/repo#5']) {
+    assert.deepEqual((await send(path, { who: 'alice', body: { reviews: [publication], pullRequest } })).body, { error: 'bad-pull-request' }, JSON.stringify(pullRequest))
+  }
+  const refused = (await send(path, { who: 'alice', body: { reviews: [{ ...publication, revision: draft.revision + 1 }], pullRequest: { repoId: 1, number: 5 } } })).body
+  assert.deepEqual([refused.results[0].error, Object.hasOwn(refused, 'pull')], ['review-conflict', false], 'none read again where none is published')
+  // As reviewing them together publishes them: read again with `remaining`.
+  const published = await send(path, { who: 'alice', body: { reviews: [publication], pullRequest: { repoId: 1, number: 5, remaining: true } } })
+  assert.equal(published.status, 200, JSON.stringify(published.body))
+  assert.ok(published.body.results[0].review.publishedAt)
+  const { pull } = published.body
+  assert.deepEqual([pull.number, pull.formatted, pull.formattedVersions], [5, 'ms@2.1.3 by alice', [{ name: 'ms', version: '2.1.3' }]], 'its copy telling hers at once')
+  assert.deepEqual([Object.keys(rows(pull)), pull.lockfiles[0].more, pull.review.toReview], [['left-pad'], 0, 1], 'hers left out, and of those wanting reviews')
+  assert.ok(pull.users, 'with the app\'s users it names')
+  const { users: _users, ...asked } = (await ask({ remaining: '1' })).body
+  const { users: _told, ...told } = pull
+  assert.deepEqual(told, asked, 'as GET pull-dependencies tells it, but the lines its rows hold already')
+  // Without `remaining`, hers told her, counted, her draft gone; with it, another's still told it, of those wanting reviews.
+  const all = (await ask({})).body
+  assert.deepEqual([rows(all).ms, all.review.toReview], [{ reviews: 1, yours: { status: 'accept' } }, 2])
+  const bobs = (await ask({ remaining: '1' }, 'bob')).body
+  assert.deepEqual([Object.keys(rows(bobs)), bobs.review.toReview], [['left-pad', 'ms'], 2])
 })
 
 test('the reviews a pull request gives to copy leave out those the reader\'s own comments on it make already, and those of versions the host passes', async t => {
@@ -1626,6 +1708,65 @@ test('each version is told the asker\'s own latest published review of it, wheth
   // No asker, or another: none told as theirs.
   assert.ok(Object.values(yours(await reviewedDependencies(told, state))).every(one => one === null))
   assert.deepEqual(yours(await reviewedDependencies(told, state, { user: 'them' })).twice, { status: 'accept' })
+})
+
+test('each version it adds is told the reader\'s own draft of it against the version its row reviews it against, and how many files it checks; asked once, of one who reviews there alone', async () => {
+  const patchHash = 'ab'.repeat(32)
+  const draft = (name, more = {}) => ({ package: name, version: '1.1.0', integrity: sri(`${name}@1.1.0`), basePackage: name, baseVersion: '1.0.0', checked: 3, ...more })
+  const asked = []
+  const kept = [
+    draft('updated'),
+    draft('fresh', { basePackage: null, baseVersion: null, checked: 1 }),
+    // Against a version it wasn't, of another integrity, of it patched where it isn't, and of it unpatched where it is: none its row's.
+    draft('elsewhere', { baseVersion: '0.9.0' }), draft('other', { integrity: sri('elsewhere') }), draft('plain', { patchHash: patchHash }), draft('patched'),
+    // Patched, against the version it patches.
+    draft('patched', { patchHash: patchHash, baseVersion: '1.1.0', checked: 2 }),
+  ]
+  const drafts = versions => { asked.push(versions); return Promise.resolve(kept) }
+  const added = [at('updated', '1.1.0', { was: ['1.0.0'] }), at('fresh', '1.1.0'), at('elsewhere', '1.1.0', { was: ['1.0.0'] }), at('other', '1.1.0', { was: ['1.0.0'] }),
+    at('plain', '1.1.0', { was: ['1.0.0'] }), at('patched', '1.1.0', { was: ['1.1.0'], patchHash: patchHash })]
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added, locked: [...added.map(bare), at('locked', '1.0.0')] }] }
+  const state = { required: 1, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews: [] }
+  const drafted = answer => Object.fromEntries(answer.lockfiles[0].added.map(one => [one.name, one.draft ?? null]))
+  assert.deepEqual(drafted(await reviewedDependencies(told, state, { user: 'me', drafts })),
+    { updated: { checked: 3 }, fresh: { checked: 1 }, elsewhere: null, other: null, plain: null, patched: { checked: 2 } })
+  assert.deepEqual(asked, [added.map(({ name, version }) => ({ name, version }))], 'once, of each it adds alone')
+  // The host naming bases: against the one it names, of another package's too.
+  const base = { 'fresh': { name: 'fresh', version: '1.0.0' }, 'updated': { name: 'forked', version: '1.0.0' } }
+  kept.push(draft('updated', { basePackage: 'forked', checked: 4 }))
+  const reviewed = { lookup: () => Promise.resolve(false), base: dependency => Promise.resolve(base[dependency.name] ?? null) }
+  assert.deepEqual(drafted(await reviewedDependencies(told, state, { user: 'me', drafts, reviewed })),
+    { updated: { checked: 4 }, fresh: null, elsewhere: null, other: null, plain: null, patched: null })
+  // None asked of one who publishes to no team counting for it, nor where none asks.
+  asked.length = 0
+  assert.ok(Object.values(drafted(await reviewedDependencies(told, { ...state, canReview: false }, { user: 'me', drafts }))).every(one => one === null))
+  assert.ok(Object.values(drafted(await reviewedDependencies(told, state, { drafts }))).every(one => one === null))
+  assert.deepEqual(asked, [])
+})
+
+test('with `remaining`, those it adds that the reader reviewed are left out, before those told are cut, and counted no more, nor among those wanting reviews; its review\'s other terms as they are', async () => {
+  const added = Array.from({ length: MAX_ADDED + 2 }, (_, n) => at(`new-${String(n).padStart(3, '0')}`, '1.0.0'))
+  const review = (pkg, reviewer, more = {}) => ({ id: `${pkg.name}-${reviewer}`, ...passing(pkg, reviewer), ...more })
+  // Mine of the first three, partial, rejecting and accepting; another's of the fourth.
+  const reviews = [review(added[0], 'me', { full: false }), review(added[1], 'me', { status: 'reject' }), review(added[2], 'me'), review(added[3], 'them')]
+  const told = { base: mergeBase, head, cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 2, moreLocked: 0, added, locked: added }] }
+  const state = { required: 2, since: null, canReview: true, lockfiles: { mode: 'exclude', paths: [] }, reviews }
+  const all = await reviewedDependencies(told, state, { user: 'me' })
+  const left = await reviewedDependencies(told, state, { user: 'me', remaining: true })
+  assert.deepEqual([all.lockfiles[0].added.length, all.lockfiles[0].more], [MAX_ADDED, 2])
+  assert.deepEqual([left.lockfiles[0].added.length, left.lockfiles[0].more], [MAX_ADDED - 1, 0], 'each the reader reviewed left out, partial and rejecting ones too, the rest told')
+  assert.deepEqual(left.lockfiles[0].added.slice(0, 2).map(one => [one.name, one.yours ?? null, one.reviews]), [['new-003', null, 1], ['new-004', null, 0]])
+  assert.deepEqual([all.review.toReview, left.review.toReview], [MAX_ADDED + 2, MAX_ADDED - 1], 'how many want reviews, but those the reader reviewed')
+  assert.deepEqual({ ...left.review, toReview: all.review.toReview }, all.review, 'its other terms as they are')
+  // Past those its directory holds, still counted.
+  const held = await reviewedDependencies({ ...told, lockfiles: [{ ...told.lockfiles[0], more: 7, added: added.slice(0, MAX_ADDED) }] }, state, { user: 'me', remaining: true })
+  assert.deepEqual([held.lockfiles[0].added.length, held.lockfiles[0].more, held.review.toReview], [MAX_ADDED - 3, 7, MAX_ADDED - 3])
+  // Stasis asked to build first where most want reviews, the reader's or not.
+  const wantedIn = new Map()
+  await reviewedDependencies(told, state, { user: 'me', remaining: true, wantedIn })
+  assert.deepEqual([...wantedIn.values()], [MAX_ADDED + 2])
+  // No asker: none theirs, none left out.
+  assert.equal((await reviewedDependencies(told, state, { remaining: true })).lockfiles[0].more, 2)
 })
 
 test('a team\'s Dependencies read the dependencies of the open pull requests into their repository\'s default branch alone, those into others where asked for every branch\'s; each told its branch', async t => {

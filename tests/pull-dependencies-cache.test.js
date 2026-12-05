@@ -9,13 +9,16 @@ import { setImmediate } from 'node:timers/promises'
 
 const state = { managedSession: { id: 's', role: 'triage' } }
 const asked = []
+// Whether each was asked for what remains to its reader alone.
+const remainingAsked = []
 const pending = []
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   // The lines a version changes, asked by rows not drawn here.
   fetchNpmDeltas: () => new Promise(() => {}),
-  fetchPullDependencies(repoId, number) {
+  fetchPullDependencies(repoId, number, { remaining = false } = {}) {
     asked.push(number)
+    remainingAsked.push(remaining)
     return new Promise((resolve, reject) => { pending.push({ resolve, reject }) })
   },
   fetchPullDependenciesOf(repoId, numbers) {
@@ -23,7 +26,8 @@ mock.module('../ui/view/client-managed.js', { exports: {
     return new Promise((resolve, reject) => { pending.push({ resolve: answers => resolve(new Map(numbers.map(number => [number, answers[number]]))), reject }) })
   },
 } })
-const { addedVersions, pullDependencies, reviewFailures, subscribePullDependencies, unreviewedVersions } = await import('../ui/view/pull-dependencies.js')
+const { addedVersions, pullDependencies, reviewFailures, seedPullDependencies, staleReviews, subscribePullDependencies, unreviewedVersions } =
+  await import('../ui/view/pull-dependencies.js')
 
 const answer = name => ({ cut: false, lockfiles: [{ paths: ['package-lock.json'], added: [{ name, version: '1.0.0' }], unreviewed: [{ name: 'old', version: '1.0.0' }] }],
   review: { required: 1 } })
@@ -169,4 +173,29 @@ test('an answer telling a stasis.config.json Stasis still builds is held a short
   t.mock.timers.tick(30_000)
   assert.deepEqual([pullDependencies(9, 1, true).pending, told, asked], [false, [], [1, 1]], 'built, held as any other is, none told again')
   unsubscribe()
+})
+
+test('one asked for what remains to its reader is asked so and held apart from one asked with its review; seeded so; made old with it, but where told anew', async () => {
+  asked.length = 0
+  remainingAsked.length = 0
+  pullDependencies(8, 1, true)
+  pullDependencies(8, 1, true, { remaining: true })
+  assert.deepEqual([asked, remainingAsked], [[1, 1], [false, true]], 'each read its own way')
+  pending.shift().resolve(answer('all'))
+  pending.shift().resolve(answer('left'))
+  await setImmediate()
+  const names = options => addedVersions(pullDependencies(8, 1, true, options)).versions.map(pkg => pkg.name)
+  assert.deepEqual([names(), names({ remaining: true })], [['all'], ['left']])
+  seedPullDependencies(8, [[1, answer('seeded')]], true, { remaining: true })
+  assert.deepEqual([names(), names({ remaining: true })], [['all'], ['seeded']], 'seeded as asked for')
+  // Told anew already: the other alone made old, asked again as shown.
+  staleReviews([{ repoId: 8, number: 1 }], { remaining: false })
+  assert.deepEqual([pullDependencies(8, 1, true, { remaining: true }).refreshing, pullDependencies(8, 1, true).refreshing, asked.length], [undefined, true, 3])
+  pending.shift().resolve(answer('all'))
+  await setImmediate()
+  staleReviews([{ repoId: 8, number: 1 }])
+  assert.deepEqual([pullDependencies(8, 1, true, { remaining: true }).refreshing, pullDependencies(8, 1, true).refreshing, remainingAsked.slice(2)], [true, true, [false, true, false]],
+    'both made old, each asked again its own way')
+  for (const read of pending.splice(0)) read.resolve(answer('again'))
+  await setImmediate()
 })

@@ -53,20 +53,27 @@ export function dependencyReviews(context, change, csrfToken, signal) {
 }
 // Drafts published together (POST /api/npm/reviews/publish), each `{ context,
 // change }` as dependencyReviews takes one, as many a request as the server
-// takes: each one's `{ review }`, or `{ error }`, why not, in their order.
-// A request failing after one answered leaves those answered as they are and
-// the rest told why, unsent.
-export async function publishDependencyReviews(publications, csrfToken, signal) {
+// takes: `{ results }`, each one's `{ review }`, or `{ error }`, why not, in
+// their order. A request failing after one answered leaves those answered as
+// they are and the rest told why, unsent. Of a pull request's versions
+// (`pullRequest`, `{ repoId, number, remaining? }`), its last request names
+// it, and its dependencies as read again once they are published are told
+// too (`pull`, as GET pull-dependencies?review=1 tells them, with
+// remaining=1 where `remaining`), where the server read them.
+export async function publishDependencyReviews(publications, csrfToken, signal, pullRequest = null) {
   const results = []
+  let pull = null
   for (let from = 0; from < publications.length; from += MAX_PUBLISHED_REVIEWS) {
     const reviews = publications.slice(from, from + MAX_PUBLISHED_REVIEWS).map(({ context, change }) => ({ ...context, ...change }))
+    const last = from + MAX_PUBLISHED_REVIEWS >= publications.length
     try {
-      const answer = await requestReview('/publish', signal, 'publish reviews', { reviews }, csrfToken)
+      const answer = await requestReview('/publish', signal, 'publish reviews', { reviews, ...last && pullRequest ? { pullRequest } : {} }, csrfToken)
       results.push(...answer.results.map(result => result.review ? result : { error: ERRORS[result.error] ?? `Could not publish the review (${result.status}).` }))
+      if (last && pullRequest && answer.pull?.number === pullRequest.number) pull = answer.pull
     } catch (error) {
       if (from === 0) throw error
-      return [...results, ...publications.slice(from).map(() => ({ error: error.message }))]
+      return { results: [...results, ...publications.slice(from).map(() => ({ error: error.message }))], pull: null }
     }
   }
-  return results
+  return { results, pull }
 }

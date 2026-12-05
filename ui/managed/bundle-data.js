@@ -304,14 +304,16 @@ const PULL_DEPENDENCIES_ERRORS = {
 // The versions a pull request's lockfiles add against its base, by directory,
 // an update's with its old version; with `review`, each's review where its
 // repository reviews dependencies; with `listed`, by the commits the Pull
-// requests page it is listed on names.
-const pullDependencyFlags = ({ review, listed }) => ({ ...review ? { review: '1' } : {}, ...listed ? { listed: '1' } : {} })
-export function fetchPullDependencies(repoId, number, { review = false, listed = false, signal } = {}) {
-  return requestRepository('pull-dependencies', { repoId, number, ...pullDependencyFlags({ review, listed }) }, signal, PULL_DEPENDENCIES_ERRORS)
+// requests page it is listed on names; with `remaining` too, but those
+// its reader reviewed.
+const pullDependencyFlags = ({ review, listed, remaining }) => ({ ...review ? { review: '1' } : {}, ...listed ? { listed: '1' } : {},
+  ...review && remaining ? { remaining: '1' } : {} })
+export function fetchPullDependencies(repoId, number, { review = false, listed = false, remaining = false, signal } = {}) {
+  return requestRepository('pull-dependencies', { repoId, number, ...pullDependencyFlags({ review, listed, remaining }) }, signal, PULL_DEPENDENCIES_ERRORS)
 }
 // Several pull requests' at once, by number: each answer, or why GitHub failed it.
-export async function fetchPullDependenciesOf(repoId, numbers, { review = false, listed = false, signal } = {}) {
-  const { pulls, users, deltas } = await requestRepository('pull-dependencies', { repoId, numbers: numbers.join(','), ...pullDependencyFlags({ review, listed }) },
+export async function fetchPullDependenciesOf(repoId, numbers, { review = false, listed = false, remaining = false, signal } = {}) {
+  const { pulls, users, deltas } = await requestRepository('pull-dependencies', { repoId, numbers: numbers.join(','), ...pullDependencyFlags({ review, listed, remaining }) },
     signal, PULL_DEPENDENCIES_ERRORS)
   return pullAnswers(pulls, users, deltas)
 }

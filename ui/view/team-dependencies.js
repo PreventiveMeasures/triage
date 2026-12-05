@@ -823,8 +823,10 @@ class TeamDependencies extends StateElement {
       const others = unreviewedVersions(pull.entry)
       const href = `https://github.com/${pull.repo.name}/pull/${pull.item.number}`
       const opened = !covered || this._open.has(`${key}:covered`)
-      const together = reviewableVersions(pull.entry).length > 0 ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } },
-        state.managedTeams) : null
+      // Its versions reviewed together where one is left to its reader, as that page lists only those (or one past those it lists may be).
+      const reviewable = reviewableVersions(pull.entry)
+      const together = reviewable.length > 0 && (reviewable.some(pkg => !pkg.yours) || addedVersions(pull.entry).more)
+        ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } }, state.managedTeams) : null
       return html`<li class="team-deps-pull${covered ? ' is-covered' : ''}">
         <div class="team-deps-pull-top">${covered ? html`<button type="button" class="team-deps-fold" aria-expanded=${String(opened)} aria-label=${`${named(pull)}’s versions`}
           @click=${() => this.toggle(`${key}:covered`)}>${CHEVRON}</button>` : nothing}<a class="team-deps-pull-head" href=${href} target="_blank" rel="noopener noreferrer" @click=${event => this.open(event, pull)}>
