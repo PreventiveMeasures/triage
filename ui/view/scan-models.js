@@ -14,6 +14,7 @@ const MODEL_NAMES = new Map([
   ['z-ai/glm-5.3', 'GLM 5.3'],
   ['qwen/qwen3.8-max', 'Qwen3.8 Max'],
   ['qwen/qwen4-max', 'Qwen4 Max'],
+  ['qwen/qwen4-35b-a3b', 'Qwen4 35B A3B'],
   ['deepseek/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'],
   ['deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro'],
 ])
