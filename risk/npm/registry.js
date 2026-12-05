@@ -35,6 +35,7 @@
 // is `tarball-conflict`.
 import { advisories } from '@preventive/upstream/advisories.js'
 import { getTarball } from '@preventive/upstream/npm.js'
+import { getRepo } from '@preventive/upstream/package.js'
 import { compareVersions, satisfies, validRange } from '@preventive/upstream/semver.js'
 import { npmTokenFor } from '../../common/npm-token.js'
 import { npmVersionManifest } from './manifest.js'
@@ -155,7 +156,8 @@ const releasesOf = (doc, deprecated = {}) => versionsOf(doc).map(version => {
 // What risk reads of `version` of a package, of the one it is compared with
 // (`oldVersion`: one, null for none, or true for the one old-version.js
 // npmOldVersion picks of its versions, by its document), and of the package:
-// `versions`, each one's `{ manifest, published, dist }`, those of them npm
+// `versions`, each one's `{ manifest, published, dist, repo }` (`repo` the
+// GitHub repository it names, as upstream reads one), those of them npm
 // removed since they were published (`removed`, each one's when), none
 // picked to compare a removed one with, `deprecated`, by version, whether
 // npm's security team took the package down (`takenDown`, its latest version
@@ -190,7 +192,9 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
     if (!json && isTime(doc.time?.[at])) { removed.set(at, doc.time[at]); return null }
     if (!json) throw new NpmRiskError('version-not-found', `npm has no ${name}@${at}`)
     const { deprecated: _, ...manifest } = npmVersionManifest(json)
-    return { manifest, published: isTime(doc.time?.[at]) ? doc.time[at] : null, dist: { tarball: json.dist?.tarball, integrity: json.dist?.integrity } }
+    let repo = null
+    try { repo = getRepo(json).github ?? null } catch {}
+    return { manifest, published: isTime(doc.time?.[at]) ? doc.time[at] : null, dist: { tarball: json.dist?.tarball, integrity: json.dist?.integrity }, repo }
   }
   const opened = factsOf(version)
   const deprecated = Object.fromEntries(Object.entries(doc.versions ?? {}).filter(([, json]) => typeof json?.deprecated === 'string' && json.deprecated !== '').map(([at, json]) => [at, json.deprecated]))
@@ -217,16 +221,21 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
 // url?, title?, malware }`, whether it is of malware as upstream tells it, an
 // advisory of npm's an OSV record of malware names among them; kept
 // ADVISORIES_MS, those kept with no `malware` asked again, and given up on
-// once `signal` aborts.
-export async function npmVersionAdvisories(name, version, osv, context) {
+// once `signal` aborts. With `github`, a client of upstream's, those `repo`
+// (npmPackageFacts's) publishes too, as upstream's `repoAdvisories` reads
+// them, its listing kept in the cache: where that fails, npm's alone.
+export async function npmVersionAdvisories(name, version, osv, context, repo = null, github = null) {
   const what = `${name}@${version}`
+  const repository = repo !== null && github !== null
   const { rows } = await kept(context, 'risk/npm/advisories', what, async () => {
     context.signal?.throwIfAborted()
-    const asked = await untilAborted(advisories([{ ecosystem: 'npm', name, versions: [version] }], { cache: false, osv }), context.signal).catch(error => {
+    const ask = withRepository => untilAborted(advisories([{ ecosystem: 'npm', name, versions: [version], ...withRepository ? { github: repo } : {} }],
+      withRepository ? { cache: context.cache || false, osv, github, repoAdvisories: true } : { cache: false, osv }), context.signal)
+    const asked = await (repository ? ask(true).catch(() => { context.signal?.throwIfAborted(); return ask(false) }) : ask(false)).catch(error => {
       throw context.signal?.aborted ? error : new NpmRiskError(error?.status === 429 ? 'upstream-busy' : 'upstream-unavailable', `advisories of ${what} couldn't be had: ${error.message}`)
     })
-    return { at: context.now, osv, rows: asked.map(({ id, url, title, malware }) => ({ id, ...url ? { url } : {}, ...title ? { title } : {}, malware: malware === true })) }
-  }, hit => context.now - hit.at < ADVISORIES_MS && hit.osv === osv && hit.rows.every(row => typeof row.malware === 'boolean'))
+    return { at: context.now, osv, repository, rows: asked.map(({ id, url, title, malware }) => ({ id, ...url ? { url } : {}, ...title ? { title } : {}, malware: malware === true })) }
+  }, hit => context.now - hit.at < ADVISORIES_MS && hit.osv === osv && Boolean(hit.repository) === repository && hit.rows.every(row => typeof row.malware === 'boolean'))
   return rows
 }
 

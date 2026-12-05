@@ -98,6 +98,34 @@ test('a recheck asks each listing first, however fresh, waited on until it abort
   assert.notEqual(await db.getUpstreamCacheEntry('github/advisories/org/slow'), null, 'kept once GitHub gave it, behind')
 })
 
+test('a wait asks only a listing not fresh, waited on until it aborts at most: one GitHub fails or is still giving answered as last kept, unchecked', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const gate = Promise.withResolvers()
+  const asked = stub(t, { 'org/down': 503, 'org/fresh': [], 'org/old': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep'), repoAdvisory('GHSA-3456-789c-fghj', 'dep')], 'org/slow': [] })
+  const answered = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (String(input) === listingUrl('org/slow')) await gate.promise
+    return answered(input, init)
+  })
+  await keep(db, 'org/down', ['GHSA-4567-89cf-ghjm'], 3 * HOUR)
+  await keep(db, 'org/fresh', ['GHSA-5678-9cfg-hjmp'], 60_000)
+  await keep(db, 'org/old', ['GHSA-2345-6789-cfgh'], 3 * HOUR)
+  const wait = new AbortController(), work = behind()
+  const store = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, wait: wait.signal })
+  const read = async repo => (await store.read('github/advisories', repo)).advisories.map(({ ghsa }) => ghsa)
+  assert.deepEqual(await read('org/fresh'), ['GHSA-5678-9cfg-hjmp'], 'fresh: as kept')
+  assert.deepEqual(await read('org/old'), ['GHSA-2345-6789-cfgh', 'GHSA-3456-789c-fghj'], 'old: as GitHub gives it')
+  assert.deepEqual(await read('org/down'), ['GHSA-4567-89cf-ghjm'], 'as last kept')
+  const slow = read('org/slow')
+  setTimeout(() => { wait.abort() }, 20)
+  assert.deepEqual(await slow, [])
+  assert.deepEqual([...store.unchecked].toSorted(), ['org/down', 'org/slow'])
+  gate.resolve()
+  await work.settled()
+  assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/old', 'org/slow'], 'the fresh one not asked')
+})
+
 test('a recheck answers each listing as GitHub gave it, though it can\'t be kept', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())

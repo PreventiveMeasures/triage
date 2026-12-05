@@ -170,7 +170,8 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
 // malware first (malware.js npmMalwareFinding: its package taken down by
 // npm, and npm's advisories of malware naming it where `advisories`, true
 // unless given false, has them asked, OSV's too where `osv` is, true unless
-// given false, as a private package's name is never sent it); against `oldVersion` where given,
+// given false, as a private package's name is never sent it, and with
+// `github`, its repository's, registry.js npmVersionAdvisories); against `oldVersion` where given,
 // true for the one of its versions most likely free of what an attack
 // injects, as risk picks it by npm's document (old-version.js npmOldVersion;
 // none where none is below it), the one it picked said as `oldVersion`
@@ -192,7 +193,7 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
 // to read. Throws an NpmRiskError (registry.js), its `code` saying why, where
 // npm has no such package or version (nor malware explaining one removed),
 // answers past risk's bounds, or can't be asked.
-export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, owned = () => false } = {}) {
+export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false } = {}) {
   const context = { cache, packument, tarball, now, signal }
   const facts = await npmPackageFacts(name, version, oldVersion, context)
   const old = facts.oldVersion
@@ -201,7 +202,7 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
   // other, so all are asked at once, and waited on in this order, so that a
   // failure fails it as the first of them failing would.
   const listed = facts.versions.has(version)
-  const advised = settledLater(advisories ? npmVersionAdvisories(name, version, osv, context) : Promise.resolve([]))
+  const advised = settledLater(advisories ? npmVersionAdvisories(name, version, osv, context, facts.versions.get(version)?.repo ?? null, github) : Promise.resolve([]))
   const keeping = listed ? settledLater(lasting(name, version, old, facts, context, fromEmpty)) : null
   const counting = listed && downloads && popularity ? settledLater(npmDownloads(name, context)) : null
   const malware = npmMalwareFinding({ takenDown: facts.takenDown, advisories: await advised })

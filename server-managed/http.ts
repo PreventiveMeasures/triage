@@ -172,7 +172,8 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories, lazyGithubClient } from './bundle-advisories.ts'
+import { knownListings } from './known-listings.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
 import { UPLOAD_CHUNK_BYTES, type UploadKind, deleteUpload, newUploadKey, openSessionUpload, putUploadPart, readUpload, uploadPublicKey, validUpload, validUploadPart } from './uploads.ts'
@@ -5930,8 +5931,15 @@ async function handleNpm(req: IncomingMessage, res: ServerResponse, deps: Manage
       const old = otherSpec === '' || otherSpec === '(empty)' ? null : await otherDoc()
       const scope = npmPackageScope(name)
       const teamScoped = scope !== null && await deps.db.hasTeamNpmScope(scope)
+      // Its repository's advisories too, its listing as kept where it is
+      // fresh, else asked of GitHub with the reader's token and waited on for
+      // half an audit's time at most, the last kept taken where it can't be
+      // had by then (known-listings.ts `wait`).
+      const github = lazyGithubClient(githubToken)
+      const upstream = knownListings(deps.db, controller.signal, { github, behind: work => { trackBehind(deps, work) },
+        wait: AbortSignal.any([controller.signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS / 2)]) })
       const assessment = await npmRisk(doc, otherSpec === '' ? 'pick' : old, { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug, teamScoped, fromEmpty: otherSpec === '(empty)',
-        ownScope: listed => deps.db.hasTeamNpmScope(listed), privileged, signal: controller.signal })
+        ownScope: listed => deps.db.hasTeamNpmScope(listed), privileged, signal: controller.signal, github, upstream })
       // What it tells is read of both versions: private where either is.
       dropIdle(res)
       await reply(doc.private || old?.private === true, { ...assessment })

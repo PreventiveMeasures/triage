@@ -4,7 +4,8 @@
 // none is kept of answered as listing none for now. Each of those older than
 // upstream takes, and each missing, is asked of GitHub behind the answer; a
 // failure leaves the listing as kept. A reader's recheck (`recheck`) asks
-// each first instead, waited on until `recheck` aborts at most.
+// each first instead, and a wait (`wait`) each of those, waited on until it
+// aborts at most.
 import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
 import type { Client } from '@preventive/upstream/github.js'
 import { type Lru, lru } from './lru.ts'
@@ -46,15 +47,16 @@ function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<{ li
 const isListing = (value: unknown, key: string): value is { at: number } => typeof value === 'object' && value !== null
   && (value as { v?: unknown }).v === VERSION && (value as { name?: unknown }).name === key
   && typeof (value as { at?: unknown }).at === 'number' && Array.isArray((value as { advisories?: unknown }).advisories)
+const isFresh = (value: unknown, key: string) => isListing(value, key) && Date.now() - value.at >= 0 && Date.now() - value.at < FRESH_MS
 
 // The store upstream reads listings in, kept in `db` (those of `keys` read at
 // once, upstream-cache.ts auditedKeys), and the rest it keeps as `db` keeps
 // them; GitHub asked with `github`, behind the answer as `behind` (http.ts
-// trackBehind) lets work go on past it. With `recheck`, the repositories
-// whose listing wasn't had by then (GitHub failed, or is still answering)
-// are noted in `unchecked`, lowercased.
-export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck }: {
-  github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined
+// trackBehind) lets work go on past it. With `recheck` or `wait`, the
+// repositories whose listing it asked wasn't had by then (GitHub failed, or
+// is still answering) are noted in `unchecked`, lowercased.
+export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck, wait }: {
+  github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined; wait?: AbortSignal | undefined
 }): CacheStore & { unchecked: Set<string> } {
   // A recheck reads each listing once it is asked, not all at once before.
   const base = upstreamCache(db, signal, false, recheck ? [] : keys)
@@ -62,13 +64,18 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
   const read = new Map<string, Promise<unknown>>()
   let behindAt = askedAt.get(db)
   if (!behindAt) askedAt.set(db, behindAt = lru<number>(10_000))
-  const until = recheck && new Promise<false>(resolve => {
-    if (recheck.aborted) resolve(false)
-    else recheck.addEventListener('abort', () => { resolve(false) }, { once: true })
+  const by = recheck ?? wait
+  const until = by && new Promise<false>(resolve => {
+    if (by.aborted) resolve(false)
+    else by.addEventListener('abort', () => { resolve(false) }, { once: true })
   })
-  // With a recheck, as GitHub gave it, else as kept.
+  // With a recheck, or a wait one not fresh, as GitHub gave it, else as kept.
   const readOnce = async (key: string) => {
     if (!until) return await base.read(LISTINGS, key)
+    if (!recheck) {
+      const kept = await base.read(LISTINGS, key)
+      if (isFresh(kept, key)) return kept
+    }
     const asked = ask(key, github, db)
     behind(asked)
     const had = await Promise.race([asked, until])
@@ -83,9 +90,8 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
       let kept = read.get(key)
       if (!kept) read.set(key, kept = readOnce(key))
       const listing = await kept
-      const age = isListing(listing, key) ? Date.now() - listing.at : Number.NaN
       const last = behindAt.get(key), now = Date.now()
-      if (!until && !(age >= 0 && age < FRESH_MS) && !(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
+      if (!until && !isFresh(listing, key) && !(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
         behindAt.set(key, now)
         behind(inTurn(() => ask(key, github, db)))
       }

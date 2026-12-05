@@ -27,6 +27,7 @@ const assessment = await assessNpm('axios', '1.14.1', {
   popularity: true, // the default; false for none, as a caller's own scopes take
   advisories: true, // the default; false to ask none of npm's advisories, as a scan asking them of a lockfile at once does
   osv: true, // the default; false to ask OSV of none, as a private package's name is never sent it (upstream sends OSV only names npm's registry serves anyone)
+  github, // upstream's createClient(): with `advisories`, the advisories the version's repository publishes count too; none by default
   owned: name => name.startsWith('@mine/'), // the caller's own packages, a new dependency on one told no tier nor age; none by default
   cache, // as @preventive/upstream's CacheStore: read(type, key) and write(type, key, value)
 })
@@ -141,6 +142,7 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
       Where `osv` is on, OSV's records that npm's registry hasn't count too (upstream's `osv`), among them the malicious packages OpenSSF lists (`MAL-…`).
       For example, nx's malicious versions have no advisory of npm's, but OSV has MAL-2025-41443.
       An advisory of npm's that such a record names, by id or alias, is of malware too, whatever its title and CWEs.
+      With `github`, the advisories the version's GitHub repository publishes count too (upstream's `repoAdvisories`), as a maintainer publishes one of a compromised version before GitHub reviews it into npm's; its listing is kept in `cache` as upstream keeps it (`github/advisories`), and where GitHub fails to give it, npm's count alone.
 
     npm removes every version it finds malware in.
     A removed version is told of by its malware alone: `removed: true`, its `published` from npm's `time`, and no files or dependencies.

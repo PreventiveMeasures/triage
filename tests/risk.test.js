@@ -25,6 +25,7 @@ import { npmPackageReleases, npmPublicFacts } from '../risk/npm/registry.js'
 import { npmSettledDownloads } from '../risk/npm/downloads.js'
 import { npmRiskScore } from '../risk/npm/score.js'
 import { jsMatchAll } from '../risk/files/script.js'
+import { createClient } from '@preventive/upstream/github.js'
 import { REGISTRY, packageOf, tar } from './_managed-npm.js'
 
 const DAY = 24 * 60 * 60_000
@@ -1008,6 +1009,60 @@ test('a package npm\'s registry serves no one is never sent OSV, even where `osv
   asked.length = 0
   assert.deepEqual(await malware(), ['GHSA-aaaa-bbbb-cccc'], 'kept with no `malware`: asked again, not read as no malware')
   assert.ok(asked.includes(ADVISORIES))
+})
+
+// A repository's published advisory, as GitHub lists it, of `name` below
+// `patched`, of malware unless its `cwe` says otherwise.
+const repoAdvisory = (ghsa, name, patched, summary, cwe = ['CWE-506']) => ({ ghsa_id: ghsa, state: 'published', summary, severity: 'critical', cwe_ids: cwe,
+  vulnerabilities: [{ package: { ecosystem: 'npm', name }, vulnerable_version_range: `< ${patched}`, patched_versions: patched }] })
+const listingUrl = repo => `https://api.github.com/repos/${repo}/security-advisories?state=published&per_page=100`
+
+// npm as npm() answers it, and GitHub listing each repository's advisories
+// as `listings` say, by `owner/name`: a status it answers with, else its
+// advisories; each listing asked noted in `github`.
+function npmAndGithub(t, packages, listings, advisories = {}) {
+  npm(t, packages, {}, advisories)
+  const answered = globalThis.fetch, github = []
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    const url = String(input)
+    const repo = Object.keys(listings).find(name => url === listingUrl(name))
+    if (repo === undefined) return answered(input, init)
+    github.push(repo)
+    return Promise.resolve(typeof listings[repo] === 'number' ? Response.json({ message: 'unavailable' }, { status: listings[repo] }) : Response.json(listings[repo]))
+  })
+  return { github }
+}
+
+test('the advisories a version\'s repository publishes, with a client to ask GitHub with: its listing kept by repository; one of malware a malware finding before GitHub reviews it into npm\'s', async t => {
+  const of = (name, number, repo) => version(name, number, { 'package.json': '{}' }, { dependencies: {}, repository: { type: 'git', url: `git+https://github.com/${repo}.git` } }, ago(30))
+  const { github: listed } = npmAndGithub(t, [
+    { name: 'mono-a', versions: [of('mono-a', '1.0.0', 'org/mono'), of('mono-a', '1.0.1', 'org/mono')] },
+    { name: 'mono-b', versions: [of('mono-b', '1.0.0', 'org/mono')] },
+  ], {
+    'org/mono': [repoAdvisory('GHSA-mmmm-nnnn-pppp', 'mono-a', '1.0.1', 'Compromised versions of mono-a published'),
+      repoAdvisory('GHSA-qqqq-rrrr-ssss', 'mono-b', '0.9.0', 'Prototype pollution in mono-b', ['CWE-1321'])],
+  })
+  const github = createClient({ token: null })
+  const cache = store()
+  const malware = async (name, number, options = {}) => (await assessNpm(name, number, { now: NOW, downloads: false, cache, github, ...options })).findings.find(({ id }) => id === 'malware')
+  assert.deepEqual(await malware('mono-a', '1.0.0'), { id: 'malware', severity: 'critical',
+    advisories: [{ id: 'GHSA-mmmm-nnnn-pppp', url: 'https://github.com/org/mono/security/advisories/GHSA-mmmm-nnnn-pppp', title: 'Compromised versions of mono-a published' }] })
+  assert.equal(await malware('mono-a', '1.0.1'), undefined, 'one it was fixed in')
+  assert.equal(await malware('mono-b', '1.0.0'), undefined, 'another package of it, its vulnerability none')
+  assert.deepEqual(listed, ['org/mono'], 'GitHub asked for the repository\'s listing once, for every package and version of it')
+  assert.equal(await malware('mono-a', '1.0.0', { github: null, now: NOW + DAY }), undefined, 'without a client, none')
+  assert.equal(await malware('mono-a', '1.0.0', { advisories: false, now: NOW + 2 * DAY }), undefined, 'without `advisories`, none')
+})
+
+test('a repository\'s listing GitHub fails to give is none, npm\'s told all the same, nothing thrown', async t => {
+  const failing = version('failing', '1.0.0', { 'package.json': '{}' }, { dependencies: {}, repository: 'github:org/failing' }, ago(30))
+  const { github: listed } = npmAndGithub(t, [{ name: 'failing', versions: [failing] }], { 'org/failing': 500 },
+    { failing: [advisory(1, 'GHSA-aaaa-bbbb-cccc', 'Malware in failing', '=1.0.0')] })
+  const cache = store()
+  const assessed = await assessNpm('failing', '1.0.0', { now: NOW, downloads: false, cache, github: createClient({ token: null }) })
+  assert.deepEqual(assessed.findings[0].advisories.map(({ id }) => id), ['GHSA-aaaa-bbbb-cccc'], 'npm\'s malware told')
+  assert.equal(listed.length, 1)
+  assert.ok(!cache.written.has('github/advisories'), 'nothing kept of it')
 })
 
 test('npm having no such package or version is said so', async t => {

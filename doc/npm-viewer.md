@@ -112,7 +112,8 @@ The score is out of 100, with four levels:
 | 25 to 49 | moderate | yellow |
 | under 25 | low | plain |
 
-- Malware scores 100: npm took the package down, or an advisory of npm's or OSV's names the version as malware.
+- Malware scores 100: npm took the package down, or an advisory of npm's or OSV's, or one its public GitHub repository publishes, names the version as malware.
+  The repository's listing is used as cached when fetched in the last 90 minutes; otherwise it is fetched from GitHub with the viewer's token, waiting up to 15 seconds, and where GitHub fails or takes longer, the last known listing counts.
 - Every other finding raises the score by its severity, each adding less the more there are: one red finding alone is 50, two are 75.
 - The version's exposure lowers the score by up to 90%: how long it has been out (from two weeks to two years) and how widely its package is downloaded.
 - Findings on the version alone: deprecation, install scripts, code that runs beyond itself, credentials reached for, hosts named, obfuscation, non-registry or unused dependencies, and low popularity.
