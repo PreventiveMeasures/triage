@@ -8,7 +8,7 @@ import { gzipSync } from 'node:zlib'
 import { ArchiveError } from '@preventive/archive/tar.js'
 import publishers from '@preventive/publishers/npm.js'
 import knownScopes from '@preventive/publishers/npm-scopes.js'
-import { DEFAULT_MINIMUM_RELEASE_AGE, NpmRiskError, assessNpm, npmFileRisk, npmMalwareAdvisory } from '../risk/index.js'
+import { DEFAULT_MINIMUM_RELEASE_AGE, NpmRiskError, assessNpm, npmFileRisk, npmMalware, npmMalwareAdvisory } from '../risk/index.js'
 import { linesNote } from '../ui/view/file-runs-code.js'
 import { npmVersionManifest } from '../risk/npm/manifest.js'
 import { MAX_TAR_BYTES, MAX_TAR_ENTRIES, npmTarballVersion } from '../risk/npm/tarball.js'
@@ -996,6 +996,33 @@ test('OSV is asked only where `osv` is, and failing, fails the assessment as npm
   assert.ok(!asked.some(url => url.startsWith('https://api.osv.dev/')), 'nor its name sent')
 })
 
+test('its malware alone, as its assessment tells it, of its package\'s document and its advisories, kept as it keeps them: nothing of its tarball, its downloads nor its dependencies read; failing where its assessment would', async t => {
+  const holder = { description: 'security holding package', _npmUser: { name: 'npm', email: 'npm@npmjs.com' } }
+  const asked = npm(t, [
+    { name: 'taken', versions: [version('taken', '1.0.0', { 'package.json': '{}' }, {}, ago(400)),
+      version('taken', '0.0.1-security', { 'package.json': '{}' }, { dependencies: {}, ...holder }, ago(300))], latest: '0.0.1-security' },
+    { name: 'named', versions: [version('named', '2.0.0', { 'package.json': '{}' }, {}, ago(30))], removed: { '2.0.1': ago(20), '2.0.2': ago(10) } },
+    { name: 'clean', versions: [version('clean', '1.0.0', { 'package.json': '{}' }, {}, ago(30))] },
+    { name: 'unreached', versions: [version('unreached', '1.0.0', { 'package.json': '{}' }, {}, ago(30))] },
+  ], {}, { named: [advisory(1, 'GHSA-dddd-eeee-ffff', 'Malware in named', '>=2.0.0 <2.0.2')] }, { 'unreached@1.0.0': 503 })
+  const malware = (name, number, options = {}) => npmMalware(name, number, { now: NOW, ...options })
+  const advised = { id: 'malware', severity: 'critical', advisories: [{ id: 'GHSA-dddd-eeee-ffff', url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff', title: 'Malware in named' }] }
+  assert.deepEqual(await malware('taken', '1.0.0'), { id: 'malware', severity: 'critical', takenDown: true }, 'its package taken down')
+  assert.deepEqual(await malware('named', '2.0.0'), advised, 'an advisory of malware naming it')
+  assert.deepEqual(await malware('named', '2.0.1'), advised, 'one npm removed, told of by it alone')
+  assert.equal(await malware('clean', '1.0.0'), null, 'none')
+  await assert.rejects(malware('named', '2.0.2'), error => error instanceof NpmRiskError && error.code === 'version-not-found', 'one removed with no malware told of: as npm has none')
+  await assert.rejects(malware('unreached', '1.0.0'), error => error instanceof NpmRiskError && error.code === 'upstream-unavailable', 'OSV failing fails it, as it fails its assessment')
+  assert.equal(await malware('unreached', '1.0.0', { osv: false }), null, 'OSV not asked where `osv` isn\'t')
+  assert.ok(!asked.some(url => url.endsWith('.tgz') || url.startsWith('https://api.npmjs.org/') || url === `${REGISTRY}/dep`), 'nothing of its tarball, its downloads nor its dependency read')
+  // Its assessment's reads kept, it asks nothing again.
+  const cache = store()
+  const assessed = await assessNpm('named', '2.0.0', { now: NOW, downloads: false, cache })
+  asked.length = 0
+  assert.deepEqual(await malware('named', '2.0.0', { cache }), assessed.findings[0])
+  assert.deepEqual(asked, [])
+})
+
 test('a package npm\'s registry serves no one is never sent OSV, even where `osv` is; its advisories kept with no `malware`, as before upstream told it, asked again', async t => {
   const secret = { name: '@acme/secret', versions: [version('@acme/secret', '1.0.0', { 'package.json': '{}' }, { dependencies: {} }, ago(30))] }
   const asked = npm(t, [], {}, { '@acme/secret': [advisory(1, 'GHSA-aaaa-bbbb-cccc', 'Embedded malicious code in @acme/secret', '=1.0.0')] })
@@ -1052,6 +1079,9 @@ test('the advisories a version\'s repository publishes, with a client to ask Git
   assert.deepEqual(listed, ['org/mono'], 'GitHub asked for the repository\'s listing once, for every package and version of it')
   assert.equal(await malware('mono-a', '1.0.0', { github: null, now: NOW + DAY }), undefined, 'without a client, none')
   assert.equal(await malware('mono-a', '1.0.0', { advisories: false, now: NOW + 2 * DAY }), undefined, 'without `advisories`, none')
+  assert.deepEqual(await npmMalware('mono-a', '1.0.0', { now: NOW + 3 * DAY, cache, github }), await malware('mono-a', '1.0.0', { now: NOW + 3 * DAY }),
+    'its malware alone, as its assessment tells it')
+  assert.equal(await npmMalware('mono-a', '1.0.0', { now: NOW + 4 * DAY, cache }), null, 'without a client, none')
 })
 
 test('a repository\'s listing GitHub fails to give is none, npm\'s told all the same, nothing thrown', async t => {

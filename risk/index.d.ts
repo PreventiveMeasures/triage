@@ -165,6 +165,15 @@ export interface NpmAssessment {
 
 export function assessNpm(name: string, version: string, options?: AssessNpmOptions): Promise<NpmAssessment>
 
+// The `malware` finding of a version alone, as assessNpm finds it: its
+// package taken down by npm, and npm's advisories of malware naming it,
+// OSV's too where `osv` is (true unless given false), and with `github` its
+// repository's, read and kept as assessNpm reads and keeps them, none of its
+// files nor its dependencies read; null where neither tells of any. Throws
+// an NpmRiskError as assessNpm does where npm has no such package or version
+// (nor malware explaining one removed), or can't be asked.
+export function npmMalware(name: string, version: string, options?: Pick<AssessNpmOptions, 'cache' | 'packument' | 'now' | 'signal' | 'osv' | 'github'>): Promise<Finding | null>
+
 // Readies, at once, the downloads assessNpm asks of each of these packages
 // that can be, kept in `cache` as it keeps them, so that their assessments
 // ask npm none: those kept within a week, and unscoped ones, asked of npm 128

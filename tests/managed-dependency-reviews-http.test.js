@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
-import { packageOf, registry, withToken } from './_managed-npm.js'
+import { OSV, REGISTRY, packageOf, registry, withToken } from './_managed-npm.js'
 import { sharedLoad } from '../server-managed/npm-loads.ts'
 
 async function fixture(t, more = {}) {
@@ -272,6 +273,38 @@ test('drafts published together while the server is too busy loading npm version
     finalStatus: 'accept', finalComment: '' }] } })
   assert.equal(published.status, 200)
   assert.ok(published.body.results[0].review?.publishedAt, JSON.stringify(published.body.results[0]))
+})
+
+test('drafts published together are each held to what its package allows by its document, read once, and its advisories: none of its dependencies\' read, nor its downloads; no more of npm\'s documents read at once than leave room for others; its malware that can\'t be told refusing it alone', async t => {
+  const h = await fixture(t)
+  const versions = Array.from({ length: 6 }, (_, at) => [packageOf(`allows-${at}`, '2.0.0', { 'index.js': `${at} new\n`, 'package.json': `{"name":"allows-${at}","version":"2.0.0"}` },
+    { dependencies: { dep: '^1.0.0', [`added-${at}`]: '^1.0.0' } }), packageOf(`allows-${at}`, '1.0.0', { 'index.js': `${at} old\n` })])
+  registry(t, versions.flat())
+  const contexts = versions.map(([after, before]) => ({ ecosystem: 'npm', package: after.doc.name, version: '2.0.0', integrity: after.doc.dist.integrity,
+    basePackage: before.doc.name, baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }))
+  const drafts = []
+  for (const context of contexts) drafts.push(await acceptedDraft(h, context))
+  // Each package's document answered a while after it is asked, and OSV
+  // failing for the last.
+  const registryFetch = globalThis.fetch
+  const asked = []
+  let most = 0, reading = 0
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const address = String(input)
+    asked.push(address)
+    if (address === OSV && String(init.body).includes('allows-5')) return Response.json({}, { status: 503 })
+    if (!/^https:\/\/registry\.npmjs\.org\/allows-\d$/u.test(address)) return registryFetch(input, init)
+    most = Math.max(most, ++reading)
+    try { await delay(30); return await registryFetch(input, init) } finally { reading-- }
+  })
+  const published = await h.send('/api/npm/reviews/publish', { body: { reviews: contexts.map((context, at) => ({ ...context, reviewId: drafts[at].id, revision: drafts[at].revision,
+    teamIds: ['reviewers'], finalStatus: 'accept', finalComment: '' })) } })
+  assert.equal(published.status, 200)
+  assert.deepEqual(published.body.results.map(result => result.review ? Boolean(result.review.publishedAt) : [result.error, result.status]),
+    [true, true, true, true, true, ['upstream-unavailable', 502]], 'its malware not told, as its assessment would refuse it')
+  for (const { package: name } of contexts) assert.equal(asked.filter(address => address === `${REGISTRY}/${name}`).length, 1, `${name}'s document read once`)
+  assert.equal(most, 2, 'two at once, the rest of their budget left to others')
+  assert.ok(!asked.some(address => /\/(?:dep|added-\d)$/u.test(address) || address.startsWith('https://api.npmjs.org/')), 'none of its dependencies\' documents nor its downloads')
 })
 
 test('a review is written only of tarballs its versions\' integrity and shasum name, those shasums kept with it', async t => {

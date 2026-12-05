@@ -172,6 +172,8 @@ The verdicts are **Accept**, **Accept with nits (non-blocking)**, **Request chan
 
 A review is private until published, and **Finalize review** asks for a final verdict, which can't be more favorable than the least favorable file verdict, and an optional final comment.
 Publishing needs at least one changed file with a verdict, and at least one team selected (a sole eligible team is selected at first).
+The server holds the final verdict to what is known of the version as it publishes: only **Reject** where it is malware (npm took its package down, or an advisory of npm's, OSV's or its repository's, or Socket, says so), and nothing more favorable than **Request changes** where an advisory or Socket tells of a critical vulnerability in it.
+Where npm, or its advisories or OSV's, can't be asked whether it is malware, nothing but **Reject** is published (`502`).
 A published review is **Full** where every changed path, added, removed, renamed and binary files included, has a verdict (notes and the final verdict check no file), else **Partial**.
 
 A review is of the tarballs npm's registry serves for both versions: each change to it but a revocation loads their files again, from tarballs held to their integrity and to their shasum (the hex sha1 npm lists) where npm lists one, and is refused (`502 upstream-invalid`) where either doesn't match.

@@ -166,6 +166,23 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
   return told
 }
 
+// The malware finding of `version` of package `name` alone, as assessNpm
+// finds it (npmMalwareFinding): its package taken down by npm, and npm's
+// advisories of malware naming it, OSV's too where `osv` is (true unless
+// given false), and with `github` its repository's, read and kept as
+// assessNpm reads and keeps them (`cache`, `packument`, `now`, `signal`),
+// none of its files nor its dependencies read; null where neither tells of
+// any. Throws as assessNpm does where npm has no such package or version
+// (nor malware explaining one removed), or can't be asked.
+export async function npmMalware(name, version, { cache, packument, now = Date.now(), signal, osv = true, github = null } = {}) {
+  const context = { cache, packument, now, signal }
+  const facts = await npmPackageFacts(name, version, null, context)
+  const advised = await npmVersionAdvisories(name, version, osv, context, facts.versions.get(version)?.repo ?? null, github)
+  const malware = npmMalwareFinding({ takenDown: facts.takenDown, advisories: advised })
+  if (!malware && !facts.versions.has(version)) throw new NpmRiskError('version-not-found', `npm has no ${name}@${version}`)
+  return malware
+}
+
 // What calls for a look at `version` of package `name`, as JSON holds it:
 // malware first (malware.js npmMalwareFinding: its package taken down by
 // npm, and npm's advisories of malware naming it where `advisories`, true

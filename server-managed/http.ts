@@ -258,7 +258,7 @@ import { canDeleteComment, parseCommentBody } from '../common/managed/comments.t
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
 import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
-import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
+import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmListedVersions, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmPackument, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
@@ -297,7 +297,7 @@ import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, Review
 import { MAX_PUBLISHED_REVIEWS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
-import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskRemoved } from './npm-risk.ts'
+import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { type ComparedSide, type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
 import { npmCopies } from './pretty-copies.ts'
@@ -5417,22 +5417,33 @@ function npmAdvisoryOptions(deps: ManagedHttpDeps, githubToken: NpmAdvisoryOptio
 }
 
 // Read the same target-version evidence as the viewer. Missing upstream
-// reports impose no extra verdict restriction; detected findings do.
-async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReader, doc: NpmVersionDocument, signal: AbortSignal) {
+// reports impose no extra verdict restriction; detected findings do. Of
+// risk's, its malware alone counts (npmReviewVerdictLimit), so that alone is
+// asked (npmRiskMalware): its package taken down, and its advisories of
+// malware, npm's and OSV's, failing the publication where they can't be had,
+// as its assessment would; nothing of its tarball read for it, so that it
+// waits on none of the loads a publication's files take. Its package's
+// whole document read once between them, in its turn (`inTurn`), the
+// versions its advisories are asked of as it lists them (npmListedVersions),
+// so that it holds one document's place in the budget npm's are read within
+// (npm-packages.ts withDocumentBudget).
+async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReader, doc: NpmVersionDocument, signal: AbortSignal, inTurn: Turn = untimed) {
   if (npmTakenDown({ npm: doc })) return 'reject' as const
   const privileged = canReadPrivateNpm(reader, doc.name)
+  let read: Promise<Record<string, unknown> | null> | undefined
+  const packument = () => read ??= inTurn(() => readNpmPackument(doc.name, privileged, signal))
   const advisories = async () => {
-    const versions = await readNpmVersions(doc.name, privileged, signal)
-    if (!versions) return null
-    return npmAdvisories(doc.name, versions.versions, npmAdvisoryOptions(deps,
+    const json = await packument()
+    if (!json) return null
+    return npmAdvisories(doc.name, npmListedVersions(doc.name, json), npmAdvisoryOptions(deps,
       () => ensureUserAccessToken(deps.config, deps.db, reader.userId, Date.now()).catch(() => null),
       () => readNpmVersion(doc.name, 'latest', privileged, signal)))
   }
   // Advisories that can't be had count for none, but where npm is too busy for them, asked again (notBusy) rather than let pass.
-  const [list, socket, risk] = await Promise.all([advisories().catch((err: unknown) => { if (isBusy(err)) throw err; return null }),
+  const [list, socket, malware] = await Promise.all([advisories().catch((err: unknown) => { if (isBusy(err)) throw err; return null }),
     doc.private ? null : npmSocketReport(doc.name, doc.version).catch(() => null),
-    npmRisk(doc, null, { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug, teamScoped: true, privileged, signal })])
-  return npmReviewVerdictLimit(doc, list, socket, risk)
+    npmRiskMalware(doc, { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug, privileged, signal, packument })])
+  return npmReviewVerdictLimit(doc, list, socket, { findings: malware ? [malware] : [] })
 }
 
 // The change a POST of reviews asks for, as its `body` names it: a review
@@ -5544,27 +5555,36 @@ async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept:
 // reader reads: npmPatchOf), the review keeping where it was read; and a
 // patched base's (`basePatchHash`) as its patch, kept, changes them. A
 // publication's verdict is held to what its package allows
-// (npmReviewPublicationLimit), asked while its files are read. Both, which
-// the server holds few of at once, by `heavy`: as each is asked, once more,
-// three times, where the server is too busy for it (notBusy). Then `commit`
-// makes it for the reader as they are then (`current`), the private versions
-// (`privates`) theirs still: the review made, else why not.
+// (npmReviewPublicationLimit), asked while its files are read. Each part in
+// its turn (`turns`): its versions' documents (`read`); what its package
+// allows (`limit`), its package's whole document read for it in a turn of
+// its own (`packument`), as npm's documents are read within a budget
+// (npm-packages.ts withDocumentBudget); and its files, which the server
+// holds few of at once (`heavy`). Alone, what its package allows and its
+// files are each asked again, as many as three times, where the server is
+// too busy for them (notBusy). Then `commit` makes it for the reader as they
+// are then (`current`), the private versions (`privates`) theirs still: the
+// review made, else why not.
 type PreparedChange = { privates: string[]; commit(sessionId: string, current: NpmReader): Promise<Refusal | { review: DependencyReview }> }
+type Turn = <T>(work: () => Promise<T>) => Promise<T>
+interface Turns { read: Turn; limit: Turn; packument: Turn; heavy: Turn }
+const untimed: Turn = work => work()
 const INTERACTIVE_BUSY_RETRIES = 3
+const aloneTurns = (signal: AbortSignal): Turns => ({ read: untimed, limit: work => notBusy(work, signal, INTERACTIVE_BUSY_RETRIES), packument: untimed,
+  heavy: work => notBusy(work, signal, INTERACTIVE_BUSY_RETRIES) })
 async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | undefined, reader: NpmReader, { context, patch, change }: AskedChange,
-  kept: NpmVersionStore, signal: AbortSignal, heavy: <T>(work: () => Promise<T>) => Promise<T> = work => notBusy(work, signal, INTERACTIVE_BUSY_RETRIES)):
-  Promise<PreparedChange | Refusal> {
+  kept: NpmVersionStore, signal: AbortSignal, turns: Turns = aloneTurns(signal)): Promise<PreparedChange | Refusal> {
   // What it asks given up where it is refused before it is worked out.
   const own = new AbortController()
   const asking = AbortSignal.any([signal, own.signal])
   let prepared = false
   try {
-    const versions = await reviewedVersions(reader, context, kept, asking)
+    const versions = await turns.read(() => reviewedVersions(reader, context, kept, asking))
     if ('error' in versions) return versions
     const { doc, base } = versions
     const docs = [doc, ...base ? [base] : []]
     const limiting = change.action === 'publish' && change.final && change.final.status !== 'reject'
-      ? heavy(() => npmReviewPublicationLimit(deps, reader, doc, asking)) : Promise.resolve('accept' as const)
+      ? turns.limit(() => npmReviewPublicationLimit(deps, reader, doc, asking, turns.packument)) : Promise.resolve('accept' as const)
     limiting.catch(() => {})
     const reading = change.action !== 'revoke'
     const [patchRead, basePatchRead] = await Promise.all([reading && patch ? npmPatchOf(deps, cookie, patch) : null,
@@ -5588,7 +5608,7 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         return changed.map(file => ({ path: file.path, text: isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path)) }))
       } finally { loads.forEach(load => load.release()) }
     }
-    const changed = reading ? await heavy(pair) : []
+    const changed = reading ? await turns.heavy(pair) : []
     if (change.action === 'save') {
       const file = changed.find(each => each.path === change.entry.file)
       if (!file) return refusal(400, 'unknown-review-file')
@@ -5679,19 +5699,23 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
 // POST /api/npm/reviews/publish: drafts published together, as a pull
 // request's versions are, each as POST /api/npm/reviews publishes one
 // (askedChange), their reader and versions read once between them. Each
-// worked out (preparedReviewChange) PREPARED_AT_ONCE at a time, its files and
-// what its package allows HEAVY_AT_ONCE at a time between them, as the server
-// holds few at once (npm-loads.ts, npm-risk.ts), each asked again while it is
-// too busy for them (notBusy); the session and the reader's access checked
-// again once all are, then each published in turn, one refused none of the
-// others. One that names no publication refuses them all (400, `at` its place).
+// worked out (preparedReviewChange) PREPARED_AT_ONCE at a time; between
+// them, their files HEAVY_AT_ONCE at a time, as the server holds few at once
+// (npm-loads.ts), and their packages' whole documents PACKUMENTS_AT_ONCE at
+// a time, half as many as npm's documents are read within (npm-packages.ts
+// withDocumentBudget), the rest left to the server's other readers; each
+// part asked again while the server is too busy for it (notBusy). The
+// session and the reader's access checked again once all are, then each
+// published in turn, one refused none of the others. One that names no
+// publication refuses them all (400, `at` its place).
 // Where they are of a pull request's versions (`pullRequest`, `{ repoId,
 // number, remaining? }`), and one is published, its dependencies are read
 // again (publishedPull), those its reader reviewed left out where
 // `remaining`, and told with them (`pull`), its copy button's reviews among
 // them, so its reader needn't ask for them again.
-const PREPARED_AT_ONCE = 4
+const PREPARED_AT_ONCE = 8
 const HEAVY_AT_ONCE = 2
+const PACKUMENTS_AT_ONCE = 2
 async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if (req.method !== 'POST') { send405(res, 'POST'); return }
   const session = await checkMutation(req, res, deps, cookie, { handed: true })
@@ -5718,8 +5742,9 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
     const reader = (await npmReaderOf(deps, session.user, reviewedNames(contexts)))!
     const kept = reviewedKept(deps, contexts)
     const inTurn = inTurns(HEAVY_AT_ONCE)
-    const heavy = <T>(work: () => Promise<T>) => notBusy(() => inTurn(work), controller.signal)
-    const prepared = await eachOf(asked, PREPARED_AT_ONCE, one => preparedReviewChange(deps, cookie, reader, one, kept, controller.signal, heavy))
+    const turns: Turns = { read: work => notBusy(work, controller.signal), limit: work => notBusy(work, controller.signal),
+      packument: inTurns(PACKUMENTS_AT_ONCE), heavy: work => notBusy(() => inTurn(work), controller.signal) }
+    const prepared = await eachOf(asked, PREPARED_AT_ONCE, one => preparedReviewChange(deps, cookie, reader, one, kept, controller.signal, turns))
     if (controller.signal.aborted) return
     const checked = await checkMutation(req, res, deps, cookie)
     if (!checked) return
