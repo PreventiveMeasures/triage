@@ -24,16 +24,20 @@ const inTurn = inTurns(4)
 
 // `repo`'s listing asked of GitHub, however fresh the one `db` keeps (none is
 // read, so that a recheck rechecks), as upstream asks a `github` package's
-// own advisories alone (`internal`), and kept as upstream keeps one: whether
-// that worked. One asked at once for another is that one's.
-const asking = new Map<string, Promise<boolean>>()
-function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<boolean> {
+// own advisories alone (`internal`), and kept as upstream keeps one: as
+// upstream gave it to keep, kept or not (null where it kept none, as for a
+// repository gone), or null where that failed. One asked at once for another
+// is that one's.
+const asking = new Map<string, Promise<{ listing: unknown } | null>>()
+function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<{ listing: unknown } | null> {
   let asked = asking.get(repo)
   if (!asked) {
     const kept = upstreamCache(db, AbortSignal.timeout(60_000))
-    const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key), write: (type, key, value) => kept.write(type, key, value) }
+    let listing: unknown = null
+    const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key),
+      async write(type, key, value) { if (type === LISTINGS) listing = value; await kept.write(type, key, value) } }
     asked = advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false })
-      .then(() => true, () => false).finally(() => { asking.delete(repo) })
+      .then(() => ({ listing }), () => null).finally(() => { asking.delete(repo) })
     asking.set(repo, asked)
   }
   return asked
@@ -62,12 +66,14 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
     if (recheck.aborted) resolve(false)
     else recheck.addEventListener('abort', () => { resolve(false) }, { once: true })
   })
+  // With a recheck, as GitHub gave it, else as kept.
   const readOnce = async (key: string) => {
-    if (until) {
-      const asked = ask(key, github, db)
-      behind(asked)
-      if (!await Promise.race([asked, until])) unchecked.add(key)
-    }
+    if (!until) return await base.read(LISTINGS, key)
+    const asked = ask(key, github, db)
+    behind(asked)
+    const had = await Promise.race([asked, until])
+    if (had) return had.listing
+    unchecked.add(key)
     return await base.read(LISTINGS, key)
   }
   return {

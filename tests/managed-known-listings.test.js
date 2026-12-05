@@ -98,6 +98,20 @@ test('a recheck asks each listing first, however fresh, waited on until it abort
   assert.notEqual(await db.getUpstreamCacheEntry('github/advisories/org/slow'), null, 'kept once GitHub gave it, behind')
 })
 
+test('a recheck answers each listing as GitHub gave it, though it can\'t be kept', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  stub(t, { 'org/up': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep')] })
+  await keep(db, 'org/up', ['GHSA-3456-789c-fghj'], 3 * HOUR)
+  t.mock.method(db, 'setUpstreamCacheEntry', () => Promise.reject(new Error('down')))
+  const work = behind()
+  const store = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, recheck: new AbortController().signal })
+  assert.deepEqual((await store.read('github/advisories', 'org/up')).advisories.map(({ ghsa }) => ghsa), ['GHSA-2345-6789-cfgh'])
+  assert.deepEqual([...store.unchecked], [])
+  assert.deepEqual(JSON.parse(await db.getUpstreamCacheEntry('github/advisories/org/up')).advisories.map(({ ghsa }) => ghsa), ['GHSA-3456-789c-fghj'], 'not kept')
+  await work.settled()
+})
+
 test('a bundle\'s advisories have its repositories\' as known, nothing waited on nor looked up; a recheck looks up and asks, failing nothing', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
