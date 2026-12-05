@@ -16,11 +16,9 @@ const UNLOCKED_CYCLE = Object.freeze(['dark', 'green', 'pink', 'w95', 'paper', '
 // other way (a reload, the API) doesn't count.
 const W95_PINK_TURNS = 3
 
-// `<meta name="theme-color">` per theme: `base` for the WCO title bar /
-// Android browser chrome, `dim` while the print preview's scrim is up —
-// Chrome draws the scrim over the page but not the strip `theme-color`
-// paints, and the seam would read as a bug. Pre-darkened, as one alpha maps
-// differently over light and dark bases (the scrim isn't exposed to CSS).
+// `<meta name="theme-color">` per theme: `base`, and `dim` while the print
+// preview's scrim is up, which Chrome doesn't draw over the theme-color strip.
+// Pre-darkened, as one alpha maps differently over light and dark bases.
 const THEME_COLOR = {
   dark:  { base: '#1a1a1b', dim: '#0a0a0a' },
   light: { base: '#f6f6fa', dim: '#646464' },
@@ -28,8 +26,7 @@ const THEME_COLOR = {
   // the overlay strip keeps its existing --theme-bar color.
   green: { base: '#0a140a', dim: '#050a05', sidebar: '#0f1e0f' },
   pink:  { base: '#ffe4ee', dim: '#a3727f', sidebar: '#ffe0f0' },
-  // W95's is its title bar's navy, the strip an installed app's own
-  // controls sit on.
+  // W95's title bar navy.
   w95:   { base: '#000080', dim: '#000033' },
   paper: { base: '#ffffff', dim: '#666666' },
 }

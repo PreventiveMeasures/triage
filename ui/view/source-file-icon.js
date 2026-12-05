@@ -31,51 +31,41 @@ const rustMark = svg`<path d="M6.42 2.11 6.81 .49 9.19 .49 9.58 2.11 11.05 2.72 
  */
 const phpMark = svg`<g fill="#8892bf" transform="translate(0 .5) scale(.5)"><path d="M28 10a4 4 0 0 0-4-4h-6v6a6 6 0 0 1-6 6h-2v2h2v6h4v-6h8v6h4V16h2v-4a2 2 0 0 0-2-2"/><path d="M12 4H8v2a6 6 0 0 0-6 6v6a2 2 0 0 0 2 2v2H2.5a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5H6a2 2 0 0 0 2-2v-8h4a4 4 0 0 0 4-4V8a4 4 0 0 0-4-4M6 14H4v-2h2Z"/></g>`
 
-// LICENSE, LICENCE, UNLICENSE and COPYING: bare or with a -suffix (LICENSE-MIT),
-// then a license's name (LICENSE.BSD, COPYING.LESSER, LICENSE.Apache-2.0), a
-// version (LICENSE.2.0) and a prose extension (LICENSE.md, LICENSE-MIT.txt),
-// each optional. Any other extension names a file of another kind, whether
-// code in a language not mapped here (license.go) or not text (LICENSE.pdf).
+// LICENSE, LICENCE, UNLICENSE and COPYING, each optionally with a -suffix, a
+// license's name (COPYING.LESSER), a version (LICENSE.2.0) and a prose extension
+// (LICENSE.md). Any other extension is another kind of file (license.go).
 const LICENSE_NAME = /^(?:(?:un)?licen[cs]e|copying)(?:-[^/.]*)?(?:\.(?:mit|bsd|isc|apache|[al]?gpl|mpl|epl|eupl|cddl|cc0|zlib|psf|boost|bsl|artistic|unicode|ofl|wtfpl|lesser|lib)(?:v?\d[^/.]*|-[^/.]*)?)?(?:\.\d[^/.]*)*(?:\.(?:md|markdown|txt|text|rst|adoc|asciidoc|org))?$/iu
 
-// Formats of files that are not text: a Stasis resource whose bytes are not
-// UTF-8, a Stasis directory capture, and `binary` (or `symlink`), which callers
-// pass for an npm package's file the server found not to be text.
+// Stasis's non-UTF-8 resources and directory captures, and an npm file the
+// server found not to be text (fileIconFormat).
 const NOT_TEXT_FORMATS = new Set(['resource:base64', 'directory', 'binary', 'symlink'])
 export const isNotTextFormat = format => NOT_TEXT_FORMATS.has(format)
 
-// A license is told by its name, but only a text one: a recorded format naming
-// code or a file that is not text keeps its own icon.
+// A license by its name, but only a text one: code or a binary keeps its own icon.
 function isLicense(path, format, lang) {
   if ((lang !== null && lang !== 'markdown') || isNotTextFormat(format)) return false
   return LICENSE_NAME.test(path.slice(path.lastIndexOf('/') + 1))
 }
 
 // The format a file's icon reads from its bundle's details: the one Stasis
-// records, or `binary` for an npm package's file the server found not to be
-// text (npm-package.js `npmBinaries`), or `symlink`. Every caller holding
-// details asks here, so none can forget a file that is not text.
+// records, else `binary` or `symlink` for an npm file that is not text.
 export function fileIconFormat(details, path) {
   const binary = details?.npmBinaries?.get(path)
   return (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)
 }
 
-// A path's file name, and its extension, lowercased, read from the name alone
-// as langForPath does.
+// The extension, lowercased, read from the name alone as langForPath does.
 const nameOf = path => path.slice(path.lastIndexOf('/') + 1)
 const extensionOf = path => {
   const name = nameOf(path)
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
-// Ruby's files told by name alone: Bundler's Gemfile and its lock, and the
-// Ruby version rbenv and its kin pin.
+// Ruby's files told by name alone: Bundler's and rbenv's.
 const RUBY_NAMES = new Set(['gemfile', 'gemfile.lock', '.ruby-version'])
-// Compiled code a package ships: Node's native addons and the shared
-// libraries they load.
+// Node's native addons and the shared libraries they load.
 const NATIVE = new Set(['node', 'so', 'dylib', 'dll'])
 
-// Source-file icons shared by the repository picker and bundle Code view.
 export function sourceFileType(path, format) {
   if (format === 'symlink') return 'symlink'
   const lang = langForPath(path, format)
@@ -128,9 +118,7 @@ const MARKS = {
   markdown: markdownMark,
   license: licenseMark,
   css: cssMark,
-  // JSON's: its braces, a shape apart from JavaScript's square, in amber: a
-  // bright one on dark themes, a deeper one on light themes that holds 3:1 on
-  // their pale surfaces, a hovered row's too.
+  // JSON's braces in amber, deeper on light themes to hold 3:1 contrast.
   json: svg`<path d="M6 2.5C4.6 2.5 4.4 3.3 4.4 4.6v1.6C4.4 7.4 3.8 8 2.6 8c1.2 0 1.8.6 1.8 1.8v1.6c0 1.3.2 2.1 1.6 2.1M10 2.5c1.4 0 1.6.8 1.6 2.1v1.6c0 1.2.6 1.8 1.8 1.8-1.2 0-1.8.6-1.8 1.8v1.6c0 1.3-.2 2.1-1.6 2.1" fill="none" stroke="light-dark(#a26e12, #f2b440)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   yaml: badge('#cb171e', 'YML'),
   // A shell's: a terminal's prompt.

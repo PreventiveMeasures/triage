@@ -1,8 +1,6 @@
-// `<source-filter>` — the `Sources` / `Deps` chip pair narrowing the
-// findings to own source or node_modules. Single-select with toggle-off:
-// clicking the active chip clears the filter. Click dispatches
-// `source-toggle(detail: { source })`; events.js applies it to the
-// `state.filterSources` Set (a Set keeps filters.js's `size === 1` test).
+// `<source-filter>`: the `Sources` / `Deps` chips narrowing findings to own
+// source or node_modules; clicking the active one clears it. events.js applies
+// `source-toggle` to `state.filterSources` (a Set, for filters.js's `size === 1`).
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
 import { ToolbarControl } from './toolbar-control.js'

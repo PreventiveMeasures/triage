@@ -1,12 +1,6 @@
-// Line wrap for the source viewer. The gutter is a column of its own with
-// one row per line, kept level with the code by sharing its line height
-// (see `.bundle-source-lineno-row`), so a wrapped line, which takes more
-// than one row, would pull the two apart. Measure how many rows each line
-// takes and give its gutter row as many line boxes, from generated line
-// breaks: the rows still follow text flow, line for line. A line too long
-// to lay out unwrapped wraps in either mode (`.bundle-source-long-line`).
-// The same pass shows the bar's wrap toggle only where wrapping makes a
-// difference.
+// Line wrap for the source viewer: the gutter is a column of its own, one row
+// per line, so each wrapped line's gutter row is given as many line boxes as
+// rows it takes. The same pass shows the wrap toggle only where it matters.
 
 const VIEWERS = '.bundle-code-main, .bundle-source-modal, .bundle-search-side'
 const watched = new Map()
@@ -15,11 +9,9 @@ const watched = new Map()
 const synced = new WeakMap()
 let canvas = null
 
-// Lit ref callback for `.bundle-source-lines`: called with each element as
-// it renders, and with undefined as one leaves.
+// Lit ref callback for `.bundle-source-lines`: undefined as one leaves.
 export function watchSourceWrap(lines) {
-  // Lit clears the ref before it removes the element, so let go of the
-  // ones that have gone once it has.
+  // Lit clears the ref before it removes the element.
   if (!lines) { queueMicrotask(unwatchRemoved); return }
   unwatchRemoved()
   if (watched.has(lines)) return
@@ -31,9 +23,8 @@ export function watchSourceWrap(lines) {
   }
   const pre = lines.querySelector(':scope > .bundle-source-code')
   if (!pre) return
-  // A new file, its highlighting or the wrap mode can change the wrapping
-  // at any size. Otherwise only the code's width can, not the code growing
-  // taller as it does once lines wrap.
+  // Content or wrap mode changes rewrap at any size; otherwise only the code's
+  // width does, not its growing taller once lines wrap.
   const resize = new ResizeObserver(() => {
     if (synced.get(lines)?.width !== codeWidth(lines)) syncSourceWrap(lines)
   })
@@ -51,8 +42,7 @@ function unwatchRemoved() {
   }
 }
 
-// The width the code wraps at, in either mode: the scroller's, less the
-// gutter and the code's own padding.
+// The scroller's width, less the gutter and the code's own padding.
 function codeWidth(lines) {
   const pre = lines.querySelector(':scope > .bundle-source-code')
   const gutter = lines.querySelector(':scope > .bundle-source-lineno-col')
@@ -68,11 +58,9 @@ function syncSourceWrap(lines) {
   if (!pre || !gutter || !lines.isConnected || width <= 0) return
   const wrapped = lines.classList.contains('is-wrapped')
   const previous = synced.get(lines)?.rows ?? new Map()
-  // Rows are as tall as laid out: the line height rounded to the layout's
-  // units, which over a line of thousands of rows adds up to more than a
-  // row. A gutter row takes as many as it was given, and its computed
-  // height gives them to six digits, where its rectangle loses precision
-  // far down a long file. The row taking fewest gives the most.
+  // The laid-out row pitch, rounded to layout units, can drift a row over
+  // thousands: read it from a gutter row's computed height (six digits, where
+  // a rect loses precision far down), the row taking fewest giving the most.
   let sample = null
   for (const row of gutter.children) {
     if (!sample || (previous.get(row) ?? 1) < previous.get(sample)) sample = row
@@ -96,13 +84,9 @@ function syncSourceWrap(lines) {
   if (toggle) toggle.hidden = !toggles
 }
 
-// The rows each wrapped line takes, by its 0-based index, and whether
-// wrapping lines makes a difference: whether a line that wraps only when
-// lines do is wider than the code wraps at. Only a line that could be is
-// measured: no glyph is wider than 2ch, tabs included at the viewer's tab
-// size of 2. Trailing whitespace hangs, so a line ends at its last other
-// character, and a docs link's label or trailing spaces past the edge never
-// wrap a line.
+// The rows each wrapped line takes, by 0-based index, and whether wrapping
+// makes a difference. Only lines over `width` / 2ch are measured (no glyph,
+// tab included, is wider); trailing whitespace hangs, so it never wraps a line.
 function measureLines(pre, width, wrapped, pitch) {
   const style = getComputedStyle(pre)
   canvas ??= document.createElement('canvas').getContext('2d')
@@ -159,9 +143,8 @@ function measureLines(pre, width, wrapped, pitch) {
   return { rows, toggles }
 }
 
-// The gutter row of the line at the top of the code of the viewer holding
-// `el`, with its scroller and that scroller's top edge; null where it shows
-// no lines.
+// The gutter row at the top of the code of the viewer holding `el`, with its
+// scroller and that scroller's top edge; null where it shows no lines.
 function topSourceRow(el) {
   const scroller = el.closest(VIEWERS)?.querySelector('.bundle-source-code-wrap')
   const rows = scroller?.querySelectorAll('.bundle-source-lineno-row')
@@ -176,8 +159,7 @@ function topSourceRow(el) {
   return { scroller, row: rows[low], edge }
 }
 
-// The line at the top of a viewer's code, to put back in place once its
-// lines rewrap: returns the function that does.
+// Returns a function putting the top line back in place once lines rewrap.
 export function keepSourceLine(toggle) {
   const top = topSourceRow(toggle)
   if (!top) return () => {}
@@ -188,8 +170,7 @@ export function keepSourceLine(toggle) {
   }
 }
 
-// The number of the line at the top of the code of the viewer holding `el`,
-// for another viewer to open the file at; null where it shows no lines.
+// The top line's number, for another viewer to open the file at; null for none.
 export function topSourceLine(el) {
   const line = Number(topSourceRow(el)?.row.dataset.line)
   return line > 0 ? line : null

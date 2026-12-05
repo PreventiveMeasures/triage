@@ -1,7 +1,5 @@
-// `<sidebar-delete-current>` — the sidebar's `Delete current` button, for
-// the bundles view's bundle or else the open report, disabled with neither
-// (followed through the autorun, without a sidebar repaint). The click
-// bubbles to sidebar.js's delegate, which deletes.
+// `<sidebar-delete-current>`: Delete current, for the bundles view's bundle or
+// else the open report, disabled with neither. The click bubbles to sidebar.js.
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 

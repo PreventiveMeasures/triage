@@ -1,21 +1,6 @@
-// A team's Dependencies tab (workspace-content.js), its sub-tabs (TABS) at
-// /team/<slug>/dependencies[/<tab>]: the open pull requests whose versions
-// want reviews, in the order picked (SORTS), each version listed under one
-// of those reviewing it alike, dimmed under the rest, red where it lacks a
-// review made in another (standings), each card linking to review them
-// together (pull-dependency-review.js); every version they add wanting one;
-// what each default branch locks wanting one; and the reviews published to
-// the team (dependency-review-list.js). Repositories not held are read in
-// one request (GET /api/teams/:id/dependencies), each as its lines come, its
-// pull requests' dependencies seeded into pull-dependencies.js and its line
-// counts into npm-delta.js; held a while (KEEP_MS), shown as they were while
-// read again, and read anew once a review is set anew. Those not held at all
-// shown first as the server kept them from its last read of them for the
-// reader, however old, said so, while read again. Where Stasis still
-// builds a stasis.config.json a review holds to, a pull request awaiting it
-// is asked again alone, a default branch read again sooner; once built, a
-// version only a lockfile locks is marked (!). Each list shows those
-// reviewed already first, those marked last (prioritized).
+// A team's Dependencies tab (workspace-content.js): the versions its open pull
+// requests and default branches want reviewed, and the reviews published to it.
+// Repositories not held are read in one streamed request, then held KEEP_MS.
 import { html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { StateElement } from '@rray/frontend/state-element'
@@ -65,10 +50,8 @@ const TELLING = { status: 'loading', until: Number.POSITIVE_INFINITY }
 // whose branch isn't told is): the team's read tells only those, not drafts (http.ts).
 const ontoDefault = (item, defaultBranch) => !defaultBranch || typeof item.base !== 'string' || item.base === defaultBranch
 const toldOf = (item, defaultBranch) => ontoDefault(item, defaultBranch) && item.draft !== true
-// A pull request's dependencies as the team's read told them, else still to
-// be told; one awaiting a Stasis build, or whose versions' reviews changed
-// (`stale`, staleReviews), asked again alone, but while the team's read is
-// to tell it (`told`).
+// A pull request's dependencies as the team's read told them; one awaiting a
+// Stasis build or whose reviews changed is asked again alone, unless `told`.
 function pullEntry(repoId, number, told = false) {
   const held = heldPullDependencies(repoId, number, true)
   return !told && (held?.pending || held?.stale) ? pullDependencies(repoId, number, true, { background: true }) : held ?? TELLING
@@ -115,14 +98,9 @@ globalThis.addEventListener?.('dependency-review-changed', () => {
   changed()
 })
 
-// Team `team`'s repositories `repoIds`, each as held, else asked, all those
-// not held or grown old in one read (readTeam): `{ status }`, 'loading',
-// then 'ready' with its default branch's dependencies (`branch`, null where
-// no review is in effect for the reader), its open `pulls` (with `error`
-// where not all were read) and those still to be told (`telling`), or
-// 'error'; one grown old shown as it was while read again (`refreshing`), as
-// is one not held but kept by the server, from when it was read (`kept`),
-// asked for where any is not held, but once a review is set anew.
+// Each of `repoIds` as held, those not held or grown old asked in one read:
+// 'loading', then 'ready' (`branch` null where no review is in effect) or
+// 'error'; one grown old shown as it was meanwhile (`refreshing`).
 function teamRepositories(team, repoIds) {
   const data = sessionHeld()
   const asked = []
@@ -144,10 +122,8 @@ function teamRepositories(team, repoIds) {
   return entries
 }
 
-// Repositories `asked` read in one request (only `repoIds` where given), each
-// held as its lines tell it, as the server kept it first where asked
-// (`kept`) and none is held of it; those the server's time left asked again,
-// `resumes` times at most, nothing kept asked for.
+// Repositories `asked` read in one request, each held as its lines tell it;
+// those the server's time left asked again, `resumes` times at most.
 function readTeam(team, asked, repoIds, resumes, kept = false) {
   // Each one's entry as this read last held it, those it told all of left out.
   const current = new Map(asked.map(repoId => [repoId, held.get(repoId)]))
@@ -204,9 +180,8 @@ function readTeam(team, asked, repoIds, resumes, kept = false) {
 const failedRead = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
 const unreviewed = () => ({ status: 'ready', until: Date.now() + KEEP_MS, branch: null })
 
-// A repository's default branch's dependencies (`branch`, checked) and open
-// pull requests as a line tells them, held ready; and those of the pull
-// requests the team's read tells (`told`).
+// A line's default branch and open pull requests as an entry held ready, and
+// the numbers of those the team's read tells (`told`).
 function readyOf(branch, pulls) {
   const items = (Array.isArray(pulls?.items) ? pulls.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0)
   const defaultBranch = typeof pulls?.defaultBranch === 'string' && pulls.defaultBranch ? pulls.defaultBranch : null
@@ -215,10 +190,8 @@ function readyOf(branch, pulls) {
     told: new Set(items.filter(item => readsDependencies(item) && toldOf(item, defaultBranch)).map(item => item.number)) }
 }
 
-// What repository line `line` tells of one held as `entry`, given to `hold`:
-// no review in effect, or why it couldn't be read; its default branch's
-// dependencies and open pull requests; or some of their dependencies,
-// seeded (seedPullDependencies). Its line counts seeded first, lest rows ask.
+// What a repository line tells of one held as `entry`, given to `hold`. Its line
+// counts are seeded first, lest rows ask for them.
 function toldLine(line, entry, hold) {
   knowGithubUsers(line)
   if (Array.isArray(line.deltas)) seedNpmDeltas(line.deltas)
@@ -237,11 +210,8 @@ function toldLine(line, entry, hold) {
     hold(telling(entry, new Set([...entry.telling].filter(number => !line.dependencies.has(number)))))
   }
 }
-// What a line the server kept of a repository (`kept`, when it was read)
-// tells, given to `hold`: its default branch's dependencies, open pull
-// requests and theirs, as told then, shown while the read tells them anew
-// (`refreshing`); its pull requests' held already old (seedPullDependencies).
-// One that can't be read shows nothing.
+// A line the server kept from an earlier read (`kept`, when), shown while the
+// read tells it anew (`refreshing`); one that can't be read shows nothing.
 function keptLine(line, hold) {
   let branch
   try { branch = checked(line.branch) } catch { return }
@@ -322,15 +292,9 @@ const reviewedThere = (pkg, review) => ({ passed: 'passes', baseline: 'needs non
 const counting = pkg => new Map((pkg.reviewers ?? []).flatMap(one => one.passes ? [[`+${one.login.toLowerCase()}`, one]]
   : one.status === 'reject' ? [[`-${one.login.toLowerCase()}`, one]] : []))
 
-// How each version stands under each pull request wanting it, by its key,
-// then the pull request's name (`involved` the pull requests each is among
-// the versions of). One holding reviews of it but lacking one made in
-// another's comments (which count there alone): `lacks`, `{ login, status,
-// pulls }` each; a review published to the team is never lacked, the
-// server telling where it counts. Of the rest, those reviewed alike have one
-// list it, with the fewest reviews left; the others tell it `under` that
-// one. One holding none tells it under the one listing it with most
-// reviews, else under the one holding most of those lacking some.
+// How each version stands under each pull request wanting it, by key then pull
+// name: `lacks` the comment reviews made elsewhere that it lacks; else, of those
+// reviewed alike, one lists it and the others tell it `under` that one.
 function standings(wanting, involved) {
   const wanted = new Map()
   for (const pull of wanting) {
@@ -374,10 +338,8 @@ function standings(wanting, involved) {
   return stood
 }
 
-// Whether the reader's reviews to copy of `entry` are all of versions among
-// `versions` (those its card lists dimmed, under another), where the server
-// tells which they are of: posted there, they would but repeat what the
-// other one is to tell.
+// Whether the reader's reviews to copy are all of `versions` (listed dimmed,
+// under another pull request), so posting them would only repeat that one's.
 const copiesOnly = (entry, versions) => {
   const of = entry.formattedVersions ?? []
   const dimmed = new Set(versions.map(versionKey))
@@ -393,13 +355,8 @@ const prioritized = (items, of = item => item) => items.toSorted((a, b) => rank(
 // The first of `names`, and how many more there are.
 const few = (names, more = names.length - 1) => `${names[0]}${more > 0 ? ` +${more}` : ''}`
 
-// A version's row tooltip: its name and version whole, patched tagged; where
-// it is from other than npm's registry; its patch's hash and file; its
-// review; the pull request listing it (`under`); the reviews it lacks; the
-// lines it changes where its row shows them (`delta`: npm-delta.js
-// npmDeltaTip); the pull requests adding or holding it (`involved`, `{ name,
-// adds, pkg, review }` each), the one it is listed under (`here`) marked; and
-// who reviews it, by the pull request where only its comments' reviews count.
+// A version's row tooltip: its facts and review, the pull requests adding or
+// holding it (`involved`, `here` marked), and who reviews it.
 function versionTip(pkg, review, { under, lacks, involved, here, delta }) {
   const stance = reviewState(pkg, review)
   const facts = [pkg.source !== 'registry' && pkg.from ? ['From', pkg.from] : null,
@@ -434,16 +391,9 @@ function versionTip(pkg, review, { under, lacks, involved, here, delta }) {
   </div>`
 }
 
-// A version as a row, its tooltip versionTip: its icon, name and version,
-// opening its review where the reader can review it (against reviewBase, a
-// patched one as its patch read of `repoId` at `head`), else its page; `!`
-// where only a lockfile asks for it; its review; its line counts where it
-// wants reviews (npm-delta.js), told in its tooltip rather than one of their
-// own; its row red where it `lacks` reviews others hold; the pull requests
-// reviewing it in their comments (`elsewhere`), the one listing it
-// (`under`), and those adding it besides (`adders`: all of them, those
-// `lacking` reviews red). A bundle's Overview lists its versions
-// so too (bundle-dependency-review.js).
+// A version as a row, opening its review where the reader can review it (a
+// patched one read of `repoId` at `head`), else its page; red where it `lacks`
+// reviews. bundle-dependency-review.js lists versions so too.
 export function versionRow(pkg, review, { others = [], adders = false, elsewhere = [], under = null, lacks = [], lacking = [], involved = [], here = null,
   repoId = null, head = null } = {}) {
   const npm = pkg.source === 'registry' && pkg.version
@@ -474,9 +424,7 @@ export function versionRow(pkg, review, { others = [], adders = false, elsewhere
 }
 
 // How far Stasis is with what the stasis.config.json files of `answers`
-// (`[repoId, answer]` each) reach: each build once, by repository, file and
-// commit, done where any answer tells it made; an answer telling none, its
-// head's alone. Shown by Stasis's mark, a bar and the count.
+// (`[repoId, answer]` each) reach: each build counted once, done where any says so.
 function stasisProgress(answers) {
   const builds = new Map()
   for (const [repoId, answer] of answers) {
@@ -577,16 +525,9 @@ class TeamDependencies extends StateElement {
     clearInterval(this._reviewsTimer)
   }
 
-  // Asks which of the versions its pull requests list had reviews counting
-  // for its team's repositories published or revoked since it last asked,
-  // the server's time each answer tells (fetchTeamReviewChanges), its first
-  // answer's time less REVIEWS_BEFORE_MS, while its page is seen; and makes
-  // those pull requests stale, for each to be asked again alone (pullEntry).
-  // Each pull request's versions are those it listed while shown
-  // (`_watched`), a version that passed since, which its answer lists no
-  // more, still asked of, lest its review revoked be missed; asked as many
-  // as REVIEWS_ASKED_TOGETHER a request, its time moved on once all are told,
-  // to the earliest they tell.
+  // Asks, while the page is seen, which listed versions had reviews published or
+  // revoked since it last asked, and makes their pull requests stale. Versions
+  // listed once stay watched (`_watched`), lest a review revoked be missed.
   async _askReviews() {
     const csrfToken = state.managedSession?.csrfToken, team = this.team
     if (!team || !csrfToken || this._askingReviews || globalThis.document?.hidden) return
@@ -595,7 +536,7 @@ class TeamDependencies extends StateElement {
     const watched = this._watched.versions
     const listed = (this._listed ?? []).filter(({ entry }) => entry.status === 'ready').map(pull => {
       const key = `${pull.repo.repoId}#${pull.item.number}`
-      const versions = watched.get(key) ?? watched.set(key, new Set()).get(key)
+      const versions = entryOf(watched, key, () => new Set())
       for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) if (pkg.version) versions.add(`${pkg.name}@${pkg.version}`)
       return { pull, versions }
     })
@@ -633,8 +574,8 @@ class TeamDependencies extends StateElement {
     void managedHistory.navigate(route)
   }
 
-  // Rows of `items`, all where as many as `upTo`, else `folded` till the rest
-  // are asked for, under `key`; those listed under other pull requests (`same`) dimmed.
+  // Rows of `items`: all up to `upTo`, else `folded` till opened under `key`;
+  // those listed under other pull requests (`same`) dimmed.
   rows(key, items, row, [upTo, folded] = SHOWN_VERSIONS, same = false) {
     if (items.length === 0) return nothing
     const open = this._open.has(key), shown = items.length > upTo ? folded : items.length
@@ -663,9 +604,8 @@ class TeamDependencies extends StateElement {
     const entries = teamRepositories(this.team, repos.map(repo => repo.repoId))
     const reads = repos.map((repo, at) => ({ repo, read: entries[at] }))
     const reviewed = reads.filter(({ read }) => read.status === 'ready' && read.branch)
-    // Each pull request's as the team's read told it; those into other
-    // branches (`into`) and drafts hidden but where asked for, then read
-    // alone, as the team's read tells none.
+    // Pull requests into other branches and drafts show only where asked for,
+    // then read alone, as the team's read tells none.
     const every = state.teamDependenciesAllBranches === true
     const drafts = state.teamDependenciesDrafts === true
     const listing = reviewed.flatMap(({ repo, read }) => read.pulls.items.filter(readsDependencies).map(item => ({ repo, read, item, onto: ontoDefault(item, read.pulls.defaultBranch) })))
@@ -676,11 +616,8 @@ class TeamDependencies extends StateElement {
       : [{ repo, item, ...onto ? {} : { into: item.base }, entry: pullDependencies(repo.repoId, item.number, true, { background: true }) }])
     // Those shown, for reviews changed since to make those listing their versions stale (_askReviews).
     this._listed = pulls
-    // Each pull request's versions wanting reviews, how many in all
-    // (`size`), how many reviews they still want (`left`), and the other
-    // versions its lockfiles lock wanting them (`others`, mostly its base's),
-    // one into another branch left out where it adds none and its comments
-    // review none; those adding fewest first, as Versions takes them.
+    // Each pull request's versions wanting reviews (`size`), the reviews they
+    // still want (`left`), and others its lockfiles lock (`others`), fewest first.
     const wanting = pulls.filter(({ entry }) => entry.status === 'ready' && entry.review).map(pull => {
       const { review } = pull.entry
       const wanted = addedVersions(pull.entry).versions.filter(pkg => ['wanted', 'unsupported'].includes(reviewOf(pkg, review)) || passedByComments(pkg, review))
@@ -693,8 +630,8 @@ class TeamDependencies extends StateElement {
     // The repositories with more open pull requests than read, and those not all read (a failure).
     const unchecked = reviewed.filter(({ read }) => read.pulls.more && !read.pulls.error)
     const unread = reviewed.filter(({ read }) => read.pulls.error)
-    // Each version wanting reviews by the pull requests adding it, as each
-    // tells it (`told`), and the first told its patch's file (`patched`).
+    // Each version wanting reviews by the pull requests adding it, as each tells
+    // it (`told`), and the first to tell its patch's file (`patched`).
     const adding = new Map()
     for (const pull of wanting) {
       for (const pkg of pull.wanted) {
@@ -718,8 +655,7 @@ class TeamDependencies extends StateElement {
       const { count } = unreviewedVersions(read.branch), failed = reviewFailures(read.branch)
       return count > 0 || failed || read.branch.pending ? [{ repo, read, count: count + (failed?.count ?? 0) }] : []
     })
-    // The pull requests each version is among, by its key: adding it, else
-    // locking it otherwise wanting reviews, with it as it is there.
+    // The pull requests each version is among, by its key, adding it or not.
     const involved = new Map()
     for (const pull of pulls.filter(({ entry }) => entry.status === 'ready' && entry.review)) {
       for (const [adds, versions] of [[true, addedVersions(pull.entry).versions], [false, unreviewedVersions(pull.entry).versions]]) {
@@ -733,8 +669,7 @@ class TeamDependencies extends StateElement {
     const owners = new Set(reads.filter(({ read }) => read.status !== 'ready' || read.branch).map(({ repo }) => repo.name.split('/')[0]))
     const shorten = owners.size === 1 ? name => name.slice(name.indexOf('/') + 1) : name => name
     const named = pull => shorten(pullName(pull))
-    // The pull requests a version is among, as its tooltip names them; and
-    // those but `pull` reviewing it in their comments.
+    // The pull requests a version is among; those but `pull` reviewing it in comments.
     const among = pkg => [...involved.get(versionKey(pkg))?.values() ?? []]
       .map(({ pull, pkg: theirs, adds }) => ({ name: named(pull), adds, pkg: theirs, review: pull.entry.review }))
     const elsewhere = (pkg, pull = null) => [...involved.get(versionKey(pkg))?.values() ?? []]
@@ -746,9 +681,8 @@ class TeamDependencies extends StateElement {
       return { under: under && named(under), lacks: lacks.map(one => ({ login: one.login, status: one.status, where: one.pulls.map(named) })) }
     }
     const naming = { elsewhere, named, shorten, among, standing }
-    // Each pull request's card in the order picked: the versions it lists, how
-    // many lack reviews, and those others list (`same`); set apart
-    // (`covered`) where it adds none but those and nothing fails it.
+    // Each card: the versions it lists, those others list (`same`), and whether
+    // it is set apart (`covered`), adding only those with nothing failing.
     const cards = sorted.map(pull => {
       const same = prioritized(pull.wanted.filter(pkg => standing(pkg, pull).under))
       const listed = prioritized(pull.wanted.filter(pkg => !same.includes(pkg)))
@@ -763,15 +697,12 @@ class TeamDependencies extends StateElement {
     const tab = tabs.some(([kind]) => kind === picked) ? picked : 'pulls'
     this._shown = tab
     const counts = { pulls: wanting.length, versions: adding.size, branch: branches.reduce((sum, { count }) => sum + count, 0) }
-    // What the line above the lists says first: when what it shows as kept
-    // was read, while read again; else that it is read, or how far Stasis is.
+    // When what is shown as kept was read, else that it is read, or how far Stasis is.
     const status = keptAt === null ? reading ? html`<p class="team-deps-quiet" role="status">Reading pull requests…</p>`
       : building ? stasisProgress([...pulls.map(({ repo, entry }) => [repo.repoId, entry]), ...reviewed.map(({ repo, read }) => [repo.repoId, read.branch])]) : nothing
       : html`<p class="team-deps-quiet" role="status" data-tooltip=${`As read ${new Date(keptAt).toLocaleString('en-US')}`}>Shown as read ${ago(keptAt)};
         reading pull requests again…</p>`
-    // Above each sub-tab's lists but Reviews', one line, there whatever it
-    // says lest what is under it move: reading and failures, the red rows'
-    // key, and the order.
+    // The bar above the lists stays whatever it says, lest what is under it move.
     return html`<div class="team-deps">
       ${dialogTabs({ tabs: tabs.map(([id, label]) => ({ id, label: html`${label}${counts[id] == null || busy && counts[id] === 0 ? nothing
         : html`<span class="team-deps-tab-n">${counts[id].toLocaleString('en-US')}</span>`}` })), current: tab, prefix: 'team-deps', select: kind => this.pick(kind) })}
@@ -806,12 +737,9 @@ class TeamDependencies extends StateElement {
     </div>`
   }
 
-  // The pull requests wanting reviews (`cards`), in the order picked: each
-  // card its own versions (lacking reviews red), then those others list,
-  // dimmed, and the reader's reviews to copy (dependency-review-copy.js),
-  // but where they are only of those dimmed, reviewed under another
-  // (copiesOnly). Those adding only versions others list come after, each
-  // its head alone till opened.
+  // The pull requests wanting reviews, in the order picked, each card's own
+  // versions then those others list, dimmed. Those adding only the latter come
+  // after, each its head alone till opened.
   renderPulls(cards, adding, reading, unchecked, { elsewhere, named, among, standing }, { others: othersHidden = false, drafts: draftsHidden = false } = {}) {
     if (cards.length === 0) {
       return reading ? nothing : html`<p class="workspace-content-empty">No open pull request${unchecked ? ' checked' : ''}${othersHidden ? ' into a default branch' : ''} wants its dependencies reviewed.${
@@ -827,7 +755,7 @@ class TeamDependencies extends StateElement {
       const others = unreviewedVersions(pull.entry)
       const href = `https://github.com/${pull.repo.name}/pull/${pull.item.number}`
       const opened = !covered || this._open.has(`${key}:covered`)
-      // Its versions reviewed together where one is left to its reader, as that page lists only those (or one past those it lists may be).
+      // Reviewed together where one is left to its reader, as that page lists only those.
       const reviewable = reviewableVersions(pull.entry)
       const together = reviewable.length > 0 && (reviewable.some(pkg => !pkg.yours) || addedVersions(pull.entry).more)
         ? managedRouteForIds({ view: 'workspace-dependencies', teamId: this.team, pullReview: { repoId: pull.repo.repoId, number: pull.item.number } }, state.managedTeams) : null
@@ -863,8 +791,7 @@ class TeamDependencies extends StateElement {
   }
 
   // Every version the pull requests add wanting reviews, once, as the pull
-  // request listing it tells it, else the one holding most reviews of it;
-  // marked where every one adding it marks it.
+  // request listing it tells it, else the one holding most reviews of it.
   renderVersions(adding, reading, { elsewhere, named, among, standing }) {
     if (adding.size === 0) return reading ? nothing : html`<p class="workspace-content-empty">No version an open pull request adds wants a review.</p>`
     const versions = [...adding.values()].map(({ pulls, told, patched }) => {

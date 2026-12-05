@@ -1,8 +1,6 @@
-// `<severity-mode-switch>` — the findings toolbar's Corrected / Original
-// toggle for `state.severityMode`, the lens every severity is displayed,
-// counted, sorted and filtered through (`displayedSeverity` in format.js).
-// One chip is always active. Light DOM, for toolbar.css; a click emits
-// `severity-mode-change`, which events.js persists and full-renders.
+// `<severity-mode-switch>`: the findings toolbar's Corrected / Original toggle
+// for `state.severityMode` (format.js `displayedSeverity`), one chip always
+// active. Light DOM, for toolbar.css; a click emits `severity-mode-change`.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { StateElement, html } from '@rray/frontend/state-element'

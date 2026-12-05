@@ -1,30 +1,10 @@
-// The shared styled tooltip: one fixed-position element on <body> (escaping
-// any view's `overflow: hidden`), repositioned per show and driven by a
-// target's `[data-tooltip]`. Instant and in-app, where a native `title=`
-// reads as a webpage's (delayed, OS chrome).
+// The shared styled tooltip: one fixed-position popover on <body>, driven by a
+// target's `[data-tooltip]` and `data-tooltip-*` details. A shadow root installs
+// its own listener, as events don't cross the boundary with their target.
 //
-// installGlobalTooltipListener covers the light DOM; a shadow root installs
-// its own listener (installShadowTooltipListener), since events don't cross
-// the boundary with their original target. A listener's `gate` can veto a
-// show (the sidebar's, for a label that isn't truncated); its `placement` is
-// 'cursor' (below the cursor, clamped to the viewport — in-column rows),
-// 'right' (beside the element's right edge, centered: the sidebar's
-// left-pinned rows) or 'right-start' (aligned to its top), and a target can
-// override it with `data-tooltip-placement`.
-//
-// What a target can add to its text:
-//   - `prepareTooltip(el)`, a function filling in `data-tooltip-*` once the
-//     hover delay has run out, for details too costly to compute per hover;
-//   - `data-tooltip-icon` (`commit`), a built-in icon before the text;
-//   - `tooltipContent`, a lit template shown in place of the text (Compare's
-//     advisories, Socket scores), `data-tooltip` still marking the target;
-//     content in it that redraws once shown (a version's line counts
-//     arriving: npm-delta.js) dispatches a bubbling `tooltip-content-change`,
-//     so the tooltip is placed again by the size it grew or shrank to;
-//   - `data-tooltip-commit-info` (bundleCommitTooltip in
-//     bundle-origin-links.js): the tags pointing at `data-tooltip-commit`,
-//     then its subject, author and date.
-
+// A target may add `prepareTooltip(el)`, filling in details once the hover delay
+// ends, or a lit `tooltipContent` shown in place of the text, which dispatches a
+// bubbling `tooltip-content-change` as it redraws, so the tooltip is placed again.
 import { render } from 'lit'
 import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, GITHUB_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { trustedHTML } from './trusted-types.js'
@@ -32,9 +12,8 @@ import { bundleCommitHash } from '../../common/bundle-commit.js'
 
 const TEXT_ICONS = { commit: COMMIT_ICON_SVG }
 
-// The tooltip ignores the pointer, so it cannot scroll: a commit with many
-// tags (a monorepo's packages) shows the first few and counts the rest. The
-// Overview lists them all.
+// The tooltip ignores the pointer, so it cannot scroll: a commit with many tags
+// shows the first few and counts the rest.
 const MAX_TOOLTIP_TAGS = 8
 
 function readCommitInfo(value) {
@@ -106,11 +85,7 @@ let currentAnchor = null
 let showTimer = null
 let pendingTarget = null
 
-// Last known cursor position — captured by the passive mousemove
-// listener below. The default 'cursor' placement anchors to this so
-// the popup follows the cursor's location at the moment the show
-// fires (after the SHOW_DELAY_MS hover delay), not the element's
-// geometry.
+// The cursor's position as the show fires, which 'cursor' placement anchors to.
 let lastClientX = 0
 let lastClientY = 0
 let lifecycleInstalled = false
@@ -131,12 +106,9 @@ function installTooltipLifecycle() {
 }
 
 const SHOW_DELAY_MS = 100
-// Vertical offset between the cursor and the top of the tooltip.
 // Just enough to clear the cursor sprite without feeling detached.
 const CURSOR_GAP_PX = 14
-// Horizontal gap from the element's right edge in 'right' placement.
 const RIGHT_GAP_PX = 8
-// Margin reserved between the tooltip and each viewport edge.
 const VIEWPORT_MARGIN_PX = 8
 
 // The shown tooltip `node` placed by its anchor (showTooltip), inside the viewport.
@@ -146,13 +118,10 @@ function place(node, { left: anchorLeft, top: anchorTop, placement }) {
   node.style.left = '0px'
   node.style.top = '0px'
   node.style.transform = 'none'
-  // Both placements must keep long repository paths inside the viewport.
   const maxLeft = window.innerWidth - node.offsetWidth - VIEWPORT_MARGIN_PX
   const left = Math.max(VIEWPORT_MARGIN_PX, Math.min(anchorLeft, maxLeft))
   node.style.left = `${Math.round(left)}px`
   // Measure height at the final horizontal position, after long paths wrap.
-  // Preserve the requested alignment, moving inward only when it would hide
-  // content above/below the viewport.
   const height = node.offsetHeight
   const preferredTop = placement === 'right' ? anchorTop - height / 2 : anchorTop
   const maxTop = window.innerHeight - height - VIEWPORT_MARGIN_PX
@@ -185,10 +154,8 @@ export function showTooltip(el, { placement = 'cursor' } = {}) {
   const rich = el.tooltipContent ?? null
   const content = rich ?? JSON.stringify([text, textIcon, repo, commit, commitInfo, bundle, stats, built, packageName, ecosystem, version, files, loc, size])
   if (!text) { hideTooltip(); return }
-  // Some compound controls (for example the language bar) keep one
-  // tooltip owner while changing its text as the pointer crosses child
-  // segments. Reuse the visible node in that case instead of hiding and
-  // re-showing it for every child.
+  // A compound control (the language bar) keeps one owner while its text changes
+  // across child segments: keep the node shown rather than re-show it each time.
   if (currentTarget === el && currentContent === content) return
   currentAnchor = null
   node.textContent = textIcon || rich ? '' : text
@@ -265,18 +232,15 @@ export function hideTooltip(root) {
   pendingTarget = null
   if (tipEl) {
     tipEl.classList.remove('visible')
-    // Close the popover as well: an open-but-invisible one still matches
-    // `:popover-open`, which other code reads as "a popover is up" (the
-    // links preview's Escape in events.js; review r4099015016).
+    // An open-but-invisible popover still matches `:popover-open`, which other
+    // code reads as "a popover is up" (the links preview's Escape in events.js).
     if (typeof tipEl.hidePopover === 'function' && tipEl.matches(':popover-open')) tipEl.hidePopover()
   }
   currentTarget = null
   currentAnchor = null
 }
 
-// Pluggable show predicate. Called pre-display; return false to
-// suppress (e.g., sidebar's truncation gate). Default: always show.
-// `placement` is forwarded to `showTooltip` when the timer fires.
+// `gate(el)` returning false suppresses the show (the sidebar's truncation gate).
 export function scheduleTooltip(el, { gate, placement } = {}) {
   installTooltipLifecycle()
   const eligible = () => el.isConnected !== false
@@ -295,24 +259,12 @@ export function scheduleTooltip(el, { gate, placement } = {}) {
   }, SHOW_DELAY_MS)
 }
 
-// The same wiring, scoped to one shadow root. `closest` stops at the
-// boundary and the document-level handler sees the host rather than
-// the element inside it, so a component that wants the shared tooltip
-// has to listen for itself — this is that listener, so each one
-// doesn't write it again.
-//
-// Idempotent per root: components re-render and reconnect, and the
-// call sites are lifecycle hooks that run more than once.
+// Idempotent per root: the call sites are lifecycle hooks that run repeatedly.
 const shadowInstalled = new WeakSet()
 
-// The tooltip owner for an event, walking the composed path up to (and
-// not past) the listening root.
-//
-// Why not `closest` on `e.target`: these roots NEST — a repository picker
-// can sit inside a managed page. An option's event reaches the page's
-// listener retargeted to the picker host, which has no `data-tooltip`.
-// The composed path still holds the option label, so both listeners
-// resolve the same owner instead of the outer listener hiding its tooltip.
+// The tooltip owner on the composed path up to the listening root. Not
+// `closest` on `e.target`: roots nest, and an outer listener sees the inner
+// host, so it would hide the inner one's tooltip.
 function tooltipOwner(e, root) {
   for (const node of e.composedPath()) {
     if (node === root) break
@@ -333,8 +285,7 @@ export function installShadowTooltipListener(root, options) {
     scheduleTooltip(el, options)
   })
   root.addEventListener('mouseout', (e) => {
-    // Moving WITHIN the element that owns the tooltip (button → its
-    // svg) is not leaving it; mouseout bubbles from every child.
+    // Moving within the owner (button → its svg) is not leaving it.
     const from = tooltipOwner(e, root)
     const to = e.relatedTarget?.closest?.('[data-tooltip]') ?? null
     if (from && from === to) return
@@ -352,9 +303,7 @@ export const installPageTooltips = root => installShadowTooltipListener(root, {
   gate: target => !Object.hasOwn(target.dataset, 'tooltipTruncated') || target.scrollWidth > target.clientWidth,
 })
 
-// Document-level handler — wires once at boot, covers every
-// light-DOM `[data-tooltip]` element. Shadow-DOM consumers attach
-// their own listeners (`closest` can't cross shadow boundaries).
+// The light DOM's listener, wired once at boot.
 let globalInstalled = false
 export function installGlobalTooltipListener() {
   if (globalInstalled) return

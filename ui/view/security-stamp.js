@@ -1,8 +1,6 @@
 // What the security lens stamps across: links files' duplicates, and each App
-// finding's `revalidateInputs` — in the stamped rows, and in the rows the
-// finding index or managed workspace returns, including App rows that cite a
-// stamped finding from a report that is not loaded. Same rule as the managed
-// server's permission filter (common/security-links.js).
+// finding's `revalidateInputs` in the stamped rows and those `knownRows` returns.
+// Same rule as the managed server's permission filter (common/security-links.js).
 import { duplicatesOf, reportRowsCitingFindingIds, reportRowsForFindingIds } from '#client/index.js'
 import { revalidationLinks, securityLinks } from '../../common/security-links.js'
 

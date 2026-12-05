@@ -1,12 +1,6 @@
-// `<triage-selector>` — the In progress / Fixed / Invalid / Deleted /
-// Ignored bucket buttons of the findings toolbar, the graph topbar and the
-// Packages / Repositories toolbars, switching `state.shownTriage` (which the
-// highlight follows through the autorun). `counts` come from the parent's
-// filter pipeline; an empty bucket shows only while it is the active one,
-// so it can always be clicked out of. `states` picks the buckets (all five
-// by default). `variant` marks the host `graph2-triage-selector` or
-// `packages-triage-selector`, which events.js routes on (the graph's
-// tears its canvas down).
+// `<triage-selector>`: the triage bucket buttons switching `state.shownTriage`;
+// an empty bucket shows only while active, so it can be clicked out of.
+// `variant` marks the host with a class events.js routes on.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { StateElement, html } from '@rray/frontend/state-element'
@@ -62,13 +56,12 @@ class TriageSelector extends StateElement {
       const n = this.counts[s] ?? 0
       const active = state.shownTriage === s
       if (n === 0 && !active) return nothing
-      const label = labelFor(s)
       return html`<button
         type="button"
         class=${classMap({ 'triage-state-btn': true, [`triage-state-${s}`]: true, active })}
         data-triage-show=${s}
         aria-pressed=${String(active)}
-      ><span>${label}</span><span class="n">${n}</span></button>`
+      ><span>${labelFor(s)}</span><span class="n">${n}</span></button>`
     })}`
   }
 }

@@ -1,10 +1,6 @@
-// `<slide-triage-tabs>` — the Invalid / Deleted bucket tabs in the header
-// of the Packages / Repositories detail slides. `kind` picks the state
-// slice the autorun reads (`state.packageSlideTriage` /
-// `state.repositorySlideTriage`); a click dispatches `slide-triage-toggle`
-// with `kind` + bucket and events.js writes that slice. Renders nothing
-// when no bucket has findings or is selected. `counts` is
-// `{ invalid, deleted }`.
+// `<slide-triage-tabs>`: the Invalid / Deleted tabs of the Packages /
+// Repositories detail slides, reading the state slice `kind` picks; a click
+// emits `slide-triage-toggle`. `counts` is `{ invalid, deleted }`.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
@@ -30,8 +26,7 @@ class SlideTriageTabs extends ToolbarControl {
   constructor() {
     super()
     this.counts = {}
-    // No default: a host missing `kind` warns (kindConfig) rather than
-    // silently reading one of the slices.
+    // No default: a host missing `kind` warns (kindConfig) rather than reading a slice.
     this.kind = ''
   }
 

@@ -1,23 +1,17 @@
-// How views keep what they ask the server: copies and diffs worked out for
-// a comparison (pretty-source.js, rename-diff.js, type-only.js,
-// bundle-comparison.js), the last few kept, a failure that may pass asked
-// again a while after; and a session's answers (heldAnswers).
+// How views keep what they ask the server: the last few answers kept, and a
+// failure that may pass asked again a while after.
 
-// Whether asking again for what failed with `status` may succeed.
 export const retryable = status => !(status >= 400 && status < 500 && status !== 429)
 
-// How long a failure that may pass waits to be asked again, `tries` the
-// failures in a row before it: twice as long each time.
+// Twice as long after each failure in a row, up to five minutes.
 export const retryWait = tries => Math.min(5_000 * 2 ** tries, 5 * 60_000)
 
 // `fn` called after `ms`, holding no Node process open.
 export const later = (ms, fn) => setTimeout(fn, ms)?.unref?.()
 
-// A failure as kept: what it says, and whether asking again may succeed.
 export const failureOf = err => ({ status: 'error', message: err?.message ?? String(err), retry: retryable(err?.status) })
 
-// A request a session that changed aborted: what it was for is asked again
-// under the new one, on its view's render.
+// A request aborted as the session changed, asked again on its view's next render.
 export const aborted = err => err?.name === 'AbortError'
 
 // `map`'s entries past `kept`, the least recent `done` ones dropped.
@@ -28,8 +22,7 @@ export function evict(map, kept, done) {
   }
 }
 
-// `map`'s entry for `key` made its most recent, made anew (`make(was)`)
-// where `stale(was)`, as one not kept is; then evicted past `kept`.
+// `map`'s entry for `key` moved to most recent, made anew where `stale(was)`.
 export function touch(map, key, kept, done, make, stale = was => !was) {
   let entry = map.get(key)
   map.delete(key)
@@ -39,8 +32,7 @@ export function touch(map, key, kept, done, make, stale = was => !was) {
   return entry
 }
 
-// Runs `work` with at most `max` running at once, the rest waiting their
-// turn in the order asked.
+// At most `max` works running at once, the rest waiting in order.
 export function limiter(max) {
   let running = 0
   const turns = []
@@ -72,9 +64,8 @@ export function teller(ms) {
   }
 }
 
-// Failures in a row by what failed: one that may pass (`retry`) is
-// `drop`ped once due, where it is still what is kept, its view (`notify()`)
-// told then to ask again; one that came, or failed for good, forgets them.
+// Failures in a row by key: one that may pass (`retry`) is `drop`ped once due
+// and its view (`notify()`) told to ask again; success or a final failure resets.
 export function retrier() {
   const failures = new Map()
   return (key, retry, drop, notify) => {
@@ -91,13 +82,9 @@ export function retrier() {
 export const KEEP_MS = 2 * 60_000
 const RETRY_MS = 30_000
 
-// A session's answers, by key, as an Overview fact shows them, held for that
-// session and role alone (`state.managedSession`), as are the facts whose
-// details are `opened`.
-// `ask(key, fetch, read)` gives what is held, asked of `fetch()` again once
-// older than KEEP_MS, or RETRY_MS after a failure, shown as it was meanwhile
-// (`refresh` added to it): 'loading', then 'ready' with `read(answer)`, or
-// 'error' with its `error`. `changed` is told as one comes.
+// A session's answers by key, held for that session and role alone, as are the
+// `opened` keys. `ask` reads again past KEEP_MS (RETRY_MS after a failure),
+// showing what it held meanwhile; `changed` is told as an answer comes.
 export function heldAnswers(state) {
   let keptFor = null
   const answers = {
@@ -113,8 +100,7 @@ export function heldAnswers(state) {
       }
       return answers.held
     },
-    // `next` held for `key` in place of `was`, none for null, unless
-    // something else has been since; told where it is.
+    // `next` (none for null) replaces `was`, unless something else has since.
     settle(key, was, next) {
       if (answers.held.get(key) !== was) return
       if (next) answers.held.set(key, next)

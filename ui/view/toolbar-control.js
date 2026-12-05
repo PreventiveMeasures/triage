@@ -1,7 +1,6 @@
-// Base of the toolbar's filter controls: a StateElement rendering to light
-// DOM, so toolbar.css styles it directly; its host is the `role="group"`
-// where `groupLabel` names one; and its events bubble, composed, to the
-// listeners events.js holds on `report`.
+// Base of the toolbar's filter controls: light DOM, for toolbar.css; a
+// `role="group"` host where `groupLabel` names one; events that bubble,
+// composed, to events.js's listeners on `report`.
 import { StateElement } from '@rray/frontend/state-element'
 import { ensureHostAria } from './host-aria.js'
 
