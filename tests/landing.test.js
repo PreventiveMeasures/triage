@@ -245,6 +245,39 @@ test('managed landing links a team\'s tabs, its findings the main one, Dependenc
   assert.doesNotMatch(managedText(), /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /u)
 })
 
+test('managed landing shows each team\'s progress under its name, the parts it counts any of, and all teams\' over the cards', () => {
+  const progress = (inprogress, fixed, issues, pulls) => ({ inprogress, fixed, issues: { open: issues[0], closed: issues[1] }, pulls: { open: pulls[0], merged: pulls[1] } })
+  const teams = [
+    { id: 'busy', name: 'Busy', reports: ['a', 'b'] },
+    { id: 'quiet', name: 'Quiet', reports: ['a'] },
+    { id: 'issues', name: 'Issues alone', reports: ['a'] },
+    { id: 'unread', name: 'Unread', reports: ['a'] },
+  ]
+  // Each card's progress, its parts apart as its style sets them: a dot between.
+  const text = markup => markup.replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()
+  const lines = () => managedText().split('<div class="managed-team-card"').slice(1)
+    .map(card => [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1],
+      (/<p class="managed-team-progress">([\s\S]*?)<\/p>/u.exec(card)?.[1] ?? '').split('</span>').map(text).filter(Boolean).join(' · ')])
+  const tiles = () => [...managedText().matchAll(/<div class="managed-progress-tile"><dt>([^<]*)<\/dt><dd>([^<]*)<\/dd><\/div>/gu)].map(([, label, count]) => `${label} ${count}`)
+  updateManagedLanding({ serverMode: 'managed', session, teams })
+  assert.deepEqual(lines().map(([, line]) => line), ['', '', '', ''], 'none till progress is read')
+  assert.deepEqual(tiles(), [])
+  updateManagedLanding({ serverMode: 'managed', session, teams, progress: {
+    teams: new Map([['busy', progress(3, 1200, [2, 0], [1, 4])], ['quiet', progress(0, 0, [0, 0], [0, 0])], ['issues', progress(0, 0, [0, 5], [0, 0])]]),
+    total: progress(3, 1200, [2, 5], [1, 4]),
+  } })
+  assert.deepEqual(lines(), [
+    ['Busy', '3 in progress · 1,200 fixed · Issues 2 open, 0 closed · PRs 1 open, 4 merged'],
+    ['Quiet', ''],
+    ['Issues alone', 'Issues 0 open, 5 closed'],
+    ['Unread', ''],
+  ])
+  assert.match(managedText(), /<dl class="managed-progress-totals"[^>]*>[\s\S]*<nav class="managed-team-list"/u, 'the totals sit over the cards')
+  assert.deepEqual(tiles(), ['In progress 3', 'Fixed 1,200', 'Open issues 2', 'Closed issues 5', 'Open PRs 1', 'Merged PRs 4'])
+  updateManagedLanding({ serverMode: 'managed', session, teams: [], progress: { teams: new Map(), total: progress(1, 0, [0, 0], [0, 0]) } })
+  assert.deepEqual(tiles(), [], 'no totals without a team to show')
+})
+
 test('workspace quick links omit empty workspaces and retain bundle-only workspaces', () => {
   const workspaces = [
     { id: 'empty', name: 'Empty workspace', reports: [], bundles: [] },

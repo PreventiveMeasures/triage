@@ -252,6 +252,22 @@ export async function lookupFixes(config: ManagedConfig, db: ManagedDb, snapshot
   })
 }
 
+// The status each of `urls` naming a workspace repository's issue or pull
+// request had when GitHub was last read for it (lookupFixes), by its cache
+// key, so that one item linked by several URLs or teams is one; GitHub is not
+// asked, and an item never read is left out. Only the status is told, never
+// a title or description.
+export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly (string | null)[]): Promise<Map<string, { kind: GithubFixRef['kind']; status: GithubFixStatus }>> {
+  const allowed = allowedRepositories(snapshot)
+  const kinds = new Map<string, GithubFixRef['kind']>()
+  for (const ref of urls.map(parseGithubFixUrl)) {
+    const repo = ref && allowed.get(ref.repo.toLowerCase())
+    if (ref && repo) kinds.set(`${repo.repoId}:${ref.kind}:${ref.number}`, ref.kind)
+  }
+  const cached = await db.listGithubMetadata([...kinds.keys()])
+  return new Map(cached.map(entry => [entry.key, { kind: kinds.get(entry.key)!, status: entry.status }]))
+}
+
 export function storedFixUrls(fixes: string[]): string[] {
   return [...new Set(fixes.filter(fix => parseGithubFixUrl(fix)))].toSorted()
 }

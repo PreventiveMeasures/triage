@@ -223,6 +223,37 @@
 
 .managed-team-name { overflow-wrap: anywhere; font-size: .9375rem; font-weight: 600; }
 
+/* Its progress, under its name: muted, its counts in the text's ink, a dot
+   between its parts. */
+.managed-team-progress {
+  margin: 0;
+  color: var(--muted);
+  font-size: .75rem; line-height: 1.4;
+
+  & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  & span + span::before { content: ' · '; }
+}
+
+/* All teams' progress, over their cards: a tile each count. */
+.managed-progress-totals {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem;
+  margin: 0 0 1rem;
+}
+
+.managed-progress-tile {
+  display: flex; flex-direction: column; gap: .3rem;
+  min-width: 0;
+  padding: .75rem .875rem;
+  background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--ui-radius, 8px);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+
+  & dt { overflow: hidden; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+  & dd { margin: 0; color: var(--text); font-size: 1.375rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+}
+
 /* Its links but its main button sit above that button's reach. */
 .managed-team-repositories,
 .managed-team-links { position: relative; z-index: 1; }

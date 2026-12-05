@@ -272,6 +272,8 @@
     & .managed-team-card:active:has(:is(.managed-team-link, .managed-team-repositories):active):not(:disabled) {
       box-shadow: var(--w95-raised);
     }
+    /* A total sits sunk into the window, as a field does. */
+    & .managed-progress-tile { border: 0; background: #fff; color: #000; box-shadow: var(--w95-sunken); }
     /* The default button: a black ring inside its bevel. */
     & :is(.drop-prompt-action, .npm-review-primary, .managed-team-findings) {
       box-shadow: var(--w95-default);

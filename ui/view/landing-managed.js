@@ -19,6 +19,33 @@ const cardLink = (className, href, content, repo = nothing) => href
 
 const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
 
+// A team's progress (fetchTeamProgress), a line under its name: its findings
+// In progress and Fixed, then the GitHub issues and pull requests linked to
+// them, each part where it counts any; none where none does.
+function teamProgressTemplate(progress) {
+  if (!progress) return nothing
+  const { inprogress, fixed, issues, pulls } = progress
+  const n = count => html`<b>${count.toLocaleString()}</b>`
+  const parts = [
+    inprogress > 0 ? html`<span>${n(inprogress)} in progress</span>` : null,
+    fixed > 0 ? html`<span>${n(fixed)} fixed</span>` : null,
+    issues.open + issues.closed > 0 ? html`<span>Issues ${n(issues.open)} open, ${n(issues.closed)} closed</span>` : null,
+    pulls.open + pulls.merged > 0 ? html`<span>PRs ${n(pulls.open)} open, ${n(pulls.merged)} merged</span>` : null,
+  ].filter(Boolean)
+  return parts.length > 0 ? html`<p class="managed-team-progress">${parts}</p>` : nothing
+}
+
+// All teams' progress, over their cards: each count a tile, every finding and
+// item once however many teams share it.
+function progressTotalsTemplate(total) {
+  if (!total) return nothing
+  const tiles = [['In progress', total.inprogress], ['Fixed', total.fixed], ['Open issues', total.issues.open], ['Closed issues', total.issues.closed],
+    ['Open PRs', total.pulls.open], ['Merged PRs', total.pulls.merged]]
+  return html`<dl class="managed-progress-totals" aria-label="Across your teams">
+    ${tiles.map(([label, count]) => html`<div class="managed-progress-tile"><dt>${label}</dt><dd>${count.toLocaleString()}</dd></div>`)}
+  </dl>`
+}
+
 const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
 
 // A team's page, by its URL, where the catalog's slugs name it; a public
@@ -55,11 +82,11 @@ function teamLinks(team, session) {
   }
 }
 
-// A team's card: its name, over the repositories it covers; its lists and
-// its tools, each a column of the two where it has both; then its main
-// button, its findings, counted where its catalog counts them, opened from
-// anywhere on the card but its other links.
-function teamCardTemplate(team, teams, session) {
+// A team's card: its name, over the repositories it covers and its progress
+// where it was read; its lists and its tools, each a column of the two where
+// it has both; then its main button, its findings, counted where its catalog
+// counts them, opened from anywhere on the card but its other links.
+function teamCardTemplate(team, teams, session, progress) {
   const { lists, tools } = teamLinks(team, session)
   const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
     teamPageHref(team, teams, link.page), html`${appMarkup(link.icon)}<span>${link.label}</span>${countPill(link.count)}`))}</div>` : nothing
@@ -68,6 +95,7 @@ function teamCardTemplate(team, teams, session) {
     <div class="managed-team-copy">
       <strong class="managed-team-name">${team.name}</strong>
       ${teamRepositoriesTemplate(team, teams, session)}
+      ${teamProgressTemplate(progress)}
     </div>
     ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
     ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${CHEVRON}`)}
@@ -75,7 +103,7 @@ function teamCardTemplate(team, teams, session) {
 }
 
 export function updateManagedLanding(options) {
-  const { serverMode, session, sessionPending = false, teamsPending = false, teams = [], alternateMode = 'local', onSwitchMode } = options
+  const { serverMode, session, sessionPending = false, teamsPending = false, teams = [], progress = null, alternateMode = 'local', onSwitchMode } = options
   const landing = document.querySelector('#drop-zone')
   const slot = landing?.querySelector('.managed-landing')
   if (!slot) return
@@ -127,8 +155,9 @@ export function updateManagedLanding(options) {
         : 'Reports shared with your teams will appear here.'}</p>
     </div>
     ${nonemptyTeams.length > 0 ? html`
+      ${progressTotalsTemplate(progress?.total)}
       <nav class="managed-team-list" aria-label="Teams">
-        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session))}
+        ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session, progress?.teams.get(team.id)))}
       </nav>
     ` : html`<p class="managed-landing-empty">No team reports are available yet.</p>`}
     <nav class="managed-content-links" aria-label="Content and activity">
