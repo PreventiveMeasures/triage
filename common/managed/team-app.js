@@ -82,10 +82,9 @@ export function managedReportConfirmedDefaultOffered(filename, data) {
 
 const lister = map => id => [...map.get(id) ?? []]
 
-// The workspace's reports as a view holds them (ui/view/ingest.js), with the
-// duplicates its links name. A report that opens as an App view on its own
-// (switched by a manager, or by its own rows) stamps each of its findings
-// `_opensAsApp`, so its team counts none of them as holding it off Confirmed.
+// The workspace's reports as a view holds them (ui/view/ingest.js), with their
+// links' duplicates. A report opening as an App view on its own stamps its
+// findings `_opensAsApp`, so none of them holds its team off Confirmed.
 function viewReports(workspace) {
   const duplicates = new Map(), indices = [], linked = new Map(), reports = []
   collectDuplicates(workspace.links ?? [], duplicates)

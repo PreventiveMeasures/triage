@@ -1,9 +1,8 @@
 import { isManagedUiMode } from './state.ts'
 import { managedWorkspace } from './managed/workspace.js'
-// OPFS-wide index of links files, behind the Links view and the finding
-// card's "Duplicates:" row. Links files are few and tiny, so the id index is
-// rebuilt whenever they change rather than pruned. A file's cached kind is
-// only a scheduling hint: every file's bytes are verified once per page load.
+// OPFS-wide index of links files. They are few and tiny, so the id index is
+// rebuilt on change rather than pruned. A file's cached kind is only a
+// scheduling hint: every file's bytes are verified once per page load.
 
 import { LINKS_KIND, collectDuplicates, countLinkedIds, parseLinkedFindings } from './linked-findings.js'
 import { listFiles, onFileMutated, readFile } from './storage.js'

@@ -113,9 +113,7 @@ export interface DependencyRisk {
   created?: string
   gap?: number
   // For one nothing imports, the version its spec installs (registry.js
-  // npmPublicFacts): its package's latest beside it, when it was published,
-  // whether it has install scripts, and whether that was since the version
-  // compared with (`new`).
+  // npmPublicFacts); `new` if published since the compared version.
   installs?: { version: string; latest: string | null; published: string | null; scripts: boolean; new: boolean }
   // Where its package was looked up and npm has none of it for anyone.
   missing?: true

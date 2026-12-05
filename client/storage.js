@@ -480,10 +480,9 @@ export async function deleteFile(name) {
 const BUNDLE_META_FILE = '_meta.json'
 const BUNDLE_INDEX_SUFFIX = '.index-v1'
 
-// Bundle identity is its integrity, separate from the report filename namespace.
-// A delete notifies as soon as the bytes disappear, then again once metadata
-// settles: readers must invalidate snapshots before a slow index write finishes,
-// while pickers need the final list even when index cleanup fails.
+// Keyed by integrity. A delete notifies once the bytes are gone, then again when
+// metadata settles: readers must drop snapshots before a slow index write ends,
+// while pickers need the final list even if index cleanup fails.
 const bundleChangeListeners = new Set()
 export function onBundleMutated(cb) {
   bundleChangeListeners.add(cb)

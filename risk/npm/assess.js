@@ -91,10 +91,9 @@ const summaryOf = kept => { const { files: _, ...summary } = kept; return summar
 // Each costs npm a request or two; the rest are left as they are.
 const MAX_TOLD_DEPENDENCIES = 100
 
-// Added registry dependencies with their package's facts (new-dependency.js
-// npmAddedDependency), skipping the caller's `owned` packages: tier, `month`,
-// `uncounted`, `created`/`gap`, `installs` for unused ones, and `missing`.
-// Four workers; all stop once one fails.
+// Added registry dependencies but the caller's `owned` ones, with their package's
+// facts (new-dependency.js npmAddedDependency). Four workers; all stop once one
+// fails.
 async function addedDependencies(added, published, context, owned, unusedKeys = new Set()) {
   const told = [...added]
   const asked = told.flatMap((row, at) => row.opens ? [at] : [])
@@ -138,9 +137,9 @@ export async function npmMalware(name, version, { cache, packument, now = Date.n
   return malware
 }
 
-// A version's assessment as JSON: findings (malware and deprecation first), `files`
-// (unless false) and `dependencies`, against `oldVersion` (true to pick one). `osv`
-// false keeps a private name from OSV. Throws NpmRiskError, its `code` saying why.
+// A version's assessment as JSON, against `oldVersion` (true to pick one). A
+// version npm removed is told by its malware alone; `osv` false keeps a private
+// name from OSV. Throws NpmRiskError, its `code` saying why.
 export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false, files = true } = {}) {
   const context = { cache, packument, tarball, now, signal }
   const facts = await npmPackageFacts(name, version, oldVersion, context)

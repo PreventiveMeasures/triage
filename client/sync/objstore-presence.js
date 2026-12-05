@@ -1194,9 +1194,8 @@ export async function deleteBundleFromRemote(workspaceId, integrity) {
 }
 
 // ── Objstore recovery ──────────────────────────────────────────────
-// Re-check each object in a fresh DB listing: restore lost bytes from a
-// matching local copy and reconcile differing reports. Row status: good |
-// updated | uploaded | differs | reuploaded | failed | check-failed | missing.
+// Re-checks each object in a fresh DB listing: restores lost bytes from a
+// matching local copy and reconciles differing reports.
 export async function recheckRemoteStorage(workspaceId, { onList, onItem } = {}) {
   const entry = await connectedEntry(workspaceId)
   requireKeys(entry)

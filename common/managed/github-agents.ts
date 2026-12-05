@@ -1,7 +1,6 @@
-// Agents by their GitHub accounts (ids where known: a login can be several
-// accounts', as Copilot's is), the names their commits carry where GitHub names
-// no account, and the addresses they co-author by (Codex and Cursor commit as their user).
-// `prefix` and `fingerprint` tell an app agent's branches and pull requests.
+// Agents by GitHub account (ids where known: Copilot's login is several accounts'),
+// commit names where GitHub names no account, co-author addresses (Codex and Cursor
+// commit as their user), and the `prefix`/`fingerprint` marking app agents' work.
 export interface GithubAgentAccount { id?: number; logins: readonly string[] }
 export interface GithubAgent { name: string; mark?: 'anthropic' | 'openai' | 'github-copilot'; avatar?: string; accounts: readonly GithubAgentAccount[]; names: readonly string[]
   emails?: readonly string[]; prefix?: string; fingerprint?: string }

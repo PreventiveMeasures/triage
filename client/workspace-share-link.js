@@ -1,7 +1,6 @@
 // Workspace share links: id, name and 32-byte private key, password-encrypted
-// and base64url-encoded into `#share=…`. The wire is `{ v:1, n, k }`, plus
-// `i` when the id isn't the one derived from the key (sync needs both sides
-// to share the id).
+// into `#share=…` as `{ v:1, n, k }`, plus `i` when the id isn't the one derived
+// from the key (sync needs both sides to share the id).
 
 import { decodeUtf8, encodeUtf8 } from '../common/utf8.js'
 import {

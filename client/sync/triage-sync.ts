@@ -35,23 +35,9 @@ let saveTriage!: () => Promise<unknown>
 let getSecureItem!: (key: string) => string | null
 let setSecureItem!: (key: string, value: string) => Promise<void>
 
-// Triage sync: per-workspace changesets on a signed, encrypted revision
-// chain. `notify()`, called at the tail of saveTriage, is the only mutation
-// hook. Each session holds `baseState` (last server-acknowledged) and
-// `localState` (base + unsynced edits); the wire carries only changesets,
-// `{ id: entry | null }` with null dropping the id.
-//
-//   → workspace-save       { workspaceTag, base, keyframe?, nonce, ciphertext, signature }
-//   → workspace-subscribe  { workspaceTag, from, signature }
-//   ← workspace-subscribed { workspaceTag }  (only now do broadcasts reach us)
-//   ← workspace-save-ack   { workspaceTag, base, id }
-//   ← workspace-state      { workspaceTag, revisions: [{ base, id, keyframe, nonce, ciphertext, signature }] }
-//
-// `workspaceTag` is the Ed25519 public key derived from the workspace's key
-// and id; only key holders can sign saves. A signed `keyframe` save carries
-// full state and roots `from=null` catch-ups. One request is in flight per
-// session; every ack or chain rebases the unsynced overlay onto the new base,
-// and a chain arriving with a save pending re-sends it against the new base.
+// Triage sync: per-workspace changesets (`{ id: entry | null }`, null drops the
+// id) on a signed, encrypted revision chain. `notify()`, at the tail of
+// saveTriage, is the only mutation hook.
 
 // ─────────── types ───────────
 
@@ -62,22 +48,22 @@ type PendingSave = {
   keyframe: boolean
 }
 
-// One workspace's per-tab sync state. All session mutations happen
-// on the singleton entries in the `sessions` map; handlers that
-// await across boundaries `sessionIsLive(session)` before mutating
-// world state.
+// One workspace's per-tab sync state, mutated only on its `sessions` map entry;
+// handlers that await re-check `sessionIsLive(session)` before mutating.
 type Session = {
   workspaceId: string
+  // Ed25519 public key derived from the workspace's key and id: only key
+  // holders can sign saves.
   workspaceTag: string | null
   signingKey: CryptoKey | null
   verifyingKey: Uint8Array<ArrayBuffer> | null
   ids: Set<string>
   baseRevision: string | null
-  // IDs authenticated and incorporated into this base, including complete
-  // catch-ups and our acknowledged saves. Delayed duplicates have no protocol
-  // expiry, so retain them through reconnects; resetting the base or closing
-  // the workspace releases them. Only IDs are retained, never revision bodies.
+  // Revision IDs authenticated into this base (catch-ups and acked saves).
+  // Delayed duplicates have no protocol expiry, so these survive reconnects
+  // until the base is reset or the workspace closed.
   appliedRevisions: Set<string>
+  // Last server-acknowledged state; `localState` is it plus unsynced edits.
   baseState: TriageStateMap
   // Distinguishes an acknowledged empty baseline from a first-time sync.
   // Keep this knowledge when recovery resets the revision cursor.
@@ -93,10 +79,9 @@ type Session = {
   subscribed: boolean
   subscribeAcked: boolean
   resyncAttempted: boolean
-  // One full-state-push reset per recovery cycle after a `stale-base` error
-  // whose catch-up failed to clear `pending`; the next one is terminal.
-  // Re-armed on ack, applied chains and reconnects, NOT by `dismissError`
-  // (bounds a hostile relay's amplification).
+  // One keyframe reset per cycle when catch-up fails to clear a `stale-base`;
+  // the next is terminal. Re-armed on ack, applied chain or reconnect, NOT by
+  // `dismissError`, bounding a hostile relay's amplification.
   staleResetAttempted: boolean
   consecutiveFailures: number
   error: string | null
@@ -246,11 +231,8 @@ function emitStatusIfChanged(): void {
 }
 
 // ─────────── auth-proxy (e.g. Cloudflare Access) detection ───────────
-//
-// A login proxy redirecting every reconnect looks like a silent outage.
-// After the connection stays in trouble for a while, probe the relay origin;
-// a hit latches `proxyAuthRequired` (a "reload to sign in" prompt) until the
-// connection recovers.
+// A login proxy redirecting every reconnect looks like a silent outage: after
+// sustained trouble, probe the relay origin and latch `proxyAuthRequired`.
 let proxyAuthInitialDelayMs = 6_000
 let proxyAuthReprobeMs = 30_000
 let proxyAuthProbeTimer: ReturnType<typeof setTimeout> | null = null
@@ -485,10 +467,9 @@ function send(msg: unknown): boolean {
   return transport.send(msg as object)
 }
 
-// In SSE mode, saves go to the REST save plane (an in-band SSE POST reopens
-// the stream), its answer fed through the normal message path. The 401
-// new-workspace gate or a transport error falls back in-band, which is
-// idempotent: a committed save replays to a duplicate-id ack.
+// In SSE mode saves go over REST (an in-band SSE POST reopens the stream). A 401
+// new-workspace gate or transport error falls back in-band, which is idempotent:
+// a committed save replays to a duplicate-id ack.
 function dispatchSave(session: Session, wireMsg: { [k: string]: unknown }): void {
   if (!transport.isSse()) { send(wireMsg); return }
   const generation = session.generation
@@ -682,11 +663,9 @@ function trySendSave(session: Session): void {
   })()
 }
 
-// Each revision must continue from the current base, verify its signature,
-// match its content address and decrypt; the first that fails stops the
-// apply (false). Earlier revisions keep their effect, but the cursor never
-// passes an unauthenticated one; `handleChain` owns recovery. Verification
-// failures make the next save a keyframe, healing peers that applied it.
+// Stops (false) at the first revision that fails to chain, verify or decrypt;
+// earlier ones keep their effect, but the cursor never passes an unauthenticated
+// one. A failure makes the next save a keyframe, healing peers that applied it.
 async function applyChainToBase(session: Session, revisions: WireRevision[], isCurrent: () => boolean, knownRevisions: ReadonlySet<string>): Promise<boolean> {
   for (const rev of revisions) {
     if (!rev || typeof rev !== 'object') continue
@@ -758,10 +737,9 @@ async function applyChainToBase(session: Session, revisions: WireRevision[], isC
   return true
 }
 
-// Replays the user's overlay (local wins) on the new baseState. The caller
-// must capture it BEFORE mutating baseState: computed afterwards it would
-// discard every remote change. `decisions` apply the user's 'imported'
-// conflict picks.
+// Replays the overlay (local wins, but for `decisions`' 'imported' picks) on the
+// new baseState. Capture it BEFORE mutating baseState: computed afterwards it
+// would discard every remote change.
 async function applyOverlayAndPersist(
   session: Session,
   overlay: Changeset,
@@ -1031,10 +1009,9 @@ function handleSaveError(session: Session, wire: WireMessage): void {
     armBusyRetry(session)
     return
   }
-  // `stale-base` with `pending` still armed: the preceding catch-up was empty
-  // (chain gone) or didn't apply (rebuilt past our base). Reset to a keyframe
-  // push from base=null, keeping baseState as the merge baseline. Safe even if
-  // misdiagnosed: the server only roots a null-base save on an empty chain.
+  // The catch-up before this `stale-base` didn't clear `pending` (chain gone or
+  // rebuilt past our base): push a keyframe from base=null. Safe even if
+  // misdiagnosed, as the server only roots a null-base save on an empty chain.
   if (reason === 'stale-base' && !session.staleResetAttempted) {
     session.staleResetAttempted = true
     console.warn('Triage sync: stale-base catch-up did not apply (server chain gone or rebuilt past our base); full state push')
@@ -1286,10 +1263,9 @@ export const triageSync = {
     for (const session of sessions.values()) trySendSave(session)
   },
 
-  // objstore never subscribes itself: it opens a workspace only with this
-  // token, proof of the backing sync subscribe (null for an unknown
-  // workspace). `resources` is the inventory from the NEXT subscribe ack; an
-  // open session re-subscribes so it is current.
+  // objstore never subscribes itself; this token proves the backing sync
+  // subscribe (null for an unknown workspace). `resources` comes from the NEXT
+  // subscribe ack, so an open session re-subscribes to make it current.
   ensureSubscription(workspaceId: string): { workspaceId: string; workspaceTag: string | null; resources: Promise<object[]> } | null {
     const existed = sessions.has(workspaceId)
     triageSync.openSession(workspaceId)

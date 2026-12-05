@@ -151,10 +151,9 @@ function entriesOf(text) {
 
 const collapsed = path => path.replaceAll(/\/+/gu, '/').replace(/^\//u, '')
 
-// The files an `exports` or `imports` target names: itself, or for a pattern
-// each file matching with the same text at every `*` (for a bare `./*`, only
-// extensionless non-prose names). Text with a `/` either side can fold into
-// the pattern's own slashes (`pkg//` reaching `lib/.txt` via `./lib/*.txt`).
+// Files an `exports`/`imports` pattern names: the same text at every `*` (for a
+// bare `./*`, only extensionless non-prose names), which can fold into the
+// pattern's own slashes (`pkg//` reaching `lib/.txt` via `./lib/*.txt`).
 function exported(names, root, dir, target, pattern) {
   const path = urlJoined(root, dir, target)
   if (path === null || !pattern || !path.includes('*')) return [path]
@@ -220,11 +219,9 @@ const manifestsOf = files => [...files].filter(([path]) => /(?:^|\/)package\.jso
 // Popular packages have 4 patterns at most; past this, every file counts as loaded.
 const MAX_PATTERNS = 64
 
-// Files node runs as JavaScript though their names say otherwise: reached
-// from the package's entry points or by any relative or self-named path a
-// script writes out whole as a string, as `require` (anything but JSON and
-// addons) or `import` (extensionless names) would run them, on a case-folding
-// filesystem too. Built paths (`'./x' + '.txt'`) aren't followed.
+// Files node runs as JavaScript whatever their names: reached from entry points or
+// a whole-string path a script writes, as `require` (all but JSON and addons) or
+// `import` (extensionless) would, case-folded too; built paths aren't followed.
 const loadedByVersion = new WeakMap()
 export function npmLoadedScripts(version) {
   let loaded = loadedByVersion.get(keyOf(version))

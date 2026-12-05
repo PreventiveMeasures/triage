@@ -1,6 +1,5 @@
-// The localStorage keys holding user metadata or secrets, sealed under the
-// passkey vault when it is enabled (triage and reports have their own
-// envelopes). Reads are synchronous from a cache hydrated after unlock;
+// localStorage keys holding user metadata or secrets, sealed under the passkey
+// vault when enabled. Reads are synchronous from a cache hydrated after unlock;
 // writes update the cache, then persist asynchronously.
 
 import { decodeUtf8, encodeUtf8 } from '../common/utf8.js'

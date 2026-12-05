@@ -21,10 +21,9 @@ export function sameRepoSlug(a, b) {
   return typeof a === 'string' && typeof b === 'string' && a !== '' && a.toLowerCase() === b.toLowerCase()
 }
 
-// The commit a report read its repository at, stamped on its findings
-// as `_repoCommit`, but only while `github` (the repo its links resolve
-// against) is the one the report names: it says nothing about a repo
-// typed in later or assigned in its place.
+// The commit a report read its repository at (`_repoCommit`), only while
+// `github`, the repo its links resolve against, is the one the report names:
+// it says nothing of a repo typed in later or assigned in its place.
 export function reportCommit(data, github) {
   return sameRepoSlug(github, reportRepoGithub(data)) ? repoCommit(data?.repo) : ''
 }

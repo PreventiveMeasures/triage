@@ -5,10 +5,9 @@ import { MANAGED_PAGES } from '../../common/managed/routes.js'
 import { unpackTeamReport } from '../../common/managed/finding-values.js'
 // Managed-mode client, loaded lazily to stay out of the main view bundle.
 
-// GET /api/auth/session → the signed-in user + CSRF token, or null signed out;
-// `fallback` on a transient failure. While an admin views as another user, it
-// is that user's, with the admin as `viewer`. `sent` resolves to the session
-// GET /api/config sent (null signed out); this asks when it is unreadable.
+// The signed-in user + CSRF token, null signed out, or `fallback` on a transient
+// failure; an admin viewing as another user gets theirs, with `viewer` set.
+// `sent` is the session /api/config already sent; fetched only if unreadable.
 export async function probeSession({ fallback = null, sent } = {}) {
   const preloaded = getPublicShare() || getPreviewRole() !== null ? undefined : await sent
   if (preloaded === null) return null
@@ -46,10 +45,9 @@ function sessionFrom(body) {
   }
 }
 
-// The server's App classification of a team's published workspace: App teams
-// open collapsed to their findings. A team none of whose reports open in App
-// mode alone (`appReports: 0`) collapses too, to its `findings`; a mixed one
-// stays expanded. An unknown one is left out (expanded); a malformed count too.
+// The server's App classification of a team's workspace. App teams open
+// collapsed, as do teams with `appReports: 0` (to their `findings`); mixed
+// teams, and unknown ones (null), stay expanded.
 function teamApp(app) {
   const count = key => Number.isSafeInteger(app?.[key]) && app[key] >= 0
   if (app?.appMode === false) return { appMode: false, ...count('appReports') && { appReports: app.appReports }, ...count('findings') && { findings: app.findings } }
@@ -275,11 +273,9 @@ export async function deleteReportComment(reportId, commentId, version, csrfToke
   } catch { return 0 }
 }
 
-// POST /api/reports/<id>/triage → push locally-changed triage entries
-// (`{ <findingId>: entry | null }`; null clears the server's row), sending the
-// double-submit CSRF token the server requires for mutations. Resolves with
-// the HTTP status — 0 on a network failure — so the caller can tell a batch
-// the server refused as sent (4xx) from one that may land on a retry.
+// Pushes changed triage entries (`{ <findingId>: entry | null }`, null clears
+// the server's row). Resolves with the HTTP status, 0 on network failure, so the
+// caller can tell a refused batch (4xx) from one that may land on a retry.
 export async function pushReportTriage(id, entries, csrfToken, teamId) {
   try {
     const res = await managedFetch(`/api/reports/${encodeURIComponent(id)}/triage${teamQuery(teamId)}`, {

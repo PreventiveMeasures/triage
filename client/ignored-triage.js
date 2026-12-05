@@ -42,10 +42,9 @@ export function setFindingTriage(map, finding, target, directory) {
   }
 }
 
-// Only migrate a named report's occurrence once we have its classification.
-// Unknown/deleted reports retain their keys; another saved bucket always wins.
-// Reports with no finding under an unsettled name (unscoped, or held twice)
-// are skipped, so once all are settled a call walks nothing.
+// Migrates an occurrence only once its report is classified: unknown/deleted
+// reports keep their keys, and another saved bucket always wins. Only reports
+// under unsettled names are walked, so once all are settled a call returns at once.
 export function migrateIgnoredReports(map, reports) {
   const unsettled = new Set()
   for (const entry of map.values()) {

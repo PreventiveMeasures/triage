@@ -1,9 +1,6 @@
-// What a file's code can do beyond itself (RUNS_CODE): run strings as code or
-// other programs, reach for credentials or the whole environment, publish to
-// npm, run shell commands fetching code, or persist. Shell scripts are read whole.
-//
-// A quick read, not a parse, to make plain cases harder to miss: code built at
-// runtime (`window['ev' + 'al']`) goes unseen, so no label doesn't mean none.
+// What a file's code can do beyond itself (RUNS_CODE). A quick read, not a parse,
+// to make plain cases harder to miss: code built at runtime (`window['ev' + 'al']`)
+// goes unseen, so no label doesn't mean none. Shell scripts are read whole.
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 import { stretched } from './characters.js'
 
@@ -17,10 +14,9 @@ const FUNCTION_CALLED = String.raw`(?:${GAP}\??\.${GAP}(?:call|apply))?${GAP}(?:
 const GLOBAL_FOUND = String.raw`(?!${GAP}(?<quote>["'\u0060])\s*return\s+this\s*;?\s*\k<quote>${GAP}\))`
 // The environment, whole: not one variable of it (`process.env.HOME`).
 const ENV = String.raw`process${GAP}\.${GAP}env(?![\p{ID_Continue}$])(?!${GAP}(?:\??\.|\[))`
-// Its values read out whole (`JSON.stringify(process.env)`, Object.entries or
-// values, URLSearchParams), not handed to a program, keys listed, or entries
-// picked among (`.filter(…)`, as npm's agent finds its proxy). Matched only to
-// its `(`, so jsMatchAll still reads a copy's `{`.
+// Its values read out whole, not entries picked among (`.filter(…)`, as npm's
+// agent finds its proxy). Matched only to its `(`, so jsMatchAll still reads a
+// copy's `{`.
 const PICKED = String.raw`${GAP}\)${GAP}\??\.${GAP}(?:filter|find|findLast|some|every|reduce)(?![\p{ID_Continue}$])`
 const COPY = String.raw`(?:\{${GAP}\.\.\.${GAP})?`
 const ENV_WHOLE = String.raw`(?=JSON|Object|URLSearchParams)(?<![\p{ID_Continue}$.])(?:JSON${GAP}\.${GAP}stringify|URLSearchParams)${GAP}\((?=${GAP}${COPY}${ENV})`
@@ -92,11 +88,9 @@ const unescaped = text => text.replaceAll(ESCAPE, (escape, hex, unit, point, oct
 const REGISTRY_HOST = String.raw`registry\.(?:npmjs\.org|yarnpkg\.com)`
 const REGISTRY_URL = new RegExp(String.raw`(?:[/\\]{2}|\bhttps?:[/\\]?)(?:[^/\\?#]{0,256}@)?${REGISTRY_HOST}|^(["'\u0060])${REGISTRY_HOST}(?=\1$|[/:?#])`, 'iu')
 const URL_STRIPPED = /[\t\n\r]/gu
-// A shell command fetching or handing off code: curl/wget given a URL within
-// the same command (line continuations and quoted `;|&` included), a pipe to a
-// shell (not `bash|zsh|sh` alternatives, `||` or `\|`), powershell with
-// options, rundll32, osascript, mshta, certutil/bitsadmin downloads,
-// `/dev/tcp/`, and PowerShell running what it fetches (`irm … | iex`).
+// A shell command fetching or handing off code. curl/wget count only with a URL
+// in the same command (continuations and quoted `;|&` included); a pipe to a
+// shell, not `bash|zsh|sh` alternatives, `||` or `\|`.
 const CONTINUED = String.raw`[\\^\u0060]\r?\n`
 const ON_ITS_LINE = String.raw`(?:[^\n;|&]|${CONTINUED})`
 // PowerShell continues lines with a backtick only.

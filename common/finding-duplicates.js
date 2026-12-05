@@ -1,10 +1,9 @@
 import { effectiveSeverity, revalidateKindOf } from '@preventive/report'
 import { recordRevalidationCopies } from './revalidation-conflicts.js'
 
-// Gap-fill a derived finding only within a mergeable row. Raw report copies
-// remain intact so App and code modes can use different row partitions.
-// Provenance stays with the first copy; corrected severity keeps per-report
-// variants. Missing/null fields are gaps, never disagreements.
+// Only the derived finding is gap-filled (missing/null fields are gaps, never
+// disagreements); raw copies stay intact so App and code modes can partition
+// rows differently. These fields keep provenance and per-report variants.
 const KEEPS_ITS_OWN = new Set(['correctedSeverity', 'correctedSeverityReason', 'isApp', 'isUpstream', 'isSecurity', 'source'])
 
 // Contradictory revalidate* answers disable App mode for this loaded set.

@@ -8,10 +8,9 @@ import { HOST_TAGS, npmHostsTagged } from '../files/hosts.js'
 import { CREDENTIAL_TAGS, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
 import { npmVersionFileRisk } from './files.js'
 
-// What npm says of a version, which changes over time: deprecation, too new,
-// and low popularity. Popularity is only moderate for a known publisher
-// (few download a new package such an account starts) or for provenance in a
-// known scope, as a stolen token alone can't publish with provenance.
+// What npm says of a version, which changes over time. Popularity is only
+// moderate for a known publisher (few download its new packages) or provenance
+// in a known scope, which a stolen token alone can't publish with.
 export function npmVersionFindings({ deprecated, published, minimumReleaseAge, now, downloads, known = false, scope = null, provenance = false }) {
   const tier = downloads ? npmDownloadTier(downloads) : null
   const scoped = provenance ? scope : null

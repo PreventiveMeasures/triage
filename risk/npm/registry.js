@@ -1,13 +1,6 @@
-// What risk asks npm for, kept in the caller's `cache` (upstream's CacheStore):
-// - `npm/tarballs`, `<name>@<version>`: tarball bytes, as getTarball keeps them.
-// - `risk/npm/versions`, `<name>@<version>`: a version's facts, never changed.
-// - `risk/npm/packages`, `<name>`: deprecated, removed, taken down; an hour.
-// - `risk/npm/old-versions`, `<name>@<version>`: npmOldVersion's pick; an hour.
-// - `risk/npm/public`, `<name>`: first published, or `{ missing: true }`; an hour.
-// - `risk/npm/downloads`, `<name>`: daily counts, or `{ none: true }`; a week.
-//
-// Only the assessed package is read with the environment's npm token (for a
-// private scope). A caller may supply `packument` and `tarball` readers itself.
+// What risk asks npm for, kept in the caller's `cache` (upstream's CacheStore)
+// under `risk/npm/*`, tarballs under `npm/tarballs` as getTarball keeps them.
+// A caller may supply `packument` and `tarball` readers itself.
 import { advisories } from '@preventive/upstream/advisories.js'
 import { getTarball } from '@preventive/upstream/npm.js'
 import { getRepo } from '@preventive/upstream/package.js'
@@ -92,8 +85,8 @@ async function askNpm(url, headers, limit, what, { signal }, answered = () => {}
 const TAGGED = Symbol('npm packument')
 export const npmPackument = (document, etag) => ({ [TAGGED]: true, document, etag })
 
-// A package's whole document as npmPackument tells it, `document` null where
-// npm has none: the caller's `packument` hook where given, else risk's own.
+// The caller's `packument` hook's answer where given, else risk's own. Only the
+// assessed package (`authorized`) is read with the environment's npm token.
 async function taggedDocument(name, context, authorized, etag = null) {
   if (context.packument) {
     const answer = await context.packument(name, { authorized, signal: context.signal, ...etag === null ? {} : { etag } })

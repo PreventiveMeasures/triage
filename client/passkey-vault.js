@@ -1,7 +1,6 @@
-// Passkey vault: opt-in encryption at rest. The persisted metadata
-// (credential id, PRF salt, userId, rpId) is not secret; the session key
-// lives only in memory for the tab's lifetime. AADs bind each ciphertext to
-// its use, its slot (filename, bundle) and the vault identity.
+// Passkey vault: opt-in encryption at rest. Persisted metadata is not secret;
+// the session key lives only in memory. AADs bind each ciphertext to its use,
+// its slot (filename, bundle) and the vault identity.
 
 import { assertPasskey, deriveContentKey, hasEnvelopeMagic, importContentKey, isPasskeySupported, openEnvelope, probePrfSupport, registerPasskey, sealEnvelope } from './passkey-crypto.ts'
 import { encodeUtf8 } from '../common/utf8.js'
@@ -218,9 +217,8 @@ function friendlyPrfUnsupportedError(cause) {
   return e
 }
 
-// Registers a passkey and runs `migrate({ seal })` inside the vault lock.
-// Metadata is persisted before migrating, so a failure partway leaves an
-// unlockable vault with mixed sealed / plaintext data (both read fine)
+// Metadata is persisted before `migrate({ seal })` runs, so a failure partway
+// leaves an unlockable vault with mixed sealed/plaintext data (both read fine)
 // rather than sealed files under a discarded key.
 export function enableEncryption({ migrate, userName, rpName, signal, acknowledgeOrphan }) {
   if (!isPasskeySupported()) {

@@ -49,11 +49,9 @@ function commentNamed(comment) {
 
 export const isWorkflowPath = path => /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(path)
 
-// `{ kind, uses, … }`: `action`, or `workflow` at a job's level (`job`), with
-// its `repo`, `path`, `ref`, `pin` and the version or ref its `comment`
-// names; `local`, `self` at the commit running, `job` a reusable workflow's,
-// at the calling workflow's commit; `docker`; or `invalid`, which GitHub
-// won't run.
+// `{ kind, uses, … }`: `action`, or `workflow` at a job's level (`job`); `local`,
+// `self` at the running commit, `job` a reusable workflow at the caller's commit;
+// `docker`; or `invalid`, which GitHub won't run.
 export function readUses(text, { job = false, comment = null } = {}) {
   const uses = typeof text === 'string' ? text.trim() : ''
   if (uses.startsWith('./') || uses.startsWith('$/')) {

@@ -1,7 +1,6 @@
-// Finding deep links: `#finding=<id>&v=<hints>`. The id rides in the clear
-// (useless without the report), but the report filename and workspace id
-// are the sender's metadata, so they travel as 3-byte digest hints. A hint
-// only narrows the search: the receiver falls back to scanning local storage.
+// Finding deep links, `#finding=<id>&v=<hints>`. The id is useless without the
+// report; the report filename and workspace id are sender metadata, so they
+// travel only as 3-byte digest hints that narrow the receiver's local search.
 
 import { encodeUtf8 } from '../common/utf8.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'

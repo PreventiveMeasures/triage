@@ -1,10 +1,9 @@
-// Two texts' lines diffed as Compare draws and the server counts them (@preventive/compare's lineBlocks), and the
-// check that a diff found elsewhere (server-managed/rename-diff.ts) takes one to the other.
-//
-// Lines are numbered the way the diff numbers them: from zero, a final
-// newline ending the last line rather than starting an empty one.
+// Line diffs as Compare draws and the server counts them (@preventive/compare's
+// lineBlocks), and the check that a diff found elsewhere (server-managed/rename-diff.ts) holds.
 import { hidesMixedWhitespace, lineBlocks } from '@preventive/compare/view.js'
 
+// Lines as the diff numbers them: from zero, a final newline ending the last
+// line rather than starting an empty one.
 export function textLines(text) {
   if (text === '') return []
   const lines = text.split('\n')

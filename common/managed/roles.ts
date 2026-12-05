@@ -1,9 +1,6 @@
-// Managed-mode user roles, a linear privilege ladder, highest first:
-//   admin  — full access incl. managing other users' roles
-//   manage — owned/team content management
-//   triage — can triage findings
-//   view   — read-only
-//   none   — no access, regardless of ownership or teams
+// Managed-mode user roles, a linear privilege ladder, highest first: admin also
+// manages users' roles; manage, owned/team content; triage, findings; view is
+// read-only; none has no access, regardless of ownership or teams.
 export type Role = 'admin' | 'manage' | 'triage' | 'view' | 'none'
 
 export const ROLES: readonly Role[] = ['admin', 'manage', 'triage', 'view', 'none']

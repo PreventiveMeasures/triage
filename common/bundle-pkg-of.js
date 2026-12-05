@@ -1,10 +1,10 @@
-// A bundle path's package: `<pkg>` under `node_modules/<pkg>/` (or, for
-// Solidity, Soldeer's `dependencies/<pkg>/`), else `__own__`. pnpm's synthetic
-// `node_modules/.pnpm/<name>@<version>/` is walked past to the inner package.
-// `packageDir`, a recorded stasis package directory, takes precedence over the
-// path heuristic. The result is the package's identity, so a vendored package
-// keeps its dir (Cargo's `vendor/log` is not npm's `log`); pkgLabel names it.
+// A bundle path's package: `<pkg>` under `node_modules/<pkg>/` (for Solidity,
+// also Soldeer's `dependencies/<pkg>/`), past pnpm's `.pnpm/<name>@<version>/`,
+// else `__own__`.
 export function bundlePkgOf(path, { packageDir = null } = {}) {
+  // A recorded stasis package dir wins over the path. It is the package's
+  // identity, so a vendored one keeps its dir (Cargo's `vendor/log` isn't npm's
+  // `log`); pkgLabel names it.
   if (packageDir) {
     if (packageDir === '.') return '__own__'
     const npm = packageDir.match(/(?:^|\/)node_modules\/(@[^/]+\/[^/]+|[^/]+)$/u)
@@ -21,10 +21,9 @@ export function bundlePkgOf(path, { packageDir = null } = {}) {
   return '__own__'
 }
 
-// First-party code: own source, and named workspace modules (a recorded
-// package dir outside `node_modules/`, `dependencies/` and `vendor/`).
-// Workspace modules stay separate packages in `bundlePkgOf`, but are
-// own code even when another workspace imports them.
+// First-party code: own source and workspace modules (a recorded package dir
+// outside `node_modules/`, `dependencies/` and `vendor/`), which stay separate
+// packages in `bundlePkgOf` but are own code even when another imports them.
 export function isOwnSourcePath(path, packageDir = null) {
   return bundlePkgOf(path, { packageDir }) === '__own__'
     || Boolean(packageDir) && !/(?:^|\/)(?:node_modules|dependencies|vendor)(?:\/|$)/u.test(packageDir)

@@ -133,10 +133,9 @@ export function confirmedCoverage(groups, tabs, kindOf) {
   return covered
 }
 
-// Whether a set opens on Confirmed: Confirmed reaches something on screen,
-// and hides no finding the opening range `confMin` would show. A range
-// that shows nothing (its ruled-out rows read as 0) hides nothing Confirmed
-// would, so it doesn't hold the view on an empty list.
+// Whether a set opens on Confirmed: it reaches something on screen and hides no
+// finding the opening range `confMin` would show. A range showing nothing hides
+// nothing, so it doesn't hold the view on an empty list.
 export function confirmedIsDefault(visible, confMin, covered, kindOf) {
   const floor = effectiveFloor(visible, confMin)
   const shown = visible.filter((g) => showsAtConfidence(g, floor, kindOf))

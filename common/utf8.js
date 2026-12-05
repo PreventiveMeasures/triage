@@ -22,10 +22,9 @@ export function encodeUtf8(str) {
 // of the thresholds tried, 1 to 32.
 const ASCII_RUN = 2
 
-// UTF-8 size without encoding where possible: a Latin-1 string (which engines
-// store a byte per character) is its length plus its \x80-\xFF characters,
-// counted without allocating. Sizes text for display, so a lone surrogate
-// counts as the U+FFFD TextEncoder writes for it rather than throwing.
+// UTF-8 size without encoding where possible: a Latin-1 string (a byte per char
+// in engines) is its length plus its \x80-\xFF count. Sizes text for display, so
+// a lone surrogate counts as TextEncoder's U+FFFD rather than throwing.
 export function utf8ByteLength(str) {
   if (typeof str !== 'string') {
     throw new TypeError(`utf8ByteLength expects a string, got ${typeof str}`)

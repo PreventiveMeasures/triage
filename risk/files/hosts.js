@@ -1,7 +1,6 @@
-// The hosts a version's scripts name, and the services malicious packages
-// exfiltrate to, fetch payloads from or look the machine up with (HOST_TAGS).
-// A quick read, not a parse: hosts built at runtime (`'https://' + name`) go
-// unseen, so a version without these labels is not one that sends nothing.
+// Hosts a version's scripts name, tagging services malware uses (HOST_TAGS). A
+// quick read, not a parse: hosts built at runtime (`'https://' + name`) go
+// unseen, so no label doesn't mean nothing is sent.
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 
@@ -26,10 +25,9 @@ const GITHUB_PAGES = new Set(['issues', 'pull', 'pulls', 'blob', 'tree', 'wiki',
   'security', 'projects', 'labels', 'milestone', 'milestones', 'releases', 'tags', 'graphs', 'network', 'stargazers'])
 // Paths that name GitHub's own pages, not a repository.
 const GITHUB_OWN = new Set(['sponsors', 'orgs', 'apps', 'marketplace', 'features', 'topics', 'collections', 'settings', 'login', 'search', 'explore', 'about'])
-// A github.com URL, parsed as fetch would, is `github.com` when it's a page a
-// person reads (not release assets, `?raw`, or `.patch`/`.diff`/`.atom`).
-// Anything else can fetch repository content, so it's named
-// `github.com/owner/repo`, never taken for compare.js's allowed github.com.
+// A github.com URL is `github.com` only for a page a person reads (not release
+// assets, `?raw`, `.patch`/`.diff`/`.atom`). Anything else can fetch repository
+// content, so it's `github.com/owner/repo`, never compare.js's allowed github.com.
 const FILE_PATHS = new Set(['blob', 'tree', 'blame', 'wiki'])
 const FORMAT = /\.(?:patch|diff|atom)$/iu
 const GIT = /\.git$/iu

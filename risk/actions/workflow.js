@@ -33,10 +33,9 @@ const hasExpression = text => /\$\{\{/u.test(text)
 const OWN_REPOSITORY = /^\$\{\{\s*github\.repository\s*\}\}$/u
 const inputText = value => value == null ? '' : String(value).trim()
 
-// A checkout's ref as a reference names it: a commit in either case; HEAD,
-// the default branch, for none; `refs/heads/…` and `refs/tags/…`, a branch
-// or a tag alone; else one checkout looks for as a branch before a tag
-// (`checkout`), not a tag first as a `uses:` is.
+// A checkout's ref as a reference names it: a commit in either case, HEAD (the
+// default branch) for none. A bare name is `branchFirst`: checkout tries it as a
+// branch before a tag, unlike a `uses:` ref.
 function checkoutRef(written) {
   if (written === '') return { ref: 'HEAD' }
   if (/^[\da-f]{40}$/iu.test(written)) return { ref: written.toLowerCase() }

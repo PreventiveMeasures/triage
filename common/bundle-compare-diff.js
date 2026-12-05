@@ -6,10 +6,9 @@ import { compareTrees, treeLayout } from '@preventive/compare'
 import { bundleFileByteLength } from './bundle-sources.js'
 import { resolutionKey } from './bundle-compare-inputs.js'
 
-// Resolutions compare apart from file bytes: identical files can be wired
-// differently. One recorded on a side alone is reported only where its importer
-// is `identical` on both, as changed code gains and drops imports with it.
-// `renames`, `basePaths` and `root` name base paths as the other bundle lays them out.
+// Resolutions compare apart from bytes: identical files can be wired differently.
+// A one-sided one counts only where its importer is `identical` (changed code gains
+// and drops imports anyway). `renames`, `basePaths`, `root` map to `other`'s paths.
 export function computeResolutionDiff(base, other, renames = new Map(), basePaths = new Map(), root = null, identical = () => false) {
   const names = path => {
     const known = renames.get(path) ?? basePaths.get(path)
@@ -75,10 +74,9 @@ function metaChanges(before, after) {
 const byAbsDeltaThenKey = key => (a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a[key].localeCompare(b[key])
 const byBytesThenKey = key => (a, b) => b.bytes - a.bytes || a[key].localeCompare(b[key])
 
-// A file's content as compareTrees reads it to find renames, each kind tagged
-// apart: text as it is (a lone surrogate, which no UTF-8 holds, as U+FFFD); a
-// resource by its spelling or its digest; and one with none, by its place in
-// its list alone, so that only its path pairs it.
+// Rename-matching content for compareTrees, tagged by kind. Lone surrogates
+// become U+FFFD (no UTF-8 holds one); a file with no content keys on its list
+// position, so only its path can pair it.
 function treeData(content, at) {
   if (typeof content === 'string') return `\0text\0${content.toWellFormed()}`
   if (content?.format === 'base64') return `\0base64\0${content.data}`

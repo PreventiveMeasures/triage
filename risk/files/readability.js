@@ -55,10 +55,9 @@ export const npmUnreadable = (path, now, script = false) => Boolean(now) && now.
   && now.longest > UNREADABLE_LINE
 export const npmBecameUnreadable = (path, was, now, script = false) => Boolean(was) && was.category !== 'binary' && was.longest <= SHORT_LINES && npmUnreadable(path, now, script)
 
-// `category`: binary, map, long (some lines longer than anyone writes),
-// inline-map, minified (mostly long lines, `.min.`, or see MINIFIED_AVERAGE),
-// else utf8/ascii. Prose is readable whatever its line lengths, and inline
-// map lines count for nothing. A file node runs (`script`) is always code.
+// `category`: binary, map, long, inline-map, minified, or utf8/ascii. Prose is
+// readable whatever its line lengths, inline map lines count for nothing, and a
+// file node runs (`script`) is always code.
 export function npmFileReadability(path, text, script = false) {
   const encoding = npmTextEncoding(text)
   if (encoding.kind === 'binary') return { ...encoding, category: 'binary', longest: 0, longLines: 0, average: 0, inlineMap: 0, obfuscation: null }

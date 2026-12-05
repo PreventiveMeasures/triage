@@ -108,10 +108,9 @@ function npmNewHosts(base, other, files) {
   return [...found.values()]
 }
 
-// Whether `base`'s files (given only its `manifest`) could change the
-// findings: file findings only report what `other`'s files hold that `base`'s
-// didn't, so if no file of `other` holds anything, `base`'s don't matter. Nor
-// do its install scripts, unless a binding.gyp would add one.
+// Whether `base`'s files (given only its `manifest`) could change the findings,
+// which report only what `other`'s files add: if none of `other`'s holds anything,
+// `base`'s don't matter, nor its install scripts unless a binding.gyp adds one.
 export function npmBaseFilesTell(other, manifest) {
   if (npmInstallScripts(other.npm.manifest, other.json.sources).length > 0
     && npmInstallScripts(manifest).length !== npmInstallScripts(manifest, ['binding.gyp']).length) return true

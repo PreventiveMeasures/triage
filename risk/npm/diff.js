@@ -14,9 +14,8 @@ const same = (a, b) => a === b || (a?.format === 'digest' && b?.format === 'dige
 const treeData = (content, at) => typeof content === 'string' ? `\0text\0${content.toWellFormed()}`
   : content?.format === 'digest' ? `\0digest\0${content.digest}` : `\0none\0${at}`
 
-// A content-hashed file (`assets/index-CyWAfh-p.js`) keyed without its hash
-// (`assets/index\0.js`), or null. A hash is 8-32 base64url characters with a
-// letter and a digit or capital, unlike a word or a date. The greedy stem keeps
+// `assets/index-CyWAfh-p.js` keyed as `assets/index\0.js`, or null. A hash has a
+// letter and a digit or capital, unlike a word or a date; the greedy stem keeps
 // `vendor-react-DQ4mN2sx.js` apart from other vendor chunks.
 const HASHED_NAME = /^(.+)[-.]([\w-]{8,32})((?:\.[A-Za-z\d]+)+)$/u
 function hashedKey(path) {

@@ -1,8 +1,6 @@
-// Agents' sessions and their tasks, reconstructed from what each leaves on
-// GitHub: a task is a pull request it opened, or a commit it pushed to the
-// default branch without one. Only an artifact's own texts are read for marks,
-// never others' comments on it. An app agent names no session: its pull request
-// is a session alone, with its branch.
+// Agents' sessions and tasks, rebuilt from GitHub: a task is a pull request an
+// agent opened, or a commit it pushed to the default branch without one. Only an
+// artifact's own texts are read for marks, never others' comments on it.
 import { githubAgent } from './github-agents.ts'
 
 // 'claude', 'codex', or an app agent's id.
@@ -146,6 +144,7 @@ function artifactGroups({ pulls = [], commits = [], branches = [] }: Artifacts):
   const mark = (key: string, agents: Agent[]) => { for (const agent of agents) agentsOf.set(key, new Set([...agentsOf.get(key) ?? [], agent])) }
   const linked = (key: string, signals: AgentSignals) => {
     find(key)
+    // An app agent names no session: its pull request is one alone, with its branch.
     if (signals.agents.length === 0) {
       for (const session of signals.sessions) join(key, `session:${session}`)
       for (const task of signals.tasks) join(key, `task:${task}`)

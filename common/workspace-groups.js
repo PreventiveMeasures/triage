@@ -2,10 +2,9 @@ import { revalidateKindOf } from '@preventive/report'
 import { mergeReportDuplicateFields } from './finding-duplicates.js'
 import { splitRevalidationInputs } from './revalidation-input-groups.js'
 
-// Reports retain their original rows. Merge only this derived view, so two
-// application findings that refer to the same source issue keep their own
-// context, verdicts, and tabs. Code mode removes pass findings BEFORE deciding
-// which rows may merge; imports from other analyzers remain App findings.
+// Merges only this derived view: reports keep their rows, so App findings on one
+// source issue keep their own context, verdicts and tabs. Code mode drops pass
+// findings BEFORE deciding merges; other analyzers' imports stay App findings.
 export function mergeReportGroups(reports, { showRevalidation = true, upstreamOnly = false, hideRuledOut = false, merges = [] } = {}) {
   const rows = []
   const ruledOutIds = new Set()

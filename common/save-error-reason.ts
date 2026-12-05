@@ -1,17 +1,14 @@
-// `workspace-save-error` reasons, shared by server and client so a change to
-// the closed set is a compile error rather than a silent `'rejected'` coercion.
-// Wire: { type: 'workspace-save-error', workspaceTag, base: string | null, reason }
-//   too-large  — ciphertext exceeded MAX_CIPHERTEXT_LEN; retry won't help.
-//   busy       — per-socket inflight cap dropped the save; the client retries on
-//                a timer, or an idle client would strand its last edit.
-//   stale-base — a concurrent commit advanced the head. The preceding
-//                `workspace-state` catch-up normally clears `pending` first; if
-//                not, the client resets once per cycle (`staleResetAttempted`).
+// `workspace-save-error` reasons (`{ type, workspaceTag, base, reason }`), shared
+// by server and client so a change to the closed set is a compile error rather
+// than a silent `'rejected'` coercion.
 
+// too-large: ciphertext over MAX_CIPHERTEXT_LEN, retry won't help. busy: the
+// per-socket inflight cap dropped it. stale-base: a concurrent commit moved the head.
 export type SaveErrorReason = 'too-large' | 'busy' | 'stale-base'
 
-// Recoverable backpressure rather than hard rejections; `'stale-base'` is
-// deliberately absent (see above).
+// Retried on a timer, or an idle client would strand its last edit. Not
+// `'stale-base'`: its catch-up normally clears `pending`, else the client
+// resets once per cycle (`staleResetAttempted`).
 export const RECOVERABLE_SAVE_ERROR_REASONS: ReadonlySet<SaveErrorReason> = new Set<SaveErrorReason>([
   'busy',
 ])

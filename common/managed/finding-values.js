@@ -1,8 +1,6 @@
-// A team response sends the values its reports repeat across findings once:
-// - `values`: by field, its values, the most told first, each place one is told
-//   sent as its index; a field is pooled only where that sends fewer characters.
-// - `keys`: findings' field names by shape; a finding is sent as `[shape index,
-//   ...values]`, anything in a group that is not a finding as `[-1, it]`.
+// A team response sends values its reports repeat across findings once: by field
+// in `values`, each place one appears sent as its index, and findings' field
+// names by shape in `keys`, a finding sent as `[shape index, ...values]`.
 
 // A report's data's fields holding its entries and links, never pooled.
 const STRUCTURE = new Set(['findings', 'groups', 'links'])

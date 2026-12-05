@@ -1,7 +1,6 @@
-// Objstore client: signed control frames on the shared socket (riding
-// triage-sync's subscription), bytes over REST with minted bearer tokens.
-// Callers MUST NOT run two ops for one name concurrently: replies are
-// matched by `type` + `resourceTag`.
+// Objstore client: signed control frames on triage-sync's socket, bytes over
+// REST with minted bearer tokens. Callers MUST NOT run two ops for one name
+// concurrently: replies are matched by `type` + `resourceTag`.
 
 import {
   type ObjstoreDeleteFields,

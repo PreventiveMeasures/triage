@@ -7,9 +7,8 @@
 export const CONTROLS = /(?![\t\n\r])\p{Cc}|[\u202A-\u202E\u2066-\u2069]/gu
 const NON_ASCII = /\P{ASCII}/u
 
-// What a viewer would draw as nothing or as another character: controls but
-// tab and LF, Cf, lone surrogates (`u` reads a pair as one), Co, Cn, line and
-// paragraph separators, odd spaces, default-ignorables and the Braille blank.
+// What a viewer would draw as nothing or as another character. `\p{Cs}` only
+// matches lone surrogates, as `u` reads a pair as one.
 // eslint-disable-next-line no-control-regex
 export const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\u3000\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}]/u
 

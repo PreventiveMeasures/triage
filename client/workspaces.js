@@ -75,11 +75,9 @@ function snapshotForCache(w) {
   }
 }
 
-// The per-id state listeners have observed; the propagate handler fires for
-// differences from it. INVARIANT: each mutation marks only what IT changed,
-// never the whole blob, or a sibling tab's concurrent change read inside the
-// lock would count as observed and its listener fire would be dropped.
-// Boot calls `syncObservedAfterHydrate()` once the cache is populated.
+// The per-id state listeners have observed; propagate fires for differences.
+// INVARIANT: each mutation marks only what IT changed, or a sibling tab's change
+// read inside the lock would count as observed and its listeners never fire.
 let lastSeen = readRaw().map(snapshotForCache)
 
 export function syncObservedAfterHydrate() {
@@ -175,10 +173,9 @@ export async function renameWorkspace(id, name) {
   return Boolean(renamed)
 }
 
-// Insert or replace a workspace by id, firing the create, private-key and
-// membership listeners for what changed (membership compares as sets).
-// `preserveBundles` keeps the persisted `bundles`, read inside the lock so a
-// sibling tab's concurrent detach isn't undone.
+// Fires the create, private-key and membership (compared as sets) listeners for
+// what changed. `preserveBundles` keeps the persisted `bundles`, read inside the
+// lock so a sibling tab's concurrent detach isn't undone.
 export async function upsertWorkspace(workspace) {
   const result = await mutateWorkspaces((list) => {
     const idx = list.findIndex((w) => w.id === workspace.id)

@@ -3,11 +3,9 @@
 // top 20,000, how new its package is (plain-crypto-js was 18 hours old for axios 1.14.1).
 import { npmDownloadTier, npmSettledDownloads, npmTierLow } from './downloads.js'
 
-// `downloads` is null where npm counts none (a new or private package);
-// `listed` (registry.js npmPublicFacts) once its version list is read;
-// `published` the compared and open versions' times. `tier` is Infinity for an
-// uncounted public package, null if not yet known; `wanted` asks for its version
-// list; `gap` is negative when the package came after the open version.
+// `downloads` is null where npm counts none (new or private); `listed` is
+// registry.js npmPublicFacts once read. `tier` is Infinity for an uncounted
+// public package, null if not yet known; `wanted` asks for `listed`.
 export function npmAddedDependency({ downloads, listed = null, published = [], unused = false }, now = Date.now()) {
   const settled = npmSettledDownloads(downloads, now)
   const counted = settled ? npmDownloadTier(settled) : null
@@ -19,11 +17,9 @@ export function npmAddedDependency({ downloads, listed = null, published = [], u
   return { tier, wanted, created, gap: created ? Date.parse(open) - Date.parse(created) : null, ...installs ? { installs } : {} }
 }
 
-// An unused dependency (compare.js `unused-deps`): moderate if `kept` from the
-// compared version; critical if its package is new, or a new non-latest
-// version with install scripts installs (an old line revived to run them);
-// high for install scripts or a `missing` package; moderate in the top 20,000
-// (peers and tool config deps like eslint); else high.
+// An unused dependency (compare.js `unused-deps`). A new non-latest version with
+// install scripts is an old line revived to run them; popular ones (top 20,000)
+// are usually peers or tool config deps like eslint.
 export function npmUnusedDependencySeverity(told, kept) {
   if (kept) return 'moderate'
   const { scripts, new: anew, version, latest } = told?.installs ?? {}

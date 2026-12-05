@@ -120,10 +120,9 @@ export function hasEnvelopeMagic(bytes: Uint8Array): boolean {
   return bytes.length >= ENVELOPE_MAGIC.length && ENVELOPE_MAGIC.every((byte, i) => bytes[i] === byte)
 }
 
-// Registers a resident-key passkey with the `prf` extension. `rpId` is
-// explicit so later assertions target the same RP. The PRF salt isn't
-// secret; it is stored beside the credentialId. `prfOutput` is null where
-// the browser only honors PRF on get (older Safari).
+// `rpId` is explicit so later assertions target the same RP. The PRF salt isn't
+// secret (stored beside the credentialId). `prfOutput` is null where the
+// browser honors PRF only on get (older Safari).
 export async function registerPasskey(opts: {
   userName: string
   userId: Uint8Array<ArrayBuffer>

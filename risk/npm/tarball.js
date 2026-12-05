@@ -50,11 +50,9 @@ function laidAt(tree, path, file, refuse) {
   return seen
 }
 
-// Every file by package path: `{ bytes, executable? }`, a symlink `{ bytes,
-// link }` (only Yarn installs those), a hard link the file it names again.
-// Conflicts installers resolve differently are refused as `tarball-conflict`:
-// differing files at one path, a file inside a file, and (unless `foldPaths`
-// is false) paths one on macOS or Windows. `refuse(code)` throws.
+// Every file by package path; a symlink (only Yarn installs those) as `{ bytes,
+// link }`. Layouts installers resolve differently are refused (`refuse` throws),
+// including paths one on macOS or Windows unless `foldPaths` is false.
 export function npmTarLayout(entries, { maxFiles, maxBytes, foldPaths = true }, refuse) {
   const files = new Map()
   const root = new Map()

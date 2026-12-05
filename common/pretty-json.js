@@ -105,10 +105,9 @@ export const COPY_LIMIT = 16 * 1024 * 1024
 // A JSON text without the blanks between its tokens.
 const blankless = text => text.replaceAll(/("(?:[^"\\]+|\\.)*")|[\t\n\r ]+/gu, '$1')
 
-// A JSON text pretty-printed (prettyJSON, `width` 0 for JSON.stringify's
-// layout), keeping whether it ends in a line end, or null where it isn't JSON.
-// Throws where the copy would read otherwise than the text: a key given
-// twice, an escape or a number respelled.
+// JSON text pretty-printed (`width` 0 for JSON.stringify's layout), or null if
+// not JSON. Throws where the copy would read otherwise than the text: a key
+// given twice, an escape or a number respelled.
 export function prettyJsonText(text, { width } = {}) {
   let value
   try { value = JSON.parse(text) } catch { return null }

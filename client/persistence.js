@@ -1,7 +1,6 @@
 // Storage persistence and quota probes. A best-effort bucket can be evicted
-// whole under disk pressure (or by Safari's 7-day ITP cleanup); persist()
-// exempts it. Chromium grants silently by engagement, Firefox prompts, Safari
-// ties it to install state. When to ask is the UI's call.
+// whole (disk pressure, Safari's 7-day ITP cleanup); persist() exempts it.
+// Chromium grants by engagement, Firefox prompts, Safari ties it to install.
 
 // Each method is still feature-checked: engines expose different subsets.
 function isStorageManagerSupported() {

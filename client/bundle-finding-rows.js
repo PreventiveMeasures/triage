@@ -6,10 +6,9 @@ import { isManagedUiMode } from './state.ts'
 import { managedRowsCitingIds, managedRowsForIds, managedTitleForId } from './managed/workspace.js'
 import { revalidationLinks } from '../common/security-links.js'
 
-// Finding id → `{ reports }`, a Map of report name → { title, rows }.
-// Titles are strings (holding findings would pin every report's parse) and
-// per report, since reports may word one id differently: a title always
-// leaves with the report that wrote it.
+// Finding id → `{ reports }`, a Map of report name → { title, rows }. Titles
+// are strings (a finding would pin its report's parse), kept per report since
+// reports may word one id differently.
 const byId = new Map()
 // Input id → report name → the rows whose App findings name that id in
 // `revalidateInputs`. The security lens reaches an App row citing a loaded

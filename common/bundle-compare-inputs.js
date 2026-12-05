@@ -55,10 +55,9 @@ function pairOf(scope) {
   } catch { return null }
 }
 
-// The union of named trees, each as its side is compared (aliased). A tree
-// absent from one stasis bundle holds no files there: falling back to all files
-// would invent additions/removals. Where each side names a tree the other
-// doesn't, the shared trees and each pair of the sides' own (pairScope) are offered.
+// A tree absent from one stasis bundle holds no files there: falling back to all
+// files would invent additions/removals. Where each side has trees the other
+// lacks, the shared trees and each cross-side pair (pairScope) are offered.
 export function bundleCompareScopes(...details) {
   const sides = aliased(details.map(namedTrees))
   if (sides.length === 2 && !sides.some(trivial)) {

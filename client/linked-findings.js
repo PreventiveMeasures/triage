@@ -1,7 +1,6 @@
-// The links file: JSON naming findings that are the same finding, reported
-// twice, as one array per link: `[["a", "b"], ["c", "d", "e"]]`. Entries may
-// also be `{"id": "a"}` objects (extra fields ignored). Not a report: it only
-// names ids of findings in reports the reader already holds.
+// The links file: JSON naming findings reported more than once, one array per
+// link, `[["a", "b"], ["c", "d", "e"]]` (entries may be `{"id": "a"}`). Not a
+// report: it only names ids of findings in reports the reader already holds.
 
 import { isLinkableFindingId } from './finding-link.js'
 
@@ -15,10 +14,9 @@ function entryId(entry) {
   return typeof id === 'string' && id.length > 0 ? id : null
 }
 
-// `{ groups, skipped }` (`skipped` counts unlinkable ids), or null when not
-// a links file. Recognition is strict, as it runs on every dropped file
-// first; `[]` is refused as not distinctive. Links left naming fewer than
-// two findings are dropped.
+// `{ groups, skipped }` (`skipped` counts unlinkable ids), or null when not a
+// links file. Recognition is strict since it runs first on every dropped file;
+// `[]` is refused as not distinctive.
 export function parseLinkedFindings(content) {
   // A report opens with `{`, so it is turned away without a JSON parse.
   if (typeof content === 'string' && !/^\s*\[/u.test(content)) return null

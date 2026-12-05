@@ -2,10 +2,8 @@ import { MAX_REPORTS_PER_EXPORT } from './workspace-import.js'
 import { gunzipToText } from '../common/gzip.js'
 import { isEncryptedBundle } from './workspace-bundle-crypto.js'
 
-// A raw reports export, `{ reports: [{ name, content, repo? }] }`, is just
-// a drop of those reports. It is told apart from a workspace export by
-// lacking `version` / `workspace`; entries are checked by the importer, but
-// the count cap applies here.
+// A raw reports export, `{ reports: [{ name, content, repo? }] }`, is a drop of
+// those reports. The importer checks entries; only the count cap is here.
 export function isRawReportsExport(data) {
   return Boolean(data) && typeof data === 'object' && !Array.isArray(data)
     && data.version === undefined && data.workspace === undefined

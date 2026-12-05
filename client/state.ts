@@ -57,9 +57,7 @@ export type ShownTriage = TriageBucket
 export type AnnotationFilterState = '' | 'with' | 'without'
 
 // One finding's triage annotations. Unset fields are absent, and emptied
-// entries are dropped (triage-entry.ts). `ignoredReports` names the reports
-// in which a dependency finding is ignored. `deleted` is the legacy form of
-// `triage: 'deleted'`, migrated on load.
+// entries are dropped (triage-entry.ts).
 export type TriageEntry = {
   color?: string
   triage?: TriageBucket
@@ -68,10 +66,12 @@ export type TriageEntry = {
   // `false` is an explicit unflag, kept (not pruned) so sync lets it
   // overwrite a peer's stale `true`.
   flagged?: boolean
+  // Reports in which a dependency finding is ignored.
   ignoredReports?: string[]
   // Report ignores already classified as dependency-only. Legacy scopes
   // lack this marker and still need App/own-code migration.
   scopedIgnoredReports?: string[]
+  // Legacy form of `triage: 'deleted'`, migrated on load.
   deleted?: boolean
 }
 

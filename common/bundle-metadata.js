@@ -65,18 +65,17 @@ function mapObject(value) {
   return value instanceof Map ? Object.fromEntries([...value].map(([key, v]) => [key, mapObject(v)])) : value
 }
 
-// A private, versioned derivative of the bundle, not a Stasis lock. Source
-// bodies are omitted; file sizes and hashes keep metadata views self-contained.
-// A row is `[path, bytes, hash, lines]`: a resource has bytes but no hash or
-// lines, since it is no source; a directory capture has none of the three.
-// `unsized` names the mounted files with no bytes to give (a base64 spelling
-// that does not decode), which a null size alone cannot tell from no file.
+// A private, versioned derivative of the bundle (not a Stasis lock), without
+// source bodies. A file row is `[path, bytes, hash, lines]`: a resource has no
+// hash or lines; a directory capture has none of the three.
 export async function createBundleMetadata(details) {
   const hashes = await computeBundleFileHashes(details)
   const sizes = bundleFileSizes(details)
   const sourceLines = bundleLineCounts(details)
   const result = { version: BUNDLE_METADATA_VERSION, integrity: details.integrity, kind: details.kind, size: details.size, codeStats: bundleCodeStats(sourceLines, sizes),
     files: [...sizes].map(([path, size]) => [path, size, hashes.get(path) ?? null, sourceLines.get(path) ?? null]) }
+  // Mounted files whose base64 doesn't decode: a null size alone can't tell
+  // them from no file.
   const unsized = bundleUnsizedFiles(details)
   if (unsized.size > 0) result.unsized = [...unsized]
   if (details.kind === 'sourcemap') {
