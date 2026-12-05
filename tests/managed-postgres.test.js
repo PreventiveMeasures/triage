@@ -259,6 +259,33 @@ test('Postgres adds when a dependency review was last published to a team to exi
   assert.deepEqual((await upgraded.changedReviewVersions([reviewedRepo.repoId], 0, [{ name: 'pkg', version: '1.0.0' }])).map(({ name }) => name), ['pkg'], 'published now, its time kept')
 })
 
+test('Postgres keeps when a dependency review was last published to a team as a BIGINT, upgraded from before 36 or with it added as an INTEGER already', async t => {
+  for (const legacySql of [
+    // Upgraded from 35: 36 adds the column, before 38 would.
+    'ALTER TABLE managed_dependency_review DROP COLUMN shared_at; DELETE FROM managed_schema_version WHERE version >= 36;',
+    // Upgraded so before this: 36 added it as an INTEGER, 38 changing nothing.
+    'ALTER TABLE managed_dependency_review ALTER COLUMN shared_at TYPE INTEGER; DELETE FROM managed_schema_version WHERE version = 40;',
+  ]) {
+    await t.test(legacySql.split(';')[0], async st => {
+      const { db, connect } = await database(st)
+      const users = await people(db)
+      const legacy = await connect()
+      try { await legacy.query(legacySql) }
+      finally { await legacy.release() }
+      await db.close()
+      const upgraded = await openPostgresManagedDb(connect)
+      st.after(() => upgraded.close())
+      const read = await connect()
+      try {
+        const { rows } = await read.query(`SELECT data_type FROM information_schema.columns WHERE table_name = 'managed_dependency_review' AND column_name = 'shared_at'`)
+        assert.deepEqual(rows.map(row => row.data_type), ['bigint'])
+      } finally { await read.release() }
+      await publish(upgraded, users.alice, context('pkg', '1.0.0'), ['one'])
+      assert.deepEqual((await upgraded.changedReviewVersions([reviewedRepo.repoId], 0, [{ name: 'pkg', version: '1.0.0' }])).map(({ name }) => name), ['pkg'])
+    })
+  }
+})
+
 test('Postgres adds upload keys to existing sessions, keeping the first stored key', async t => {
   const { db, connect } = await database(t)
   const userId = await db.upsertUser(identity(1), 1)
