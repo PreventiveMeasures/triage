@@ -1,32 +1,10 @@
-// `<bundle-treemap>`: a squarified treemap of a bundle's files by their
-// bytes (`bundleFileSizes`: images and fonts too, directory captures not),
-// laid out as their path hierarchy, a directory's box holding its children.
-// The layout picks row orientation by aspect ratio, so the element measures
-// its plot (ResizeObserver) and lays out again on resize. Light DOM, so
-// report.css applies and file cells' clicks reach events.js's
-// `[data-bundle-view-source]` delegate, opening the source viewer; a
-// resource's, or any of a tree listed alone (`details.listedOnly`, a
-// repository directory too large to open: repository-treemap.js), opens none.
+// `<bundle-treemap>`: a squarified treemap (or sunburst) of a bundle's files by their
+// bytes. The layout depends on the plot's aspect ratio, so it lays out again on resize.
+// Light DOM, so file cells' clicks reach events.js's `[data-bundle-view-source]` delegate.
 //
-// Legible on Stasis bundles vendoring whole dependency trees: single-child
-// directory chains collapse (`a/b` holding `c.txt`), depth is capped
-// (MAX_DEPTH), deeper subtrees and boxes too small for a header and children
-// drawing as one block, and sub-pixel rects are dropped.
-//
-// A directory cell (a box's header strip, or a capped block) drills in: it
-// fills the plot, the depth cap spending a fresh budget on it; breadcrumbs
-// walk back up. A header switch swaps in a sunburst of the same tree, rings
-// outward from the focused directory, angle its share of bytes, with the
-// same cell contract (`data-treemap-into`, `data-bundle-view-source`,
-// `data-tt-*`), its center disc zooming out a level; focus, breadcrumbs and
-// tooltip are shared. A Code | Resources pill, where a bundle holds both,
-// narrows the tree to one kind; pressing either while one is on clears it
-// (both would be everything). The graph never draws resources.
-//
-// Cells are plain `<div>`s with no `:hover` style: a treemap can hold
-// thousands, and focusable buttons bloated the accessibility tree while
-// per-cell hover repaints janked big trees. Keyboard users have the Files
-// and Code tabs; only the breadcrumbs are buttons.
+// Cells are plain `<div>`s with no `:hover` style: a treemap can hold thousands, and
+// focusable buttons bloated the accessibility tree while per-cell hover repaints janked
+// big trees. Keyboard users have the Files and Code tabs.
 import { LitElement, html, render as litRender, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { classMap } from 'lit/directives/class-map.js'
@@ -48,10 +26,8 @@ const MIN_SUBDIVIDE = 24 // px — a box smaller than this is a leaf block
 const MIN_RENDER = 4  // px — rects below this are dropped (invisible)
 const MIN_ARC = 1.5   // px — sunburst arcs thinner than this along their outer edge are dropped
 
-// The focused directory's path and the scope, by bundle integrity: a tab
-// switch tears the element down, and Treemap → Code → Treemap should land
-// where the user was. `_rebuild` resolves the path against the fresh tree,
-// dropping one that is gone.
+// By bundle integrity: a tab switch tears the element down, and Treemap → Code →
+// Treemap should land where the user was.
 const _focusPathByBundle = new Map()
 const _reasonByBundle = new Map()
 // Keep `value` for a bundle, or forget the bundle's where there is none.
@@ -61,9 +37,7 @@ function remember(byBundle, integrity, value) {
   else byBundle.delete(integrity)
 }
 
-// The projection ('treemap' | 'sunburst') and the Code | Resources pill
-// ('' for all, 'code' or 'resources'): viewing habits, one slot each for
-// every bundle, outliving the element likewise.
+// Viewing habits, one slot each for every bundle, outliving the element likewise.
 let _sharedMode = 'treemap'
 let _sharedKind = ''
 
@@ -86,10 +60,7 @@ function worstRatio(max, min, sum, len) {
   return Math.max((l2 * max) / s2, s2 / (l2 * min))
 }
 
-// Squarify one rectangle: tile `nodes` (each carrying `.value`) into
-// sub-rects whose areas are proportional to value, growing rows along
-// the shorter side while the worst aspect ratio keeps improving.
-// Returns `[{ node, x, y, w, h }]`.
+// Rows grow along the shorter side while the worst aspect ratio keeps improving.
 function squarify(nodes, rect) {
   const out = []
   const items = nodes.filter((n) => n.value > 0)
@@ -142,11 +113,9 @@ function collapseNode(node) {
   if (node.children) for (const c of node.children.values()) collapseNode(c)
 }
 
-// Bottom-up: sum bytes and file counts onto every directory, stamp each
-// node's (prefix-stripped) path and `parent`, and register directories in
-// `byPath`, which a drill-in resolves a clicked cell's path by before
-// walking `parent` up for the breadcrumbs. Paths are unique (file/directory
-// collisions are dropped at build), so it aliases no two nodes.
+// Bottom-up: sum bytes and file counts onto every directory, stamp each node's path and
+// `parent`, and register directories in `byPath` for drill-in. Paths are unique
+// (file/directory collisions are dropped at build), so it aliases no two nodes.
 function finalize(node, parentPath, parent, byPath) {
   node.path = node.name ? (parentPath ? `${parentPath}/${node.name}` : node.name) : parentPath
   node.parent = parent
@@ -172,9 +141,7 @@ function finalize(node, parentPath, parent, byPath) {
   return value
 }
 
-// A single package's files' directory groups by path (treemap-groups.js),
-// and each group's rank by its bytes; none for several packages, colored by
-// package.
+// Directory groups only for a single package's files; several are colored by package.
 function singlePackageGroups(pkgs, stripped, prefix, sizes) {
   const groups = new Set(pkgs).size === 1 ? treemapGroups(stripped, prefix) : new Map()
   const bytes = new Map()
@@ -184,9 +151,8 @@ function singlePackageGroups(pkgs, stripped, prefix, sizes) {
   return { groups, ranks: new Map([...bytes].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([group], rank) => [group, rank])) }
 }
 
-// Place a node's rectangle and its descendants' in the flat cell list: a
-// directory big enough for a header and children a `dir` box, its children
-// squarified inside; one past the depth cap or too small an `agg` block.
+// A directory big enough for a header and children is a `dir` box, its children
+// squarified inside; one past the depth cap or too small is an `agg` block.
 function layout(node, x, y, w, h, depth, out) {
   if (w < MIN_RENDER || h < MIN_RENDER) return
   if (node.isFile) { out.push({ kind: 'file', node, x, y, w, h }); return }
@@ -202,8 +168,6 @@ function layout(node, x, y, w, h, depth, out) {
   layoutChildren(node, { x: ix, y: iy, w: iw, h: ih }, depth + 1, out)
 }
 
-// A node's children, largest first, squarified into `rect` and placed
-// (layout) at `depth`.
 function layoutChildren(node, rect, depth, out) {
   for (const p of squarify(largestFirst(node), rect)) {
     layout(p.node, p.x, p.y, p.w, p.h, depth, out)
@@ -288,8 +252,6 @@ class BundleTreemap extends LitElement {
     this._mode = _sharedMode
     this._reason = ''
     this._kind = _sharedKind
-    // The tree's own fields (_root, _status, _meta...) are set by _rebuild,
-    // which the first update runs.
   }
 
   willUpdate(changed) {
@@ -313,12 +275,11 @@ class BundleTreemap extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback()
-    if (this._ro) { this._ro.disconnect(); this._ro = null }
+    this._ro?.disconnect()
+    this._ro = null
   }
 
-  // The tooltip, as the graph's #g2-tooltip (graph/canvas.js): rendered into
-  // imperatively, so hovering never runs the layout's render(), from the
-  // hovered cell's data-tt-* attributes.
+  // Rendered into imperatively, so hovering never runs the layout's render().
   _onPointerMove(e) {
     const cell = e.target.closest('.bundle-treemap-node')
     if (!cell || !this._tooltip) { this._hideTooltip(); return }
@@ -355,7 +316,7 @@ class BundleTreemap extends LitElement {
 
   _hideTooltip() {
     this._ttCell = null
-    if (this._tooltip) this._tooltip.classList.remove('show')
+    this._tooltip?.classList.remove('show')
   }
 
   // The path tree, built on a change of bundle, scope or kind; laid out on
@@ -496,10 +457,8 @@ class BundleTreemap extends LitElement {
     if (node) this._drillInto(node)
   }
 
-  // The home crumb, naming the projection, reads as the title at the root;
-  // the current location is plain text. Home and ancestors sit in a
-  // shrinkable, clipped lead group, so a deep drill-in clips the middle
-  // ancestors while the current crumb keeps its room.
+  // Home and ancestors sit in a shrinkable, clipped lead group, so a deep drill-in clips
+  // the middle ancestors while the current crumb keeps its room.
   _renderCrumbs() {
     const focus = this._focus
     const atRoot = focus.length === 0
@@ -527,10 +486,8 @@ class BundleTreemap extends LitElement {
     </nav>`
   }
 
-  // A node's fill, the name its tooltip gives it, and whether a directory's
-  // tooltip names it: its directory group's where the treemap colors by
-  // group, a node spanning groups neutral and unnamed; else its package's,
-  // as the path heuristic has it for one spanning packages, unnamed.
+  // A node's fill and tooltip name: its directory group's where the treemap colors by
+  // group, else its package's; a node spanning several is unnamed.
   _paint(node) {
     if (this._groupRanks?.size > 0) {
       return node.group == null ? { color: mixedColor(), label: null, named: false }
@@ -540,10 +497,8 @@ class BundleTreemap extends LitElement {
     return { color: pkgColor(pkg), label: pkgLabel(pkg), named: node.pkg != null }
   }
 
-  // A cell: a directory's box (no package line: its children have theirs),
-  // a capped directory's block, or a file. A directory's tooltip path ends
-  // in a slash. A box and a block or file are never the same element, so one
-  // that turns into the other is drawn anew (and its tooltip with it).
+  // A box and a block or file are never the same element, so one that turns into the
+  // other is drawn anew (and its tooltip with it).
   _cell(c) {
     const { node, kind } = c
     const dir = kind === 'dir'
@@ -581,11 +536,8 @@ class BundleTreemap extends LitElement {
     ></path>`
   }
 
-  // Rings split the radius outside the center disc evenly over the focused
-  // subtree's capped depth, each node's sweep its share of its parent's
-  // bytes. Arcs too thin to see are dropped, their siblings still advancing
-  // past them; a directory at the cap is an arc with nothing outside it,
-  // re-rooting the rings on a click.
+  // Rings split the radius outside the center disc evenly over the focused subtree's
+  // capped depth. Arcs too thin to see are dropped, their siblings still advancing past them.
   _renderSunburst(focus) {
     const w = this._w
     const h = this._h

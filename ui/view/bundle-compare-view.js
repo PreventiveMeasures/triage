@@ -3,10 +3,8 @@ import { literal, html as staticTemplate } from 'lit/static-html.js'
 import { COMBINED_DIFF_MAX, combinedDiffRows } from './bundle-compare-all.js'
 import { resolutionRows } from './bundle-compare-files.js'
 
-// This is the only place that wires a comparison source into a file viewer.
-// New source features belong here and reach both pages and both display modes.
-// `viewChanged`, where given, hears that a view setting changed (whitespace or
-// type-only changes hidden, pretty-printing), for a page whose URL names them.
+// The only place that wires a comparison source into a file viewer: new source
+// features belong here and reach both pages and both display modes.
 export function renderComparisonViewer({ base, other, diff, source, path, seek, baseName, otherName, select, extensions = null, mode, viewChanged = null }) {
   // Review has already chosen from source size. Compare counts rendered rows
   // once, retaining those diff models for the viewer.

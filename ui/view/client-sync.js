@@ -1,18 +1,9 @@
-// Lazy loader for the sync surface, as for prism / terminal / the brotli
-// fallback: a runtime-string dynamic import keeps `ui/client-sync.js` (with
-// the websocket transport, objstore crypto and triage-sync persistence) out
-// of the main bundle. It loads on online intent only, never at boot: the
-// sync toggle switched on (`triageSync.setEnabled(true)`), an explicit
-// remote action (`fetchFile`, `putFile`, `openWorkspace`, …), or the
-// sidebar's renderSyncStatus once the button shows (a usable URL, a
-// workspace) for a user who hadn't turned sync off. Boot-time wiring
-// (`setRedraw`, the resolvers, subscriptions) only queues, drained into the
-// real module once it loads; until then the UI reads "sync is off".
+// Lazy loader for the sync surface (`ui/client-sync.js`), loaded on online intent only,
+// never at boot. Boot-time wiring only queues, drained into the real module once it
+// loads; until then the UI reads "sync is off".
 //
-// `applyDefaultSyncHost` comes from the MAIN bundle (#client/sync-host.js),
-// so the `setTriageChangeNotifier` slot it wires is the one `saveTriage`
-// writes through; installed from the chunk, its duplicated
-// `client/triage.js` would get the notifier and no change would fan out.
+// `applyDefaultSyncHost` must come from the main bundle: installed from the chunk, its
+// duplicated `client/triage.js` would get the notifier and no change would fan out.
 
 import { getSecureItem, readCachedServerInfo, state } from '#client/index.js'
 import { applyDefaultSyncHost } from '#client/sync-host.js'
@@ -20,9 +11,8 @@ import { applyDefaultSyncHost } from '#client/sync-host.js'
 let realModule = null
 let loadPromise = null
 
-// Unless the user turned sync off (the persisted flag is '0'), as in
-// triage-sync.ts. Before hydration this reads "wants sync": at worst one
-// unwanted chunk load, which the sidebar can switch off.
+// Before hydration this reads "wants sync": at worst one unwanted chunk load,
+// which the sidebar can switch off.
 function userWantsSync() {
   try { return getSecureItem('deepview.sync.userEnabled') !== '0' }
   catch { return true }
@@ -46,8 +36,7 @@ export function loadSync() {
   if (loadPromise) return loadPromise
   if (syncBlockedByMode() && !realModule) return Promise.resolve(null)
   loadPromise = (async () => {
-    // In a variable, so esbuild can't resolve it statically; the browser
-    // resolves it against the page URL.
+    // In a variable, so esbuild can't resolve it statically.
     const path = './client-sync.js'
     try {
       const mod = await import(path)
@@ -56,8 +45,7 @@ export function loadSync() {
       drainPending()
       return mod
     } catch (err) {
-      // Not pinned to a rejection: a transient failure (offline, a stale SW
-      // cache) retries on the next call.
+      // Not pinned to a rejection: a transient failure retries on the next call.
       loadPromise = null
       throw err
     }
@@ -65,7 +53,6 @@ export function loadSync() {
   return loadPromise
 }
 
-// Deferred calls, each applying itself to the loaded module.
 const pendingApplies = []
 
 function deferApply(apply) {
@@ -89,7 +76,7 @@ function deferSubscription(cb, register) {
   })
   return () => {
     sub.cancelled = true
-    if (sub.unsub) sub.unsub()
+    sub.unsub?.()
   }
 }
 
@@ -100,13 +87,9 @@ export function isInRemote(workspaceId, fileName) {
 export function isBundleInRemote(workspaceId, integrity) {
   return realModule ? realModule.isBundleInRemote(workspaceId, integrity) : false
 }
-// Also the persisted presence cache, for the delete and drag-out paths
-// deciding whether a workspace's remote tag must go: the live answer is
-// false for a workspace whose session isn't open (sync off at boot, never
-// opened, mid-boot before `session.list()`), and leaving it out of the
-// fan-out resurrects the file via `maybeAutoDownload(Bundle)` on its next
-// open. The key and `{ names, bundles }` schema are `savePresenceCache`'s
-// (client/sync/objstore-presence.js).
+// Also the persisted presence cache (client/sync/objstore-presence.js's schema): the live
+// answer is false for a workspace whose session isn't open, and leaving it out of a
+// delete's fan-out resurrects the file on its next open.
 const PRESENCE_CACHE_PREFIX = 'deepview.objstore-presence.'
 function readPresenceCache(workspaceId) {
   try {
@@ -117,13 +100,13 @@ function readPresenceCache(workspaceId) {
   } catch { return null }
 }
 export function isInRemoteOrCached(workspaceId, fileName) {
-  if (realModule && realModule.isInRemote(workspaceId, fileName)) return true
+  if (realModule?.isInRemote(workspaceId, fileName)) return true
   const cache = readPresenceCache(workspaceId)
   if (!cache || typeof cache.names !== 'object') return false
   return Object.values(cache.names).includes(fileName)
 }
 export function isBundleInRemoteOrCached(workspaceId, integrity) {
-  if (realModule && realModule.isBundleInRemote(workspaceId, integrity)) return true
+  if (realModule?.isBundleInRemote(workspaceId, integrity)) return true
   const cache = readPresenceCache(workspaceId)
   if (!cache || typeof cache.bundles !== 'object') return false
   return Object.values(cache.bundles).includes(integrity)
@@ -146,8 +129,7 @@ export function onChange(cb) {
   return deferSubscription(cb, (m, fn) => m.onChange(fn))
 }
 
-// The module's single-slot setters, queued without loading; the last call
-// wins, as there.
+// The module's single-slot setters, queued without loading; the last call wins.
 function deferredSetter(method) {
   let pending = null
   return (fn) => {
@@ -160,15 +142,10 @@ export const setRedraw = deferredSetter('setRedraw')
 export const setAuthenticationResolver = deferredSetter('setAuthenticationResolver')
 export const setHydrationConflictResolver = deferredSetter('setHydrationConflictResolver')
 
-// The presence sessions `setEnabled(false)` tore down, for the matching
-// `setEnabled(true)` to reopen: each reopen re-sends the `objstore-list`
-// that refreshes `isInRemote`.
+// The presence sessions `setEnabled(false)` tore down, for `setEnabled(true)` to reopen.
 let presenceToReopen = []
 
-// Explicit remote actions load sync when it's wanted, and no-op when the
-// user opted out (the upload / download / discovery UIs key on
-// `triageSync.status`, which stays 'off' unloaded); mostly that skips
-// ingest.js's `openPresence(id)` on every workspace switch.
+// Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
 async function callIfWanted(method, args) {
   if (syncBlockedByMode()) return undefined
   if (!userWantsSync() && !realModule) return undefined
@@ -195,9 +172,7 @@ export async function closeWorkspace(...args) {
 export function recheckRemoteStorage(...args) { return callIfWanted('recheckRemoteStorage', args) }
 export function resolveReportDifference(...args) { return callIfWanted('resolveReportDifference', args) }
 
-// The `triageSync` proxy, in the real object's shape: getters read safe
-// defaults, and calls queue without loading — silent no-ops if sync never
-// loads, replayed in order if it does — save `setEnabled(true)`.
+// Calls queue without loading: silent no-ops if sync never loads, replayed in order if it does.
 function deferCall(method, args) {
   if (realModule) return realModule.triageSync[method](...args)
   deferApply((m) => { m.triageSync[method](...args) })
@@ -209,22 +184,16 @@ export const triageSync = {
   get persistenceDegraded() { return realModule ? realModule.triageSync.persistenceDegraded : false },
   get proxyAuthRequired() { return realModule ? realModule.triageSync.proxyAuthRequired : false },
 
-  // `true` is the canonical switch to online, loading sync.
-  //
-  // `false` first closes every presence session, releasing its transport
-  // acquire, so the socket actually drops: ingest.js keeps presence open
-  // across workspace switches, and otherwise "Sync off" would leave it up.
-  // Never loaded, it queues — so the persisted flag still flips to '0' on a
-  // later load, and a reload doesn't auto-resume.
+  // `false` first closes every presence session so the socket actually drops (ingest.js
+  // keeps presence open across workspace switches). Never loaded, it queues, so the
+  // persisted flag still flips to '0' on a later load.
   setEnabled(value) {
     if (value === true) {
       if (syncBlockedByMode()) return Promise.resolve(null)
       return loadSync().then((m) => {
         m.triageSync.setEnabled(true)
-        // The socket reconnects without a live presence session, so no
-        // `objstore-list` would refresh `isInRemote` until a navigation:
-        // reopen what disabling closed. `openWorkspace` is idempotent and
-        // lists once the socket re-subscribes.
+        // Without a live presence session nothing would refresh `isInRemote` until a
+        // navigation: reopen what disabling closed.
         const ids = presenceToReopen
         presenceToReopen = []
         for (const id of ids) {
@@ -253,8 +222,7 @@ export const triageSync = {
   },
   isEnabled() {
     if (realModule) return realModule.triageSync.isEnabled()
-    // The persisted flag, so renderSyncStatus doesn't load the chunk for a
-    // user who opted out.
+    // The persisted flag, so the chunk isn't loaded for a user who opted out.
     return userWantsSync()
   },
 

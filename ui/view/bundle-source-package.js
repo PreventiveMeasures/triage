@@ -24,12 +24,9 @@ function githubRepository(value) {
   return reportRepoGithub({ repo: { github } })
 }
 
-// Read only captured package metadata; never fetch a registry on hover or
-// borrow the application's repository for one of its dependencies. Stasis
-// records a dependency's own repository on its module; for a bundle from
-// before it did, a captured package.json is read by the rule Stasis records
-// one by. Composer and Cargo manifests name theirs in other fields. Only a
-// recorded repository carries the commit the package was captured at.
+// Read only captured package metadata: never fetch a registry on hover or borrow
+// the application's repository for a dependency. Older bundles lack a recorded
+// repository, so a captured manifest stands in, without a commit.
 export function bundleSourcePackageInfo(pkg, info, fileCount) {
   const ecosystem = info?.ecosystem ?? pkg.ecosystem ?? 'npm'
   const manifest = ecosystem === 'composer'
@@ -43,15 +40,14 @@ export function bundleSourcePackageInfo(pkg, info, fileCount) {
   const repo = recorded ? { github: recorded, directory: info.repo.directory }
     : ecosystem === 'npm' || ecosystem === 'soldeer' ? packageRepo(manifest)
       : { github: [manifest?.repository, manifest?.support?.source, manifest?.source?.url, manifest?.homepage, manifest?.bugs]
-        .map(value => githubRepository(value)).find(Boolean) }
+        .map(githubRepository).find(Boolean) }
   const directory = typeof repo?.directory === 'string' ? repo.directory : undefined
   const commit = recorded ? bundleCommitHash(info.repo.commit) : null
   return { ecosystem, name, version: typeof version === 'string' ? version : undefined, github: repo?.github ?? null, ...(directory === undefined ? {} : { directory }), ...(commit ? { commit } : {}), fileCount }
 }
 
-// A package's weight for its tooltip: the sources under its directory, the
-// ones its file count counts, in the bytes and lines of code the Overview
-// totals for the bundle. Summed on the first hover that asks, then kept.
+// A package's bytes and lines of code under its directory, for its tooltip.
+// Summed on the first hover that asks, then kept.
 const sourceStats = new WeakMap()
 export function bundlePackageSourceStats(sources, dir) {
   let byDir = sourceStats.get(sources)

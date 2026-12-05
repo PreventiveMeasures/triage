@@ -1,12 +1,9 @@
 // What a stasis bundle records of a file beside its bytes, where it changed
-// (bundle-compare-diff.js computeBundleDiff's `meta`), as Compare's Overview
-// and Code show it: tags in a file's row, head and tree row, and sentences
-// for a file whose contents read the same.
+// (computeBundleDiff's `meta`): format, execute bit and entry point.
 import { html } from 'lit'
 import { Bundle } from '@exodus/stasis-core/bundle'
 
-// How a file's format changed, said, `none` where the bundle records none
-// (stasis runs it as code): and whether from data to code, or code to data.
+// Stasis runs a file with no recorded format as code.
 function formatSaid(from, to) {
   const now = to === undefined ? 'The bundle records no format for it now' : `The bundle loads it as ${to}`
   const was = from === undefined ? 'no format recorded before' : to === undefined ? `${from} before` : `as ${from} before`
@@ -14,11 +11,7 @@ function formatSaid(from, to) {
   return `${now}, ${was}${data === nowData ? '' : data ? ', carried as data before, run as code now' : ', run as code before, carried as data now'}`
 }
 
-// What a stasis bundle records of a file that changed (computeBundleDiff's
-// `meta`), as warnings in its head, its tree row (`compact`) and its
-// Overview row: its format, from the one to the other (`none` unrecorded);
-// an execute bit set (+x) or cleared (−x); and its being an entry point of
-// the bundle, new or dropped. What it no longer is, struck through.
+// What it no longer is is struck through (`is-dropped`).
 export function fileMetaTags(meta = [], compact = false) {
   return meta.map(({ field, from, to }) => {
     if (field === 'format') return html`<span class="bundle-compare-code-meta">${compact ? 'format' : `${from ?? 'none'} → ${to ?? 'none'}`}</span>`
@@ -27,8 +20,7 @@ export function fileMetaTags(meta = [], compact = false) {
   })
 }
 
-// The same as flags (file-flags.js), each a warning's: what it is now, not
-// what it no longer is, struck through.
+// The same as flags (file-flags.js), each a warning: only what it is now.
 export const fileMetaFlags = (meta = []) => meta.filter(({ field, to }) => field === 'format' || to)
   .map(({ field, from, to }) => ({ name: field === 'format' ? `${from ?? 'none'} → ${to ?? 'none'}` : field === 'executable' ? '+x' : 'new entry', severity: 'high' }))
 

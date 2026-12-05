@@ -1,16 +1,11 @@
-// `<bundle-code-search>`: the Code rail's search row, its query
-// (`state.bundleCodeSearchQuery`) with a clear button while there is one,
-// and the `modes` its parent offers (`issues` only where the bundle has
-// issues) as tabs (`state.bundleCodeSearchMode`, which picks the placeholder
-// too). A stored mode not offered reads as Files, as the rail falls back to.
-// It emits `search-input` (`{ kind: 'bundle-code', value }`) and
-// `bundle-search-mode-change` (`{ mode }`), which events.js writes to state.
-// Lit keeps the `<input>` across renders, so the caret survives typing.
+// `<bundle-code-search>`: the Code rail's search row, with the `modes` its parent
+// offers as tabs. A stored mode not offered reads as Files, as the rail falls back to.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
+import { emit } from './emit.js'
 import { CODE_MODE_ICON, FILES_MODE_ICON } from './lit-icons.js'
 
 const PLACEHOLDER = {
@@ -35,7 +30,6 @@ const SEARCH_ICON = html`<svg class="bundle-code-search-icon" viewBox="0 0 16 16
 const MODE_ICONS = {
   files: FILES_MODE_ICON,
   code: CODE_MODE_ICON,
-  // issues: matches the warning idiom used elsewhere for findings/severity.
   issues: html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
     <circle cx="8" cy="8" r="6"/>
     <path d="M8 4.8v3.6" stroke-linecap="round"/>
@@ -92,16 +86,12 @@ class BundleCodeSearch extends StateElement {
       </span>` : nothing}`
   }
 
-  _emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }))
-  }
+  _onInput = (e) => { emit(this, 'search-input', { kind: 'bundle-code', value: e.target.value }) }
 
-  _onInput = (e) => { this._emit('search-input', { kind: 'bundle-code', value: e.target.value }) }
-
-  _onClear = () => { this._emit('search-input', { kind: 'bundle-code', value: '' }) }
+  _onClear = () => { emit(this, 'search-input', { kind: 'bundle-code', value: '' }) }
 
   _selectMode(mode) {
-    this._emit('bundle-search-mode-change', { mode })
+    emit(this, 'bundle-search-mode-change', { mode })
   }
 }
 

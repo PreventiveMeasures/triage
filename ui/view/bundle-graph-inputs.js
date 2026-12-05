@@ -3,6 +3,8 @@ import { bundlePkgOf, isOwnSourcePath } from '../../common/bundle-pkg-of.js'
 
 export { bundleImportsAsMap }
 
+const pkgAt = (orig, packageDirs) => bundlePkgOf(orig, { packageDir: packageDirs?.get(orig) })
+
 // Named workspace modules are own code too, even when another workspace
 // imports them. Use recorded directories before display-prefix stripping;
 // entry points alone can also identify third-party packages.
@@ -53,7 +55,7 @@ export function bundleFlowEntries(details, paths, fullPaths = paths, packageDirs
     }
     result.push({ file: orig, origFile: orig, virtual: true,
       ...(entries.has(orig) ? {} : { entry: false }),
-      pkg: bundlePkgOf(orig, { packageDir: packageDirs?.get(orig) }), imports: targets })
+      pkg: pkgAt(orig, packageDirs), imports: targets })
   }
   return result
 }
@@ -66,7 +68,7 @@ export function bundleLayerRoots(details, origToStripped, pkgOf, packageDirs, fu
   const roots = new Set()
   // Own source is a root even when entry metadata is absent.
   for (const [orig, path] of origToStripped) {
-    if (bundlePkgOf(orig, { packageDir: packageDirs?.get(orig) }) === '__own__') roots.add(pkgOf(path))
+    if (pkgAt(orig, packageDirs) === '__own__') roots.add(pkgOf(path))
   }
   for (const pkg of bundleEntryPackages(details, origToStripped, pkgOf)) roots.add(pkg)
   // Older/custom bundles may have no entry metadata and store app/ as a
@@ -90,7 +92,7 @@ export function bundleLayerRoots(details, origToStripped, pkgOf, packageDirs, fu
     // Filtered-out bundled files must not regain their edges through a
     // virtual App node. Only genuinely unbundled source qualifies here.
     if (fullOrigToStripped.has(parent)) continue
-    if (bundlePkgOf(parent, { packageDir: packageDirs?.get(parent) }) !== '__own__') continue
+    if (pkgAt(parent, packageDirs) !== '__own__') continue
     for (const target of targets) {
       const path = origToStripped.get(target)
       if (path !== undefined) appImports.add(pkgOf(path))

@@ -1,17 +1,12 @@
-// Code search over a comparison — pure logic, no Lit / DOM / `state`: the
-// lines each file's diff in Compare's Code shows that match a query. An added
-// file is searched in its new text and a removed one in its old; a changed
-// one in its new text and in the old lines it dropped. Lines are numbered
-// from zero, as the diff numbers them (bundle-compare-code-model.js), each
-// hit naming its side: `b` the new text, `a` the old.
+// Code search over a comparison: the lines each file's diff shows that match a query.
+// A changed file is searched in its new text and in the old lines it dropped. Lines
+// are numbered from zero, each hit naming its side: `b` the new text, `a` the old.
 import { alignLines, textLines } from './bundle-compare-code-model.js'
 
 // As the Code tab's rail caps its code search: the files listed, and the lines each lists.
 export const SEARCH_MAX_FILES = 100
 export const SEARCH_MAX_FILE_HITS = 20
 
-// A text's matching lines, `{ line, text, ranges }` each, the first `limit`
-// of those from line `from` up to `to`.
 function matching(lines, matcher, limit = SEARCH_MAX_FILE_HITS, from = 0, to = lines.length) {
   const hits = []
   for (let i = from; i < Math.min(to, lines.length) && hits.length < limit; i++) {
@@ -21,14 +16,11 @@ function matching(lines, matcher, limit = SEARCH_MAX_FILE_HITS, from = 0, to = l
   return hits
 }
 
-// A change block's split rows, `blocks` the file's blocks it is one of.
 const alignFresh = (a, b, blocks, block) => alignLines(a, b, block)
 
-// One file's first SEARCH_MAX_FILE_HITS hits in the order its diff shows
-// them, unified or `split`, each with its `side` and `sign` (`+`, `−`, ` `,
-// or null where its diff isn't known yet, `blocks` null, the new text alone
-// searched). `blocks` are lineDiff's change blocks; `align` gives a block's
-// split rows (a caller may keep them).
+// One file's first hits in the order its diff shows them, unified or `split`. `sign`
+// is null where its diff isn't known yet (`blocks` null): the new text alone is searched.
+// `align(a, b, blocks, block)` gives a block's split rows (a caller may keep them).
 export function fileHits(before, after, matcher, blocks, { split = false, align = alignFresh } = {}) {
   if (before === after) return matching(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: ' ' }))
   if (before === '') return matching(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: '+' }))
@@ -36,7 +28,6 @@ export function fileHits(before, after, matcher, blocks, { split = false, align 
   return changedHits(textLines(before), textLines(after), matcher, blocks, split, align)
 }
 
-// A changed file's hits, from its old and new lines `a` and `b`.
 function changedHits(a, b, matcher, blocks, split, align) {
   const newer = matching(b, matcher)
   if (!blocks) return newer.map(hit => ({ ...hit, side: 'b', sign: null }))
@@ -87,13 +78,9 @@ function changedHits(a, b, matcher, blocks, split, align) {
   }).slice(0, SEARCH_MAX_FILE_HITS)
 }
 
-// `files` the comparison's `{ path, before, after }` in the order to list
-// them (a missing side '', one not text skipped); `matcher` a substring's
-// (buildSearchMatcher's), whose matches lie within a line; `blocksOf(path,
-// before, after)` a changed file's change blocks, or null where not known
-// yet, asked only where either text matches (a file with none left out, as
-// its diff draws no rows). Returns `{ files, hits, truncated }`: the files
-// with a hit, `{ path, hits }`, the lines listed, and whether files were left out.
+// `files` are `{ path, before, after }` (a missing side '', one not text skipped).
+// `blocksOf(path, before, after)` gives a changed file's change blocks, or null where
+// not known yet; it is asked only where either text matches.
 export function searchCompareFiles(files, matcher, blocksOf, { split = false, align = alignFresh } = {}) {
   const found = []
   let hits = 0

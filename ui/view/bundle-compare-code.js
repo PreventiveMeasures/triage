@@ -1,13 +1,6 @@
-// `<bundle-compare-code>` — Compare's Code view: the files that differ in the
-// Code tab's tree, the selected one's changes as a review diff beside it.
-// `base` is the "before" bundle, `files` computeBundleDiff's file lists,
-// `resolutions` the import resolutions that differ (resolutionRows), whose
-// importers are listed too; `path` the selected file, owned by the slide so
-// the Overview can open one. A pick dispatches `compare-code-select`. The
-// rail's search filters by path or searches the diffs' code
-// (bundle-compare-search.js). Light DOM, so the tree takes the Code tab's
-// styles and the copy button reaches the document-level [data-copy-path]
-// delegate.
+// `<bundle-compare-code>`: Compare's Code view, the files that differ as a tree and the
+// selected one's diff beside it. `path` is owned by the slide so the Overview can open one.
+// Light DOM, so the tree takes the Code tab's styles and reaches the [data-copy-path] delegate.
 import { LitElement, html, nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
@@ -50,6 +43,7 @@ import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, FILES_MODE_ICON, NEXT_IC
 import { readKept, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
+import { emit } from './emit.js'
 
 const KINDS = [
   { kind: 'changed', label: 'Modified', letter: 'M' },
@@ -125,10 +119,8 @@ function remembered(cache, key, inputs, make, cap = 0) {
   return held.value
 }
 
-// The files a bundle or version starts from, by path, each with what names
-// it: a Stasis bundle's entries, an npm version's main, module, types and
-// bins (npm-entries.js); and its license files, an npm version's with the
-// licenses its manifest names them for.
+// The files a bundle or version starts from (entries, an npm version's main, module,
+// types and bins) and its license files, by path, each with what names it.
 const LICENSE_NOTE = 'A license file'
 const entryNames = new WeakMap()
 function entryPoints(details) {
@@ -177,11 +169,9 @@ const RENAME_REASONS = {
 // What a diff with renamed names hidden is where the server's blocks don't take
 // the old side it gave to the new side drawn.
 const UNHELD = { status: 'error', message: "The server's diff doesn't take this file's old side to its new one as shown.", retry: false }
-// What a hidden rename may change that the server could not check, a sentence
-// each: what the file reads names through (renamedDiff's `reads`), and what a
-// name renamed at a script's top level was taken as its own for (`assumed`),
-// which it is not where the script runs as a classic one: its top-level names
-// are globals there, other scripts reading them.
+// What a hidden rename may change that the server could not check: names the file reads
+// by spelling (`reads`), and top-level names taken as the script's own (`assumed`),
+// which are globals where it runs as a classic script.
 const ASSUMED = { module: 'as the other side is a module', minified: 'as a minifier renamed them all' }
 const caveats = ({ reads, assumed = [] }) => [
   ...reads.length > 0 ? [`Renamed names are hidden, though the file reads ${reads.map(read => `.${read}`).join(', ')}, which a rename may change.`] : [],
@@ -192,11 +182,9 @@ const caveats = ({ reads, assumed = [] }) => [
 // sides were pretty-printed.
 export const modelKey = (path, pretty, settings = prefs) => `${path}\0${settings.ignoreWhitespace}\0${settings.ignoreRenames && renamable(path)}\0${!!settings.markRenames}\0${pretty}`
 
-// By side (its integrity), the sides compared last, KEPT_HIGHLIGHT_SIDES of
-// them, each drawn again at once: `${path}` (and the copy it is of) → the
-// text colored and its highlighted lines, or null when Prism has no grammar
-// for it or it is too large to color. Each side's are many times its files'
-// size, so those of comparisons left are let go.
+// By side (its integrity), the sides compared last: `${path}` → the text colored and its
+// lines, or null when Prism can't color it. Each side's are many times its files' size,
+// so those of comparisons left are let go.
 const KEPT_HIGHLIGHT_SIDES = 6
 const highlightCache = new Map()
 const highlightPending = new Set()
@@ -217,9 +205,7 @@ function countLines(text) {
   return count
 }
 
-// A file's pretty-print toggle (_fileState): its copies' state, else off,
-// whether it is JSON's, and whether it goes on to fold it (_folds); none
-// where printing would change nothing.
+// A file's pretty-print toggle; none where printing would change nothing.
 export const prettyToggle = file => (file.printing?.applies ? { ...file.pretty ?? { status: 'off' }, json: file.printing.json, folds: file.printing.folds } : null)
 
 // The files a toggle drawing many applies to: listed, or past AFFECTS_LISTED counted.
@@ -227,9 +213,8 @@ const AFFECTS_LISTED = 5
 const affectedFiles = paths => (paths ? (paths.length > AFFECTS_LISTED ? `\nAffects files: ${paths.length.toLocaleString()}` : `\nAffects files:\n${paths.join('\n')}`) : '')
 
 const action = (label, run) => html`<button type="button" class="bundle-compare-code-action" @click=${run}>${label}</button>`
-// What a file shows in place of a diff, and what it offers: a space between
-// the parts after the first, as the built templates had; drawn anew where
-// its `kind` changes, so a button pressed doesn't stay focused as another's.
+// What a file shows in place of a diff; drawn anew where its `kind` changes, so a
+// button pressed doesn't stay focused as another's.
 const message = (kind, text, ...more) => keyed(kind, html`<div class="bundle-compare-code-message"><p>${text}</p>${more.map((part, i) => i ? [' ', part] : part)}</div>`)
 const size = value => formatBytes(value ?? 0)
 // A file's size, or its two sides', by its kind of change.
@@ -301,9 +286,7 @@ export class BundleCompareCode extends LitElement {
     // The reason scope the files are compared within (bundle-comparison.js).
     scope: { attribute: false },
     resolutions: { attribute: false },
-    // A source's file signals (bundle-compare-view.js): alerts on each side's
-    // files by path and their tags, the hosts each file names anew and their
-    // tag, its dependency changes, what opens one and what tags one.
+    // A source's file signals (bundle-compare-view.js).
     baseAlerts: { attribute: false },
     otherAlerts: { attribute: false },
     alertTags: { attribute: false },
@@ -485,7 +468,7 @@ export class BundleCompareCode extends LitElement {
 
   _select(path) {
     if (!path || path === this._current || this.extensions?.canSelect?.() === false) return
-    this.dispatchEvent(new CustomEvent('compare-code-select', { detail: { path }, bubbles: true, composed: true }))
+    emit(this, 'compare-code-select', { path })
   }
 
   // Open every directory above a file picked elsewhere.
@@ -572,9 +555,8 @@ export class BundleCompareCode extends LitElement {
     setTimeout(() => button.classList.remove('copied'), 1000)
   }
 
-  // Painted again as what it asked for comes (printed copies, the server's
-  // diffs), only while shown: a view gone would ask again. Counted in
-  // `_arrived`, so the tree counts its files again (_shownCounts).
+  // Painted again as what it asked for comes, only while shown: a view gone would ask
+  // again. Counted in `_arrived`, so the tree counts its files again.
   _arrived = 0
   // Whether the file drawn asks for its renamed-names diff alone, ahead of
   // its comparison's (rename-diff.js).
@@ -653,12 +635,8 @@ export class BundleCompareCode extends LitElement {
     </div>`
   }
 
-  // The search's results over the rail's files (`order`) whose text this view
-  // shows, kept while what they depend on is. A changed file is diffed as
-  // this view diffs it; one shown pretty-printed, or too large to diff
-  // unasked, lists its new text's lines unsigned, so the rail claims no sign
-  // its diff doesn't show (none where that diff has no rows, _noteRowless),
-  // the reason by path in `unsigned` (UNSIGNED). Diffs are found within a
+  // A file shown pretty-printed, or too large to diff unasked, lists its new text's lines
+  // unsigned, so the rail claims no sign its diff doesn't show. Diffs are found within a
   // render's budget, the rest unsigned till a later render.
   _searchResults(order) {
     const drawn = rowlessSettings()
@@ -747,13 +725,9 @@ export class BundleCompareCode extends LitElement {
     return !!printing?.applies && printing.copies.status !== 'error'
   }
 
-  // A file whose types are set aside (`proven`, its folds as published), drawn
-  // by its printed copies' own lines that run, where the server kept them:
-  // `folds` none apart (false), its types alone changed; their types alike
-  // (null), drawn whole. Only where the toggle applies to it whatever (JSON, a
-  // source map, minified), or, both its sides there, none apart or that diff
-  // changing less than its folds as published (_smaller); else null, drawn as
-  // published.
+  // A file whose types are set aside, drawn by its printed copies' own lines that run,
+  // where the server kept them: `folds` false where its types alone changed, null where
+  // drawn whole. Null where the toggle doesn't apply, drawn as published.
   _byPrinted(path, entry, contents, proven, printing) {
     const copies = proven && prefs.ignoreTypes && printing?.copies.status === 'ready' && printing.copies.runs ? printing.copies : null
     const always = printing?.json || printing?.map || printing?.minified
@@ -780,10 +754,8 @@ export class BundleCompareCode extends LitElement {
     else this._select(path, false)
   }
 
-  // The line a hit names in the text a file's diff shows, `{ side, line }`:
-  // in a pretty-printed copy, the line holding the same match, counted with
-  // whitespace taken out of query and texts, as the printer respaces (else
-  // the line its first character falls on); null past the copy's end.
+  // The line a hit names in a pretty-printed copy: the line holding the same match,
+  // with whitespace taken out of query and texts, as the printer respaces.
   _soughtLine(path, entry, pretty, model) {
     const { side, line, at, query } = this._sought
     if (pretty?.status !== 'ready') return { side, line }
@@ -791,10 +763,8 @@ export class BundleCompareCode extends LitElement {
     const raw = textLines(fileContents(this.base, this.other, path, entry)[side === 'a' ? 'before' : 'after'] ?? '')
     const offset = raw.slice(0, line).reduce((sum, text) => sum + solid(text).length, 0) + solid(raw[line]?.slice(0, at) ?? '').length
     const needle = solid(query).toLowerCase()
-    // The first match, whitespace out and case folded, that `found(index,
-    // start)` takes: read a piece at a time (a line, or SEEK_CHUNK of a
-    // minified one), keeping only what a match may still start in, so
-    // nothing is read or folded past it.
+    // Read a piece at a time (a line, or SEEK_CHUNK of a minified one), keeping only
+    // what a match may still start in, so nothing is read or folded past it.
     const first = (lines, found) => {
       if (!needle) return null
       let from = 0, index = 0, past = 0, text = ''
@@ -824,10 +794,8 @@ export class BundleCompareCode extends LitElement {
     return null
   }
 
-  // A sought line's row among a diff's rows, a fold it is in opened past it
-  // and the rows shown taken to it: `{ rows, index }`, -1 where it isn't
-  // among them. With its types set aside, a line of types alone is sought
-  // at the row standing for them.
+  // A sought line's row among a diff's rows, a fold it is in opened past it; -1 where it
+  // isn't among them. A line of types set aside is sought at the row standing for them.
   _seekRows(key, model, { side, line: sought }, split) {
     const folds = model.typeFolds
     const line = folds ? folds.lineOf[side].indexOf(sought) : sought
@@ -964,11 +932,9 @@ export class BundleCompareCode extends LitElement {
     return this._fileState(path, entry, true)
   }
 
-  // A file's lines added and removed as its diff draws them where a setting
-  // sets some of it aside (`aside`), lines differing in renamed names alone
-  // counted apart (`renamed`); null where none does, or till its copies come,
-  // or where too large to diff unasked. Undefined where the render's budget
-  // is spent (_spent).
+  // A file's lines added and removed as its diff draws them where a setting sets some
+  // aside; null where none does, till its copies come, or where too large to diff
+  // unasked. Undefined where the render's budget is spent.
   _shownCounts(path, entry) {
     if (!(state.bundleSourcePretty || prefs.ignoreWhitespace || prefs.ignoreRenames || prefs.ignoreTypes)) return null
     const settings = `${countSettings(path)}\0${this._arrived}\0${this._forced.size}`
@@ -1029,14 +995,9 @@ export class BundleCompareCode extends LitElement {
     })
   }
 
-  // A file's two sides, pretty-printed where the toggle has them so, and its
-  // line model where it has one to draw: none for a file not text, nor one too
-  // large to diff unasked. `counting` (the tree's counts) finds its blocks
-  // alone (_counts) and leaves alone what a drawn file sets: a hit sought, the
-  // search's blocks, the whitespace toggle. One the server proved changed in
-  // types alone (typeProof) draws nothing while those are hidden
-  // (`typesHidden`); one changed in types but for what runs draws those lines
-  // alone (`typesFolded`).
+  // A file's two sides, pretty-printed where the toggle has them so, and its line model.
+  // `counting` (the tree's counts) leaves alone what a drawn file sets: a hit sought,
+  // the search's blocks, the whitespace toggle.
   _fileState(path, entry, counting = false) {
     const contents = fileContents(this.base, this.other, path, entry)
     const textual = typeof contents.before === 'string' && typeof contents.after === 'string'
@@ -1155,14 +1116,9 @@ export class BundleCompareCode extends LitElement {
       && minified(this.base, basePath, before) && minified(this.other, path, after)
   }
 
-  // A file's two sides pretty-printed (pretty-source.js comparedCopy), and
-  // whether the toggle applies (`applies`): to JSON and source maps (whose
-  // copies are their listings) always; else where either side is minified,
-  // or where the copies' diff changes less than the files' as drawn
-  // (`smaller`, as formatting changed: _smaller). `copies`: the first failure, else one coming, else
-  // one not made while off, else both texts as drawn (_drawn) and the copies'
-  // hashes. `folds` where it is JSON indented, the toggle to fold it next
-  // (_folds), told where `folding` asks. Null for a file whose sides can't both be printed.
+  // The toggle applies to JSON and source maps always; else where either side is minified,
+  // or where the copies' diff changes less than the files' as drawn (formatting changed).
+  // Null for a file whose sides can't both be printed.
   _printing(path, entry, contents, folding = false) {
     const { kind, basePath = path, modified } = entry, { before, after } = contents
     if (kind === 'repointed' || modified === false || typeof before !== 'string' || typeof after !== 'string' || before === after) return null
@@ -1181,11 +1137,8 @@ export class BundleCompareCode extends LitElement {
     return { copies, json, folds, map, minified: unreadable, smaller, applies: json || map || unreadable || smaller }
   }
 
-  // Whether a JSON file's toggle, on and indented, goes on to fold it: not a
-  // package.json's (pretty-json.js offersFold), and only where folding saves
-  // enough of a side's lines and of those its diff changes (comparisonFolds),
-  // counted as _smaller counts them; not where a diff is too large to count
-  // unasked. Folded already, every JSON file is.
+  // Whether a JSON file's toggle, on and indented, goes on to fold it: only where folding
+  // saves enough lines, and not where a diff is too large to count unasked.
   _folds(path, entry, contents, sides) {
     if (!sides.every(([, , file]) => offersFold(file))) return false
     const copies = sides.map(([, details, file, text]) => (text === '' ? ['', ''] : layoutCopies(details, file, text)))
@@ -1195,12 +1148,9 @@ export class BundleCompareCode extends LitElement {
       () => comparisonFolds(copies, (before, after) => (isLargeDiff(before, after) ? null : diffSize(before, after, ignoreWhitespace).lines)))
   }
 
-  // Both sides' printed copies as their diff draws them, `{ before, after }`:
-  // without the blank lines their layout alone holds that one side alone has
-  // (withSharedBlankLines; none for a copy made here, a JSON file's or a
-  // source map's); as made where the server finds renamed names in them
-  // (_generated), as its blocks are of the copies as made. Kept by the copies,
-  // every file's, as the search and the tree ask of every file.
+  // Both sides' printed copies as their diff draws them: without layout-only blank lines
+  // one side alone has, but as made where the server finds renamed names in them, as its
+  // blocks are of the copies as made.
   _drawn(path, entry, contents, [base, other]) {
     if (this._generated(path, entry, contents)) return { before: base.text, after: other.text }
     return remembered(this._shared, path, [base.text, other.text, base.blank, other.blank],
@@ -1213,15 +1163,9 @@ export class BundleCompareCode extends LitElement {
     return remembered(this._larges, path, [before, after], () => isLargeDiff(before, after))
   }
 
-  // Whether a file's printed copies' diff changes less than its texts' as the
-  // view draws them (diffSize), indentation set aside where Hide whitespace
-  // sets it aside there (_unlisted): fewer lines, else as many with fewer
-  // marks (a semicolon or quotes printing gives a line changed otherwise);
-  // false where either is too large to diff unasked. Lines first, as a block
-  // counts its marks alone: a file a build rewrote, its diff one block, counts
-  // few marks however much moved, and its printed diff, where it moved, many.
-  // `drawn` what it is drawn as but for printing, where not its texts: its
-  // folds as published, its types set aside (_byPrinted).
+  // Whether a file's printed copies' diff changes fewer lines than its texts', else as
+  // many with fewer marks. Lines first: a file a build rewrote, its diff one block,
+  // counts few marks however much moved. False where either is too large to diff unasked.
   _smaller(path, entry, contents, printed, drawn = null) {
     const ignoreWhitespace = prefs.ignoreWhitespace && !this._unlisted(path, entry, contents) && 'leading'
     const { before, after } = drawn ?? contents
@@ -1502,10 +1446,7 @@ export class BundleCompareCode extends LitElement {
     return bundleFilesAsMap(this.other).has(path) ? this.other : this.base
   }
 
-  // Over the package's package.json, a source's dependency changes: a chip
-  // each, with its range, added, changed or removed (struck through), opening
-  // as the Overview's Dependencies rows do, tagged as the source tags it; the
-  // head counting them and their flags.
+  // Over the package's package.json, a source's dependency changes, a chip each.
   _dependencyChanges(path) {
     if (path !== 'package.json' || !this.dependencies) return nothing
     const kinds = { added: ['new', 'New'], changed: ['updated', 'Updated'], removed: ['removed', 'Removed'] }
@@ -1609,11 +1550,8 @@ export class BundleCompareCode extends LitElement {
       </div>` : nothing
   }
 
-  // What the diff hides, a named switch each where it has use: renamed names
-  // where hiding them hides any (the old side given the new side's names
-  // where a minifier renamed alike throughout, rather than marking the lines
-  // differing in them alone), whitespace where diff -b hides a change, and
-  // type-only changes where the server proved any.
+  // What the diff hides, a switch each where it has use: renamed names, whitespace where
+  // diff -b hides a change, and type-only changes where the server proved any.
   _hides(renamed, whitespace, types) {
     const switches = [
       renamed && ['Renames', HIDE_RENAMES, prefs.ignoreRenames, () => this._setRenames(!prefs.ignoreRenames)],
@@ -1644,7 +1582,7 @@ export class BundleCompareCode extends LitElement {
   // told with `compare-view-change`, for a page whose URL names it (Review's).
   _viewChanged() {
     this.requestUpdate()
-    this.dispatchEvent(new CustomEvent('compare-view-change', { bubbles: true, composed: true }))
+    emit(this, 'compare-view-change')
   }
 
   _renderDiff(path, entry, { after, before, key, model, pretty, changes, hiding, warned = [], whitespace = null }) {

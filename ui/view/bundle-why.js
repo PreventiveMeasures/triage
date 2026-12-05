@@ -25,10 +25,8 @@ export function bundleWhyQuery(details, dir) {
   return { packageKey, packageGroup: bundlePkgOf('', { packageDir: dir }) }
 }
 
-// The full graph groups npm packages by name. Here the installation directory
-// is the identity: merging copies would invent routes between their importers.
-// Omitting version selects every installed version of the package. Overview
-// queries use its package group instead, preserving the clicked row's scope.
+// Here the installation directory is the identity: merging copies would invent routes
+// between their importers. Omitting version selects every installed version.
 export function bundleWhy(details, { packageKey, packageGroup, version, scope = '' }) {
   const importedBy = new Map(), imports = new Map(), nodes = new Map()
   const dirs = bundlePackageDirs(details) ?? new Map()
