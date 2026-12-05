@@ -3,7 +3,7 @@
   position: relative;
   display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
   background: var(--bg); font-size: .78rem;
-  container-type: inline-size; container-name: dependency-review;
+  container-type: inline-size; container-name: dependency-review comparison;
 }
 pull-dependency-review > .bundle-code-view { display: flex; flex: 1; min-height: 0; }
 pull-dependency-review .npm-review-toolbar-group { flex: 1 1 0; }
@@ -409,13 +409,6 @@ dependency-review-copy svg, .dependency-review-discard svg { width: .95rem; heig
   .npm-review-toolbar { padding-inline: .7rem; }
 }
 @container dependency-review (width <= 600px) {
-  :is(npm-review, pull-dependency-review, .repository-pull-body) > :is(bundle-compare-code, bundle-compare-all) { overflow: auto; }
-  :is(npm-review, pull-dependency-review, .repository-pull-body) .bundle-code-view { flex-direction: column; overflow: visible; }
-  :is(npm-review, pull-dependency-review, .repository-pull-body) .bundle-code-rail {
-    width: 100%; flex: none; height: 13rem; border-right: 0; border-bottom: 1px solid var(--border);
-  }
-  :is(npm-review, pull-dependency-review, .repository-pull-body) .bundle-code-main { flex: none; height: 70dvh; min-height: 16rem; }
-  :is(npm-review, pull-dependency-review, .repository-pull-body) bundle-code-splitter { display: none; }
   .npm-review-decision { max-height: none; overflow: visible; }
   .npm-review-summary-actions { justify-content: space-between; gap: .5rem; }
 }

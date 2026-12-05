@@ -294,7 +294,7 @@ export function fetchRepositoryItem(repoId, number, { signal } = {}) {
 }
 
 const REPOSITORY_PULL_ERRORS = {
-  ...REPOSITORY_ITEM_ERRORS,
+  ...REPOSITORY_CODE_ERRORS,
   'no-directory': 'A pull request’s changes show only with access to the whole repository.',
   'github-not-found': 'GitHub has no pull request of that number here.',
   'github-malformed': 'GitHub answered with a pull request that couldn’t be read.',

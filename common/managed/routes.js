@@ -5,7 +5,7 @@ import { isGithubRepoName } from '../github-pr.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
 import { parseRiskRoute, riskPath } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
-import { isRepoId, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
+import { isActivitySubtab, isRepoId, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
 import { filtersOf, filtersQuery } from './team-filters.js'
 
@@ -38,6 +38,7 @@ export const MANAGED_PAGES = Object.freeze({
 // pages (dependency-routes.js); and its risk, scanned at /team/<slug>/risk.
 const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
 export { DEPENDENCY_TABS } from './dependency-routes.js'
+export { isActivitySubtab, isRepositoryDirectory }
 
 // Dot-only path components are normalised away by URL parsers, even escaped.
 function findingPath(id) {
@@ -185,25 +186,7 @@ export const REPOSITORY_CODE_TABS = new Set(['code', 'search', 'treemap', 'compa
 // commit shows alone: its Activity views, and its Risk, which scans the
 // repository as its default branch has it.
 export const REPOSITORY_FILELESS_TABS = new Set(['commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
-// The Activity views' sub-tabs past their first: Issues' and Pull requests'
-// closed ones (open, the first), Pulse's periods (a month, the first),
-// Replay's commits played (the last 300, the first), and one agent's
-// sessions, by its id (every agent's, `all`, the first).
-const ACTIVITY_SUBTABS = new Map([['issues', new Set(['closed'])], ['pulls', new Set(['closed'])],
-  ['pulse', new Set(['week', 'quarter', 'year'])], ['replay', new Set(['100', '1000'])]])
-const AGENT_ID = /^[a-z][a-z\d-]{0,31}$/u
-export const isActivitySubtab = (tab, subtab) => tab === 'agents' ? typeof subtab === 'string' && AGENT_ID.test(subtab) && subtab !== 'all'
-  : ACTIVITY_SUBTABS.get(tab)?.has(subtab) === true
 const COMMIT = /^[a-f\d]{40}$/u
-const MAX_DIRECTORY = 500
-
-// A directory as the server takes one (server-managed/repo-path.ts), in its
-// canonical form: `''` the root, else names with no empty, `.` or `..` one
-// among them, nor control characters, backslashes or spaces around one.
-export function isRepositoryDirectory(path) {
-  return typeof path === 'string' && (path === '' || path.length <= MAX_DIRECTORY && !/[\p{Cc}\\]/u.test(path)
-    && path.split('/').every(part => part !== '' && part !== '.' && part !== '..' && part === part.trim()))
-}
 
 function repositoryCodePath(route) {
   const tab = route.bundleTab ?? 'code'
@@ -223,8 +206,7 @@ function repositoryCodePath(route) {
 function parseRepositoryCodeRoute(url) {
   const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay|risk)(?:\/([^/]+)(?:\/([a-z]+))?)?)?)?$/u
     .exec(url.pathname.replace(/\/$/u, ''))
-  // Else a pull request's changes, of no commit (repository-routes.js).
-  if (!match) return parseRepositoryPullRoute(url)
+  if (!match) return undefined
   const repoId = Number(match[1])
   const path = url.searchParams.get('path') ?? ''
   // Commits' tab was History's, `/history`, which links still name.
@@ -289,6 +271,8 @@ export function parseManagedRoute(url) {
   if (npm !== undefined) return npm
   const code = parseRepositoryCodeRoute(url)
   if (code !== undefined) return code
+  const pull = parseRepositoryPullRoute(url)
+  if (pull !== undefined) return pull
   const contentList = /^\/team\/([A-Za-z0-9_-]+)\/(reports|bundles|repositories|dependencies|risk)$/u.exec(path)
   if (contentList) return { view: `workspace-${contentList[2]}`, teamSlug: contentList[1] }
   const dependencies = parseDependenciesRoute(path)

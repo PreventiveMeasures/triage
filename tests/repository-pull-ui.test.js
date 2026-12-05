@@ -4,22 +4,22 @@ import { mock, test } from 'node:test'
 import './_polyfills.js'
 import { templateText } from './_lit.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
-import { prepareComparison } from '../common/bundle-comparison.js'
 
 const state = {}
 const navigations = [], pulls = [], reads = [], replaced = [], signals = [], viewed = []
 const BASE = 'a'.repeat(40), HEAD = 'c'.repeat(40)
 // A pull request as the server answers it (server-managed/repository-pull.ts).
 const pull = { number: 7, repo: 'org/repo', title: 'Read Yarn 4 lockfiles', author: 'octo', authorId: 2, state: 'open', draft: false,
-  createdAt: 0, mergedAt: null, closedAt: null, base: 'main', head: 'yarn-4', fork: false, baseCommit: BASE, headCommit: HEAD,
-  additions: 3, deletions: 1, files: 3, commits: 2 }
-// The repository at each commit, as the code endpoint answers it: `[path, size, text]`.
+  base: 'main', head: 'yarn-4', baseCommit: BASE, headCommit: HEAD, additions: 3, deletions: 1, commits: 2 }
+// The repository at each commit, as the code endpoint answers it, its
+// commit in capitals: `[path, size, text]`.
 const trees = {
   [BASE]: [['README.md', 6, '# app\n'], ['src/index.js', 10, 'export {}\n'], ['src/old.js', 4, 'old\n']],
   [HEAD]: [['README.md', 6, '# app\n'], ['src/index.js', 18, 'export const a = 1\n'], ['src/yarn.js', 5, 'yarn\n']],
 }
-let pullAnswer = () => Promise.resolve(pull)
-let codeAnswer = (repoId, ref) => Promise.resolve({ repoId, repo: 'org/repo', commit: ref.toUpperCase(), path: '', files: trees[ref] })
+const pullRead = () => Promise.resolve(pull)
+const codeRead = (repoId, ref) => Promise.resolve({ repoId, repo: 'org/repo', commit: ref.toUpperCase(), path: '', files: trees[ref] })
+let codeAnswer = codeRead, pullAnswer = pullRead
 mock.module('../client/index.js', { exports: {
   state, isManagedUiMode: () => true, ensureBundleFindingsIndexed() {}, hasBundleFileHashes() {},
   readBundle() {}, readBundleIndex() {}, recordBundleFileHashes() {}, saveBundleIndex() {},
@@ -38,10 +38,6 @@ mock.module('../ui/view/client-managed.js', { exports: {
   fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {}, fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {},
 } })
 mock.module('../ui/view/activity-load.js', { exports: { prefetchActivityView() {} } })
-// Comparisons as worked out here for bundles no server holds (bundle-comparison.js).
-mock.module('../ui/view/bundle-comparison.js', { exports: {
-  bundleComparisonDiff: (base, other) => Promise.resolve(prepareComparison(base, other, '')),
-} })
 // The viewer, as the page asks it to draw the comparison.
 mock.module('../ui/view/bundle-compare-view.js', { exports: { renderComparisonViewer: options => { viewed.push(options); return 'viewer' } } })
 const { RepositoryPull } = await import('../ui/view/repository-pull.js')
@@ -49,13 +45,17 @@ const { openRepositoryPullRoute, repositoryPullRoute } = await import('../ui/vie
 const { prefs } = await import('../ui/view/bundle-compare-prefs.js')
 const { bundleSourcesAsMap } = await import('../common/bundle-sources.js')
 
+// What the page reads, read.
+async function settle() {
+  for (let i = 0; i < 10; i++) await setImmediate()
+}
 // The page for pull request `number` of repository `repoId`, read, then
 // drawn: what it asks the viewer to draw in `viewed`.
 async function page(repoId = 1, number = 7) {
   const shown = new RepositoryPull()
   Object.assign(shown, { repoId, number, session: { id: 'alice', role: 'view' } })
   shown.willUpdate()
-  for (let i = 0; i < 5; i++) await setImmediate()
+  await settle()
   shown.render()
   return shown
 }
@@ -140,17 +140,17 @@ test('a view setting changed rewrites the URL of the pull request shown, not of 
 test('the repository\'s name opens its code in the app; a click asking for a new tab is the browser\'s', async () => {
   reset()
   const shown = await page()
-  const title = shown._title('org/repo', shown._pull)
-  const open = title.values[0].values.find(value => typeof value === 'function')
+  assert.match(templateText(shown.render()), /href=\/repo\/1\s/u, 'its link the repository\'s route')
   let prevented = 0
-  open({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => { prevented++ } })
-  open({ button: 0, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => { prevented++ } })
+  const click = metaKey => ({ button: 0, metaKey, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => { prevented++ } })
+  shown._openRepository(click(false), 'org/repo')
+  shown._openRepository(click(true), 'org/repo')
   assert.equal(prevented, 1)
   assert.deepEqual(navigations.map(({ view, repoId, repo, bundleTab }) => [view, repoId, repo, bundleTab]), [['repository-code', 1, 'org/repo', 'code']])
 })
 
 test('a merged pull request says so; one with no changes draws an empty comparison', async t => {
-  t.after(() => { pullAnswer = () => Promise.resolve(pull) })
+  t.after(() => { pullAnswer = pullRead })
   reset()
   pullAnswer = () => Promise.resolve({ ...pull, state: 'merged', headCommit: BASE, commits: 1 })
   const shown = await page()
@@ -163,20 +163,28 @@ test('a merged pull request says so; one with no changes draws an empty comparis
   assert.ok(text.includes('Merged') && text.includes('merged 1 commit into'), text)
 })
 
+test('a pull request changing a file not of text draws it, with no complete diff to copy', async t => {
+  t.after(() => { codeAnswer = codeRead })
+  reset()
+  const image = { [BASE]: [['logo.png', 4, null, 'sha256-old']], [HEAD]: [['logo.png', 5, null, 'sha256-new'], ['src/a.js', 2, 'a\n']] }
+  codeAnswer = (repoId, ref) => Promise.resolve({ repoId, repo: 'org/repo', commit: ref, path: '', files: image[ref] })
+  const shown = await page()
+  assert.equal(shown._error, null)
+  assert.deepEqual(viewed[0].diff.files.changed.map(file => file.path), ['logo.png'])
+  assert.equal(viewed[0].extensions.copyDiff, null)
+})
+
 test('a failed read says why, with a retry that reads it all again; another pull request, or the page left, gives up what it reads', async t => {
-  t.after(() => {
-    pullAnswer = () => Promise.resolve(pull)
-    codeAnswer = (repoId, ref) => Promise.resolve({ repoId, repo: 'org/repo', commit: ref, path: '', files: trees[ref] })
-  })
+  t.after(() => { [pullAnswer, codeAnswer] = [pullRead, codeRead] })
   reset()
   pullAnswer = () => Promise.reject(new Error('GitHub has no pull request of that number here.'))
   const failed = await page()
   assert.match(templateText(failed.render()), /GitHub has no pull request of that number here\.[\s\S]*Retry/u)
-  pullAnswer = () => Promise.resolve(pull)
+  pullAnswer = pullRead
   codeAnswer = (repoId, ref) => Promise.resolve({ repoId, repo: 'org/repo', commit: ref === HEAD ? BASE : ref, path: '', files: trees[ref] })
   failed._retry()
   failed.willUpdate()
-  for (let i = 0; i < 5; i++) await setImmediate()
+  await settle()
   assert.deepEqual(pulls, [[1, 7], [1, 7]])
   assert.match(templateText(failed.render()), /The server answered with another commit\./u, 'another commit than asked refused')
   assert.equal(viewed.length, 0)
@@ -191,5 +199,5 @@ test('a failed read says why, with a retry that reads it all again; another pull
   assert.ok(baseSignal.aborted, 'another pull request gives up the one read')
   reading.disconnectedCallback()
   assert.ok(signals.at(-1).aborted, 'leaving gives up what it reads')
-  assert.deepEqual([reading._pull, reading._compared, reading._key], [null, null, null], 'and lets go of what it read')
+  assert.equal(reading._key, null, 'to read again were it shown again')
 })

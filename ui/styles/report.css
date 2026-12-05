@@ -3566,13 +3566,17 @@ repository-history {
 /* A repository's issues and pull requests (repository-issues.js): compact
    tiles in a grid filling the width, the most recently updated first, each
    striped and marked in its state's color, GitHub's own: open green, merged
-   and completed purple, closed red, draft and not planned muted. */
-repository-issues, repository-agents, repository-pulse {
+   and completed purple, closed red, draft and not planned muted; a pull
+   request's changes (repository-pull.css) marked so too. */
+repository-issues, repository-agents, repository-pulse, .repository-pull-view {
   --issue-open: var(--green); --issue-merged: #a371f7; --issue-closed: var(--critical); --issue-quiet: var(--muted);
+}
+repository-issues, repository-agents, repository-pulse {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
   background: var(--bg); border-radius: inherit; font-size: .8rem;
 }
-body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) :is(repository-issues, repository-agents, repository-pulse) {
+body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
+  :is(repository-issues, repository-agents, repository-pulse, .repository-pull-view) {
   --issue-merged: #8250df; --claude: #c15f3c;
 }
 .issues-filter {

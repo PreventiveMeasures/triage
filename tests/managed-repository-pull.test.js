@@ -63,8 +63,7 @@ test('a pull request reads between its merge base and its head, as GitHub’s Fi
   const { users: _users, ...told } = body
   assert.deepEqual(told, {
     number: 7, repo: 'org/repo', title: 'Read Yarn 4 lockfiles', author: 'octo', authorId: 2, state: 'open', draft: false,
-    createdAt: Date.parse('2026-11-01T00:00:00Z'), mergedAt: null, closedAt: null, base: 'main', head: 'yarn-4', fork: false,
-    baseCommit: MERGE_BASE, headCommit: HEAD, additions: 532, deletions: 104, files: 17, commits: 3,
+    base: 'main', head: 'yarn-4', baseCommit: MERGE_BASE, headCommit: HEAD, additions: 532, deletions: 104, commits: 3,
   })
   // Its merge base past the first page of the comparison, which lists its files.
   assert.deepEqual(asked, ['/repos/org/repo/pulls/7', `/repos/org/repo/compare/${BASE}...${HEAD}?per_page=1&page=2`])
@@ -77,13 +76,11 @@ test('a pull request merged, or from a fork, is told so, its fork’s branch nam
     9: pull({ number: 9, draft: true, head: { ref: 'fix', label: 'someone:fix', sha: HEAD, repo: { full_name: 'someone/repo' } } }),
     10: pull({ number: 10, state: 'closed', head: { ref: 'gone', label: 'ghost:gone', sha: HEAD, repo: null } }),
   })
-  const merged = (await request({ repoId: '1', number: '8' })).body
-  assert.equal(merged.state, 'merged')
-  assert.equal(merged.mergedAt, Date.parse('2026-11-03T00:00:00Z'))
+  assert.equal((await request({ repoId: '1', number: '8' })).body.state, 'merged')
   const fork = (await request({ repoId: '1', number: '9' })).body
-  assert.deepEqual([fork.state, fork.draft, fork.head, fork.fork], ['open', true, 'someone:fix', true])
+  assert.deepEqual([fork.state, fork.draft, fork.head], ['open', true, 'someone:fix'])
   const deleted = (await request({ repoId: '1', number: '10' })).body
-  assert.deepEqual([deleted.state, deleted.head, deleted.fork, deleted.headCommit], ['closed', 'ghost:gone', true, HEAD])
+  assert.deepEqual([deleted.state, deleted.head, deleted.headCommit], ['closed', 'ghost:gone', HEAD])
 })
 
 test('a pull request is refused where GitHub has none, names another repository’s, or the number is none', async t => {

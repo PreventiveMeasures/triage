@@ -68,9 +68,6 @@ export function comparisonFileList(base, other, diff) {
 
 // Optional source-size limits, independent of the rendered-row budget. Binary
 // bytes count as well: a large resource must not disappear from this decision.
-// Review's, and a pull request's changes' (repository-pull.js): within them,
-// every file's diff in one scroll, else a file at a time.
-export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
 export function withinComparisonLimits(files, { maxBytes, maxLines }) {
   let bytes = 0, lines = 0
   for (const { before, after } of files) {

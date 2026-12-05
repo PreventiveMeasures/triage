@@ -1046,7 +1046,7 @@ const PAINTED_VIEWS = {
   // named by its repository once the repositories the reader may browse are read.
   'repository-pull': ({ repositoryPull: pull, managedSession: session }) => pull && ['repository-pull-slot',
     () => withCompare(() => html`<repository-pull .repoId=${pull.repoId} .number=${pull.number} .session=${session}></repository-pull>`),
-    `Triage — ${repositoryFullName({ repoId: pull.repoId, repo: null }) ?? 'pull request '}#${pull.number}`],
+    `Triage — ${repositoryFullName({ repoId: pull.repoId }) ?? 'pull request '}#${pull.number}`],
   // Cross-report aggregations off the OPFS-wide finding index
   // (bundle-finding-index.js), not `state.reports`.
   packages: () => ['packages-slot', renderPackagesView, 'Triage — packages'],

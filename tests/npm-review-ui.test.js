@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 import { bundleCompareFiles } from '../common/bundle-compare-inputs.js'
-import { REVIEW_DISPLAY_LIMITS, withinComparisonLimits } from '../ui/view/bundle-compare-files.js'
+import { withinComparisonLimits } from '../ui/view/bundle-compare-files.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { templates } from './_lit.js'
@@ -64,6 +64,7 @@ mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
 mock.module('../ui/view/bundle-selector.js', { namedExports: {} })
 mock.module('lit/directives/repeat.js', { namedExports: { repeat: (items, key, render) => items.map(render) } })
 const { EMPTY_REVIEW_BASE, NpmReview, reviewContext } = await import('../ui/view/npm-review.js')
+const { REVIEW_DISPLAY_LIMITS } = await import('../ui/view/review-layout.js')
 const { renderReview, renderReviewEditor, renderReviewConfirmation, renderReviewEntry, reviewExtensions } = await import('../ui/view/npm-review-view.js')
 const { DependencyReviewList, dependencyReviewRoute } = await import('../ui/view/dependency-review-list.js')
 const { DependencyReviewCopy } = await import('../ui/view/dependency-review-copy.js')
