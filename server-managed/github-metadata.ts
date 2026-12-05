@@ -58,10 +58,9 @@ export function githubFixKey(repoId: number, kind: GithubFixRef['kind'], number:
   return `${repoId}:${kind}:${number}`
 }
 
-// Successful GitHub reads are shared and retained without eviction. The stable
-// repository ID in the key survives renames, but is never an access grant.
-// Callers must verify current user -> team -> repo grants plus either recently
-// verified public visibility or the viewer's live GitHub access with their token.
+// Shared and retained without eviction; the repository ID in the key is never an
+// access grant. Callers must verify user -> team -> repo grants plus recently
+// verified public visibility or the viewer's live GitHub access.
 export const GITHUB_STATE_REASON_COLUMN = "TEXT CHECK (state_reason IN ('completed', 'not_planned', 'duplicate', 'unknown'))"
 export const GITHUB_METADATA_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_github_metadata (
@@ -80,10 +79,9 @@ CREATE TABLE IF NOT EXISTS managed_github_repository_visibility (
   checked_at INTEGER NOT NULL
 ) STRICT;
 `
-// Bundles show their commit's details and tags from these tables. Readers rely
-// on bundle access alone; only a GitHub read made with access fills them.
-// Commits are retained without eviction. Every refs read of a repository
-// (Create a bundle's, the code viewer's) refreshes its tags, which go with it.
+// Bundles show their commit's details and tags from these. Readers rely on bundle
+// access alone; only a GitHub read made with access fills them. Every refs read
+// of a repository refreshes its tags, which go with it.
 export const GITHUB_COMMIT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_github_commit (
   cache_key TEXT PRIMARY KEY,
@@ -169,12 +167,9 @@ export function githubCommitMethods(db: ManagedSql): GithubCommitStore {
     ON CONFLICT (cache_key) DO NOTHING`)
   const commitTags = db.prepare(`SELECT commit_key AS key, name FROM managed_github_tag
     WHERE commit_key IN (SELECT value FROM json_each(?)) ORDER BY commit_key, name`)
-  // Overlapping browses can finish out of order, so every refresh carries
-  // when it was observed (in microseconds). Each tag keeps the time it was
-  // last observed and only a later observation moves it; a complete listing
-  // deletes only the tags observed before it. The listing table holds the
-  // last complete listing applied: one observed no later knew whether every
-  // tag existed, so a refresh it supersedes is skipped (a tie keeps the first).
+  // Overlapping browses can finish out of order, so each refresh carries when it
+  // was observed (µs): only a later observation moves a tag, a complete listing
+  // deletes only tags observed before it, and one no later than it is skipped.
   const lastListing = db.prepare('SELECT observed_us AS observedUs FROM managed_github_tag_listing WHERE repo_id = ?')
   const setListing = db.prepare(`INSERT INTO managed_github_tag_listing (repo_id, observed_us) VALUES (?, ?)
     ON CONFLICT (repo_id) DO UPDATE SET observed_us = excluded.observed_us`)

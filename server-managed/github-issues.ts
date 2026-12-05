@@ -76,11 +76,9 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
   const repoIds = snapshot.repositories.map(repo => repo.repoId)
   const stored = await db.getManagedIssue(context.findingId)
   if (stored) return { ...referenceResult(stored, repoIds), labels, recheck }
-  // The target comes from this finding's own source, or the report's managed
-  // assignment. Team membership alone must not let a caller claim an unrelated
-  // repository's issue as the permanent reference for this finding. One on an
-  // advisory naming the advised package's repository as its own is the
-  // report's (common/finding-repo.js).
+  // The target is the finding's own source, else the report's assignment: team
+  // membership alone must not claim an unrelated repository's issue for it. An
+  // advisory naming the advised package's repo as its own is the report's.
   const findingRepo = (ignoresOwnRepo(finding, report.repo.github) ? null : finding['repo']) as { github?: unknown } | null | undefined
   const targetRepository = publicRepositoryName(reportRepoGithub({ repo: { github: findingRepo?.github || report.repo.github } }))
   if (!targetRepository || targetRepository.toLowerCase() !== context.repository.toLowerCase()) throw new IssueError(400, 'bad-issue-repository')
@@ -95,10 +93,9 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
   if (installed?.permissions?.issues !== 'write') return { mode: 'permissions' as const, authorizationPath: installUrl(config), labels, recheck }
   const token = await ensureUserAccessToken(config, db, session.userId, Date.now(), fetchImpl)
   if (!token) return { mode: 'authorize' as const, authorizationPath: ISSUE_LOGIN_PATH, labels, recheck }
-  // All requested labels are optional, including security and operator labels.
-  // Omit missing names rather than rejecting issue creation or creating labels.
-  // Of a choice's names, the first the repository has (`dependencies`, else
-  // `deps`), none once a label taken is among them; a name is read once.
+  // Every label is optional: omit missing names rather than reject the issue or
+  // create labels. Of a choice's names, the first the repository has
+  // (`dependencies`, else `deps`), none once one taken is among them.
   const existingLabels: string[] = [], missing = new Set<string>()
   const taken = (name: string) => existingLabels.some(label => label.toLowerCase() === name.toLowerCase())
   for (const names of issueLabelChoices(finding, config.githubNewIssueLabels ?? '')) {

@@ -4,18 +4,15 @@ import type { PatchSource } from './npm-patch.ts'
 import { type ManagedSql, jsonRows } from './sql.ts'
 import { REVIEW_VERDICTS, type ReviewSummary, type ReviewVerdict, allowedReviewVerdicts, needsPackageJsonReview, summarizeReview } from '../common/dependency-reviews.js'
 
-// A review is of a version, as npm's registry has it, by its integrity; of
-// it as pnpm patches it (`patchHash`, the patch's hash as a lockfile names
-// it), where it is patched; and compared with a version (its base), or none,
-// that as a patch changes it too (`basePatchHash`), where named so.
+// A review is of a version by its integrity, as pnpm patches it where it is
+// (`patchHash`, as a lockfile names it), compared with a base version or none,
+// itself possibly patched (`basePatchHash`).
 export interface ReviewContext {
   ecosystem: 'npm'; package: string; version: string; integrity: string; patchHash: string | null
   basePackage: string | null; baseVersion: string | null; baseIntegrity: string | null; basePatchHash: string | null
 }
-// The shasums (sha1s, in hex) of the tarballs a review reads, its version's
-// and its base's, where npm tells them: each held, with its integrity, to the
-// tarball its reviewer was shown, as a review is written (http.ts); and where
-// its patch was read (`patch`, npm-patch.ts), a patched version's.
+// The hex sha1s of the tarballs a review reads, where npm tells them, and where
+// a patched version's patch was read (npm-patch.ts).
 export interface ReviewedTarballs { shasum: string | null; baseShasum: string | null; patch?: PatchSource | null }
 export interface ReviewInput { file: string; comment: string; status: ReviewVerdict | null }
 export interface ReviewEntry extends ReviewInput { id: string; time: number }
@@ -39,26 +36,20 @@ export interface DependencyReviewStore {
   listOwnDependencyReviews(user: string, before: { time: number; id: string } | null): Promise<{ reviews: DependencyReview[]; next: { time: number; id: string } | null }>
   // `user`'s own reviews of `ids`, none another's.
   listOwnDependencyReviewsById(user: string, ids: string[]): Promise<DependencyReview[]>
-  // The reviews published to team `teamId`, revoked ones too, the latest
-  // published first, a page on from `before` (when it was published, and
-  // its id), for one who reads them there (reviewsIn); null for another.
-  // In one statement.
+  // Published reviews, revoked too, newest first, a page on from `before`; null
+  // for one who doesn't read them there (reviewsIn).
   listTeamDependencyReviews(teamId: string, user: string, before: { time: number; id: string } | null): Promise<{ reviews: DependencyReview[]; next: { time: number; id: string } | null } | null>
   listDependencyReviewTeams(user: string): Promise<ReviewTeam[]>
   listDependencyReviewEnabledTeams(): Promise<string[]>
   setTeamDependencyReview(sessionId: string, teamId: string, enabled: boolean): Promise<boolean>
   discardDependencyReview(sessionId: string, reviewId: string, revision: number): Promise<void>
-  // Written with the shasums of the tarballs read (`tarballs`), and where its
-  // patch was, which a draft keeps as it is begun, saved and published; none
-  // where not told.
+  // A draft keeps `tarballs` as it is begun, saved and published; none where not told.
   changeDependencyReview(context: ReviewContext, sessionId: string, change: ReviewChange, now: number, tarballs?: ReviewedTarballs): Promise<DependencyReview>
 }
 
 // An unpublished review belongs only to its author. Publication freezes all
 // entries together and attaches that snapshot to its selected teams. Continuing
 // makes a new review; published entries and their timestamps never change.
-// Each author's one draft of a comparison is held so by
-// DEPENDENCY_REVIEW_INDEXES, once its columns are.
 export const DEPENDENCY_REVIEW_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_dependency_review (
   id TEXT PRIMARY KEY,
@@ -87,14 +78,12 @@ CREATE TABLE IF NOT EXISTS managed_dependency_review_team (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS managed_dependency_review_team_idx ON managed_dependency_review_team(team_id, review_id);
 `
-// The columns added since the table was, for a database that has it already.
-// `shared_at`: when it was last published to a team, its first or one more,
-// as a team's Dependencies tab asks what changed since (repository-dependency-reviews.ts
-// changedReviewVersions); none of one published before it was kept.
+// Columns added since the table was. `shared_at` is when it was last published to
+// a team, for what changed since (repository-dependency-reviews.ts).
 export const DEPENDENCY_REVIEW_COLUMNS = [['shasum', "TEXT NOT NULL DEFAULT ''"], ['base_shasum', "TEXT NOT NULL DEFAULT ''"],
   ['patch_hash', "TEXT NOT NULL DEFAULT ''"], ['patch_source', 'TEXT'], ['base_patch_hash', "TEXT NOT NULL DEFAULT ''"], ['shared_at', 'INTEGER']] as const
-// Each author's one draft of a comparison, its patches' too, made once those
-// columns are: those held to it before patches, then its base's, were reviewed gone.
+// Each author's one draft of a comparison, patches included, once those columns
+// exist; the older indexes without them are dropped.
 export const DEPENDENCY_REVIEW_INDEXES = `
 DROP INDEX IF EXISTS managed_dependency_review_unpublished_idx;
 DROP INDEX IF EXISTS managed_dependency_review_draft_idx;
@@ -115,12 +104,9 @@ const conflict = () => { throw new ManagedMutationError(409, 'review-conflict') 
 // its patch was.
 const shasums = (tarballs: ReviewedTarballs | undefined) => [tarballs?.shasum ?? '', tarballs?.baseShasum ?? '', tarballs?.patch ? JSON.stringify(tarballs.patch) : null]
 
-// Who reviews dependencies in team `t`, user `u` as the query joins them: an
-// admin, in any team; a member who manages, in theirs; a member who triages,
-// in theirs whose dependencies they may see (`view_dependencies`). Publishing
-// (`publishing`) needs the team to review dependencies; reading what was
-// published there, not, so what it published stays read once it stops. A
-// hidden team is no one's.
+// Whether user `u` reviews dependencies in non-hidden team `t`: an admin anywhere,
+// a manager or a triager who may view dependencies in their own. Only publishing
+// needs the team to review dependencies, so what it published stays read after.
 export const reviewsIn = (publishing: boolean) => `t.hidden = 0${publishing ? ' AND t.dependency_review = 1' : ''} AND (u.role = 'admin' OR EXISTS (
   SELECT 1 FROM managed_team_user m WHERE m.team_id = t.id AND m.user_id = u.id
     AND (u.role = 'manage' OR (u.role = 'triage' AND m.view_dependencies = 1))))`
@@ -184,9 +170,6 @@ export function snapshotOf(stored: string | null): { files: string[] | null; non
   const snapshot = stored === null ? null : JSON.parse(stored) as string[] | { paths: string[]; nonTextFiles: string[] }
   return { files: Array.isArray(snapshot) ? snapshot : snapshot?.paths ?? null, nonTextFiles: Array.isArray(snapshot) ? null : snapshot?.nonTextFiles ?? [] }
 }
-// A review as its row, its entries and the teams its reader reads it in
-// tell it: its files' snapshot, its entries a file's each (fileEntries), and
-// what they sum up to; where its patch was read.
 function expanded(review: ReviewRow, entries: ReviewEntry[], readIn: ReviewTeam[]): DependencyReview {
   const { files, nonTextFiles } = snapshotOf(review.files)
   const ownEntries = fileEntries(entries)
@@ -235,10 +218,8 @@ async function listContext(db: ManagedSql, context: ReviewContext, user: string,
   return expandReviews(db, rows, user)
 }
 
-// A team's page of reviews in one statement: a row of its reader `v` where
-// they read them there (reviewsIn), none for another, with each review on
-// a row of its own, its entries and the teams `v` reads it in (as
-// expandReviews reads them) each one JSON array.
+// One statement: no rows unless `user` reads the team's reviews (reviewsIn);
+// entries and teams come as JSON arrays, as expandReviews reads them.
 async function listTeam(db: ManagedSql, teamId: string, user: string, before: { time: number; id: string } | null) {
   const rows = await db.prepare(`WITH reader AS (
       SELECT u.id AS id FROM managed_team t JOIN managed_user u ON u.id = ? WHERE t.id = ? AND ${reviewsIn(false)}
@@ -318,9 +299,8 @@ export function dependencyReviewMethods(db: ManagedSql): DependencyReviewStore {
     listDependencyReviews: (context, user, allBases = false) => listContext(db, context, user, allBases),
     async changeDependencyReview(context, sessionId, change, now, tarballs) {
       const user = await actor(db, sessionId)
-      // A draft is begun or edited by one who publishes to some team; their own
-      // published review revoked, or published to more teams, as `publish` checks
-      // each, whoever they are now.
+      // Drafts need a team to publish to; revoking and publishing (which checks
+      // each team) don't.
       if (change.action !== 'revoke' && change.action !== 'publish' && (await teams(db, user.id)).length === 0) throw new ManagedMutationError(403, 'review-access-required')
       let id = change.reviewId
       let current: DependencyReview | undefined

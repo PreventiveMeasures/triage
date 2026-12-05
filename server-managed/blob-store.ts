@@ -16,7 +16,6 @@ export interface BlobStore {
   delete(id: string): Promise<void>
 }
 
-// A blob's bytes whole, its stream closed however the read ends.
 export async function readBytes(stored: OpenedBlob): Promise<Buffer> {
   const parts: Buffer[] = []
   try {

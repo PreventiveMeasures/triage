@@ -1,8 +1,5 @@
-// Linking another GitHub account to the signed-in user (github-links.ts): the
-// App's user authorization again, completed by the account to link. GitHub is
-// asked for its account picker, as the browser is usually signed in to the
-// account the user signs in here with. The token GitHub grants reads the
-// account's identity and avatar; it is never stored.
+// Linking another GitHub account to the signed-in user. The granted token only
+// reads the account's identity and avatar; it is never stored.
 import type { AvatarStore } from './avatar-store.ts'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, ManagedSession } from './db.ts'
@@ -11,23 +8,21 @@ import { OAuthError, cacheAvatar, exchangeCode, fetchIdentity, sessionAuthorizat
 import { ManagedMutationError } from './management.ts'
 
 export const LINK_LOGIN_PATH = '/api/oauth/github/link'
-// The profile page, where linking starts and its callback lands.
 const PROFILE_PATH = '/my/profile'
 
 export function isLinkOAuthCallback(config: ManagedConfig, query: URLSearchParams, cookie: string | undefined): boolean {
   return stateCookieMatches(config, LINK_STATE_COOKIE, query, cookie)
 }
 
-// The state is bound to the session that started linking, so the account
-// links to the user who asked, never to whoever is signed in on return.
+// The state is bound to the session that started linking, so the account links
+// to the user who asked. The account picker is asked for, as the browser is
+// usually signed in to the account the user signs in here with.
 export function linkLoginRedirect(config: ManagedConfig, session: ManagedSession, now = Date.now()): { location: string; setCookie: string } {
   const { url, setCookie } = sessionAuthorization(config, LINK_STATE_COOKIE, session, now)
   url.searchParams.set('prompt', 'select_account')
   return { location: url.href, setCookie }
 }
 
-// Back from GitHub: link the account that authorized, then land on the
-// profile, naming the refusal (`link-error`) when it was refused.
 // `linked` is the login of an account linked anew.
 export async function linkOAuthCallback(config: ManagedConfig, db: ManagedDb, session: ManagedSession,
   query: URLSearchParams, cookie: string | undefined,
@@ -37,7 +32,7 @@ export async function linkOAuthCallback(config: ManagedConfig, db: ManagedDb, se
   try {
     if (!sessionStateValid(config, LINK_STATE_COOKIE, session, query, cookie, now)) throw new OAuthError(400, 'invalid-oauth-state')
     const code = query.get('code')
-    // Declined on GitHub's side, which sends an error in place of a code.
+    // GitHub sends an error in place of a code when declined.
     if (!code) throw new OAuthError(400, query.get('error') ? 'github-authorization-declined' : 'invalid-oauth-state')
     const tokens = await exchangeCode(config, code, now, fetchImpl)
     const account = await fetchIdentity(tokens.accessToken, fetchImpl)

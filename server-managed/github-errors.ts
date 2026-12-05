@@ -5,10 +5,9 @@ import { HttpError } from '@preventive/upstream/github.js'
 export class GithubApiError extends Error {
   status: number
   retryAfter: number | null
-  // What failed, where GitHub wasn't reached (githubUnreachable).
+  // What failed where GitHub wasn't reached (githubUnreachable).
   detail: string | null
-  // The repository GitHub's redirect sends one asked of to, by its id, where
-  // it moved (githubMoved).
+  // The id of the repository a moved one's redirect names (githubMoved).
   movedTo: number | null = null
   constructor(status: number, message: string, retryAfter: number | null = null, detail: string | null = null) {
     super(message)
@@ -19,11 +18,9 @@ export class GithubApiError extends Error {
   }
 }
 
-// GitHub not reached, or its answer not read whole, `started` ms since the
-// epoch: as `github-unreachable`, with what failed as the error and its causes
-// tell it (a timeout, a connection closed, an answer too large) and after how
-// long, for an admin's page to show (repository-risk.ts). Only the errors'
-// names, codes and messages, never GitHub's text nor a request's headers.
+// Details what failed (a timeout, a connection closed, an answer too large) and
+// after how long, for an admin's page: only the errors' names, codes and
+// messages, never GitHub's text nor a request's headers.
 export function githubUnreachable(error: unknown, started: number): GithubApiError {
   const told: string[] = []
   for (let at = error, depth = 0; at instanceof Error && depth < 4; at = at.cause, depth++) {
@@ -34,15 +31,11 @@ export function githubUnreachable(error: unknown, started: number): GithubApiErr
   return new GithubApiError(502, 'github-unreachable', null, `${failed}, after ${((Date.now() - started) / 1000).toFixed(1)}s`)
 }
 
-// The statuses of a redirect, and where GitHub's API sends a repository
-// renamed or transferred: to that repository by its id, then the rest of
-// what was asked of it.
+// GitHub's API redirects a renamed or transferred repository to its id.
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 const REPOSITORY_BY_ID = /^https:\/\/api\.github\.com\/repositories\/([1-9]\d{0,14})(?:[/?]|$)/u
 
-// A redirect GitHub answered, never followed, as it answers of a repository
-// renamed or transferred since it was named so: `github-moved`, with the id of
-// the repository it sends it to (`movedTo`), null where it names none.
+// Redirects are never followed.
 function githubMoved(location: string | null | undefined): GithubApiError {
   const error = new GithubApiError(502, 'github-moved')
   const id = REPOSITORY_BY_ID.exec(location ?? '')?.[1]

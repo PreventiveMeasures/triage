@@ -41,10 +41,8 @@ export interface ManagedConfig {
   cookieSecure: boolean
   sessionCookieName: string
   sessionTtlMs: number
-  // How long GitHub's answer on a user's access to a repository (its
-  // visibility, their permission) is kept for that user and repository
-  // (repository-browser.ts), asked again past it; 0 asks on every request
-  // (MANAGED_REPOSITORY_ACCESS_CACHE_MS, five minutes by default).
+  // How long GitHub's answer on a user's access to a repository (its visibility,
+  // their permission) is kept; 0 asks on every request.
   repositoryAccessCacheMs: number
   // Optional installation credentials for the same GitHub App as login.
   // Repository permissions are approved when connecting repositories.
@@ -58,10 +56,8 @@ export interface ManagedConfig {
   // Max accepted size (bytes) for an uploaded bundle (sourcemap / stasis
   // archive). Bundles run larger than reports, so a higher cap (default 200 MiB).
   maxBundleBytes: number
-  // How many triage-trail events to keep per finding (managed_finding_triage_event):
-  // 0, the default, keeps everything — the trail is the record. An operator
-  // who would rather bound the store sets a positive count; older events of a
-  // finding are then trimmed as new ones land.
+  // Triage-trail events kept per finding; 0, the default, keeps everything, as
+  // the trail is the record.
   triageHistoryLimit: number
 }
 

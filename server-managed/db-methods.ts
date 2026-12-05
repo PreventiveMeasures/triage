@@ -27,9 +27,8 @@ import { type StorageKey } from '../server-common/storage-crypto.ts'
 import { type StorageDb, type StoredTokens, decodeStorageTokens, encodeStorageTokens, storageMethods, storageState, storageStateColumns, storageStateOf, validateStorageUpload } from './storage-db.ts'
 import { inUserTeamScope, withinTeamPath } from './db-schema.ts'
 
-// A managed user identity (the subset of GitHub's `GET /user` we keep). Input
-// to the upsert; `githubUserId` is the provider lookup key, never exposed to
-// clients.
+// The subset of GitHub's `GET /user` we keep. `githubUserId` is the provider
+// lookup key, never exposed to clients.
 export interface ManagedUser {
   githubUserId: number
   login: string
@@ -83,11 +82,8 @@ export interface ManagedViewer {
   name: string | null
 }
 
-// A repository selected for the workspace to operate on, with the context to
-// read its contents: `installationId` mints an App installation token (Contents:
-// Read) for a PRIVATE repo — null for a PUBLIC repo readable without the App —
-// and `fullName` + `defaultBranch` locate the contents
-// (GET /repos/{fullName}/contents?ref={defaultBranch}).
+// `installationId` mints an App installation token for a PRIVATE repo; null for
+// a PUBLIC repo readable without the App.
 export interface SelectedRepo {
   repoId: number
   fullName: string
@@ -113,10 +109,8 @@ export interface ManagedRepo extends SelectedRepo {
 // timestamps.
 export type SelectedRepoInput = Omit<SelectedRepo, 'addedAt' | 'cachedDefaultBranch'>
 
-// A stored report's metadata. The bytes live in the blob-store keyed by `id`;
-// `contentType` + `filename` ride here so a download can label them, `sha256`
-// (base64url) is the content hash for integrity, `uploadedBy` is the opaque
-// uploader id (null once that user is removed).
+// The bytes live in the blob-store keyed by `id`. `sha256` is base64url;
+// `uploadedBy` is null once that user is removed.
 export interface ReportRecord {
   id: string
   slug: string
@@ -165,10 +159,8 @@ export interface ReportAccessSnapshot {
   reports: ReportAccessRecord[]
 }
 
-// What the upload handler supplies to record a report; the store stamps
-// uploaded_at. `repoId` / `bundleId` are the (nullable) repo + auto-resolved
-// bundle links; `bundleIntegrity` is the report's declared primary bundle (kept
-// so a later bundle upload of that integrity re-links it).
+// `bundleIntegrity` is the report's declared primary bundle, kept so a later
+// bundle upload of that integrity re-links it.
 export interface ReportRecordInput {
   dataKey?: string | null
   id: string
@@ -189,9 +181,7 @@ export interface ReportRecordInput {
   confirmedOffered?: boolean | null
 }
 
-// A report row for the "Manage reports" list — adds display joins: uploader
-// login, repo full name, and the linked bundle's filename (each null when
-// absent / since removed).
+// The display joins are null when absent or since removed.
 export interface AdminReport {
   id: string
   slug: string
@@ -226,10 +216,8 @@ export type RepoReportItem = Pick<ReportRecord, 'id' | 'filename' | 'sha256' | '
 // `readable`: whether the manager asking may read it (as getReportView tells).
 export type BundleReportItem = Pick<ReportRecord, 'id' | 'filename' | 'bundleId'> & { readable: boolean }
 
-// A stored per-finding triage row, with the last writer's login resolved like
-// listReports (live login, falling back to the durable snapshot). `flagged`
-// maps the tri-state column: null unset, true/false set. Every field null =
-// the tombstone of a cleared entry.
+// The writer's live login falls back to the durable snapshot. Every field null
+// is the tombstone of a cleared entry.
 export interface TriageRow {
   findingId: string
   color: string | null
@@ -407,20 +395,17 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   getFeedState(sessionId: string, now: number): Promise<{ user: Pick<StoredUser, 'id' | 'role'>; catalog: number; annotations: number } | null>
   // Reuse connections within a finite request or one feed polling iteration.
   withRequest?<T>(work: () => Promise<T>): Promise<T>
-  // Upsert the identity; returns the user's opaque id (stable across logins),
-  // or null for an account linked to a user (github-links.ts), which neither
-  // signs in nor registers. A name chosen from a linked account is kept.
-  // Initial-admin approval comes only from trusted login configuration. It
-  // promotes a matching No access identity only while it is the sole user.
+  // Null for an account linked to a user (github-links.ts), which neither signs
+  // in nor registers. Initial-admin approval comes only from trusted login
+  // configuration, and only while that No access identity is the sole user.
   upsertUser(user: ManagedUser, now: number, initialAdminGithubId?: number | null): Promise<string | null>
   createSession(session: ManagedSession, now: number): Promise<void>
   // A sign-in session; never a view session, so a view token in the session
   // cookie authenticates nothing.
   sessionWithUser(id: string, now: number): Promise<{ session: ManagedSession; user: StoredUser } | null>
-  // Replace the view opened by an admin's session with a view as `userId`.
-  // False, keeping any earlier view, unless that session is current, its user
-  // is still an admin, and `userId` is another existing account. The view
-  // expires with that session.
+  // Replaces the admin session's view. False, keeping any earlier view, unless
+  // that session is current, its user is still an admin, and `userId` is another
+  // existing account. The view expires with that session.
   createViewSession(view: { id: string; viewerSessionId: string; userId: string; csrfToken: string }, now: number): Promise<boolean>
   // A view session opened by `viewerSessionId`, while that session is current
   // and its user is still an admin. Presence is the admin's, not the viewed user's.
@@ -444,9 +429,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   setUserTokens(id: string, tokens: UserTokens): Promise<void>
   getUserTokens(id: string): Promise<UserTokens | null>
   getUserGithubId(id: string): Promise<number | null>
-  // Repo selection ("operate on"). selectRepo upserts by repo id, refreshing the
-  // mutable context while keeping the original added_by/added_at; deselectRepo
-  // resolves true iff a row was removed.
+  // selectRepo keeps the original added_by/added_at.
   selectRepo(repo: SelectedRepoInput, now: number): Promise<void>
   cacheRepoDefaultBranch(repo: SelectedRepo, branch: string | null): Promise<boolean>
   connectRepoInstallation(repo: SelectedRepo, installationId: number, sessionId: string, now: number): Promise<boolean>
@@ -465,11 +448,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // Permanently delete current annotations AND their history atomically.
   // Returns the number of current rows removed (not the number of events).
   deleteTriage(findingIds: readonly string[]): Promise<number>
-  // Reports ("Manage reports"). insertReport records an uploaded report's
-  // metadata (bytes are written to the blob-store separately); listReports joins
-  // the uploader login + repo + linked-bundle filename for the admin list;
-  // getReport reads one row (for download); deleteReport resolves true iff a row
-  // was removed.
+  // Report bytes are written to the blob-store separately.
   insertReport(report: ReportRecordInput, now: number): Promise<void>
   // Content reuse is atomic with insertion, including across server instances.
   // Existing copies are kept; the oldest matching row is the stable identity.
@@ -489,27 +468,17 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // Each says whether the manager `userId` (none: an admin) may read it.
   listReportsForBundle(bundleId: string, integrity: string, userId?: string): Promise<BundleReportItem[]>
   deleteReport(id: string): Promise<boolean>
-  // Attach / detach a report's repo + directory link (repoId null = detach);
-  // resolves true iff the report exists. The caller validates repoId and the
-  // directory path.
+  // repoId null detaches. The caller validates repoId and the directory path.
   setReportRepo(id: string, repoId: number | null, repoDirectory?: string): Promise<boolean>
   setReportVisible(id: string, visible: boolean): Promise<boolean>
-  // A manager's switch of a report to open on Confirmed, resolving true iff it
-  // changed; and, of those not read for it yet, whether each may be
-  // (report-opening.ts), all in one write, any another read already told
-  // left as it is.
+  // A manager's switch of a report to open on Confirmed; then whether reports
+  // not read for it yet may be (report-opening.ts), in one write that leaves
+  // those another read already recorded.
   setReportConfirmedDefault(id: string, on: boolean): Promise<boolean>
   setReportsConfirmedOffered(read: readonly { id: string; offered: boolean }[]): Promise<void>
-  // Per-finding triage annotations, keyed by finding id alone (shared by every
-  // report carrying the finding). listTriage reads the rows for a set of ids —
-  // the endpoint passes a viewer's visible findings of one report; a cleared
-  // entry comes back as a row with every field null (its tombstone).
-  // setTriage replaces one row wholesale, stamping the writer — a null/empty
-  // entry writes the tombstone rather than deleting; setTriageEntries does the
-  // same for a batch in one transaction: it lands whole or not at all. A write
-  // that leaves the entry as it is changes nothing — neither the row's writer
-  // stamp nor the trail. Every change also appends to managed_finding_triage_event;
-  // listTriageHistory walks one finding's trail, newest first.
+  // Triage is keyed by finding id alone, shared by every report carrying it. A
+  // null/empty entry writes a tombstone (every field null) rather than deleting;
+  // a write leaving the entry as it is changes neither the writer stamp nor the trail.
   listTriage(findingIds: readonly string[]): Promise<TriageRow[]>
   // The distinct Fix links of those, without the rest of their entries.
   listTriageFixes(findingIds: readonly string[]): Promise<string[]>
@@ -520,18 +489,9 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   setTriage(findingId: string, entry: TriageEntryPatch | null, updatedBy: string | null, updatedByLogin: string | null, now: number): Promise<void>
   setTriageEntries(entries: readonly (readonly [string, TriageEntryPatch | null])[], updatedBy: string | null, updatedByLogin: string | null, now: number, reportId?: string): Promise<void>
   listTriageHistory(findingId: string, limit: number): Promise<TriageEventRow[]>
-  // Bundles ("Manage bundles"). insertBundle records an uploaded bundle (bytes
-  // in the blob-store); getBundleByIntegrity dedupes uploads + resolves a
-  // report's bundleHashes; getBundle reads one row (download); listBundles joins
-  // uploader login + repo; deleteBundle resolves true iff a row was removed
-  // (referencing reports' bundle_id null out via the FK). linkReportsToBundle
-  // attaches a freshly-stored bundle to the (still-unlinked) reports that
-  // declared its integrity. reuseBundle records a repeated upload or build of
-  // stored bytes: a build always marks the row built and records its conditions
-  // where the row has none, and with `rename` an uploaded row takes the new
-  // filename/kind. A built row is never renamed; one predating provenance is
-  // renamed only by a build. Resolves true iff changed.
-  // The caller authorizes `rename` (see reuseBundleUpload).
+  // reuseBundle records a repeated upload or build: a build marks the row built and
+  // records its conditions where it has none; with `rename` (authorized by the
+  // caller, see reuseBundleUpload) an uploaded row takes the new filename/kind.
   insertBundle(bundle: BundleInput, now: number, sessionId?: string): Promise<void>
   reuseBundle(id: string, reuse: BundleReuse): Promise<boolean>
   getBundleByIntegrity(integrity: string): Promise<ManagedBundle | null>
@@ -554,15 +514,8 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   setBundleRepo(id: string, repoId: number | null, directory?: string): Promise<boolean>
   setBundleVisible(id: string, visible: boolean): Promise<boolean>
   linkReportsToBundle(integrity: string, bundleId: string, userId?: string): Promise<void>
-  // Teams ("Manage teams"). createTeam inserts a team (false iff the name is
-  // taken); renameTeam changes a team's name ('name-taken' iff another team
-  // already has it, 'not-found' iff no such team, 'ok' otherwise — same name is
-  // idempotent); deleteTeam drops it (cascading its links); listTeams returns
-  // every team (including hidden ones) with its repos + members inlined; listUserOptions is the id+login+name
-  // set for the member picker. The set*/remove* pairs maintain the link tables:
-  // setTeamRepo adds a path (whole repo replaces paths); setTeamMember upserts a
-  // membership + its visibility permissions (each resolves true iff a row was
-  // written / removed; the caller validates the team/repo/user exist first).
+  // createTeam is false iff the name is taken. Callers validate that the team,
+  // repo and user exist before setting links.
   createTeam(id: string, name: string, now: number): Promise<boolean>
   renameTeam(id: string, name: string, now: number): Promise<'ok' | 'name-taken' | 'not-found'>
   // Hiding preserves links but disables all grants and workspace access.
@@ -577,9 +530,8 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   listUserOptions(): Promise<UserOption[]>
   // Current grants for manager content reads, writes, and repository pickers.
   listRepoScopesForUser(userId: string): Promise<{ repoId: number; path: string | null }[]>
-  // The non-hidden teams a given user belongs to (name-sorted), each with reports and
-  // bundles attached to that team's repos — for that user's own sidebar Teams section.
-  // Any user; only their own memberships.
+  // Non-hidden teams, name-sorted, with the reports and bundles under their
+  // repos: only the user's own memberships, for their sidebar.
   listTeamsForUser(userId: string): Promise<UserTeam[]>
   getUserTeamFeedSnapshot(sessionId: string, now: number): Promise<{ user: Pick<StoredUser, 'id' | 'role'>; revision: string; teams: UserTeam[]; catalog: number } | null>
   // Whether `userId` may read `reportId`: true iff the report's repo belongs to
@@ -588,9 +540,8 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // What viewing `reportId` turns on, in one read: who uploaded it, whether it
   // is published, and whether userCanReadReport; null where there is none.
   getReportView(userId: string, reportId: string): Promise<{ uploadedBy: string | null; visible: boolean; readable: boolean } | null>
-  // The viewer's effective visibility permissions for a report, OR'd across the
-  // teams (holding the report's repo) the user belongs to — drives the content
-  // filter (a viewer without a permission has those findings stripped).
+  // OR'd across the user's teams holding the report; drives the content filter
+  // that strips findings a viewer may not see.
   reportPermissionsFor(userId: string, reportId: string): Promise<TeamUserPermissions>
   setTeamRepo(teamId: string, repoId: number, path: string | null): Promise<void>
   removeTeamRepo(teamId: string, repoId: number, path?: string | null): Promise<boolean>
@@ -623,11 +574,8 @@ const anyChanged = (result: { changes: number | bigint }) => Number(result.chang
 const REPORT_IN_TEAM_PATH_SQL = withinTeamPath('r.repo_directory')
 const BUNDLE_IN_TEAM_PATH_SQL = withinTeamPath('b.repo_directory')
 
-// What a user's team catalog reads (listTeamsForUser), for `user`: a
-// placeholder, or a column of a statement reading it with more. Their teams,
-// `dependencyReview` where the user reviews dependencies in the team
-// (dependency-reviews.ts reviewsIn): one that reviews them, and a member
-// who manages, or triages and may see its dependencies; an admin in any.
+// `user` is a placeholder, or a column of a statement reading more.
+// `dependencyReview` mirrors dependency-reviews.ts reviewsIn.
 const USER_TEAMS_SQL = (user: string) => `SELECT t.id AS id, t.slug AS slug, t.name AS name, t.icon_github_id AS iconId, t.icon_login AS iconLogin,
     CASE WHEN t.dependency_review = 1 AND (u.role IN ('admin', 'manage') OR (u.role = 'triage' AND tu.view_dependencies = 1))
       THEN 1 ELSE 0 END AS dependencyReview,
@@ -663,10 +611,9 @@ const USER_TEAM_BUNDLES_SQL = (user: string) => `SELECT DISTINCT tr.team_id AS t
   JOIN managed_selected_repo sr ON sr.repo_id = b.repo_id
   WHERE tu.user_id = ${user} AND (b.visible = 1 OR (SELECT role FROM managed_user WHERE id = tu.user_id) IN ('admin', 'manage'))`
 
-// Whether a repeated upload/build renames the stored row. Uploads never rename
-// a built row, or one whose provenance is unknown; builds rename either. The
-// kind must stay readable from its blob store (sourcemaps are stored apart):
-// keep it, or let an unrecognized archive become Stasis — never downgrade.
+// Uploads never rename a built row, or one whose provenance is unknown; builds
+// rename either. The kind must stay readable from its blob store (sourcemaps are
+// stored apart): keep it, or let an unrecognized archive become Stasis.
 const BUNDLE_RENAMED_SQL = `(:rename = 1 AND (provenance = 'upload' OR (:provenance = 'build' AND provenance IS NULL))
   AND (COALESCE(kind, '') = COALESCE(:kind, '') OR (kind IS NULL AND :kind = 'stasis'))
   AND (filename <> :filename OR kind IS DISTINCT FROM :kind))`
@@ -682,10 +629,8 @@ type UserTeamRows = {
   bundles: (Omit<UserTeamBundle, 'visible'> & { teamId: string; visible: number })[]
 }
 
-// A catalog report's content key: its content, where it is, whether it opens
-// on Confirmed, and what its reader may see of it (their grants and role)
-// under the link reports' revision `links`. A team snapshot names it of each
-// report it reads.
+// Its content, location, whether it opens on Confirmed, and what its reader may
+// see of it (grants and role) under the link reports' revision `links`.
 type CatalogReportRow = Pick<UserTeamRows['reports'][number], 'sha256' | 'bundleId' | 'filename' | 'repoId' | 'repoDirectory' | 'repoFullName' | 'confirmedDefault' | 'dependencies' | 'security'>
 function reportCatalogKey(r: CatalogReportRow, role: string, links: string): string {
   return createHash('sha256').update(JSON.stringify([
@@ -756,8 +701,7 @@ const bundleAdvisories = (user: string) => `EXISTS (SELECT 1 FROM managed_team_r
   WHERE tr.repo_id = b.repo_id AND ${BUNDLE_IN_TEAM_PATH_SQL} AND tu.user_id = ${user} AND tu.view_security = 1
     AND (? IS NULL OR tr.team_id = ?))`
 
-// Prepare every statement the store uses, returned as a bag the factory
-// destructures — keeps createManagedMethods itself small (one place per query).
+// Keeps createManagedMethods itself small (one place per query).
 function prepareStatements(db: ManagedSql) {
   return {
     // Identity refreshes preserve roles. Login can separately bootstrap the
@@ -923,11 +867,9 @@ function prepareStatements(db: ManagedSql) {
       `SELECT id FROM managed_report WHERE sha256 = ? AND COALESCE(analyzer, '') = COALESCE(?, '')
        ORDER BY uploaded_at, id LIMIT 1`,
     ),
-    // A report access snapshot's reads in one statement, so one snapshot of
-    // the database answers them all: the session's user; those of the
-    // requested reports (a JSON array of ids) they may read, each with the
-    // grants their teams give them (a JSON array); and the enabled link
-    // reports (linkRevision).
+    // One statement, so one database snapshot answers all: the session's user,
+    // the requested reports (a JSON array of ids) they may read with their teams'
+    // grants, and the enabled link reports (linkRevision).
     selectReportSnapshotStmt: db.prepare(
       `WITH ${VIEWER_SQL}, requested AS (SELECT value AS id FROM json_each(?)), report_grants AS (
          SELECT r.id AS id, MAX(tu.view_dependencies) AS dependencies, MAX(tu.view_security) AS security
@@ -949,12 +891,9 @@ function prepareStatements(db: ManagedSql) {
               ${ENABLED_LINKS_SQL} AS links
          FROM viewer v`,
     ),
-    // A team snapshot's reads in one statement, so one snapshot of the
-    // database answers them all: the session's user; whether they see the
-    // team; the team's visible reports in the scopes it grants them, with the
-    // grants, and the hidden one asked for where their role may preview it;
-    // the team's repositories (each a JSON array); and the enabled link
-    // reports (linkRevision).
+    // One statement, so one database snapshot answers all: the user, whether they
+    // see the team, its reports in their scopes with grants (and a hidden one they
+    // may preview), its repositories, and the enabled link reports (linkRevision).
     selectTeamSnapshotStmt: db.prepare(
       `WITH ${VIEWER_SQL}
        SELECT v.uid AS uid, v.login AS login, v.name AS name, v.avatar AS avatar, v.role AS role,
@@ -1149,10 +1088,8 @@ function prepareStatements(db: ManagedSql) {
     selectUserTeamScopesStmt: db.prepare(`${USER_TEAM_SCOPES_SQL('?')} ORDER BY tr.team_id, tr.repo_id, tr.path`),
     selectUserTeamReportsStmt: db.prepare(`${USER_TEAM_REPORTS_SQL('?')} ORDER BY r.uploaded_at DESC, r.filename ASC, r.id ASC`),
     selectUserTeamBundlesStmt: db.prepare(`${USER_TEAM_BUNDLES_SQL('?')} ORDER BY b.uploaded_at DESC, b.filename ASC, b.id ASC`),
-    // getUserTeamFeedSnapshot's reads in one statement, so one snapshot of the
-    // database answers them all: the session's user and the change revisions
-    // (getFeedState), and listTeamsForUser's lists, each a JSON array in the
-    // order those statements read it.
+    // getFeedState's and listTeamsForUser's reads in one statement, so one
+    // database snapshot answers them all; the lists are JSON arrays.
     selectUserTeamFeedStmt: db.prepare(
       `WITH viewer AS (
          SELECT u.id AS id, u.role AS role, r.catalog AS catalog, r.annotations AS annotations
@@ -1192,14 +1129,9 @@ function prepareStatements(db: ManagedSql) {
          FROM managed_report r WHERE r.id = ?`,
     ),
     selectBundleSecurityStmt: db.prepare(`SELECT 1 FROM managed_bundle b WHERE b.id = ? AND ${bundleAdvisories('?')}`),
-    // A bundle access snapshot's reads in one statement, so one snapshot of
-    // the database answers them all: the session's user, view sessions
-    // included; the bundle, NULL where there is none; whether one of the
-    // user's team scopes contains it, the grant both selectBundleReadableStmt
-    // (a manager's, beside their own uploads) and selectRepoPathReadableStmt
-    // (a reader's, of its repository directory) ask for; and, where the flag
-    // asks, whether one in the team (any, where NULL) shows them its
-    // advisories (selectBundleSecurityStmt).
+    // One statement, so one database snapshot answers all: the user (view sessions
+    // included), the bundle (NULL for none), whether a team scope of theirs holds
+    // it, and where the flag asks, whether a team (any, where NULL) shows its advisories.
     selectBundleAccessStmt: db.prepare(
       `WITH ${VIEWER_SQL}
        SELECT v.uid AS uid, v.role AS role, ${bundleColumns('b')},
@@ -1249,8 +1181,7 @@ type RepoRow = {
   branch: string; cachedDefaultBranch: string | null; htmlUrl: string; addedBy: string | null; addedAt: number; active: number
 }
 
-// The repo-selection slice of ManagedDb, split out to keep createManagedMethods
-// within the per-function line budget. Closes over its prepared statements.
+// Split out to keep createManagedMethods within the per-function line budget.
 function selectedRepoMethods(stmts: ReturnType<typeof prepareStatements>) {
   const { upsertRepoStmt, deleteRepoStmt, deactivateRepoStmt, reactivateRepoStmt, selectReposStmt, selectAllReposStmt,
     selectReportsForRepoStmt, selectBundlesForRepoStmt, deleteReportsForRepoStmt, deleteBundlesForRepoStmt } = stmts
@@ -1325,12 +1256,10 @@ type ReportRow = {
   repoId: number | null; repoDirectory: string; repoEmbedded: number; analyzer: string | null; visible: number
   bundleId: string | null; confirmedOffered: number | null; confirmedDefault: number
 }
-// Its opening's columns as a report gives them.
 const reportOpening = (row: { confirmedOffered: number | null; confirmedDefault: number }) =>
   ({ confirmedOffered: row.confirmedOffered == null ? null : row.confirmedOffered === 1, confirmedDefault: row.confirmedDefault === 1 })
 
-// A report as an access snapshot read it, and as the snapshot gives it: with
-// every permission where the reader's role sees `whole` reports.
+// With every permission where the reader's role sees `whole` reports.
 type AccessRow = Pick<ReportAccessRecord, 'id' | 'filename' | 'byteSize' | 'sha256'> & {
   repoDirectory: string; repoFullName: string | null; dependencies: number; security: number; confirmedDefault?: number
 }
@@ -1354,7 +1283,6 @@ async function authorizeUpload(stmts: ReturnType<typeof prepareStatements>, sess
   if (user.role !== 'admin' && !await stmts.selectRepoPathReadableStmt.get(item.repoDirectory ?? '', item.repoId, user.uid)) throw new ManagedMutationError(403, 'repo-forbidden')
 }
 
-// The report slice of ManagedDb closes over its prepared statements.
 function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
   const { insertReportStmt, selectReportsStmt, selectReportStmt, deleteReportStmt, setReportRepoStmt, setReportVisibleStmt } = stmts
   async function getReport(id: string): Promise<ReportRecord | null> {
@@ -1476,14 +1404,9 @@ type TriageEventDbRow = TriageStateDbRow & {
   seq: number; findingId: string; batchId: string; actorId: string | null; actorLogin: string | null; actorName: string | null; at: number
 }
 
-// The per-finding triage slice of ManagedDb. Closes over its prepared
-// statements (and the handle, for the batch write's transaction). A
-// null/empty entry writes the tombstone — every field NULL, writer and time
-// stamped — so a later reader learns the entry was cleared rather than never
-// set. Every change is also appended to the trail; a write equal to the
-// current row is skipped altogether, so a client re-pushing what already
-// stands neither re-stamps the writer nor echoes into the trail. `historyLimit`
-// > 0 keeps only that many events per finding; 0 keeps everything.
+// A cleared entry is a stamped tombstone, so readers learn it was cleared rather
+// than never set. A write equal to the current row is skipped, trail included.
+// `historyLimit` > 0 keeps only that many events per finding; 0 keeps everything.
 function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit: number, db: ManagedSql) {
   const { upsertTriageStmt, selectTriageStmt, selectTriageStateStmt, insertTriageEventStmt, trimTriageEventsStmt, selectTriageHistoryStmt,
     deleteTriageStmt, deleteTriageHistoryStmt, deleteCommentsStmt, deleteCommentHistoryStmt, countAnnotationsStmt } = stmts
@@ -1594,7 +1517,6 @@ function mapBundle(r: BundleRow): ManagedBundle {
   }
 }
 
-// The bundle slice of ManagedDb. Closes over its prepared statements.
 function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
   const {
     insertBundleStmt, selectBundleByIntegrityStmt, selectBundleStmt,
@@ -1626,8 +1548,6 @@ function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       return row == null ? null : mapBundle(row)
     },
     async getBundleAccessSnapshot(sessionId: string, now: number, id: string, advisoriesTeamId?: string | null) {
-      // One statement, shared by SQLite and Postgres; the advisories grant is
-      // read only where a team (or null, any) is passed.
       const team = advisoriesTeamId ?? null
       const row = await stmts.selectBundleAccessStmt.get(sessionId, now, advisoriesTeamId === undefined ? 0 : 1, team, team, id) as
         { uid: string; role: Role; granted: unknown; security: unknown } & (BundleRow | { id: null }) | undefined
@@ -1681,9 +1601,8 @@ type TeamRow = { id: string; slug: string; name: string; hidden: number; iconId:
 type TeamRepoRow = { teamId: string; repoId: number; fullName: string; path: string | null }
 type TeamMemberRow = { teamId: string; userId: string; login: string; viewDependencies: number; viewSecurity: number }
 
-// The team slice of ManagedDb. listTeams reads the three tables in full and
-// groups in JS (3 queries, not N+1) — fine for the handful of teams a managed
-// workspace has.
+// listTeams reads the three tables in full and groups in JS (3 queries, not N+1),
+// fine for the handful of teams a managed workspace has.
 function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql) {
   const {
     insertTeamStmt, selectTeamByNameStmt, renameTeamStmt, setTeamHiddenStmt, setTeamIconStmt, selectUserTeamIconStmt, deleteTeamStmt, selectTeamStmt,
@@ -1736,8 +1655,7 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
       return row ? { user: { id: row.id, role: row.role }, catalog: row.catalog, annotations: row.annotations } : null
     },
     async getUserTeamFeedSnapshot(sessionId: string, now: number) {
-      // One statement, shared by SQLite and Postgres. Never touch last-seen
-      // timestamps or include other users' memberships.
+      // Never touch last-seen timestamps or include other users' memberships.
       const row = await stmts.selectUserTeamFeedStmt.get(sessionId, now) as {
         id: string; role: Role; catalog: number; annotations: number; teams: unknown; scopes: unknown; links: unknown; reports: unknown; bundles: unknown
       } | undefined

@@ -8,8 +8,7 @@ import type { NpmVersionStore } from './npm-packages.ts'
 import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
-// How long a reader's recheck waits on GitHub for its repositories' listings
-// (fetchKnownBundleAdvisories), and an audit's whole time with one.
+// How long a recheck waits on GitHub for repositories' listings.
 export const RECHECK_WAIT_MS = 30_000
 export const advisoriesTimeout = (recheck: boolean) => ADVISORIES_TIMEOUT_MS + (recheck ? RECHECK_WAIT_MS : 0)
 
@@ -35,11 +34,8 @@ function advisoryGithubClient(token: string | null, signal: AbortSignal): Client
   }
 }
 
-// Why upstream's audit failed: past its deadline or a request's
-// (`upstream-timeout`), refused as busy (`upstream-busy`), else
-// `upstream-unavailable`; and, where it is known, how (`detail`): which
-// service answered what, by its host, the connection that failed, or what
-// upstream found wrong with an answer. Never an answer's text.
+// `detail`, where known, names which service answered what, the connection that
+// failed, or what upstream found wrong with an answer: never an answer's text.
 export type AuditFailure = { error: 'upstream-timeout' | 'upstream-busy' | 'upstream-unavailable'; detail?: string }
 const SERVICES: Record<string, string> = { 'registry.npmjs.org': 'npm’s registry', 'api.osv.dev': 'OSV', 'osv-vulnerabilities.storage.googleapis.com': 'OSV',
   'api.github.com': 'GitHub', 'github.com': 'GitHub', 'raw.githubusercontent.com': 'GitHub' }
@@ -59,18 +55,8 @@ function auditFailure(error: unknown, signal: AbortSignal): AuditFailure {
 }
 
 // The managed caller supplies its user's token when available; public shares
-// remain anonymous. Upstream sends this credential only to GitHub and returns
-// published advisories, matching versions across npm, OSV and repository rows:
-// OSV's for npm packages anyone may read too, the malicious packages' records
-// among them, which npm's registry hasn't, each row of malware told so
-// (`malware`); and of a `github` package, OSV's only where github.com serves
-// its repository to anyone (asked with no credentials), so a private one, or
-// one gone, has its own published advisories read alone, as a private npm
-// package's name never reaches OSV either. One the caller says is
-// `internal` is never asked of OSV. `cache` keeps each repository's listing,
-// and the npm packages and github.com's repositories anyone may read
-// (upstream-cache.ts), across audits; `github`, a client of the caller's, asks
-// GitHub in place of one with `githubToken`.
+// remain anonymous. Upstream sends the credential only to GitHub. `github`, a
+// client of the caller's, replaces one made with `githubToken`.
 export async function fetchBundleAdvisories(packages: Package[], signal: AbortSignal,
   { debug = false, repoAdvisories = false, details = false, githubToken = null, github, cache }: {
     debug?: boolean; repoAdvisories?: boolean; details?: boolean; githubToken?: string | null; github?: Client; cache?: CacheStore | undefined
@@ -87,22 +73,14 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
       onAbort = () => reject(signal.reason)
       signal.addEventListener('abort', onAbort, { once: true })
     })
-    // npm packages anyone may read are asked of OSV too (upstream's `osv`),
-    // for the malicious packages' records npm's registry hasn't: upstream
-    // sends OSV only the names npm's registry serves without a token, so a
-    // private one's never leaves for OSV, as it never does for Socket; nor a
-    // `github` package's github.com serves to no one without credentials. Kept
-    // in the caller's store, or without one in upstream's disk cache, where
-    // the server set one (auditCache).
+    // OSV has malicious packages' records npm's registry lacks. Upstream sends it
+    // only names npm or github.com serve anonymously, so private ones never leave.
     const client = github ?? advisoryGithubClient(githubToken, signal)
     const options = { github: client, repoAdvisories, details, osv: true, ...(cache && { cache }) }
     return { status: 200, body: await Promise.race([advisories(packages, options), deadline]) }
   } catch (error) {
-    // Answered as upstream's failure alone (`why` for the server's own
-    // telling, auditFailure): logged, its message, or with `debug` the whole
-    // error, but for a request its client gave up on. One past its deadline
-    // (aborted with a TimeoutError, as AbortSignal.timeout and the bundle
-    // route's timer abort) is the server giving up: logged.
+    // Logged unless the client gave up; a TimeoutError abort is the server
+    // giving up, so it is logged.
     const cancelled = signal.aborted && !isNamed(signal.reason, 'TimeoutError')
     if (!cancelled) console.warn('managed: advisories failed:', debug || !(error instanceof Error) ? error : error.message)
     return { status: 502, body: { error: 'upstream-unavailable' }, why: auditFailure(error, signal) }
@@ -111,9 +89,8 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
   }
 }
 
-// advisoryGithubClient with the token `token` gives, asked for once as it is
-// first needed (none where that fails), so that an answer asking GitHub only
-// behind it asks for none before it.
+// The token is asked for once, when first needed (none where that fails), so
+// an answer asking GitHub only in the background asks for none before it.
 export function lazyGithubClient(token: () => Promise<string | null>): Client {
   let client: Promise<Client> | undefined
   const ready = () => client ??= token().catch(() => null).then(value => advisoryGithubClient(value, new AbortController().signal))
@@ -125,16 +102,9 @@ export function lazyGithubClient(token: () => Promise<string | null>): Client {
 const order = (a: string, b: string) => Number(a > b) - Number(a < b)
 const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) || order(a.name, b.name)
 
-// A bundle's advisories, as fetchBundleAdvisories asks them, with those its
-// packages' repositories publish as known (known-listings.ts): each listing
-// as kept, however old, none asked of GitHub before the answer, nor any
-// package's repository looked up where it names none. With `recheck`, each
-// listing not rechecked lately is asked of GitHub first, waited on for
-// RECHECK_WAIT_MS at most, and each package's repository looked up where it
-// names none, as upstream's `repoAdvisories` does; those not had by then
-// answered as known. GitHub is asked with the token `githubToken` gives.
-// How each repository's listing was answered (`repositories`): how many
-// fresh, and which cached or unknown, lowercased.
+// Repositories' listings are answered as kept (known-listings.ts), however old.
+// With `recheck`, stale ones are asked of GitHub first, for RECHECK_WAIT_MS at
+// most, and packages naming no repository have theirs looked up.
 export type ListedRepositories = { fresh: number; cached: string[]; unknown: string[] }
 export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
   recheck?: boolean; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
@@ -152,12 +122,9 @@ export async function fetchKnownBundleAdvisories(packages: Package[], signal: Ab
     ...cache.states.size > 0 ? { repositories: { fresh: of('fresh').length, cached: of('cached'), unknown: of('unknown') } } : {} }
 }
 
-// Those `asked` by the GitHub repository each version names, as its document
-// kept (npm-kept.ts) does, as a scan keeps them assessing each: a package's
-// versions naming one repository together, and those naming another apart;
-// and whether any version's document isn't kept, its repository unknown. A
-// version's never changes once published, so each is held here too (null
-// where it names none).
+// Versions grouped by the repository each one's kept document names, and
+// whether any document isn't kept. A published version's repository never
+// changes, so each is memoized (null where it names none).
 const versionRepositories = lru<string | null>(50_000)
 export async function versionsRepositories(store: NpmVersionStore, asked: { name: string; versions: string[] }[]): Promise<{ packages: { name: string; versions: string[]; github: string }[]; unknown: boolean }> {
   const versions = asked.flatMap(({ name, versions: each }) => each.map(version => ({ name, version })))
@@ -180,13 +147,9 @@ export async function versionsRepositories(store: NpmVersionStore, asked: { name
   return { packages: [...named.values()], unknown }
 }
 
-// What packages' repositories (`github`) publish of their versions, as
-// upstream's `repoAdvisories` tells them, their listings as known
-// (known-listings.ts): upstream asked of those a listing names alone, its
-// registry's and OSV's ones left out. GitHub not waited on, but with `wait`,
-// which asks each listing not fresh first, until `wait` aborts: one not had
-// by then as known. `again` where one wasn't had fresh. A name given with
-// more than one repository, its versions naming each, is asked of each.
+// Only repository rows, of packages their listing names, listings as known
+// unless `wait` (until it aborts) has stale ones asked first. `again` where one
+// wasn't had fresh.
 export async function fetchKnownRepositoryAdvisories(packages: (Package & { github: string })[], signal: AbortSignal, { db, github, behind, wait, debug = false }: {
   db: UpstreamCacheStore; github: Client; behind: (work: Promise<unknown>) => void; wait?: AbortSignal | undefined; debug?: boolean
 }): Promise<{ advisories: Advisory[]; again: boolean }> {

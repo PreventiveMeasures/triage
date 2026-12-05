@@ -69,15 +69,12 @@ const triageFields = `'triage:' || e.seq AS id, 'triage' AS kind,
     THEN 'cleared triage' ELSE 'updated triage' END AS action`
 const commentFields = `'comment:' || e.seq AS id, 'triage' AS kind,
   COALESCE(u.login, e.actor_login) AS actor, e.actor_id AS actorId, e.action`
-// The events of a finding trail (`table`), with `fields` and the context each
-// recorded.
+// A finding trail's events with the context each recorded.
 const recordedEvents = (fields: string, table: string) => `SELECT ${fields}, e.repo, e.report_id AS reportId, e.report, e.finding_id AS finding, e.at
   FROM ${table} e LEFT JOIN managed_user u ON u.id = e.actor_id`
-// Package reviews as published, read of the reviews themselves, never copied
-// into managed_activity: each once, when it was first published, by its author
-// (their login as they reviewed, and who they are), with its final verdict and
-// what it reviewed as its target; never its comments. Publishing it to more
-// teams, or revoking it, adds no entry. `where` narrows them.
+// Published package reviews, read from the reviews, never copied into
+// managed_activity: each once, when first published, with its final verdict and
+// target, never its comments. Publishing to more teams or revoking adds none.
 const reviewVerdict = `CASE r.status ${Object.entries(REVIEW_VERDICTS)
   .map(([status, label]) => `WHEN '${status}' THEN '${label.replace(/ \(.*\)$/u, '')}'`).join(' ')} END`
 const reviewedVersion = (name: string, version: string, patch: string) => `${name} || '@' || ${version} || CASE WHEN ${patch} <> '' THEN ' (patched)' ELSE '' END`
@@ -93,10 +90,9 @@ const adminSource = `${recordedEvents(triageFields, 'managed_finding_triage_even
   UNION ALL ${recordedEvents(commentFields, 'managed_finding_comment_event')} UNION ALL
   SELECT id, kind, actor, actor_id AS actorId, action, repo, report_id AS reportId, report, NULL AS finding, at FROM managed_activity
   UNION ALL ${reviewEvents()}`
-// The events of the accessible findings in a finding trail (`table`), with
-// `fields` and the context the server gives each finding. Keep the finite
-// set of accessible findings outside the indexed event lookup. Scanning all
-// events against json_each for every row is quadratic.
+// Accessible findings' events, with the context the server gives each. Keep the
+// finite set of findings outside the indexed event lookup: scanning all events
+// against json_each for every row is quadratic.
 const contextEvents = (fields: string, table: string) => `SELECT ${fields},
   json_extract(c.value, '$.repo') AS repo, json_extract(c.value, '$.reportId') AS reportId,
   json_extract(c.value, '$.report') AS report, e.finding_id AS finding, e.at
@@ -141,10 +137,9 @@ export function initActivityMethods(db: DatabaseSync): void {
   db.exec(ACTIVITY_SCHEMA)
   migrateActivityScope(db)
   db.exec('CREATE INDEX IF NOT EXISTS managed_activity_actor_at_idx ON managed_activity(actor_id, at)')
-  // Stable upload IDs make backfill idempotent, including after restarts.
-  // Snapshots deliberately have no cascading FKs: deletion is itself activity.
-  // CREATE TRIGGER IF NOT EXISTS keeps an older body; replace the one that
-  // predates server-built bundles so builds are not recorded as uploads.
+  // Stable upload IDs make backfill idempotent; snapshots have no cascading FKs,
+  // as deletion is itself activity. CREATE TRIGGER IF NOT EXISTS keeps an older
+  // body: replace one predating server-built bundles, which records builds as uploads.
   const bundleTrigger = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'managed_bundle_activity'").get() as { sql: string } | undefined
   if (bundleTrigger && !bundleTrigger.sql.includes('provenance')) db.exec('DROP TRIGGER managed_bundle_activity')
   for (const type of ['report', 'bundle']) {

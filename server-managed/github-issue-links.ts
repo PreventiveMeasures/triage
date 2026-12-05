@@ -18,9 +18,8 @@ type IssueReference = { number?: unknown; repository?: RepositoryReference }
 type Issue = { number: number; title: string; body: string | null; state: string; stateReason: string | null; closedByPullRequestsReferences?: Connection
   duplicateOf?: IssueReference | null }
 type Repository = TeamReportAccessSnapshot['repositories'][number]
-// The issue a linked one was closed as a duplicate of, in a workspace
-// repository: null for none (or one outside them, never followed or
-// disclosed, as a pull request outside them isn't).
+// The issue a linked one was closed as a duplicate of: null for none, or one
+// outside the workspace repositories (never followed or disclosed).
 type Duplicate = { repo: Repository; number: number } | null
 // `duplicateOf` is a linked issue's, from its last page read: undefined while
 // none is, or where GitHub refused the reference.
@@ -38,7 +37,6 @@ const linkedFields = (cursor: string | null) => 'duplicateOf { number repository
 // duplicate of the next: each is another request after the last.
 const MAX_DUPLICATE_HOPS = 5
 const issueUrlOf = (repo: Repository, number: number) => `https://github.com/${repo.github}/issues/${number}`
-// Whether GitHub named a repository as one is: by its stable ID and a name.
 const isRepositoryReference = (ref: RepositoryReference): ref is { databaseId: number; nameWithOwner: string } =>
   Number.isSafeInteger(ref?.databaseId) && typeof ref?.nameWithOwner === 'string' && isGithubRepoName(ref.nameWithOwner)
 // The workspace repository GitHub named, matching its name and stable ID
@@ -74,9 +72,8 @@ function duplicateOf(issue: Issue, allowed: Map<string, Repository>): Duplicate 
   return repo ? { repo, number } : null
 }
 
-// `refused`: GitHub answered with an error on the issue's duplicate alone,
-// which, like a malformed one, leaves it shown but what it redirects to
-// unknown.
+// `refused`: GitHub refused the issue's duplicate alone, which, like a malformed
+// one, leaves it shown but what it redirects to unknown.
 function readPage(job: Job, item: Issue | Pull, metadata: Map<string, Metadata>, allowed: Map<string, Repository>, refused: boolean): boolean {
   const details = itemMetadata(item, job.kind)
   if (!details || item.number !== job.number) return false
@@ -97,12 +94,9 @@ function readPage(job: Job, item: Issue | Pull, metadata: Map<string, Metadata>,
   return true
 }
 
-// A saved issue's job, then those of the issues it was closed as a duplicate
-// of in turn, as far as this lookup has read them, a redirect followed rather
-// than the saved issue replaced. `next` is null where the last names none
-// further to follow (or one already in the chain, or past
-// MAX_DUPLICATE_HOPS); the one it names where this lookup has no linked job
-// for it; undefined where one is yet unread, or what it names unknown.
+// A saved issue's job, then each it was in turn closed as a duplicate of, as far
+// as read. `next` is null where none is left to follow (a cycle, or past
+// MAX_DUPLICATE_HOPS), the target where it has no linked job, undefined if unknown.
 function duplicateChain(root: Job, jobs: Map<string, Job>): { chain: Job[]; next: Duplicate | undefined } {
   const chain = [root]
   for (let job = root; ;) {
@@ -115,9 +109,8 @@ function duplicateChain(root: Job, jobs: Map<string, Job>): { chain: Job[]; next
   }
 }
 
-// The issues saved ones were closed as duplicates of, which this lookup has
-// yet to read with their linked pull requests: each made a linked job, as a
-// saved issue's own is (one read without them never read further).
+// Linked jobs for the duplicates saved issues lead to that are yet to be read
+// with their linked pull requests.
 function duplicateJobs(jobs: Map<string, Job>, roots: Iterable<string>): Job[] {
   const found: Job[] = []
   for (const key of roots) {
@@ -148,23 +141,17 @@ function issueUpdates(jobs: Map<string, Job>, byIssue: Map<string, ManagedIssue[
     const latest = chain.flatMap(job => job.pulls).filter(pr => pr.state !== 'CLOSED')
       .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.number - a.number)[0]
     const repo = latest && workspaceRepository(latest.repository, allowed)
-    // The viewer's token can have broader access than this workspace. Never
-    // persist or disclose a PR from outside the workspace repository grants:
-    // where the newest is one, the saved Fix stays. The duplicate, checked
-    // against the grants itself, is saved all the same.
+    // The viewer's token can have broader access than this workspace: never
+    // persist or disclose a PR from outside its repository grants; where the
+    // newest is one, the saved Fix stays.
     const foreign = Boolean(latest && !repo)
     const autoFix = latest && repo ? `https://github.com/${repo.github}/pull/${latest.number}` : null
     if (latest && autoFix) metadata.set(autoFix, { url: autoFix, ...itemMetadata(latest, 'pull')! })
     const last = chain.at(-1)!
     const duplicate = chain.length > 1 ? issueUrlOf(last.repo, last.number) : null
-    // Only a changed derived Fix or duplicate is written: an unchanged one's
-    // check time alone would bump the annotations revision that every open
-    // team feed polls, for nothing they show. Changes still stamp it, so an
-    // older lookup never replaces a newer change (managed-issues.ts). An older
-    // lookup that differs can now land after a newer unchanged one, as it
-    // could already land before it (whose compare-and-set then fails); either
-    // way the next lookup finds the stored values differ, and writes the
-    // current ones.
+    // Only a changed Fix or duplicate is written: an unchanged one's check time
+    // alone would bump the revision every open team feed polls. Changes are
+    // stamped, so an older lookup never replaces a newer change (managed-issues.ts).
     for (const issue of saved) {
       const tracking = { autoFix: foreign ? issue.autoFixUrl : autoFix, duplicateOf: duplicate }
       if (issue.autoFixUrl !== tracking.autoFix || issue.duplicateOfUrl !== tracking.duplicateOf) {
@@ -176,11 +163,9 @@ function issueUpdates(jobs: Map<string, Job>, byIssue: Map<string, ManagedIssue[
   return updates
 }
 
-// The jobs of `urls`, one for each pull request or issue of a workspace
-// repository (`allowed`) they name, its URLs its aliases, and the saved
-// `issues` by their issue's key (`byIssue`). Linked jobs are read with their
-// linked pull requests: the saved issues', and the duplicates they were
-// saved with.
+// One job per pull request or issue of a workspace repository `urls` name, its
+// URLs its aliases. Saved issues' jobs, and those of the duplicates they were
+// saved with, are linked: read with their linked pull requests.
 function jobsOf(urls: string[], issues: ManagedIssue[], allowed: Map<string, Repository>) {
   const jobs = new Map<string, Job>()
   const byIssue = new Map<string, ManagedIssue[]>(), linked = new Set<string>()
@@ -203,9 +188,7 @@ function jobsOf(urls: string[], issues: ManagedIssue[], allowed: Map<string, Rep
   return { jobs, byIssue }
 }
 
-// GitHub's answer to `batch`'s query, asked with `token`: each job's
-// repository by its alias, and the aliases whose duplicate alone GitHub
-// refused (readPage); null where none was read, or what was is malformed.
+// Null where nothing was read, or what was is malformed.
 async function readBatch(batch: Job[], token: string, fetchImpl: typeof fetch): Promise<{ data: Page; refused: Set<string> } | null> {
   const query = metadataQuery(batch)
   try {
@@ -215,10 +198,9 @@ async function readBatch(batch: Job[], token: string, fetchImpl: typeof fetch): 
     })
     if (!response.ok) return null
     const body = await response.json() as { data?: Page; errors?: { path?: unknown[] }[] }
-    // Errors attached to an alias invalidate that whole job, including its
-    // connection. Other aliases can succeed even if one issue was deleted.
-    // One on the issue it duplicates alone, which the viewer may be unable
-    // to read, leaves its status, and only what it redirects to unknown.
+    // Errors attached to an alias invalidate that whole job; others can succeed.
+    // One on the duplicate alone, which the viewer may be unable to read, leaves
+    // only what it redirects to unknown.
     if (!body?.data || body.errors != null && (!Array.isArray(body.errors)
       || body.errors.some(error => typeof error?.path?.[0] !== 'string' || !/^r\d+$/u.test(error.path[0])))) return null
     const { data } = body, refused = new Set<string>()
@@ -231,13 +213,9 @@ async function readBatch(batch: Job[], token: string, fetchImpl: typeof fetch): 
   } catch { return null }
 }
 
-// What a lookup read, kept in the shared cache (managed_github_metadata) as
-// lookupFixes keeps what it reads, by the same keys, for those that read it
-// there: lookupFixes, and the landing's counts (cachedFixStatuses) alone.
-// Each item only where GitHub told its repository's visibility as it was
-// read; a private one's recorded first, newer than any record of it public,
-// so no older public grant serves what this viewer alone was shown, nor does
-// a reader that checks it after reading the cache, as lookupFixes does.
+// Kept by lookupFixes' keys only where GitHub told the repository's visibility;
+// a private one's is recorded first, newer than any record of it public, so no
+// older public grant serves what this viewer alone was shown.
 async function keepRead(db: ManagedDb, jobs: Map<string, Job>, metadata: Map<string, Metadata>, seen: Map<number, { repo: Repository; public: boolean; at: number }>) {
   const read = [...jobs].flatMap(([key, job]) => {
     const found = metadata.get(job.aliases[0]!), repository = seen.get(job.repo.repoId)
@@ -249,13 +227,9 @@ async function keepRead(db: ManagedDb, jobs: Map<string, Job>, metadata: Map<str
   await db.setGithubMetadata(read)
 }
 
-// Fetch issue details, linked PR states and manual Fix metadata in one batch.
-// Pagination, workspaces with over 200 distinct links, and issues closed as a
-// duplicate of one not yet read need further batches. A duplicate saved last
-// time is read in the first, as a redirect kept is: its URL among `urls`.
-// Live GraphQL results prove this viewer's access; they are kept in the
-// shared cache only as keepRead keeps them, never under an older
-// public-visibility grant.
+// Issue details, linked PR states and manual Fix metadata, in as few batches as
+// pagination, over 200 distinct links and unread duplicates allow. Live results
+// prove this viewer's access; they are shared only as keepRead keeps them.
 export async function lookupIssueLinks(config: ManagedConfig, db: ManagedDb, snapshot: TeamReportAccessSnapshot,
   urls: string[], issues: ManagedIssue[], fetchImpl: typeof fetch = fetch): Promise<{ fixes: GithubFixResult[]; updates: IssueFixUpdate[] }> {
   const checkedAt = Date.now(), signal = AbortSignal.timeout(10_000)
@@ -266,7 +240,6 @@ export async function lookupIssueLinks(config: ManagedConfig, db: ManagedDb, sna
   const token = await ensureUserAccessToken(config, db, snapshot.user.id, checkedAt, withinDeadline)
   if (!token) return { fixes: await lookupFixes(config, db, snapshot, urls, withinDeadline), updates: [] }
   const metadata = new Map<string, Metadata>()
-  // Each repository's visibility as GitHub last told it, and when (keepRead).
   const seen = new Map<number, { repo: Repository; public: boolean; at: number }>()
   let pending = [...jobs.values()]
   for (let page = 0; pending.length > 0 && page < 100 && !signal.aborted; page++) {

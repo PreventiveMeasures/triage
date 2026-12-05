@@ -24,11 +24,9 @@ interface BundleBuildInput {
   // conditions, and for entries given none, which stasis.config.json must
   // then list (the build checks: bundle-build-worker.js).
   conditions: BundleBuildConditions | null
-  // The branch the commit was picked by, where it was: Stasis asks it first
-  // when it holds the commit to the repo's own history, which GitHub's compare
-  // tells of it, so nothing is taken on trust (one the commit isn't of is
-  // looked past). Without it, Stasis lists the repo's tags and branches and
-  // compares up to 100 of those.
+  // The branch the commit was picked by: Stasis compares it first when holding
+  // the commit to the repo's history, nothing taken on trust. Without it, Stasis
+  // compares up to 100 of the repo's tags and branches.
   branch?: string
 }
 
@@ -105,9 +103,8 @@ function packageBase(name: string): string | null {
 }
 
 // Same portable name and 255-character limit as Stasis's githubBundleFile
-// (src/cmd/github-bundle.js), which is not a public package export, except
-// that a usable `packageName` replaces both the repo and the directory; a
-// .stasis.tgz's (`format` tgz) ends in `.stasis.tgz`, as Stasis's does.
+// (src/cmd/github-bundle.js, not a public export), except that a usable
+// `packageName` replaces both the repo and the directory.
 export function githubBundleFilename(github: string, directory: string, commit: string, packageName: string | null = null, format: 'br' | 'tgz' = 'br'): string {
   const portable = (value: string) => value.replaceAll(/[^\w.-]/gu, '_')
   const tail = `.${portable(commit.slice(0, 7))}.${format === 'tgz' ? 'stasis.tgz' : 'stasis.code.br'}`
@@ -128,11 +125,8 @@ interface BuildRequest {
   // none, as on Vercel. Resolved here, as the worker's env is workerEnv's.
   cacheDir: string | null
 }
-// A version a Stasis lockfile holds, as the worker tells it in place of a
-// bundle (bundle-build-worker.js buildStasisLockfile), with the files of it
-// the build reaches, each path's integrity (StasisReached); and what it is
-// asked to build one of, with the `branch` the commit is of, where its asker
-// knows it, as a bundle's is (BundleBuildInput).
+// A Stasis lockfile's versions, as the worker tells them in place of a bundle
+// (bundle-build-worker.js buildStasisLockfile), with the integrity of each file reached.
 export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string }
 export type StasisReached = StasisDependency & { files: Record<string, string> }
 export interface LockfileInput { repoId: number; commit: string; config: string; branch?: string }
@@ -141,15 +135,13 @@ interface LockfileRequest { input: LockfileInput; github: string; token: string 
 // buildHeapLimitMib sizes; admission must also hold the shared DB lease.
 const active = new Set<string>()
 const MAX_ACTIVE_BUILDS = 1
-// The build running behind no request (buildRepositoryLockfile), which one
-// asked for takes the slot and the lease of: told to yield
-// (`build-yielded`), and gone once its lease is released.
+// The build running behind no request (buildRepositoryLockfile): one asked for
+// has it yield (`build-yielded`) its slot and lease, `gone` once released.
 let behind: { yield: () => void; gone: Promise<void> } | null = null
 // Who builds behind no request, as `active` and the shared lease name it.
 const LOCKFILE_BUILDER = 'dependency-review'
-// Where builds keep what they download of npm for those after them in this
-// instance, where no cache directory is set, as on Vercel
-// (bundle-build-worker.js instanceCache).
+// Where builds keep npm downloads for later ones in this instance when no cache
+// directory is set, as on Vercel (bundle-build-worker.js instanceCache).
 const INSTANCE_DIR = join(tmpdir(), 'triage-stasis-cache')
 async function yielded(): Promise<void> {
   const running = behind
@@ -158,15 +150,9 @@ async function yielded(): Promise<void> {
   await running.gone
 }
 
-// What a build's worker may take of the JS heap, in MiB: the memory the
-// process may use, its container's limit else the machine's, less
-// RESERVED_MIB, at least the 512 MiB a build always had. A large project's
-// tree, as a React Native app's, laid out and scanned in memory, takes more
-// than 2 GiB, as `stasis github-bundle` takes what Node's default heap gives
-// it. What is reserved is the server's, and the worker's own beyond its heap:
-// the bytes of the files it lays out, its bundle's JSON (512 MiB at most, the
-// worker's MAX_SERIALIZED_BYTES) and that compressed. Past it, Node
-// terminates the worker (build-memory), not the process.
+// The process's memory (its container's limit, else the machine's) less what the
+// server and the worker's off-heap bytes need; a React Native app's tree can take
+// over 2 GiB. Past it, Node terminates the worker (build-memory), not the process.
 const RESERVED_MIB = 512
 const MIN_BUILD_HEAP_MIB = 512
 const processMemory = () => Math.min(process.constrainedMemory() || Infinity, totalmem())
@@ -174,9 +160,8 @@ export function buildHeapLimitMib(memory = processMemory()): number {
   return Math.max(MIN_BUILD_HEAP_MIB, Math.floor(memory / 1024 ** 2) - RESERVED_MIB)
 }
 
-// `work` under one of the deployment's leases, `userId`'s one at a time. One
-// asked for first has this instance's build behind no request yield, and
-// waits for its lease to be released, lest that hold a lease against it.
+// One lease per user at a time. A requested build first has this instance's
+// background build yield, and waits for its lease to be released.
 export async function withBundleBuildLease<T>(db: BundleBuildLeaseStore, userId: string, signal: AbortSignal,
   work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   signal.throwIfAborted()
@@ -225,11 +210,9 @@ export function buildRepositoryBundle(userId: string, request: BuildRequest, sig
   })
 }
 
-// A Stasis lockfile's dependencies in place of a bundle, for a repository's
-// dependency review (stasis-dependencies.ts), built behind no request, under
-// the deployment's lease as its one builder of them: in the same one slot,
-// which it gives up to a build asked for, with its lease (`build-yielded`),
-// and is refused while another holds (`build-busy`), to be built later.
+// For a repository's dependency review (stasis-dependencies.ts), built behind no
+// request in the same one slot: it yields to a requested build (`build-yielded`)
+// and is refused while another holds it (`build-busy`), to be built later.
 export async function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: LockfileRequest, signal: AbortSignal): Promise<StasisReached[]> {
   if (behind || active.size >= MAX_ACTIVE_BUILDS) throw new BundleBuildError(429, 'build-busy')
   const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, config: request.input.config, branch: request.input.branch, lockfileOnly: true }
@@ -251,9 +234,7 @@ export async function buildRepositoryLockfile(db: BundleBuildLeaseStore, request
 type WorkerMessage<M> = M & { type?: string; stage?: BundleBuildStage; error?: string; status?: number; diagnostic?: BundleBuildDiagnostic
   memory?: Record<string, number>; event?: string; details?: Record<string, unknown> }
 
-// `request` built in a worker of its own, `owner`'s one build at a time, what
-// it built told by `built` of its last message, with what its log keeps of
-// it; `background`, behind no request.
+// `built` reads the result, and what the log keeps of it, from the last message.
 async function runBuild<M, T>(owner: string, request: { token: string | null }, about: Record<string, unknown>, signal: AbortSignal,
   built: (message: M) => { value: T; logged: Record<string, unknown> }, background = false): Promise<T> {
   const { token } = request

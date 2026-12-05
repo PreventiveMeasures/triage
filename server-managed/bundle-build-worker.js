@@ -14,17 +14,15 @@ import { isDirectoryPackage } from '../common/managed/directory-packages.ts'
 import { bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
 import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesEntry, namesLockfiles, parseStasisConfig } from './stasis-config.ts'
 
-// A bundle's JSON, before compression, at most: a project producing it is
-// what a build's heap is sized for (bundle-build.ts buildHeapLimitMib).
+// A bundle's JSON before compression, at most: what a build's heap is sized for
+// (bundle-build.ts buildHeapLimitMib).
 export const MAX_SERIALIZED_BYTES = 512 * 1024 * 1024
 
 const regularFile = entry => entry.type === 'blob' && ['100644', '100755'].includes(entry.mode)
 const parentOf = path => posix.dirname(path).replace(/^\.$/u, '')
 
-// The listing of `directory` at the commit, null where the commit has no
-// directory there: one only the tree a lockfile lays out holds, as a package in
-// node_modules a stasis.config.json lists entries of. A read that fails of one
-// it has, as the listing above it tells, fails.
+// Null where the commit has no such directory, as a node_modules package only a
+// lockfile's laid-out tree holds. A failed read of one the listing above shows fails.
 async function directoryListing(input, github, client, directory) {
   try {
     return await client.listRepoDir({ repo: github, sha: input.commit, directory: directory || undefined })
@@ -64,9 +62,8 @@ async function directoryConfig(configText, directory) {
   }
 }
 
-// Whether the stasis.config.json in `directory`, whose entries are `config`,
-// names `entry`: by its path, or by a pattern matching it. One naming it twice
-// Stasis refuses, config-invalid.
+// By its path, or a pattern matching it. One naming it twice Stasis refuses,
+// config-invalid.
 function namesSelected(config, directory, entry) {
   try {
     return config !== null && namesEntry(config, posix.relative(`/${directory}`, `/${entry}`))
@@ -75,11 +72,9 @@ function namesSelected(config, directory, entry) {
   }
 }
 
-// The directory of the stasis.config.json listing the selected entries: for
-// each entry, the nearest one at or above it whose `entries` names it. null
-// where none lists any. Stasis reads the one in the directory it builds from
-// alone, and builds the entries it lists alone: with others, or with another
-// file's, they are config-mixed.
+// The directory of the nearest stasis.config.json at or above each entry naming
+// it, null where none does. Stasis builds only the entries one config lists:
+// mixed with others, or with another config's, they are config-mixed.
 async function listingConfig(input, configText) {
   const found = await Promise.all(input.entries.map(async entry => {
     for (let directory = parentOf(entry); ; directory = parentOf(directory)) {
@@ -119,9 +114,7 @@ async function packageName(input, github, project, bundle, client) {
   return typeof name === 'string' ? name : null
 }
 
-// `client` as a build reads the repo with it: each directory's listing read
-// once, and each tree it downloads of the repo noted (`download`), the whole
-// repo's or a directory's, and its bytes.
+// Each directory's listing read once, and each tree downloaded noted (`download`).
 function buildClientOf(client, note) {
   // Reuse these immutable listings when Stasis discovers the lockfile root.
   const listings = new Map()
@@ -144,10 +137,8 @@ function buildClientOf(client, note) {
 export async function buildStasisBundle({ input, github, token, maxBytes, scopes, cacheDir = null, instanceDir = null }, client = createClient({ token }), progress = () => {}, note = () => {}) {
   const allowed = path => scopes.some(scope => !scope || path === scope || path.startsWith(scope + '/'))
   const buildClient = buildClientOf(client, note)
-  // Upstream's disk cache keeps the npm tarballs and version documents, and
-  // the repo's tree, in `cacheDir`; without one (Vercel), what it downloads
-  // of npm is kept in `instanceDir` (cacheOf), where one is given. This fresh
-  // worker inherits no application credentials but the npm tokens (workerEnv).
+  // Without `cacheDir` (Vercel), npm downloads are kept in `instanceDir`. This
+  // fresh worker inherits no application credentials but the npm tokens (workerEnv).
   setCacheDir(cacheDir ?? false)
   progress('build')
   // Entries stasis.config.json lists are built from its directory, where
@@ -159,19 +150,12 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   if (configured === null && input.conditions === null && !input.entries[0].endsWith('.sol')) throw new Error('bad-conditions')
   const project = configured ?? await projectDirectory(input, github, buildClient)
   if (!allowed(project)) throw new Error('build-scope')
-  // Stasis lays out the lockfiles the stasis.config.json it builds from names,
-  // refusing a package manager given beside them: Soldeer is named only for a
-  // Solidity build of a project whose config names none. Stasis detects the
-  // rest itself: TypeScript, and the Prisma Clients the entries reach, as the
-  // config's generatePrisma leaves it.
+  // Stasis refuses a package manager given beside lockfiles its config names, so
+  // Soldeer is named only where the config names none. Stasis detects the rest.
   const { packageManager, ...options } = input.options
   const named = packageManager !== undefined && !namesLockfiles(await configText(project) ?? '{}')
   note('project', { project, configured: configured !== null, ...(named && { packageManager }) })
-  // The branch the commit was picked by, where it was, Stasis asks first of
-  // whether the commit is the repo's own (bundle-build.ts). It tells the
-  // format `stasis github-bundle` writes the bundle in, by the
-  // stasis.config.json it builds from: a stasis.code.br but where that names
-  // tgz, a .stasis.tgz.
+  // `format` is the one the config names: a stasis.code.br unless tgz.
   const { bundle, format } = await buildGitHubBundle({
     github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: project || undefined,
     entries: input.entries.map(entry => posix.relative(project || '.', entry)),
@@ -183,9 +167,8 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   // narrower team grant: the storage location must cover the actual bundle.
   if (!allowed(directory)) throw new Error('build-scope')
   progress('serialize')
-  // Its JSON as bytes, a module at a time, never one string on the heap; a
-  // module too large for V8 to hold as one is too large too. A .stasis.tgz's
-  // too: its contents are served as this JSON (bundle-cache.ts).
+  // Serialized a module at a time, never one string on the heap; a module too
+  // large for V8 to hold is too large. A .stasis.tgz's contents are served as this JSON.
   let serialized
   try { serialized = bundle.serializedBytes() } catch (error) {
     // A failure's code, as buildErrorCode reads it, not a value of the wrong type.
@@ -202,15 +185,9 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
   return { bytes, directory, filename: githubBundleFilename(github, project, input.commit, name, format) }
 }
 
-// The npm package versions a Stasis lockfile holds code of (an evidence
-// file, by Stasis's audit rule), each once as it was installed: with its
-// tarball's integrity and, patched, pnpm's hash of its patch (a sha256 in
-// hex, as pnpm's lockfile names it), where the lockfile attests them; and
-// the `files` of it the build reaches, by their paths in the package, each
-// with the integrity the lockfile gives it, those of every copy installed
-// together. One installed from a directory, the repository's own code, is
-// none of them; one whose record tells it malformed fails the build
-// (isDirectoryPackage).
+// npm versions with evidence files (Stasis's audit rule), each once per integrity
+// and patch hash (hex sha256, as pnpm names it), with every copy's reached files.
+// Directory installs are the repository's own code (isDirectoryPackage).
 export function lockfileDependencies(lockfile) {
   const found = new Map()
   const byPath = ([a], [b]) => a < b ? -1 : 1
@@ -228,17 +205,9 @@ export function lockfileDependencies(lockfile) {
   return [...found].toSorted(byPath).map(([, one]) => ({ ...one, files: Object.fromEntries(Object.entries(one.files).toSorted(byPath)) }))
 }
 
-// The npm tarballs and version documents a build downloads, kept as files in
-// `dir` for the builds after it in this instance, where no cache directory
-// is set (serverless, whose temporary directory lasts as long as its
-// instance): a store Stasis reads and writes in place of its cache, so a
-// bundle's build, a pull request's head and merge base, and the commits
-// after them download each version once. As much as `budget` bytes: found
-// past it, or with less than `spare` bytes left on its disk (Vercel's holds
-// 500 MB), the directory is emptied, and nothing is written past it. A file
-// is written whole or not at all, as what is read is held to its integrity,
-// a mismatch failing the build; one a stopped build left half-written is
-// removed.
+// npm downloads kept for later builds in this serverless instance. Found past
+// `budget`, or with under `spare` bytes free (Vercel's disk holds 500 MB), it is
+// emptied. Files are written whole or not at all: a mismatch fails the build.
 const INSTANCE_KEPT = new Set(['npm/tarballs', 'npm/versions'])
 const INSTANCE_BUDGET = 512 * 1024 * 1024
 const INSTANCE_SPARE = 64 * 1024 * 1024
@@ -272,16 +241,12 @@ export async function instanceCache(dir, budget = INSTANCE_BUDGET, spare = INSTA
   }
 }
 
-// Stasis's `cache` option for a build: none with a cache directory set,
-// which it reads and writes; else the instance's own (instanceCache), where
-// it has a directory, and nothing kept where it has none.
+// None where a cache directory is set, which Stasis uses itself.
 const cacheOf = async (cacheDir, instanceDir) => cacheDir === null ? { cache: instanceDir === null ? false : await instanceCache(instanceDir) } : {}
 
-// What the stasis.config.json at `input.config` has Stasis reach at
-// `input.commit`, for the repository's dependency review
-// (stasis-dependencies.ts): the npm versions of the lockfile it builds in
-// its directory, as `stasis github-bundle --lockfile-only` does, no bundle
-// serialized; none of a commit with no file there.
+// The npm versions the lockfile in `input.config`'s directory holds, as `stasis
+// github-bundle --lockfile-only` builds it, for a repository's dependency review;
+// none where the commit has no config there.
 export async function buildStasisLockfile({ input, github, token, cacheDir = null, instanceDir = null }, client = createClient({ token }), progress = () => {}, note = () => {}) {
   const buildClient = buildClientOf(client, note)
   setCacheDir(cacheDir ?? false)
@@ -299,24 +264,9 @@ export async function buildStasisLockfile({ input, github, token, cacheDir = nul
   return lockfileDependencies(lockfile)
 }
 
-// The code a failed build answers with. Never upstream bodies or paths outside
-// the caller's grants: those stay in the diagnostic. A missing or ambiguous
-// lockfile, or the named one missing, is the lockfile's. Stasis refuses a
-// stasis.config.json entry setting an option that runs a program, whatever
-// is given (nothing of the repo runs); a bundle holding a path or package its
-// allowedPaths, disallowedPaths, allowedModules or disallowedModules refuses,
-// or its excludeModules excludes (an entry in such a package among them), the
-// config's or an entry's, is the policy's, as is one broken at load by
-// imports excludeModules excludes alone; one it can't read, build with
-// its options, or lay out the lockfiles it names of, is the config's, as is
-// one whose scope, lock, bundle, format or fs Stasis's config refuses (its
-// `Invalid <option>: <value>`, naming no file: a server build sets none of
-// them but by its stasis.config.json). A build
-// the repository's stasis.lock.json disagrees with, or that its lock mode
-// holds to one that isn't there, is the stasis.lock.json's. A commit Stasis
-// finds in the history of none of the repo's branches or tags (a fork's,
-// which GitHub serves through the repo's name too), or can't tell of past its
-// branches compared, isn't the repo's own.
+// Never upstream bodies or paths outside the caller's grants: those stay in the
+// diagnostic. A server build sets scope, lock, bundle, format and fs only through
+// stasis.config.json, so Stasis's `Invalid <option>` is the config's.
 export function buildErrorCode(error, message) {
   if (['build-scope', 'too-large', 'bad-conditions', 'config-invalid', 'config-mixed', 'config-conditions'].includes(message)) return message
   if (error instanceof HttpError) return error.status === 429 ? 'github-rate-limited' : 'github-build-failed'
@@ -342,10 +292,7 @@ function brokenByExclusion(message) {
 // The status a failed build answers with, by its code: 422 for any other.
 const FAILED_STATUS = new Map([['too-large', 413], ['build-scope', 403], ['bad-conditions', 400]])
 
-// The worker's memory as the build log keeps it, in MiB: the process's
-// resident set (the server's with it), and this worker's own heap, used (what
-// is garbage not yet collected among it) and held, what is bound to its
-// objects outside it, and its ArrayBuffers.
+// In MiB; rss is the whole process's, the server's included.
 const MEMORY_EVERY_MS = 5000
 function memoryOf() {
   const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage()
@@ -354,10 +301,8 @@ function memoryOf() {
 }
 
 if (parentPort && workerData?.type === 'managed-bundle-build') {
-  // Send diagnostics to the request's parent thread, which writes them before
-  // returning the HTTP response. Worker stdout can be lost on termination.
-  // Its memory too, at each stage and every MEMORY_EVERY_MS, so that the log
-  // tells where it grew of a worker terminated past its heap.
+  // Diagnostics go to the parent thread, as worker stdout can be lost on
+  // termination; memory too, so the log tells where a worker killed past its heap grew.
   const send = (message, transfer = []) => {
     // Node worker messages have no browser target origin.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin
@@ -368,12 +313,11 @@ if (parentPort && workerData?.type === 'managed-bundle-build') {
   const progress = stage => send({ type: 'progress', stage, memory: memoryOf() })
   const note = (event, details) => send({ type: 'note', event, details })
   try {
-    // A lockfile's dependencies in place of a bundle, where they are asked for (`lockfileOnly`).
     if (workerData.lockfileOnly) send({ dependencies: await buildStasisLockfile(workerData, undefined, progress, note) })
     else {
       const built = await buildStasisBundle(workerData, undefined, progress, note)
-      // The bytes handed over rather than copied, where they alone fill their
-      // buffer (a small one may share Node's pool, which can't be moved).
+      // Transferred rather than copied where they alone fill their buffer (a
+      // small one may share Node's pool, which can't be moved).
       const { bytes } = built
       send(built, bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? [bytes.buffer] : [])
     }

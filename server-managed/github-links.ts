@@ -1,9 +1,6 @@
-// GitHub accounts a user links to their own on the profile page. A linked
-// account's identity is reserved for that user: it can neither sign in nor
-// register (upsertUser refuses it in the transaction that would create the
-// user), and an account that has registered cannot be linked. The user's
-// login and GitHub id stay the sign-in account's; the displayed name and
-// avatar may come from any of their accounts.
+// GitHub accounts a user links on the profile page. A linked account can neither
+// sign in nor register (upsertUser refuses it), and a registered one can't be
+// linked. Login and GitHub id stay the sign-in account's; name and avatar may vary.
 import { randomUUID } from 'node:crypto'
 import type { ManagedUser } from './db-methods.ts'
 import { ManagedMutationError } from './management.ts'
@@ -83,12 +80,9 @@ export interface GithubLinkStore {
   setProfileChoice(sessionId: string, choice: ProfileChoice, now: number): Promise<void>
   // The avatar to serve for `id`: a user's chosen linked account's, else `id`'s own.
   getAvatarKey(id: string): Promise<string>
-  // The approved users signing in with, or having linked, each of
-  // `accounts`, by the login as asked: by the account's numeric id where it
-  // is known, which GitHub never gives another; else by its login (matched
-  // regardless of case, as GitHub matches them), one more than one user
-  // claims, renamed on GitHub since another signed in with it or linked it,
-  // left out. No access users are left out.
+  // Approved users signing in with or having linked each account, keyed by the
+  // login asked: by numeric id where known, else by login regardless of case,
+  // left out where more than one user claims it (renamed on GitHub since).
   listUsersByAccount(accounts: readonly GithubAccount[]): Promise<Record<string, AppUser>>
 }
 
@@ -99,7 +93,6 @@ export interface GithubAccount { login: string; githubId: number | null }
 type LinkRow = { id: string; githubId: number; login: string; name: string | null; linkedAt: number }
 const accountOf = (row: LinkRow): LinkedGithubAccount => ({ id: row.id, githubId: row.githubId, login: row.login, name: row.name, linkedAt: row.linkedAt })
 
-// GithubLinkStore.listUsersByAccount.
 async function usersByAccount(db: ManagedSql, accounts: readonly GithubAccount[]): Promise<Record<string, AppUser>> {
   if (accounts.length === 0) return {}
   const ids = accounts.flatMap(account => account.githubId ?? [])
