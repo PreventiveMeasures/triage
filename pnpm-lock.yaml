@@ -183,11 +183,11 @@ importers:
   .:
     dependencies:
       '@exodus/stasis':
-        specifier: 1.0.0-rc.12
-        version: 1.0.0-rc.12(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)
+        specifier: 1.0.0-rc.13
+        version: 1.0.0-rc.13(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)
       '@exodus/stasis-core':
-        specifier: 1.0.0-rc.12
-        version: 1.0.0-rc.12
+        specifier: 1.0.0-rc.13
+        version: 1.0.0-rc.13
       '@preventive/archive':
         specifier: ^1.5.0
         version: 1.5.0
@@ -521,17 +521,17 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@exodus/stasis-core@1.0.0-rc.12':
-    resolution: {integrity: sha512-Dmo7gt7t5X+CnrdvEq+okGvREvQkJ721mhaR5y5rH7p06UasYymwL6Ti6Wv6GxJHhe33/4BZraaKyYD8YUKLuw==, tarball: https://registry.npmjs.org/@exodus/stasis-core/-/stasis-core-1.0.0-rc.12.tgz}
+  '@exodus/stasis-core@1.0.0-rc.13':
+    resolution: {integrity: sha512-eeVQL0tvRO1eBNqDpSPi/MFRjOdoFa908+HtQBhsN2bM2915cqFb+JKdfWYOk6x6NYwoRSKkp5cB6qW0Iz7GCg==, tarball: https://registry.npmjs.org/@exodus/stasis-core/-/stasis-core-1.0.0-rc.13.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
 
-  '@exodus/stasis-plugins@1.0.0-rc.12':
-    resolution: {integrity: sha512-w+tDXOifaqA9daZoDuSTIoH6h+yYWW+hjJdsG0GLAduIp/S6nqKGf95FgrF0cUEtIXZEZZUAz2SSeMx6rnnMAA==, tarball: https://registry.npmjs.org/@exodus/stasis-plugins/-/stasis-plugins-1.0.0-rc.12.tgz}
+  '@exodus/stasis-plugins@1.0.0-rc.13':
+    resolution: {integrity: sha512-NGhvYbEqa7dVULJBC5gWUhPkboU71ZqPhjMMfyNSRI2kU7dJ6KQQ0wVHtlbKXcWp9WeLkihj1srrMY+ngyhhjw==, tarball: https://registry.npmjs.org/@exodus/stasis-plugins/-/stasis-plugins-1.0.0-rc.13.tgz}
     engines: {node: '>=24.14.0'}
 
-  '@exodus/stasis@1.0.0-rc.12':
-    resolution: {integrity: sha512-hOpN9PQA3DyFf5U4VD01oECHuL/ck9tNC2jzQ0FA6z1H+8BzvRXlpvhMqOoiZv4cOrq8C/mTjijixnQ5zm9GNg==, tarball: https://registry.npmjs.org/@exodus/stasis/-/stasis-1.0.0-rc.12.tgz}
+  '@exodus/stasis@1.0.0-rc.13':
+    resolution: {integrity: sha512-3DLWCVfYsGXg/tZYSkPcWA/6W5ztDiHg7R89PmdUoXAyDqVqI2UatDK17avQ+ywjAgCzWt3FYWTCn5DHfZBrZg==, tarball: https://registry.npmjs.org/@exodus/stasis/-/stasis-1.0.0-rc.13.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
     peerDependencies:
@@ -1848,18 +1848,18 @@ snapshots:
 
   '@exodus/bytes@1.16.0': {}
 
-  '@exodus/stasis-core@1.0.0-rc.12': {}
+  '@exodus/stasis-core@1.0.0-rc.13': {}
 
-  '@exodus/stasis-plugins@1.0.0-rc.12':
+  '@exodus/stasis-plugins@1.0.0-rc.13':
     dependencies:
-      '@exodus/stasis-core': 1.0.0-rc.12
+      '@exodus/stasis-core': 1.0.0-rc.13
 
-  '@exodus/stasis@1.0.0-rc.12(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)':
+  '@exodus/stasis@1.0.0-rc.13(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)':
     dependencies:
       '@babel/generator': 7.29.13
       '@exodus/bytes': 1.16.0
-      '@exodus/stasis-core': 1.0.0-rc.12
-      '@exodus/stasis-plugins': 1.0.0-rc.12
+      '@exodus/stasis-core': 1.0.0-rc.13
+      '@exodus/stasis-plugins': 1.0.0-rc.13
       '@preventive/archive': 1.5.0
       '@preventive/deptree': 1.6.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)
       '@preventive/lockfile': 1.5.0
