@@ -1,7 +1,8 @@
 import { type GithubFixRef, type GithubFixResult, type GithubFixStatus, githubIssueClosedReason, isGithubRepoName, parseGithubFixUrl } from '../common/github-pr.ts'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
-import type { GithubMetadata, GithubRepositoryVisibility } from './github-metadata.ts'
+import type { ManagedIssue } from './managed-issues.ts'
+import { type GithubMetadata, type GithubRepositoryVisibility, githubFixKey } from './github-metadata.ts'
 import { ensureUserAccessToken } from './github-oauth.ts'
 import { GITHUB_API, githubHeaders, repoApi } from './github-requests.ts'
 
@@ -182,14 +183,12 @@ function readsOf<Entry extends [string, GithubFixRef]>(entries: Entry[], metadat
 // including for admins. Only recently verified public repos skip that check.
 export async function lookupFixes(config: ManagedConfig, db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: string[], fetchImpl: typeof fetch = globalThis.fetch): Promise<GithubFixResult[]> {
   const allowed = allowedRepositories(snapshot)
-  const parsed = urls.map(parseGithubFixUrl)
   const jobs = new Map<string, GithubFixRef>()
-  const keys = parsed.map(ref => {
-    const repo = ref && allowed.get(ref.repo.toLowerCase())
-    if (!ref || !repo) return null
-    const key = `${repo.repoId}:${ref.kind}:${ref.number}`
-    jobs.set(key, { ...ref, repo: repo.github })
-    return key
+  const keys = urls.map(url => {
+    const found = allowedFixRef(allowed, url)
+    if (!found) return null
+    jobs.set(found.key, { ...found.ref, repo: found.repo.github })
+    return found.key
   })
   if (jobs.size === 0) return []
   const now = Date.now()
@@ -252,22 +251,40 @@ export async function lookupFixes(config: ManagedConfig, db: ManagedDb, snapshot
   })
 }
 
+// The issue or pull request `url` names, where it is one of `allowed`'s, with
+// its metadata key; null for any other URL.
+function allowedFixRef(allowed: Map<string, Repository>, url: string | null) {
+  const ref = parseGithubFixUrl(url)
+  const repo = ref && allowed.get(ref.repo.toLowerCase())
+  return ref && repo ? { ref, repo, key: githubFixKey(repo.repoId, ref.kind, ref.number) } : null
+}
+
+export type CachedFixStatus = { kind: GithubFixRef['kind']; status: GithubFixStatus }
+
 // The status each of `urls` naming a workspace repository's issue or pull
 // request had when GitHub was last read for it (lookupFixes), by its cache
 // key, so that one item linked by several URLs or teams is one; GitHub is not
 // asked, and an item never read is left out. Only the status is told, never
 // a title or description.
-export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly (string | null)[]): Promise<Map<string, { kind: GithubFixRef['kind']; status: GithubFixStatus }>> {
+export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly string[]): Promise<Map<string, CachedFixStatus>> {
   const allowed = allowedRepositories(snapshot)
   const kinds = new Map<string, GithubFixRef['kind']>()
-  for (const ref of urls.map(parseGithubFixUrl)) {
-    const repo = ref && allowed.get(ref.repo.toLowerCase())
-    if (ref && repo) kinds.set(`${repo.repoId}:${ref.kind}:${ref.number}`, ref.kind)
+  for (const url of urls) {
+    const found = allowedFixRef(allowed, url)
+    if (found) kinds.set(found.key, found.ref.kind)
   }
   const cached = await db.listGithubMetadata([...kinds.keys()])
   return new Map(cached.map(entry => [entry.key, { kind: kinds.get(entry.key)!, status: entry.status }]))
 }
 
-export function storedFixUrls(fixes: string[]): string[] {
-  return [...new Set(fixes.filter(fix => parseGithubFixUrl(fix)))].toSorted()
+export function storedFixUrls(fixes: readonly (string | null)[]): string[] {
+  return [...new Set(fixes.filter((fix): fix is string => parseGithubFixUrl(fix) !== null))].toSorted()
+}
+
+// The issue and pull request links a workspace's findings have, each once:
+// their Fix links naming GitHub (storedFixUrls), and their saved issues
+// (visibleManagedIssues) with the pull requests fixing them and the issues
+// they were closed as duplicates of.
+export function workspaceFixUrls(fixes: readonly (string | null)[], issues: readonly ManagedIssue[]): string[] {
+  return [...new Set([...storedFixUrls(fixes), ...issues.flatMap(issue => [issue.issueUrl, issue.autoFixUrl, issue.duplicateOfUrl].filter(url => url !== null))])]
 }

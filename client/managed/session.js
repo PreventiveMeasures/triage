@@ -1,4 +1,4 @@
-import { getPreviewRole, managedFetch } from './request.js'
+import { getJson, getPreviewRole, managedFetch } from './request.js'
 import { getPublicShare, publicShareBootstrapPath } from './public-share.js'
 import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
@@ -8,18 +8,6 @@ import { unpackTeamReport } from '../../common/managed/finding-values.js'
 // client/sync. For now it covers the session lifecycle against the managed
 // server (server-managed/): probe the current session, hand off to the GitHub
 // OAuth login, and log out. Future managed-client features can grow here.
-
-// Same-origin JSON, clearing revoked access and retaining an optional cached
-// value when a background request fails.
-async function getJson(url, fallback = null, options = {}) {
-  let res
-  try {
-    res = await managedFetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, ...options })
-  } catch { return fallback }
-  if (res.status === 401 || res.status === 403) return null
-  if (!res.ok) return fallback
-  try { return await res.json() } catch { return fallback }
-}
 
 // GET /api/auth/session → the signed-in user + CSRF token, or null when the
 // request is unauthenticated. A known session can survive transient failures

@@ -234,7 +234,7 @@ import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
-import { lookupFixes, storedFixUrls } from './github-pulls.ts'
+import { lookupFixes, storedFixUrls, workspaceFixUrls } from './github-pulls.ts'
 import { teamProgress } from './team-progress.ts'
 import { lookupIssueLinks } from './github-issue-links.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
@@ -407,7 +407,9 @@ const underPrefix = (path: string, prefixes: readonly string[]) => prefixes.some
 async function handleTeamProgress(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   const snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  sendJson(res, 200, await teamProgress(deps.db, deps.reportStore, session.id, snapshot.teams.map(team => team.id)))
+  // A team of no reports has no findings to count.
+  const teamIds = snapshot.teams.filter(team => team.reports.length > 0).map(team => team.id)
+  sendJson(res, 200, await teamProgress(deps.db, deps.reportStore, session.id, teamIds))
 }
 
 async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string, reportId: string | null): Promise<void> {
@@ -421,7 +423,7 @@ async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, 
   const visibleIds = new Set(issues.map(issue => issue.findingId))
   // A saved issue's duplicate is read with it, as a kept redirect is followed:
   // its status even where only cached metadata can be shown.
-  const urls = [...new Set([...manualUrls, ...issues.flatMap(issue => [issue.issueUrl, issue.autoFixUrl, issue.duplicateOfUrl].filter(url => url !== null))])]
+  const urls = workspaceFixUrls(manualUrls, issues)
   await recheckTeam(deps.db, s.session.id, snapshot)
   const result = issues.length > 0
     ? await lookupIssueLinks(deps.config, deps.db, snapshot, urls, storedIssues.filter(issue => visibleIds.has(issue.findingId)))

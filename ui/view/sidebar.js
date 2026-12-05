@@ -37,7 +37,6 @@ import { render } from './render.js'
 import { renderLandingWorkspaces } from './landing-workspaces.js'
 import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
 import { updateManagedLanding } from './landing-managed.js'
-import { landingTeamProgress } from './managed-team-progress.js'
 import { refreshScanNavigation } from './scan-navigation.js'
 import { startIndexWalks } from './index-walks.js'
 import { beginViewNavigation, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, resetForClientModeTransition, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
@@ -387,10 +386,8 @@ export async function renderSidebar({ revealSelection = false } = {}) {
   await ensureClientMode()
   const modeAtStart = clientModeLabel()
   const modeChanged = () => modeAtStart !== clientModeLabel()
-  const progress = landingTeamProgress({ managed: modeAtStart === 'managed', session: state.managedSession, teams: state.managedTeams,
-    shown: !managedSessionPending && !managedTeamsPending && document.querySelector('#drop-zone')?.classList.contains('hidden') === false }, () => void renderSidebar())
   updateManagedLanding({
-    serverMode: modeAtStart, session: state.managedSession, teams: state.managedTeams, progress,
+    serverMode: modeAtStart, session: state.managedSession, teams: state.managedTeams,
     sessionPending: managedSessionPending, teamsPending: managedTeamsPending,
     alternateMode: isCombinedServerMode(state.serverModeConfig) ? 'e2e' : 'local', onSwitchMode: switchClientMode,
   })

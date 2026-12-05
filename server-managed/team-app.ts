@@ -33,7 +33,7 @@ const NO_APP: TeamWorkspaceSummary = { app: { appMode: false }, empty: [] }
 
 const CACHE_MAX_ENTRIES = 4096
 // Each workspace build already reads four reports at a time.
-const CLASSIFY_CONCURRENCY = 2
+export const CLASSIFY_CONCURRENCY = 2
 const caches = new WeakMap<ManagedDb, Map<string, TeamWorkspaceSummary>>()
 const pendingJobs = new WeakMap<ManagedDb, Map<string, Promise<TeamWorkspaceSummary | null>>>()
 

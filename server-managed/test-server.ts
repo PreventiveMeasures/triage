@@ -185,8 +185,10 @@ const reportMetadata = reportFixtures.map(({ content, ...metadata }) => ({
 }))
 
 // The IDs of a fixture report's findings, read as the managed server reads it.
-const findingIds = (report: { content: string; filename: string }) =>
-  (readManagedReport(report.content, report.filename).data.findings as { id: string }[]).map(finding => finding.id)
+const findingIds = (report: { content: string; filename: string }) => {
+  const { findings } = readManagedReport(report.content, report.filename).data
+  return Array.isArray(findings) ? (findings as { id: string }[]).map(finding => finding.id) : []
+}
 // A fixture report's repository, as the managed server answers it beside the report.
 const reportRepo = (report: { repoId: number | null; repoDirectory: string }) =>
   ({ github: repoById(report.repoId)?.fullName ?? null, directory: report.repoDirectory })
@@ -1701,7 +1703,7 @@ function appAvatarFixture(url: URL, method: string, res: ServerResponse): boolea
 function fixtureProgress() {
   const idsOf = (team: (typeof teamFixtures)[number]) => new Set(teamReportRefs(team).flatMap(ref => {
     const report = reportById(ref.id)
-    return report && Array.isArray(readManagedReport(report.content, report.filename).data.findings) ? findingIds(report) : []
+    return report ? findingIds(report) : []
   }))
   const progress = (ids: Set<string>, items: number) => {
     const states = [...ids].map(id => triage.get(id)?.triage)

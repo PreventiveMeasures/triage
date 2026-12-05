@@ -180,3 +180,15 @@ export async function managedFetch(url, options) {
   if (options?.method === 'POST' && UPLOAD_PATHS.has(url) && options.body instanceof Blob) return await uploadFile(url, options, send)
   return await send(url, options)
 }
+
+// Same-origin JSON, clearing revoked access and retaining an optional cached
+// value when a background request fails.
+export async function getJson(url, fallback = null, options = {}) {
+  let res
+  try {
+    res = await managedFetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, ...options })
+  } catch { return fallback }
+  if (res.status === 401 || res.status === 403) return null
+  if (!res.ok) return fallback
+  try { return await res.json() } catch { return fallback }
+}

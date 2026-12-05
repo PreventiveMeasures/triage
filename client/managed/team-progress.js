@@ -1,4 +1,4 @@
-import { managedFetch } from './request.js'
+import { getJson } from './request.js'
 import { getPublicShare } from './public-share.js'
 
 // A count the server sent, else null.
@@ -20,12 +20,7 @@ export function teamProgressFrom(value) {
 // which has no landing of teams.
 export async function fetchTeamProgress(signal) {
   if (getPublicShare()) return null
-  let body
-  try {
-    const res = await managedFetch('/api/teams/progress', { credentials: 'same-origin', headers: { accept: 'application/json' }, signal })
-    if (!res.ok) return null
-    body = await res.json()
-  } catch { return null }
+  const body = await getJson('/api/teams/progress', null, { signal })
   const total = teamProgressFrom(body?.total)
   const teams = body?.teams
   if (!total || teams == null || typeof teams !== 'object' || Array.isArray(teams)) return null

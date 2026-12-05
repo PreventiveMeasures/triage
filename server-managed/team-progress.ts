@@ -1,17 +1,17 @@
 // What the landing counts of each of a reader's teams, and of all of them
 // together: the findings triaged In progress and Fixed, and the GitHub issues
 // (open, closed) and pull requests (open, merged) linked to its findings, as
-// their Fix links and saved issues (the links GET /api/teams/<id>/fixes reads),
-// by their status as last read of GitHub (github-pulls.ts cachedFixStatuses).
+// GET /api/teams/<id>/fixes reads them (github-pulls.ts workspaceFixUrls), by
+// their status as last read of GitHub (cachedFixStatuses).
 // GitHub is never asked: an item not read yet counts in neither, as does a
 // pull request closed unmerged. A finding or item several teams share counts
 // once in the total.
-import type { GithubFixRef, GithubFixStatus } from '../common/github-pr.ts'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb } from './db.ts'
-import { cachedFixStatuses } from './github-pulls.ts'
+import { type CachedFixStatus, cachedFixStatuses, workspaceFixUrls } from './github-pulls.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { eachOf } from './queue.ts'
+import { CLASSIFY_CONCURRENCY } from './team-app.ts'
 import { TeamReportsError, recheckTeam, teamSnapshot, teamWorkspaceFindingIds } from './team-reports.ts'
 
 export interface TeamProgress {
@@ -25,11 +25,8 @@ export interface TeamProgress {
 // counts each once.
 interface Tally {
   findings: Map<string, 'inprogress' | 'fixed'>
-  items: Map<string, { kind: GithubFixRef['kind']; status: GithubFixStatus }>
+  items: Map<string, CachedFixStatus>
 }
-
-// Each team's workspace a cold instance builds as its catalog does (team-app.ts).
-const TEAMS_AT_ONCE = 2
 
 // A team's, as its reader's workspace of it shows it (teamWorkspaceFindingIds);
 // null where it shows none now: too large or unreadable, or changed while it
@@ -38,11 +35,10 @@ async function tallyTeam(db: ManagedDb, store: BlobStore, sessionId: string, tea
   try {
     const snapshot = await teamSnapshot(db, sessionId, teamId)
     const ids = [...await teamWorkspaceFindingIds(db, store, snapshot)]
+    const [rows, issues] = await Promise.all([db.listTriage(ids), db.listManagedIssues(ids)])
     const findings: Tally['findings'] = new Map()
-    for (const row of await db.listTriage(ids)) if (row.triage === 'inprogress' || row.triage === 'fixed') findings.set(row.findingId, row.triage)
-    const issues = visibleManagedIssues(await db.listManagedIssues(ids), snapshot)
-    const urls = [...await db.listTriageFixes(ids), ...issues.flatMap(issue => [issue.issueUrl, issue.autoFixUrl, issue.duplicateOfUrl])]
-    const items = await cachedFixStatuses(db, snapshot, urls)
+    for (const row of rows) if (row.triage === 'inprogress' || row.triage === 'fixed') findings.set(row.findingId, row.triage)
+    const items = await cachedFixStatuses(db, snapshot, workspaceFixUrls(rows.map(row => row.fix), visibleManagedIssues(issues, snapshot)))
     await recheckTeam(db, sessionId, snapshot)
     return { findings, items }
   } catch (error) {
@@ -67,7 +63,8 @@ function count({ findings, items }: Tally): TeamProgress {
 // Those of `teamIds` (a reader's catalog), by team, a team counted none of
 // left out, and their total.
 export async function teamProgress(db: ManagedDb, store: BlobStore, sessionId: string, teamIds: readonly string[]): Promise<{ teams: Record<string, TeamProgress>; total: TeamProgress }> {
-  const tallies = await eachOf([...teamIds], TEAMS_AT_ONCE, teamId => tallyTeam(db, store, sessionId, teamId))
+  // Each team's workspace a cold instance builds as its catalog does.
+  const tallies = await eachOf(teamIds, CLASSIFY_CONCURRENCY, teamId => tallyTeam(db, store, sessionId, teamId))
   const teams: Record<string, TeamProgress> = {}
   const all: Tally = { findings: new Map(), items: new Map() }
   tallies.forEach((tally, index) => {

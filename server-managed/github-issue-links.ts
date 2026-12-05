@@ -4,6 +4,7 @@ import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { IssueTracking, ManagedIssue } from './managed-issues.ts'
 import { ensureUserAccessToken } from './github-oauth.ts'
 import { GITHUB_API, USER_AGENT } from './github-requests.ts'
+import { githubFixKey as jobKey } from './github-metadata.ts'
 import { allowedRepositories, deadlineFetch, lookupFixes } from './github-pulls.ts'
 import { isId } from './github-values.ts'
 
@@ -35,7 +36,6 @@ const linkedFields = (cursor: string | null) => 'duplicateOf { number repository
 // How many issues a saved one is followed through, each closed as a
 // duplicate of the next: each is another request after the last.
 const MAX_DUPLICATE_HOPS = 5
-const jobKey = (repoId: number, kind: Job['kind'], number: number) => `${repoId}:${kind}:${number}`
 const issueUrlOf = (repo: Repository, number: number) => `https://github.com/${repo.github}/issues/${number}`
 // Whether GitHub named a repository as one is: by its stable ID and a name.
 const isRepositoryReference = (ref: RepositoryReference): ref is { databaseId: number; nameWithOwner: string } =>
