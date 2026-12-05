@@ -420,7 +420,7 @@ test('public repository rechecks retain skipped dependencies and enforce securit
     assert.equal(new Headers(init.headers).get('authorization'), null, 'public shares never borrow the owner credential')
     if (url.endsWith('/advisories/bulk')) return Response.json({})
     if (url === OSV) return osvNone(init)
-    // Revoke mid-audit: the repository's listing is answered from the cache.
+    // Revoke mid-audit, as the package's repository is looked up.
     if (revoke) await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: false } })
     if (url.endsWith('/dep/1.0.0')) return Response.json({ name: 'dep', version: '1.0.0', repository: 'https://github.com/org/dep' })
     assert.match(url, /\/repos\/org\/dep\/security-advisories/u)
@@ -444,7 +444,7 @@ test('public repository rechecks retain skipped dependencies and enforce securit
   assert.equal(denied.status, 404)
   assert.equal(denied.body.advisories, undefined)
   assert.equal(denied.body.skipped, undefined)
-  assert.equal(calls, 9, 'the cached listing is withheld without asking GitHub again')
+  assert.equal(calls, 10, 'the listing asked again, as a recheck asks, and withheld')
 })
 
 for (const focused of [false, true]) {

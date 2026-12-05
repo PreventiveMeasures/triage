@@ -1206,7 +1206,7 @@ test('cached bundle repositories bypass npm metadata discovery after upgrading o
     assert.deepEqual(response.json().packages, [{ ecosystem: 'npm', name: 'dep', versions: ['2.0.0'], github: 'org/dep' }])
     assert.equal(response.json().advisories[0].title, 'Maintainer vulnerability')
   }
-  assert.equal(calls.length, 5, 'only npm\'s advisories, OSV and the known GitHub repo are queried, the repo once')
+  assert.equal(calls.length, 6, 'only npm\'s advisories, OSV and the known GitHub repo are queried, the repo once a recheck')
   assert.equal(reads.mock.callCount(), 1, 'the upgraded inventory is reused for the scoped request')
   const metadata = (await h.send(`/api/bundles/${record.id}/metadata`, 'viewer')).json()
   const cached = parseBundleMetadata(metadata, record.integrity)
@@ -1227,7 +1227,7 @@ test('managed repository rechecks enrich advisories and recheck security before 
     assert.equal(new Headers(init.headers).get('authorization'), new URL(url).hostname === 'api.github.com' ? 'Bearer viewer-token' : null)
     if (url.endsWith('/advisories/bulk')) return Response.json({})
     if (url === OSV) return osvNone(init)
-    // Revoke mid-audit: the repository's listing is answered from the cache.
+    // Revoke mid-audit, as the package's repository is looked up.
     if (revoke) await h.db.setTeamMember(h.team, h.users.viewer.userId, { dependencies: false, security: false })
     if (url.endsWith('/dep/2.0.0')) return Response.json({ name: 'dep', version: '2.0.0', repository: 'https://github.com/org/dep' })
     assert.match(url, /\/repos\/org\/dep\/security-advisories/u)
@@ -1247,7 +1247,7 @@ test('managed repository rechecks enrich advisories and recheck security before 
   const denied = await h.send(recheck, 'viewer')
   assert.equal(denied.status, 403)
   assert.deepEqual(denied.json(), { error: 'security-access-required' })
-  assert.equal(calls.length, 9, 'the cached listing is withheld without asking GitHub again')
+  assert.equal(calls.length, 10, 'the listing asked again, as a recheck asks, and withheld')
 })
 
 for (const mode of ['refresh', 'expired', 'revoked', 'rejected']) {

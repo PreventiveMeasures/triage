@@ -22,15 +22,16 @@ const AGAIN_MS = 10 * 60_000
 const askedAt = new WeakMap<UpstreamCacheStore, Lru<number>>()
 const inTurn = inTurns(4)
 
-// `repo`'s listing asked of GitHub where `db` keeps none fresh, as upstream
-// asks a `github` package's own advisories alone (`internal`), and kept as
-// upstream keeps one: whether that worked. One asked at once for another is
-// that one's.
+// `repo`'s listing asked of GitHub, however fresh the one `db` keeps (none is
+// read, so that a recheck rechecks), as upstream asks a `github` package's
+// own advisories alone (`internal`), and kept as upstream keeps one: whether
+// that worked. One asked at once for another is that one's.
 const asking = new Map<string, Promise<boolean>>()
 function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<boolean> {
   let asked = asking.get(repo)
   if (!asked) {
-    const cache = upstreamCache(db, AbortSignal.timeout(60_000))
+    const kept = upstreamCache(db, AbortSignal.timeout(60_000))
+    const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key), write: (type, key, value) => kept.write(type, key, value) }
     asked = advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false })
       .then(() => true, () => false).finally(() => { asking.delete(repo) })
     asking.set(repo, asked)

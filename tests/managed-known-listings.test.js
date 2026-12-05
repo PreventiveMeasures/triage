@@ -69,28 +69,32 @@ test('a listing is answered as known however old, one not known as none, neither
   assert.equal(asked.github.length, 2, 'fresh: not asked again')
 })
 
-test('a recheck asks each listing first, waited on until it aborts at most: one GitHub fails or is still giving answered as known, unchecked', async t => {
+test('a recheck asks each listing first, however fresh, waited on until it aborts at most: one GitHub fails or is still giving answered as known, unchecked', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const gate = Promise.withResolvers()
-  const asked = stub(t, { 'org/down': 503, 'org/slow': [], 'org/up': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep')] })
+  const asked = stub(t, { 'org/down': 503, 'org/slow': [], 'org/up': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep')],
+    'org/fresh': [repoAdvisory('GHSA-4567-89cf-ghjm', 'dep'), repoAdvisory('GHSA-5678-9cfg-hjmp', 'dep')] })
   const answered = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     if (String(input) === listingUrl('org/slow')) await gate.promise
     return answered(input, init)
   })
   await keep(db, 'org/down', ['GHSA-3456-789c-fghj'], 3 * HOUR)
+  await keep(db, 'org/fresh', ['GHSA-4567-89cf-ghjm'], 60_000)
   const recheck = new AbortController(), work = behind()
   const store = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, recheck: recheck.signal })
   assert.deepEqual((await store.read('github/advisories', 'org/up')).advisories.map(({ ghsa }) => ghsa), ['GHSA-2345-6789-cfgh'], 'asked, and read as kept then')
   assert.deepEqual((await store.read('github/advisories', 'org/down')).advisories.map(({ ghsa }) => ghsa), ['GHSA-3456-789c-fghj'], 'as last known')
+  assert.deepEqual((await store.read('github/advisories', 'org/fresh')).advisories.map(({ ghsa }) => ghsa), ['GHSA-4567-89cf-ghjm', 'GHSA-5678-9cfg-hjmp'],
+    'kept a minute ago, asked again: one published since told')
   const slow = store.read('github/advisories', 'org/slow')
   setTimeout(() => { recheck.abort() }, 20)
   assert.deepEqual((await slow).advisories, [])
   assert.deepEqual([...store.unchecked].toSorted(), ['org/down', 'org/slow'])
   gate.resolve()
   await work.settled()
-  assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/slow', 'org/up'])
+  assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/fresh', 'org/slow', 'org/up'])
   assert.notEqual(await db.getUpstreamCacheEntry('github/advisories/org/slow'), null, 'kept once GitHub gave it, behind')
 })
 
