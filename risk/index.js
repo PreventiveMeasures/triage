@@ -4,7 +4,7 @@
 export { assessNpm, npmMalware } from './npm/assess.js'
 export { npmMalwareAdvisory } from './npm/malware.js'
 export { DEFAULT_MINIMUM_RELEASE_AGE } from './npm/release.js'
-export { NpmRiskError, npmReadyDownload, npmReadyDownloads } from './npm/registry.js'
+export { NpmRiskError, npmPackument, npmReadyDownload, npmReadyDownloads } from './npm/registry.js'
 export { NPM_PATH_FOLDS, NPM_SYMLINKS_ABOVE, npmTarLayout } from './npm/tarball.js'
 export { SEVERITIES, npmFileRisk } from './files/stamps.js'
 export { ownFilesOf, scanWorkflow } from './actions/findings.js'

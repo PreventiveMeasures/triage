@@ -95,23 +95,31 @@ function lastingOf(other, base, files, standing) {
 // document is read again where they were kept. A standing changes as npm
 // removes a version, its publisher then unknown, and never else, so such a
 // pair is kept by how many npm has removed (`~<removals>`), read anew as it
-// removes another.
-async function lasting(name, version, oldVersion, facts, context, fromEmpty) {
+// removes another. Without `files`, its summary alone (`risk/npm/summaries`),
+// a hundredth of it, kept beside it, or made of it where none was kept.
+async function lasting(name, version, oldVersion, facts, context, fromEmpty, files) {
   const old = oldVersion === null ? null : facts.versions.get(oldVersion)
   const publishers = [old, facts.versions.get(version)].map(fact => fact?.manifest.publisher)
   const changed = publishers.every(Boolean) && publishers[0] !== publishers[1]
   const key = `${RISK_VERSION}/${name}@${version}${fromEmpty ? '..(empty)' : oldVersion === null ? '' : `..${oldVersion}`}${changed ? `~${facts.removals}` : ''}`
-  const hit = context.cache ? await context.cache.read('risk/npm/assessments', key) : null
-  if (hit) return hit
+  const { cache } = context
+  const summary = cache && !files ? await cache.read('risk/npm/summaries', key) : null
+  if (summary) return summary
+  const hit = cache ? await cache.read('risk/npm/assessments', key) : null
+  if (hit) {
+    if (!files) await cache.write('risk/npm/summaries', key, summaryOf(hit))
+    return hit
+  }
   const other = await npmVersionFiles(name, version, facts.versions.get(version), context)
-  const files = filesRisk(other, `${name}@${version}`)
+  const fileRisk = filesRisk(other, `${name}@${version}`)
   const base = fromEmpty ? { npm: { name, version: '', manifest: {} }, json: { sources: [], sourcesContent: [] } } : old === null ? null : npmBaseFilesTell(other, old.manifest) ? await npmVersionFiles(name, oldVersion, old, context)
     : { npm: { name, version: oldVersion, manifest: old.manifest, published: old.published }, json: null }
   const standing = changed ? npmAccountStanding(facts.releases ?? await npmPackageReleases(name, context), other.npm.published) : null
-  const kept = lastingOf(other, base, files, standing)
-  if (context.cache) await context.cache.write('risk/npm/assessments', key, kept)
+  const kept = lastingOf(other, base, fileRisk, standing)
+  if (cache) await Promise.all([cache.write('risk/npm/assessments', key, kept), cache.write('risk/npm/summaries', key, summaryOf(kept))])
   return kept
 }
+const summaryOf = kept => { const { files: _, ...summary } = kept; return summary }
 
 // How many dependencies added are told of at most, however many a version
 // adds, as each costs npm a request or two: the rest are left as they are,
@@ -197,7 +205,8 @@ export async function npmMalware(name, version, { cache, packument, now = Date.n
 // one younger than `minimumReleaseAge` (two weeks unless given; 0 for none, as
 // a caller's own scopes take), and the package's tier past the top 20,000
 // (`popularity`, held.js npmVersionFindings, unless `popularity` is given
-// false, as a caller's own scopes take); `files`, each file's stamps and what risk read of it; and
+// false, as a caller's own scopes take); `files`, each file's stamps and what risk read of it,
+// where `files` (true unless given false) has them told, as a scan needs none; and
 // `dependencies`, those added and changed against it, each with its flags,
 // an added one with its package's tier and age where `downloads` (true unless
 // given false) has them asked, and `dependencies` (true unless given false)
@@ -210,7 +219,7 @@ export async function npmMalware(name, version, { cache, packument, now = Date.n
 // to read. Throws an NpmRiskError (registry.js), its `code` saying why, where
 // npm has no such package or version (nor malware explaining one removed),
 // answers past risk's bounds, or can't be asked.
-export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false } = {}) {
+export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false, files = true } = {}) {
   const context = { cache, packument, tarball, now, signal }
   const facts = await npmPackageFacts(name, version, oldVersion, context)
   const old = facts.oldVersion
@@ -220,7 +229,7 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
   // failure fails it as the first of them failing would.
   const listed = facts.versions.has(version)
   const advised = settledLater(advisories ? npmVersionAdvisories(name, version, osv, context, facts.versions.get(version)?.repo ?? null, github) : Promise.resolve([]))
-  const keeping = listed ? settledLater(lasting(name, version, old, facts, context, fromEmpty)) : null
+  const keeping = listed ? settledLater(lasting(name, version, old, facts, context, fromEmpty, files)) : null
   const counting = listed && downloads && popularity ? settledLater(npmDownloads(name, context)) : null
   const malware = npmMalwareFinding({ takenDown: facts.takenDown, advisories: await advised })
   if (!listed) {
@@ -243,7 +252,7 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
   const told = downloads && dependencies ? await addedDependencies([...kept.dependencies.added, ...respecified], [was, published], context, owned, unusedKeys)
     : [...kept.dependencies.added, ...respecified]
   const added = told.slice(0, kept.dependencies.added.length)
-  const assessment = npmAssessmentOf(kept, malware ? [malware, ...own] : own, added, told.slice(added.length))
+  const assessment = npmAssessmentOf(files ? kept : summaryOf(kept), malware ? [malware, ...own] : own, added, told.slice(added.length))
   return { name, version, oldVersion: old, published, ...assessment, score: npmRiskScore(assessment.findings, { published, now, tier: counted ? npmDownloadTier(counted) : null }) }
 }
 
@@ -297,7 +306,7 @@ export function npmAssessmentOf(kept, own, added = kept.dependencies.added, resp
     findings: [...own.filter(({ id }) => FIRST.has(id)), ...kept.findings.map(finding => finding.id === 'held-unused-deps'
       ? unusedGraded(finding, [...added, ...respecified], Boolean(kept.dependencies.held), kept.dependencies) : finding),
       ...own.filter(({ id }) => !FIRST.has(id)).map(finding => finding.id === 'popularity' ? { ...finding, ...tierOf(finding.tier) } : finding)],
-    files: kept.files,
+    files: kept.files ?? {},
     dependencies: { ...kept.dependencies, added },
   }
 }

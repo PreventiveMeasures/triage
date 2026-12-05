@@ -2,10 +2,11 @@
 // managed viewer: risk is asked on the server alone, its records kept where
 // each belongs by its type (risk/npm/registry.js, assess.js):
 //
-// - `risk/npm/assessments`, what of an assessment holds whatever the time:
-//   a public package's in the public npm cache, as its pretty-printed files
-//   are (storage-payload.ts PUBLIC_CACHE), by a hash of its key; a private
-//   one's in this instance's memory alone.
+// - `risk/npm/assessments`, what of an assessment holds whatever the time,
+//   and `risk/npm/summaries`, the same without its files' stamps: a public
+//   package's in the public npm cache, as its pretty-printed files are
+//   (storage-payload.ts PUBLIC_CACHE), by a hash of its key; a private one's
+//   in this instance's memory alone.
 // - `risk/npm/versions`, what a version's document says, which npm never
 //   changes once published: a public package's in the database's upstream
 //   cache table, shared by every instance; a private one's in memory.
@@ -43,12 +44,12 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { Client } from '@preventive/upstream/github.js'
 import type { CacheStore } from '@preventive/upstream/npm.js'
-import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, assessNpm, npmMalware, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
+import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, assessNpm, npmMalware, npmPackument, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
 import { readBytes } from './blob-store.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { npmVersionStore, pruneKept } from './npm-kept.ts'
 import { loadNpmTarball } from './npm-loads.ts'
-import { NpmPackageError, type NpmVersionDocument, npmTokenReads, readNpmPackument, readNpmVersion } from './npm-packages.ts'
+import { NpmPackageError, type NpmVersionDocument, npmTokenReads, readNpmPackument, readNpmTaggedPackument, readNpmVersion } from './npm-packages.ts'
 import { npmPackageScope } from '../common/managed/npm-packages.js'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 
@@ -84,6 +85,7 @@ const hashed = (type: string, key: string) => `risk/${digest(type, key)}`
 // What of a public package is kept in the database by its key, and for how
 // long its downloads are: risk's week, and a day more.
 const IN_DATABASE = new Set(['risk/npm/versions', 'risk/npm/downloads'])
+const IN_NPM_CACHE = new Set(['risk/npm/assessments', 'risk/npm/summaries'])
 const DOWNLOADS_KEPT_MS = 8 * 24 * 60 * 60_000
 // What of a public package risk asks again after an hour, kept in memory and
 // in the database (HOURLY_PREFIX), each a day, none past HOURLY_LENGTH as
@@ -156,7 +158,7 @@ export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, i
     async read(type, key) {
       if (!type.startsWith('risk/')) return type === 'npm/tarballs' ? null : await upstream?.read(type, key) ?? null
       try {
-        if (isPublic && type === 'risk/npm/assessments' && npmCache) return JSON.parse((await readBytes(await npmCache.open(hashed(type, key)))).toString('utf8'))
+        if (isPublic && IN_NPM_CACHE.has(type) && npmCache) return JSON.parse((await readBytes(await npmCache.open(hashed(type, key)))).toString('utf8'))
         if (ofDatabase(type, key)) return readOf(type, key, await db.getUpstreamCacheEntry(databaseKey(type, key)))
       } catch (error) { if (!(error instanceof CacheMissError)) warn('read', error); return null }
       return memory.get(memoryKey(type, key))?.value ?? null
@@ -165,7 +167,7 @@ export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, i
       if (!type.startsWith('risk/')) { if (type !== 'npm/tarballs') await upstream?.write(type, key, value); return }
       if (isPublic && HOURLY.has(type)) remember(memoryKey(type, key), value)
       try {
-        if (isPublic && type === 'risk/npm/assessments' && npmCache) { await npmCache.put(hashed(type, key), Buffer.from(JSON.stringify(value))); return }
+        if (isPublic && IN_NPM_CACHE.has(type) && npmCache) { await npmCache.put(hashed(type, key), Buffer.from(JSON.stringify(value))); return }
         if (isPublic && IN_DATABASE.has(type)) {
           const at = Date.now()
           await db.setUpstreamCacheEntry(databaseKey(type, key), JSON.stringify(value), at)
@@ -220,7 +222,7 @@ async function tarballOf(doc: NpmVersionDocument | undefined, signal: AbortSigna
 // reader waiting on it, is made only within MAX_SPARE_ASSESSMENTS, and tells
 // its dependencies without asking npm of their packages (assessNpm
 // `dependencies`), nor its advisories, which a scan asks of a lockfile's
-// packages at once (repository-risk.ts).
+// packages at once (repository-risk.ts), nor its files' stamps.
 export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick' | null,
   { teamScoped, ownScope = () => Promise.resolve(false), fromEmpty = false, privileged, signal, spare = false, github = null, ...stores }: NpmRiskStores & { teamScoped: boolean;
     ownScope?: (scope: string) => Promise<boolean>; fromEmpty?: boolean; privileged: boolean; signal: AbortSignal; spare?: boolean; github?: Client | null }): Promise<NpmAssessment> {
@@ -237,9 +239,12 @@ export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick
     ?? await readNpmVersion(doc.name, version, privileged, signal, npmVersionStore(stores.db, stores.debug)) ?? undefined
   return bounded(spare, () => assessNpm(doc.name, doc.version, { oldVersion: old === 'pick' ? true : old?.version ?? null, fromEmpty,
     minimumReleaseAge: teamScoped ? 0 : DEFAULT_MINIMUM_RELEASE_AGE,
-    popularity: !teamScoped, cache: npmRiskCache(stores, !doc.private && !given?.private), signal, dependencies: !spare, advisories: !spare, osv: !doc.private,
+    popularity: !teamScoped, cache: npmRiskCache(stores, !doc.private && !given?.private), signal, dependencies: !spare, advisories: !spare, files: !spare, osv: !doc.private,
     github: doc.private ? null : github, owned,
-    packument: (name, { authorized }) => readNpmPackument(name, privileged && authorized, signal),
+    packument: async (name, { authorized, etag }) => {
+      const read = await readNpmTaggedPackument(name, privileged && authorized, signal, { etag })
+      return read === 'unchanged' ? npmPackument(undefined, etag ?? null) : read && npmPackument(read.json, read.etag)
+    },
     tarball: async (_name, version) => tarballOf(await documentOf(version), signal) }))
 }
 

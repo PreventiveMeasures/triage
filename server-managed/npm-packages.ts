@@ -125,13 +125,19 @@ function documentOf(body: Buffer): Record<string, unknown> {
   return json
 }
 
-// A registry document, or null where the registry has none for this caller:
-// 404, or 401/403 as it answers some private packages asked anonymously.
-// Credentials go only with `token`; nothing is cached on either side, but for
-// public whole documents (publicWholeDocument).
-async function registryDocument(url: string, { token, accept, limit, signal }: { token: string | null; accept: string; limit: number; signal: AbortSignal }): Promise<Record<string, unknown> | null> {
-  const body = await askUpstream(url, { headers: { accept, ...(token ? { authorization: `Bearer ${token}` } : {}) }, limit, signal, absent: [401, 403, 404] })
-  return body === null ? null : documentOf(body)
+// A registry document with npm's ETag for it, or null where the registry has
+// none for this caller: 404, or 401/403 as it answers some private packages
+// asked anonymously. Credentials go only with `token`; nothing is cached on
+// either side, but for public whole documents (publicWholeDocument). With
+// `etag`, `unchanged` where npm answers that it still is the one so tagged.
+interface Tagged { json: Record<string, unknown>; etag: string | null }
+type DocumentOptions = { accept: string; limit: number; signal: AbortSignal; etag?: string | undefined }
+async function registryDocument(url: string, { token, accept, limit, signal, etag }: DocumentOptions & { token: string | null }): Promise<Tagged | 'unchanged' | null> {
+  let status = 0, tag: string | null = null
+  const body = await askUpstream(url, { headers: { accept, ...token && { authorization: `Bearer ${token}` }, ...etag && { 'if-none-match': etag } }, limit, signal,
+    absent: [304, 401, 403, 404], answered: res => { status = res.status; tag = res.headers.get('etag') } })
+  if (status === 304) return 'unchanged'
+  return body === null ? null : { json: documentOf(body), etag: tag }
 }
 
 // Where public packages' whole documents are kept, off Vercel: the upstream
@@ -143,20 +149,22 @@ export const setNpmDocumentCache = (dir: string | null) => { documentCache = dir
 // disk where the server keeps them (setNpmDocumentCache) with npm's ETag, and
 // asked for again each time with it: npm answers 304, and nothing more, while
 // it is unchanged. Null where npm has none for anyone, nothing then kept.
-async function publicWholeDocument(name: string, url: string, { limit, signal }: { limit: number; signal: AbortSignal }): Promise<Record<string, unknown> | null> {
+// With the caller's own `etag`, asked with that instead, as registryDocument.
+async function publicWholeDocument(name: string, url: string, { limit, signal, etag: held }: Omit<DocumentOptions, 'accept'>): Promise<Tagged | 'unchanged' | null> {
   const path = documentCache === null ? null : upstreamCachePath(documentCache, 'npm/packuments', `${name}.json.gz`)
-  const kept = path === null ? null : await readKeptJson(path, limit)
+  const kept = path === null || held ? null : await readKeptJson(path, limit)
   let etag: string | null = null, status = 0
-  const body = await askUpstream(url, { headers: { accept: 'application/json', ...kept && { 'if-none-match': kept.etag } }, limit, signal, absent: [304, 401, 403, 404],
+  const asked = held ?? kept?.etag
+  const body = await askUpstream(url, { headers: { accept: 'application/json', ...asked && { 'if-none-match': asked } }, limit, signal, absent: [304, 401, 403, 404],
     answered: res => { status = res.status; etag = res.headers.get('etag') } })
-  if (status === 304 && kept) return kept.json
+  if (status === 304) return kept ?? 'unchanged'
   if (body === null) {
-    if (path !== null && kept) await rm(path, { force: true }).catch(() => {})
+    if (path !== null) await rm(path, { force: true }).catch(() => {})
     return null
   }
   const json = documentOf(body)
   if (path !== null && etag !== null) await keepJson(path, etag, body)
-  return json
+  return { json, etag }
 }
 
 // Whole documents being asked of npm as anyone asks, by URL and limit:
@@ -165,15 +173,16 @@ async function publicWholeDocument(name: string, url: string, { limit, signal }:
 // gives up on it alone once its own signal aborts, and it is given up on once
 // they all have. None is asked with the token. Read alike by every reader,
 // none changing it.
-const wholeAsks = new Map<string, { asked: Promise<Record<string, unknown> | null>; controller: AbortController; readers: number }>()
+type Answer = Tagged | 'unchanged' | null
+const wholeAsks = new Map<string, { asked: Promise<Answer>; controller: AbortController; readers: number }>()
 
-function sharedWholeDocument(name: string, url: string, { limit, signal }: { limit: number; signal: AbortSignal }): Promise<Record<string, unknown> | null> {
+function sharedWholeDocument(name: string, url: string, { limit, signal, etag }: Omit<DocumentOptions, 'accept'>): Promise<Answer> {
   if (signal.aborted) return Promise.reject(signal.reason)
-  const key = `${url} ${limit}`
+  const key = `${url} ${limit} ${etag ?? ''}`
   let ask = wholeAsks.get(key)
   if (!ask) {
     const controller = new AbortController()
-    const created = { asked: publicWholeDocument(name, url, { limit, signal: controller.signal }), controller, readers: 0 }
+    const created = { asked: publicWholeDocument(name, url, { limit, signal: controller.signal, etag }), controller, readers: 0 }
     const settle = () => { if (wholeAsks.get(key) === created) wholeAsks.delete(key) }
     created.asked.then(settle, settle)
     wholeAsks.set(key, ask = created)
@@ -197,7 +206,7 @@ function sharedWholeDocument(name: string, url: string, { limit, signal }: { lim
       }
       fail(signal.reason)
     }
-    const answered = (json: Record<string, unknown> | null) => { if (leave()) answer(json) }
+    const answered = (json: Answer) => { if (leave()) answer(json) }
     const failed = (err: unknown) => { if (leave()) fail(err) }
     signal.addEventListener('abort', onAbort, { once: true })
     held.asked.then(answered, failed)
@@ -209,14 +218,14 @@ function sharedWholeDocument(name: string, url: string, { limit, signal }: { lim
 // with it asks again with the token where npmTokenReads says so, and the
 // answer is private. A whole document (`whole`) anyone may read is kept
 // (publicWholeDocument), and asked once for those asking at once
-// (sharedWholeDocument).
+// (sharedWholeDocument). `unchanged` only where asked with an `etag`.
 async function readDocument(name: string, url: string, privileged: boolean,
-  { whole = false, anonymous = true, ...options }: { accept: string; limit: number; signal: AbortSignal; whole?: boolean; anonymous?: boolean }) {
+  { whole = false, anonymous = true, ...options }: DocumentOptions & { whole?: boolean; anonymous?: boolean }) {
   const open = anonymous ? whole ? await sharedWholeDocument(name, url, options) : await registryDocument(url, { ...options, token: null }) : null
-  if (open) return { json: open, private: false }
+  if (open) return open === 'unchanged' ? open : { ...open, private: false }
   if (!npmTokenReads(name, privileged)) return null
-  const json = await registryDocument(url, { ...options, token: npmTokenFor(name) })
-  return json ? { json, private: true } : null
+  const read = await registryDocument(url, { ...options, token: npmTokenFor(name) })
+  return read === 'unchanged' ? read : read && { ...read, private: true }
 }
 
 let documentBytes = 0
@@ -284,7 +293,7 @@ export function readNpmVersion(name: string, spec: string, privileged: boolean, 
       try { return versionDocument(name, kept.json, false) } catch {}
     }
     const found = await readDocument(name, registryUrl(name, spec), privileged, { accept: 'application/json', limit: VERSION_DOCUMENT_BYTES, signal })
-    if (!found) return null
+    if (!found || found === 'unchanged') return null
     const doc = versionDocument(name, found.json, found.private)
     if (store && !found.private) await store.write(name, doc.version, npmVersionFields(found.json))
     return doc
@@ -326,7 +335,7 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
   return withDocumentBudget(PACKUMENT_BYTES, async () => {
     const accept = times ? 'application/json' : 'application/vnd.npm.install-v1+json'
     const found = await readDocument(name, registryUrl(name), privileged, { accept, limit: PACKUMENT_BYTES, signal, whole: times })
-    if (!found) return null
+    if (!found || found === 'unchanged') return null
     const { json } = found
     const versions = npmListedVersions(name, json)
     const distTags = Object.fromEntries(Object.entries(stringRecord(json['dist-tags']) ?? {}).filter(([, version]) => versions.includes(version)))
@@ -346,11 +355,16 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
 // (npm-risk.ts), within the bounds and budget every document read here is
 // held to; null where npm has none for this reader, or the name is none npm
 // takes. With `anonymous` false, where npm is known to have none for anyone,
-// it is asked only with the token (readDocument).
-export function readNpmPackument(name: string, privileged: boolean, signal: AbortSignal, { anonymous = true } = {}): Promise<Record<string, unknown> | null> {
+// it is asked only with the token (readDocument). With `etag`, as risk holds
+// one (npm-risk.ts), `unchanged` where npm says it still is that one.
+export function readNpmTaggedPackument(name: string, privileged: boolean, signal: AbortSignal, { anonymous = true, etag }: { anonymous?: boolean; etag?: string | undefined } = {}) {
   if (!isNpmPackageName(name)) return Promise.resolve(null)
-  return withDocumentBudget(PACKUMENT_BYTES, async () => (await readDocument(name, registryUrl(name), privileged,
-    { accept: 'application/json', limit: PACKUMENT_BYTES, signal, whole: true, anonymous }))?.json ?? null)
+  return withDocumentBudget(PACKUMENT_BYTES, () => readDocument(name, registryUrl(name), privileged,
+    { accept: 'application/json', limit: PACKUMENT_BYTES, signal, whole: true, anonymous, etag }))
+}
+export async function readNpmPackument(name: string, privileged: boolean, signal: AbortSignal, options: { anonymous?: boolean } = {}): Promise<Record<string, unknown> | null> {
+  const read = await readNpmTaggedPackument(name, privileged, signal, options)
+  return read === 'unchanged' ? null : read?.json ?? null
 }
 
 const isPublishTime = (value: string | undefined) => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
