@@ -78,8 +78,8 @@
 //        of a repo's stasis.config.json files at a commit, each built as its dependency review builds it, a build still to be made
 //        asked for again; with `team`, of its repos and directories alone | 400/401/403/404
 //   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path=[&team=] → admin, or a manager of `team`: an npm lockfile of
-//        a repo at a commit, as a scan read it, and the package.json beside a yarn.lock, for what depends on a package it locks;
-//        with `team`, of its repos and directories alone | 400/401/403/404/429/502
+//        a repo at a commit, as a scan read it, and the package.json beside a yarn.lock or npm 6's package-lock.json (and Yarn 4's
+//        .yarnrc.yml), for what depends on a package it locks; with `team`, of its repos and directories alone | 400/401/403/404/429/502
 //   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
 //   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
 //   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
@@ -225,6 +225,7 @@ import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { isNpmLegacy, isYarnBerry } from './locked-packages.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type KeptWalk, keptWalk } from './pulse-walk.ts'
@@ -3749,11 +3750,11 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
 
 // GET /api/admin/repositories/risk/lockfile?repoId=&commit=&path=: a lockfile
 // a risk scan reads (locked-packages.ts) at `commit`, for its page to show
-// what depends on a package in it: its text, and the package.json beside a
-// yarn.lock, which its reader there takes (null for none). For admins, or
-// managers of the team it names (`team`, of whose repositories and
-// directories alone: riskRepository), with their own GitHub access, as the
-// scan reads the repository.
+// what depends on a package in it: its text, and what its reader there takes
+// beside it (null for none): a yarn.lock's or npm 6's package.json, and Yarn
+// 4's .yarnrc.yml (`yarnrc`). For admins, or managers of the team it names
+// (`team`, of whose repositories and directories alone: riskRepository), with
+// their own GitHub access, as the scan reads the repository.
 const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
 async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3766,11 +3767,14 @@ async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHt
   try {
     const client = createClient({ token: (await repositoryReader(deps, s.user.id, repo)).readToken() })
     const file = (at: string) => upstreamGithub(() => client.getRepoFile({ repo: repo.fullName, path: at, ref: commit }))
-    const [text, manifest] = await Promise.all([file(path), path.endsWith('yarn.lock') ? file(path.replace(/yarn\.lock$/u, 'package.json')).catch((err: unknown) => {
+    const beside = (name: string) => file(path.replace(/[^/]+$/u, name)).catch((err: unknown) => {
       if (err instanceof GithubApiError && err.status === 404) return null
       throw err
-    }) : null])
-    sendJson(res, 200, { text, manifest })
+    })
+    const yarn = path.endsWith('yarn.lock')
+    const [text, manifest] = await Promise.all([file(path), yarn ? beside('package.json') : null])
+    const more = yarn ? isYarnBerry(text) && { yarnrc: await beside('.yarnrc.yml') } : isNpmLegacy(text) && { manifest: await beside('package.json') }
+    sendJson(res, 200, { text, manifest, ...more })
   } catch (err) {
     if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
     throw err

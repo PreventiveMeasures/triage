@@ -17,7 +17,7 @@ import type { LockfileFormat, RepoLockfile } from '@preventive/upstream/github.j
 import type { AlertsRead } from './dependabot-access.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { npmMalwareAdvisory } from '../risk/index.js'
-import { type LockedPackage, isTestFixture, lockedPackages, yarnManifests } from './locked-packages.ts'
+import { type LockedPackage, isTestFixture, lockedPackages, yarnConfig, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { inTurns } from './queue.ts'
@@ -36,6 +36,9 @@ const READ_FORMATS: ReadonlySet<LockfileFormat> = new Set(['npm', 'pnpm', 'yarn'
 // How long the source's `listings` and `lockfiles` are read for: what
 // GitHub has at a commit or a blob doesn't change, how it is read here may.
 export const SCAN_READ_KEPT_MS = 24 * 60 * 60_000
+// In what reads are kept by: bumped where lockfiles are read otherwise, so
+// earlier reads aren't reused (2: npm 6's and Yarn 4's, refused before).
+const LOCKFILE_READER = 2
 // How many of a repository's lockfiles are read at once: each one GitHub is
 // asked for where it isn't kept, then parsed.
 const LOCKFILES_AT_ONCE = 4
@@ -152,19 +155,20 @@ async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key:
 }
 
 // A lockfile's line, its packages or why they couldn't be had: as kept by its
-// blob, else read from GitHub and kept; with the `sha` it is kept by, a
-// yarn.lock's with its package.json files' (yarnManifests), which alone say
-// what only devDependencies need, and change while it may not.
+// blob, else read from GitHub and kept; with the `sha` it is kept by, which
+// covers the reader and, of a yarn.lock, the files read beside it.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
   { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const
   if (!READ_FORMATS.has(format)) return { sha, line: { ...at, error: 'unsupported-format' } }
   try {
-    const manifests = format === 'yarn' ? await yarnManifests(path, file => opened.file(file), opened.files) : null
-    const kept = manifests ? `${sha}+${createHash('sha256').update(JSON.stringify(manifests)).digest('hex').slice(0, 16)}` : sha
+    const [manifests, yarnrc] = format === 'yarn'
+      ? await Promise.all([yarnManifests(path, file => opened.file(file), opened.files), yarnConfig(path, file => opened.file(file), opened.files)]) : [null, null]
+    const beside = manifests || yarnrc ? `+${createHash('sha256').update(JSON.stringify([manifests, yarnrc])).digest('hex').slice(0, 16)}` : ''
+    const kept = `${sha}@${LOCKFILE_READER}${beside}`
     return { sha: kept, line: { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
       const text = await opened.file(path)
-      try { return { packages: lockedPackages(format, text, { manifests }) } } catch (error) {
+      try { return { packages: lockedPackages(format, text, { manifests, yarnrc }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
       }
     }) } }

@@ -1,11 +1,12 @@
 // A lockfile in the Code tab: which files are read as one (lockfile-view.js),
-// and each format read for the lockfile viewer (lockfile-read.js). The three
-// lockfiles below are what npm 11, pnpm 10 and Yarn 1.22 write for one
+// and each format read for the lockfile viewer (lockfile-read.js). The
+// lockfiles below are what npm 11, pnpm 10, Yarn 1.22 and npm 6 write for one
 // project, debug@4.3.4 a dependency and ms@2.0.0 a devDependency: debug's own
 // ms@2.1.2 is a second copy of ms.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import './_polyfills.js'
+import { yarn4CatalogLockfile, yarn4Lockfile, yarn4Manifests } from './_yarn4-lockfiles.js'
 
 const { lockfileFormat } = await import('../ui/view/lockfile-view.js')
 const { readLockfile } = await import('../ui/view/lockfile-read.js')
@@ -94,6 +95,14 @@ ms@2.1.2:
   resolved "https://registry.yarnpkg.com/ms/-/ms-2.1.2.tgz#d09d1f357b443f493382a8eb3ccd183872ae6009"
   integrity ${integrity.ms212}
 `
+const npm6Lockfile = `${JSON.stringify({
+  name: 'app', version: '1.0.0', lockfileVersion: 1, requires: true,
+  dependencies: {
+    debug: { version: '4.3.4', resolved: 'https://registry.npmjs.org/debug/-/debug-4.3.4.tgz', integrity: integrity.debug, requires: { ms: '2.1.2' },
+      dependencies: { ms: { version: '2.1.2', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.2.tgz', integrity: integrity.ms212 } } },
+    ms: { version: '2.0.0', resolved: 'https://registry.npmjs.org/ms/-/ms-2.0.0.tgz', integrity: integrity.ms200, dev: true },
+  },
+}, null, 2)}\n`
 
 describe('lockfileFormat', () => {
   it('names the lockfiles the viewer reads, wherever they are', () => {
@@ -111,14 +120,44 @@ describe('lockfileFormat', () => {
 describe('readLockfile', () => {
   const graphOf = async (format, text) => buildGraphFromPrep(lockfileGraphPrep(await readLockfile(format, text, { manifest })))
 
-  it('reads npm\'s, pnpm\'s and Yarn 1\'s lockfile of one project as the same packages, linked alike', async () => {
-    for (const [format, text] of [['npm', npmLockfile], ['pnpm', pnpmLockfile], ['yarn', yarnLockfile]]) {
+  it('reads npm\'s, pnpm\'s and Yarn 1\'s lockfiles of one project as the same packages, linked alike', async () => {
+    for (const [what, format, text] of [['npm', 'npm', npmLockfile], ['pnpm', 'pnpm', pnpmLockfile], ['Yarn 1', 'yarn', yarnLockfile], ['npm 6', 'npm', npm6Lockfile]]) {
       const graph = await graphOf(format, text)
-      assert.deepEqual(new Set(graph.packages), new Set(['__own__', 'debug', 'ms']), format)
-      assert.deepEqual(packageVersions(graph, 'ms'), ['2.0.0', '2.1.2'], format)
+      assert.deepEqual(new Set(graph.packages), new Set(['__own__', 'debug', 'ms']), what)
+      assert.deepEqual(packageVersions(graph, 'ms'), ['2.0.0', '2.1.2'], what)
       const pg = packageNetwork(graph)
-      assert.deepEqual(pg.importsOf.get('__own__').toSorted(), ['debug', 'ms'], format)
-      assert.deepEqual(pg.importsOf.get('debug'), ['ms'], format)
+      assert.deepEqual(pg.importsOf.get('__own__').toSorted(), ['debug', 'ms'], what)
+      assert.deepEqual(pg.importsOf.get('debug'), ['ms'], what)
+    }
+  })
+
+  it('reads what npm 6\'s project asks for from its package.json, or without one, as what nothing else asks for', async () => {
+    const both = `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 1, requires: true, dependencies: {
+      debug: { version: '4.3.4', resolved: 'https://registry.npmjs.org/debug/-/debug-4.3.4.tgz', integrity: integrity.debug, requires: { ms: '2.1.2' } },
+      ms: { version: '2.1.2', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.2.tgz', integrity: integrity.ms212 },
+      thing: { version: 'git+https://github.com/org/thing.git#0123456789abcdef0123456789abcdef01234567', from: 'git+https://github.com/org/thing.git' },
+    } }, null, 2)}\n`
+    const own = JSON.stringify({ name: 'app', dependencies: { debug: '4.3.4', ms: '2.1.2', gone: '1.0.0' }, optionalDependencies: { thing: 'org/thing' } })
+    for (const [beside, dependencies] of [[undefined, ['node_modules/debug', 'node_modules/thing']], ['{', ['node_modules/debug', 'node_modules/thing']],
+      [own, ['node_modules/debug', 'node_modules/ms', 'node_modules/thing']]]) {
+      const { importers, packages } = await readLockfile('npm', both, { manifest: beside })
+      assert.deepEqual(importers, { '.': { version: '1.0.0', dependencies } }, String(beside))
+      assert.deepEqual(packages['node_modules/thing'], { name: 'thing', version: undefined, dependencies: [] }, 'a repository named by its folder')
+    }
+  })
+
+  it('reads Yarn 4\'s workspaces as importers, by their directories, and a catalog\'s ranges by its .yarnrc.yml', async () => {
+    const { importers, packages } = await readLockfile('yarn', yarn4Lockfile, { manifest: JSON.stringify(yarn4Manifests['.']) })
+    const typescript = 'typescript@patch:typescript@npm%3A5.4.5#optional!builtin<compat/typescript>'
+    assert.deepEqual(importers, { 'packages/web': { dependencies: ['left-pad@npm:1.3.0', 'my-ms@npm:ms@2.0.0'] },
+      '.': { dependencies: ['is-number@npm:^7.0.0', 'left-pad@npm:1.3.0', 'ms@npm:2.1.3', typescript, 'link:packages/web'] } })
+    assert.deepEqual([packages['my-ms@npm:ms@2.0.0'], packages[typescript]], [{ name: 'ms', version: '2.0.0', dependencies: [] },
+      { name: 'typescript', version: '5.4.5', dependencies: [] }], 'an alias by the name it is published under; a patch by its own key')
+    const catalogs = JSON.stringify({ dependencies: { debug: '4.3.4', 'left-pad': 'catalog:' }, resolutions: { ms: '2.1.2' } })
+    const read = await readLockfile('yarn', yarn4CatalogLockfile, { manifest: catalogs, yarnrc: 'nodeLinker: node-modules\ncatalog:\n  left-pad: 1.3.0\n' })
+    assert.deepEqual(read.importers['.'].dependencies, ['debug@npm:4.3.4', 'left-pad@npm:1.3.0'])
+    for (const yarnrc of [undefined, 'catalog: [', 'catalog:\n  left-pad: 2\n  more: [1]\n']) {
+      await assert.rejects(readLockfile('yarn', yarn4CatalogLockfile, { manifest: catalogs, yarnrc }), /catalog/u, String(yarnrc))
     }
   })
 
@@ -166,9 +205,9 @@ describe('readLockfile', () => {
     })
   })
 
-  it('refuses what its readers refuse, and a later Yarn\'s', async () => {
-    await assert.rejects(readLockfile('yarn', '__metadata:\n  version: 8\n'), /Yarn 2 or later/u)
-    await assert.rejects(readLockfile('npm', '{"lockfileVersion": 1}'))
+  it('refuses what its readers refuse', async () => {
+    await assert.rejects(readLockfile('yarn', yarn4Lockfile.replace('version: 8\n  cacheKey: 10c0', 'version: 6\n  cacheKey: 8')), /unsupported version/u, 'Yarn 3\'s')
+    await assert.rejects(readLockfile('npm', npm6Lockfile.replace('"lockfileVersion": 1', '"lockfileVersion": 4')), /unsupported version/u)
     await assert.rejects(readLockfile('bun', ''), TypeError)
     await assert.rejects(readLockfile('toString', ''), TypeError, 'nor a name every object has')
   })

@@ -311,9 +311,9 @@ const showing = store({ page: null, shown: null })
 function openChains(used, { repoId, commit, path, format }, name, versions) {
   const { page, shown } = showing
   const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path, ...teamOf(page) })}`, { 'github-not-found': 'GitHub has it no longer.' },
-    response => response.json()).then(async ({ text, manifest }) => {
+    response => response.json()).then(async ({ text, manifest, yarnrc }) => {
     const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
-    return lockfileWhy(await readLockfile(format, text, { manifest, env: true }), { name, versions })
+    return lockfileWhy(await readLockfile(format, text, { manifest, yarnrc, env: true }), { name, versions })
   })
   void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.shown === shown })
 }

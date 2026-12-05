@@ -180,7 +180,7 @@ test('a pull request\'s new package versions are those its head\'s lockfiles loc
       { name: 'plain-crypto-js', version: '4.2.1', source: 'registry', dev: true },
       { name: 'tool', version: '1.0.0', source: 'registry', dev: true },
     ] },
-    { paths: ['berry/yarn.lock'], error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not read' },
+    { paths: ['berry/yarn.lock'], error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not reviewed' },
     { paths: ['gone/package-lock.json'], added: [], more: 0 },
     { paths: ['new/package-lock.json'], added: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }], more: 0 },
     { paths: ['web/pnpm-lock.yaml', 'web/yarn.lock'], added: [{ name: 'is-number', version: '7.0.0', source: 'registry' }], more: 0 },
