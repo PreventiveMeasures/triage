@@ -29,7 +29,7 @@ import { sourcePackageIcon } from './source-file-icon.js'
 import { dialogTabs } from './header-tabs.js'
 import { yoursMark, yoursSaid } from './npm-review-presentation.js'
 import { withCompare } from './compare-load.js'
-import { reviewBase, seedNpmDeltas } from './npm-delta.js'
+import { npmDeltaTip, reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { githubUser, githubUserName, knowGithubUsers } from './github-users.js'
 import { GITHUB_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
@@ -396,10 +396,11 @@ const few = (names, more = names.length - 1) => `${names[0]}${more > 0 ? ` +${mo
 // A version's row tooltip: its name and version whole, patched tagged; where
 // it is from other than npm's registry; its patch's hash and file; its
 // review; the pull request listing it (`under`); the reviews it lacks; the
-// pull requests adding or holding it (`involved`, `{ name, adds, pkg, review
-// }` each), the one it is listed under (`here`) marked; and who reviews it,
-// by the pull request where only its comments' reviews count.
-function versionTip(pkg, review, { under, lacks, involved, here }) {
+// lines it changes where its row shows them (`delta`: npm-delta.js
+// npmDeltaTip); the pull requests adding or holding it (`involved`, `{ name,
+// adds, pkg, review }` each), the one it is listed under (`here`) marked; and
+// who reviews it, by the pull request where only its comments' reviews count.
+function versionTip(pkg, review, { under, lacks, involved, here, delta }) {
   const stance = reviewState(pkg, review)
   const facts = [pkg.source !== 'registry' && pkg.from ? ['From', pkg.from] : null,
     pkg.patch ? ['Patch', html`<code class="team-deps-tip-hash">${pkg.patch.hash}</code>`] : null,
@@ -420,6 +421,7 @@ function versionTip(pkg, review, { under, lacks, involved, here }) {
     <div class="team-deps-tip-name">${sourcePackageIcon(pkg.ecosystem)}<span>${pkg.name}${pkg.version ? `@${pkg.version}` : ''}</span>${pkg.patch
       ? html`<span class="team-deps-tip-patched">patched</span>` : nothing}</div>
     ${facts.length > 0 ? html`<div class="compare-tip-rows">${facts.map(([label, value]) => html`<span class="compare-tip-label">${label}</span><span>${value}</span>`)}</div>` : nothing}
+    ${delta ? npmDeltaTip(delta) : nothing}
     ${involved.length > 0 ? html`<div class="compare-tip-head">Pull requests</div>
       <div class="compare-tip-rows">${involved.toSorted((one, other) => Number(other.adds) - Number(one.adds) || one.name.localeCompare(other.name, 'en', { numeric: true }))
         .map(({ name, adds, pkg: theirs, review: theirReview }) => html`<span class=${`team-deps-tip-pull${name === here ? ' team-deps-tip-here' : ''}`}>${GITHUB_ICON}${name}</span>
@@ -436,10 +438,11 @@ function versionTip(pkg, review, { under, lacks, involved, here }) {
 // opening its review where the reader can review it (against reviewBase, a
 // patched one as its patch read of `repoId` at `head`), else its page; `!`
 // where only a lockfile asks for it; its review; its line counts where it
-// wants reviews (npm-delta.js); its row red where it `lacks` reviews others
-// hold; the pull requests reviewing it in their comments (`elsewhere`), the
-// one listing it (`under`), and those adding it besides (`adders`: all of
-// them, those `lacking` reviews red). A bundle's Overview lists its versions
+// wants reviews (npm-delta.js), told in its tooltip rather than one of their
+// own; its row red where it `lacks` reviews others hold; the pull requests
+// reviewing it in their comments (`elsewhere`), the one listing it
+// (`under`), and those adding it besides (`adders`: all of them, those
+// `lacking` reviews red). A bundle's Overview lists its versions
 // so too (bundle-dependency-review.js).
 export function versionRow(pkg, review, { others = [], adders = false, elsewhere = [], under = null, lacks = [], lacking = [], involved = [], here = null,
   repoId = null, head = null } = {}) {
@@ -450,14 +453,15 @@ export function versionRow(pkg, review, { others = [], adders = false, elsewhere
   const href = npm ? managedRoutePath({ view: 'npm', packageName: pkg.name, packageSpec: pkg.version,
     ...reviewing ? { bundleTab: 'review', ...before ? { reviewPackage: before.name, reviewSpec: before.version } : {}, ...patch ? { patch } : {} } : {} }) : null
   const named = `${pkg.name}${pkg.version ? `@${pkg.version}` : ''}${pkg.patch ? ' (patched)' : ''}`
-  const tip = versionTip(pkg, review, { under, lacks, involved, here })
+  const delta = npm && (!pkg.patch || patch) && reviewOf(pkg, review) === 'wanted'
+    ? { name: pkg.name, version: pkg.version, base: before?.version ?? '(empty)', baseName: before?.name ?? pkg.name, patch } : null
+  const tip = versionTip(pkg, review, { under, lacks, involved, here, delta })
   const inReview = elsewhere.filter(name => !lacking.includes(name))
   const unnamed = adders ? others.filter(name => !elsewhere.includes(name) && !lacking.includes(name)) : others
   const label = html`${sourcePackageIcon(pkg.ecosystem)}<span class="team-deps-name">${pkg.name}${pkg.version ? html`<span class="team-deps-version">@${pkg.version}</span>` : nothing}</span>
     ${pkg.patch ? html`<span class="team-deps-patched">patched</span>` : nothing}
     ${unreachedMark(pkg)}
-    ${npm && (!pkg.patch || patch) && reviewOf(pkg, review) === 'wanted'
-      ? html`<npm-delta .name=${pkg.name} .version=${pkg.version} .base=${before?.version ?? '(empty)'} .baseName=${before?.name ?? pkg.name} .patch=${patch}></npm-delta>` : nothing}
+    ${delta ? html`<npm-delta .name=${delta.name} .version=${delta.version} .base=${delta.base} .baseName=${delta.baseName} .patch=${delta.patch} .tipless=${true}></npm-delta>` : nothing}
     ${reviewBadge(pkg, review)}
     ${under ? html`<span class="team-deps-under">${under}</span>` : nothing}
     ${lacking.length > 0 ? html`<span class="team-deps-lacks">${few(lacking)}</span>` : nothing}

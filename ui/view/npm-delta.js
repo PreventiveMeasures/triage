@@ -7,6 +7,8 @@
 // held as they come; the rest read once their rows near the viewport, those
 // asked within a frame together (ASKED_TOGETHER a request, READ_AT_ONCE
 // requests at once), held for the session, a failure asked again after RETRY_MS.
+// A row with a tooltip of its own tells them in it (npmDeltaTip), its
+// `<npm-delta>` then none (`tipless`), so the row has the one.
 import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
@@ -141,8 +143,71 @@ export { reviewBase } from '../../common/managed/npm-packages.js'
 const counted = ({ additions, deletions }) =>
   html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`
 
+// What a delta is of, as <npm-delta> is given it (`name`, `version`, `base`,
+// `baseName`, `patch`), its defaults filled in; its key; its delta, as held,
+// else asked (npmDelta); and what it is against: the version, another
+// package's named before it, or none, the whole package's.
+const deltaOf = ({ name, version, base, baseName, patch }) => ({ name, version, base: base ?? '(empty)', baseName: baseName ?? name, patch: patch ?? null })
+const deltaKey = of => keyOf(of.name, of.version, of.base, of.patch?.hash, of.baseName)
+const deltaRead = of => npmDelta(of.name, of.version, of.base, of.patch, of.baseName)
+const againstOf = of => (of.base === '(empty)' ? null : `${of.baseName === of.name ? '' : `${of.baseName}@`}${of.base}`)
+
+// A delta's lines as a tooltip tells them, `entry` as held: what they are
+// against, at their fewest where fewer, as published, and binary files
+// changed; while they are counted, that; or why they weren't.
+function deltaSection(entry, against) {
+  if (entry.status === 'error') return html`<div class="compare-tip-head">Lines not counted</div><div>${entry.error}</div>`
+  const { best } = entry
+  const fewer = entry.status === 'ready' && !!best && (best.additions !== entry.additions || best.deletions !== entry.deletions)
+  return html`<div class="compare-tip-head">Lines changed</div>
+    <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${against ?? 'none, the whole package'}</span>
+      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(best)}</span>` : nothing}
+      ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${counted(entry)}</span>` : nothing}</div>
+    ${entry.status === 'ready' ? nothing : html`<div class="compare-tip-note">Counting…</div>`}
+    ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}`
+}
+
+// `<npm-delta-tip>`: a delta's lines in the tooltip of the row showing them
+// (`of`: what its <npm-delta> is given), drawn on the spot as the tooltip
+// shows it, so it measures them, and again as they are read while it does.
+// Its parts join the tooltip's own (`display: contents`).
+class NpmDeltaTipElement extends LitElement {
+  static properties = { of: { attribute: false } }
+
+  createRenderRoot() { return this }
+
+  constructor() {
+    super()
+    this._notify = key => { if (this.of && (!key || key === deltaKey(deltaOf(this.of)))) this.requestUpdate() }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    listeners.add(this._notify)
+    if (this.isUpdatePending) this.performUpdate()
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    listeners.delete(this._notify)
+  }
+
+  render() {
+    if (!this.of?.name || !this.of.version) return nothing
+    const of = deltaOf(this.of)
+    return deltaSection(deltaRead(of), againstOf(of))
+  }
+}
+
+if (!customElements.get('npm-delta-tip')) customElements.define('npm-delta-tip', NpmDeltaTipElement)
+
+// A delta's lines for a row's own tooltip, its <npm-delta> `tipless`: `of`
+// what that is given.
+export const npmDeltaTip = of => html`<npm-delta-tip .of=${of}></npm-delta-tip>`
+
 class NpmDeltaElement extends LitElement {
-  static properties = { name: { attribute: false }, version: { attribute: false }, base: { attribute: false }, baseName: { attribute: false }, patch: { attribute: false } }
+  static properties = { name: { attribute: false }, version: { attribute: false }, base: { attribute: false }, baseName: { attribute: false }, patch: { attribute: false },
+    tipless: { attribute: false } }
 
   createRenderRoot() { return this }
 
@@ -180,29 +245,22 @@ class NpmDeltaElement extends LitElement {
     unwatchNearViewport(this)
   }
 
-  // Its delta's key, and what it is against: the version, another package's named before it.
-  _key() { return keyOf(this.name, this.version, this.base ?? '(empty)', this.patch?.hash, this.baseName ?? this.name) }
-  _against() { return this.base && this.base !== '(empty)' ? `${this.baseName && this.baseName !== this.name ? `${this.baseName}@` : ''}${this.base}` : null }
+  // Its delta's key.
+  _key() { return deltaKey(deltaOf(this)) }
 
+  // Its lines, with a tooltip telling them (deltaSection), but where `tipless`, its row's telling them instead (npmDeltaTip).
   render() {
     if (!this._near || !this.name || !this.version) return nothing
-    const entry = npmDelta(this.name, this.version, this.base ?? '(empty)', this.patch ?? null, this.baseName ?? this.name)
-    const against = this._against() ? `against ${this._against()}` : 'the whole package'
+    const of = deltaOf(this)
+    const entry = deltaRead(of)
+    const against = againstOf(of)
     if (entry.status === 'loading') return html`<span class="npm-delta is-loading" aria-label="Counting its lines">…</span>`
-    if (entry.status === 'error') {
-      return html`<span class="npm-delta is-error" data-tooltip=${entry.error} .tooltipContent=${html`<div class="compare-tip">
-        <div class="compare-tip-head">Lines not counted</div><div>${entry.error}</div></div>`}>?</span>`
-    }
+    const tip = this.tipless ? null : html`<div class="compare-tip">${deltaSection(entry, against)}</div>`
+    if (entry.status === 'error') return html`<span class="npm-delta is-error" data-tooltip=${tip ? entry.error : nothing} .tooltipContent=${tip}>?</span>`
     const { best } = entry
     const fewer = !!best && (best.additions !== entry.additions || best.deletions !== entry.deletions)
-    const tip = html`<div class="compare-tip"><div class="compare-tip-head">Lines changed</div>
-      <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${this._against() ?? 'none, the whole package'}</span>
-        ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(best)}</span>` : nothing}
-        <span class="compare-tip-label">Published</span><span>${counted(entry)}</span></div>
-      ${fewer ? html`<div class="compare-tip-note">To review: each file with type-only and whitespace changes hidden, or pretty-printed, where that adds fewer lines</div>` : nothing}
-      ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}</div>`
-    return html`<span class="npm-delta" data-tooltip=${`Lines it adds and removes, ${against}`} .tooltipContent=${tip}>${counted(best ?? entry)}${entry.binary
-      ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
+    return html`<span class="npm-delta" data-tooltip=${tip ? `Lines it adds and removes, ${against ? `against ${against}` : 'the whole package'}` : nothing} .tooltipContent=${tip}>${
+      counted(best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
   }
 }
 

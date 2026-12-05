@@ -2039,6 +2039,8 @@ team-dependencies,
    (build-lit-minify.js). The element is a box even while empty, since its
    viewport observer sees nothing of one without. */
 npm-delta { display: inline-block; flex: none; min-width: 1px; min-height: 1em; }
+/* Its lines in its row's tooltip, their parts the tooltip's own (npmDeltaTip). */
+npm-delta-tip { display: contents; }
 .npm-delta { flex: none; color: var(--muted); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .npm-delta-published { margin-left: .35em; opacity: .8; }
 
