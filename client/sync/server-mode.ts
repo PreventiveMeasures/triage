@@ -1,7 +1,6 @@
-// Client-side discovery of the deployment's supported protocols. Combined
-// modes advertise both isolated surfaces, with the first one as the reload
-// default. The cache stores that advertisement, never the user's selection.
-// No `state` or UI dependencies, so probing and cache rules are testable.
+// Discovers the deployment's supported protocols (combined modes list both,
+// the first being the default). The cache stores that advertisement, never
+// the user's selection.
 
 import { CONFIG_PATH, type ManagedServerInfo, type ServerMode as ServerProtocol, type ServerInfo as SingleServerInfo } from '../../common/server-info.ts'
 import { normalizeScanServer } from '../../common/scan-server.ts'
@@ -29,10 +28,8 @@ export function isCombinedServerMode(mode: ServerMode | null): boolean {
   return mode === 'managed+e2e' || mode === 'e2e+managed'
 }
 
-// Managed routes select their protocol on combined deployments, including an
-// unknown route under these prefixes: a team's, the admin's, the npm
-// viewer's, the code viewer's (/repo) and the user's own (/my). E2E-only
-// servers keep their own fallback.
+// On combined deployments these prefixes (even unknown routes under them)
+// select the managed protocol; E2E-only servers keep their own fallback.
 export function isManagedModeLink(mode: ServerMode, pathname: string): boolean {
   return (mode === 'managed' || isCombinedServerMode(mode)) && /^\/(?:team|manage|npm|my|repo)(?:\/|$)/u.test(pathname)
 }
@@ -58,28 +55,26 @@ export function mergeSyncServerInfo(configured: ServerInfo | null, frame: Server
 // (or null). Extra fields — e.g. the frame's `type` — are ignored.
 export function parseServerInfo(body: unknown): ServerInfo | null {
   if (body == null || typeof body !== 'object') return null
-  const mode = (body as { mode?: unknown }).mode
+  const info = body as { mode?: unknown, managed?: unknown, deepviewScanServer?: unknown, githubNewIssueLabels?: unknown }
+  const mode = info.mode
   if (mode !== 'e2e' && mode !== 'managed' && mode !== 'managed+e2e' && mode !== 'e2e+managed') return null
   let managed: ManagedServerInfo | null = null
-  const m = (body as { managed?: unknown }).managed
+  const m = info.managed
   if (m != null && typeof m === 'object') {
-    const loginPath = (m as { loginPath?: unknown }).loginPath
-    const cookieName = (m as { cookieName?: unknown }).cookieName
+    const { loginPath, cookieName, allowShare } = m as Record<string, unknown>
     if (typeof loginPath === 'string' && typeof cookieName === 'string') {
       managed = { loginPath, cookieName }
-      if ((m as { allowShare?: unknown }).allowShare === true) managed.allowShare = true
+      if (allowShare === true) managed.allowShare = true
     }
   }
-  const deepviewScanServer = mode === 'managed' ? null : normalizeScanServer((body as { deepviewScanServer?: unknown }).deepviewScanServer)
-  const labels = (body as { githubNewIssueLabels?: unknown }).githubNewIssueLabels
+  const deepviewScanServer = mode === 'managed' ? null : normalizeScanServer(info.deepviewScanServer)
+  const labels = info.githubNewIssueLabels
   return { mode, managed, ...(deepviewScanServer ? { deepviewScanServer } : {}),
     ...(typeof labels === 'string' && labels.length <= 4096 ? { githubNewIssueLabels: labels } : {}) }
 }
 
-// Only an explicit 404 confirms a backend-less deployment. Network errors,
-// other HTTP errors, and invalid configuration leave the protocol unknown.
-// A managed server's `session` passes through unchecked for the managed
-// client's first session probe; it is never cached.
+// Only an explicit 404 confirms a backend-less deployment; other failures
+// leave the protocol unknown. A managed `session` passes through uncached.
 export async function probeServerInfo(): Promise<(ServerInfo & { session?: unknown }) | 'standalone' | null> {
   try {
     const res = await fetch(CONFIG_PATH, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })

@@ -1,31 +1,6 @@
-// Shared transport for the v1 triage-sync relay's two client-side
-// consumers (`client/triage-sync.ts` and `client/objstore.ts`). Owns
-// the socket lifecycle, reconnect backoff, per-connection challenge
-// nonce, application-level heartbeat, and the operator-side
-// `authenticate` flow. The wire is preferentially a WebSocket; when
-// `new WebSocket(…)` errors before `open` (corporate proxies that
-// strip the Upgrade header, hostile network middleboxes, browser
-// extensions blocking the upgrade), the transport falls back to an
-// SSE+POST pair that exposes the same WebSocket-shaped surface (see
-// ./sse-transport.ts). The fallback is per-open-attempt: each
-// reconnect tries WS first and falls back to SSE again on failure.
-//
-// Lifecycle (refcount): each consumer that wants the socket open
-// holds a `transport.acquire()` handle. The socket opens on the
-// first acquire and closes on the last release; reconnect is
-// scheduled only while `acquireCount > 0`.
-//
-// Dispatch: `pong`, `challenge`, and `unauthorized.auth-failed`
-// are transport-internal. `authenticated` passes through (triage-
-// sync uses it as a "kick deferred sends" signal). Everything
-// else fans to consumers in registration order. `handleMessage`
-// MUST stay synchronous — consumers with async handlers chain
-// them inside their own `onMessage` (the triage-sync pattern).
-//
-// Auth flow: `runAuthFlow()` is singleton per-socket; concurrent
-// callers coalesce. Pinned to `startSocket` at entry — a mid-flow
-// disconnect bails false rather than landing the authenticate on
-// a fresh socket whose gate state has been reset.
+// Shared relay transport, open while any consumer holds an `acquire()`.
+// Falls back to SSE+POST when a WebSocket closes before `open`; every
+// reconnect tries WS again. `handleMessage` MUST stay synchronous.
 
 import { getCachedSyncPassword, setCachedSyncPassword } from './sync-auth-cache.ts'
 import { SseTransport, type WebSocketLike } from './sse-transport.ts'
@@ -35,26 +10,21 @@ export type AuthResolver = (context: { retry: boolean }) => Promise<string | nul
 export type SocketTransportDeps = {
   // Empty string is allowed — `setServerUrl(url)` populates later.
   serverUrl: string
-  // Optional. Shared between consumers since the server's
-  // `Peer.authorized` flag (server-e2e/peer.ts) is per-WebSocket.
   authResolver?: AuthResolver
-  // Heartbeat cadence in ms. 0 disables (test seam). Defaults:
-  // 15 s ping, 5 s pong timeout.
+  // 0 disables the heartbeat (test seam). Defaults: 15 s ping, 5 s pong timeout.
   pingIntervalMs?: number
   pongTimeoutMs?: number
 }
 
-// Wire-shape envelope every server frame lands as post-JSON.parse.
 type WireMessage = { type?: unknown; [k: string]: unknown }
 
 export type TransportConsumer = {
-  // MUST return synchronously (see file-header dispatch invariant).
+  // MUST return synchronously (see the header).
   onMessage(msg: WireMessage): void
-  // Fires after the server's `challenge` frame lands; `nonce` is
-  // bound into every subsequent signed frame.
+  // Fires when the server's `challenge` lands; `nonce` is bound into
+  // every subsequent signed frame.
   onConnected(nonce: string): void
-  // Fires on socket close / transport-close / release. `reason` is
-  // a human-readable tag, not a stable identifier.
+  // `reason` is a human-readable tag, not a stable identifier.
   onDisconnected(reason: string): void
 }
 
@@ -62,48 +32,33 @@ export type AcquireHandle = { release(): void }
 export type ConsumerHandle = { remove(): void }
 
 export type SocketTransport = {
-  // Refcount the "want it open" signal. Socket opens on first
-  // acquire, closes on last release. Double-release is a no-op.
+  // Socket opens on first acquire, closes on last release. Double-release is a no-op.
   acquire(): AcquireHandle
-  // Swap the server URL. Tears down + re-opens (if still acquired).
-  // Same-URL is no-op; empty-string tears down without re-opening.
+  // Same URL is a no-op; empty string tears down without reopening.
   setServerUrl(url: string): void
-  // Consumers fire in registration order (`Set` iterates insertion-
-  // ordered per ECMA-262).
   addConsumer(consumer: TransportConsumer): ConsumerHandle
-  // Returns false (no throw) when the socket isn't OPEN — caller
-  // decides whether to throw, queue, or drop.
+  // False (no throw) when the socket isn't OPEN.
   send(msg: object): boolean
-  // Null before `challenge` lands / after disconnect. Async signers
-  // must capture into a local + re-check before sending.
+  // Null before `challenge` / after disconnect. Async signers must
+  // capture it and re-check before sending.
   getNonce(): string | null
-  // Stale-check primitive: `getSocket() !== captured` means the
-  // socket has swapped since the capture. The concrete type is either
-  // the real `WebSocket` or the `SseTransport` adapter; consumers
-  // only compare identity, so the union surface is enough.
+  // Identity changes whenever the socket swaps (stale-check primitive).
   getSocket(): WebSocketLike | null
-  // True while the live socket is the SSE fallback (vs a WebSocket).
-  // Consumers route around the SSE plane's replica-hop fragility with it
-  // (objstore mints fetch/put tokens over REST in SSE mode). False when no
-  // socket is live.
+  // True while the live socket is the SSE fallback, so consumers can route
+  // around its replica-hop fragility (objstore mints tokens over REST).
   isSse(): boolean
-  // Singleton per-socket; concurrent callers coalesce. Returns
-  // false on cancel / no resolver / socket-swap-mid-flow.
+  // Singleton per socket; concurrent callers coalesce. False on cancel,
+  // no resolver, or a socket swap mid-flow.
   runAuthFlow(): Promise<boolean>
-  // Force teardown. Idempotent. Acquisitions held after `close()`
-  // are stale handles whose `release()` is a no-op.
+  // Idempotent. Acquire handles held across `close()` become no-ops.
   close(): void
-  // Force-close + lock the socket against (re)open even while consumers
-  // still hold acquires — used to fail closed on a cross-protocol mismatch.
-  // `false` unlocks and reopens if still acquired.
+  // Fail closed on a cross-protocol mismatch: close and refuse to (re)open
+  // even while consumers hold acquires. `false` unlocks and reopens if acquired.
   setProtocolLocked(locked: boolean): void
   // Test seam. Pass `0` to `pingMs` to disable.
   setHeartbeatTimings(opts: { pingMs?: number; pongMs?: number }): void
-  // Re-arm "silent cached-password replay" so the NEXT
-  // `runAuthFlow` against the current socket tries the cache
-  // again. Boot-after-unlock path: a fresh cache landing after the
-  // auth flow already gave up should get one more silent attempt
-  // without forcing a reconnect.
+  // Lets the next `runAuthFlow` on this socket silently replay the cached
+  // password again (a cache that lands after the flow already gave up).
   resetCachedReplayGuard(): void
 }
 
@@ -111,15 +66,9 @@ const INITIAL_RECONNECT_DELAY = 1_000
 const MAX_RECONNECT_DELAY = 30_000
 const STABLE_CONNECTION_MS = 30_000
 
-// Disconnect reason fired when a mid-life re-challenge with a new nonce
-// mints a fresh server session (the SSE replica-hop case in
-// `handleMessage`). Distinct from a genuine socket drop in that it is
-// ALWAYS immediately followed by a synchronous `notifyConnected` against
-// the new nonce. Exported as the single source of truth because
-// `client/sync/objstore.ts` keys its put-retry on exactly this reason
-// (matched as `objstore: ${SESSION_RESTART_REASON}` once `failPendingWaiters`
-// adds its prefix) — a private copy on either side would let the strings
-// drift apart and silently disable the retry.
+// Fired when a mid-life challenge with a new nonce means the server minted
+// a fresh session (SSE replica hop); always followed by `onConnected`.
+// objstore keys its put-retry on this exact string.
 export const SESSION_RESTART_REASON = 'session restarted'
 
 export function createSocketTransport(deps: SocketTransportDeps): SocketTransport {
@@ -127,27 +76,12 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   let pingIntervalMs = deps.pingIntervalMs ?? 15_000
   let pongTimeoutMs = deps.pongTimeoutMs ?? 5_000
 
-  // `socket` carries either a real WebSocket (preferred path) or an
-  // `SseTransport` adapter (fallback path); both implement the same
-  // `WebSocketLike` surface — readyState constants, `send`, `close`,
-  // and the `open` / `message` / `close` / `error` event types. The
-  // outer transport branches on neither: `handleMessage`,
-  // `runAuthFlow`, `setHeartbeatTimings`, etc. just call the subset
-  // both expose.
+  // A real WebSocket or the SseTransport adapter; only the shared subset is used.
   let socket: WebSocketLike | null = null
-  // Whether the live socket is the SSE fallback (vs a WebSocket). Tracks
-  // the `sse` arm chosen in `tryOpen`; read by `isSse()` so consumers can
-  // route around the SSE plane's replica-hop fragility (e.g. objstore mints
-  // its fetch/put tokens over REST in SSE mode). Meaningful only while a
-  // socket is live.
   let currentIsSse = false
   let connectionNonce: string | null = null
   let acquireCount = 0
   let transportClosed = false
-  // True once a cross-protocol mismatch is detected (see setProtocolLocked):
-  // the socket is force-closed and refuses to (re)open even while consumers
-  // (e.g. objstore) hold acquires, so a refused server can't keep a live
-  // socket. Cleared only by an explicit unlock.
   let protocolLocked = false
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let reconnectDelayMs = INITIAL_RECONNECT_DELAY
@@ -155,14 +89,17 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   let pingIntervalId: ReturnType<typeof setInterval> | null = null
   let pongTimeoutId: ReturnType<typeof setTimeout> | null = null
 
-  // Per-socket auth state. `cachedPasswordTriedOnThisSocket`
-  // enforces "silent replay once per socket" so a wrong cached
-  // password doesn't ping-pong `unauthorized` ↔ `authenticate`.
   let authFlowInFlight: Promise<boolean> | null = null
+  // Silent replay once per socket, so a wrong cached password doesn't
+  // ping-pong `unauthorized` ↔ `authenticate`.
   let cachedPasswordTriedOnThisSocket = false
   let authResponseResolver: ((ok: boolean) => void) | null = null
 
   const consumers = new Set<TransportConsumer>()
+
+  function canOpen(): boolean {
+    return !transportClosed && !protocolLocked && acquireCount > 0 && !!serverUrl
+  }
 
   function clearReconnect(): void {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
@@ -174,10 +111,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
 
   function scheduleReconnect(): void {
     clearReconnect()
-    if (transportClosed) return
-    if (protocolLocked) return
-    if (acquireCount === 0) return
-    if (!serverUrl) return
+    if (!canOpen()) return
     // Equal jitter spreads retries across clients during a relay outage,
     // while keeping every delay between half and all of the backoff cap.
     reconnectTimer = setTimeout(() => {
@@ -190,27 +124,14 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   function startHeartbeat(): void {
     stopHeartbeat()
     if (pingIntervalMs <= 0) return
-    // SSE fallback: NO client ping. The SSE plane is POST-driven and every
-    // POST forces a server-side stream takeover (the current event-stream
-    // response is closed and reopened on the POST's response — see
-    // sse-transport.ts), so a periodic ping would needlessly restart the
-    // downstream every tick; on a non-sticky multi-replica deploy it could
-    // also bounce the session to a replica that doesn't know its id → fresh
-    // challenge → re-subscribe. The server keeps SSE sessions alive on its
-    // own (periodic keepalive comment + TCP keepalive + response-close
-    // reaping; see server-e2e/sse-server.ts), so the client needn't prove
-    // liveness by POSTing. WS still pings — the unanswered pong is its only
-    // dead-socket signal, and a WS ping is a cheap control frame (no churn).
+    // No client ping over SSE: every POST forces a server-side stream
+    // takeover (and may hop replicas), and the server keeps SSE sessions
+    // alive itself. On WS the unanswered pong is the only dead-socket signal.
     if (currentIsSse) return
     pingIntervalId = setInterval(() => {
-      // `socket.OPEN` (instance constant) not the global `WebSocket.OPEN`:
-      // when the SSE fallback engaged because there is NO global
-      // `WebSocket` constructor (Node SSR, hostile browser env), the
-      // global form throws ReferenceError every tick and silently
-      // disables dead-socket detection. Instance constants exist on both
-      // real `WebSocket` and the SSE adapter.
+      // Instance `socket.OPEN`, not global `WebSocket.OPEN`: the SSE fallback
+      // may be running because no global `WebSocket` exists.
       if (!socket || socket.readyState !== socket.OPEN) return
-      // Don't double-arm — the existing pongTimeout closes if its pong doesn't land.
       if (pongTimeoutId) return
       send({ type: 'ping' })
       pongTimeoutId = setTimeout(() => {
@@ -226,28 +147,26 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     if (pongTimeoutId) { clearTimeout(pongTimeoutId); pongTimeoutId = null }
   }
 
-  function notifyDisconnected(reason: string): void {
+  function forEachConsumer(hook: keyof TransportConsumer, call: (c: TransportConsumer) => void): void {
     for (const c of consumers) {
-      try { c.onDisconnected(reason) }
-      catch (err) { console.warn('socket-transport: consumer.onDisconnected threw:', err) }
+      try { call(c) }
+      catch (err) { console.warn(`socket-transport: consumer.${hook} threw:`, err) }
     }
+  }
+
+  function notifyDisconnected(reason: string): void {
+    forEachConsumer('onDisconnected', (c) => c.onDisconnected(reason))
   }
 
   function notifyConnected(nonce: string): void {
-    for (const c of consumers) {
-      try { c.onConnected(nonce) }
-      catch (err) { console.warn('socket-transport: consumer.onConnected threw:', err) }
-    }
+    forEachConsumer('onConnected', (c) => c.onConnected(nonce))
   }
 
   function dispatchMessage(msg: WireMessage): void {
-    for (const c of consumers) {
-      try { c.onMessage(msg) }
-      catch (err) { console.warn('socket-transport: consumer.onMessage threw:', err) }
-    }
+    forEachConsumer('onMessage', (c) => c.onMessage(msg))
   }
 
-  // MUST REMAIN SYNCHRONOUS — see file-header dispatch invariant.
+  // MUST REMAIN SYNCHRONOUS — see the header.
   function handleMessage(event: MessageEvent): void {
     let msg: WireMessage
     try {
@@ -267,17 +186,9 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     }
     if (msg.type === 'challenge') {
       if (typeof msg['nonce'] !== 'string') return
-      // Session restart: a second challenge with a different nonce
-      // arrives mid-life when the SSE plane's continuation token landed
-      // on a replica that didn't know it, so the server minted a fresh
-      // session (new id + challenge). Fire a synthetic disconnect FIRST
-      // so consumers reset subscribed-state (triage-sync clears
-      // session.subscribed in onDisconnected), THEN notifyConnected runs
-      // the normal re-subscribe against the new nonce. Without the
-      // disconnect, the new nonce latches but consumers never re-sign /
-      // re-send subscribes, the new server-side session has no
-      // subscribers, and broadcasts never reach this client until the
-      // next full reconnect.
+      // A new nonce mid-life means the server minted a fresh session (SSE
+      // replica hop). Disconnect first so consumers reset their subscribed
+      // state and re-subscribe against the new nonce.
       if (connectionNonce != null && connectionNonce !== msg['nonce']) {
         notifyDisconnected(SESSION_RESTART_REASON)
       }
@@ -285,9 +196,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
       notifyConnected(connectionNonce)
       return
     }
-    // `authenticated` also passes through; triage-sync uses it as a
-    // "kick deferred sends" signal. `unauthorized.auth-failed` is
-    // purely an auth-flow signal — no consumer claims it.
+    // `authenticated` also reaches consumers (triage-sync's "kick deferred sends").
     if (msg.type === 'authenticated') {
       settleAuthResponse(true)
       dispatchMessage(msg)
@@ -301,8 +210,6 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     dispatchMessage(msg)
   }
 
-  // Resolve a pending `attemptAuthenticate` promise exactly once and
-  // clear the slot. No-op if nothing is waiting.
   function settleAuthResponse(ok: boolean): void {
     if (!authResponseResolver) return
     const r = authResponseResolver
@@ -325,9 +232,6 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     return new Promise<boolean>((resolve) => {
       authResponseResolver = resolve
       if (!send({ type: 'authenticate', password })) {
-        // Socket transitioned to CLOSING / CLOSED between the gating
-        // reply and our auth attempt; resolve false so the flow
-        // doesn't hang.
         authResponseResolver = null
         resolve(false)
       }
@@ -337,22 +241,14 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   function runAuthFlow(): Promise<boolean> {
     if (authFlowInFlight) return authFlowInFlight
     if (!socket || socket.readyState !== socket.OPEN) return Promise.resolve(false)
-    // Pin the socket. A mid-flow swap (NAT-induced reconnect during
-    // resolver dialog, etc.) bails false; the caller's gated send,
-    // re-armed by `onDisconnected`, re-enters on the fresh socket.
+    // A socket swap mid-flow bails false; the caller re-enters on the new socket.
     const startSocket = socket
     const promise = (async (): Promise<boolean> => {
-      // Yield once so `authFlowInFlight = promise` (below) lands BEFORE
-      // this body can reach `finally`. The body can return synchronously
-      // (cached replay skipped AND no `authResolver` — the no-resolver
-      // bail): a finally running before that assignment nulls the slot,
-      // the assignment then resurrects this already-settled promise into
-      // it, and every future runAuthFlow (plus resetCachedReplayGuard's
-      // boot-after-unlock recovery) wedges on the stale `false`. Same
-      // "yield once" idiom as counts.js's ensureCounts.
+      // Yield so `authFlowInFlight = promise` below lands before `finally`
+      // can run; otherwise a synchronous bail would leave this settled
+      // promise stuck in the slot and wedge every later call.
       await Promise.resolve()
       try {
-        // Silent cached-replay, once per socket.
         const cached = getCachedSyncPassword()
         if (cached != null && !cachedPasswordTriedOnThisSocket) {
           cachedPasswordTriedOnThisSocket = true
@@ -393,51 +289,37 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     return promise
   }
 
-  function teardownCurrentSocket(reason: string): void {
+  function detachSocket(): void {
     clearStableConnection()
-    if (!socket) return
-    const stale = socket
     socket = null
     connectionNonce = null
     cachedPasswordTriedOnThisSocket = false
     settleAuthResponse(false)
     stopHeartbeat()
+  }
+
+  function teardownCurrentSocket(reason: string): void {
+    clearStableConnection()
+    if (!socket) return
+    const stale = socket
+    detachSocket()
     notifyDisconnected(reason)
     try { stale.close() } catch {}
   }
 
   function openSocket(): void {
-    if (transportClosed) return
-    if (protocolLocked) return
-    if (socket) return
-    if (acquireCount === 0) return
-    if (!serverUrl) return
-    tryOpen(/* sse= */ false)
+    if (!socket) tryOpen(/* sse= */ false)
   }
 
-  // One open attempt against one wire. `sse=false` tries the WebSocket;
-  // on close-before-open (server refused upgrade, proxy stripped the
-  // Upgrade header, constructor threw) we re-enter with `sse=true` and
-  // try the SSE+POST adapter against the same URL. Reconnects after a
-  // fully-opened socket dropped restart at `sse=false`: WS is preferred,
-  // SSE is last-resort, re-tested every cycle so a transient WS-blocking
-  // middlebox doesn't permanently downgrade.
+  // One open attempt. A WS that closes before `open` (or whose constructor
+  // throws) re-enters with `sse=true` against the same URL.
   function tryOpen(sse: boolean): void {
-    // Re-check the gates on every tryOpen — the WS-ctor catch and the
-    // close-fallback path re-enter, and a close() racing those re-entries
-    // would otherwise construct an orphan SseTransport that immediately
-    // POSTs to the server.
-    if (transportClosed) return
-    if (protocolLocked) return
-    if (acquireCount === 0) return
-    if (!serverUrl) return
+    // Re-checked on every re-entry, so a racing close() can't leave an
+    // orphan SseTransport POSTing to the server.
+    if (!canOpen()) return
     let next: WebSocketLike
     try { next = sse ? new SseTransport(serverUrl) : new WebSocket(serverUrl) }
     catch (err) {
-      // Synchronous constructor failure: for WS an invalid URL shape
-      // `new WebSocket(…)` rejects; for SSE the wsUrlToSseUrl scheme
-      // check. Fall back to SSE if we were trying WS; else schedule a
-      // normal reconnect.
       if (!sse) {
         console.warn('socket-transport: WebSocket constructor failed; trying SSE fallback:', err)
         tryOpen(true)
@@ -451,13 +333,10 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     currentIsSse = sse
     connectionNonce = null
     cachedPasswordTriedOnThisSocket = false
-    // Whether THIS attempt ever reached `open`. The WS plane fires
-    // `close` without a prior `open` on a failed upgrade — that signal
-    // drives the SSE fallback in the close handler below.
     let hasOpened = false
 
     next.addEventListener('open', () => {
-      if (socket !== next) return  // stale: fresh socket replaced this one
+      if (socket !== next) return
       hasOpened = true
       // Opening the stream does not prove that subscription DB lookups
       // work. Reset only after a stable connection, so repeated 1011
@@ -469,39 +348,23 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
       }, STABLE_CONNECTION_MS)
       stableConnectionTimer.unref?.()
       startHeartbeat()
-      // Consumers fire on `challenge`, not `open` — nonce arrives later.
+      // Consumers are notified on `challenge`, which carries the nonce.
     })
 
-    // Guard against a stale frame on the prior transport (in-flight
-    // between teardownCurrentSocket setting socket=null and stale.close()
-    // draining its receive buffer; acute for SSE per the older-readers
-    // issue in sse-transport.ts) re-firing `notifyConnected` / settling a
-    // stale auth resolver / pushing a phantom frame to consumers that
-    // just received `onDisconnected`.
+    // A replaced socket can still deliver buffered frames (SSE especially);
+    // they must not reach consumers that were already told it disconnected.
     next.addEventListener('message', (ev) => {
       if (socket !== next) return
       handleMessage(ev as MessageEvent)
     })
 
     next.addEventListener('close', (ev) => {
-      if (socket !== next) return  // stale: don't clobber the replacement's state
-      clearStableConnection()
-      socket = null
-      connectionNonce = null
-      cachedPasswordTriedOnThisSocket = false
-      settleAuthResponse(false)
-      stopHeartbeat()
-      // WS close-before-open signals "this transport doesn't work
-      // against this server". Try SSE before notifying consumers — the
-      // SSE attempt continues the same open cycle, and to the consumer
-      // the transport never disconnected because it never connected. If
-      // SSE was the one that failed, fall through to the normal
-      // reconnect-notify path.
+      if (socket !== next) return
+      detachSocket()
+      // A WS that never opened doesn't work against this server: try SSE in
+      // the same open cycle, without telling consumers about a disconnect.
       if (!hasOpened && !sse && !transportClosed && acquireCount > 0) {
         if (typeof fetch === 'undefined') {
-          // No fetch (Node test env without polyfill); can't fall back.
-          // Fall through to the normal reconnect path so the WS retry
-          // loop keeps trying.
           notifyDisconnected('socket closed')
           scheduleReconnect()
           return
@@ -510,35 +373,28 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
         tryOpen(true)
         return
       }
-      // Close code if the transport surfaced one (WebSocket CloseEvent
-      // natively; SseTransport attaches it as a plain-Event property).
-      // 1001 (server going away, graceful) resets the backoff so the
-      // reconnect fires at INITIAL_RECONNECT_DELAY, not whatever bumped
-      // value the prior cycle left. Optional chain handles listeners
-      // passed no event arg (test fakes, WS shims).
+      // 1001 (server going away) restarts the backoff. `ev` may be missing
+      // from test fakes / WS shims.
       const closeCode = (ev as (Event & { code?: number }) | undefined)?.code
       if (closeCode === 1001) reconnectDelayMs = INITIAL_RECONNECT_DELAY
       notifyDisconnected('socket closed')
-      if (!transportClosed && acquireCount > 0) scheduleReconnect()
+      scheduleReconnect()
     })
 
-    next.addEventListener('error', () => {
-      // `close` fires right after — let it own reconnect scheduling.
-    })
+    // `close` follows and owns reconnect.
+    next.addEventListener('error', () => {})
   }
 
   function acquire(): AcquireHandle {
-    // Stale-handle: post-close acquires return a no-op release.
     if (transportClosed) return { release() {} }
     acquireCount += 1
-    if (acquireCount === 1 && !socket) openSocket()
+    if (acquireCount === 1) openSocket()
     let released = false
     return {
       release() {
         if (released) return
         released = true
-        // `close()` zeroed `acquireCount`; further decrements would
-        // drift negative and mis-interpret a future `> 0` read.
+        // `close()` zeroed `acquireCount`; don't drift negative.
         if (transportClosed) return
         acquireCount -= 1
         if (acquireCount === 0) {
@@ -555,10 +411,8 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     clearReconnect()
     reconnectDelayMs = INITIAL_RECONNECT_DELAY
     serverUrl = url
-    if (socket) teardownCurrentSocket('serverUrl changed')
-    // Reopen iff still wanted — symmetric with the close-event
-    // reconnect gate. "No consumer wants it" means don't reopen.
-    if (acquireCount > 0 && serverUrl) openSocket()
+    teardownCurrentSocket('serverUrl changed')
+    openSocket()
   }
 
   function addConsumer(consumer: TransportConsumer): ConsumerHandle {
@@ -582,8 +436,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     acquireCount = 0
   }
 
-  function setHeartbeatTimings(opts: { pingMs?: number; pongMs?: number }): void {
-    const { pingMs, pongMs } = opts
+  function setHeartbeatTimings({ pingMs, pongMs }: { pingMs?: number; pongMs?: number }): void {
     if (typeof pingMs === 'number' && pingMs >= 0) pingIntervalMs = pingMs
     if (typeof pongMs === 'number' && pongMs > 0) pongTimeoutMs = pongMs
     // Restart in place so the new interval takes effect immediately.
@@ -594,18 +447,13 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     cachedPasswordTriedOnThisSocket = false
   }
 
-  // Fail-closed on a cross-protocol mismatch: close the socket and refuse to
-  // (re)open it (the open gates above check `protocolLocked`) even while
-  // consumers like objstore still hold acquires — so a refused server can't
-  // keep a live socket via another plane's acquire. `false` unlocks and
-  // reopens if still acquired.
   function setProtocolLocked(locked: boolean): void {
     if (locked === protocolLocked) return
     protocolLocked = locked
     if (locked) {
       clearReconnect()
       teardownCurrentSocket('protocol-locked')
-    } else if (acquireCount > 0 && serverUrl) {
+    } else {
       openSocket()
     }
   }
