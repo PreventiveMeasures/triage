@@ -127,7 +127,7 @@ async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key:
 
 // Kept by `sha`, which covers the reader and, for a yarn.lock, the files read
 // beside it; that one by commit too, so a commit read again asks GitHub for none
-// of those, unless GitHub failed to give one.
+// of those. Neither is kept where GitHub failed to give one of those.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
   { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const
@@ -148,7 +148,7 @@ async function readLockfile({ source, caches }: RepositoryReading<RepositoryRisk
       try { return { packages: lockedPackages(format, text, { manifests, yarnrc }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
       }
-    }) } }
+    }, () => !failed) } }
   } catch (error) { return { sha, line: { ...at, ...failureOf(error) } } }
 }
 

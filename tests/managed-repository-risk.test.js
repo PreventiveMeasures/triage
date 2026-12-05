@@ -352,6 +352,9 @@ test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but whe
   assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']])
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'read again where GitHub failed')
   assert.deepEqual(await scanned(manifest), [[], ['@scope/thing', 'left-pad (dev)']], 'kept by commit, one GitHub has none of too')
+  caches.lockfiles = riskCaches().lockfiles
+  assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
+  assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
 })
 
 test('a scan reads npm 6’s and Yarn 4’s lockfiles for their packages, Yarn 4’s with its package.json files and .yarnrc.yml', async () => {
