@@ -1274,7 +1274,7 @@ test('builds still to be made are asked for again, as at the commit read, what t
   page._asking = { timer: null, controller: new AbortController() }
   await page._pollStasis()
   assert.deepEqual(asked.map(url => new URL(url, 'https://triage.test').search), [`?repoId=1&commit=${'a'.repeat(40)}&path=apps%2Fweb%2Fstasis.config.json`], 'those still to be built alone')
-  assert.deepEqual([...page._stasisReach().at].map(([usedIn, versions]) => [usedIn, [...versions].toSorted()]),
+  assert.deepEqual([...page._stasisReach().kinds.stasis.at].map(([usedIn, versions]) => [usedIn, [...versions].toSorted()]),
     [['org/one/package-lock.json', ['chalk@5.6.1', 'debug@4.4.0', 'left-pad@1.3.0']]], 'each of the lockfile nearest above its config')
   assert.equal(page._asking, null, 'none left to ask for')
   // Its default branch moved on meanwhile: what the server tells of the old commit is left.
@@ -1330,6 +1330,15 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
   assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/docs/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
     'a package alike')
+  // Runtime's and Build's each by its own configs': ms at run time in org/one, by a build step alone in org/two.
+  page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { bundle: 1 } }] }] })
+  page._apply({ type: 'stasis', repo: 2, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { 'bundle:metro:build': 1 } }] }] })
+  page._kind = 'stasis-runtime'
+  assert.deepEqual(usedIn(), ['org/one/package-lock.json'], 'not where a build step alone reaches it')
+  page._kind = 'stasis-build'
+  assert.deepEqual(usedIn(), ['org/two/package-lock.json'], 'not where it is reached at run time alone')
+  page._tab = 'advisories'
+  assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/two/package-lock.json']], 'an advisory\'s alike')
 })
 
 test('a repository\'s Risk tab is an admin\'s alone, as the server scans one repository for an admin alone; a public link\'s none', () => {

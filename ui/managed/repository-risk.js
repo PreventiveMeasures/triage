@@ -125,13 +125,14 @@ const regardless = row => differs(row) || hasMalware(row)
 // A version as Stasis tells those it reaches (stasisReach).
 const versionKey = ({ name, version }) => `${name}@${version}`
 // The lockfiles of `locking` a Stasis build installs `name@version` from
-// (`reach`, stasisReach), else all of them: which is told, never whether.
-const builtFrom = (locking, version, reach) => {
-  const built = [...locking].filter(usedIn => reach.at.get(usedIn)?.has(version))
+// (`at`, a Stasis kind's of _stasisReach), else all of them: which is told, never whether.
+const builtFrom = (locking, version, at) => {
+  const built = [...locking].filter(usedIn => at.get(usedIn)?.has(version))
   return built.length > 0 ? built : [...locking]
 }
-// Stasis's tab, split where some versions only builds' own consumers (isBuild) reach and others
-// not: Runtime's all but those, one no consumer is told of too; Build's all builds reach.
+// Stasis's tab, split where a config reaches some version by builds' own consumers (isBuild)
+// alone and some not: Runtime's all but those, one no consumer is told of too; Build's all
+// builds reach. Each config's alike, as its lockfiles tell (builtFrom).
 const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-build': 'Build' }
 const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
 // As `stasis audit --reason=build` takes a build's consumers: `build` and `bundle:metro:build`.
@@ -139,12 +140,12 @@ const isBuild = consumer => consumer === 'build' || consumer.endsWith(':build')
 // Of `kind` (KINDS): Stasis's where its builds install its version, whichever
 // lockfile it is told of; development where only devDependencies need it.
 const ofKind = (row, kind, reach) => kind === 'all' || regardless(row)
-  || (isStasisKind(kind) ? reach.kinds[kind].has(versionKey(row)) : Boolean(row.dev) === (kind === 'development'))
+  || (isStasisKind(kind) ? reach.kinds[kind].versions.has(versionKey(row)) : Boolean(row.dev) === (kind === 'development'))
 // The lockfiles a package of `kind` is shown used in: production's those
 // needing it beyond devDependencies, Stasis's those its builds install it
 // from (builtFrom); all where it is shown whatever its kind, or all are.
 const shownUsedIn = (row, kind, reach) => regardless(row) ? row.usedIn : kind === 'production' ? row.neededIn
-  : isStasisKind(kind) ? builtFrom(row.usedIn, versionKey(row), reach) : row.usedIn
+  : isStasisKind(kind) ? builtFrom(row.usedIn, versionKey(row), reach.kinds[kind].at) : row.usedIn
 const severityLabel = severity => `${severity[0].toUpperCase()}${severity.slice(1)}`
 
 // Each package filter's label and rows: Flagged's, shown first, those
@@ -924,29 +925,28 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // workspace's is the root's.
   _stasisReach() { return this._derived('reach', () => this._reachOfStasis(), true) }
   _reachOfStasis() {
-    // Each Stasis kind's versions (`stasis`'s any build installs, `versions`),
-    // which alone say a row is Stasis's; `at`, by lockfile, which only tell where.
-    const reach = { versions: new Set(), kinds: { 'stasis-runtime': new Set(), 'stasis-build': new Set() }, split: false, at: new Map() }
-    reach.kinds.stasis = reach.versions
+    // Of each Stasis kind, the versions of it, which alone say a row is, and by
+    // lockfile (`at`), which only tell where; `alone`, whether a config reaches
+    // some version by build consumers alone, and whether some not.
+    const alone = new Set(), kinds = Object.fromEntries(Object.keys(STASIS_KINDS).map(kind => [kind, { versions: new Set(), at: new Map() }]))
     for (const { repo, config } of this._stasisConfigs()) {
-      for (const dependency of config.dependencies ?? []) {
-        const consumers = Object.keys(dependency.reason ?? {}), key = versionKey(dependency)
-        reach.versions.add(key)
-        if (consumers.some(isBuild)) reach.kinds['stasis-build'].add(key)
-        if (consumers.length === 0 || !consumers.every(isBuild)) reach.kinds['stasis-runtime'].add(key)
-      }
       const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
       const dir = dirOf(config.path)
       const above = [...repo.lockfiles?.keys() ?? []].filter(path => dirOf(path) === '' || dir === dirOf(path) || dir.startsWith(`${dirOf(path)}/`))
       const nearest = Math.max(...above.map(path => dirOf(path).length))
-      for (const path of config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)) {
-        const at = reach.at.get(`${repo.fullName}/${path}`) ?? reach.at.set(`${repo.fullName}/${path}`, new Set()).get(`${repo.fullName}/${path}`)
-        for (const dependency of config.dependencies ?? []) at.add(versionKey(dependency))
+      const lockfiles = (config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)).map(path => `${repo.fullName}/${path}`)
+      for (const dependency of config.dependencies ?? []) {
+        const consumers = Object.keys(dependency.reason ?? {}), key = versionKey(dependency)
+        const built = consumers.length > 0 && consumers.every(isBuild)
+        alone.add(built)
+        for (const kind of ['stasis', ...consumers.some(isBuild) ? ['stasis-build'] : [], ...built ? [] : ['stasis-runtime']]) {
+          const { versions, at } = kinds[kind]
+          versions.add(key)
+          for (const usedIn of lockfiles) (at.get(usedIn) ?? at.set(usedIn, new Set()).get(usedIn)).add(key)
+        }
       }
     }
-    const [runtime, build] = [reach.kinds['stasis-runtime'], reach.kinds['stasis-build']]
-    reach.split = runtime.size > 0 && [...build].some(key => !runtime.has(key))
-    return reach
+    return { kinds, split: alone.size === 2 }
   }
 
   // How many configs: in all, built, still to be built (`meanwhile` those
@@ -1089,13 +1089,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (told.development.size > 0) kinds.development.push(kindOf(told.development, true))
       // Each Stasis kind's where its builds install one of its versions, each
       // told of the lockfiles it is built from (builtFrom).
-      for (const [kind, reached] of Object.entries(reach.kinds)) {
+      for (const [kind, { versions: reached, at }] of Object.entries(reach.kinds)) {
         const built = versions.filter(version => reached.has(versionKey({ name: row.name, version })))
         if (built.length === 0) continue
         const stasis = new Map()
         for (const version of built) {
           const locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
-          for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), reach)) tell(stasis, usedIn, version)
+          for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), at)) tell(stasis, usedIn, version)
         }
         kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built) })
       }
