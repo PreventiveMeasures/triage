@@ -11,8 +11,8 @@ import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
 import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PendingAudit, type ToldAudit, auditAgain, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
-import { type DependabotAlertRow, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
-  type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
+import { type DependabotAlertRow, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
+  type ScanReads, type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
 import { STASIS_AGAIN_MS, type StasisBuild, type StasisReach, stasisReach } from './repository-risk-stasis.ts'
 import { type Turn, assessingTurn } from './repository-risk-turn.ts'
@@ -29,7 +29,7 @@ export { SCAN_READ_KEPT_MS } from './repository-risk-read.ts'
 // locks them too.
 export interface RepositoryRiskRepo { repoId: number; fullName: string; paths?: readonly string[] }
 
-interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource, AssessingSource {
+interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource, AssessingSource, ScanReads {
   repos(): Promise<R[]>
   // Opened to read, or `archived` where GitHub has it so, read no further.
   open(repo: R): Promise<OpenedRepository | { archived: true }>
@@ -37,10 +37,6 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   teamScoped(name: string): Promise<boolean>
   // Kept beyond this instance (npm-kept.ts riskLineStore).
   risks?: KeptStore<RiskLine>
-  // Kept beyond this instance (npm-kept.ts scanReadStore), so a scan answered in
-  // parts goes on from where the last stopped on whichever instance answers.
-  listings?: KeptStore<ListedLockfile[]>
-  lockfiles?: KeptStore<LockfileRead>
   // The repositories earlier parts told whole: the next part tells none of them
   // again nor asks GitHub of them, but looks up their kept lockfiles' packages.
   progress?: { read(): Promise<{ at: number; value: ScanProgress } | null>; write(progress: ScanProgress): Promise<void> } | undefined
@@ -49,8 +45,7 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   downloads?: DownloadsSource
   // GitHub as references are resolved with; none without it.
   actions?: ActionsSource
-  // Where Actions' files read and references resolved are kept.
-  actionFiles?: KeptStore<WorkflowsRead>
+  // Where references resolved are kept.
   actionLines?: KeptStore<ActionLine>
   // What Stasis has made of a pending build, as known now, asking GitHub nothing;
   // none watched without it.

@@ -1,12 +1,14 @@
 // A repository as a risk scan reads it at its default branch's head: npm-ecosystem
-// lockfiles, Dependabot alerts (never kept), Actions and Stasis reach. Listings and
-// Actions' files are kept by commit, lockfiles by blob, so GitHub is asked little else.
+// lockfiles, Dependabot alerts (never kept), Actions and Stasis reach. Listings,
+// Actions' files and what is read beside a lockfile are kept by commit, lockfiles
+// by blob, so GitHub is asked little else.
 import { createHash } from 'node:crypto'
 import type { LockfileFormat, RepoLockfile } from '@preventive/upstream/github.js'
+import { GithubApiError } from './github-errors.ts'
 import type { AlertsRead } from './dependabot-access.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { npmMalwareAdvisory } from '../risk/index.js'
-import { type LockedPackage, isTestFixture, lockedPackages, yarnConfig, yarnManifests } from './locked-packages.ts'
+import { type LockedPackage, type YarnConfig, type YarnManifests, isTestFixture, lockedPackages, yarnConfig, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { inTurns } from './queue.ts'
@@ -80,10 +82,13 @@ export interface OpenedRepository {
   stasis?(config: string): Promise<RiskStasisRead>
 }
 
+// Kept beyond this instance (npm-kept.ts scanReadStore), so a scan answered in
+// parts goes on from where the last stopped on whichever instance answers.
+export interface ScanReads { listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>; lockfileKeys?: KeptStore<string>; actionFiles?: KeptStore<WorkflowsRead> }
+
 interface RepositoryReading<R extends RepositoryRiskRepo> {
-  source: { open(repo: R): Promise<OpenedRepository | { archived: true }>; listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>;
-    actionFiles?: KeptStore<WorkflowsRead> }
-  caches: { listings: Lru<ListedLockfile[]>; lockfiles: Lru<LockfileRead>; actionFiles: Lru<WorkflowsRead> }
+  source: ScanReads & { open(repo: R): Promise<OpenedRepository | { archived: true }> }
+  caches: { listings: Lru<ListedLockfile[]>; lockfiles: Lru<LockfileRead>; lockfileKeys: Lru<string>; actionFiles: Lru<WorkflowsRead> }
   signal: AbortSignal
 }
 
@@ -121,17 +126,24 @@ async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key:
 }
 
 // Kept by `sha`, which covers the reader and, for a yarn.lock, the files read
-// beside it.
+// beside it; that one by commit too, so a commit read again asks GitHub for none
+// of those, unless GitHub failed to give one.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
   { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const
   if (!READ_FORMATS.has(format)) return { sha, line: { ...at, error: 'unsupported-format' } }
   try {
-    const [manifests, yarnrc] = format === 'yarn'
-      ? await Promise.all([yarnManifests(path, file => opened.file(file), opened.files), yarnConfig(path, file => opened.file(file), opened.files)]) : [null, null]
-    const beside = manifests || yarnrc ? `+${createHash('sha256').update(JSON.stringify([manifests, yarnrc])).digest('hex').slice(0, 16)}` : ''
-    const kept = `${sha}@${LOCKFILE_READER}${beside}`
+    let failed = false
+    const file = (name: string) => opened.file(name).catch((error: unknown) => { failed ||= !(error instanceof GithubApiError && error.status === 404); throw error })
+    const files = opened.files && (() => opened.files!().catch((error: unknown) => { failed = true; throw error }))
+    let read: Promise<[YarnManifests | null, YarnConfig | null]> | undefined
+    const beside = () => read ??= Promise.all([yarnManifests(path, file, files), yarnConfig(path, file, files)])
+    const kept = format === 'yarn' ? await keptRead(caches.lockfileKeys, source.lockfileKeys, `${repo}@${opened.commit}\0${path}\0${LOCKFILE_READER}`, async () => {
+      const [manifests, yarnrc] = await beside()
+      return `${sha}@${LOCKFILE_READER}${manifests || yarnrc ? `+${createHash('sha256').update(JSON.stringify([manifests, yarnrc])).digest('hex').slice(0, 16)}` : ''}`
+    }, () => !failed) : `${sha}@${LOCKFILE_READER}`
     return { sha: kept, line: { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
+      const [manifests, yarnrc] = format === 'yarn' ? await beside() : [null, null]
       const text = await opened.file(path)
       try { return { packages: lockedPackages(format, text, { manifests, yarnrc }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
