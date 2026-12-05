@@ -213,6 +213,10 @@ test('a row with a tooltip of its own tells its lines there, its element none of
   pending[0].tell({ name: 'other', version: '1.0.0', otherVersion: '(empty)', additions: 1, deletions: 0 })
   pending[0].tell({ name: 'row', version: '2.0.0', otherVersion: '1.0.0', additions: 1234, deletions: 2, best: { additions: 30, deletions: 1 }, binary: true })
   assert.deepEqual(drawn, ['row'], 'drawn again as its own is read alone')
+  const told = []
+  tip.dispatchEvent = event => told.push([event.type, event.bubbles])
+  tip.updated()
+  assert.deepEqual(told, [['tooltip-content-change', true]], 'which tells its tooltip to place itself again')
   const text = templateText(tip.render())
   assert.match(text, new RegExp(String.raw`<span class="compare-tip-label">Against</span><span>1\.0\.0</span>\s*` +
     String.raw`<span class="compare-tip-label">To review</span><span><span class="is-added">\+30</span> <span class="is-deleted">−1</span></span>\s*` +

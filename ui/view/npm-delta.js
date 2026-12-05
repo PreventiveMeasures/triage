@@ -169,8 +169,9 @@ function deltaSection(entry, against) {
 
 // `<npm-delta-tip>`: a delta's lines in the tooltip of the row showing them
 // (`of`: what its <npm-delta> is given), drawn on the spot as the tooltip
-// shows it, so it measures them, and again as they are read while it does.
-// Its parts join the tooltip's own (`display: contents`).
+// shows it, so it measures them, and again as they are read while it does,
+// which tells the tooltip to place itself again by its new size. Its parts
+// join the tooltip's own (`display: contents`).
 class NpmDeltaTipElement extends LitElement {
   static properties = { of: { attribute: false } }
 
@@ -197,6 +198,8 @@ class NpmDeltaTipElement extends LitElement {
     const of = deltaOf(this.of)
     return deltaSection(deltaRead(of), againstOf(of))
   }
+
+  updated() { this.dispatchEvent(new Event('tooltip-content-change', { bubbles: true })) }
 }
 
 if (!customElements.get('npm-delta-tip')) customElements.define('npm-delta-tip', NpmDeltaTipElement)
