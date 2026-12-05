@@ -33,8 +33,7 @@ const SERVERLESS_SCHEDULE_BUDGET_MS = 270_000
 // Older team catalog summaries are dropped; one still asked for is worked out again.
 const TEAM_APP_SUMMARY_KEPT_MS = 30 * 86_400_000
 
-// Runs asked for (the cron's) and automatic ones, past SCHEDULE_CHECK_MS since
-// the last, or SCHEDULE_FOLLOW_MS where it left targets queued or failed.
+// Runs asked for (the cron's) and automatic ones; `signal` stops both.
 function scanScheduleRuns(deps: ManagedHttpDeps, signal: AbortSignal) {
   const { config, db, track, isShuttingDown } = deps
   const runner = scanScheduleRunner({ db, runTarget: scheduledTargetRunner(deps), signal })
@@ -56,8 +55,11 @@ function scanScheduleRuns(deps: ManagedHttpDeps, signal: AbortSignal) {
     try { await runScanSchedules() } catch (err) { console.warn('managed: scan schedules failed:', err) }
   }
   // Serverless has no timer: its runs come behind traffic and from the cron.
-  const timer = config.serverless ? null : setInterval(() => { void automaticScanSchedules() }, SCHEDULE_FOLLOW_MS)
-  return { runScanSchedules, automaticScanSchedules, stopTimer: () => { if (timer) clearInterval(timer) } }
+  if (!config.serverless) {
+    const timer = setInterval(() => { void automaticScanSchedules() }, SCHEDULE_FOLLOW_MS)
+    signal.addEventListener('abort', () => { clearInterval(timer) }, { once: true })
+  }
+  return { runScanSchedules, automaticScanSchedules }
 }
 
 // Returns how many expired sessions were removed.
@@ -106,7 +108,7 @@ async function assembleManagedApp(config: ManagedConfig, { ui = true, ...options
   const routeRequest = createManagedRequestHandler(deps)
   let cleanup: Promise<void> | undefined, nextCleanupAt = 0
   const maintenance = new AbortController()
-  const { runScanSchedules, automaticScanSchedules, stopTimer } = scanScheduleRuns(deps, maintenance.signal)
+  const { runScanSchedules, automaticScanSchedules } = scanScheduleRuns(deps, maintenance.signal)
   function reap(automatic = false): Promise<void> {
     if (cleanup) return cleanup
     if (isShuttingDown()) return Promise.resolve()
@@ -161,7 +163,6 @@ async function assembleManagedApp(config: ManagedConfig, { ui = true, ...options
     shuttingDown = true
     maintenance.abort()
     if (gcTimer) clearInterval(gcTimer)
-    stopTimer()
   }
 
   async function close(): Promise<void> {

@@ -201,23 +201,19 @@ export function workerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, 
 // Parsing repositories and compressing bundles stays off the HTTP event loop.
 // Cap concurrent builds, terminate disconnected/timed-out work, and share no
 // credentials or mutable Stasis state between requests.
-export function buildRepositoryBundle(userId: string, request: BuildRequest, signal: AbortSignal): Promise<BuiltBundle> {
-  return buildBundle(userId, request, signal, false)
-}
-
-function buildBundle(owner: string, request: BuildRequest, signal: AbortSignal, background: boolean): Promise<BuiltBundle> {
-  const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, directory: request.input.directory, entryCount: request.input.entries.length,
-    ...background ? { background } : {} }
+export function buildRepositoryBundle(owner: string, request: BuildRequest, signal: AbortSignal): Promise<BuiltBundle> {
+  const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, directory: request.input.directory, entryCount: request.input.entries.length }
   const asked = { ...request, instanceDir: INSTANCE_DIR }
   return runBuild<BuiltBundle & { bytes: Uint8Array }, BuiltBundle>(owner, asked, context, signal, message => {
     // A view of the bytes the worker handed over, not a copy of them.
     const { bytes } = message
     return { value: { bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), directory: message.directory, filename: message.filename }, logged: { byteSize: bytes.length } }
-  }, background)
+  })
 }
 
 // Built behind no request in the one slot: it yields to a requested build
 // (`build-yielded`) and is refused while another holds it (`build-busy`), to be built later.
+export const deferredBuild = (error: unknown) => error instanceof BundleBuildError && (error.code === 'build-busy' || error.code === 'build-yielded')
 async function inBackground<T>(db: BundleBuildLeaseStore, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   if (behind || active.size >= MAX_ACTIVE_BUILDS) throw new BundleBuildError(429, 'build-busy')
   const yielding = new AbortController()
@@ -236,12 +232,12 @@ export function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: Lock
   const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, config: request.input.config, branch: request.input.branch, lockfileOnly: true }
   const asked = { ...request, instanceDir: INSTANCE_DIR, lockfileOnly: true }
   return inBackground(db, signal, leased => runBuild<{ dependencies: StasisReached[] }, StasisReached[]>(
-    BACKGROUND_BUILDER, asked, context, leased, ({ dependencies }) => ({ value: dependencies, logged: { dependencies: dependencies.length } }), true))
+    BACKGROUND_BUILDER, asked, context, leased, ({ dependencies }) => ({ value: dependencies, logged: { dependencies: dependencies.length } })))
 }
 
 // For a scan schedule (scan-schedule-runner.ts).
 export function buildScheduledBundle(db: BundleBuildLeaseStore, request: BuildRequest, signal: AbortSignal): Promise<BuiltBundle> {
-  return inBackground(db, signal, leased => buildBundle(BACKGROUND_BUILDER, request, leased, true))
+  return inBackground(db, signal, leased => buildRepositoryBundle(BACKGROUND_BUILDER, request, leased))
 }
 
 // What a build's worker told last, by its type: its progress, memory or a
@@ -251,10 +247,10 @@ type WorkerMessage<M> = M & { type?: string; stage?: BundleBuildStage; error?: s
 
 // `built` reads the result, and what the log keeps of it, from the last message.
 async function runBuild<M, T>(owner: string, request: { token: string | null }, about: Record<string, unknown>, signal: AbortSignal,
-  built: (message: M) => { value: T; logged: Record<string, unknown> }, background = false): Promise<T> {
+  built: (message: M) => { value: T; logged: Record<string, unknown> }): Promise<T> {
   const { token } = request
   // One asked for takes the slot of one running behind no request, where its lease didn't already.
-  if (!background && behind) await yielded()
+  if (owner !== BACKGROUND_BUILDER && behind) await yielded()
   if (active.has(owner) || active.size >= MAX_ACTIVE_BUILDS) throw new BundleBuildError(429, 'build-busy')
   signal.throwIfAborted()
   active.add(owner)

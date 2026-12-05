@@ -28,6 +28,23 @@ export async function scheduleUsers(db) {
   return users
 }
 
+export const head = 'a'.repeat(40)
+// GitHub as org/repo1, public, its default branch at `head`, as it is read of:
+// `route` answers any other read (else 404). What was asked.
+export function github(t, route = () => null) {
+  const asked = []
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url)
+    asked.push(`${url.pathname}${url.search}`)
+    if (url.pathname === '/repos/org/repo1') return Promise.resolve(Response.json({ id: 1, full_name: 'org/repo1', private: false, visibility: 'public', default_branch: 'main' }))
+    if (url.pathname === '/graphql' && JSON.parse(init.body).query.includes('defaultBranchRef')) {
+      return Promise.resolve(Response.json({ data: { repository: { defaultBranchRef: { target: { oid: head } } } } }))
+    }
+    return Promise.resolve(route(url) ?? Response.json({ message: 'Not Found' }, { status: 404 }))
+  })
+  return asked
+}
+
 export async function checkScanSchedules(db) {
   const users = await scheduleUsers(db)
   const now = Date.parse('2026-12-05T11:30:00Z')
@@ -91,8 +108,7 @@ export async function checkScanSchedules(db) {
 }
 
 const due = Date.parse('2026-12-06T06:00:00Z')
-const head = 'a'.repeat(40)
-const built = commit => ({ state: 'built', commit, error: null, scanStatus: 'unsupported' })
+const built = { state: 'built', commit: head, error: null, scanStatus: 'unsupported' }
 const resultsOf = async (db, sid, id) => Object.fromEntries((await db.listScanSchedules(sid)).find(schedule => schedule.id === id).targets.map(target => [target.path, target.result]))
 
 // What the runner (scan-schedule-runner.ts) asks of the store: each due run
@@ -119,9 +135,9 @@ export async function checkScheduledRuns(db) {
   const second = await db.claimScheduledTarget(at, 'two', at + 1000, 3)
   assert.equal(second.path, 'web/stasis.lock.json')
   assert.equal(await db.claimScheduledTarget(at, 'three', at + 1000, 3), null, 'each taken')
-  assert.equal(await db.finishScheduledTarget({ ...first, claim: 'two' }, built(head), at), false, 'another\'s claim finishes none')
-  assert.equal(await db.finishScheduledTarget(first, built(head), at + 500), true)
-  assert.equal(await db.finishScheduledTarget(first, built(head), at + 500), false, 'nor finishes it twice')
+  assert.equal(await db.finishScheduledTarget({ ...first, claim: 'two' }, built, at), false, 'another\'s claim finishes none')
+  assert.equal(await db.finishScheduledTarget(first, built, at + 500), true)
+  assert.equal(await db.finishScheduledTarget(first, built, at + 500), false, 'nor finishes it twice')
   assert.equal(await db.finishScheduledTarget(second, null, at + 500), true, 'its build slot another\'s: queued again')
   const again = await db.claimScheduledTarget(at + 600, 'four', at + 1600, 3)
   assert.deepEqual([again.path, again.claim], ['web/stasis.lock.json', 'four'])
@@ -131,7 +147,7 @@ export async function checkScheduledRuns(db) {
   // A runner that never finishes (one whose build ended its process) has its
   // target taken again once its claim lapses, and given up on its third try.
   assert.equal((await db.claimScheduledTarget(at + 1600, 'five', at + 2600, 3)).claim, 'five')
-  assert.equal(await db.finishScheduledTarget(again, built(head), at + 1700), false, 'a lapsed claim finishes none')
+  assert.equal(await db.finishScheduledTarget(again, built, at + 1700), false, 'a lapsed claim finishes none')
   assert.equal(await db.claimScheduledTarget(at + 2600, 'six', at + 3600, 2), null, 'tried twice already')
   assert.deepEqual((await resultsOf(db, users.admin.sid, mine.id))['web/stasis.lock.json'],
     { state: 'failed', runAt: due, at: at + 2600, commit: null, error: 'gave-up', scanStatus: null })

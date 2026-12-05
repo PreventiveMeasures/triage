@@ -44,6 +44,26 @@ test('top-level cleanup calls every enabled mode and only matches the exact rout
   }
 })
 
+test('each other scheduled job is at /api/cron/<name>, gated as cleanup is, and tells what it did', async t => {
+  t.mock.method(console, 'error', () => {})
+  const calls = []
+  let fail = false
+  const handler = withReap(() => { calls.push('next') }, {}, { secret: 'secret' },
+    { 'scan-schedules': () => { calls.push('job'); return fail ? Promise.reject(new Error('down')) : Promise.resolve({ queued: 1 }) } })
+  const refused = response()
+  await handler(request('GET', 'Bearer wrong', '/api/cron/scan-schedules'), refused)
+  assert.equal(refused.status, 401)
+  const ran = response()
+  await handler(request('GET', 'Bearer secret', '/api/cron/scan-schedules?x=1'), ran)
+  assert.deepEqual([ran.status, { ...ran.body, ms: 0 }], [200, { ok: true, queued: 1, ms: 0 }])
+  await handler(request('GET', 'Bearer secret', '/api/cron/other'), response())
+  fail = true
+  const failed = response()
+  await handler(request('GET', 'Bearer secret', '/api/cron/scan-schedules'), failed)
+  assert.deepEqual([failed.status, failed.body], [500, { error: 'scan-schedules-failed' }])
+  assert.deepEqual(calls, ['job', 'next', 'job'])
+})
+
 test('a failed mode does not skip or outlive the other cleanup', async t => {
   t.mock.method(console, 'error', () => {})
   const pending = Promise.withResolvers(), started = Promise.withResolvers()

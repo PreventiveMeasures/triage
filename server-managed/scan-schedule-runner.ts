@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BUNDLE_BUILD_TIMEOUT_MS } from './bundle-build-leases.ts'
-import type { ScanScheduleStore, ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
+import type { ScheduledOutcome, ScheduledRunStore, ScheduledTarget } from './scan-schedules.ts'
 
 // Each due schedule's targets are queued once, then built one at a time, each
 // by whichever runner takes it, so a run outlasting one invocation goes on in the next.
@@ -20,12 +20,11 @@ export const submitScheduledScans: (bundleId: string, target: ScheduledTarget) =
 // to be queued again.
 export type RunScheduledTarget = (target: ScheduledTarget, signal: AbortSignal) => Promise<ScheduledOutcome | null>
 
-type Finished = ScheduledOutcome['state']
 // `more`: it stopped with targets perhaps still queued, so the next run should come soon.
-export type ScheduleRun = { queued: number; more: boolean } & Record<Finished, number>
+export type ScheduleRun = { queued: number; more: boolean } & Record<ScheduledOutcome['state'], number>
 
 interface RunnerOptions {
-  db: Pick<ScanScheduleStore, 'queueDueScanSchedules' | 'claimScheduledTarget' | 'finishScheduledTarget'>
+  db: ScheduledRunStore
   runTarget: RunScheduledTarget
   signal: AbortSignal
   now?: () => number

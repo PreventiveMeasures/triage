@@ -69,7 +69,7 @@ The managed Advisories tab's Validate button opens the same setup in Dependency 
 
 The Schedules tab lists the reader's scan schedules.
 Each row shows the schedule's cadence, its lockfiles and scans, and its next run in the reader's time zone.
-Once it has run, a row also shows its last run's counts (waiting, building, built, unchanged, skipped, failed), with each lockfile's result in a tooltip (`resultLabel` in `schedule-format.js`).
+Once it has run, a row also shows its last run's counts, with each lockfile's result in a tooltip (`resultLabel` in `schedule-format.js`).
 A schedule someone else owns also shows its owner.
 Rows have Pause or Resume and Delete; Edit appears only on the owner's own schedules.
 

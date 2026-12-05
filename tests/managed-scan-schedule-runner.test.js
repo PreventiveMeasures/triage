@@ -7,7 +7,6 @@ import { mock, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import * as builder from '../server-managed/bundle-build.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from '../server-managed/bundle-build-leases.ts'
-import { createCronHandler, withReap } from '../server-common/reap.ts'
 
 let build
 mock.module('../server-managed/bundle-build.ts', { namedExports: { ...builder, buildScheduledBundle: (...args) => build(...args) } })
@@ -15,9 +14,8 @@ mock.module('../server-managed/bundle-build.ts', { namedExports: { ...builder, b
 const { scheduledTargetRunner } = await import('../server-managed/http.ts')
 const { scanScheduleRunner } = await import('../server-managed/scan-schedule-runner.ts')
 const { config, memoryStore } = await import('./_managed-mutation-safety.js')
-const { scheduleInput, scheduleUsers } = await import('./_managed-scan-schedules.js')
+const { github, head, scheduleInput, scheduleUsers } = await import('./_managed-scan-schedules.js')
 
-const head = 'a'.repeat(40)
 const due = Date.parse('2026-12-06T06:00:00Z')
 const DAY = 86_400_000
 const blob = text => ({ encoding: 'base64', content: Buffer.from(text).toString('base64'), size: Buffer.byteLength(text) })
@@ -29,29 +27,20 @@ const TREE = {
   libs: { 'package.json': null },
 }
 
-// GitHub as org/repo1, public, is read of it; what was asked.
-function github(t) {
-  const asked = []
-  const configs = new Map(Object.values(TREE).map((files, n) => [String(n).padStart(40, 'c'), JSON.stringify({ entries: files['stasis.config.json'] })]))
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    asked.push(`${url.pathname}${url.search}`)
-    if (url.pathname === '/repos/org/repo1') return Promise.resolve(Response.json({ id: 1, full_name: 'org/repo1', private: false, visibility: 'public', default_branch: 'main' }))
-    if (url.pathname === '/graphql' && JSON.parse(init.body).query.includes('defaultBranchRef')) {
-      return Promise.resolve(Response.json({ data: { repository: { defaultBranchRef: { target: { oid: head } } } } }))
-    }
-    const contents = /^\/repos\/org\/repo1\/contents\/(.*)$/u.exec(url.pathname)
-    if (contents && url.searchParams.get('ref') === head && Object.hasOwn(TREE, contents[1])) {
-      const directory = contents[1]
-      return Promise.resolve(Response.json(Object.keys(TREE[directory]).map(name => ({ name, path: directory ? `${directory}/${name}` : name, type: 'file', size: 10,
-        sha: name === 'stasis.config.json' ? String(Object.keys(TREE).indexOf(directory)).padStart(40, 'c') : 'b'.repeat(40) }))))
-    }
-    const configBlob = /^\/repos\/org\/repo1\/git\/blobs\/(c+\d)$/u.exec(url.pathname)
-    if (configBlob && configs.has(configBlob[1])) return Promise.resolve(Response.json(blob(configs.get(configBlob[1]))))
-    if (url.pathname === '/repos/org/repo1/commits') return Promise.resolve(Response.json([{ sha: head, author: null, commit: { message: 'Built', author: { name: 'B', date: '2026-12-01T00:00:00Z' } } }]))
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-  })
-  return asked
+// Each config blob's id, by its directory.
+const configSha = directory => String(Object.keys(TREE).indexOf(directory)).padStart(40, 'c')
+// TREE's directories at `head`, their configs and the head's commit.
+function repository(url) {
+  const contents = /^\/repos\/org\/repo1\/contents\/(.*)$/u.exec(url.pathname)
+  if (contents && url.searchParams.get('ref') === head && Object.hasOwn(TREE, contents[1])) {
+    const directory = contents[1]
+    return Response.json(Object.keys(TREE[directory]).map(name => ({ name, path: directory ? `${directory}/${name}` : name, type: 'file', size: 10,
+      sha: name === 'stasis.config.json' ? configSha(directory) : 'b'.repeat(40) })))
+  }
+  const configDirectory = Object.keys(TREE).find(directory => url.pathname === `/repos/org/repo1/git/blobs/${configSha(directory)}`)
+  if (configDirectory !== undefined) return Response.json(blob(JSON.stringify({ entries: TREE[configDirectory]['stasis.config.json'] })))
+  if (url.pathname === '/repos/org/repo1/commits') return Response.json([{ sha: head, author: null, commit: { message: 'Built', author: { name: 'B', date: '2026-12-01T00:00:00Z' } } }])
+  return null
 }
 
 // Each user with a GitHub token; a runner whose clock is `clock.now`, its builds
@@ -61,7 +50,7 @@ async function fixture(t) {
   t.after(() => db.close())
   const users = await scheduleUsers(db)
   for (const user of Object.values(users)) await db.setUserTokens(user.userId, { accessToken: `token-${user.userId}`, refreshToken: null, expiresAt: null })
-  github(t)
+  github(t, repository)
   const bundleStore = memoryStore()
   const deps = { config: { ...config, maxBundleBytes: 1_000_000 }, db, bundleStore, isShuttingDown: () => false, track() {} }
   const builds = []
@@ -191,30 +180,4 @@ test('one run at a time: a runner asked again meanwhile answers with the run und
   stopping.abort()
   const stopped = scanScheduleRunner({ db: { ...db, queueDueScanSchedules: () => Promise.resolve(3) }, runTarget: () => Promise.reject(new Error('no target')), signal: stopping.signal })
   assert.deepEqual(await stopped.run(), counts({ queued: 3 }), 'a stopping server queues what is due, and takes none')
-})
-
-test('the scan schedules cron is GET with the cron secret, as /api/reap is, and tells what the run did', async t => {
-  t.mock.method(console, 'error', () => {})
-  let fail = false, stopping = false
-  const handler = withReap((_req, res) => { res.end('next') }, {}, { secret: 'secret', isShuttingDown: () => stopping },
-    { 'scan-schedules': () => fail ? Promise.reject(new Error('down')) : Promise.resolve(counts({ queued: 1, built: 1 })) })
-  const ask = async (url, authorization, method = 'GET') => {
-    const res = { statusCode: 0, headers: {}, writeHead(status, headers) { this.statusCode = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ url, method, headers: { authorization } }, res)
-    return res
-  }
-  assert.equal((await ask('/api/cron/scan-schedules', 'Bearer wrong')).statusCode, 401)
-  assert.equal((await ask('/api/cron/scan-schedules', undefined)).statusCode, 401)
-  assert.equal((await ask('/api/cron/scan-schedules', 'Bearer secret', 'POST')).statusCode, 405)
-  const ran = await ask('/api/cron/scan-schedules?x=1', 'Bearer secret')
-  assert.deepEqual([ran.statusCode, ran.headers['cache-control']], [200, 'no-store'])
-  assert.deepEqual({ ...JSON.parse(ran.body), ms: 0 }, { ok: true, ...counts({ queued: 1, built: 1 }), ms: 0 })
-  assert.equal((await ask('/api/cron/other', 'Bearer secret')).body, 'next', 'other paths are the app\'s')
-  fail = true
-  assert.deepEqual(JSON.parse((await ask('/api/cron/scan-schedules', 'Bearer secret')).body), { error: 'scan-schedules-failed' })
-  stopping = true
-  assert.equal((await ask('/api/cron/scan-schedules', 'Bearer secret')).statusCode, 503)
-  const unset = { status: 0, writeHead(status) { this.status = status }, end() {} }
-  await createCronHandler(() => Promise.resolve({}), 'job', { secret: '' })({ headers: { authorization: 'Bearer ' }, method: 'GET' }, unset)
-  assert.equal(unset.status, 401, 'with no secret set, every call refused')
 })

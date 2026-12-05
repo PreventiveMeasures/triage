@@ -57,8 +57,7 @@ Failures are logged without failing the request.
 This automatic path needs neither `/api/reap` nor `CRON_SECRET`.
 The authenticated cron is still useful when there is no traffic.
 
-Due [scan schedules](../doc/bundles.md#runs) run the same way: behind ordinary requests at most every 5 minutes per instance, a minute after a run that left lockfiles queued, and at the hourly `GET /api/cron/scan-schedules`.
-A run stops starting builds once one could no longer finish within 270 seconds, and later runs take the lockfiles it left.
+Due [scan schedules](../doc/bundles.md#runs) run the same way, besides the hourly `GET /api/cron/scan-schedules`.
 Vercel's Hobby plan allows crons once a day at most and refuses an hourly one when deploying: there, remove that cron from `vercel.managed.json`, and schedules run behind traffic alone.
 
 Use `DATABASE_URL` for a shared database, or `MANAGED_DATABASE_URL` for a managed-specific database.

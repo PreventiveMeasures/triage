@@ -259,8 +259,10 @@ const RESULT_KEY = 'schedule_id = ? AND repo_id = ? AND path = ?'
 type ClaimRow = { scheduleId: string; repoId: number; path: string; attempts: number; builtCommit: string | null
   ownerId: string; ownerLogin: string; onlyChanged: number; scans: string }
 
+export type ScheduledRunStore = Pick<ScanScheduleStore, 'queueDueScanSchedules' | 'claimScheduledTarget' | 'finishScheduledTarget'>
+
 // A slot missed while no runner ran is run once, not once per slot missed.
-function scheduledRunMethods(db: ManagedSql): Pick<ScanScheduleStore, 'queueDueScanSchedules' | 'claimScheduledTarget' | 'finishScheduledTarget'> {
+function scheduledRunMethods(db: ManagedSql): ScheduledRunStore {
   return {
     async queueDueScanSchedules(now) {
       const due = await db.prepare(`SELECT id, cadence, next_run_at AS nextRunAt FROM managed_scan_schedule

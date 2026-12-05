@@ -97,7 +97,7 @@ import { hashToken, randomToken, safeEqual } from './crypto.ts'
 import { canDeleteComment, parseCommentBody } from '../common/managed/comments.ts'
 import { ManagedMutationError, reportReferenceSnapshot } from './management.ts'
 import { confirmedDefaultOffered, readConfirmedOffered, withConfirmedOffered } from './report-opening.ts'
-import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, buildScheduledBundle, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
+import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, buildScheduledBundle, deferredBuild, parseBundleBuild, withBundleBuildLease } from './bundle-build.ts'
 import { type RunScheduledTarget, submitScheduledScans } from './scan-schedule-runner.ts'
 import type { ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
 import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmListedVersions, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmPackument, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
@@ -2472,11 +2472,6 @@ async function handleScanSchedules(req: IncomingMessage, res: ServerResponse, de
   sendJson(res, id ? 200 : 201, await deps.db.saveScanSchedule(s.session.id, id ?? null, parsed.schedule, Date.now()))
 }
 
-// The builds a schedule's run is waiting on another's slot for, or a stopping server's.
-const SCHEDULED_LATER = new Set(['build-busy', 'build-yielded', 'build-cancelled'])
-// What GitHub answers where the owner can no longer read the repository.
-const GITHUB_REFUSED = new Set([401, 403, 404])
-
 // A target built behind no request, as handleCreateBundle builds one: with the
 // entries its stasis.config.json lists, at the default branch head, with the
 // owner's own GitHub access. The owner's access is checked as saving checks it,
@@ -2485,10 +2480,11 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
   return async (target, signal) => {
     let commit: string | null = null
     const ended = (state: ScheduledOutcome['state'], error: string | null): ScheduledOutcome => ({ state, commit, error, scanStatus: null })
+    const directory = lockfileDirectory(target.path)
     const authorize = async () => {
       const owner = await deps.db.getUser(target.owner.id)
       if (!owner || !roleAtLeast(owner.role, 'manage')) return { refused: 'owner-role' as const }
-      const access = repositoryAccessIn(await repositoryGrants(deps, owner), target.repoId, lockfileDirectory(target.path))
+      const access = repositoryAccessIn(await repositoryGrants(deps, owner), target.repoId, directory)
       if (!access) return { refused: 'no-repository' as const }
       if (access.virtualEntries !== null) return { refused: 'target-scope' as const }
       return { refused: null, admin: owner.role === 'admin', repo: access.repo, scopes: access.scopes }
@@ -2502,7 +2498,6 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
       if (!commit) return ended('failed', 'no-head')
       if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
-      const directory = lockfileDirectory(target.path)
       const head = commit
       const listing = await keptListings(deps, target.repoId)(head, directory, () => reader.directory(directory, head))
       if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
@@ -2525,10 +2520,11 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       const bundleId = await keepScheduledBundle(deps, target, current.admin, built, input.conditions)
       return { state: 'built', commit, error: null, scanStatus: await submitScheduledScans(bundleId, target) }
     } catch (error) {
-      if (signal.aborted || (error instanceof BundleBuildError && SCHEDULED_LATER.has(error.code))) return null
+      // Not run now where its slot was another's, or the server is stopping.
+      if (signal.aborted || deferredBuild(error)) return null
       if (error instanceof BundleBuildError) return ended('failed', error.code)
       if (error instanceof ManagedMutationError) return ended('skipped', error.message)
-      if (error instanceof GithubApiError) return ended(GITHUB_REFUSED.has(error.status) ? 'skipped' : 'failed', error.message)
+      if (error instanceof GithubApiError) return ended(refusedRead(error) ? 'skipped' : 'failed', error.message)
       throw error
     }
   }
