@@ -954,6 +954,8 @@ async function handleRepositoryDependencyReview(req: IncomingMessage, res: Serve
   }
   if (since !== null && deps.reviewedDependencies) { sendJson(res, 400, { error: 'since-unsupported' }); return }
   const repo = (await deps.db.listAllRepos()).find(row => row.repoId === repoId)
+  // A caller can hold the body open while their admin access is revoked.
+  if (await readAdminSession(res, deps, cookie) == null) return
   const setting = repo ? await deps.db.setRepoDependencyReview(repoId, { enabled, required, ...deps.reviewedDependencies ? {} : { since: since as string | null },
     ...lockfiles ? { lockfiles } : {} }) : null
   if (!repo || !setting) { sendJson(res, 404, { error: 'no-repository' }); return }
