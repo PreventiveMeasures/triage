@@ -73,7 +73,7 @@ test('a session loaded within one second never paints the login prompt', t => {
   t.mock.timers.tick(999)
   assert.equal(managedText(), '')
   updateManagedLanding({ ...pending, session, sessionPending: false })
-  assert.match(managedText(), /Your team's findings/u)
+  assert.match(managedText(), /<h1 class="sr-only">Team findings<\/h1>/u)
   t.mock.timers.tick(2000)
   assert.doesNotMatch(managedText(), /Continue with GitHub/u)
 })
@@ -99,9 +99,9 @@ test('slow teams share the session deadline instead of adding another second', t
   t.mock.timers.tick(249)
   assert.equal(managedText(), '')
   t.mock.timers.tick(1)
-  assert.match(managedText(), /Your team's findings/u)
+  assert.match(managedText(), /<h1 class="sr-only">Team findings<\/h1>/u)
   updateManagedLanding({ ...loadingTeams })
-  assert.match(managedText(), /Your team's findings/u, 'repaints preserve the elapsed deadline')
+  assert.match(managedText(), /<h1 class="sr-only">Team findings<\/h1>/u, 'repaints preserve the elapsed deadline')
   updateManagedLanding({ ...loadingTeams, teamsPending: false, teams: [team] })
   assert.match(managedText(), /Active team/u)
 })
@@ -128,7 +128,7 @@ test('an unresolved session shows login after one second, without resetting on r
   assert.match(managedText(), /Continue with GitHub/u)
   updateManagedLanding(loadingTeams)
   assert.doesNotMatch(managedText(), /Continue with GitHub/u)
-  assert.match(managedText(), /Your team's findings/u, 'slow session checks do not start a second grace period for teams')
+  assert.match(managedText(), /<h1 class="sr-only">Team findings<\/h1>/u, 'slow session checks do not start a second grace period for teams')
 })
 
 test('a confirmed anonymous session offers login immediately', t => {
@@ -260,7 +260,7 @@ test('managed landing links a team\'s tabs, its findings the main one, Dependenc
   assert.doesNotMatch(managedText(), /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /u)
 })
 
-test('managed landing counts each team\'s progress in its Findings button, each kind\'s done of its total, and all teams\' in its heading', () => {
+test('managed landing counts each team\'s progress in its Findings button, each kind\'s done of its total, and all teams\' atop it', () => {
   const progress = (inprogress, fixed, issues, pulls) => ({ inprogress, fixed, issues: { open: issues[0], closed: issues[1] }, pulls: { open: pulls[0], merged: pulls[1] } })
   const teams = [
     { id: 'busy', slug: 'busy', name: 'Busy', reports: ['a', 'b'] },
@@ -300,7 +300,8 @@ test('managed landing counts each team\'s progress in its Findings button, each 
   assert.match(managedText(), /<span>Findings<\/span>(?: <span class="n">[^<]*<\/span>)?<span class="managed-progress-item" data-kind=findings>/u,
     'its findings\' right after its name and count')
   assert.doesNotMatch(managedText(), /data-tooltip/u, 'no count has a tooltip')
-  assert.match(managedText(), /<div class="managed-landing-hero">(?:(?!<\/div>\s*<nav)[\s\S])*<div class="managed-progress-totals" role="group"/u, 'the totals sit in the heading')
+  assert.match(managedText(), /<h1 class="sr-only">Team findings<\/h1>\s*<div class="managed-progress-totals" role="group"[\s\S]*<nav class="managed-team-list"/u, 'the totals sit atop the landing, its heading told to a screen reader alone')
+  assert.doesNotMatch(managedText(), /drop-eyebrow|drop-prompt-intro|in focus/u, 'no motto')
   assert.doesNotMatch(managedText(), /<(?:a|button)[^>]*>(?:(?!<\/(?:a|button)>)[\s\S])*managed-progress-figure/u, 'no total is a button or a link')
   assert.deepEqual(figures(), [
     'findings: Findings 1,200 / 1,203 fixed · 3 in progress 99.8% (1,200 of 1,203 findings fixed, 3 in progress)',

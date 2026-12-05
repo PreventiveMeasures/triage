@@ -46,8 +46,8 @@ const progressItem = kind => html`<span class="managed-progress-item" data-kind=
 
 const teamProgressTemplate = progress => progress ? kindsOf(progress).filter(kind => kind.total > 0).map(progressItem) : nothing
 
-// All teams' progress in the landing's heading, each item once however many
-// teams share it.
+// All teams' progress atop the landing, each item once however many teams
+// share it.
 function progressTotalsTemplate(total) {
   if (!total) return nothing
   return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">${kindsOf(total).map(kind => html`
@@ -154,14 +154,8 @@ export function updateManagedLanding(options) {
       <p>Ask an administrator to grant access to this workspace.</p>
     </section>
   ` : html`
-    <div class="managed-landing-hero">
-      <p class="drop-eyebrow">Your security workspace</p>
-      <h1>Your team's findings, in focus.</h1>
-      <p class="drop-prompt-intro">${nonemptyTeams.length > 0
-        ? 'Review the security findings shared with your account and turn them into clear next steps.'
-        : 'Reports shared with your teams will appear here.'}</p>
-      ${nonemptyTeams.length > 0 ? progressTotalsTemplate(progress?.total) : nothing}
-    </div>
+    <h1 class="sr-only">Team findings</h1>
+    ${nonemptyTeams.length > 0 ? progressTotalsTemplate(progress?.total) : nothing}
     ${nonemptyTeams.length > 0 ? html`
       <nav class="managed-team-list" aria-label="Teams">
         ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session, progress?.teams.get(team.id)))}
