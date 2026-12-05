@@ -1,9 +1,3 @@
-// The first-use encryption nudge, before the first action creating local
-// data (a file drop, a new workspace), when the vault isn't enabled, the
-// browser has passkeys, and it hasn't asked before (a localStorage flag; the
-// sidebar's lock icon stays for a later enable). Accepted, setup runs and
-// migrates what is on disk, and the action then lands encrypted.
-
 import { isEncryptionEnabled, isPasskeyEnvironmentSupported } from '#client/index.js'
 import { openPasskeySetupDialog } from './lazy-dialogs.js'
 
@@ -16,16 +10,11 @@ function markPrompted() {
   try { localStorage.setItem(PROMPTED_KEY, '1') } catch {}
 }
 
-// Awaited before the action, so a chosen encryption covers its data. The
-// flag is set only on a settled answer — a Cancel, or a vault now enabled —
-// so a setup cancelled after accepting (or a failed ceremony) asks again:
-// one mis-click mustn't shut the prompt out for good.
+// Awaited before the first action creating local data, so a chosen
+// encryption covers it. The flag is set only on a settled answer, so a setup
+// cancelled after accepting (or a failed ceremony) asks again.
 export async function maybePromptFirstUse() {
-  if (isEncryptionEnabled()) return
-  if (!isPasskeyEnvironmentSupported()) return
-  if (alreadyPrompted()) return
-  // A native confirm, as the header toggle's disable is: the setup dialog
-  // explains the rest.
+  if (isEncryptionEnabled() || !isPasskeyEnvironmentSupported() || alreadyPrompted()) return
   const accept = confirm(
     'Encrypt your DeepView data with a passkey?\n\n'
     + 'Your triage notes, workspaces, and report files are stored on this device. '

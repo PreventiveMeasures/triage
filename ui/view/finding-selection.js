@@ -12,10 +12,8 @@ export function findingDetailGroup(groups, selection, previousFocusIndex = 0) {
   return viewMode === 'focus' ? groups[Math.min(previousFocusIndex, groups.length - 1)] ?? null : null
 }
 
-// The page's URL as it is shown: the open finding's, or else the page's.
-// A team's board names its repository and severity filters as well, when
-// they are all it is filtered by (filters.js linkedFilters); only Kanban,
-// as every other view is filtered by triage status too, which no link names.
+// The open finding's route, else the page's. Only Kanban's carries filters:
+// every other view also filters by triage status, which no link names.
 export function managedFindingSelectionRoute(group, state) {
   if (state.currentView !== 'findings') return null
   const base = managedRouteForIds({ view: 'findings', teamId: state.currentManagedTeam, reportId: state.currentManagedReport }, state.managedTeams)

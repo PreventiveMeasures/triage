@@ -1,11 +1,6 @@
-/* `<finding-card>` shadow-DOM styles. The component stamps host classes
-   (`is-critical`, `mark-*`, `has-conflict`, `multi-case`, `finding`, …)
-   so light-DOM selectors like `.flat-group .finding` still match.
-
-   Card chrome lives on the inner `.card`, not `:host`: light-DOM rules on
-   the host beat shadow `:host` declarations, so theme.css's global
-   `* { padding: 0; margin: 0 }` reset would wipe it. Host-state selectors
-   project onto `.card` via combinators. */
+/* Card chrome lives on the inner `.card`, not `:host`: light-DOM rules on
+   the host beat shadow `:host` declarations, so theme.css's global reset
+   would wipe it. Host-state selectors project onto `.card`. */
 
 :host { display: block; }
 :host(.hidden) { display: none; }
@@ -47,10 +42,8 @@
 /* The flat-group wrapper already paints the location above the card. */
 :host([in-group]) .line-row { display: none; }
 
-/* With that row gone, the next block's top margin (or a closing note's
-   dashed divider) separates it from nothing, dropping the first line below
-   the badge. Screen only: print re-shows the row on `.multi-case` cards,
-   where the gap is real again. */
+/* With that row gone, the next block's top margin separates it from
+   nothing. Screen only: print re-shows the row on `.multi-case` cards. */
 @media not print {
   :host([in-group]) .line-row + * { margin-top: 0; }
   :host([in-group]) .line-row + :is(.conf-reason, .revalidate-verdict, .severity-reason) { padding-top: 0; border-top: 0; }
@@ -88,12 +81,9 @@
   gap: .25rem .75rem;
   &.active { display: grid; }
 }
-/* `1fr` is `minmax(auto, 1fr)`, and a scrolling `<pre>` still reports its
-   longest line as its minimum, so one long snippet line widened the track
-   past the card. `min-width: 0` lets the column shrink so the overflow goes
-   into the `<pre>`'s scroll (and `.code-block`'s cap resolves against a
-   column that fits); `break-word` keeps a long token in `pre-wrap` prose
-   from running out past the card. `.finding-left` keeps its own min-width. */
+/* A scrolling `<pre>` reports its longest line as its minimum, widening a
+   `1fr` track past the card; `min-width: 0` sends the overflow into its
+   scroll. `break-word` keeps a long token in prose inside the card. */
 .tab-body > :not(.finding-left) { min-width: 0; overflow-wrap: break-word; }
 
 /* A multi-line description's first line is a bold title, the rest a muted
@@ -134,10 +124,8 @@
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
 }
-/* Source preview: the `</>` mark after a `file:line` (render-finding.js
-   codePreview). A mark on a line of text, not a docked control: no
-   border or fill, baseline-aligned, and only the mark under the pointer
-   changes. Shared mark styles are in finding-marks.css. */
+/* Source preview: the `</>` mark after a `file:line`. A mark on a line of
+   text, not a docked control: no border or fill, baseline-aligned. */
 .code-preview-btn {
   display: inline-flex; align-items: center;
   margin-left: .35rem;
@@ -155,9 +143,8 @@
   vertical-align: -2px;
 }
 
-/* The `</>`'s hover tooltip: the snippet it opens. Positioned against the
-   row (`.line-num` is a span), hidden with `visibility` so it stays out
-   of the accessibility tree yet measurable. Its `margin-top` matches the
+/* The `</>`'s hover tooltip, hidden with `visibility` so it stays out of
+   the accessibility tree yet measurable. Its `margin-top` matches the
    pinned preview's so hover-then-click doesn't shift the snippet. */
 .code-preview-tip {
   position: absolute;
@@ -409,9 +396,8 @@ span.evidence-ref:not([role]) { color: var(--muted); }
   color: var(--text);
 }
 
-/* Fenced code blocks (codeBlockTemplate). `normal` on the wrapper so the
-   template's newlines don't print inside the `pre-wrap` `.desc`; `pre` on
-   the code so long lines scroll. `:not(.token)` keeps Prism's Markdown
+/* `normal` on the wrapper so the template's newlines don't print inside the
+   `pre-wrap` `.desc`. `:not(.token)` keeps Prism's Markdown
    `.token.code-block` out. */
 .code-block:not(.token) {
   white-space: normal;
@@ -790,11 +776,9 @@ span.evidence-ref:not([role]) { color: var(--muted); }
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  /* Each report is a block kept whole, so the seams between reports are
-     where a multi-report card breaks. Not the first one: a block kept
-     whole is moved before it is split, which would strand the banner and
-     "1 of 2" label at the foot of the page. A single report is the card,
-     so it follows the card's escape hatch (styles/print.css). */
+  /* A multi-report card breaks between reports. Not the first: a block kept
+     whole is moved before it is split, stranding the banner and "1 of 2"
+     label at the foot of the page. */
   .tab-body { display: grid !important; break-inside: var(--finding-print-break, avoid); }
   :host(.multi-case) .tab-body { break-inside: auto; }
   :host(.multi-case) .tab-body + .tab-body { break-inside: avoid; }
@@ -872,10 +856,7 @@ span.evidence-ref:not([role]) { color: var(--muted); }
      `display: none` on its children or via `::details-content`, so both. */
   details:not([open]) > :not(summary) { display: block; }
   details::details-content { content-visibility: visible; }
-  summary.section-label {
-    cursor: default;
-    &::after { display: none; }
-  }
+  summary.section-label::after { display: none; }
   /* Offers to open something; an open preview still prints. */
   .code-preview-btn, .gh-ref-btn { display: none; }
 

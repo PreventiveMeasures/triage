@@ -1,10 +1,3 @@
-// `<finding-card>`: one dedup group as a card, in the table's details, the
-// grouped list and the flat list. The host is the `.finding` card, its
-// group's classes (findingCardClasses) stamped on it and `data-gid`
-// naming it for events.js's delegate, which the action buttons' composed
-// clicks reach. `inGroup` (`in-group`) hides the in-body `.line-row` under
-// the flat list's header. A StateElement: the state its render reads is
-// tracked, so a change to it re-renders the card alone.
 import { unsafeCSS } from 'lit'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { installShadowTooltipListener } from './tooltip.js'
@@ -28,16 +21,11 @@ class FindingCard extends NearViewport(StateElement) {
   static properties = {
     group: { attribute: false },
     inGroup: { type: Boolean, attribute: 'in-group', reflect: true },
-    // `'focus'` for the focus view's labelled actions, reflected for
-    // `:host([context='focus'])`.
     context: { type: String, reflect: true },
-    // The body rendered only once the card nears the viewport (the lists,
-    // render.js findingCardPlaceholder); eager on the single-card surfaces.
+    // Body rendered only near the viewport; eager on single-card surfaces.
     lazy: { type: Boolean },
   }
 
-  // Shared with table rows (tabs), the export preview (Prism tokens) and
-  // the prose dialogs (quotes and alerts).
   static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
 
   constructor() {
@@ -50,25 +38,23 @@ class FindingCard extends NearViewport(StateElement) {
 
   render() {
     if (!this.group) return html``
-    // Stamped in render(), so the state these read is tracked with it.
+    // Stamped in render(), so StateElement tracks the state these read.
     this.dataset.gid = groupKey(this.group)
     if (this.lazy && !this._near) {
-      // Out of range: an empty shell reading no state, so a change elsewhere
-      // costs it nothing; `.card-pending` holds a card's height.
+      // An empty shell reading no state, so changes elsewhere cost it nothing.
       this.classList.add('finding')
       return html`<div class="card card-pending" aria-busy="true"></div>`
     }
     const next = new Set(findingCardClasses(this.group))
     for (const c of MANAGED_HOST_CLASSES) this.classList.toggle(c, next.has(c))
-    // The chrome on the inner `.card`, which theme.css's global
-    // `* { padding: 0 }` can't override across the shadow boundary.
+    // Chrome on the inner `.card`: theme.css's global `* { padding: 0 }`
+    // would win over the host's across the shadow boundary.
     return html`<div class="card">${findingCardInnerTemplate(this.group, { context: this.context })}</div>`
   }
 
-  // A source preview taller than its cap scrolled to its cited lines
-  // (reveal-cited.js), after the paint that drew them. On every pass, as its
-  // content arrives in stages that can move the scroll; but only while it
-  // sits where it was put (`revealedTo`), else the reader scrolled it.
+  // Scroll source previews to their cited lines on every pass, as content
+  // arrives in stages; but only while each sits where it was put
+  // (`revealedTo`), else the reader scrolled it.
   updated() {
     // The list's headers may show only once the body is in the DOM.
     this.classList.toggle('content-ready', !!this.group && (!this.lazy || this._near))
@@ -84,18 +70,16 @@ class FindingCard extends NearViewport(StateElement) {
 
   connectedCallback() {
     super.connectedCallback()
-    // Its own tooltip listener: the document's `closest` stops at the
-    // shadow boundary. Idempotent.
+    // The document-level tooltip listener can't see into this root.
     installShadowTooltipListener(this.renderRoot)
     if (this.lazy) {
-      // The flat list's `.flat-group` wrapper has the box while skipped
-      // (`content-visibility`). Asked afresh on every connect: a keyed
-      // `repeat` moves a card by reinserting it, perhaps far from view.
+      // The `.flat-group` wrapper has the box while skipped. Every connect: a
+      // keyed `repeat` moves a card by reinserting it, perhaps far from view.
       this._watchNear(this.closest('.flat-group') ?? this)
       return
     }
-    // Rendered again on every reconnect, so StateElement registers a fresh
-    // autorun where Lit, `group` unchanged, wouldn't update.
+    // So StateElement registers a fresh autorun where Lit, `group`
+    // unchanged, wouldn't update.
     if (this.hasUpdated) this.requestUpdate()
   }
 }

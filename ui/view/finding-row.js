@@ -1,19 +1,5 @@
-// `<finding-row>` — one row of the table view, inside `<finding-table>`'s
-// shadow DOM. The host IS the row: the group-derived classes
-// (tableRowClasses) and `selected` go on `this.classList`, and
-// `data-gid` names the group for events.js's `pathClosest('[data-gid]')`.
-// The inner DOM is render-finding.js's `tableRowInnerTemplate`.
-//
-// A row's content is built only once it is within a viewport of being seen
-// (view/lazy-render.js): thousands of rows built up front made a mode
-// switch or a cleared search take seconds. Until then it is an empty shell
-// about a row high.
-//
-// StateElement tracks the state reads of render() — the class stamping
-// included, on purpose, so a triage view switch updates the host's
-// `.triage-*` class. A click outside an action button / link / label
-// dispatches a composed `row-select(detail.gid)`; the buttons' own clicks
-// reach events.js's delegate unaided.
+// One table row; the host IS the row. Its content is built only near the
+// viewport: thousands of rows built up front made a mode switch take seconds.
 import { unsafeCSS } from 'lit'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { installShadowTooltipListener } from './tooltip.js'
@@ -27,8 +13,7 @@ import fileIconsCSS from '../styles/file-icon.css'
 import reportButtonCSS from '../styles/report-button.css'
 import actionsCSS from './finding-actions.css'
 
-// Every class this component might put on the host, so a toggle removes
-// one that no longer applies.
+// Every class this component may set, so a toggle removes stale ones.
 const MANAGED_HOST_CLASSES = [...ROW_HOST_CLASSES, 'selected']
 
 class FindingRow extends NearViewport(StateElement) {
@@ -39,7 +24,6 @@ class FindingRow extends NearViewport(StateElement) {
 
   static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
 
-  // Always waits for the viewport (NearViewport).
   lazy = true
 
   constructor() {
@@ -50,13 +34,13 @@ class FindingRow extends NearViewport(StateElement) {
 
   render() {
     if (!this.group) return html``
-    // Host stamping inside render(), so its state reads join the tracked
-    // set: StateElement wraps render alone, not willUpdate.
+    // Host stamping inside render(), so StateElement tracks its state reads
+    // (a triage view switch must update the `.triage-*` class).
     this.dataset.gid = groupKey(this.group)
     if (!this._near) {
-      // The shell (`.row-pending`) keeps the selection outline — a deep
-      // link can select a row before it is built — but not the group's
-      // classes: reading its triage would subscribe every unbuilt row.
+      // The shell keeps the selection outline (a deep link can select an
+      // unbuilt row), not the group's classes: reading its triage would
+      // subscribe every unbuilt row.
       this.classList.toggle('selected', this.selected)
       return html`<div class="row row-pending" aria-busy="true"></div>`
     }
@@ -70,13 +54,11 @@ class FindingRow extends NearViewport(StateElement) {
 
   connectedCallback() {
     super.connectedCallback()
-    // The GitHub marks' `data-tooltip`s: the document-level listener can't
-    // see into this root. Idempotent across reconnects.
+    // The document-level tooltip listener can't see into this root.
     installShadowTooltipListener(this.renderRoot)
     this.addEventListener('click', this._onClick)
-    // Asked on every connect: a re-sort or a view-mode switch detaches and
-    // re-inserts rows (StateElement disposing the autorun), and the answer
-    // decides whether one renders again or drops back to its shell.
+    // Every connect: a re-sort or view-mode switch re-inserts rows, perhaps
+    // far from view.
     this._watchNear(this)
   }
 

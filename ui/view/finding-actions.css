@@ -1,4 +1,3 @@
-/* Links keep the app’s default cursor. */
 a { cursor: default; }
 
 /* Keep the controls together. Flex wrapping lifts the full report name

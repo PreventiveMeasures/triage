@@ -2,35 +2,21 @@ import { dependencyDirectory } from '../../client/dependency-paths.js'
 import { SEVERITIES, SEVERITY_ORDER, correctedVariants, descriptionSections, displayedSeverity, effectiveSeverity, evidenceNote, fenceRanges, findingDisplayName, findingTitle, hasSeverityCorrection, inFence, isHttpUrl, locationLabel, prettyModel, repoDirectory, reportRepoGithub, revalidateKindOf, runMetaLine, splitDescription, stripExportMarker, titledDescription, unescapeMd } from '@preventive/report'
 import { html, nothing } from 'lit'
 // Direct relative imports, NOT `#client/index.js`: this module rides in the
-// lazy `ui/graph.js` bundle, and the aggregator would drag `state` and the
-// whole client layer in with it. Callers pass in whatever state they read.
+// lazy graph bundle, and the aggregator would drag in the whole client layer.
 import { parseFindingUrl } from '../../client/finding-link.js'
 import { formatBytes as formatByteSize } from '../scan/metrics.js'
 import { NOT_REVALIDATED_FILTER, REVALIDATE_FILTERS, hasRevalidateStamp } from '../../common/finding-filters.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
 import { asCommit, repoCommit, sameRepoSlug } from '../../common/repo-commit.js'
 import { codeSpan } from './code-span.js'
-export { NOT_REVALIDATED_FILTER, PARTIAL_MODES, REVALIDATE_FILTERS, revalidateFilterKinds, revalidateFilterOption } from '../../common/finding-filters.js'
-// The finding readers shared with the report library's markdown writer,
-// re-exported so the viewer keeps one import; `isHttpUrl` is the one
-// http(s) gate every `<a>` in the viewer goes through.
+export { PARTIAL_MODES, REVALIDATE_FILTERS, revalidateFilterKinds, revalidateFilterOption } from '../../common/finding-filters.js'
+// `isHttpUrl` is the one http(s) gate every `<a>` in the viewer goes through.
 export { SEVERITIES, SEVERITY_ORDER, correctedVariants, descriptionSections, displayedSeverity, effectiveSeverity, evidenceNote, findingDisplayName, findingTitle, hasSeverityCorrection, isHttpUrl, locationLabel, prettyModel, splitDescription, stripExportMarker, titledDescription }
 
 // ── Revalidation layer ───────────────────────────────────────────────
-// A second pass stamps `revalidate` with its verdict — `confirmed`,
-// `partial`, `refuted`, `unreachable`, `unknown` — or `revalidation` on the
-// row that IS the pass (sorted first in its group, named in the run-meta
-// line). Values are case-folded; an unrecognised one reads as no stamp.
-//
 // The toolbar's "App" switch takes the whole layer off: `revalidateKind`
-// then answers '' for every row, so no stamp, no pass-row promotion, no
-// voided confidence, no outcome filter. Callers that must see the raw field
-// whatever the switch says (hiding the pass's rows, offering the switch,
-// the export header) use `revalidateKindOf` / the exports below it.
-//
-// Module state set once per render by render.js; defaults to ON so a
-// helper reached before the first render (headless API, deep link) sees
-// the default app view.
+// then answers '' for every row. Set per render; ON by default so a helper
+// reached before the first render sees the default app view.
 let revalidationOn = true
 
 // Upstream findings describe the dependency itself, so app-specific verdicts
@@ -39,21 +25,18 @@ export function configureRevalidation(on, upstreamOnly = false) {
   revalidationOn = on !== false && !upstreamOnly
 }
 
-// For display sites reading a `revalidate*` field directly.
 export function revalidationShown() { return revalidationOn }
 
 export function revalidateKind(f) {
   return revalidationOn ? revalidateKindOf(f) : ''
 }
 
-// Whether the row carries a stamp at all, past the switch: the markdown
-// export keeps naming the layer after it is switched off.
+// Past the switch: the markdown export names the layer even when it is off.
 export function hasRevalidateField(f) { return revalidateKindOf(f) !== '' }
 
-// Whether the "App" switch is offered: only where the pass JUDGED
-// something. A set whose every stamp is `revalidation` has nothing to hand
-// back when the layer comes off, only the pass's rows to lose. Read raw,
-// over the reports' own groups, so the answer doesn't follow the switch.
+// Only where the pass judged something: with only `revalidation` stamps,
+// dropping the layer would only lose the pass's rows. Read raw, so the
+// answer doesn't follow the switch.
 export function canDropRevalidation(reports) {
   return reports.some((r) => (r.groups ?? []).some((g) => g.some(hasRevalidateStamp)))
 }
@@ -68,20 +51,16 @@ export function isRevalidation(f) {
   return revalidateKind(f) === 'revalidation'
 }
 
-// `refuted` and `unreachable` rule a finding out; a confidence attached to
-// one is a claim the pass withdrew, so the range reads it as 0 (filters.js).
+// A confidence on a ruled-out finding is a claim the pass withdrew, so the
+// range reads it as 0 (filters.js).
 const RULED_OUT = new Set(['refuted', 'unreachable'])
 
 export function isRuledOut(f) {
   return RULED_OUT.has(revalidateKind(f))
 }
 
-// The outcome options worth offering for the kinds present; the toolbar
-// drops the control when this is empty. `unrevalidated`: whether the
-// underlying findings are on screen and some row carries no outcome at all
-// (render.js) — then Not revalidated joins them, but only beside a pass
-// that stamped something, since with no stamp on screen every row is
-// "not revalidated" and the option would filter nothing.
+// Not revalidated is offered only beside a stamp: with none on screen every
+// row is "not revalidated", and the option would filter nothing.
 export function reachableRevalidateFilters(kinds, unrevalidated = false) {
   const present = new Set(kinds)
   present.delete('')
@@ -90,17 +69,12 @@ export function reachableRevalidateFilters(kinds, unrevalidated = false) {
 }
 
 // ── Dependency directory ─────────────────────────────────────────────
-// "Module" = third-party dependency. ONE deps dir is active, chosen from
-// the whole loaded set (`dependencyDirectory`: `node_modules` if any path
-// has it, else `vendor`, else `dependencies`), since `vendor/` or
-// `dependencies/` may be ordinary source dirs elsewhere. render.js calls
-// configureDepsDir each render; the matchers are rebuilt only when the dir
-// changes so the hot `isModule` stays a single `RegExp.test`.
+// ONE deps dir is active, chosen from the whole loaded set, as `vendor/` or
+// `dependencies/` may be ordinary source dirs elsewhere. The matchers are
+// rebuilt only when it changes, so the hot `isModule` is a single test.
 
-// `dir` as a whole path segment: `vendor/` matches `app/vendor/x`, not
-// `my-vendor-lib/x`.
 function depsSegRe(dir) { return new RegExp(`(^|/)${dir}/`, 'u') }
-// `<dir>/<pkg or @scope/pkg>/<rest>`, capturing `<rest>`; greedy, so the
+// Captures `<rest>` of `<dir>/<pkg or @scope/pkg>/<rest>`; greedy, so the
 // innermost package of a nested layout.
 function depsStripRe(dir) { return new RegExp(`^(?:.*/)?${dir}/(?:@[^/]+/[^/]+|[^/]+)/(.*)$`, 'u') }
 
@@ -111,9 +85,8 @@ let depsDir = 'node_modules'
 let moduleRe = depsSegRe(depsDir)
 let stripRe = depsStripRe(depsDir)
 
-// Whether `now` holds what `kept` did, item by item. The per-render
-// configure calls below key on report identity: an ingested report's paths
-// and stamps never change, so only a different set can answer differently.
+// The per-render configure calls key on report identity: an ingested
+// report's paths and stamps never change.
 const sameItems = (kept, now) => kept?.length === now.length && kept.every((x, i) => x === now[i])
 
 let depsDirReports = null
@@ -133,17 +106,12 @@ export function isModule(file) {
   return moduleRe.test(file)
 }
 
-// Findings whose `isUpstream` was derived here (and so may be revised),
-// as opposed to ones that arrived carrying it.
+// Findings whose `isUpstream` was derived here, so may be revised.
 const derivedUpstream = new WeakSet()
 
-// Stamp `isUpstream: true` on each source-layer finding (`isApp === false`)
-// in the deps dir; others are left without the field, which reads as "not
-// upstream". Not done at ingest because the dir is chosen from the WHOLE
-// set, which grows as a workspace ingests report by report (rendering in
-// between): a later report can move the dir, so derived flags are
-// re-derived every render (after configureDepsDir). Returns whether any
-// flag changed.
+// Not done at ingest: the dir is chosen from the whole set, which grows as a
+// workspace ingests report by report, so derived flags are re-derived every
+// render. Returns whether any flag changed.
 export function stampUpstreamFindings(reports) {
   let changed = false
   for (const r of reports ?? []) {
@@ -167,27 +135,22 @@ export function stampUpstreamFindings(reports) {
   return changed
 }
 
-// Whether a path is inside somebody else's source by ANY marker, for
-// deciding whether it can resolve against a repo at all (missing one links
-// into a repo that lacks the file). `dependencies` counts only when it is
-// the active deps dir — too ordinary a folder name otherwise.
+// By ANY marker, as missing one links into a repo that lacks the file;
+// `dependencies` only when active, too ordinary a folder name otherwise.
 function hasDependencyMarker(file) {
   const s = typeof file === 'string' ? file : ''
   return NODE_MODULES_RE.test(s) || VENDOR_RE.test(s) || moduleRe.test(s)
 }
 
-// The installed package a path belongs to: everything up to and including
-// the LAST `node_modules/(@owner/)?name` (the innermost, under nested or
-// pnpm layouts), or null. The whole prefix is the identity: two installs of
-// `lodash` are two copies.
+// The innermost installed package a path belongs to. The whole prefix is the
+// identity: two installs of `lodash` are two copies.
 const NODE_PKG_ROOT_RE = /^(.*(?:^|\/)node_modules\/(?:@[^/]+\/[^/]+|[^/]+))(?:\/|$)/u
 
 function nodePackageRoot(file) {
   return NODE_PKG_ROOT_RE.exec(typeof file === 'string' ? file : '')?.[1] ?? null
 }
 
-// A `package` stamp (`{ npm: { name, version } }`) as one key,
-// `npm:name@version` (version empty where none), or null.
+// `{ npm: { name, version } }` → `npm:name@version` (version empty where none).
 function packageStampKey(stamp) {
   if (stamp === null || typeof stamp !== 'object') return null
   for (const [ecosystem, pkg] of Object.entries(stamp)) {
@@ -196,24 +159,16 @@ function packageStampKey(stamp) {
   return null
 }
 
-// The dependencies whose upstream the loaded set knows AT A COMMIT, by
-// install (`nodePackageRoot`) and by stamped package@version: each mapped
-// to the `repo` of a loaded finding there (a dependency finding's `repo`
-// is its package's upstream). A `repo` without a commit would link HEAD, a
-// version the install need not hold, so it doesn't count; nor does one the
-// app ignores (common/finding-repo.js). Disagreeing findings leave the key
-// unknown (null). An install path is one report's (another report's
-// `node_modules/axios` may be another version), so installs are keyed per
-// report and keep the package their finding named; a package@version is
-// the same in any report. Called from render.js each render, beside
-// configureDepsDir, for evidenceUrl rule 4.
+// Upstreams loaded findings name AT A COMMIT (HEAD need not be the installed
+// version), by install path (per report: another's may be another version)
+// and by package@version; disagreeing findings leave the key null.
 let dependencyRepoKeys = null
 let dependencyRepos = { byRoot: new Map(), byPackage: new Map() }
 const reportKeyOf = (f) => `${f?._managedReportId ?? ''}\0${f?._reportName ?? ''}`
 const installKey = (f, root) => `${reportKeyOf(f)}\0${root}`
 const repoSlugOf = (target) => reportRepoGithub({ repo: { github: target.id } }) ?? target.id
-// Two `repo`s as one, or null where they name different places. A short
-// hash and the full one it abbreviates are one commit; the longer is kept.
+// Null where they name different places; a short hash and the full one it
+// abbreviates are one commit, the longer kept.
 function agreeingRepo(known, repo) {
   if (known === null) return null
   const now = repoTarget(repo), was = repoTarget(known)
@@ -249,17 +204,13 @@ export function configureDependencyRepos(reports) {
   dependencyRepos = { byRoot, byPackage }
 }
 
-// Sizes as everywhere else (`ui/scan/metrics.js`); null for a missing
-// value so callers can drop the chip.
+// Null for a missing value, so callers can drop the chip.
 export function formatBytes(n) {
   return Number.isFinite(n) ? formatByteSize(n) : null
 }
 
-// Strip the longest common DIRECTORY prefix of `paths`, as the analyzer
-// normalises them: whole segments only, and never ending in a `@scope` or
-// `node_modules` segment, which name the package each file belongs to
-// (`node_modules/foo/{a,b}.js` keeps its prefix). Returns `{ prefix,
-// stripped }`, `prefix` ending in `/` or empty.
+// Whole segments only, and never ending in a `@scope` or `node_modules`
+// segment, which name the package each file belongs to.
 export function stripCommonPathPrefix(paths) {
   if (paths.length <= 1) return { prefix: '', stripped: [...paths] }
   const split = paths.map((p) => p.split('/'))
@@ -272,17 +223,13 @@ export function stripCommonPathPrefix(paths) {
   return { prefix: `${split[0].slice(0, prefixLen).join('/')}/`, stripped: split.map((s) => s.slice(prefixLen).join('/')) }
 }
 
-// `<deps-dir>/<pkg>/lib/foo.js` → `lib/foo.js`, rooted at the package's
-// repo, under the active deps dir only.
+// `<deps-dir>/<pkg>/lib/foo.js` → `lib/foo.js`, as rooted in the package's repo.
 function stripPackagePrefix(file) {
   return file.match(stripRe)?.[1] ?? file
 }
 
-// Searchable text for `state.filterInclude`: the user-visible fields plus
-// the per-finding `repo.github` slug (so a search can match an upstream
-// repo). Triage comments and fixes live in `state.triage`, which this
-// module can't import, so filters.js matches those itself. Kept per
-// finding and layer state: asked of every finding on every keystroke.
+// The search haystack, kept per finding and layer state: asked of every
+// finding on every keystroke. Triage comments and fixes are matched by filters.js.
 const findingTexts = { on: new WeakMap(), off: new WeakMap() }
 export function findingText(f) {
   const kept = revalidationOn ? findingTexts.on : findingTexts.off
@@ -296,21 +243,16 @@ export function findingText(f) {
   return text
 }
 
-// A finding filled in since its text was kept (managed-details.js).
 export function forgetFindingText(f) {
   findingTexts.on.delete(f)
   findingTexts.off.delete(f)
 }
 
-// The run-meta line under the layer's state (the pass's row names itself
-// only while it is on), led by the finding's category where it has one.
 export function formatRunMeta(f) {
   const category = typeof f?.category === 'string' ? f.category.trim() : ''
   return [category, runMetaLine(f, revalidationOn)].filter(Boolean).join(' · ')
 }
 
-// The longest prefix every string shares, or '' (the print title of a
-// multi-report batch).
 export function commonPrefix(strings) {
   if (strings.length === 0) return ''
   let prefix = strings[0]
@@ -321,18 +263,15 @@ export function commonPrefix(strings) {
   return prefix
 }
 
-// A github.com URL as its bare `user/repo` slug (the form `repo.github`
-// carries), so typed URLs and analyzer slugs label and key the same; any
-// other input as given.
+// A github.com URL as its bare `user/repo` slug, so typed URLs and analyzer
+// slugs label and key the same.
 export function prettyRepoLabel(s) {
   if (!s) return ''
   const m = s.match(/github\.com\/([^/?#]+\/[^/?#]+?)(?:\.git)?(?:[/?#]|$)/iu)
   return m ? m[1] : s
 }
 
-// A typed repo — full URL, `github.com/user/repo`, or a bare `user/repo`
-// slug (anything else is treated as one) — as a base URL with no trailing
-// slash.
+// A typed repo (URL, `github.com/user/repo` or a slug) as a base URL.
 function repoBaseUrl(s) {
   if (!s) return null
   const trimmed = s.trim().replace(/\/$/u, '')
@@ -342,36 +281,24 @@ function repoBaseUrl(s) {
   return `https://github.com/${trimmed}`
 }
 
-// A bare package reference — `name@1.2.3`, `@scope/name@1.2.3` — names a
-// dependency, not a path. The only slash allowed is the scope's, so
-// `src/@types/x.d.ts` never matches.
+// `name@1.2.3` or `@scope/name@1.2.3`: a dependency, not a path. The only
+// slash allowed is the scope's, so `src/@types/x.d.ts` never matches.
 const PKG_REF_RE = /^(?:@[\w.-]+\/)?[\w.-]+@[^/\s@]+$/u
 export function isPkgRef(file) {
   return PKG_REF_RE.test(file || '')
 }
 
-// A repository as the link builders take it: a slug or typed URL, or a
-// report's `{ github, directory, commit }` stamp, whose `directory` (where
-// in the repo the report's tree sits) becomes the path prefix — only ever
-// for the repo it was declared beside.
+// A slug or typed URL, or a `{ github, directory, commit }` stamp whose
+// `directory` prefixes paths in that repo only.
 function repoTarget(repo) {
   if (repo == null || typeof repo === 'string') return { id: repo ?? '', prefix: '', commit: '' }
   const dir = repoDirectory(repo)
   return { id: typeof repo.github === 'string' ? repo.github : '', prefix: dir ? `${dir}/` : '', commit: repoCommit(repo) }
 }
 
-// Blob URL for a file. The finding's own `repo` (a dependency's upstream,
-// read down to its slug) wins over `repoFallback`, the report's resolved
-// repo (group.js findingRepoTarget; callers OR in `state.repoUrl`). A
-// package reference links nowhere. The revision is the one the report
-// read, so line anchors survive branch moves:
-//   1. the finding's own `repo.commit`, for its own repo;
-//   2. the report's commit, for the report's repo (also when the
-//      finding's repo names the same slug);
-//   3. `auditedCommit` (older piolium / markdown reports), for the
-//      report's repo or own source, never a dependency's upstream;
-//   4. HEAD.
-// Never `commitHash`: that is where the bug was introduced.
+// The finding's own `repo` wins. The revision is the one the report read, so
+// anchors survive branch moves: own commit, the report's for the same repo,
+// `auditedCommit` (not for a dependency), HEAD. Never `commitHash` (the bug's origin).
 export function fileUrl(file, repo, repoFallback, auditedCommit = '') {
   if (isPkgRef(file)) return null
   const own = repoTarget(repo)
@@ -391,9 +318,7 @@ export function fileUrl(file, repo, repoFallback, auditedCommit = '') {
   return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${fallback.prefix}${file}`
 }
 
-// The file header link over a finding's cards: the finding's own link
-// minus its line anchor, so header and lines name one revision. Plain text
-// with nothing to link.
+// The finding's own link minus its line anchor, so header and lines name one revision.
 export function fileLink(f, repoFallback) {
   const file = f?.file ?? ''
   const url = findingUrl(f, repoFallback)
@@ -401,7 +326,7 @@ export function fileLink(f, repoFallback) {
   return html`<a href=${stripLineAnchor(url)} target="_blank" rel="noopener">${file}</a>`
 }
 
-// Only our own `#L42` / `#L10-L20` anchors; any other fragment isn't ours.
+// Only our own `#L42` / `#L10-L20` anchors.
 function stripLineAnchor(url) {
   return url.replace(GH_LINE_ANCHOR_RE, '')
 }
@@ -410,10 +335,8 @@ function lineAnchor({ start, end }) {
   return end > start ? `#L${start}-L${end}` : `#L${start}`
 }
 
-// Source URL for one finding's location; every finding-level link goes
-// through here. A markdown import's own `f.location` link (pinned, anchored)
-// beats the reconstruction, which needs a repo; non-http locations
-// (piolium's `piolium:<id>`) fall through to it. Null with neither.
+// Every finding-level link goes through here. A markdown import's own http
+// `location` beats the reconstruction.
 export function findingUrl(f, repoFallback) {
   if (!f) return null
   if (isHttpUrl(f.location)) return f.location
@@ -425,9 +348,8 @@ export function findingUrl(f, repoFallback) {
   return Number.isFinite(lineNum) ? `${url}#L${lineNum}` : url
 }
 
-// A GitHub blob / tree / blame URL as `owner/repo/path/to/file.ts:20-30`:
-// origin, ref and anchor taken off (the link still carries the ref). Empty
-// for anything else.
+// A GitHub blob / tree / blame URL as `owner/repo/path/to/file.ts:20-30`,
+// else ''.
 const GH_BLOB_RE = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+\/[^/\s]+)\/(?:blob|tree|blame)\/[^/\s]+\/(\S+)$/u
 const GH_LINE_ANCHOR_RE = /#L(\d+)(?:-L?(\d+))?$/u
 
@@ -439,8 +361,7 @@ export function githubRefLabel(url) {
   return `${m[1]}/${m[2].slice(0, anchor.index)}:${anchor[2] ? `${anchor[1]}-${anchor[2]}` : anchor[1]}`
 }
 
-// `text` cut at its fenced `ranges`: [prose, fence, prose, …, prose], the
-// prose runs '' where a fence sits at either end.
+// [prose, fence, prose, …, prose], prose '' where a fence sits at either end.
 function fenceSplit(text, ranges) {
   const parts = []
   let last = 0
@@ -453,15 +374,12 @@ function fenceSplit(text, ranges) {
 }
 
 // ── Reflow ───────────────────────────────────────────────────────────
-// Reports hard-wrap their markdown; those soft breaks reflow in markdown,
-// and kept literally they render as ragged short lines in a wider card. So
-// each paragraph is joined into one run — unless any of its lines opens a
-// block (indented code, list, fence, quote, heading, table row, rule),
-// whose breaks carry meaning and which `.desc` renders `pre-wrap`.
+// Reports hard-wrap their markdown, which renders ragged in a wider card, so
+// a paragraph is joined into one run unless a line opens a block, whose
+// breaks carry meaning (`.desc` renders `pre-wrap`).
 const BLOCK_LINE_RE = /^(?:\s+\S|[-*+] |\d+[.)] |>|#{1,6}(?:[ \t]|$)|\||`{3}|~{3})/u
 
 function flowParagraphs(text) {
-  // The capturing split keeps the blank-line runs as they are.
   return text.split(/(\n{2,})/u).map((chunk) => {
     if (/^\n+$/u.test(chunk)) return chunk
     const lines = chunk.split('\n')
@@ -470,8 +388,7 @@ function flowParagraphs(text) {
   }).join('')
 }
 
-// Prose beside a fence: the newlines on a side a fence abuts are kept
-// around the reflow, or the prose would weld onto the fence.
+// The newlines on a side a fence abuts are kept, or the prose would weld onto it.
 function flowRun(run, keepLead, keepTail) {
   const lead = keepLead ? /^\n*/u.exec(run)[0] : ''
   const body = run.slice(lead.length)
@@ -479,10 +396,8 @@ function flowRun(run, keepLead, keepTail) {
   return lead + flowParagraphs(body.slice(0, body.length - tail.length)) + tail
 }
 
-// Fenced code is never reflowed: a snippet with a blank line in it would
-// split into paragraphs that read as prose. So the fences (as the parsers
-// read them, fenceRanges) come out first and only the prose between is
-// flowed. CRLF (GitHub's web editor) is read as `\n`.
+// Fenced code is never reflowed: only the prose between fences is. CRLF
+// (GitHub's web editor) is read as `\n`.
 export function flowText(raw) {
   if (!raw) return raw
   const text = raw.replaceAll('\r\n', '\n')
@@ -493,19 +408,13 @@ export function flowText(raw) {
 }
 
 // ── Fenced code blocks ───────────────────────────────────────────────
-// `codeBlockSegments` splits a body into prose strings and `{ lang, code }`
-// blocks, so the card draws each fence as a `<pre>`. Pairing is
-// fenceRanges' (an unclosed fence runs to the end), so what a parser read
-// as code is drawn as code. `code` is verbatim; `lang` is the info string's
-// first word, case-folded, '' unless it is a plain language tag (not a
-// filename or `{highlight: …}`). The newlines between a block and its
-// prose go with the fences: the prose renders `pre-wrap`, and they would
-// print as blank lines around every block. Text with no fence comes back
-// as `[text]`.
+// Prose strings and `{ lang, code }` blocks, paired as fenceRanges pairs. The
+// newlines between a block and its prose go with the fences, or `pre-wrap`
+// would print them as blank lines around every block.
 const FENCE_LINE_RE = /^( *)(`{3,}|~{3,})(.*)$/u
 const LANG_TAG_RE = /^[a-z0-9+#._-]{1,20}$/u
 
-// Up to `n` leading spaces off a line (a line may start left of its fence).
+// A line may start left of its fence, so up to `n` spaces.
 function shedIndent(line, n) {
   let i = 0
   while (i < n && line[i] === ' ') i++
@@ -517,12 +426,10 @@ function fencedBlock(raw) {
   const open = FENCE_LINE_RE.exec(lines[0])
   const marker = (open?.[2] ?? '```').slice(0, 3)
   const tag = (open?.[3] ?? '').trim().split(/\s+/u)[0].toLowerCase()
-  // The last line is chrome only when it closes with the opening marker:
-  // a block dangling at the end can end on a fence of the other kind.
+  // A block dangling at the end can end on a fence of the other kind.
   const close = lines.length > 1 ? FENCE_LINE_RE.exec(lines.at(-1)) : null
   const closed = Boolean(close?.[2].startsWith(marker))
-  // A fence under a list item is indented to the item; markdown sheds the
-  // opening fence's indent from every content line, and so do we.
+  // Markdown sheds the opening fence's indent from every content line.
   const indent = open?.[1].length ?? 0
   const body = lines.slice(1, closed ? -1 : undefined)
   return {
@@ -542,18 +449,14 @@ export function codeBlockSegments(text) {
 }
 
 // ── Lists ────────────────────────────────────────────────────────────
-// `listSegments` splits a body into prose runs and `{ ordered, start,
-// items }` lists. Each item's content has its marker and indent shed, a
-// markdown body of its own that the renderer recurses into — which draws
-// a nested list, a wrapped step or a fenced snippet INSIDE its item. Text
-// with no list comes back as `[text]`.
+// Prose runs and `{ ordered, start, items }` lists, each item's marker and
+// indent shed: a markdown body of its own that the renderer recurses into.
 const LIST_ITEM_RE = /^( *)(?:[-*+]|(\d{1,9})[.)]) +(?=\S)/u
 // `* * *` and `- - -` are rules, not one-item lists.
 const HRULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u
 
 function leadingSpaces(line) { return /^ */u.exec(line)[0].length }
 
-// `src`'s lines, and whether line `i` sits in a fenced block (fenceRanges).
 function fencedLines(src) {
   const ranges = fenceRanges(src)
   const lines = src.split('\n')
@@ -567,7 +470,6 @@ export function listSegments(text) {
   const src = typeof text === 'string' ? text : ''
   if (!src) return [text]
   const { lines, inCode } = fencedLines(src)
-  // A marker inside a fenced snippet is code.
   const startsItem = (i) => !inCode(i)
     && !HRULE_RE.test(lines[i])
     && LIST_ITEM_RE.test(lines[i])
@@ -586,8 +488,7 @@ export function listSegments(text) {
     const first = LIST_ITEM_RE.exec(lines[i])
     const ordered = Boolean(first[2])
     const items = []
-    // The open item: the column its continuation lines sit at, and its
-    // content so far with that column shed.
+    // The column its continuation lines sit at, and its content with it shed.
     let item = null
     let afterBlank = false
     while (i < lines.length) {
@@ -597,9 +498,8 @@ export function listSegments(text) {
         if (!line.trim()) { item.lines.push(''); afterBlank = true; i++; continue }
         const indent = leadingSpaces(line)
         const marker = HRULE_RE.test(line) ? null : LIST_ITEM_RE.exec(line)
-        // A marker at or past the item's text column nests inside it; one
-        // left of it is this list's next item — unless it switches between
-        // bullets and numbers, which starts another list.
+        // A marker left of the item's text column is the next item (or, from
+        // bullets to numbers, another list); at or past it, it nests.
         if (marker && (!item || indent < item.column)) {
           if (Boolean(marker[2]) !== ordered) break
           if (item) items.push(trimBlankLines(item.lines))
@@ -608,9 +508,8 @@ export function listSegments(text) {
           i++
           continue
         }
-        // Back at the margin after a blank line, the list is over; without
-        // one it's a lazily wrapped item — unless the line is a heading, a
-        // rule or a quote, which no item wraps onto.
+        // Back at the margin after a blank line, the list is over; without one
+        // it's a lazily wrapped item, unless a heading, rule or quote.
         if (indent < item.column && (afterBlank || HEADING_RE.test(line) || HRULE_RE.test(line) || QUOTE_LINE_RE.test(line))) break
       }
       item.lines.push(shedIndent(line, item.column))
@@ -618,7 +517,6 @@ export function listSegments(text) {
       i++
     }
     if (item) items.push(trimBlankLines(item.lines))
-    // Markdown numbers on from the first number, so only it is kept.
     out.push({ ordered, start: ordered ? Number(first[2]) : null, items })
     proseFrom = i
   }
@@ -628,10 +526,8 @@ export function listSegments(text) {
 }
 
 // ── Headings and rules ───────────────────────────────────────────────
-// A paragraph splits around its ATX headings (`{ level, text }`, closing
-// hashes dropped) and rules (`{ rule: true }`); setext headings stay text,
-// so a `---` right under prose is its underline, not a rule (a `***`,
-// `___` or `- - -` can't be one). Without either, `[text]`.
+// ATX headings (`{ level, text }`) and rules (`{ rule: true }`); setext
+// headings stay text, so a `---` right under prose is its underline.
 const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(\S.*?)(?:[ \t]+#+)?[ \t]*$/u
 const SETEXT_UNDERLINE_RE = /^ {0,3}-+[ \t]*$/u
 
@@ -639,7 +535,6 @@ export function lineBlockSegments(text) {
   const lines = text.split('\n')
   const out = []
   let from = 0
-  // Lines of spaces beside a heading or rule are no part of the prose.
   const pushProse = (until) => {
     const run = lines.slice(from, until).join('\n').replaceAll(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/gu, '')
     if (run.trim()) out.push(run)
@@ -658,36 +553,23 @@ export function lineBlockSegments(text) {
 }
 
 // ── Block quotes and alerts ──────────────────────────────────────────
-// `quoteSegments` splits prose into runs and `{ quote: true, alert, body }`
-// quotes; `body` has its markers shed, a markdown body the renderer
-// recurses into. A line is the quote's when it opens on `>` (up to three
-// spaces in), or lazily continues the paragraph the quote left open — not
-// a heading, rule, fence or list item, not after a blank line, and not
-// inside a fence the quote opened. `alert` is GitHub's `[!NOTE]` / `TIP` /
-// `IMPORTANT` / `WARNING` / `CAUTION` on the first line alone (any case,
-// dropped from `body`), lowercased; null for plain quotes and for a marker
-// with nothing under it. `alerts: false` reads every quote as plain
-// (GitHub draws alerts only at the top level). A `>` line inside an outer
-// fence is code; fences inside the quote are the quote's. Prose runs come
-// back as written, so joined with `\n` in place of each quote they are the
-// text again. Without a quote, `[text]`.
+// Prose runs and `{ quote: true, alert, body }` quotes, `alert` GitHub's
+// `[!NOTE]` etc. on the first line alone. `alerts: false` reads every quote
+// as plain, as GitHub draws alerts only at the top level.
 const QUOTE_LINE_RE = /^ {0,3}>/u
 const QUOTE_MARKER_RE = /^ {0,3}> ?/u
 const ALERT_MARKER_RE = /^[ \t]*\[!(note|tip|important|warning|caution)\][ \t]*$/iu
 const FENCE_START_RE = /^ {0,3}(?:`{3}|~{3})/u
-// The `>`s and list markers leading a quoted line's text; one starred
-// group with nothing after it to fail, so it never backtracks.
+// One starred group with nothing after it to fail, so it never backtracks.
 const NESTED_MARKERS_RE = /^(?: {0,3}> ?| *(?:[-*+]|\d{1,9}[.)])(?: +|$))*/u
 
-// How many quotes / list items deep the renderer draws (render-finding.js
-// markdownBody) and unquotedText sheds; past it the rest stays text, so a
-// line of thousands of `>`s costs a few passes, not that deep a recursion.
+// Past it the rest stays text, so a line of thousands of `>`s costs a few
+// passes, not that deep a recursion.
 export const NESTING_DEPTH = 16
 
 const isLeafBlock = (line) => HEADING_RE.test(line) || HRULE_RE.test(line) || FENCE_START_RE.test(line)
 
-// The fence the quote leaves open after `line` ('' for none), read a line
-// at a time (a ``` inside a ~~~ or ```` block is content) — all the
+// The fence the quote leaves open after `line` ('' for none): all the
 // laziness rule needs; the body gets the full reading when rendered.
 function fenceAfter(open, line) {
   const fence = FENCE_LINE_RE.exec(line)
@@ -718,7 +600,7 @@ export function quoteSegments(text, { alerts = true } = {}) {
     if (i > proseFrom) out.push(lines.slice(proseFrom, i).join('\n'))
     const body = []
     let fence = ''
-    // Whether the last quoted line left a paragraph a lazy line can go on.
+    // Whether a lazy line can continue the last quoted line's paragraph.
     let paragraph = false
     for (; i < lines.length; i++) {
       const line = lines[i]
@@ -744,17 +626,15 @@ export function quoteSegments(text, { alerts = true } = {}) {
   return out
 }
 
-// The text with quote markers (and alert marker lines) shed, for compact
-// one-line surfaces.
+// For compact one-line surfaces.
 export function unquotedText(text, depth = NESTING_DEPTH) {
   if (depth <= 0) return text
   return quoteSegments(text).map((seg) => (typeof seg === 'string' ? seg : unquotedText(seg.body, depth - 1))).join('\n')
 }
 
 // ── Line ranges ──────────────────────────────────────────────────────
-// A finding's `line` may be a span (`20-30`, kept whole by the parsers).
-// `{ start, end }` (`end === start` for one line), or null for none;
-// reversed ends are sorted rather than refused.
+// A finding's `line` may be a span (`20-30`); reversed ends are sorted
+// rather than refused.
 const LINE_RANGE_RE = /^(\d+)(?:\s*-\s*(\d+))?$/u
 
 export function lineRange(line) {
@@ -769,14 +649,13 @@ export function lineRange(line) {
   return { start: Math.min(a, b), end: Math.max(a, b) }
 }
 
-// `42` or `20-30`, from the parse (a sloppy `30 - 20` reads as its span).
 export function lineRangeLabel(range) {
   if (!range) return ''
   return range.start === range.end ? String(range.start) : `${range.start}-${range.end}`
 }
 
 // ── Source snippet ───────────────────────────────────────────────────
-// `at` as a range: a range object, a number, or a report's `20-30`.
+// A range object, a number, or a report's `20-30`.
 function asRange(at) {
   if (at && typeof at === 'object') {
     const from = lineRange(at.start)
@@ -787,11 +666,8 @@ function asRange(at) {
   return lineRange(at)
 }
 
-// The lines to preview around a cited place (render-finding.js
-// codeSnippetTemplate): the WHOLE range plus `radius` lines either side
-// (the preview scrolls rather than cropping a long span), clamped to the
-// file, with the line the window starts at. A range past the end clamps
-// onto the last line; nothing to centre on opens at the top.
+// The WHOLE range plus `radius` lines either side (the preview scrolls rather
+// than cropping a long span), clamped to the file.
 export function snippetWindow(content, at, radius = 4) {
   // `''.split('\n')` is `['']`: an empty file would preview one blank line.
   const lines = typeof content === 'string' && content !== '' ? content.split('\n') : []
@@ -809,27 +685,9 @@ export function snippetWindow(content, at, radius = 4) {
   return { text: window.join('\n'), startLine: start, lines: window }
 }
 
-// Source URL for one `## Evidence` row. Rows wander between the app and
-// its dependencies, and a row resolved against the wrong repo is a
-// confident 404 or an unrelated file, so a repo has to earn the row:
-//   0. the row's own URL, if the report wrote one;
-//   1. the first row restating the finding's location: the finding's own
-//      link (its `location` included) at its own lines, else its repo or
-//      the report's, whatever markers its path carries;
-//   2. the row's own `repo` stamp (written on a dependency row, with its
-//      `package`, where they aren't the finding's), at its commit or HEAD;
-//   3. a row in the finding's own package (its `package` stamp, else its
-//      install), against the finding's repo — that package's upstream;
-//   4. a row in a package whose upstream a loaded finding names at a commit
-//      (configureDependencyRepos): of that package@version, or in that
-//      install of the finding's own report where the row names no other;
-//   5. a dependency row whose package the finding's bundle records
-//      (`shipped(row)` → `{ file, repo }`, focus-code.js
-//      bundleDependencyRepo);
-//   6. own source: the finding's repo when the finding is own source too,
-//      else the report's.
-// Anything else in somebody else's source links nowhere: knowing a file
-// is SOME dependency's doesn't say which repo to ask.
+// A row resolved against the wrong repo is a confident 404, so a repo has to
+// earn it: the row's own URL or `repo`, the finding's own package, a loaded
+// finding's or the bundle's knowledge of the package; else own source only.
 export function evidenceUrl(row, f, repoFallback, index, shipped = null) {
   if (isHttpUrl(row?.url)) return row.url
   const file = row?.file
@@ -862,12 +720,8 @@ export function evidenceUrl(row, f, repoFallback, index, shipped = null) {
   return repo && !hasDependencyMarker(main) ? at({ repo: f.repo, auditedCommit }) : at({ auditedCommit })
 }
 
-// The evidence rows as a numbered markdown list, no heading; note lines
-// indented under their row. `spaced` makes it a loose list (the handoff
-// document). `link(row, i)` names each row's target (by default the URL
-// the report wrote); `lineLinks` also links the line references in a note
-// (linkLineRefs) and code-spans a row that links nowhere, or GitHub would
-// read the `@scope` of a dependency path as a mention.
+// `lineLinks` also links a note's line references and code-spans a row that
+// links nowhere, or GitHub would read a dependency's `@scope` as a mention.
 function evidenceRows(f, { spaced = false, link = row => row.url, lineLinks = false } = {}) {
   const rows = Array.isArray(f?.evidence) ? f.evidence : []
   if (rows.length === 0) return ''
@@ -881,11 +735,8 @@ function evidenceRows(f, { spaced = false, link = row => row.url, lineLinks = fa
   }).join(spaced ? '\n\n' : '\n')
 }
 
-// The evidence as one `**Evidence:**` block, '' without rows: for the
-// markdown export, the GitHub issue body and the search haystack. With
-// `repoFallback` every row (and line reference) links as the card's do,
-// for the issue body read on GitHub; without, only links the report wrote,
-// so the haystack holds no URLs it didn't. `shipped` is evidenceUrl's.
+// With `repoFallback` every row links as the card's do; without, only links
+// the report wrote, so the search haystack holds no URLs it didn't.
 export function evidenceMarkdown(f, { repoFallback, shipped = null } = {}) {
   const linked = repoFallback !== undefined
   const link = linked ? (row, i) => evidenceUrl(row, f, repoFallback, i, shipped) : undefined
@@ -893,9 +744,8 @@ export function evidenceMarkdown(f, { repoFallback, shipped = null } = {}) {
   return rows ? `**Evidence:**\n${rows}` : ''
 }
 
-// A note's `(line 40)`, `(lines 40-50)`, `(L40)`, `(L40-L50)` as a link to
-// those lines of the row's GitHub blob link. Fenced blocks and the inline
-// constructs keptRanges finds are left as written.
+// A note's `(line 40)`, `(lines 40-50)`, `(L40-L50)` linked to those lines of
+// the row's GitHub blob, outside fences and the constructs keptRanges finds.
 const LINE_REF_RE = /\(\s*(?:lines?|L)\s*(\d+)(?:\s*(?:-|–|—|to)\s*L?(\d+))?\s*\)/giu
 function linkLineRefs(note, url) {
   if (!note || !url || !GH_BLOB_RE.test(url) || !/\(\s*(?:lines?|L)\s*\d/iu.test(note)) return note
@@ -910,11 +760,9 @@ function linkLineRefs(note, url) {
   return fenceSplit(note, fenceRanges(note)).map((part, i) => (i % 2 ? part : link(part))).join('')
 }
 
-// The inline markdown a line reference is no part of, as sorted disjoint
-// [start, end) ranges: code spans (a backtick run closed by the next run of
-// its length), link text with its target (`[…](…)`, `[…][ref]`), autolinks
-// and bare URLs. The note is untrusted, so the pass is linear: every "next
-// `]`" is read off an index built once, never by rescanning.
+// Sorted disjoint ranges of code spans, links, autolinks and bare URLs. The
+// note is untrusted, so the pass is linear: every "next `]`" is read off an
+// index built once, never by rescanning.
 function keptRanges(text) {
   const kept = []
   const runs = [...text.matchAll(/`+/gu)].map((m) => [m.index, m.index + m[0].length])
@@ -967,18 +815,15 @@ function keptRanges(text) {
   return merged
 }
 
-// An inline `[label](url)` from a description (render-finding.js
-// renderHighlighted) as `{ label, url }`, or null unless the target is a
-// well-formed http(s) URL — a `javascript:` href stays text. The label is
-// unescaped; the href is left as written.
+// Null unless the target is a well-formed http(s) URL: a `javascript:` href
+// stays text.
 export function markdownLinkToken(raw) {
   const m = /^\[([^\]]+)\]\(([^)\s]+)\)$/u.exec(raw)
   if (!m || !isHttpUrl(m[2])) return null
   return { label: unescapeMd(m[1].trim()) || m[2], url: m[2] }
 }
 
-// "line N", linked when there is a URL; `nothing` for a non-numeric line
-// (codex / claude-security stub it as '?').
+// `nothing` for a non-numeric line (some importers stub it as '?').
 export function lineLink(f, repoFallback) {
   const lineNum = parseInt(f?.line, 10)
   if (!Number.isFinite(lineNum)) return nothing
@@ -988,7 +833,6 @@ export function lineLink(f, repoFallback) {
   return html`<a href=${url} target="_blank" rel="noopener">${text}</a>`
 }
 
-// A codex import's commit on GitHub; `githubRepo` is a URL or a slug.
 export function commitUrl(githubRepo, hash) {
   if (!githubRepo || !hash) return null
   const base = /^https?:/iu.test(githubRepo)
@@ -997,7 +841,6 @@ export function commitUrl(githubRepo, hash) {
   return `${base}/commit/${hash}`
 }
 
-// The narrative fields below the description, in card order.
 const HANDOFF_SECTIONS = [
   ['Impact', 'impact'],
   ['Reproduction', 'reproduction'],
@@ -1007,11 +850,7 @@ const HANDOFF_SECTIONS = [
   ['Revalidation recommendation', 'revalidateRecommendation'],
 ]
 
-// The finding as a markdown document (the copy button, the Claude
-// handoff): `Key: value` metadata lines, the name as an H1, the
-// description, the evidence, then an H1 per HANDOFF_SECTIONS field, each
-// block omitted when absent. `repo` is resolved by the caller
-// (group.findingRepo).
+// The finding as a markdown document, for the copy button and Claude handoff.
 export function handoffBlock(f, repo) {
   const meta = []
   if (repo) meta.push(`Repo: ${repo}`)
@@ -1029,7 +868,6 @@ export function handoffBlock(f, repo) {
   const evidence = evidenceRows(f, { spaced: true })
   if (evidence) blocks.push(`# Evidence\n\n${evidence}`)
   for (const [heading, field] of HANDOFF_SECTIONS) {
-    // The pass's sections travel with the layer.
     if (!revalidationOn && field.startsWith('revalidate')) continue
     const value = stripExportMarker(f?.[field], f)?.trim()
     if (value) blocks.push(`# ${heading}\n\n${value}`)
@@ -1037,8 +875,7 @@ export function handoffBlock(f, repo) {
   return blocks.join('\n\n')
 }
 
-// GitHub "new issue" URL with a pre-filled title + body, or null when
-// `repo` (slug or URL) isn't on github.com, so the caller hides the button.
+// Null when `repo` isn't on github.com, so the caller hides the button.
 export function githubIssueUrl(repo, { title, body, labels = [] } = {}) {
   const base = repoBaseUrl(repo)
   if (!base) return null
@@ -1052,16 +889,9 @@ export function githubIssueUrl(repo, { title, body, labels = [] } = {}) {
 }
 
 // ── Comment references ───────────────────────────────────────────────
-// `parseCommentRefs` splits a triage comment into plain strings and link
-// tokens: `{ url, label }` for a strictly validated GitHub issue / PR /
-// commit / security advisory URL, `{ url, label, self: true }` for a deep
-// link to a finding in this instance. Anything that fails validation (bad
-// owner, look-alike host, extra path segment, …) stays text, so no link
-// 404s or leaves github.com. Bare `#123` needs a repo context and is left
-// alone.
-//
-// The validators spell out ASCII cases instead of `/iu`: Unicode
-// case-folding would pull homoglyphs (U+017F ſ, U+212A K) into `[a-z]`.
+// Only strictly validated GitHub refs and self-links become links, so none
+// 404s or leaves github.com. The validators spell out ASCII cases instead of
+// `/iu`: Unicode case-folding would pull homoglyphs (U+017F ſ) into `[a-z]`.
 
 // Login: alphanumerics and single inner hyphens (≤39, checked apart).
 const GH_OWNER_RE = /^[a-zA-Z\d](?:-?[a-zA-Z\d])*$/u
@@ -1072,7 +902,7 @@ const GH_NUM_RE = /^[1-9]\d{0,9}$/u
 const GH_SHA_RE = /^[a-fA-F\d]{7,40}$/u
 // A kept fragment: GitHub's own anchor ids (`#issuecomment-123`, `#L42`).
 const GH_ANCHOR_RE = /^#[\w-]+$/u
-// GHSA id, lower-case as GitHub renders it (and as the round-trip needs).
+// Lower-case as GitHub renders it (and as the round-trip needs).
 const GH_GHSA_RE = /^GHSA(?:-[0-9a-z]{4}){3}$/u
 
 function isValidOwner(s) { return s.length <= 39 && GH_OWNER_RE.test(s) }
@@ -1081,10 +911,8 @@ function isValidRepo(s) { return s.length <= 100 && s !== '.' && s !== '..' && G
 function githubRefToken(candidate) {
   let u
   try { u = new URL(candidate) } catch { return null }
-  // Only a candidate already in canonical form: `new URL` rewrites its
-  // input (resolves `..`, lower-cases the host, punycodes IDN homographs,
-  // `\` → `/`, strips tabs), which could round a look-alike up into a
-  // passing ref.
+  // Only a candidate already in canonical form: `new URL` normalizes its
+  // input, which could round a look-alike up into a passing ref.
   if (u.href !== candidate) return null
   // https, exact host, no credentials or port (`github.com@evil`).
   if (u.protocol !== 'https:') return null
@@ -1093,8 +921,7 @@ function githubRefToken(candidate) {
   const parts = u.pathname.split('/')
   if (parts.at(-1) === '') parts.pop()
 
-  // Advisories label as the bare (globally unique) GHSA id: the global
-  // `/advisories/<id>` and the in-repo `/<owner>/<repo>/security/advisories/<id>`.
+  // Advisories label as the bare (globally unique) GHSA id.
   if (parts.length === 3 && parts[1] === 'advisories') {
     const id = parts[2]
     return GH_GHSA_RE.test(id) ? { url: `https://github.com/advisories/${id}`, label: id } : null
@@ -1112,36 +939,29 @@ function githubRefToken(candidate) {
   const ref = kind === 'commit' ? GH_SHA_RE.test(id) && `@${id.slice(0, 7)}`
     : (kind === 'issues' || kind === 'pull') && GH_NUM_RE.test(id) && `#${id}`
   if (!ref) return null
-  // Rebuilt from the validated parts, query dropped; a fragment kept only
-  // when it is a plausible GitHub anchor.
+  // Rebuilt from the validated parts, the query dropped.
   const hash = GH_ANCHOR_RE.test(u.hash) ? u.hash : ''
   return { url: `https://github.com/${owner}/${repo}/${kind}/${id}${hash}`, label: `${owner}/${repo}${ref}` }
 }
 
-// Finding ids are uuids in nearly every case (the analyzer's, or
-// finding-id.js's); lower-case ASCII only, as above.
+// Lower-case ASCII only, as above.
 const FINDING_UUID_RE = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u
 
-// The short id the Links view, the "Duplicates:" row and self-link labels
-// all show: a uuid's first group, or the first eight characters of a Codex
-// id, else null.
+// A uuid's first group, or the first eight characters of a Codex id, else null.
 export function shortFindingId(id) {
   if (typeof id !== 'string') return null
   const display = displayFindingId(id)
   return display !== id || FINDING_UUID_RE.test(id) ? display.slice(0, 8) : null
 }
 
-// Codex imports use a URL as their canonical id, but our links resolve locally.
-// Omit that URL prefix in labels/tooltips; preserve the original id for lookups.
+// Codex ids are URLs; labels drop the prefix, lookups keep the original id.
 export function displayFindingId(id) {
   const value = String(id)
   const prefix = 'https://chatgpt.com/codex/cloud/security/findings/'
   return value.startsWith(prefix) ? value.slice(prefix.length) : value
 }
 
-// A deep link to a finding in this instance (strictness is
-// client/finding-link.js parseFindingUrl's). Local navigation is by
-// fragment; managed keeps the destination path.
+// Local navigation is by fragment; managed keeps the destination path.
 function selfRefToken(candidate, managed) {
   const found = parseFindingUrl(candidate, { managed })
   if (!found) return null
@@ -1149,22 +969,19 @@ function selfRefToken(candidate, managed) {
   return { url: managed ? found.path : `#${found.fragment}`, label: short ? `finding ${short}` : 'finding', self: true }
 }
 
-// An `http(s)://` run, stopped at whitespace and the characters that wrap
-// a URL in prose or markdown (`<> " ' \` ( ) { } [ ] | \ ^`). `:` and `@`
-// stay in, so credential / port look-alikes reach the validator.
+// `:` and `@` stay in, so credential / port look-alikes reach the validator.
 const URL_SCAN_RE = /https?:\/\/[^\s<>"'`(){}[\]|\\^]+/giu
-// Sentence punctuation trimmed off a candidate's end; none can be in a
-// valid ref. An end-scan, not a `/[…]+$/` regex, which backtracks
-// quadratically over a long run (ReDoS on untrusted comment text).
+// An end-scan, not a `/[…]+$/` regex, which backtracks quadratically over a
+// long run (ReDoS on untrusted comment text).
 const TRAILING_PUNCT = new Set([')', '.', ',', '!', '?', ';', ':', "'", '"', '*', ']', '}', '>'])
 
 function trimTrailingPunct(s) {
   let end = s.length
   while (end > 0 && TRAILING_PUNCT.has(s[end - 1])) end--
-  return end === s.length ? s : s.slice(0, end)
+  return s.slice(0, end)
 }
 
-// A comment without refs comes back as `[text]`; empty or non-string, `[]`.
+// Plain strings and `{ url, label, self? }` tokens; `[]` for empty or non-string.
 export function parseCommentRefs(text, { managed = false } = {}) {
   if (typeof text !== 'string' || text.length === 0) return []
   const segments = []

@@ -1,16 +1,9 @@
-/* `<finding-row>` shadow-DOM styles. The host IS the row: its classes
-   (`is-critical`, `mark-*`, `selected`, set by finding-row.js) drive the
-   row backgrounds and outline. Chrome lives on the inner `.row`, not
-   `:host`, because light-DOM rules on the host beat shadow `:host`
-   declarations and theme.css's global `* { padding: 0 }` reset would wipe
-   it; host-state selectors project onto `.row`.
-
-   Two-column grid, score left, body right. `.row-body` is
-   `display: contents`, so its title / meta / tabs rows join this grid and
-   the score can span title + meta alone (`grid-row: 1 / 3`); row 3 exists
-   only when a `.tabs-row` does. `minmax(0, …)` lets the text ellipsise. */
+/* Chrome lives on the inner `.row`, not `:host`: light-DOM rules on the host
+   beat shadow `:host` declarations, so theme.css's global reset would wipe it. */
 :host { display: block; }
 
+/* `.row-body` is `display: contents`, so its rows join this grid and the
+   score can span title + meta alone. `minmax(0, …)` lets the text ellipsise. */
 .row {
   display: grid;
   grid-template-columns: 5.5rem minmax(0, 1fr);

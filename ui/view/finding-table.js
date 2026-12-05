@@ -1,7 +1,3 @@
-// `<finding-table>` — the table view's rows (`items`, the dedup groups) and
-// selection (`selectedGid`): the glass-card wrapper around one
-// `<finding-row>` per group, each handling its own clicks (events.js holds
-// the delegate).
 import { LitElement, html, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { groupKey } from './group.js'
@@ -22,9 +18,8 @@ class FindingTable extends LitElement {
     this.selectedGid = null
   }
 
-  // Keyed by gid, so a re-sort or filter moves the rows rather than
-  // handing each a neighbour's group: an unchanged row skips re-rendering.
-  // A row is a tab stop, its Enter / Space a click (events.js, key-click.js).
+  // Keyed by gid, so a re-sort or filter moves rows instead of handing each
+  // a neighbour's group, and an unchanged row skips re-rendering.
   render() {
     return html`${repeat(
       this.items ?? [],

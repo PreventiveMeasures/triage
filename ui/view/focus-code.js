@@ -1,6 +1,6 @@
 // Lazy source loader for finding panels and previews. Managed views fetch only
-// report-selected files into session memory; local/e2e views retain their
-// existing bundle loader. Neither changes the active bundle view.
+// report-selected files; local/e2e views read bundles. Neither changes the
+// active bundle view.
 import { bundleFilePath, bundlesForFileHash, isManagedUiMode, readBundleIndex, state } from '#client/index.js'
 import { fetchReportSources, readReportSources } from './client-managed.js'
 import { activeTabFor } from './group.js'
@@ -18,13 +18,10 @@ import { report } from './dom.js'
 import { revealCitedLines } from './reveal-cited.js'
 
 // integrity → { sources, packageFiles, packageDirs, imports, formats, loading, error }:
-// the bundles read last, KEPT_BUNDLE_SOURCES of them, each holding all its
-// files, those still loading and those shown kept too, however many; one let
-// go is read again once asked.
+// the last KEPT_BUNDLE_SOURCES bundles read, plus any loading or on screen.
 const KEPT_BUNDLE_SOURCES = 4
 const sourcesCache = new Map()
-// The bundles the last pass of reads read (a render's: those its previews and
-// panel show), and those the pass under way reads.
+// The bundles the last render's reads touched, and those the current one has.
 let shownSources = new Set()
 let showingSources = null
 function readSources(integrity) {
@@ -38,8 +35,7 @@ function readSources(integrity) {
   showingSources.add(integrity)
   return readKept(sourcesCache, integrity)
 }
-// Past KEPT_BUNDLE_SOURCES, the least recently read let go, its files' colors
-// with it; none shown, which a repaint would read again at once.
+// Never lets go of one on screen, which a repaint would read again at once.
 function trimSources() {
   const held = (entry, integrity) => entry.loading || shownSources.has(integrity) || showingSources?.has(integrity)
   trimKept(sourcesCache, KEPT_BUNDLE_SOURCES, held, integrity => {
@@ -48,17 +44,14 @@ function trimSources() {
   })
 }
 
-// integrity\0file → prism's HTML, or null for a language it can't
-// highlight; filled asynchronously, as first asked for.
+// integrity\0file → prism's HTML, or null for a language it can't highlight.
 const highlightCache = new Map()
 const highlightPending = new Set()
 // Weak ownership gives highlighted managed bodies their response's lifetime.
 const managedHighlights = new WeakMap()
 const managedLoads = new Set()
 
-// What a settled load or highlight changed drawn again: the tick for
-// observer-util's readers, render() a microtask later, and the cited lines
-// revealed after it (`reveal`).
+// The tick for observer-util's readers, render() a microtask later.
 function repaintCode(reveal = false) {
   state.focusCodeTick++
   queueMicrotask(render)
@@ -77,7 +70,7 @@ function kickHighlight(integrity, file, content, format, resolveString, cache = 
   ;(async () => {
     const html = await prismHighlight(content, lang, resolveString)
     pending.delete(key)
-    // Not of a bundle let go meanwhile, which would hold it for none.
+    // Not for a bundle let go meanwhile, which would keep it for nothing.
     if (cache === highlightCache && !sourcesCache.has(integrity)) return
     cache.set(key, typeof html === 'string' ? controlMarkup(html) : null)
     repaintCode()
@@ -101,26 +94,19 @@ async function loadSources(integrity) {
     sourcesCache.set(integrity, { sources: null, loading: false, error: err.message })
   }
   trimSources()
-  // Rendered on a fresh microtask, outside the await chain, whose Lit diff
-  // could commit before the panel sees the cache and stay on "Loading…";
-  // the tick tells observer-util's readers. The cited lines revealed on the
-  // next, once painted (setFocusGid's own try found no panel yet).
+  // On a fresh microtask: inside the await chain, Lit could commit before the
+  // panel sees the cache and stay on "Loading…".
   repaintCode(true)
 }
 
-// The cited lines brought into view in the focus panel's scrolling
-// `.focus-code-body`, as the card's previews are (reveal-cited.js).
 export function revealFocusCodeLines() {
   const rows = report.querySelectorAll('.focus-code-line-active')
   if (rows.length === 0) return
   revealCitedLines(rows[0].closest('.focus-code-body'), rows)
 }
 
-// The repository and commit each package of a local bundle records
-// (bundlePackageRepos), for its evidence rows: integrity → `{ dirs, repos }`
-// (directories longest first, so a path's own package holds it first), null
-// for none, or a pending read; off the bundle's index, or the bundle itself
-// when the panel loads it anyway.
+// integrity → `{ dirs, repos }` (dirs longest first, so a path's own package
+// matches first), null for none, or a pending read of the bundle's index.
 const packageRepoCache = new Map()
 
 function rememberPackageRepos(integrity, details) {
@@ -129,8 +115,8 @@ function rememberPackageRepos(integrity, details) {
     : { dirs: [...details.bundle.modules.keys()].filter((dir) => dir !== '.').toSorted((a, b) => b.length - a.length), repos })
 }
 
-// Only the index: a bundle without a current one is not opened for this,
-// and the panel's own load (loadSources) answers for it when it runs.
+// Only the index: a bundle without a current one isn't opened for this;
+// loadSources answers for it when the panel loads it.
 function loadPackageRepos(integrity) {
   const known = packageRepoCache.get(integrity)
   if (known instanceof Promise) return known
@@ -151,12 +137,9 @@ function loadPackageRepos(integrity) {
   return job
 }
 
-// Where a finding's bundle places an evidence row in a dependency, for
-// format.js evidenceUrl (`shipped`): `{ file, repo }`, its path in its
-// package and the repository and commit that records; else null. From what
-// is loaded: locally the bundle's small index is then read once; managed,
-// the report's sources come with the panel, or the issue dialog's ask
-// (loadBundleDependencyRepos).
+// `{ file, repo }` for an evidence row in a dependency the finding's bundle
+// records (format.js evidenceUrl's `shipped`), else null. Answers from what
+// is loaded, starting a read of a local bundle's index where needed.
 export function bundleDependencyRepo(f, row) {
   const bundle = attachedBundle(f)
   if (!bundle || typeof row?.file !== 'string' || row.file === '') return null
@@ -177,9 +160,7 @@ export function bundleDependencyRepo(f, row) {
   return repo ? { file: path.slice(dir.length + 1), repo } : null
 }
 
-// Settles once what the finding's bundle records for its dependencies is
-// in hand, or there is none to read: what the issue dialog waits on
-// before it drafts the evidence.
+// Settles once bundleDependencyRepo can answer for the finding.
 export async function loadBundleDependencyRepos(f) {
   const bundle = attachedBundle(f)
   if (!bundle) return
@@ -187,11 +168,9 @@ export async function loadBundleDependencyRepos(f) {
   else if (!isManagedUiMode()) await loadPackageRepos(bundle.integrity)
 }
 
-// The bundle attached to a finding, `{ integrity, file, reportId? }`, else
-// null: the one answer to "do we have its code", for the focus panel, the
-// card's Code button and its previews. A bundle the analyzer ran against
-// (`_bundleHashes`) holding its `fileHash`, matched by content, `file` that
-// bundle's key; managed, the report endpoint's paths, with no hash index.
+// `{ integrity, file, reportId? }`, else null: the one answer to "do we have
+// its code". Locally, a bundle the analyzer ran against holding the file's
+// content hash; managed, the report endpoint's paths.
 export function attachedBundle(f) {
   if (isManagedUiMode()) {
     if (!f?._managedReportId || !Array.isArray(f._bundleHashes) || f._bundleHashes.length === 0) return null
@@ -208,8 +187,7 @@ export function attachedBundle(f) {
   }
   const allowed = f?._bundleHashes
   if (!f?.fileHash || !Array.isArray(allowed) || allowed.length === 0) return null
-  // `includes`, not a Set: one or two bundles, asked twice per card per
-  // render of a list of thousands.
+  // `includes`, not a Set: one or two bundles, asked per card of thousands.
   return bundlesForFileHash(f.fileHash).find(({ integrity }) => allowed.includes(integrity)) ?? null
 }
 
@@ -246,13 +224,9 @@ function managedSource(reportId, file, kick) {
   return { content, highlighted: highlights.cache.get(`${data.integrity}\0${file}`) ?? null, loading: false }
 }
 
-// One file out of a bundle: `{ content, highlighted, loading: false }`
-// (`highlighted` prism's HTML, null for no grammar, undefined till it
-// settles); `{ loading: true }` while it first loads, render() following;
-// null for a bundle that can't load or holds no such file. Safe in
-// render(): the loads deduplicate and render a microtask later. `kick:
-// false` answers from what is loaded alone, null rather than a load, as the
-// card's hover peeks (render-finding.js).
+// `{ content, highlighted, loading: false }` (`highlighted` null for no
+// grammar, undefined until it settles), `{ loading: true }`, or null. Safe in
+// render(). `kick: false` answers from what is loaded alone, never loading.
 export function bundleSource(integrity, file, { kick = true, reportId = null } = {}) {
   if (reportId) return managedSource(reportId, file, kick)
   if (isManagedUiMode()) return null
@@ -263,40 +237,29 @@ export function bundleSource(integrity, file, { kick = true, reportId = null } =
     void loadSources(integrity)
     return { loading: true }
   }
-  if (cached.loading && !kick) return null
-  if (cached.loading) return { loading: true }
+  if (cached.loading) return kick ? { loading: true } : null
   if (!cached.sources) return null
   const content = cached.sources.get(file)
   if (typeof content !== 'string') return null
   kickHighlight(integrity, file, content, cached.formats?.get(file), sourceLinkResolver(cached.sources, file, cached.imports, cached.packageFiles, cached.packageDirs))
-  const key = `${integrity}\0${file}`
-  return {
-    content,
-    highlighted: highlightCache.has(key) ? highlightCache.get(key) : undefined,
-    loading: false,
-  }
+  return { content, highlighted: highlightCache.get(`${integrity}\0${file}`), loading: false }
 }
 
-// The finding's own file, its cited range marked (format.js lineRange):
-// where the panel starts. None for a managed placeholder until the
-// endpoint resolves the bundle and its paths.
+// Where the panel starts: the finding's own file and cited range. None for a
+// managed placeholder until the endpoint resolves the bundle.
 function basePosition(f) {
   const match = attachedBundle(f)
   if (!match?.integrity) return null
   return { integrity: match.integrity, file: match.file, range: lineRange(match.reportId ? match.line : f.line) }
 }
 
-// The panel's history for the finding on screen (focus-code-history.js),
-// from its active tab's file. Read-only, as it runs in render(); what moves
-// the panel writes the state (events.js pushFocusCode / stepFocusCode).
+// Read-only, as it runs in render().
 export function focusCodeHistory(focusedGroup) {
   const base = focusedGroup ? basePosition(activeTabFor(focusedGroup)) : null
   if (!base) return null
   return { base, ...historyFor(state.focusCodeStack, state.focusCodeAt, base) }
 }
 
-// Where the panel is now for a finding, without the source, for the
-// evidence list to mark the row it shows.
 export function focusCodePosition(f) {
   const base = basePosition(f)
   if (!base) return null
@@ -313,8 +276,7 @@ export function focusCodeLinkPosition(group, integrity, parent, file) {
   return source && !source.loading ? { integrity, file, range: null } : null
 }
 
-// The focus panel's file, where its history is, whole: bundleSource's
-// answers, with the file, integrity and range its header and gutter need.
+// bundleSource's answer plus the file, integrity and range the panel needs.
 export function getFocusCode(focusedGroup) {
   const finding = focusedGroup && activeTabFor(focusedGroup)
   const bundle = attachedBundle(finding)
