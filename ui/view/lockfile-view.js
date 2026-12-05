@@ -6,8 +6,8 @@ import { state } from '#client/index.js'
 import { touch } from './server-asks.js'
 
 // The lockfiles the viewer reads, by name (lockfile-read.js): npm's; pnpm's,
-// of a git branch too; Yarn's, of which the reader tells Yarn 1's from a
-// later one by its text; and each other @preventive/lockfile reads: Bundler's,
+// of a git branch too; Yarn's, of which the reader tells Yarn 1's from Yarn
+// 4's by its text; and each other @preventive/lockfile reads: Bundler's,
 // Cargo's, CocoaPods', Composer's, Poetry's, uv's, PEP 751's (named or not),
 // Soldeer's and forge's.
 const LOCKFILES = new Map([

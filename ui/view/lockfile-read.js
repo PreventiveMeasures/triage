@@ -97,6 +97,45 @@ function yarnProject(manifest) {
   }
 }
 
+// What npm 6's project asks for by its package.json (`manifest`, its text),
+// dev and optional included: each where npm finds it from the project, in
+// its node_modules, as a package or a link; null without one that reads.
+function npmLegacyProject(manifest, packages, links) {
+  if (typeof manifest !== 'string') return null
+  let project
+  try { project = JSON.parse(manifest) } catch { return null }
+  if (!project || typeof project !== 'object' || Array.isArray(project)) return null
+  const names = ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap(field => project[field] && typeof project[field] === 'object' ? Object.keys(project[field]) : [])
+  return unique(names.map(name => `node_modules/${name}`).flatMap(at => {
+    if (Object.hasOwn(packages, at)) return [at]
+    return Object.hasOwn(links, at) ? [`link:${links[at]}`] : []
+  }))
+}
+
+// Yarn 4's yarn.lock, read with the root package.json's `resolutions`
+// (`manifest`, its text) and the catalogs of its `.yarnrc.yml` (`yarnrc`,
+// its text), as yarn reads it (server-managed/locked-packages.ts): each
+// workspace an importer, by its directory, a package's entry one node by its
+// first descriptor, as its descriptors share it.
+async function yarn4(text, manifest, yarnrc) {
+  const [{ parseYarn4Lockfile }, { parseYaml }] = await Promise.all([import('@preventive/lockfile/yarn4.js'), import('@preventive/lockfile/yaml.js')])
+  const parsed = what => { try { return what() } catch { return null } }
+  const config = typeof yarnrc === 'string' ? parsed(() => parseYaml(yarnrc)) : null, root = parsed(() => JSON.parse(manifest))
+  const strings = value => value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(each => typeof each === 'string')
+  const { workspaces, packages } = parseYarn4Lockfile(text, { checkVersions: false, ...strings(root?.resolutions) && { resolutions: root.resolutions },
+    ...strings(config?.catalog) && { catalog: config.catalog },
+    ...config?.catalogs && typeof config.catalogs === 'object' && Object.values(config.catalogs).every(strings) && { catalogs: config.catalogs } })
+  const dirs = new Map(Object.entries(workspaces).map(([dir, key]) => [packages[key], dir])), keys = new Map()
+  for (const [key, pkg] of Object.entries(packages)) if (!keys.has(pkg)) keys.set(pkg, key)
+  const nodeOf = target => dirs.has(packages[target]) ? `link:${dirs.get(packages[target])}` : keys.get(packages[target])
+  const dependencies = pkg => Object.values(pkg.dependencies).map(nodeOf)
+  return {
+    importers: Object.fromEntries(Object.entries(workspaces).map(([dir, key]) => [dir, {
+      ...dir === '.' && typeof root?.version === 'string' && { version: root.version }, dependencies: dependencies(packages[key]) }])),
+    packages: Object.fromEntries([...keys].filter(([pkg]) => !dirs.has(pkg)).map(([pkg, key]) => [key, { name: pkg.name, version: pkg.version, dependencies: dependencies(pkg) }])),
+  }
+}
+
 // What composer.json requires, dev included: the packages locked that meet
 // each requirement (`meeting`, by the lowercase name Composer goes by); null
 // without one that reads.
@@ -116,10 +155,24 @@ function composerRequires(manifest, meeting) {
 // against ranges, as only what is locked is drawn.
 const READERS = {
   // A dependency npm finds nowhere, or one a package bundles, has no target.
-  async npm(text) {
+  // npm 6's (`lockfileVersion: 1`) has none of the project's, nor names a
+  // tarball's package or a repository's: the project asks for what its
+  // package.json does (`manifest`, its text), as npm finds each from it, or
+  // without one, what nothing else does (inferredProject); and each is named
+  // by its folder.
+  async npm(text, manifest) {
     const { parseNpmLockfile } = await import('@preventive/lockfile/npm.js')
+    const read = parseNpmLockfile(text, { checkVersions: false })
+    if (read.lockfileVersion === 1) {
+      const required = holder => Object.values(holder.requires).map(edge => edge.target).filter(target => target !== undefined)
+      const packages = Object.fromEntries(Object.entries(read.packages).map(([at, pkg]) => [at, {
+        name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: required(pkg) }]))
+      const project = npmLegacyProject(manifest, read.packages, read.links) ?? inferredProject(packages)['.'].dependencies
+      return { importers: { ...mapValues(read.importers, importer => ({ dependencies: required(importer) })),
+        '.': { ...read.version !== undefined && { version: read.version }, dependencies: project } }, packages }
+    }
     const dependencies = holder => Object.values(holder.edges).map(edge => edge.target).filter(target => target !== undefined)
-    const { importers, packages } = parseNpmLockfile(text, { checkVersions: false })
+    const { importers, packages } = read
     return {
       importers: mapValues(importers, importer => ({ version: importer.version, dependencies: dependencies(importer) })),
       packages: mapValues(packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: dependencies(pkg) })),
@@ -151,13 +204,14 @@ const READERS = {
     return read
   },
 
-  // A yarn.lock's importers come from the project's package.json (`manifest`,
-  // its text), which alone says what the project asks for; without one, or of
-  // a project with workspaces, whose package.json files aren't looked for, it
-  // has none.
-  async yarn(text, manifest) {
-    // Yarn 2 and later write another format, which only the text tells apart.
-    if (/^__metadata:/mu.test(text)) throw new Error('a yarn.lock of Yarn 2 or later, which is not read')
+  // Yarn 1's yarn.lock's importers come from the project's package.json
+  // (`manifest`, its text), which alone says what the project asks for;
+  // without one, or of a project with workspaces, whose package.json files
+  // aren't looked for, it has none.
+  async yarn(text, manifest, { yarnrc } = {}) {
+    // Yarn 2 and later write another format, which only the text tells apart:
+    // Yarn 4's is read (yarn4), an earlier one's refused.
+    if (/^__metadata:/mu.test(text)) return await yarn4(text, manifest, yarnrc)
     const { parseYarn1Lockfile } = await import('@preventive/lockfile/yarn1.js')
     const project = yarnProject(manifest)
     const { importers, packages } = parseYarn1Lockfile(text, { checkVersions: false, ...project && { manifests: { '.': project } } })
@@ -318,9 +372,10 @@ const READERS = {
 
 // A lockfile of `format` (lockfileFormat's), with the manifest beside it that
 // the format's project is named by, its text, where it has one
-// (lockfileManifest); and, with `env`, pnpm's env document's packages. A
-// format not read rejects, as a lockfile not read does.
-export async function readLockfile(format, text, { manifest, env = false } = {}) {
+// (lockfileManifest); a yarn.lock of Yarn 4 with the `.yarnrc.yml` beside it
+// too (`yarnrc`, its text), for its catalogs; and, with `env`, pnpm's env
+// document's packages. A format not read rejects, as a lockfile not read does.
+export async function readLockfile(format, text, { manifest, yarnrc, env = false } = {}) {
   if (!Object.hasOwn(READERS, format)) throw new TypeError(`readLockfile: ${format} lockfiles are not read`)
-  return await READERS[format](text, manifest, { env })
+  return await READERS[format](text, manifest, { env, yarnrc })
 }

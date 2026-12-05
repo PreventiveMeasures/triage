@@ -187,7 +187,7 @@ test('each version a pull request adds is told its review: how many pass it, of 
   const told = { base: mergeBase, head, cut: false, lockfiles: [
     { paths: ['package-lock.json'], more: 0, added: [ms, tool, kept, mine, local], moreLocked: 0,
       locked: [ms, tool, kept, mine, local, other, reviewed, mirrored, loose, msElse].map(bare) },
-    { paths: ['berry/yarn.lock'], error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not read' },
+    { paths: ['berry/yarn.lock'], error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not reviewed' },
   ] }
   const state = { required: 2, since, canReview: true, reviews: [
     passing(ms, 'u1'), passing(ms, 'u2', '2.1.2'), passing(ms, 'u3', '2.0.0'),
@@ -593,7 +593,7 @@ test('a commit\'s lockfiles, as it lists them and as each is read, are kept beyo
   const first = await lock()
   assert.deepEqual(asked, [`/repos/org/repo/contents/web/yarn.lock?ref=${since}`], 'on a cold instance, its listing and the lockfiles read whole kept: the one GitHub failed alone asked for')
   assert.deepEqual([first.github, first.unread, first.lockfiles.map(({ path }) => path).toSorted()], [true, ['berry/yarn.lock', 'bun.lock'], ['package-lock.json', 'web/yarn.lock']])
-  assert.deepEqual(kept.lockfiles.kept.get(blobOf('yarn', BASELINE['berry/yarn.lock'])), { error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not read' },
+  assert.deepEqual(kept.lockfiles.kept.get(blobOf('yarn', BASELINE['berry/yarn.lock'])), { error: 'lockfile-unreadable', detail: 'a yarn.lock of Yarn 2 or later, which is not reviewed' },
     'one its reader refuses kept, as it refuses it again')
   assert.deepEqual([...kept.lockfiles.kept.keys()].toSorted(), [blobOf('npm', BASELINE['package-lock.json']), blobOf('yarn', BASELINE['berry/yarn.lock']), blobOf('yarn', yarnLockfile)].toSorted(),
     'Bun\'s, never read, not')

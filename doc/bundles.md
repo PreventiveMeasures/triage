@@ -158,7 +158,10 @@ Every read of a repository must pass both gates, each time:
 ## Repository risk scan
 
 Admins open the scan from Manage's **Risk** tab, which opens on choosing a team, one click from a team's scan or every repository's.
-It reads the npm, pnpm and Yarn 1 lockfiles of every active repository at its default branch's head, and can be limited to one team or one repository.
+It reads the npm, pnpm and Yarn lockfiles of every active repository at its default branch's head, and can be limited to one team or one repository.
+It reads `package-lock.json` and `npm-shrinkwrap.json` of `lockfileVersion` 1 to 3, pnpm 9 to 12's `pnpm-lock.yaml`, and Yarn 1's and Yarn 4's `yarn.lock`.
+npm 6's (`lockfileVersion: 1`) and Yarn 4's are read for their packages only: [Stasis](#stasis) and dependency reviews don't read them.
+Yarn 4's is read with the root `package.json`'s `resolutions` and the catalogs of the `.yarnrc.yml` beside it; a lockfile whose `catalog:` ranges its `.yarnrc.yml` doesn't name shows why it couldn't be read.
 It leaves out repositories GitHub has archived, reading nothing past their metadata, and says how many in the Repositories count's tooltip.
 Each scope has its own page: `/manage/risk/all`, `/manage/risk/team/:team` and `/manage/risk/repository/:repoId`, and `/manage/risk/team` and `/manage/risk/repository` to choose one.
 A team's own **Risk** tab, `/team/:team/risk`, is the same scan of that team, shown to its managers and admins.
@@ -193,7 +196,7 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
 - A package npm took down, or a missing version that a malware advisory names, reported as malware.
   Any other missing version shows as not on npm.
 - A mirror's copy whose integrity differs from npm's (`integrity-mismatch`), flagged critical.
-- Packages that only devDependencies need, tagged `dev` and filterable, as npm and pnpm lockfiles say (Yarn 1 lockfiles do not).
+- Packages that only devDependencies need, tagged `dev` and filterable, as npm and pnpm lockfiles say, and Yarn 4's workspaces' `package.json` files (Yarn 1 lockfiles do not).
 - An **Advisories** tab with npm's registry advisories for each lockfile, as `npm audit` reports them, merged with the repository's Dependabot alerts.
   It also has the advisories the packages' own GitHub repositories publish, as last known, never waiting on GitHub.
   A package's repository is the one its version's document names, known once the version has been assessed; a repository listing not known yet counts as none.

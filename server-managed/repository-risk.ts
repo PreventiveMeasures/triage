@@ -6,8 +6,10 @@
 // A repository's lockfiles are listed at its default branch's head by
 // @preventive/upstream's findRepoLockfiles; of them, those of npm's ecosystem
 // that @preventive/lockfile reads (package-lock.json and npm-shrinkwrap.json
-// of `lockfileVersion: 3`, pnpm-lock.yaml of pnpm 9 to 12, and Yarn 1's
-// yarn.lock) are read for their packages. A package from npm's registry is
+// of `lockfileVersion` 1 to 3, pnpm-lock.yaml of pnpm 9 to 12, and the
+// yarn.lock of Yarn 1 and Yarn 4) are read for their packages; Stasis and
+// dependency reviews read none of npm 6's or Yarn 4's (locked-packages.ts).
+// A package from npm's registry is
 // assessed once a scan, however many lockfiles lock it; one from another
 // host with an integrity, such as a company's mirror of npm's, as npm's
 // package of its name and version where npm's integrity is among it; one

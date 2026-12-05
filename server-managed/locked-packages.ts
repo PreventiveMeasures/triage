@@ -1,11 +1,15 @@
 // The packages a lockfile of npm's ecosystem locks, as @preventive/lockfile
-// reads package-lock.json and npm-shrinkwrap.json of `lockfileVersion: 3`,
-// pnpm-lock.yaml of pnpm 9 to 12 and Yarn 1's yarn.lock, each with where it
-// is installed from and whether only devDependencies need it
-// (repository-risk.ts).
+// reads package-lock.json and npm-shrinkwrap.json of `lockfileVersion: 3`
+// and 2, pnpm-lock.yaml of pnpm 9 to 12 and Yarn 1's yarn.lock, each with
+// where it is installed from and whether only devDependencies need it
+// (repository-risk.ts); and, for their packages alone (not reviews, which
+// hold each to what its lockfile says of it), of `lockfileVersion: 1`, as npm
+// 6 writes it, and Yarn 4's yarn.lock.
 import { LockfileError, parseNpmLockfile } from '@preventive/lockfile/npm.js'
 import { parsePnpmLockfile } from '@preventive/lockfile/pnpm.js'
 import { parseYarn1Lockfile } from '@preventive/lockfile/yarn1.js'
+import { type Yarn4Lockfile, type Yarn4Package, type Yarn4Source, parseYarn4Lockfile } from '@preventive/lockfile/yarn4.js'
+import { parseYaml } from '@preventive/lockfile/yaml.js'
 import type { LockfileFormat } from '@preventive/upstream/github.js'
 import { isPatchHash } from '../common/managed/npm-packages.js'
 import type { ReviewedLockfile } from './reviewed-dependencies.ts'
@@ -41,8 +45,8 @@ export interface LockedPackage {
   lockfile?: ReviewedLockfile
   // Where only the importers' devDependencies reach it, as npm's `dev` flag
   // says, and an install of no devDependencies leaves it out: in npm's and
-  // pnpm's lockfiles. Yarn 1's says nothing of it, which only the
-  // package.json files do, and none of its are.
+  // pnpm's lockfiles. Yarn's say nothing of it, which only the package.json
+  // files do (YarnManifests), and none of theirs are without them.
   dev?: true
   // A version a Stasis build holds that no lockfile read locks, which can't
   // be reviewed (`unlocked`); and a lockfile's that the stasis.config.json
@@ -64,8 +68,15 @@ interface ReadPackage { name: string; version: string | undefined; resolution: R
 // patched one of pnpm's with its patch's file where the lockfile names it,
 // but one pnpm 9 names by an md5, which reviews don't read (isPatchHash).
 // Versions go unchecked against ranges, as only what is locked is asked for.
-function packagesOf(format: LockfileFormat, text: string, manifests?: YarnManifests | null): ReadPackage[] {
-  if (format === 'npm') return Object.values(parseNpmLockfile(text, { checkVersions: false }).packages)
+// A lockfile of npm 6 and one of Yarn 4 are read but for a review.
+function packagesOf(format: LockfileFormat, text: string, { manifests = null, yarnrc = null, review = false }: { manifests?: YarnManifests | null; yarnrc?: YarnConfig | null; review?: boolean }): ReadPackage[] {
+  if (format === 'npm') {
+    const lockfile = parseNpmLockfile(text, { checkVersions: false })
+    if (lockfile.lockfileVersion !== 1) return Object.values(lockfile.packages)
+    if (review) throw new LockfileError('a package-lock.json of lockfileVersion 1, which is not reviewed')
+    // npm 6 names neither a tarball's package nor a repository's: each by its folder.
+    return Object.entries(lockfile.packages).map(([at, pkg]) => ({ ...pkg, name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length) }))
+  }
   if (format === 'pnpm') {
     const { lockfile, env } = parsePnpmLockfile(text)
     const files = new Map(Object.values(lockfile?.patchedDependencies ?? {}).flatMap(({ hash, path }) => path && isPatchHash(hash) ? [[hash, path] as const] : []))
@@ -73,8 +84,10 @@ function packagesOf(format: LockfileFormat, text: string, manifests?: YarnManife
       .map(pkg => pkg.patchHash !== undefined && files.has(pkg.patchHash) ? { ...pkg, patchPath: files.get(pkg.patchHash) } : pkg)
   }
   if (format !== 'yarn') throw new TypeError(`lockedPackages: ${format} lockfiles are not read`)
-  // Yarn 2 and later write another format, which only the text tells apart.
-  if (/^__metadata:/mu.test(text)) throw new LockfileError('a yarn.lock of Yarn 2 or later, which is not read')
+  if (isYarnBerry(text)) {
+    if (review) throw new LockfileError('a yarn.lock of Yarn 2 or later, which is not reviewed')
+    return yarn4Packages(text, manifests, yarnrc)
+  }
   // Yarn 1 names an alias, `my-q@npm:q@^1.5.1`, by its own name, and
   // resolves none of a directory (`file:` or `link:`). What only
   // devDependencies need its manifests alone say: read with them, else, of
@@ -88,6 +101,92 @@ function packagesOf(format: LockfileFormat, text: string, manifests?: YarnManife
   }
   return Object.values(packages)
     .map(pkg => ({ ...pkg, name: /@npm:((?:@[^/@]+\/)?[^/@]+)/u.exec(pkg.patterns[0] ?? '')?.[1] ?? pkg.name, resolution: pkg.resolution ?? { type: 'directory' as const } }))
+}
+
+// Yarn 2 and later write another format than Yarn 1's, which only the text
+// tells apart; @preventive/lockfile reads Yarn 4's (`__metadata.version` 8
+// to 10), and refuses the rest.
+export const isYarnBerry = (text: string) => /^__metadata:/mu.test(text)
+
+// Whether a package-lock.json is npm 6's (`lockfileVersion: 1`), which says
+// nothing of what the project asks for, as its text tells it before it's read.
+export const isNpmLegacy = (text: string) => /"lockfileVersion"\s*:\s*1\s*[,}]/u.test(text)
+
+// What of a yarn.lock's `.yarnrc.yml` Yarn 4's is read with: its catalogs,
+// for `catalog:` ranges.
+export type YarnConfig = { catalog?: Record<string, string>; catalogs?: Record<string, Record<string, string>> }
+const strings = (value: unknown): value is Record<string, string> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  && Object.values(value as object).every(each => typeof each === 'string')
+// The `.yarnrc.yml` beside a yarn.lock at `path`, read by `file`: null where
+// there is none, as the repository's `files` list them where they're had (a
+// listing of none read past), or it isn't YAML it reads.
+export async function yarnConfig(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnConfig | null> {
+  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const at = dir ? `${dir}/.yarnrc.yml` : '.yarnrc.yml'
+  try {
+    const listed = files ? await files() : []
+    if (listed.length > 0 && !listed.includes(at)) return null
+    const read = parseYaml(await file(at)) as Record<string, unknown>
+    const { catalog, catalogs } = read
+    return { ...strings(catalog) && { catalog }, ...catalogs && typeof catalogs === 'object' && Object.values(catalogs).every(strings)
+      ? { catalogs: catalogs as Record<string, Record<string, string>> } : {} }
+  } catch { return null }
+}
+
+// Yarn 4's packages, each as its source resolves it (yarnResolution), the
+// root package.json's `resolutions` and `.yarnrc.yml`'s catalogs read
+// beside, those only devDependencies need (yarn4Dev) told so; each once,
+// as an entry's descriptors share it.
+function yarn4Packages(text: string, manifests: YarnManifests | null, yarnrc: YarnConfig | null): ReadPackage[] {
+  const resolutions = (manifests?.['.'] as { resolutions?: unknown } | undefined)?.resolutions
+  const lockfile = parseYarn4Lockfile(text, { checkVersions: false, ...strings(resolutions) && { resolutions }, ...yarnrc })
+  const dev = yarn4Dev(lockfile, manifests)
+  return [...new Set(Object.values(lockfile.packages))].map(pkg => ({ name: pkg.name, version: pkg.version, resolution: yarnResolution(pkg.source), ...dev.has(pkg) && { dev: true } }))
+}
+
+// A Yarn 4 source as the readers resolve a package: npm's registry's but
+// where yarn locks its tarball elsewhere; a patch as what it patches; a
+// workspace, link or portal a directory, as a `file:` folder and an `exec:`
+// one's output are.
+function yarnResolution(source: Yarn4Source): Resolution {
+  if (source.type === 'npm') return { type: 'tarball', tarball: source.archiveUrl, integrity: undefined }
+  if (source.type === 'patch') return yarnResolution(source.inner)
+  if (source.type === 'tarball') return { type: 'tarball', tarball: source.url, integrity: undefined }
+  if (source.type === 'git') return { type: 'git', repo: source.repo }
+  if (source.type === 'file' && /\.(?:tgz|tar\.gz|tar)$/u.test(source.path)) return { type: 'tarball', tarball: `file:${source.path}`, integrity: undefined }
+  return { type: 'directory' }
+}
+
+// Of Yarn 4's packages, those only the workspaces' devDependencies reach,
+// as their package.json files (`manifests`) alone say: one each names in
+// its devDependencies alone, and what that depends on, but for what any
+// other reaches; a patch reaching what it patches. None where a
+// workspace's isn't had.
+function yarn4Dev(lockfile: Yarn4Lockfile, manifests: YarnManifests | null): Set<Yarn4Package> {
+  const devOnly: string[] = [], needed: string[] = []
+  for (const [dir, key] of Object.entries(lockfile.workspaces)) {
+    const manifest = manifests?.[dir] as Record<string, unknown> | undefined
+    if (!manifest) return new Set()
+    const lists = (field: string) => (manifest[field] && typeof manifest[field] === 'object' ? manifest[field] : {}) as object
+    const [dependencies, devDependencies, optionalDependencies] = ['dependencies', 'devDependencies', 'optionalDependencies'].map(lists)
+    for (const [name, target] of Object.entries(lockfile.packages[key]?.dependencies ?? {})) {
+      const isDev = Object.hasOwn(devDependencies!, name) && !Object.hasOwn(dependencies!, name) && !Object.hasOwn(optionalDependencies!, name)
+      ;(isDev ? devOnly : needed).push(target)
+    }
+  }
+  // Those `from` reaches, short of a workspace, which is reached from itself.
+  const reach = (from: string[]) => {
+    const left = [...from], seen = new Set<Yarn4Package>()
+    for (let key = left.pop(); key !== undefined; key = left.pop()) {
+      const pkg = lockfile.packages[key]
+      if (!pkg || seen.has(pkg) || pkg.source.type === 'workspace') continue
+      seen.add(pkg)
+      left.push(...Object.values(pkg.dependencies), ...pkg.source.type === 'patch' ? [pkg.source.source] : [])
+    }
+    return seen
+  }
+  const reached = reach(needed)
+  return new Set([...reach(devOnly)].filter(pkg => !reached.has(pkg)))
 }
 
 // npm's registry, by either of its names, and yarn's mirror of it, as
@@ -135,11 +234,14 @@ function locked(pkg: ReadPackage, format: LockfileFormat, review: boolean): Lock
 // `dev` only where it is wherever it is installed, at each path of npm's
 // tree, and with each of pnpm's peers; with `review`, each with what its
 // reviews hold it to (LockedPackage `integrity`, `shasum`, `patchHash`),
-// each patch of it apart. Throws the reader's LockfileError or YamlError for
-// one it refuses.
-export function lockedPackages(format: LockfileFormat, text: string, { review = false, manifests = null as YarnManifests | null } = {}): LockedPackage[] {
+// each patch of it apart. A yarn.lock is read with its package.json files
+// (`manifests`, yarnManifests) and, of Yarn 4, its `.yarnrc.yml` (`yarnrc`,
+// yarnConfig). Throws the reader's LockfileError or YamlError for one it
+// refuses.
+export function lockedPackages(format: LockfileFormat, text: string,
+  { review = false, manifests = null as YarnManifests | null, yarnrc = null as YarnConfig | null } = {}): LockedPackage[] {
   const found = new Map<string, LockedPackage>()
-  for (const pkg of packagesOf(format, text, manifests)) {
+  for (const pkg of packagesOf(format, text, { manifests, yarnrc, review })) {
     const one = locked(pkg, format, review)
     if (!one) continue
     if (pkg.dev === true) one.dev = true
