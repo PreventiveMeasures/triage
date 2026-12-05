@@ -32,7 +32,7 @@ async function fixture(t, more = {}) {
       headers: { ...(session ? { cookie: session.setCookie.split(';')[0], ...(csrf ? { 'x-csrf-token': session.csrfToken } : {}) } : {}) } })
     // ServerResponse exposes Node's EventEmitter contract.
     // eslint-disable-next-line unicorn/prefer-event-target
-    const res = Object.assign(new EventEmitter(), { status: 0, headers: {}, body: '',
+    const res = Object.assign(new EventEmitter(), { status: 0, headers: {}, body: '', setTimeout() {},
       writeHead(status, headers) { this.status = status; this.headers = headers }, end(value) { this.body = JSON.parse(value); this.writableEnded = true } })
     await handler(req, res)
     return res
@@ -264,7 +264,13 @@ test('drafts published together while the server is too busy loading npm version
   registry(t, [after, before])
   const context = { ecosystem: 'npm', package: 'busy-lib', version: '2.0.0', integrity: after.doc.dist.integrity,
     basePackage: 'busy-lib', baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }
-  const review = await acceptedDraft(h, context)
+  // Drafted as nothing here worked out its files.
+  const session = hashToken(h.sessions.triage.setCookie.split(';')[0].slice(4))
+  let review = null
+  for (const file of ['index.js', 'package.json']) {
+    review = await h.db.changeDependencyReview(context, session, { action: 'save', reviewId: review?.id ?? null, revision: review?.revision ?? null, entryId: null,
+      entry: { file, status: 'accept', comment: '' } }, Date.now())
+  }
   // Three of the four places loads hold taken a while, by others' loads.
   const gate = Promise.withResolvers()
   const held = [1, 2, 3].map(at => sharedLoad(`held ${at}`, () => gate.promise, 'npm-busy'))
@@ -273,6 +279,31 @@ test('drafts published together while the server is too busy loading npm version
     finalStatus: 'accept', finalComment: '' }] } })
   assert.equal(published.status, 200)
   assert.ok(published.body.results[0].review?.publishedAt, JSON.stringify(published.body.results[0]))
+})
+
+test('the files a review\'s versions change, worked out once, are kept for its saves and its publication after, which take none of the server\'s loads', async t => {
+  const h = await fixture(t)
+  const after = packageOf('kept-lib', '2.0.0', { 'index.js': 'new\n', 'package.json': '{"name":"kept-lib","version":"2.0.0"}', 'logo.png': '\0png' })
+  const before = packageOf('kept-lib', '1.0.0', { 'index.js': 'old\n' })
+  const calls = registry(t, [after, before])
+  const context = { ecosystem: 'npm', package: 'kept-lib', version: '2.0.0', integrity: after.doc.dist.integrity,
+    basePackage: 'kept-lib', baseVersion: '1.0.0', baseIntegrity: before.doc.dist.integrity }
+  const send = body => h.send('/api/npm/reviews', { body: { ...context, ...body } })
+  let review = (await send({ action: 'save', file: 'index.js', status: 'accept', comment: '' })).body.review
+  // Every place loads hold taken, by others' loads, till the end.
+  const gate = Promise.withResolvers()
+  const held = [1, 2, 3, 4].map(at => sharedLoad(`held ${at}`, () => gate.promise, 'npm-busy'))
+  t.after(() => { gate.resolve(); for (const load of held) load.release() })
+  const tarballs = calls.filter(call => call.url.endsWith('.tgz')).length
+  review = (await send({ action: 'save', reviewId: review.id, revision: review.revision, file: 'package.json', status: 'accept', comment: '' })).body.review
+  assert.ok(review, 'saved')
+  assert.deepEqual([(await send({ action: 'save', reviewId: review.id, revision: review.revision, file: 'missing.js', status: 'accept', comment: '' })).body.error,
+    (await send({ action: 'save', reviewId: review.id, revision: review.revision, file: 'logo.png', status: 'accept', comment: '' })).body.error],
+  ['unknown-review-file', 'non-text-review-file'], 'held to them as worked out')
+  const published = await send({ action: 'publish', reviewId: review.id, revision: review.revision, teamIds: ['reviewers'], finalStatus: 'accept', finalComment: '' })
+  assert.equal(published.status, 200, JSON.stringify(published.body))
+  assert.deepEqual([published.body.review.coverage, published.body.review.files], ['partial', ['index.js', 'logo.png', 'package.json']])
+  assert.equal(calls.filter(call => call.url.endsWith('.tgz')).length, tarballs, 'neither tarball read again')
 })
 
 test('drafts published together are each held to what its package allows by its document, read once, and its advisories: none of its dependencies\' read, nor its downloads; no more of npm\'s documents read at once than leave room for others; its malware that can\'t be told refusing it alone', async t => {
@@ -305,6 +336,25 @@ test('drafts published together are each held to what its package allows by its 
   for (const { package: name } of contexts) assert.equal(asked.filter(address => address === `${REGISTRY}/${name}`).length, 1, `${name}'s document read once`)
   assert.equal(most, 2, 'two at once, the rest of their budget left to others')
   assert.ok(!asked.some(address => /\/(?:dep|added-\d)$/u.test(address) || address.startsWith('https://api.npmjs.org/')), 'none of its dependencies\' documents nor its downloads')
+})
+
+test('a publication is held to what its package allows as its version\'s viewer read it: npm asked nothing again where its advisories and its risk are kept', async t => {
+  const h = await fixture(t)
+  const [after, before] = [packageOf('opened', '2.0.0', { 'index.js': 'new\n', 'package.json': '{"name":"opened","version":"2.0.0"}' }), packageOf('opened', '1.0.0', { 'index.js': 'old\n' })]
+  registry(t, [{ ...after, versions: ['2.0.0', '1.0.0'] }, before])
+  const context = { ecosystem: 'npm', package: 'opened', version: '2.0.0', integrity: after.doc.dist.integrity, basePackage: 'opened', baseVersion: '1.0.0',
+    baseIntegrity: before.doc.dist.integrity }
+  const draft = await acceptedDraft(h, context)
+  // Its advisories, Socket's report and its risk, as its viewer asks for them.
+  for (const path of ['/api/npm/advisories?name=opened', '/api/npm/socket?name=opened&version=2.0.0', '/api/npm/risk?name=opened&version=2.0.0&otherVersion=1.0.0']) {
+    assert.equal((await h.send(path)).status, 200, path)
+  }
+  const asked = [], registryFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, init) => { asked.push(String(input)); return registryFetch(input, init) })
+  const published = await h.send('/api/npm/reviews', { body: { ...context, action: 'publish', reviewId: draft.id, revision: draft.revision, teamIds: ['reviewers'],
+    finalStatus: 'accept', finalComment: '' } })
+  assert.ok(published.body.review?.publishedAt, JSON.stringify(published.body))
+  assert.deepEqual(asked.filter(address => !address.endsWith('.tgz')), [], 'neither its document, its advisories nor its malware read again')
 })
 
 test('a review is written only of tarballs its versions\' integrity and shasum name, those shasums kept with it', async t => {

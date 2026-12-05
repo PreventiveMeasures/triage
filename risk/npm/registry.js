@@ -170,7 +170,8 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
 
 // A version's advisories as `npm audit` asks them, plus OSV's where `osv`
 // (npm lacks malware records like MAL-2025-41443). With `github`, also `repo`'s
-// own advisories, falling back to npm's alone if that fails.
+// own advisories, falling back to npm's alone if that fails. Those kept with
+// `repo`'s also answer a caller asking without them, as they hold npm's.
 export async function npmVersionAdvisories(name, version, osv, context, repo = null, github = null) {
   const what = `${name}@${version}`
   const repository = repo !== null && github !== null
@@ -182,7 +183,7 @@ export async function npmVersionAdvisories(name, version, osv, context, repo = n
       throw context.signal?.aborted ? error : new NpmRiskError(error?.status === 429 ? 'upstream-busy' : 'upstream-unavailable', `advisories of ${what} couldn't be had: ${error.message}`)
     })
     return { at: context.now, osv, repository, rows: asked.map(({ id, url, title, malware }) => ({ id, ...url ? { url } : {}, ...title ? { title } : {}, malware: malware === true })) }
-  }, hit => context.now - hit.at < ADVISORIES_MS && hit.osv === osv && Boolean(hit.repository) === repository && hit.rows.every(row => typeof row.malware === 'boolean'))
+  }, hit => context.now - hit.at < ADVISORIES_MS && hit.osv === osv && (Boolean(hit.repository) || !repository) && hit.rows.every(row => typeof row.malware === 'boolean'))
   return rows
 }
 

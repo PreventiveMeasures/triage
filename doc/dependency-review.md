@@ -174,9 +174,10 @@ A review is private until published, and **Finalize review** asks for a final ve
 Publishing needs at least one changed file with a verdict, and at least one team selected (a sole eligible team is selected at first).
 The server holds the final verdict to what is known of the version as it publishes: only **Reject** where it is malware (npm took its package down, or an advisory of npm's, OSV's or its repository's, or Socket, says so), and nothing more favorable than **Request changes** where an advisory or Socket tells of a critical vulnerability in it.
 Where npm, or its advisories or OSV's, can't be asked whether it is malware, nothing but **Reject** is published (`502`).
+What its page read of its advisories and its risk within the hour, as it was opened, is taken as read: npm and OSV aren't asked again as it publishes.
 A published review is **Full** where every changed path, added, removed, renamed and binary files included, has a verdict (notes and the final verdict check no file), else **Partial**.
 
-A review is of the tarballs npm's registry serves for both versions: each change to it but a revocation loads their files again, from tarballs held to their integrity and to their shasum (the hex sha1 npm lists) where npm lists one, and is refused (`502 upstream-invalid`) where either doesn't match.
+A review is of the tarballs npm's registry serves for both versions: each change to it but a revocation is held to the files they change, loaded from tarballs held to their integrity and to their shasum (the hex sha1 npm lists) where npm lists one, and is refused (`502 upstream-invalid`) where either doesn't match. The paths two versions change (and whether each is text) are kept in the database by those tarballs' integrities and shasums (and their patches) once worked out, so a review's later saves, its publication, and anyone's review of the same pair load neither again.
 The review keeps both versions' shasums as checked, and a review written before they were kept has none.
 
 Publication freezes the review, its changed paths, final verdict and comment included, and the shasums it was published with.
@@ -197,7 +198,7 @@ Each row ends with your own review of it before its files are read, as the pull 
 Its versions are read two at a time, each with the version it is reviewed against at once, the one picked first; one the server is too busy to read just then is read again a while after.
 **Finalize reviews** gives each draft its own final verdict and final comment, and publishes those every file of which has a verdict, or with **Include partial** on, partial ones too; the pull request's **Copy your dependency reviews** then copies them, as its card's does.
 They are published in one request (`POST /api/npm/reviews/publish`), each checked as one published alone is, and each told its own outcome: one refused (a draft changed in another tab, say) stays a draft with why under it, the others published.
-The request names the pull request, and, once one is published, is answered with its dependencies read again as the page reads them, so **Copy your dependency reviews** copies them at once; where they couldn't be read with it, they are read again after.
+The request names the pull request: what was published is told as soon as it is, and, once one is published, its dependencies are read again as the page reads them and told after it in the same answer, so **Copy your dependency reviews** copies them once they come; where they couldn't be read with it, they are read again after.
 
 ## A team's Dependencies tab
 

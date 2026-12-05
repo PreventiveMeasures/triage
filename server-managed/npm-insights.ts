@@ -380,6 +380,13 @@ export function npmAdvisories(name: string, versions: string[], options: NpmAdvi
   while (advisoryKeys.size > ADVISORY_LISTS) advisoryKeys.delete(advisoryKeys.keys().next().value!)
   return advisoryLists(key, () => askAdvisories(name, versions, options))
 }
+// The package's advisories as last asked for (npmAdvisories), where they are
+// kept for a version list that has `version`; nothing asked for.
+export function keptNpmAdvisories(name: string, version: string): NpmAdvisoryList | undefined {
+  const key = advisoryKeys.get(name)
+  const list = key === undefined ? undefined : advisoryLists.peek(key)
+  return list?.versions.includes(version) ? list : undefined
+}
 
 // What is already kept about a version's package, each part as its own route answers it, for the
 // version's response to carry; nothing is asked for. A private package's name never leaves for
@@ -397,9 +404,8 @@ export function npmKnown(name: string, version: string, isPrivate: boolean, repo
   const days = downloads.peek(name), latest = latestRepos.peek(name)
   const github = latest === null ? null : latest === undefined ? undefined : repositories.peek(latest.toLowerCase())
   if (days !== undefined && github !== undefined) known.stats = { name, downloads: days, github }
-  const key = advisoryKeys.get(name)
-  const list = key === undefined ? undefined : advisoryLists.peek(key)
-  if (list?.versions.includes(version)) known.advisories = { name, ...list }
+  const list = keptNpmAdvisories(name, version)
+  if (list) known.advisories = { name, ...list }
   const tags = repo === null || sha === null ? [] : commitTags.peek(tagsKey(repo, sha, version))
   if (tags) known.tags = { name, version, tags }
   const socket = isPrivate ? null : socketReports.peek(`${name}@${version}`)

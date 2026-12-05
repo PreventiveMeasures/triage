@@ -40,7 +40,7 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
     return Promise.resolve({ results: publications.map(({ context, change }) => {
       requests.push([context, change, csrfToken])
       return refusing.has(context.package) ? { error: refusing.get(context.package) } : answerReviews(context, change)
-    }), pull: pulled })
+    }), pull: Promise.resolve(pulled) })
   },
 } })
 const details = (name, version, code = `module.exports = '${version}'\n`) => ({ integrity: `sha512-${name}-${version}`, kind: 'sourcemap', npm: { name, version },
@@ -301,19 +301,25 @@ test('a version the server is too busy to read just now is told reading still, a
 })
 
 
-test('the pull request\'s dependencies, read again with the reviews published, are held as told, its copy telling them at once, none asked again', async () => {
+test('the pull request\'s dependencies, read again after the reviews published, are held as told, its copy telling them once they come, none asked again', async () => {
   answer = pullAnswer()
   stored = []
   const element = page(), units = await loaded(element)
   for (const file of ['index.js', 'package.json']) await units.debug._setFileStatus(file, 'accept')
   await element._beginPublish()
   element._pickTeams(new Set(['one']))
-  pulled = { number: 850, lockfiles: [], formatted: 'Copied anew' }
+  const reading = Promise.withResolvers()
+  pulled = reading.promise
   const [stale, seeds] = [staled.length, seeded.length]
-  try { await element._publishAll() } finally { pulled = null }
+  const publishing = element._publishAll()
+  await settle()
+  pulled = null
+  assert.deepEqual([element._notice, element._publishing, units.debug._activeReview, seeded.length], ['Published 1 review.', false, null, seeds],
+    'published, told so before its pull request is read again')
+  reading.resolve({ number: 850, lockfiles: [], formatted: 'Copied anew' })
+  await publishing
   assert.deepEqual(seeded.slice(seeds), [[7, [[850, { number: 850, lockfiles: [], formatted: 'Copied anew' }]], true, { remaining: true }]], 'held as it asks for it')
   assert.deepEqual(staled.slice(stale), [[{ repoId: 7, number: 850 }, false]], 'not asked for again, but as others show it')
-  assert.equal(element._notice, 'Published 1 review.')
 })
 
 test('before its versions are read, each row tells the reader\'s own review of it as the answer does: their draft and how many files it checks, else their published verdict; once read, its own', async () => {

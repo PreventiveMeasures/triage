@@ -181,6 +181,9 @@ export const pullDependencyStore = <T>(db: UpstreamCacheStore, debug = false): K
 // The lines a version changes against another, or none (npm-delta.ts), by
 // both sides' integrities, each kept HISTORY_PAGE_KEPT_MS.
 export const npmDeltaStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/deltas', HISTORY_PAGE_KEPT_MS, debug)
+// The paths a version's files change against another's, as a review of them is held to, by both
+// sides' integrities, shasums and patches' hashes: kept as deltas are.
+export const reviewChangesStore = <T>(db: UpstreamCacheStore, debug = false): KeptStore<T> => keptStore<T>(db, 'npm/review-changes', HISTORY_PAGE_KEPT_MS, debug)
 // The same, of public versions alone, by their names and versions, which npm never gives other
 // files: read without their integrities, so without asking npm. Each read for VERSION_DELTA_KEPT_MS
 // alone, pruned or not.

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
-  reviewBaselineStore, riskKeptStore, riskLineStore,
+  reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
@@ -134,7 +134,7 @@ import { releaseCommits } from './release-commits.ts'
 import { bundleFileMeta, computeBundleDiff } from '../common/bundle-compare-diff.js'
 import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, ReviewedTarballs } from './dependency-reviews.ts'
 import { MAX_PUBLISHED_REVIEWS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
-import { type NpmAdvisoryOptions, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
+import { type NpmAdvisoryOptions, keptNpmAdvisories, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
@@ -4524,13 +4524,17 @@ function npmAdvisoryOptions(deps: ManagedHttpDeps, githubToken: NpmAdvisoryOptio
 
 // The same target-version evidence as the viewer; missing upstream reports
 // impose no restriction. Of risk's findings only malware limits a verdict, so no
-// tarball is read. The packument is read once, in its turn (`inTurn`), within npm's document budget.
+// tarball is read. Its advisories are those the viewer kept where they are
+// (keptNpmAdvisories); the packument is read only where they aren't, once, in its
+// turn (`inTurn`), within npm's document budget.
 async function npmReviewPublicationLimit(deps: ManagedHttpDeps, reader: NpmReader, doc: NpmVersionDocument, signal: AbortSignal, inTurn: Turn = untimed) {
   if (npmTakenDown({ npm: doc })) return 'reject' as const
   const privileged = canReadPrivateNpm(reader, doc.name)
   let read: Promise<Record<string, unknown> | null> | undefined
   const packument = () => read ??= inTurn(() => readNpmPackument(doc.name, privileged, signal))
   const advisories = async () => {
+    const kept = keptNpmAdvisories(doc.name, doc.version)
+    if (kept) return kept
     const json = await packument()
     if (!json) return null
     return npmAdvisories(doc.name, npmListedVersions(doc.name, json), npmAdvisoryOptions(deps,
@@ -4632,6 +4636,15 @@ async function reviewedVersions(reader: NpmReader, context: ReviewContext, kept:
 // each change but a revocation loads both versions' files as their patches
 // change them. Each part runs in its turn (`turns`); `commit` rechecks access.
 type PreparedChange = { privates: string[]; commit(sessionId: string, current: NpmReader): Promise<Refusal | { review: DependencyReview }> }
+// The paths a review's versions change (as patched), each with whether it is text both sides,
+// worked out once for all reviews of the pair and kept by both sides' integrities, shasums and
+// patch hashes (reviewChangesStore). Bump CHANGES_COUNTED when what counts as a change does.
+type ChangedFile = { path: string; text: boolean }
+const CHANGES_COUNTED = 1
+const changesKey = (doc: NpmVersionDocument, base: NpmVersionDocument | null, { patchHash, basePatchHash }: ReviewContext) =>
+  JSON.stringify([CHANGES_COUNTED, doc.dist.integrity, doc.dist.shasum, patchHash, base?.dist.integrity ?? null, base?.dist.shasum ?? null, basePatchHash])
+const changedFilesOf = (kept: unknown) => Array.isArray(kept) && kept.every(file => plainObject(file) && typeof file['path'] === 'string' && typeof file['text'] === 'boolean')
+  ? kept as ChangedFile[] : null
 type Turn = <T>(work: () => Promise<T>) => Promise<T>
 interface Turns { read: Turn; limit: Turn; packument: Turn; heavy: Turn }
 const untimed: Turn = work => work()
@@ -4657,7 +4670,7 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
       reading && context.basePatchHash ? npmPatchOf(deps, cookie, { hash: context.basePatchHash }) : null])
     if (patchRead && 'error' in patchRead) return patchRead
     if (basePatchRead && 'error' in basePatchRead) return basePatchRead
-    const pair = async () => {
+    const pair = async (): Promise<ChangedFile[]> => {
       const loads = docs.map(loadNpmFiles)
       try {
         const lists = (await Promise.all(loads.map(load => load.result))).map((list, at) => {
@@ -4673,7 +4686,14 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         return changed.map(file => ({ path: file.path, text: isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path)) }))
       } finally { loads.forEach(load => load.release()) }
     }
-    const changed = reading ? await turns.heavy(pair) : []
+    // Kept, they take none of the server's loads.
+    let changed: ChangedFile[] = []
+    if (reading) {
+      const key = changesKey(doc, base, context), store = reviewChangesStore<ChangedFile[]>(deps.db, deps.config.debug)
+      const stored = changedFilesOf((await store.read(key))?.value)
+      if (stored) changed = stored
+      else await store.write(key, changed = await turns.heavy(pair), Date.now())
+    }
     if (change.action === 'save') {
       const file = changed.find(each => each.path === change.entry.file)
       if (!file) return refusal(400, 'unknown-review-file')
@@ -4757,7 +4777,9 @@ async function handleNpmReviews(req: IncomingMessage, res: ServerResponse, deps:
 
 // One refusal refuses none of the others, but an invalid item refuses them all
 // (400, `at` its place). With `pullRequest`, the pull's dependencies are read
-// again and sent along (`pull`), so the client needn't ask for them.
+// again while the results are formatted, and the answer is lines of JSON
+// (openLines): `{ results }` at once, then `{ pull }` once read, so the client
+// needn't ask for them and what was published isn't held back by them.
 const PREPARED_AT_ONCE = 8
 // The server holds few loaded files at once (npm-loads.ts).
 const HEAVY_AT_ONCE = 2
@@ -4798,11 +4820,18 @@ async function handlePublishNpmReviews(req: IncomingMessage, res: ServerResponse
     if (!current) { sendJson(res, 401, { error: 'unauthenticated' }); return }
     const done: (Refusal | { review: DependencyReview })[] = []
     for (const one of prepared) done.push('error' in one ? one : await one.commit(checked.session.id, current))
-    const formatted = await withFormatted(deps.reviewedDependencies ?? null, current.userId, done.flatMap(one => 'error' in one ? [] : [one.review]))
-    const read = pull && formatted.length > 0 ? await publishedPull(deps, cookie, pull) : null
+    const published = done.flatMap(one => 'error' in one ? [] : [one.review])
+    const reading = pull && published.length > 0 ? publishedPull(deps, cookie, pull) : null
+    const formatted = await withFormatted(deps.reviewedDependencies ?? null, current.userId, published)
     if (controller.signal.aborted) return
     let next = 0
-    sendJson(res, 200, { results: done.map(one => 'error' in one ? { error: one.error, status: one.status } : { review: formatted[next++] }), ...read ? { pull: read } : {} })
+    const results = done.map(one => 'error' in one ? { error: one.error, status: one.status } : { review: formatted[next++] })
+    if (!reading) { sendJson(res, 200, { results }); return }
+    await sendLines(res, (async function* () {
+      yield { results }
+      const read = await reading
+      if (read) yield { pull: read }
+    })(), () => Promise.resolve(true))
   } catch (err) {
     if (!controller.signal.aborted) throw err
   } finally { res.off('close', onClose) }

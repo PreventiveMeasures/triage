@@ -514,7 +514,7 @@ export async function* responseLines(response) {
 }
 
 // Those of the session they were asked in alone.
-async function* sessionLines(response) {
+export async function* sessionLines(response) {
   const generation = managedAppState.generation
   for await (const line of responseLines(response)) {
     if (generation !== managedAppState.generation) throw sessionChanged()
