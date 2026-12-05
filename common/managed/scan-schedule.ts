@@ -1,5 +1,5 @@
 // Shared by the server and the Schedules tab so both validate the same way.
-// Nothing runs schedules yet; see doc/bundles.md#scheduled-scans.
+// Run by server-managed/scan-schedule-runner.ts; see doc/bundles.md#scheduled-scans.
 
 export const SCHEDULE_LOCKFILE = 'stasis.lock.json'
 export const MAX_SCHEDULE_NAME = 100

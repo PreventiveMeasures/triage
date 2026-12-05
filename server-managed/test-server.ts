@@ -1407,11 +1407,19 @@ const SCHEDULE_LOCKFILES = new Map<number, { path: string; configured: boolean }
   [102, [{ path: 'stasis.lock.json', configured: true }]],
   [106, [{ path: 'packages/core/stasis.lock.json', configured: true }]],
 ])
+// Its last run: one lockfile built, its scans not sent, and one whose directory has no stasis.config.json.
+const fixtureNextRun = nextScheduleRun({ every: 'day', hour: 6 }, Date.now())
+const fixtureLastRun = fixtureNextRun - 86_400_000
+const fixtureResult = (state: string, error: string | null, scanStatus: string | null) =>
+  ({ state, runAt: fixtureLastRun, at: fixtureLastRun + 60_000, commit: 'a'.repeat(40), error, scanStatus })
 const scanSchedules: Record<string, unknown>[] = [{
   id: '00000000-0000-4000-8000-000000000001', name: 'Nightly security', enabled: true, cadence: { every: 'day', hour: 6 }, onlyChanged: true,
-  targets: [{ repoId: 101, path: 'stasis.lock.json', fullName: 'example/managed-fixtures' }], hiddenTargets: 0,
+  targets: [
+    { repoId: 101, path: 'apps/mobile/stasis.lock.json', fullName: 'example/managed-fixtures', result: fixtureResult('skipped', 'no-entries', null) },
+    { repoId: 101, path: 'stasis.lock.json', fullName: 'example/managed-fixtures', result: fixtureResult('built', null, 'unsupported') },
+  ], hiddenTargets: 0,
   scans: [{ mode: 'code', analyzer: 'security', isolate: false, model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }],
-  owner: { id: 'fixture-user', login: 'fixture-user' }, mine: true, nextRunAt: nextScheduleRun({ every: 'day', hour: 6 }, Date.now()), lastRunAt: null, createdAt: Date.now(), updatedAt: Date.now(),
+  owner: { id: 'fixture-user', login: 'fixture-user' }, mine: true, nextRunAt: fixtureNextRun, lastRunAt: fixtureLastRun, createdAt: Date.now(), updatedAt: Date.now(),
 }]
 
 async function serveScheduleFixture(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<boolean> {
@@ -1441,8 +1449,11 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
   const parsed = parseScheduleInput(body, MANAGED_SCAN_MODELS)
   if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true }
   const { schedule } = parsed
+  // Lockfiles it keeps keep their results, as the store keeps them.
+  const had = (index >= 0 ? scanSchedules[index]!['targets'] : []) as { repoId: number; path: string; result: unknown }[]
   const saved = { ...index >= 0 ? scanSchedules[index] : { id: randomUUID(), owner: { id: 'fixture-user', login: 'fixture-user' }, mine: true, lastRunAt: null, createdAt: now },
-    ...schedule, targets: schedule.targets.map(target => ({ ...target, fullName: repoById(target.repoId)?.fullName ?? `repository-${target.repoId}` })), hiddenTargets: 0,
+    ...schedule, targets: schedule.targets.map(target => ({ ...target, fullName: repoById(target.repoId)?.fullName ?? `repository-${target.repoId}`,
+      result: had.find(kept => kept.repoId === target.repoId && kept.path === target.path)?.result ?? null })), hiddenTargets: 0,
     nextRunAt: schedule.enabled ? nextScheduleRun(schedule.cadence, now) : null, updatedAt: now }
   if (index >= 0) scanSchedules[index] = saved
   else scanSchedules.push(saved)

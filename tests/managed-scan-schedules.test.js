@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { isScheduleLockfile, lockfileDirectory, nextScheduleRun, parseScheduleInput, parseScheduleScans, parseScheduleTargets } from '../common/managed/scan-schedule.ts'
-import { checkScanSchedules, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
+import { checkScanSchedules, checkScheduledRuns, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
 import { routes } from './_managed-mutation-safety.js'
 
 const at = iso => Date.parse(iso)
@@ -77,6 +77,12 @@ test('SQLite scan schedules: each its owner\'s, its targets held to grants as th
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   await checkScanSchedules(db)
+})
+
+test('SQLite queues each due run once, and has one runner at a time take each of its lockfiles', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  await checkScheduledRuns(db)
 })
 
 // The app's routes, as `users[who]` asks them, a mutation with its CSRF token unless `csrf` is false.

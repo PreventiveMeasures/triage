@@ -11,6 +11,7 @@
     { "src": "/(.*)", "dest": "/api/managed" }
   ],
   "crons": [
-    { "path": "/api/reap", "schedule": "0 0 * * *" }
+    { "path": "/api/reap", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/scan-schedules", "schedule": "0 * * * *" }
   ]
 }

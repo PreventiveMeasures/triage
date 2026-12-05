@@ -9,6 +9,8 @@ mock.module('../server-managed/storage.ts', { namedExports: { openManagedStorage
     deleteTeamAppSummaries: () => Promise.resolve(0),
     claimMaintenanceLease: () => Promise.resolve(true),
     finishMaintenanceLease: () => { state.released = true; return Promise.resolve() },
+    queueDueScanSchedules: () => Promise.resolve(0),
+    claimScheduledTarget: () => Promise.resolve(null),
   },
   reapStorage: () => state.maintenance.promise,
 }) } })

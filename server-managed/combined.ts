@@ -3,7 +3,7 @@
 // assets and other requests fall through to the unchanged e2e HTTP handler.
 import { resolve } from 'node:path'
 import type { Server } from 'node:http'
-import { withReap } from '../server-common/reap.ts'
+import { withReap, withScanSchedules } from '../server-common/reap.ts'
 import { loadConfig } from '../server-e2e/config.ts'
 import { createE2eApp } from '../server-e2e/app.ts'
 import { loadManagedConfig } from './config.ts'
@@ -36,8 +36,8 @@ export async function init(mode: 'managed+e2e' | 'e2e+managed', { ui = true }: {
   })
   e2e.onShutdown(managed.close)
   e2e.httpServer.removeListener('request', next)
-  e2e.httpServer.on('request', withReap(managed.handleRequest,
-    { e2e: e2e.reap, managed: managed.reap }, { isShuttingDown: e2e.isShuttingDown }))
+  const cron = { isShuttingDown: e2e.isShuttingDown }
+  e2e.httpServer.on('request', withScanSchedules(withReap(managed.handleRequest, { e2e: e2e.reap, managed: managed.reap }, cron), managed.runScanSchedules, cron))
   e2e.httpServer.once('listening', () => { logManagedStartup(config, e2e.httpServer, mode) })
   return e2e.httpServer
 }
