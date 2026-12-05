@@ -55,15 +55,10 @@ const meter = ({ done, total }) => html`<span class="managed-progress-meter" ari
 // total, told in full to a screen reader.
 const progressItem = kind => html`<span class="managed-progress-item" data-kind=${kind.kind}>${kind.icon ? appMarkup(kind.icon) : nothing}${meter(kind)}<b aria-hidden="true">${numberOf(kind.done)}/${numberOf(kind.total)}</b><span class="sr-only">${described(kind)}</span></span>`
 
-// A team's progress in its Findings button: its findings' beside its name
-// and count, its issues' and pull requests' a line under them; none of a
-// kind it counts nothing of.
-function teamProgressTemplate(progress) {
-  const kinds = progress ? kindsOf(progress).filter(kind => kind.total > 0) : []
-  const findings = kinds.find(kind => kind.kind === 'findings'), github = kinds.filter(kind => kind !== findings)
-  return [findings ? progressItem(findings) : nothing,
-    github.length > 0 ? html`<span class="managed-team-progress">${github.map(progressItem)}</span>` : nothing]
-}
+// A team's progress in its Findings button, a kind each it counts any of,
+// set by its kind (drop-zone.css): its findings' at the end of its name and
+// count, its pull requests' under them, its issues' at the start of their line.
+const teamProgressTemplate = progress => progress ? kindsOf(progress).filter(kind => kind.total > 0).map(progressItem) : nothing
 
 // All teams' progress, figures set in the landing's heading, not buttons:
 // a kind each, by its name, its done of its total and those open, over its
