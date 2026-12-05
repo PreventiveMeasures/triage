@@ -119,7 +119,7 @@ If the bytes match an existing bundle, it reuses that one.
   Its env holds those and `VERCEL_ENV` alone: on Vercel, Stasis parses without oxc-parser's raw transfer, whose 6 GiB buffer a Vercel function can't reserve.
 - Build logs (`managed-bundle-build:` records) never include credentials or upstream response bodies, and the API returns only an error code.
 - They record the build worker's memory at each stage and every 5 seconds (the process's resident set, the worker's heap and its ArrayBuffers), the directory Stasis builds from, each tree it downloads of the repository (the whole repository's or a directory's) and its size, and the Node build (V8 version, pointer compression, sandbox); none of it reaches the API's answer.
-- Off Vercel, what builds and audits download is kept in upstream's disk cache, `$XDG_CACHE_HOME/PreventiveMeasures` (or `~/.cache/PreventiveMeasures`).
+- Off Vercel, what builds and audits download is kept in upstream's disk cache, `$XDG_CACHE_HOME/PreventiveMeasures` (or `~/.cache/PreventiveMeasures`), except repository advisory listings and which npm packages are public: those are kept in the database everywhere, shared by bundles, the Risk page, and `/npm` pages.
   On Vercel, builds keep the npm tarballs and version documents they download in the function instance's temporary directory, for the builds after them in that instance: up to 512 MiB, emptied when found past that or when the disk (500 MB there) is nearly full. Audits keep nothing on disk.
 
 ## Build limits

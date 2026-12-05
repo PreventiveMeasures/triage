@@ -29,13 +29,16 @@ const inTurn = inTurns(4)
 // upstream gave it to keep, kept or not (null where it kept none, as for a
 // repository gone), or null where that failed; `queued` in turn with others
 // asked behind an answer. One asked for another meanwhile, queued or under
-// way, is that one's.
+// way, is that one's. Kept however long GitHub took to give it, as the
+// work behind an answer is waited for (http.ts trackBehind), and each kept
+// as given, so that what is had of many is kept though the rest never are.
 const asking = new Map<string, Promise<{ listing: unknown } | null>>()
+const keeping = new AbortController().signal
 function ask(repo: string, github: Client, db: UpstreamCacheStore, queued = false): Promise<{ listing: unknown } | null> {
   let asked = asking.get(repo)
   if (!asked) {
     const listed = () => {
-      const kept = upstreamCache(db, AbortSignal.timeout(60_000))
+      const kept = upstreamCache(db, keeping)
       let listing: unknown = null
       const cache: CacheStore = { read: (type, key) => type === LISTINGS ? Promise.resolve(null) : kept.read(type, key),
         async write(type, key, value) { if (type === LISTINGS) listing = value; await kept.write(type, key, value) } }

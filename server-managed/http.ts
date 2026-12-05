@@ -5443,7 +5443,7 @@ function npmAdvisoryOptions(deps: ManagedHttpDeps, githubToken: NpmAdvisoryOptio
     githubToken,
     repo: async () => { const doc = await latestDoc(); return doc && githubRepoOf(doc) },
     cache: signal => auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug),
-    lastListing: repo => lastListing(deps.config.upstreamCacheDir, deps.db, repo, deps.config.debug),
+    lastListing: repo => lastListing(deps.db, repo, deps.config.debug),
     debug: deps.config.debug,
   }
 }

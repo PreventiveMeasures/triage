@@ -151,6 +151,19 @@ test('a wait joins a listing asked behind though still in turn, rather than aski
   assert.deepEqual(asked.github.toSorted(), repos, 'each once')
 })
 
+test('a listing is kept however long GitHub took to give it', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  stub(t, { 'org/slow': [repoAdvisory('GHSA-2345-6789-cfgh', 'dep')] })
+  // Every time limit already past by the time GitHub answers.
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort())
+  const work = behind()
+  const store = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work })
+  assert.deepEqual((await store.read('github/advisories', 'org/slow')).advisories, [])
+  await work.settled()
+  assert.equal(JSON.parse(await db.getUpstreamCacheEntry('github/advisories/org/slow')).advisories.length, 1)
+})
+
 test('a recheck answers each listing as GitHub gave it, though it can\'t be kept', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
