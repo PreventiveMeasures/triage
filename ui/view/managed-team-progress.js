@@ -2,7 +2,8 @@ import { fetchTeamProgress } from './client-managed.js'
 
 // The landing's team counts, last read for this account. Re-read when the
 // catalog (`teams`) changes and each time the landing is shown again, as
-// triage and GitHub move on meanwhile; a failed read keeps the last.
+// triage and GitHub move on meanwhile; a failed read keeps the last. Till
+// one lands, those the catalog came with (keptTeamProgress).
 let reader = null
 let progress = null
 let readFor = null
@@ -25,7 +26,19 @@ export function landingTeamProgress({ managed, session, teams, shown }, changed)
     readFor = teams
     void read(changed)
   }
-  return progress
+  return progress ?? keptTeamProgress(teams)
+}
+
+// The counts the catalog came with (probeTeams), for the first paint; null if none.
+const kept = new WeakMap()
+function keptTeamProgress(teams) {
+  if (!kept.has(teams)) {
+    const counted = teams.filter(team => team.progress)
+    kept.set(teams, counted.length > 0 || teams.progress
+      ? { teams: new Map(counted.map(team => [team.id, team.progress])), total: teams.progress ?? null }
+      : null)
+  }
+  return kept.get(teams)
 }
 
 async function read(changed) {

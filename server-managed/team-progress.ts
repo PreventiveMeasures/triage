@@ -1,14 +1,15 @@
 // The landing's counts per team and in total: rows triaged In progress and Fixed,
 // as the findings view merges and rolls them up, and linked issues and pull requests
 // by their status as last read (GitHub is never asked). Shared ones count once in the total.
+import { createHash } from 'node:crypto'
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
-import type { ManagedDb } from './db.ts'
+import type { ManagedDb, UserTeam } from './db.ts'
 import { type CachedFixStatus, cachedFixStatuses, keepFixStatus, workspaceFixUrls } from './github-pulls.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { eachOf } from './queue.ts'
 import type { RepositoryAlias } from './repository-aliases.ts'
-import { CLASSIFY_CONCURRENCY } from './team-app.ts'
+import { CLASSIFY_CONCURRENCY, teamAppKey } from './team-app.ts'
 import { TeamReportsError, recheckTeam, teamSnapshot, teamWorkspaceRows } from './team-reports.ts'
 
 export interface TeamProgress {
@@ -109,9 +110,13 @@ function count({ rows, triage, items }: Tally): TeamProgress {
   return progress
 }
 
-// Those of `teamIds` (a reader's catalog), by team, a team counted none of
-// left out, and their total.
-export async function teamProgress(db: ManagedDb, store: BlobStore, sessionId: string, teamIds: readonly string[]): Promise<{ teams: Record<string, TeamProgress>; total: TeamProgress }> {
+type Progress = { teams: Record<string, TeamProgress>; total: TeamProgress }
+
+// Teams with reports: a team of none has no findings to count.
+export const countedTeams = (teams: readonly UserTeam[]): UserTeam[] => teams.filter(team => team.reports.length > 0)
+
+// `teamIds`' counts by team (one counted none of left out) and in total.
+export async function teamProgress(db: ManagedDb, store: BlobStore, sessionId: string, teamIds: readonly string[]): Promise<Progress> {
   // Links naming a repository as it was named before GitHub renamed it count as it.
   const aliases = await db.listRepositoryAliases()
   // Each team's workspace a cold instance builds as its catalog does.
@@ -127,4 +132,25 @@ export async function teamProgress(db: ManagedDb, store: BlobStore, sessionId: s
     for (const [key, item] of tally.items) keepFixStatus(all.items, key, item)
   })
   return { teams, total: count({ ...all, rows: mergeRows(rows) }) }
+}
+
+// A team's key: its catalog summary's (teamAppKey), of its reports and the reader's access.
+const keyOf = (team: UserTeam) => createHash('sha256').update(teamAppKey(team)).digest('base64url')
+
+// `progress` as kept (team-progress-store.ts), with each counted team's key.
+export function keptProgress(teams: readonly UserTeam[], progress: Progress): string {
+  return JSON.stringify({ keys: Object.fromEntries(teams.map(team => [team.id, keyOf(team)])), ...progress })
+}
+
+// What of `kept` still holds for `teams` now: teams whose key matches, and the
+// total only if every key does and no other team was counted; null if none.
+export function keptProgressFor(kept: string | null, teams: readonly UserTeam[]): { teams: Record<string, TeamProgress>; total: TeamProgress | null } | null {
+  let read: Partial<Progress & { keys: Record<string, string> }> | null
+  try { read = JSON.parse(kept ?? 'null') as typeof read } catch { return null }
+  const keys = read?.keys ?? {}
+  const counted = read?.teams ?? {}
+  const same = teams.filter(team => keys[team.id] === keyOf(team))
+  const progress = Object.fromEntries(same.flatMap(team => Object.hasOwn(counted, team.id) ? [[team.id, counted[team.id]!]] : []))
+  const total = same.length === teams.length && Object.keys(keys).length === teams.length ? read?.total ?? null : null
+  return Object.keys(progress).length > 0 || total ? { teams: progress, total } : null
 }

@@ -15,6 +15,7 @@ import { MANAGED_ISSUE_SCHEMA } from './managed-issues.ts'
 import { BUNDLE_BUILD_LEASE_SCHEMA } from './bundle-build-leases.ts'
 import { UPSTREAM_CACHE_SCHEMA } from './upstream-cache.ts'
 import { TEAM_APP_SUMMARY_SCHEMA } from './team-app-summaries.ts'
+import { TEAM_PROGRESS_SCHEMA } from './team-progress-store.ts'
 import { COMMENT_SCHEMA } from './comments.ts'
 import { ACTIVITY_SCHEMA, uploadAction } from './activity.ts'
 import { type ManagedSqlDriver, scopeManagedMethods } from './sql.ts'
@@ -40,7 +41,7 @@ const LOCK = 'SELECT pg_advisory_xact_lock(1937006964, 1835101793)'
 // Whether every version up to the latest is recorded, in one round trip at
 // a cold start: a database with no versions table yet (undefined_table) has
 // none. Outside a transaction, so the failed read aborts nothing.
-const SCHEMA_VERSIONS = 40
+const SCHEMA_VERSIONS = 41
 async function currentSchema(db: PgConnection): Promise<boolean> {
   try {
     const { rows } = await db.query(`SELECT count(*) AS n FROM managed_schema_version WHERE version BETWEEN 1 AND ${SCHEMA_VERSIONS}`)
@@ -145,6 +146,8 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   // shared_at as 32, 33 or 36 added it before 38, an INTEGER no time in
   // milliseconds fits, which 38 left as it was.
   await migration(db, 40, 'ALTER TABLE managed_dependency_review ALTER COLUMN shared_at TYPE BIGINT')
+  // Each reader's landing counts as last counted, none kept before.
+  await migration(db, 41, postgresSchema(TEAM_PROGRESS_SCHEMA))
 }
 
 async function initialize(db: PgConnection): Promise<void> {

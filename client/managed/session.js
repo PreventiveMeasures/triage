@@ -3,6 +3,7 @@ import { getPublicShare, publicShareBootstrapPath } from './public-share.js'
 import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
 import { unpackTeamReport } from '../../common/managed/finding-values.js'
+import { teamProgressFrom } from './team-progress.js'
 // Managed-mode client, loaded lazily to stay out of the main view bundle.
 
 // The signed-in user + CSRF token, null signed out, or `fallback` on a transient
@@ -70,9 +71,17 @@ function bundleCommitInfo(info) {
 // else null.
 const teamIcon = icon => Number.isSafeInteger(icon?.id) && icon.id > 0 && typeof icon.login === 'string' ? { id: icon.id, login: icon.login } : null
 
+// `{ progress }`, a team's counts where it came with them.
+function keptProgress(value) {
+  const progress = teamProgressFrom(value)
+  return progress ? { progress } : {}
+}
+
 // GET /api/teams → the signed-in user's teams with their repos, reports and
 // bundles, or [] when unauthenticated; a failed background refresh keeps
 // `fallback`. Never throws, so a probe failure can't break the session refresh.
+// Teams carry the landing's last counts as `progress`, the list their total
+// (server-managed/team-progress.ts keptProgressFor).
 export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
   const share = getPublicShare()
   const shared = share ? await getJson(publicShareBootstrapPath(share), null, { signal }) : null
@@ -80,7 +89,7 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
   const teams = body?.teams
   if (!Array.isArray(teams)) return body == null ? [] : fallback
   onRevision?.(typeof body.revision === 'string' ? body.revision : null)
-  return teams
+  const list = teams
     .filter((t) => t != null && typeof t.id === 'string' && typeof t.name === 'string')
     .map((t) => ({
       id: t.id, slug: t.slug, name: t.name,
@@ -89,6 +98,7 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
       ...(t.permissions ? { permissions: { dependencies: t.permissions.dependencies === true, security: t.permissions.security === true } } : {}),
       ...(typeof t.cacheKey === 'string' ? { cacheKey: t.cacheKey } : {}),
       ...(teamApp(t.app) ? { app: teamApp(t.app) } : {}),
+      ...(share ? {} : keptProgress(t.progress)),
       repos: Array.isArray(t.repos) ? t.repos.filter((r) => Number.isSafeInteger(r?.repoId) && r.repoId > 0 && typeof r.fullName === 'string')
         .map((r) => ({ repoId: r.repoId, fullName: r.fullName, path: typeof r.path === 'string' && r.path ? r.path : null })) : [],
       reports: Array.isArray(t.reports)
@@ -115,6 +125,7 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
           }))
         : [],
     }))
+  return Object.assign(list, share ? {} : keptProgress(body.progressTotal))
 }
 
 function responseLinks(body) {

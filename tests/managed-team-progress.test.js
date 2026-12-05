@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
-import { mergeRows, rowTriage } from '../server-managed/team-progress.ts'
+import { keptProgressFor, mergeRows, rowTriage } from '../server-managed/team-progress.ts'
 import { allowedRepositories } from '../server-managed/workspace-repositories.ts'
 
 const config = {
@@ -177,6 +177,40 @@ test('a number one team links as a pull request and another as an issue counts a
   assert.deepEqual(body.teams, { first: { ...none, issues: { open: 1, closed: 0 } }, team: { ...none, pulls: { open: 0, merged: 1 } },
     zlast: { ...none, issues: { open: 1, closed: 0 } } })
   assert.deepEqual(body.total, { ...none, pulls: { open: 0, merged: 1 } })
+})
+
+test('the catalog sends each team\'s counts and their total as the landing last counted them, a team\'s till its reports or the reader\'s access to them change', async t => {
+  const f = await fixture(t)
+  const catalog = async () => {
+    const { body } = await f.send({ path: '/api/teams' })
+    return { teams: Object.fromEntries(body.teams.flatMap(team => team.progress ? [[team.id, team.progress]] : [])), total: body.progressTotal }
+  }
+  assert.deepEqual(await catalog(), { teams: {}, total: undefined }, 'none before the landing counts')
+  await f.db.setTriageEntries([['a', { triage: 'fixed' }], ['e', { triage: 'inprogress' }]], f.session.userId, 'alice', Date.now())
+  const { body } = await f.send()
+  assert.deepEqual(await catalog(), body)
+  await f.db.setTriageEntries([['b', { triage: 'fixed' }]], f.session.userId, 'alice', Date.now())
+  assert.deepEqual(await catalog(), body, 'triage moving on is told once the landing counts again')
+  await f.seed('more', { findings: [{ id: 'h', file: 'lib/h.js' }] }, { directory: 'lib' })
+  assert.deepEqual(await catalog(), { teams: { team: body.teams.team }, total: undefined }, 'a team\'s reports changing drops its counts and the total')
+  const again = (await f.send()).body
+  assert.deepEqual(await catalog(), again)
+  await f.db.removeTeamMember('wide', f.session.userId)
+  assert.deepEqual(await catalog(), { teams: { team: again.teams.team }, total: undefined }, 'a total of teams the reader has no longer is dropped')
+  await f.db.setTeamMember('wide', f.session.userId, { dependencies: true, security: true })
+  assert.deepEqual(await catalog(), again)
+  assert.equal(keptProgressFor('not JSON', []), null)
+  assert.equal(keptProgressFor(null, []), null)
+})
+
+test('counts the landing could not keep are sent all the same', async t => {
+  const f = await fixture(t)
+  t.mock.method(f.db, 'setTeamProgress', () => Promise.reject(new Error('down')))
+  const warn = t.mock.method(console, 'warn', () => {})
+  const response = await f.send()
+  assert.equal(response.status, 200)
+  assert.deepEqual(Object.keys(response.body.teams), ['team', 'wide'])
+  assert.equal(warn.mock.callCount(), 1)
 })
 
 test('a workspace\'s repositories go by their names now and by those of whole-repository aliases, not by an alias of a directory or into one', () => {
