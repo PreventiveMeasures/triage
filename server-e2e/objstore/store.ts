@@ -1,27 +1,14 @@
-// SQLite + filesystem-backed object store for the v1.objstore
-// protocol extension. Sibling of `server-e2e/db.ts`; shares the
-// underlying DatabaseSync handle but keeps its own tables.
-//
-//   workspace_object         — one row per LIVE resource (no
-//                              tombstones; new subscribers must
-//                              not learn a deleted resource ever
-//                              existed).
-//   workspace_object_staging — one row per IN-FLIGHT upload, so a
-//                              restart between begin and commit
-//                              can be reaped (see ./reaper.ts).
-// Bytes live OUTSIDE sqlite at
-//   ${OBJSTORE_DIR}/${workspaceTag}/[.staging/]${id}.bin
-// keeping the WAL out of the multi-MB bundle path. Live blobs are
-// CONTENT-ADDRESSED (`${tag}/${contentHash}.bin`): the hash names
-// exactly one immutable byte-string, so two racing commits write to
-// DIFFERENT addresses and the live row's `content_hash` literally
-// names its blob file (a metadata-vs-bytes desync is impossible).
-// Commit is therefore a plain version compare-and-set on the row —
-// no distributed lock. Commit/delete order is asymmetric so a crash
-// at the worst moment leaves at most a STRANDED FILE (reaper-cleaned,
-// once unreferenced AND past the GC grace window), never a row
-// pointing at nothing:
-//   PUT commit:  fsync(staging) → rename → fsync(parent) → DB CAS
+// Metadata plane for the v1.objstore protocol extension (SQLite here, Neon in
+// ./store-neon.ts). Shares server-e2e/db.ts's DatabaseSync but owns its tables:
+//   workspace_object         — one row per LIVE resource (no tombstones: new
+//                              subscribers must not learn a deleted resource
+//                              ever existed).
+//   workspace_object_staging — one row per IN-FLIGHT upload, so a restart
+//                              between begin and commit can be reaped.
+// Bytes live in a BlobBackend (./blob.ts), content-addressed, so commit is a
+// plain version compare-and-set on the row — no lock. Commit/delete order
+// leaves at most a stranded blob after a crash, never a row pointing at nothing:
+//   PUT commit:  durable staging → promote → DB CAS
 //   DELETE:      DB row drop (the reaper GCs the unreferenced blob)
 
 import { DatabaseSync } from 'node:sqlite'
@@ -32,21 +19,13 @@ import { stagingFilePath } from './fs.ts'
 import { type AllStmt, type GetStmt, type RunStmt, wrapAll, wrapGet, wrapRun } from '../db-stmt.ts'
 import { errMsg, randomId } from '../util.ts'
 
-// Default 1h, comfortably over a 50 MiB upload on a slow line. The
-// reaper walks the staging table on this cadence; rows older than
-// the TTL are dropped and their on-disk files unlinked.
+// 1h, comfortably over a 50 MiB upload on a slow line. Staging rows older than
+// this are reaped; it's also the live-blob GC grace window.
 export const STAGING_TTL_MS_DEFAULT = 60 * 60 * 1000
 
-// `CHECK (version >= 0)` / `CHECK (content_length >= 0)` /
-// `CHECK (expected_length >= 0)` / `CHECK (prev_version IS NULL OR
-// prev_version >= 0)` are value-domain guards. STRICT (the table
-// markers below) enforces each column's TYPE — an INTEGER stays an
-// INTEGER — but NOT its value range: a manual `UPDATE workspace_object
-// SET version = -1` is a perfectly valid integer that STRICT accepts,
-// which then round-trips through `num()` (it only rejects
-// non-safe-integers) and corrupts the commitPut version-monotonicity
-// arithmetic. The CHECKs close that value-domain gap, mirroring the
-// Neon schema's identical constraints (see `store-neon.ts`).
+// STRICT enforces column types but not value ranges, so the CHECKs stop a
+// manual `SET version = -1` from corrupting commitPut's version arithmetic.
+// Mirrors the Neon schema in store-neon.ts.
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS workspace_object (
     workspace_tag  TEXT    NOT NULL,
@@ -77,18 +56,14 @@ const SCHEMA = `
     ON workspace_object_staging (begun_at);
 `
 
-// One LIVE row, exactly the shape the `workspace-subscribed` ack's
-// `resources` array carries on the wire, minus `keyframe`-style
-// server-only flags. `put_at` is a debug aid the wire format never
-// includes — inspectable via the DB but the server never volunteers it.
+// One LIVE row. `putAt` is a server-only debug column the wire never carries
+// (see `objectMetaWire`).
 export type ObjectRow = {
   resourceTag: string
   version: number
-  // Random id minted on each first-write (insertLiveIfAbsent) and held
-  // constant across version bumps within a lineage. Delete drops the
-  // row, so a recreate mints a FRESH incarnation — this is what lets
-  // the commit CAS tell a stale `prev` (from a deleted incarnation)
-  // apart from a recreated one at the same version number.
+  // Minted on each first write and kept across version bumps. A delete +
+  // recreate gets a FRESH incarnation, so the commit CAS can tell a stale
+  // `prev` from a recreated resource at the same version number.
   incarnation: string
   contentHash: string
   contentLength: number
@@ -96,32 +71,20 @@ export type ObjectRow = {
   putAt: number
 }
 
-// Input to `beginPut`. `prevVersion` is the precondition version the
-// client thinks the server holds; mismatch means the resource raced
-// and the client must rebase before retrying.
 export type BeginPutInput = {
   workspaceTag: string
   resourceTag: string
+  // The (version, incarnation) the client believes is live; both null for a
+  // first write. Always an inseparable pair.
   prevVersion: number | null
-  // The incarnation the client believes is live. Null iff prevVersion
-  // is null (first-write precondition). Travels with prevVersion as an
-  // inseparable pair — a numeric prevVersion always carries one.
   prevIncarnation: string | null
   expectedLength: number
   contentHash: string
   signature: string
 }
 
-// `conflict` echoes the live row so the wire layer can include it in
-// `objstore-conflict`; `accepted` hands back the staging id the REST
-// PUT will reference. `workspace-full` is the per-workspace resource-
-// count cap rejection — see `MAX_RESOURCES_PER_WORKSPACE`.
-//
-// `filePath` is the absolute on-disk staging path, set only for the
-// FS handle; the Vercel handle omits it ("path" is meaningless against
-// a remote store). Production (rest.ts) never reads it — it goes
-// through `handle.blob.openStagingWriter(tag, sid)`. FS-path tests use
-// it as a convenience to write fixture bytes to the staging slot.
+// `filePath` (the on-disk staging path) is set only for FS-backed handles;
+// production never reads it, tests use it to write fixture bytes.
 export type BeginPutResult =
   | { ok: true; stagingId: string; filePath?: string }
   | { ok: false; reason: 'conflict'; conflict: ObjectRow | null }
@@ -131,14 +94,8 @@ export type CommitPutInput = {
   workspaceTag: string
   resourceTag: string
   stagingId: string
-  // Optional storage-side byte count the caller already verified
-  // post-upload. When provided, commitPut skips the redundant
-  // `statStaging` round-trip — one fewer Vercel HEAD per PUT. Caller
-  // must ONLY pass a value it observed for THIS stagingId after its
-  // upload finished (the REST PUT path's post-upload `statStaging`).
-  // Safe without a lock: staging ids are random (no other request
-  // writes this blob) and the sole writer (this PUT) has finished.
-  // Tests driving commitPut directly omit this and let it stat.
+  // Staging size the caller already observed for THIS stagingId after its
+  // upload finished; lets commitPut skip its own stat (one fewer Vercel HEAD).
   observedSize?: number
 }
 
@@ -150,49 +107,21 @@ export type DeleteResult =
   | { ok: true; deletedVersion: number }
   | { ok: false; reason: 'not-found' | 'conflict'; conflict?: ObjectRow }
 
-// Async statement shapes are shared with server-e2e/db.ts via
-// ../db-stmt.ts — same `.get/.all/.run` → Promise contract across
-// both planes.
-
-// Row shape coming back from SELECTs (snake_case columns). The
-// public `ObjectRow` is camelCased by `rowFromDb` at the call site.
+// SELECT row shape (snake_case); `rowFromDb` maps it to `ObjectRow`.
 type DbRow = {
   resource_tag: string; version: number; incarnation: string; content_hash: string; content_length: number
   signature: string; put_at: number
 }
 
-// Pre-prepared statements + the byte-plane backend. Held for process
-// lifetime, closed from `shutdown()`.
-//
-// The objstore plane takes NO in-process mutex. Correctness rests
-// entirely on three lock-free mechanisms:
-//   - the atomic version compare-and-set on commit
-//     (`insertLiveIfAbsent` / `updateLiveCAS`): N racing commits →
-//     exactly one wins, the losers get `conflict`;
-//   - content-addressed live blobs (`${tag}/${contentHash}.bin`):
-//     immutable, so a re-upload writes a DIFFERENT address and an
-//     in-flight GET never sees torn bytes;
-//   - the reaper's age grace window + an atomic conditional staging
-//     delete (`deleteStagingIfStale`) so the stale-staging sweep
-//     can't race an upload that just finished.
-// These hold both within a single process AND across replicas, so no
-// per-(tag, resourceTag) in-process mutex is needed — the CAS +
-// content-addressing already cover everything one would.
+// Prepared statements + the byte-plane backend, held for process lifetime.
+// No in-process mutex: correctness rests on the commit/delete version-CAS,
+// immutable content-addressed blobs, and the reaper's grace window +
+// conditional staging delete — all of which hold across replicas too.
 export type Handle = {
-  // SQLite-only: the underlying `DatabaseSync`. Unset on the Neon
-  // backend (see ./store-neon.ts). Test-only fixture SQL routes
-  // through `handle.db.prepare(...)` and is therefore SQLite-coupled
-  // by construction.
+  // SQLite only (unset on Neon); test fixture SQL goes through it.
   db?: DatabaseSync
-  // Byte-plane backend (local FS or Vercel Blob). All bytes-side
-  // operations go through this — there is no direct fs.* call in
-  // store / rest / reaper. Selected at boot in server-e2e/index.ts.
   blob: BlobBackend
-  // Storage root for the FS backend — set only when `blob` was
-  // constructed from `openFsBlobBackend(dir)`. Production code
-  // never touches this; it's a back-channel for tests that compute
-  // canonical paths via `stagingFilePath(handle.dir, …)`. The
-  // Vercel-backed Handle omits it.
+  // FS backend root, for tests computing canonical paths. Unset otherwise.
   dir?: string
   insertStaging: RunStmt<[string, string, string, number | null, string | null, number, string, string, number]>
   selectStaging: GetStmt<[string, string, string], {
@@ -206,78 +135,39 @@ export type Handle = {
   selectStagingByWsSid: GetStmt<[string, string], unknown>
   refreshStagingBegunAt: RunStmt<[number, string, string, string]>
   deleteStaging: RunStmt<[string, string, string]>
-  // Atomic conditional staging delete for the reaper's stale-row
-  // sweep. `deleteStagingIfStale(tag, res, sid, staleBefore)` deletes
-  // the row IFF its `begun_at < staleBefore`, returning `{ ok: 1 }`
-  // when a row was actually removed and `undefined` otherwise. Lock-
-  // free race guard (PR #4 "F1"): a slow PUT that finishes calls
-  // `refreshStagingBegunAt` to bump `begun_at` fresh, so a concurrent
-  // reaper's conditional delete doesn't match (predicate fails
-  // atomically) and the row survives for the commit. Mirrors the
-  // `insertLiveIfAbsent` RETURNING pattern.
+  // (tag, res, sid, staleBefore): deletes the row IFF `begun_at < staleBefore`,
+  // returning `{ ok: 1 }` only if a row was removed. A concurrent
+  // `refreshStagingBegunAt` makes the predicate fail atomically.
   deleteStagingIfStale: GetStmt<[string, string, string, number], { ok: number }>
   selectLive: AllStmt<[string], DbRow>
   selectLiveOne: GetStmt<[string, string], DbRow>
-  // Version-CAS commit primitives. Exactly one of the two runs per
-  // commit, picked by whether the staging row had a `prev_version`:
-  //
-  // `insertLiveIfAbsent(tag, res, contentHash, contentLength,
-  //   signature, putAt)` — the prev_version == null (first-write)
-  //   path. Inserts the row at version 1 IF ABSENT
-  //   (`ON CONFLICT (tag,res) DO NOTHING RETURNING 1`). Returns
-  //   `{ ok: 1 }` if we won the insert; undefined if a racer already
-  //   created the row (caller → conflict + re-read).
-  //
-  // `updateLiveCAS(tag, res, nextVersion, contentHash, contentLength,
-  //   signature, putAt, expectedVersion)` — the re-upload path
-  //   (prev_version == v). Bumps the row to `nextVersion`
-  //   `WHERE tag AND resource AND version = expectedVersion
-  //   RETURNING 1`. Returns `{ ok: 1 }` if our CAS matched the live
-  //   version; undefined if a racer bumped it first (caller →
-  //   conflict + re-read). Exactly one racer wins; the loser rebases.
+  // Commit CAS, one per commit: `insertLiveIfAbsent` for a first write
+  // (version 1 IF ABSENT), `updateLiveCAS` for a re-upload (bump IFF the
+  // version + incarnation still match). `{ ok: 1 }` iff we won; undefined →
+  // a racer got there first (caller → conflict).
   insertLiveIfAbsent: GetStmt<[string, string, string, string, number, string, number], { ok: number }>
   updateLiveCAS: GetStmt<[string, string, number, string, number, string, number, number, string], { ok: number }>
-  // Version-CAS delete: `deleteLiveCAS(tag, res, expectedVersion)` drops
-  // the row only while its version still matches the precondition
-  // deleteObject read, returning `{ ok: 1 }` iff it removed a row.
-  // Without it, a stale delete could destroy a row a concurrent commit
-  // just bumped (lost update). Symmetric with `updateLiveCAS`.
+  // Drops the row only while (version, incarnation) still match, so a stale
+  // delete can't destroy a row a concurrent commit just bumped.
   deleteLiveCAS: GetStmt<[string, string, number, string], { ok: number }>
-  // `[staleBefore]` — only rows whose `begun_at < staleBefore` are
-  // returned. The reaper passes `Date.now() - stagingTtlMs` so the
-  // index `workspace_object_staging_begun_at_idx` is used and the
-  // sweep is O(stale-rows) instead of O(in-flight-uploads-cluster-
-  // wide). DB-layout audit `server-e2e/objstore/store.ts:312`.
+  // `[staleBefore]`: only rows with `begun_at < staleBefore`, so the sweep
+  // uses the begun_at index and is O(stale rows).
   listAllStaging: AllStmt<[number], { workspace_tag: string; resource_tag: string; staging_id: string; begun_at: number }>
   listLiveTags: AllStmt<[], { workspace_tag: string }>
   countLive: GetStmt<[string], { c: number }>
 }
 
-// Narrowing alias for the SQLite-backed Handle: `db` is guaranteed
-// to be set. `openObjstore` returns this so call sites (production
-// shutdown plumbing in `server-e2e/index.ts` + the entire SQLite-only
-// test suite in `tests/server-objstore.test.js`) can reach
-// `handle.db.prepare(...)` without an optional-chain or non-null
-// assertion. A Neon-backed Handle (`openNeonObjstore`) keeps the
-// wider `db?: DatabaseSync` shape; routing a Neon Handle into a
-// SQLite-coupled call site is a type error at compile time.
+// SQLite-backed Handle with `db` guaranteed, so SQLite-coupled call sites
+// (shutdown plumbing, SQLite tests) need no non-null assertion.
 export type SqliteHandle = Handle & { db: DatabaseSync }
 
-// Per-workspace resource cap. Caps the live row count for a single
-// workspace_tag so a holder of the seed (until per-account GitHub-auth
-// quotas land) can't grow `workspace_object` without bound. Enforced
-// at `beginPut` time for NEW resources only — re-uploads of an existing
-// resourceTag (a new version of the same row) don't change the count
-// and are allowed regardless. The count + insert are not atomic, so
-// transient over-shoot under high concurrency across DIFFERENT
-// resources is bounded by `(parallel new-resource begins - 1)` and is
-// accepted (the cap is a soft policy bound, not a security invariant).
+// Caps live resources per workspace so a seed holder can't grow
+// `workspace_object` without bound. Checked at beginPut for NEW resources only;
+// not atomic with the insert, so concurrent begins may overshoot slightly
+// (a soft policy bound, not a security invariant).
 export const MAX_RESOURCES_PER_WORKSPACE = 100
 
-// Per-upload byte cap, shared by the WS plane (rejects oversize
-// `expectedLength` in `objstore-put-begin`) and the REST plane (gates
-// the PUT body via Content-Length + post-upload stat). Single source
-// of truth so the two planes can't drift apart on a future bump.
+// Per-upload byte cap, shared by the WS and REST planes.
 export const MAX_CONTENT_LENGTH = 100 * 1024 * 1024
 
 const TAG_RE = /^[\w-]+$/u
@@ -286,9 +176,8 @@ const SIG_RE = /^[\w-]{86}$/u            // 64 raw bytes → 86 b64url chars (no
 const STAGING_ID_RE = /^[\w-]{22}$/u     // 16 raw bytes → 22 b64url chars (no padding)
 const MAX_TAG_LEN = 256
 
-// Strict shape gate. The ed25519 signature on every PUT/DELETE binds
-// these fields, so a malformed value here means either a buggy
-// client or someone fuzzing the relay — drop without inserting.
+// Strict wire-shape gates: a malformed value means a buggy client or a
+// fuzzer, so it's dropped before anything is stored.
 export function isValidTag(s: unknown): s is string {
   return typeof s === 'string' && s.length > 0 && s.length <= MAX_TAG_LEN && TAG_RE.test(s)
 }
@@ -298,19 +187,12 @@ export function isValidContentHash(s: unknown): s is string {
 export function isValidSignature(s: unknown): s is string {
   return typeof s === 'string' && SIG_RE.test(s)
 }
-// `randomId()` (16 random bytes → base64url) produces exactly this
-// shape (22 chars, base64url alphabet, no padding). Validated on
-// the reaper-side path constructions so a tampered or migrated
-// row whose `staging_id` somehow contains separators / `..` can't
-// trick the reaper into unlinking outside `OBJSTORE_DIR`. PR #4
-// review.
+// The `randomId()` shape. Also checked on reaper path construction so a
+// tampered row's `staging_id` can't steer an unlink outside OBJSTORE_DIR.
 export function isValidStagingId(s: unknown): s is string {
   return typeof s === 'string' && STAGING_ID_RE.test(s)
 }
-// Incarnation ids are minted by `randomId()` (same 16-byte base64url
-// shape as staging ids), so they share the wire-shape gate. Used by
-// the sig verifiers to reject a malformed client-supplied
-// `prevIncarnation` before it reaches the CAS.
+// Incarnations are `randomId()`s too, so they share the staging-id shape.
 export function isValidIncarnation(s: unknown): s is string {
   return typeof s === 'string' && STAGING_ID_RE.test(s)
 }
@@ -322,11 +204,8 @@ function rowFromDb(r: DbRow): ObjectRow {
   }
 }
 
-// The live-row fields every objstore wire frame carries (list result,
-// fetch token, PUT broadcast). `putAt` is a server-only debug column
-// the wire never includes. One projection so the emit sites
-// (sync-handlers.ts subscribe-ack `resources`, handlers.ts handleFetch,
-// rest.ts PUT broadcast) can't drift on the shape.
+// The live-row fields every objstore wire frame carries (never `putAt`); one
+// projection so the emit sites can't drift.
 export type ObjectMetaWire = {
   resourceTag: string; version: number; incarnation: string; contentHash: string; contentLength: number; signature: string
 }
@@ -337,38 +216,22 @@ export function objectMetaWire(row: ObjectRow): ObjectMetaWire {
   }
 }
 
-// Convenience signature for the SQLite + local-FS pairing — the
-// only pairing the SQLite DB plane supports (single-process). The
-// second argument is the FS root path passed to the FS BlobBackend;
-// kept as a string (rather than an opaque BlobBackend) so the
-// existing test corpus (`openObjstore(db, objDir)`) doesn't have to
-// thread a backend constructor through every fixture.
+// SQLite + local-FS pairing (the only one the single-process SQLite plane
+// supports). Takes the FS root as a string so test fixtures stay simple. The
+// caller owns `db`, so the Handle has no close().
 export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
-  // Ensure the root storage directory exists. The server defaults
-  // this to `dirname(DB_PATH)/objstore`; an operator-supplied path
-  // with parents that don't exist also gets created here. Eager
-  // (vs lazy-on-first-beginPut) so the reaper's startup sweep over
-  // an empty root doesn't ENOENT.
+  // Eagerly, so the reaper's startup sweep over an empty root doesn't ENOENT.
   mkdirSync(dir, { recursive: true })
   db.exec(SCHEMA)
-  // Fail-loud on a pre-existing non-STRICT table — same rationale as
-  // server-e2e/db.ts: `CREATE TABLE IF NOT EXISTS … STRICT` doesn't
-  // upgrade an existing non-STRICT table, and dropping strict type
-  // affinity opens an operator-attack path. PR #4 review F3.
+  // `CREATE TABLE IF NOT EXISTS … STRICT` doesn't upgrade an existing
+  // non-STRICT table, and losing strict typing opens an operator-attack path.
   for (const name of ['workspace_object', 'workspace_object_staging']) {
     const meta = db.prepare(`SELECT strict FROM pragma_table_list WHERE schema = 'main' AND name = ?`).get(name) as { strict: number } | undefined
     if (meta && meta.strict !== 1) throw new Error(`${name} is non-STRICT — migrate before booting`)
   }
-  const blob = openFsBlobBackend(dir)
-  // No `close` method on the returned Handle: the underlying
-  // `DatabaseSync` is owned by the caller (in production, the
-  // workspace_revision handle in `server-e2e/db.ts`, closed from
-  // `shutdown()`; tests close their own DB). A `close()` here would
-  // mislead — it could only no-op or leak, never close the caller-
-  // owned connection.
   return {
     db,
-    blob,
+    blob: openFsBlobBackend(dir),
     dir,
     insertStaging: wrapRun(db.prepare(`
       INSERT INTO workspace_object_staging
@@ -381,13 +244,10 @@ export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
       FROM workspace_object_staging
       WHERE workspace_tag = ? AND resource_tag = ? AND staging_id = ?
     `)),
-    // Reaper orphan-file sweep: lookup by (ws, sid) only, no resource_tag
-    // (the staging filename doesn't carry it). PR #4 review H1.
+    // By (ws, sid) only: the staging filename doesn't carry resource_tag.
     selectStagingByWsSid: wrapGet(db.prepare(
       `SELECT 1 FROM workspace_object_staging WHERE workspace_tag = ? AND staging_id = ?`,
     )),
-    // Restamp `begun_at` post-upload so TTL counts from upload-done.
-    // PR #4 review H4.
     refreshStagingBegunAt: wrapRun(db.prepare(
       `UPDATE workspace_object_staging SET begun_at = ? WHERE workspace_tag = ? AND resource_tag = ? AND staging_id = ?`,
     )),
@@ -395,12 +255,6 @@ export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
       DELETE FROM workspace_object_staging
       WHERE workspace_tag = ? AND resource_tag = ? AND staging_id = ?
     `)),
-    // Conditional stale-row delete for the reaper. Atomic CAS on
-    // `begun_at`: drops the row only if it's still older than
-    // `staleBefore` (bind 4), so a concurrent `refreshStagingBegunAt`
-    // that bumped `begun_at` fresh makes the predicate fail and the
-    // RETURNING comes back empty → caller skips. Bind order:
-    // (tag, res, sid, staleBefore).
     deleteStagingIfStale: wrapGet(db.prepare(`
       DELETE FROM workspace_object_staging
       WHERE workspace_tag = ? AND resource_tag = ? AND staging_id = ? AND begun_at < ?
@@ -419,13 +273,7 @@ export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
       FROM workspace_object
       WHERE workspace_tag = ? AND resource_tag = ?
     `)),
-    // First-write CAS: insert the live row at version 1 IF ABSENT.
-    // `ON CONFLICT … DO NOTHING RETURNING 1` returns a row only when
-    // OUR insert won — a racing first-write commit that landed first
-    // (same prev_version == null precondition) makes this a no-op and
-    // RETURNING comes back empty → caller maps to conflict. Bind
-    // order: (tag, res, hash, len, sig, put_at); version is the
-    // literal 1.
+    // Bind order: (tag, res, incarnation, hash, len, sig, put_at); version is 1.
     insertLiveIfAbsent: wrapGet(db.prepare(`
       INSERT INTO workspace_object
         (workspace_tag, resource_tag, version, incarnation, content_hash, content_length,
@@ -434,13 +282,8 @@ export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
       ON CONFLICT (workspace_tag, resource_tag) DO NOTHING
       RETURNING 1 AS ok
     `)),
-    // Re-upload CAS: bump the row to `?3` (next version) only when the
-    // live version still equals `?8` (the version we read as our
-    // precondition). `RETURNING 1` comes back only when the WHERE
-    // matched — exactly one of N racing re-uploads against the same
-    // base version wins; the losers get an empty result → conflict +
-    // rebase. Bind order: (tag, res, nextVersion, hash, len, sig,
-    // put_at, expectedVersion).
+    // Bind order: (tag, res, nextVersion, hash, len, sig, put_at,
+    // expectedVersion, expectedIncarnation).
     updateLiveCAS: wrapGet(db.prepare(`
       UPDATE workspace_object
       SET version        = ?3,
@@ -451,11 +294,6 @@ export function openObjstore(db: DatabaseSync, dir: string): SqliteHandle {
       WHERE workspace_tag = ?1 AND resource_tag = ?2 AND version = ?8 AND incarnation = ?9
       RETURNING 1 AS ok
     `)),
-    // Version-conditional drop for deleteObject: removes the row only
-    // if its version still equals the precondition. RETURNING tells us
-    // whether we won; 0 rows → a racing commit/delete moved it → the
-    // caller re-reads and returns conflict / not-found. Bind order:
-    // (tag, res, expectedVersion).
     deleteLiveCAS: wrapGet(db.prepare(`
       DELETE FROM workspace_object
       WHERE workspace_tag = ? AND resource_tag = ? AND version = ? AND incarnation = ?
@@ -485,37 +323,21 @@ export async function listLive(handle: Handle, tag: string): Promise<ObjectRow[]
   return rows.map(rowFromDb)
 }
 
-// Mints a staging id, validates the prev_version precondition,
-// inserts the staging row. Async — `ensureWorkspace` is genuinely
-// async on the FS backend (mkdir) and a no-op on the Vercel backend;
-// the DB calls are async-shaped wrappers around the sync
-// `node:sqlite` driver. No lock: the prev_version check here is
-// ADVISORY (a fast-fail so the client rebases before uploading) — the
-// authoritative precondition is commitPut's version-CAS, which is
-// atomic against concurrent commits regardless of what happens
-// between this begin and that commit.
-//
-// Returns the stagingId the REST PUT layer pairs with the bytes; the
-// optional `filePath` is set only for the FS backend (test seam, see
-// BeginPutResult).
+// Checks the precondition, mints a staging id and inserts the staging row.
+// The prev check is ADVISORY (a fast-fail so the client rebases before
+// uploading); commitPut's CAS is authoritative.
 export async function beginPut(handle: Handle, input: BeginPutInput): Promise<BeginPutResult> {
   const live = await getLive(handle, input.workspaceTag, input.resourceTag)
   const liveVersion = live?.version ?? null
   const liveIncarnation = live?.incarnation ?? null
-  // Advisory tuple check: both version AND incarnation must match the
-  // precondition. A stale `prev` whose version happens to align with a
-  // recreated incarnation (the cross-incarnation overwrite) is rejected
-  // here on the incarnation mismatch. Authoritative re-check is the CAS
-  // in commitPut.
+  // Incarnation must match too, or a stale `prev` could align with a
+  // recreated resource's version.
   if (liveVersion !== input.prevVersion || liveIncarnation !== input.prevIncarnation) {
     return { ok: false, reason: 'conflict', conflict: live }
   }
-  // Per-workspace resource cap, NEW resources only — re-uploads
-  // (live != null) don't change the count, so they're always allowed.
-  // Not atomic with the insert below; soft bound, see
-  // MAX_RESOURCES_PER_WORKSPACE.
+  // Re-uploads don't change the resource count, so only new ones are capped.
   if (!live) {
-    const count = await handle.countLive.get(input.workspaceTag) as { c: number } | undefined
+    const count = await handle.countLive.get(input.workspaceTag)
     if ((count?.c ?? 0) >= MAX_RESOURCES_PER_WORKSPACE) {
       return { ok: false, reason: 'workspace-full' }
     }
@@ -538,134 +360,60 @@ export async function beginPut(handle: Handle, input: BeginPutInput): Promise<Be
     : { ok: true, stagingId, filePath: stagingFilePath(handle.dir, input.workspaceTag, stagingId) }
 }
 
-// Validates the on-disk staged size, promotes the staging blob to its
-// content-addressed live path, then commits via an atomic version
-// compare-and-set on the live row: a first-write inserts at version 1
-// IF ABSENT; a re-upload bumps the version IFF it still matches the
-// precondition we read. Exactly one of N racing commits wins the CAS;
-// the losers get `conflict` (with the current live row) and rebase.
-// Each PUT is content-addressed at its OWN hash (distinct PUTs get
-// distinct hashes — random nonce per encrypt), so N racers promote to
-// N DIFFERENT immutable paths: no promote clobbers another's bytes, a
-// loser's blob is just left unreferenced for the GC, and there's no
-// metadata-vs-bytes desync to guard. The CAS gives atomicity both
-// within a process and across replicas, so NO in-process lock is taken.
-// A crash between the promote and the CAS leaves the staging blob/row
-// intact alongside (at most) a stranded, unreferenced live blob — the
-// stale-staging sweep cleans the row, the GC reaps the blob once past
-// the grace window: the "stranded state, reaper-cleaned, never row-
-// pointing-at-nothing" crash-safety contract.
+// Verifies the staged size, promotes the staging blob to its content-addressed
+// live path, then commits via the version CAS: exactly one of N racing commits
+// wins, the losers get `conflict` and rebase. Each PUT has its own hash, so a
+// loser's promoted blob is merely unreferenced and the GC reclaims it.
 //
-// ACCEPTED TRADEOFF (lock removal): without a lock the reaper no longer
-// waits for an in-flight upload on this key (the old lock blocked it on
-// any in-flight upload, unbounded). An upload taking >1h FROM BEGIN
-// (exceeding the staging TTL during the body) can have its staging row
-// reaped mid-flight by `deleteStagingIfStale` → this commit sees no
-// staging row → `no-staging` → REST 410. Sub-1h uploads are unaffected:
-// `begun_at` (set at begin) stays within the TTL through the body, so
-// the conditional delete can't match, and the after-body
-// `refreshStagingBegunAt` re-extends the TTL to cover this commit step —
-// matching the staging TTL's intent ("1h, comfortably over a 50 MiB
-// upload on a slow line").
+// Accepted tradeoff: an upload taking longer than the staging TTL from begin
+// can have its row reaped mid-body → `no-staging` (REST 410). Shorter uploads
+// stay safe: begun_at is still fresh, and the REST layer refreshes it after
+// the body to cover this commit.
 export async function commitPut(handle: Handle, input: CommitPutInput): Promise<CommitPutResult> {
   const staging = await handle.selectStaging.get(input.workspaceTag, input.resourceTag, input.stagingId)
   if (!staging) return { ok: false, reason: 'no-staging' }
-  let stagedSize: number | null
-  // statStaging failure here is a server-side issue (staging file
-  // unlinked by a racing abort / reaper, EACCES, EIO, backend
-  // unreachable, …) — not a client length-mismatch. Route through
-  // `io-error` so the REST layer returns 5xx, not 400. PR #4 review.
-  //
-  // The REST PUT layer already statted the staging blob post-upload
-  // and threads the result in via `observedSize` — skipping the
-  // round-trip saves one Vercel HEAD per PUT. The blob can't have been
-  // resized between that stat and here: staging ids are 16-byte random
-  // (no other request targets this blob) and the sole writer (this
-  // PUT's upload pipeline) has finished. The only other actor on a
-  // staging blob is the reaper, which UNLINKS (never resizes); a racing
-  // reaper unlink surfaces below as statStaging→io-error or a promote
-  // failure, not a wrong size. WS / test paths that omit `observedSize`
-  // fall through to the explicit stat.
-  if (input.observedSize === undefined) {
+  // A failed / missing stat (racing abort or reaper unlink, EIO, backend
+  // down) is a server-side `io-error`, not a client length mismatch.
+  let stagedSize: number | null | undefined = input.observedSize
+  if (stagedSize === undefined) {
     try { stagedSize = await handle.blob.statStaging(input.workspaceTag, input.stagingId) }
     catch { return { ok: false, reason: 'io-error' } }
     if (stagedSize == null) return { ok: false, reason: 'io-error' }
-  } else {
-    stagedSize = input.observedSize
   }
-  // Truncation invariant: a partial upload (received < declared, or a
-  // mid-stream abort that left a short staging file) MUST NEVER be
-  // promoted to live. The REST layer already gates on
-  // `received !== declared` before reaching here, but commitPut re-
-  // stats as the last line of defense — if the storage-side size
-  // doesn't match what the signature committed to, we bail BEFORE the
-  // promotion. A client that retries the upload under the same
-  // resourceTag gets a fresh stagingId + fresh staging slot (staging
-  // ids are random, so the retry never shares a blob with the
-  // truncated original); the truncated original is untouched by the
-  // retry's promote. The live blob's bytes are therefore always a
-  // complete signed payload.
+  // Last line of defense: a truncated upload must NEVER be promoted to live.
   if (stagedSize !== staging.expected_length) return { ok: false, reason: 'size-mismatch' }
-  // Cheap early-out conflict check: a concurrent commit / delete may
-  // have raced past us between begin and now. The authoritative test
-  // is the CAS below (it's atomic against concurrent writers); this
-  // read just lets us skip the promote when we already know we've
-  // lost, and gives us the current row for the conflict result.
+  // Early-out so a known loser skips the promote; the CAS below decides.
   const live = await getLive(handle, input.workspaceTag, input.resourceTag)
   const liveVersion = live?.version ?? null
   const liveIncarnation = live?.incarnation ?? null
   if (liveVersion !== staging.prev_version || liveIncarnation !== staging.prev_incarnation) {
-    // Don't unlink the staging blob here — the caller routes
-    // through abortPut to clean up consistently.
+    // The caller routes through abortPut to clean up staging.
     return { ok: false, reason: 'conflict', ...(live ? { conflict: live } : {}) }
   }
-  // Promote to the CONTENT-ADDRESSED live path `${tag}/${hash}.bin`.
-  // `promoteStagingToLive` returns false on any backend error (FS:
-  // EACCES / ENOSPC / EIO / a racing abort that already unlinked the
-  // staging file; Vercel: copy failure) → 'io-error' → REST HTTP 500
-  // (server-side fault, not client-fixable). The destination path IS
-  // the content hash, so any write to it is byte-identical BY
-  // CONSTRUCTION: a retried or racing promote to the same path is an
-  // idempotent rewrite, never a clobber. (Distinct PUTs get distinct
-  // hashes — fresh random nonce per encrypt — so concurrent commits to
-  // the same resource write to DIFFERENT paths.)
+  // The path IS the hash, so a retried / racing promote rewrites identical bytes.
   if (!await handle.blob.promoteStagingToLive(input.workspaceTag, input.stagingId, staging.content_hash)) {
     return { ok: false, reason: 'io-error' }
   }
   const nextVersion = (liveVersion ?? 0) + 1
-  // First-write mints a fresh incarnation; a re-upload preserves the
-  // matched one (updateLiveCAS doesn't touch the column). The pre-check
-  // above guarantees `prev_incarnation` is a real string on the
-  // re-upload path (live exists and its non-null incarnation equals it).
-  const freshIncarnation = randomId()
-  const committedIncarnation = staging.prev_version == null ? freshIncarnation : staging.prev_incarnation!
+  // A first write mints a fresh incarnation; a re-upload keeps the matched
+  // one (the pre-check guarantees it's non-null there).
+  const committedIncarnation = staging.prev_version == null ? randomId() : staging.prev_incarnation!
   const putAt = Date.now()
-  // Version-CAS in try/catch so a Neon transient (5xx, network
-  // hiccup, pool exhaustion) doesn't throw out of commitPut and bypass
-  // the abortPut ladder. A thrown rejection would skip the REST layer's
-  // `if (!r.ok) abortPut` branch and bubble to handleRest's outer catch
-  // — live blob already promoted, staging blob + row left behind. The
-  // reaper reconciles (stale-staging sweep + unreferenced-blob GC); the
-  // surface is a 500 the caller can retry.
+  // Catch a DB transient (Neon 5xx, network) so it becomes an `io-error` the
+  // caller cleans up via abortPut, rather than escaping past that cleanup.
   let won: { ok: number } | undefined
   try {
     if (staging.prev_version == null) {
-      // First write: insert at version 1 IF ABSENT. A racing
-      // first-write that landed first occupies the slot → our insert
-      // is a no-op → empty RETURNING → conflict.
       won = await handle.insertLiveIfAbsent.get(
         input.workspaceTag,
         input.resourceTag,
-        freshIncarnation,
+        committedIncarnation,
         staging.content_hash,
         staging.expected_length,
         staging.signature,
         putAt,
       )
     } else {
-      // Re-upload: bump version IFF the live version still equals our
-      // precondition. Exactly one of N racers against the same base
-      // version wins; the losers' CAS matches no row → conflict.
       won = await handle.updateLiveCAS.get(
         input.workspaceTag,
         input.resourceTag,
@@ -680,31 +428,16 @@ export async function commitPut(handle: Handle, input: CommitPutInput): Promise<
     }
   } catch (err) {
     console.warn('commitPut version-CAS failed:', errMsg(err))
-    // Caller's `if (!r.ok) abortPut` cleans the staging side. The
-    // just-promoted live blob is unreferenced; the reaper's GC unlinks
-    // it once it's past the grace window.
+    // The just-promoted blob is unreferenced; the GC reclaims it.
     return { ok: false, reason: 'io-error' }
   }
   if (!won) {
-    // A racer won the CAS between our pre-check `getLive` and the
-    // write. Re-read the live row so the caller can surface the
-    // current version in the conflict (the client rebases off it).
-    // Our just-promoted blob is now unreferenced — the winner's row
-    // names a different hash (distinct PUTs get distinct hashes), so the
-    // reaper's GC reclaims our blob once it's past the grace window. No
-    // desync — just a conflict to rebase.
+    // A racer won the CAS; re-read so the client can rebase off the current row.
     const current = await getLive(handle, input.workspaceTag, input.resourceTag)
     return { ok: false, reason: 'conflict', ...(current ? { conflict: current } : {}) }
   }
-  // Staging cleanup AFTER the CAS so a crash between the promote and
-  // the CAS leaves the staging blob intact and the live row at its
-  // prior value — a state a retry can re-commit from. The alternative
-  // ordering (cleanup before the DB write) would drop the staging
-  // bytes a failed/retried commit still needs.
-  //
-  // FS backend: unlinkStaging is a no-op here because `rename`
-  // already removed the source file; the tolerant ENOENT path
-  // handles it. Vercel backend: actually deletes the staging blob.
+  // Staging cleanup only AFTER the CAS, so a crash before it leaves the
+  // staging blob for a retry. (FS: rename already removed the file → ENOENT no-op.)
   await handle.blob.unlinkStaging(input.workspaceTag, input.stagingId)
   await handle.deleteStaging.run(input.workspaceTag, input.resourceTag, input.stagingId)
   return {
@@ -721,42 +454,19 @@ export async function commitPut(handle: Handle, input: CommitPutInput): Promise<
   }
 }
 
-// Idempotent — DELETE row is a no-op when already gone, not-found
-// unlink is ignored. Routes through `handle.blob.unlinkStaging` so
-// the FS backend uses async unlink (no event-loop stall on a slow
-// disk) and the Vercel backend issues an HTTP DELETE.
+// Idempotent: deleting a missing row / blob is a no-op.
 export async function abortPut(handle: Handle, tag: string, resourceTag: string, stagingId: string): Promise<void> {
   await handle.blob.unlinkStaging(tag, stagingId)
   await handle.deleteStaging.run(tag, resourceTag, stagingId)
 }
 
-// `prevVersion = null` + missing row = already-deleted-or-never-
-// existed; treat as success so retried DELETEs are idempotent. The
-// `deletedVersion = 0` sentinel tells the broadcast path to skip.
+// A null precondition on a missing row succeeds with the `deletedVersion = 0`
+// sentinel (retried DELETEs are idempotent; the broadcast path skips it).
 //
-// No lock: the drop is a version-CAS (`deleteLiveCAS` — DELETE WHERE
-// version = prev), so every race resolves to exactly one winner with
-// no lost update:
-//   - delete vs. a concurrent COMMIT on the same resource: whichever
-//     CAS lands first wins. A stale delete can NOT remove a row the
-//     commit just bumped — `WHERE version = prev` no longer matches, so
-//     the delete gets `conflict` (re-read sees the bumped version). If
-//     the delete wins, the commit's `updateLiveCAS` matches no row →
-//     `conflict`. (An UNCONDITIONAL delete here would let `getLive`
-//     read v1, a commit bump to v2 slip in, then the delete destroy v2:
-//     a lost update. The version-CAS closes that.)
-//   - two concurrent deletes with the same prevVersion: one CAS removes
-//     the row; the other matches no row → re-read → `not-found`.
-//
-// On success we ONLY drop the live row — we do NOT unlink the live
-// blob. Reclamation is deferred to the reaper's grace-window GC
-// (unlinks once no live row references the hash AND it's older than the
-// grace window) so the drop stays lock-free and can't race a concurrent
-// commit's promote→CAS window (a just-promoted blob isn't referenced
-// yet — the age grace protects it) or an in-flight GET still streaming
-// the bytes. NOT because the hash might be shared — distinct PUTs get
-// distinct hashes (random nonce → unique ciphertext), so the hash↔row
-// mapping is effectively 1:1; this delete simply orphans the blob.
+// The drop is a (version, incarnation) CAS, so racing commits / deletes
+// resolve to exactly one winner with no lost update. Only the row is dropped:
+// the reaper's grace-window GC reclaims the blob, so the delete can't race a
+// commit's promote→CAS window or an in-flight GET.
 export async function deleteObject(
   handle: Handle, tag: string, resourceTag: string, prevVersion: number | null, prevIncarnation: string | null,
 ): Promise<DeleteResult> {
@@ -766,10 +476,6 @@ export async function deleteObject(
     return { ok: false, reason: 'not-found' }
   }
   if (live.version !== prevVersion || live.incarnation !== prevIncarnation) return { ok: false, reason: 'conflict', conflict: live }
-  // Version+incarnation-conditional drop: only delete while the row is
-  // STILL the exact (version, incarnation) we just read, so neither a
-  // commit bump NOR a delete+recreate landing between the read above and
-  // here can have its row removed by this stale delete.
   const removed = await handle.deleteLiveCAS.get(tag, resourceTag, live.version, live.incarnation)
   if (removed) return { ok: true, deletedVersion: live.version }
   // A racing commit/delete moved or removed the row after our read.

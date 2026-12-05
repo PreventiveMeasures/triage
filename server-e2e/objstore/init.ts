@@ -1,9 +1,7 @@
-// Wire-time wrapper around the v1.objstore module — takes a pre-
-// opened storage handle (SQLite or Neon, opened one level up
-// alongside the workspace_revision handle), mints a per-process
-// bearer-token secret, kicks off the orphan reaper, and returns
-// the WS handlers + REST deps + a teardown callback the index.ts
-// shutdown path calls before closing the shared DB handle.
+// Wires the v1.objstore module around a pre-opened storage handle (SQLite or
+// Neon): picks the bearer-token secret, starts the orphan reaper, and returns
+// the WS handlers, REST deps and a reaper teardown for shutdown (called
+// before the shared DB handle closes).
 
 import type { WebSocket } from 'ws'
 import type { Handle } from './store.ts'
@@ -14,45 +12,30 @@ import { type TokenSecret, newTokenSecret } from './tokens.ts'
 import { errStack } from '../util.ts'
 
 export type ObjstoreInitDeps = {
-  // Pre-opened storage handle, sharing the SQLite connection with
-  // the workspace_revision handle in server-e2e/db.ts.
   handle: Handle
   reapIntervalMs: number
-  // Automatic-sweep switch (OBJSTORE_REAP_DISABLED). When true, NEITHER the boot
-  // sweep nor the periodic timer runs: `startupReap` resolves immediately
-  // and no timer is installed. Orphaned/superseded blobs and stale
-  // staging rows then accumulate unbounded — only safe if an external job
-  // handles GC. Omitted/false → reaper runs (the default). See config.ts.
+  // OBJSTORE_REAP_DISABLED: no boot sweep and no timer, so orphaned blobs and
+  // stale staging rows accumulate unless an external job runs GC.
   reapDisabled?: boolean
   send: (socket: WebSocket, msg: object) => void
   broadcast: (tag: string, msg: object, except: WebSocket | null) => void
-  // Cross-instance pub/sub publishers. SQLite mode passes no-ops; Neon
-  // mode passes Postgres LISTEN/NOTIFY-backed implementations. See
-  // server-e2e/pubsub.ts for the bus design.
+  // Cross-instance pub/sub: no-ops in SQLite mode, Postgres LISTEN/NOTIFY in
+  // Neon mode (see server-e2e/pubsub.ts).
   publishObjPut: (tag: string, resourceTag: string) => void
   publishObjDeleted: (tag: string, resourceTag: string, version: number, incarnation: string) => void
   getNonce: (socket: WebSocket) => string | undefined
   debug: boolean
-  // Auth gate for the FIRST objstore-put-begin against a workspace
-  // tag that doesn't yet exist on the server. Returns `true` to
-  // DENY (unauthorized), `false` to allow. Called AFTER sig verify
-  // so the resulting `unauthorized` frame only reaches a legitimate
-  // signer. Falsy/missing → no gating (the no-config default).
+  // Gate for the first WS put-begin against a workspace the server doesn't
+  // know yet: `true` = DENY. Called after sig verify, so the `unauthorized`
+  // frame only reaches a legitimate signer. Missing → no gating.
   authGate?: (socket: WebSocket, workspaceTag: string) => Promise<boolean>
   sendUnauthorized?: (socket: WebSocket, ctx: { kind: 'gated'; workspaceTag: string; resourceTag: string }) => void
-  // HMAC secret for REST bearer tokens. Optional — falls back to a
-  // fresh process-local secret if omitted (the historical single-
-  // process behaviour). Multi-replica deployments MUST supply a
-  // shared secret here so a token minted on one replica's WS plane
-  // validates on another replica's REST plane (the WS-to-REST hop
-  // is not load-balancer-pinned). See server-e2e/index.ts boot logic
-  // for the env var (`OBJSTORE_TOKEN_SECRET`).
+  // HMAC secret for REST bearer tokens; defaults to a fresh per-process
+  // secret. Multi-replica deploys MUST share one (OBJSTORE_TOKEN_SECRET):
+  // the WS-to-REST hop isn't pinned to a replica.
   tokenSecret?: TokenSecret
-  // New-workspace operator gate for the REST put-begin mint — returns
-  // `true` to DENY (password configured AND workspace new). The
-  // connection-independent analog of `authGate`; the client falls back to
-  // the in-band WS put-begin on a deny. Omitted → open (never deny),
-  // matching `authGate`'s no-config default.
+  // The REST put-begin analog of `authGate` (`true` = DENY; the client falls
+  // back to the WS put-begin). Missing → never deny.
   restPutGate?: (workspaceTag: string) => Promise<boolean>
 }
 
@@ -61,21 +44,14 @@ export type ObjstoreInit = {
   restDeps: ObjstoreRestDeps
   reap: () => Promise<void>
   startupReap: Promise<void>
-  // Cancels the periodic timer AND resolves only after any
-  // currently-in-flight sweep has finished, so shutdown can safely
-  // close the DB without an outstanding readdir / unlink touching
-  // a closed handle. PR #4 review.
+  // Cancels the timer AND waits out any in-flight sweep, so shutdown can't
+  // close the DB under an outstanding readdir / unlink.
   stopReaper: () => Promise<void>
 }
 
 export function initObjstore(deps: ObjstoreInitDeps): ObjstoreInit {
-  // Fail loud on a lopsided auth config. The put-begin gate in
-  // handlers.ts only fires when BOTH authGate and sendUnauthorized are
-  // present (it needs the reporter to emit the `unauthorized` frame),
-  // so wiring authGate WITHOUT sendUnauthorized silently fails OPEN —
-  // unauthenticated first-writes to unknown workspaces would be accepted
-  // despite the operator's intent to gate them. Reject at boot rather
-  // than regress access control silently.
+  // The put-begin gate needs both, so authGate alone would silently fail
+  // OPEN; reject the lopsided config at boot instead.
   if (deps.authGate && !deps.sendUnauthorized) {
     throw new Error('initObjstore: authGate requires sendUnauthorized (the put-begin gate needs it to emit the unauthorized frame)')
   }
@@ -95,11 +71,8 @@ export function initObjstore(deps: ObjstoreInitDeps): ObjstoreInit {
     restPutGate: deps.restPutGate ?? (() => Promise.resolve(false)),
     debug: deps.debug,
   }
-  // Re-entrancy guard for periodic + startup sweeps. Kicking the
-  // startup sweep through the same `enqueueSweep` path means the
-  // interval ticking before the startup pass finishes naturally
-  // short-circuits — no risk of two `reapOrphans()` racing
-  // readdir / unlink against the same dirs. PR #4 review.
+  // One sweep at a time: startup, periodic and explicit sweeps share the
+  // in-flight promise instead of racing readdir / unlink on the same dirs.
   let inFlight: Promise<void> | null = null
   function enqueueSweep(): Promise<void> {
     if (inFlight) return inFlight
@@ -115,19 +88,11 @@ export function initObjstore(deps: ObjstoreInitDeps): ObjstoreInit {
     console.warn('objstore: automatic reaper DISABLED (OBJSTORE_REAP_DISABLED) — use /api/reap or an external cleanup job')
     return { handlers, restDeps, reap: enqueueSweep, startupReap: Promise.resolve(), stopReaper: drain }
   }
-  // Caller awaits this before accepting traffic so a fresh boot
-  // can't hand out list / fetch / put-begin against a tag whose
-  // on-disk state still has stranded files from a prior crash.
+  // Awaited before accepting traffic, so a fresh boot doesn't serve
+  // workspaces still holding stranded files from a prior crash.
   const startupReap = automaticSweep()
-  // Jittered start of the periodic timer. Multi-replica deploys
-  // (Neon + Vercel Blob) commonly boot N replicas in tight lock-step
-  // (deploy rollout, cluster restart), which would otherwise sync every
-  // replica's reaper to the same wall-clock tick and hammer the DB +
-  // blob store with N×readdir+lock-acquire bursts. A random
-  // first-interval delay spreads the cluster out without changing the
-  // long-term cadence. Jitter is 0…1× reapIntervalMs (first sweep at
-  // [interval, 2×interval] after boot); subsequent sweeps stay exactly
-  // `reapIntervalMs` apart.
+  // Random first delay in [interval, 2×interval) so replicas booted in
+  // lock-step don't all sweep the DB + blob store at the same tick.
   let reapTimer: ReturnType<typeof setInterval> | null = null
   const jitterMs = Math.floor(Math.random() * deps.reapIntervalMs)
   const firstTimer = setTimeout(() => {
@@ -141,9 +106,6 @@ export function initObjstore(deps: ObjstoreInitDeps): ObjstoreInit {
     stopReaper: async () => {
       clearTimeout(firstTimer)
       if (reapTimer) clearInterval(reapTimer)
-      // Drain whichever sweep is currently running (startup or
-      // periodic) — either could be mid-readdir/unlink at SIGTERM
-      // time and would otherwise outlive `handle.close()`.
       await drain()
     },
   }

@@ -1,25 +1,16 @@
-// Single-use bearer tokens for the v1.objstore REST plane.
-//
-// Issued from the WS plane (after the `objstore-put-begin` /
-// `objstore-fetch` Ed25519 signature verifies) and presented in the
-// `Authorization: Bearer …` header of the corresponding HTTP PUT /
-// GET. The token IS the auth on the REST path — the workspace seed
-// never reaches the HTTP request, only the (HMAC-bound) capability
-// the WS handshake just minted.
+// Short-TTL bearer tokens for the v1.objstore REST plane. Minted after a
+// signature-verified fetch / put-begin (WS or REST mint) and presented as
+// `Authorization: Bearer …` on the HTTP GET / PUT; the workspace seed never
+// reaches the byte-transfer request.
 //
 // Format: `${b64url(payloadJson)}.${b64url(hmac)}`
-//   payload:
-//     PUT  → { op: 'put', tag, res, sid, len, exp }
-//     GET  → { op: 'get', tag, res, ver, inc, exp }
-// HMAC: HMAC-SHA-256 over the base64url-encoded payload, with a
-// 32-byte secret minted at server start. Restart invalidates every
-// outstanding token (fine — TTL is short, clients re-handshake).
+//   PUT  → { op: 'put', tag, res, sid, len, exp }
+//   GET  → { op: 'get', tag, res, ver, inc, exp }
+// HMAC-SHA-256 over the base64url payload with a 32-byte secret.
 //
-// PUT single-use is implicit: the staging row referenced by `sid` is
-// dropped on `commitPut`, so a replayed PUT fails the row lookup.
-// GET is multi-use within the TTL — the bytes are AEAD'd ciphertext
-// the relay can't read, so the leak window for a captured token +
-// captured ciphertext is bounded by `exp` and gives no plaintext.
+// A PUT is effectively single-use: commit drops the staging row its `sid`
+// names. A GET is reusable within the TTL, which only ever exposes AEAD
+// ciphertext the relay can't read.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
@@ -40,10 +31,8 @@ export type GetTokenPayload = {
   tag: string
   res: string
   ver: number
-  // Incarnation the live row carried when the token was minted. The
-  // REST GET re-checks it so a token issued for one incarnation can't
-  // serve a recreated incarnation that happens to share the version
-  // number.
+  // The live row's incarnation at mint time, so the token can't serve a
+  // recreated resource that happens to reach the same version.
   inc: string
   exp: number
 }
@@ -53,8 +42,7 @@ export type TokenPayload = PutTokenPayload | GetTokenPayload
 export type TokenSecret = Uint8Array<ArrayBuffer>
 
 export function newTokenSecret(): TokenSecret {
-  // 32 bytes for HMAC-SHA-256 — matches the block / output size and
-  // keeps brute-force forgery ~2^256 work.
+  // 32 bytes matches HMAC-SHA-256's block / output size.
   return randomBytes(32) as Uint8Array<ArrayBuffer>
 }
 
@@ -67,8 +55,6 @@ function fromB64u(str: string): Buffer {
 }
 
 function hmac(secret: TokenSecret, data: string): Buffer {
-  // `Uint8Array` IS `BinaryLike` per node:crypto's types — no cast
-  // needed. `createHmac` accepts the secret directly.
   return createHmac('sha256', secret).update(data).digest()
 }
 
@@ -78,10 +64,8 @@ export function signToken(secret: TokenSecret, payload: TokenPayload): string {
   return `${body}.${sig}`
 }
 
-// Returns the parsed payload on success, or null on any failure
-// (malformed shape, bad HMAC, expired). Single error-reason channel
-// keeps the REST handler from leaking distinguishing info to the
-// client — every reject is an opaque 401.
+// Parsed payload, or null on any failure (malformed, bad HMAC, expired). One
+// reject channel, so the REST handler's 401 reveals nothing about the cause.
 export function verifyToken(secret: TokenSecret, token: unknown, now: number = Date.now()): TokenPayload | null {
   if (typeof token !== 'string') return null
   const dot = token.indexOf('.')
@@ -92,12 +76,8 @@ export function verifyToken(secret: TokenSecret, token: unknown, now: number = D
   try { expected = hmac(secret, body) } catch { return null }
   let provided: Buffer
   try { provided = fromB64u(sig) } catch { return null }
-  // The HMAC output is always 32 bytes; reject any other-length
-  // signature outright (timingSafeEqual itself throws on
-  // length-mismatch). The early return on length is fine
-  // operationally — an attacker controls the sig length they
-  // submit, so leaking that bit isn't a side channel they don't
-  // already know.
+  // timingSafeEqual throws on a length mismatch. Returning early leaks only
+  // the length, which the attacker chose anyway.
   if (provided.byteLength !== expected.byteLength) return null
   if (!timingSafeEqual(provided, expected)) return null
   let parsed: unknown
@@ -111,15 +91,8 @@ function isValidPayload(v: unknown): v is TokenPayload {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
   if (typeof o['tag'] !== 'string' || typeof o['res'] !== 'string') return false
-  // `Number.isSafeInteger` over `Number.isInteger`: `exp` is compared
-  // to `Date.now()` (a safe int), `len` against the Content-Length the
-  // REST layer parsed (itself `isSafeInteger`-gated), and `ver` against
-  // SQLite's INTEGER (capacity 2^63). An unsafe-but-integer value in the
-  // token round-trips through IEEE-754 and could spoof equality with a
-  // different actual value, or — for `exp` — claim a
-  // `Number.MAX_SAFE_INTEGER + 1` expiry that compares ambiguously near
-  // the IEEE-754 boundary. Matches the codebase's other safe-int gates
-  // (server-e2e/objstore/sign.ts, rest.ts, handlers.ts).
+  // Safe integers only: an unsafe integer round-trips through IEEE-754 and
+  // could spoof equality with a different value (or an ambiguous expiry).
   if (!Number.isSafeInteger(o['exp']) || (o['exp'] as number) < 0) return false
   if (o['op'] === 'put') {
     return typeof o['sid'] === 'string'
@@ -136,7 +109,6 @@ function isValidPayload(v: unknown): v is TokenPayload {
   return false
 }
 
-// Constructors so the WS handler doesn't assemble the payload inline.
 export function mintPutToken(
   secret: TokenSecret,
   tag: string, res: string, sid: string, len: number,
@@ -155,9 +127,7 @@ export function mintGetToken(
   return { token: signToken(secret, { op: 'get', tag, res, ver, inc, exp }), exp }
 }
 
-// `Authorization: Bearer <token>` extractor. Returns the token
-// string on match, null otherwise — case-insensitive on the scheme
-// but strict on whitespace shape.
+// Case-insensitive scheme, strict on whitespace shape.
 export function extractBearer(header: unknown): string | null {
   if (typeof header !== 'string') return null
   const m = /^Bearer\s+(\S+)\s*$/iu.exec(header)

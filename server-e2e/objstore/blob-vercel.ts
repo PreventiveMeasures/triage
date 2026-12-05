@@ -1,44 +1,21 @@
-// Vercel Blob Private Storage BlobBackend. Paired with the Neon DB
-// plane in `server-e2e/index.ts` when `BLOB_READ_WRITE_TOKEN` is set;
-// the combination is the supported multi-replica deployment shape
-// (Neon for metadata, Vercel Blob for bytes — both serverless, both
-// HTTP-backed, no shared filesystem required).
-//
-// `@vercel/blob` is an OPTIONAL peer dep — loaded lazily inside
-// `openVercelBlobBackend` below so a SQLite/FS deployment never
-// reaches the import. Same dynamic-import pattern as db-neon.ts.
-//
-// Pathname layout (mirrors the FS backend's directory layout so the
-// reaper logic stays identical). Live blobs are content-addressed —
-// the pathname's filename is the content hash, not the resourceTag:
+// Vercel Blob Private Storage BlobBackend, paired with the Neon DB plane for
+// multi-replica deployments. `@vercel/blob` is an OPTIONAL peer dep, loaded
+// lazily so a SQLite/FS deployment never imports it. Pathnames mirror the FS
+// layout so the reaper logic is identical:
 //   ${tag}/${contentHash}.bin               — live
 //   ${tag}/.staging/${stagingId}.bin        — staging
+// All blobs are `access: 'private'`: every read/write needs the token.
 //
-// All blobs are created with `access: 'private'` so the URL alone
-// is not sufficient to fetch them; every read/write goes through the
-// token. The downstream REST GET layer pipes the SDK's `get()`
-// stream straight to the response without ever materialising the
-// public URL.
-//
-// Crash-safety contract (mirrors blob-fs.ts but via copy+del instead
-// of fsync+rename):
-//   PUT commit:  put(staging) → copy(staging → live) → DB version-CAS
-//                → del(staging)
-//   DELETE:      DB row drop (the reaper GCs the now-unreferenced blob)
-// A crash mid-`copy` leaves NO live blob (Vercel's copy is atomic
-// per-blob). A crash between `copy` and the CAS leaves a stranded,
-// unreferenced live blob; a crash after the CAS but before
-// `del(staging)` leaves a stranded staging blob. The reaper reconciles
-// both: `reapUnreferencedForTag` GCs a live blob that no live row
-// references (once past the grace window — content blobs are immutable
-// and may be shared, so GC is keyed on the referenced-hash set, not on
-// any single resource), and the stale-staging TTL sweep drops orphan
-// staging blobs.
+// Commit order: put(staging) → copy(staging → live) → DB version-CAS →
+// del(staging). Vercel's copy is atomic per blob, so a crash leaves at most a
+// stranded unreferenced live blob or staging blob, both reaper-cleaned.
 
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import type { BlobBackend, OpenLiveResult, StagingWriter } from './blob.ts'
 import { errMsg } from '../util.ts'
 import { type VercelBlobSdk, isNotFound, loadVercelBlobSdk } from '../../server-common/vercel-blob.ts'
+
+type ListedBlob = { pathname: string; uploadedAt?: Date | string | number | undefined }
 
 function liveBlobPath(tag: string, contentHash: string): string {
   return `${tag}/${contentHash}.bin`
@@ -47,16 +24,9 @@ function stagingBlobPath(tag: string, stagingId: string): string {
   return `${tag}/.staging/${stagingId}.bin`
 }
 
-// Coerce the SDK's `uploadedAt` (Date | ISO string | epoch-ms number)
-// into epoch-ms for the reaper's grace-window comparison. The real SDK
-// always returns a valid `uploadedAt`; a missing / unparseable value
-// fails CLOSED to "just now" so the grace window still shields the
-// blob from GC. This matters because the grace window is the ONLY guard
-// during a commit's promote→CAS gap: no live row exists yet, so the
-// reaper's live-set re-read can't cover it. Reading an unknown
-// timestamp as "ancient" would let a sweep collect a just-promoted blob
-// out from under an in-flight commit (a metadata→bytes desync). We
-// prefer a (theoretical, real-SDK-unreachable) storage leak over that.
+// SDK `uploadedAt` → epoch-ms. A missing / unparseable value fails CLOSED to
+// "just now": the grace window is the only GC guard during a commit's
+// promote→CAS gap, so reading it as ancient could reap an in-flight commit's blob.
 function uploadedAtMs(uploadedAt: Date | string | number | undefined): number {
   if (uploadedAt == null) return Date.now()
   if (typeof uploadedAt === 'number') return Number.isFinite(uploadedAt) ? uploadedAt : Date.now()
@@ -64,32 +34,24 @@ function uploadedAtMs(uploadedAt: Date | string | number | undefined): number {
   return Number.isFinite(t) ? t : Date.now()
 }
 
-// Strip a `.bin` suffix and reject anything else. Same defensive
-// shape the FS backend uses (the reaper refuses to touch foreign
-// files). The validator in store.ts rejects malformed tags at the
-// wire boundary; this is belt-and-braces for the listing path.
-function stripBinSuffix(pathname: string, prefix: string): string | null {
+// `${prefix}${id}.bin` → id. Anything else (foreign file, deeper sub-prefix)
+// → null, so the reaper never touches pathnames it didn't write.
+function childId(pathname: string, prefix: string): string | null {
   if (!pathname.startsWith(prefix) || !pathname.endsWith('.bin')) return null
-  return pathname.slice(prefix.length, -4)
+  const id = pathname.slice(prefix.length, -4)
+  return id.includes('/') ? null : id
 }
 
-// Exhaust a paginated list() call. Vercel returns a cursor when
-// hasMore is true; we walk it to completion so the reaper gets every
-// blob. The 1000-per-page default limit means a workspace with N
-// resources costs ceil(N/1000) round-trips — acceptable for the
-// periodic sweep cadence (10 minutes by default).
+// Walk every page of a list() call. Bounded so a driver returning
+// `hasMore: true` forever can't spin; 10k pages × 1000 is far past the
+// per-workspace resource cap.
 async function listAll(
   sdk: VercelBlobSdk,
   opts: { prefix?: string; mode?: 'expanded' | 'folded'; token: string },
-): Promise<{ blobs: Array<{ pathname: string; uploadedAt?: Date | string | number | undefined }>; folders: string[] }> {
-  const blobs: Array<{ pathname: string; uploadedAt?: Date | string | number | undefined }> = []
+): Promise<{ blobs: ListedBlob[]; folders: string[] }> {
+  const blobs: ListedBlob[] = []
   const folders: string[] = []
   let cursor: string | undefined
-  // Bounded loop to defend against a misbehaving driver that returns
-  // `hasMore: true` with no cursor (would infinite-loop otherwise).
-  // 10k pages × 1000 entries = 10M entries — far past the 100-
-  // resource per-workspace cap. Hitting this is a server-side bug;
-  // log and stop rather than spinning.
   for (let i = 0; i < 10_000; i++) {
     const callOpts: Parameters<VercelBlobSdk['list']>[0] = { token: opts.token }
     if (opts.prefix !== undefined) callOpts.prefix = opts.prefix
@@ -97,7 +59,7 @@ async function listAll(
     if (cursor !== undefined) callOpts.cursor = cursor
     const page = await sdk.list(callOpts)
     for (const b of page.blobs) blobs.push({ pathname: b.pathname, uploadedAt: b.uploadedAt })
-    if (page.folders) for (const f of page.folders) folders.push(f)
+    if (page.folders) folders.push(...page.folders)
     if (!page.hasMore) return { blobs, folders }
     if (!page.cursor) {
       console.warn('vercel-blob list: hasMore=true with no cursor; stopping')
@@ -109,74 +71,41 @@ async function listAll(
   return { blobs, folders }
 }
 
-// Per-method builders — extracted so `openVercelBlobBackend` stays
-// within the max-lines-per-function budget. Each closes over the
-// SDK instance + token. Same shape as the per-statement builders
-// in store-neon.ts.
+// Per-method builders keep `openVercelBlobBackend` within max-lines-per-function.
 
 function buildOpenStagingWriter(sdk: VercelBlobSdk, token: string): BlobBackend['openStagingWriter'] {
   // eslint-disable-next-line require-await
   return async (tag, stagingId): Promise<StagingWriter> => {
-    // PassThrough is the bridge — the REST PUT pipeline writes
-    // into it (Node-stream side), and the SDK's `put` reads from
-    // it (web-stream-or-Node-stream, the SDK supports both). When
-    // the pipeline ends the PT, `put` sees EOF and finalises its
-    // upload.
+    // The REST pipeline writes into `pt`; the SDK's `put` reads from it and
+    // finishes the upload at EOF.
     const pt = new PassThrough()
     const ac = new AbortController()
     const putPromise = sdk.put(stagingBlobPath(tag, stagingId), pt, {
       access: 'private',
-      // Staging keys are 16-byte random base64url; a collision is
-      // 1/2^128. `allowOverwrite: true` keeps a retry of the same
-      // stagingId from failing with the SDK's default "exists"
-      // error — the REST layer's `inFlightSids` set already
-      // prevents concurrent writes to the same sid.
+      // Staging ids are random, and `inFlightSids` (rest.ts) blocks concurrent
+      // writes to one sid; this only lets a retry overwrite.
       allowOverwrite: true,
       contentType: 'application/octet-stream',
       token,
-      // Multipart for streaming uploads with unknown / large size.
-      // Required so the SDK doesn't try to buffer the whole body
-      // before initiating the upload — we cap at 100 MiB but the
-      // SDK shouldn't hold that in memory either.
+      // Stream the body instead of letting the SDK buffer up to 100 MiB.
       multipart: true,
       abortSignal: ac.signal,
     })
-    // Defuse a possible unhandled-rejection if abort() is called
-    // BEFORE finalize() (the REST error path). The detached `.catch`
-    // gives an early rejection a handler; finalize() still awaits
-    // `putPromise` directly and re-throws the original rejection (the
-    // .catch is a separate chain, not a replacement of putPromise).
+    // Handle an early rejection (abort before finalize); finalize() still
+    // awaits `putPromise` itself and sees the original rejection.
     putPromise.catch(() => {})
     return {
       writable: pt,
-      // Await the upload's completion. After pipeline(req, counter,
-      // pt) resolves, pt has emitted 'end' and `put` is finalising the
-      // last multipart part. Awaiting here gives the same "bytes
-      // durable" guarantee pipeline-to-WriteStream gives the FS backend.
       finalize: async () => { await putPromise },
-      // Await the SDK's put-promise settlement (rejected via the
-      // AbortController). Without this await, a slow upload that
-      // the REST layer thinks it canceled can KEEP UPLOADING in
-      // the background for several seconds, racing the post-abort
-      // staging-blob deletion and silently recreating it. The
-      // putPromise.catch() above swallows the abort rejection so
-      // awaiting the .catch chain here doesn't re-throw.
+      // Must await the put settling: otherwise a cancelled upload can keep
+      // running and recreate the staging blob after the caller deleted it.
       abort: async (err) => {
-        // Order: tear down the source FIRST so the SDK sees an
-        // immediate end of body, then signal AbortController so
-        // the SDK can cancel in-flight HTTP requests. Destroying
-        // the PassThrough alone isn't enough on every SDK version
-        // — the AbortSignal is the documented cancel surface.
+        // Destroying the source alone doesn't cancel on every SDK version;
+        // the AbortSignal is the documented cancel surface.
         pt.destroy(err as Error)
         try { ac.abort(err) } catch {}
-        // Wait for the SDK to actually settle. Expected rejection
-        // is BlobRequestAbortedError from the SDK's internal abort
-        // wiring. Anything ELSE — e.g. BlobServiceNotAvailable or
-        // a multipart upload that hit a quota before abort fired —
-        // is operationally interesting and would otherwise be lost
-        // since the caller already routed to its catch block on
-        // the original pipeline error. Log it (truncated) instead
-        // of silently swallowing.
+        // BlobRequestAbortedError is the expected settlement; log anything
+        // else (quota, service down), which would otherwise be lost.
         try { await putPromise }
         catch (settle: unknown) {
           const settleErr = settle as { name?: unknown; message?: unknown }
@@ -192,8 +121,7 @@ function buildOpenStagingWriter(sdk: VercelBlobSdk, token: string): BlobBackend[
 function buildStatStaging(sdk: VercelBlobSdk, token: string): BlobBackend['statStaging'] {
   return async (tag, stagingId): Promise<number | null> => {
     try {
-      const h = await sdk.head(stagingBlobPath(tag, stagingId), { token })
-      return h.size
+      return (await sdk.head(stagingBlobPath(tag, stagingId), { token })).size
     } catch (err) {
       if (isNotFound(err, sdk)) return null
       throw err
@@ -203,40 +131,24 @@ function buildStatStaging(sdk: VercelBlobSdk, token: string): BlobBackend['statS
 
 function buildPromoteStagingToLive(sdk: VercelBlobSdk, token: string): BlobBackend['promoteStagingToLive'] {
   return async (tag, stagingId, contentHash): Promise<boolean> => {
-    const from = stagingBlobPath(tag, stagingId)
-    const to = liveBlobPath(tag, contentHash)
     try {
-      // `copy` is atomic per the SDK contract — either the new
-      // pathname carries the full source bytes, or it fails. No
-      // partial state at the destination.
-      //
-      // `allowOverwrite: true` because the content-addressed live
-      // pathname `${tag}/${contentHash}.bin` can be (re)written by a
-      // retried or racing promote of the same blob. Destination bytes
-      // are identical by construction (the path IS the hash), so the
-      // overwrite is idempotent — never a clobber of DIFFERENT bytes.
-      // Without the flag the SDK sends `x-allow-overwrite: 0` and
-      // Vercel rejects the re-promote with BlobAccessError.
-      await sdk.copy(from, to, {
+      // `copy` is atomic: no partial destination. `allowOverwrite` because a
+      // retried/racing promote rewrites the same hash-named path with
+      // identical bytes; without it Vercel rejects with BlobAccessError.
+      await sdk.copy(stagingBlobPath(tag, stagingId), liveBlobPath(tag, contentHash), {
         access: 'private',
         allowOverwrite: true,
         token,
         contentType: 'application/octet-stream',
-        // Short cache TTL so the CDN can't serve a stale version of
-        // a private blob after a re-upload. Private blobs use the
-        // CDN by default (see openLiveReader's useCache: false);
-        // belt-and-braces here for any path that pulls bypassing
-        // the get() helper.
+        // Short CDN TTL for any read path that bypasses get()'s useCache: false.
         cacheControlMaxAge: 60,
       })
     } catch (err) {
       console.warn('vercel-blob promote: copy failed:', errMsg(err))
       return false
     }
-    // Staging-blob cleanup runs in the caller AFTER upsertLive so a
-    // crash between copy() and the DB write leaves the staging blob
-    // intact (commit can be retried). Same ordering principle the
-    // FS backend gets implicitly from rename's atomicity.
+    // The staging blob is deleted by the caller only AFTER the DB write, so a
+    // crash in between leaves it for a retry.
     return true
   }
 }
@@ -245,79 +157,43 @@ function buildOpenLiveReader(sdk: VercelBlobSdk, token: string): BlobBackend['op
   return async (tag, contentHash): Promise<OpenLiveResult> => {
     const path = liveBlobPath(tag, contentHash)
     let res
-    // `useCache: false` — the content-addressed pathname is immutable
-    // (the hash names exactly one byte-string), so cache staleness
-    // across versions is no longer a correctness concern; but a CDN
-    // edge could still cache a 404 from a brief window before the
-    // copy landed, so bypassing the cache keeps the read anchored to
-    // origin truth. Origin fetch is the right default for a store
-    // where freshness > latency.
+    // `useCache: false`: the CDN could have cached a 404 from before the copy landed.
     try { res = await sdk.get(path, { access: 'private', useCache: false, token }) } catch (err) {
-      // A missing blob HERE is never "the resource doesn't exist" — the
-      // REST layer (rest.ts openLiveSnapshot) already confirmed a live row
-      // whose (version, incarnation) matches the GET token before calling
-      // us. So BlobNotFoundError means the bytes for a still-live row are
-      // momentarily gone: the reaper GC'd a hash a racing version-bump just
-      // unreferenced, or Vercel's read-after-write / edge propagation hasn't
-      // caught up to a freshly-promoted private blob. That is the documented
-      // `unavailable` (HTTP 503) transient — reconciled by reaper /
-      // propagation, retried by the client — NOT a 404. Returning
-      // `not-found` would emit a 404 the FS backend never emits for the
-      // same condition (blob-fs.ts maps ENOENT → `unavailable`), telling
-      // the client the resource is gone for good when it should refetch.
-      // See server-e2e/README.md's GET status table.
+      // Not-found here is a transient "row live, bytes gone" (racing GC or
+      // propagation lag) → `unavailable`/503 like FS ENOENT, never a 404.
       if (isNotFound(err, sdk)) return { ok: false, reason: 'unavailable', detail: 'vercel-get-not-found' }
       throw err
     }
-    // SDK returned null (no blob) — same "bytes missing for a live row"
-    // transient as the BlobNotFoundError branch above → `unavailable`, not
-    // `not-found`.
     if (res == null) return { ok: false, reason: 'unavailable', detail: 'vercel-get-null' }
-    // statusCode 304 doesn't reach here in practice — the REST
-    // GET layer doesn't pass If-None-Match — but a future call
-    // site could. Treat as unavailable rather than streaming a
-    // null body.
+    // 304 can't happen without If-None-Match; never stream a null body.
     if (res.statusCode !== 200 || res.stream == null) {
       return { ok: false, reason: 'unavailable', detail: `vercel-get-status-${res.statusCode}` }
     }
-    // `@vercel/blob@2.x`'s streaming `get()` for private blobs returns
-    // the body but does NOT populate `blob.size` nor pass a
-    // `content-length` header (verified empirically: get.size=0,
-    // content-length-hdr=null, while head.size reports the true count).
-    // The REST layer needs a size to set `content-length` and for the
-    // integrity check against the DB row, so on 0/null we fall back to
-    // head(). Two round-trips per private read until the SDK is fixed —
-    // small price vs. 503ing every read.
+    // `@vercel/blob@2.x` private streaming get() reports size 0/null and no
+    // content-length; fall back to head() for the true size.
     let size: number | null | undefined = res.blob?.size
     if (size == null || size === 0) {
       try {
         const h = await sdk.head(path, { token })
         size = (h as { size?: number })?.size
       } catch (headErr) {
-        // Blob vanished between get() and the head() size fallback (a
-        // racing reaper GC) — still the "live row present, bytes gone"
-        // transient, so `unavailable` (503), matching the get() path above.
+        // Blob GC'd between get() and head(): same transient as above.
         if (isNotFound(headErr, sdk)) return { ok: false, reason: 'unavailable', detail: 'vercel-head-not-found' }
         throw headErr
       }
     }
     if (size == null) return { ok: false, reason: 'unavailable', detail: 'vercel-no-size' }
-    // SDK returns a web ReadableStream<Uint8Array>; the REST layer
-    // expects a Node Readable for pipeline(). Convert via
-    // Readable.fromWeb — built-in and zero-copy where possible.
-    const { Readable: NodeReadable } = await import('node:stream')
-    const nodeStream = NodeReadable.fromWeb(res.stream as Parameters<typeof NodeReadable.fromWeb>[0])
+    // The REST layer pipes a Node Readable; the SDK returns a web stream.
+    const nodeStream = Readable.fromWeb(res.stream as Parameters<typeof Readable.fromWeb>[0])
     return {
       ok: true,
       reader: {
         stream: nodeStream,
         size,
+        // Destroying the wrapper also cancels the web stream reader; close()
+        // may run after the stream already finished.
         // eslint-disable-next-line require-await
         close: async () => {
-          // Destroying the Node wrapper also cancels the underlying
-          // web stream reader (Readable.fromWeb installs the
-          // cleanup). Tolerate errors — close() is idempotent and
-          // may be called after the stream already finished.
           try { nodeStream.destroy() } catch {}
         },
       },
@@ -329,92 +205,63 @@ function buildUnlink(sdk: VercelBlobSdk, token: string, op: 'staging' | 'live', 
   return async (tag, id) => {
     try { await sdk.del(toPath(tag, id), { token }) } catch (err) {
       if (isNotFound(err, sdk)) return
-      // Don't propagate — the DB-side row drop has already
-      // committed by the time the caller reaches here, and the
-      // reaper picks up the stranded blob on its next sweep. Same
-      // policy as FS unlinkIfExists (PR #4 review).
+      // Don't propagate: the DB row drop already committed, and the reaper
+      // picks up the stranded blob on its next sweep.
       console.warn(`vercel-blob unlink ${op} failed:`, errMsg(err))
     }
   }
 }
 
+// Workspace tags = top-level folders; folder names carry a trailing slash.
 function buildListWorkspaceTags(sdk: VercelBlobSdk, token: string): BlobBackend['listWorkspaceTags'] {
   return async (): Promise<string[]> => {
     const { folders } = await listAll(sdk, { mode: 'folded', token })
-    const out: string[] = []
-    for (const f of folders) {
-      // Folder names come back with trailing slash, e.g. "ws-1/".
-      // Strip it to get the bare tag.
-      const tag = f.endsWith('/') ? f.slice(0, -1) : f
-      if (tag.length > 0) out.push(tag)
-    }
-    return out
+    return folders
+      .map((f) => (f.endsWith('/') ? f.slice(0, -1) : f))
+      .filter((tag) => tag.length > 0)
   }
 }
 
-// Builder for `listStagingIds`. Walks `list({ prefix })` and strips
-// the prefix + `.bin` suffix from each blob's pathname to recover the
-// bare staging id. Entries whose remainder contains a `/` are skipped
-// — they're inside a deeper sub-prefix.
-function buildListStagingIds(sdk: VercelBlobSdk, token: string, mkPrefix: (tag: string) => string): (tag: string) => Promise<string[]> {
+function buildListStagingIds(sdk: VercelBlobSdk, token: string): BlobBackend['listStagingIds'] {
   return async (tag) => {
-    const prefix = mkPrefix(tag)
+    const prefix = `${tag}/.staging/`
     const { blobs } = await listAll(sdk, { prefix, token })
     const out: string[] = []
     for (const b of blobs) {
-      const id = stripBinSuffix(b.pathname, prefix)
-      if (id == null || id.includes('/')) continue
-      out.push(id)
+      const id = childId(b.pathname, prefix)
+      if (id != null) out.push(id)
     }
     return out
   }
 }
 
-// Builder for `listLiveBlobs`. Lists the workspace prefix in `folded`
-// mode so the `.staging/` sub-prefix rolls up as a folder entry (not
-// expanded into the blobs[] array) — without it, listing `${tag}/`
-// would surface every staging blob as a live blob. Each surviving
-// entry is a top-level content-addressed live blob; we recover its
-// hash from the pathname and its `modifiedMs` from the SDK's
-// `uploadedAt` for the reaper's GC grace window.
+// `folded` mode rolls `.staging/` up into a folder entry; without it every
+// staging blob would be listed as a live blob.
 function buildListLiveBlobs(sdk: VercelBlobSdk, token: string): BlobBackend['listLiveBlobs'] {
   return async (tag) => {
     const prefix = `${tag}/`
     const { blobs } = await listAll(sdk, { prefix, mode: 'folded', token })
     const out: Array<{ hash: string; modifiedMs: number }> = []
     for (const b of blobs) {
-      const hash = stripBinSuffix(b.pathname, prefix)
-      if (hash == null || hash.includes('/')) continue
-      out.push({ hash, modifiedMs: uploadedAtMs(b.uploadedAt) })
+      const hash = childId(b.pathname, prefix)
+      if (hash != null) out.push({ hash, modifiedMs: uploadedAtMs(b.uploadedAt) })
     }
     return out
   }
 }
 
 export type VercelBlobBackendOptions = {
-  // Vercel Blob R/W token, typically from BLOB_READ_WRITE_TOKEN.
-  // The SDK also reads it from process.env, but passing it
-  // explicitly here keeps the env-var → boot config path single-
-  // sourced through server-e2e/index.ts (matches the Neon database URL
-  // handling — env-read at boot, threaded as a parameter).
+  // Read/write token (BLOB_READ_WRITE_TOKEN), passed explicitly so boot
+  // config stays single-sourced in server-e2e/index.ts.
   token: string
-  // Test seam: inject a stub of the @vercel/blob module to avoid
-  // pulling the real SDK / hitting the network in unit tests. When
-  // absent, the real package is dynamic-imported.
+  // Test seam: a stub of the @vercel/blob module (default: dynamic import).
   sdk?: VercelBlobSdk
 }
 
 export async function openVercelBlobBackend(opts: VercelBlobBackendOptions): Promise<BlobBackend> {
-  // Dynamic import so a SQLite/FS deployment never reaches the peer
-  // dep. `@ts-ignore` (not `@ts-expect-error`) so an operator who
-  // DOES install `@vercel/blob` doesn't trip TS2578 "unused
-  // directive" — same pattern as db-neon.ts.
   const sdk: VercelBlobSdk = opts.sdk ?? (await loadVercelBlobSdk())
-  const token = opts.token
+  const { token } = opts
   return {
-    // No-op: Vercel Blob has no folder concept. The pathname's
-    // slashes are presentational only — listing with mode: 'folded'
-    // synthesises the "directory" view client-side.
     // eslint-disable-next-line require-await
     ensureWorkspace: async () => {},
     openStagingWriter: buildOpenStagingWriter(sdk, token),
@@ -423,15 +270,8 @@ export async function openVercelBlobBackend(opts: VercelBlobBackendOptions): Pro
     openLiveReader: buildOpenLiveReader(sdk, token),
     unlinkStaging: buildUnlink(sdk, token, 'staging', stagingBlobPath),
     unlinkLive: buildUnlink(sdk, token, 'live', liveBlobPath),
-    // Workspace tags = top-level folders. `mode: 'folded'` with no
-    // prefix returns folder names at the store root; each folder is
-    // one workspace.
     listWorkspaceTags: buildListWorkspaceTags(sdk, token),
-    // Content-addressed live blobs under `${tag}/`, with each blob's
-    // `uploadedAt` surfaced for the reaper's GC grace window. `folded`
-    // mode keeps `.staging/` rolled up as a folder entry rather than
-    // expanded into the live-blob list.
     listLiveBlobs: buildListLiveBlobs(sdk, token),
-    listStagingIds: buildListStagingIds(sdk, token, (tag) => `${tag}/.staging/`),
+    listStagingIds: buildListStagingIds(sdk, token),
   }
 }
