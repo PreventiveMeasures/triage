@@ -1,34 +1,20 @@
-// Per-connection server state. One `Peer` per accepted WebSocket. The
-// connection handler constructs one on accept and holds it in a
-// closure, so the hot paths (message dispatch, pong, close) touch
-// fields directly; the few cross-function call sites look it up via
-// `peers.get(socket)`.
-//
-// Held in a `WeakMap<WebSocket, Peer>` so a closed socket's state GCs
-// with the socket; the close handler also `delete`s it explicitly
-// because `ws` keeps the socket strongly referenced well past close.
+// Per-connection server state, one `Peer` per accepted socket. The close
+// handler deletes it explicitly because `ws` keeps the socket strongly
+// referenced well past close.
 
 import type { WebSocket } from 'ws'
 
 export class Peer {
-  // Per-connection challenge nonce (round-9 H2), issued in a
-  // `challenge` frame before any client frame and bound into every
-  // `workspace-subscribe` signature — blocks cross-connection replay
-  // of a captured subscribe frame.
+  // Issued in the `challenge` frame and bound into every
+  // `workspace-subscribe` signature, blocking cross-connection replay.
   readonly challenge: string
-  // Password-gate flag. Once the `authenticate` handshake succeeds,
-  // first-actions on this socket bypass the new-workspace gate.
+  // Set by the `authenticate` handshake; bypasses the new-workspace gate.
   authorized = false
-  // Heartbeat liveness. The sweep flips it `false` after each `ping()`;
-  // the `pong` listener flips it back. A socket still `false` on the
-  // next sweep is terminated.
+  // Heartbeat liveness: the sweep clears it after each ping, a pong sets it.
   alive = true
-  // In-flight async message handlers spawned for this socket, capped by
-  // MAX_INFLIGHT_PER_SOCKET. Incremented at dispatch, decremented in
-  // the handler's `finally`.
+  // In-flight async handlers, capped by MAX_INFLIGHT_PER_SOCKET.
   inflight = 0
-  // Workspace tags this socket is subscribed to — the per-socket
-  // reverse index used to detach from `subscribers` on close.
+  // Subscribed tags: the reverse index used to detach on close.
   readonly tags = new Set<string>()
   constructor(challenge: string) { this.challenge = challenge }
 }
