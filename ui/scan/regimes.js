@@ -1,6 +1,8 @@
 import { defaultEffort } from '../view/scan-models.js'
+import { SCAN_REGIME_MODES } from '../../common/managed/scan-schedule.ts'
 
-export const REGIME_MODES = ['security', 'generic', 'correctness']
+// Shared with the server's schedule validation.
+export const REGIME_MODES = SCAN_REGIME_MODES
 const regimeKey = regime => JSON.stringify([regime.mode, regime.model, regime.effort, regime.isolate])
 
 export function sharedRegimeModel(regimes) {

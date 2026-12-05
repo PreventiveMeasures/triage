@@ -1,6 +1,7 @@
 import { DEPENDENCY_REVIEW_COLUMNS, DEPENDENCY_REVIEW_INDEXES, DEPENDENCY_REVIEW_SCHEMA } from './dependency-reviews.ts'
 import { LINK_REPORT_SCHEMA } from './link-reports.ts'
 import { REPOSITORY_ALIAS_SCHEMA } from './repository-aliases.ts'
+import { SCAN_SCHEDULE_SCHEMA } from './scan-schedules.ts'
 import { TEAM_NPM_SCOPE_SCHEMA } from './team-npm-scopes.ts'
 import { GITHUB_LINK_SCHEMA, GITHUB_LINK_USER_COLUMNS } from './github-links.ts'
 import { REPOSITORY_DEPENDENCY_REVIEW_COLUMNS } from './repository-dependency-reviews.ts'
@@ -41,7 +42,7 @@ const LOCK = 'SELECT pg_advisory_xact_lock(1937006964, 1835101793)'
 // Whether every version up to the latest is recorded, in one round trip at
 // a cold start: a database with no versions table yet (undefined_table) has
 // none. Outside a transaction, so the failed read aborts nothing.
-const SCHEMA_VERSIONS = 41
+const SCHEMA_VERSIONS = 42
 async function currentSchema(db: PgConnection): Promise<boolean> {
   try {
     const { rows } = await db.query(`SELECT count(*) AS n FROM managed_schema_version WHERE version BETWEEN 1 AND ${SCHEMA_VERSIONS}`)
@@ -148,6 +149,7 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   await migration(db, 40, 'ALTER TABLE managed_dependency_review ALTER COLUMN shared_at TYPE BIGINT')
   // Each reader's landing counts as last counted, none kept before.
   await migration(db, 41, postgresSchema(TEAM_PROGRESS_SCHEMA))
+  await migration(db, 42, postgresSchema(SCAN_SCHEDULE_SCHEMA))
 }
 
 async function initialize(db: PgConnection): Promise<void> {

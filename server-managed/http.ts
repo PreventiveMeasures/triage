@@ -47,6 +47,7 @@ import { findingsRepository, loadManagedFindings, ownFileDirectory, readManagedR
 import type { ReportSourcesCache } from './report-sources.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
+import { isScheduleLockfile, lockfileDirectory, parseScheduleInput } from '../common/managed/scan-schedule.ts'
 import { CONFIG_PATH, type ManagedSessionInfo, type ServerInfo } from '../common/server-info.ts'
 import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
@@ -168,6 +169,7 @@ const REPO_PULL_PATH = '/api/admin/repositories/pull'
 const REPO_PULL_DEPENDENCIES_PATH = '/api/admin/repositories/pull-dependencies'
 const REPO_BRANCH_DEPENDENCIES_PATH = '/api/admin/repositories/branch-dependencies'
 const REPO_LOCKFILES_PATH = '/api/admin/repositories/lockfiles'
+const SCHEDULE_LOCKFILES_PATH = '/api/admin/scan-schedules/lockfiles'
 const REPO_PULSE_PATH = '/api/admin/repositories/pulse'
 const REPO_PULSE_ITEMS_PATH = '/api/admin/repositories/pulse/items'
 const SELECT_REPO_PATH = '/api/admin/repositories/select'
@@ -2409,6 +2411,59 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
     const [lockfiles, tree] = await Promise.all([lockfilesAt(fullName, token, head, lockfileKept(deps, repoId)), repositoryTree(fullName, token, head, commitTreeKept(deps, repoId))])
     return { value: { head, lockfiles: lockfiles.map(({ path, format }) => ({ path, format })), configs: (tree?.files ?? []).filter(isStasisConfig) }, kept: false }
   })
+}
+
+// Uses the reader's own GitHub token and re-checks access after reading, so a
+// schedule can't name a lockfile its owner couldn't open.
+async function handleScanScheduleLockfiles(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const repoId = askedRepoId(query)
+  if (repoId === null) { sendJson(res, 400, { error: 'bad-request' }); return }
+  const authorize = (handed = false) => authorizeRepository(res, deps, cookie, repoId, '', { handed })
+  const access = await authorize(true)
+  if (!access || !requireManageRole(res, access.user)) return
+  try {
+    const reader = await repositoryReader(deps, access.user.id, access.repo)
+    const token = reader.readToken()
+    if (!token) { sendJson(res, 403, { error: 'github-token-required' }); return }
+    const head = (await defaultTip(deps, repoId, access.repo.fullName, token)).sha
+    const tree = head ? await repositoryTree(access.repo.fullName, token, head, commitTreeKept(deps, repoId)) : null
+    const current = await stillAuthorized(res, reader, authorize, access.repo)
+    if (!current || !requireManageRole(res, current.user)) return
+    const grants = await contentAccess(deps.db, current.user)
+    const files = new Set(tree?.files ?? [])
+    const lockfiles = [...files].filter(path => isScheduleLockfile(path) && grants.report({ repoId, repoDirectory: lockfileDirectory(path) })).toSorted()
+      .map(path => ({ path, configured: files.has(lockfileDirectory(path) ? `${lockfileDirectory(path)}/stasis.config.json` : 'stasis.config.json') }))
+    sendJson(res, 200, { repoId, head, lockfiles, cut: tree?.cut ?? false })
+  } catch (err) {
+    answerGithubFailure(res, err)
+  }
+}
+
+// Room for 100 target paths and 8 scans of 10 prompts each.
+const MAX_SCHEDULE_BODY_BYTES = 1024 * 1024
+
+// PATCH with `{ enabled }` alone pauses or resumes, which an admin may do to any
+// schedule; any other PATCH replaces it and is the owner's alone.
+async function handleScanSchedules(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id?: string): Promise<void> {
+  const method = req.method ?? 'GET'
+  if (!(id ? ['PATCH', 'DELETE'] : ['GET', 'POST']).includes(method)) { send405(res, id ? 'PATCH, DELETE' : 'GET, POST'); return }
+  const s = method === 'GET' ? await readManageSession(res, deps, cookie, { handed: true }) : await manageMutation(req, res, deps, cookie, { handed: true })
+  if (!s) return
+  if (method === 'GET') { sendJson(res, 200, { schedules: await deps.db.listScanSchedules(s.session.id) }); return }
+  if (method === 'DELETE') {
+    await deps.db.deleteScanSchedule(s.session.id, id!)
+    sendJson(res, 200, { ok: true }); return
+  }
+  const body = await readBodyFields(req, res, MAX_SCHEDULE_BODY_BYTES)
+  if (!body) return
+  if (id && Object.keys(body).length === 1 && 'enabled' in body) {
+    const { enabled } = body
+    if (typeof enabled !== 'boolean') { sendJson(res, 400, { error: 'bad-enabled' }); return }
+    sendJson(res, 200, await deps.db.setScanScheduleEnabled(s.session.id, id, enabled, Date.now())); return
+  }
+  const parsed = parseScheduleInput(body, MANAGED_SCAN_MODELS)
+  if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return }
+  sendJson(res, id ? 200 : 201, await deps.db.saveScanSchedule(s.session.id, id ?? null, parsed.schedule, Date.now()))
 }
 
 // One ndjson stream for a team's Dependencies tab: per repository `{ repoId, branch, pulls }`
@@ -5207,7 +5262,7 @@ const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: Manag
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
   [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_PATH, handleRepositoryPull], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
-  [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles],
+  [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles], [SCHEDULE_LOCKFILES_PATH, handleScanScheduleLockfiles],
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],
 ])
 
@@ -5313,6 +5368,8 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
     const repositoryAliases = /^\/api\/admin\/repositories\/aliases(?:\/([a-f\d-]{36}))?$/iu.exec(path)
     if (repositoryAliases) { await handleRepositoryAliases(req, res, deps, cookie, repositoryAliases[1]); return }
     if (path === '/api/admin/repositories/resolve') { await handleRepositorySuggestion(req, res, deps, cookie); return }
+    const scanSchedules = /^\/api\/admin\/scan-schedules(?:\/([a-f\d-]{36}))?$/iu.exec(path)
+    if (scanSchedules) { await handleScanSchedules(req, res, deps, cookie, scanSchedules[1]); return }
     if (path === '/api/admin/links') {
       if (!config.allowShare) { sendJson(res, 404, { error: 'sharing-disabled' }); return }
       if (method !== 'GET') { send405(res, 'GET'); return }

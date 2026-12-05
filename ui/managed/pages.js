@@ -17,7 +17,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { adminIcon, openAdminPage } from './navigation.js'
 import { ManagedLocalImport } from './local-import.js'
 import { fetchBundleOrigin } from './bundle-data.js'
-import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, uploadBundle, uploadReport } from './admin-api.js'
+import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, deleteScanSchedule, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchScanSchedules, fetchScheduleLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, saveScanSchedule, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, setScanScheduleEnabled, uploadBundle, uploadReport } from './admin-api.js'
 import { uploadFiles, uploadLocalFile } from './file-uploads.js'
 import { viewAs } from '../../client/managed/session.js'
 import localImportStyles from './styles/local-import.css'
@@ -1368,6 +1368,13 @@ class ManagedAdminScans extends ManagedPage {
       }))
       return managedReportSources(data, results.ok ? await results.json() : { bundles: [], results: [] })
     }, { signal: consumerSignal, apply })
+    this._schedules = {
+      list: signal => fetchScanSchedules(signal),
+      lockfiles: (repoId, signal) => fetchScheduleLockfiles(repoId, signal),
+      save: (input, id) => saveScanSchedule(input, id, this._csrf),
+      setEnabled: (id, enabled) => setScanScheduleEnabled(id, enabled, this._csrf),
+      remove: id => deleteScanSchedule(id, this._csrf),
+    }
   }
 
   // `<deepview-scan-page>` comes with Scans' own bundle and upgrades once it
@@ -1382,7 +1389,7 @@ class ManagedAdminScans extends ManagedPage {
   render() {
     return html`<div class="wrap">${this._nav()}
       ${this._error ? html`<p class="msg error" role="alert">Couldn’t load scan sources: ${this._error} <button type="button" class="btn" @click=${() => void this._load()}>Retry</button></p>` : nothing}
-      <deepview-scan-page hide-heading .selection=${this.selection} .source=${this._source} .sourceLoading=${this._loading && this._source == null} .loadBundle=${loadManagedScanBundle} .loadModels=${this._loadModels} .loadReportSources=${this._loadReportSources} .createBundleHref=${repoId => Number.isSafeInteger(repoId) && repoId > 0 ? managedRoutePath({ view: 'manage-bundles', createRepoId: repoId }) : null}></deepview-scan-page>
+      <deepview-scan-page hide-heading .selection=${this.selection} .source=${this._source} .sourceLoading=${this._loading && this._source == null} .loadBundle=${loadManagedScanBundle} .loadModels=${this._loadModels} .loadReportSources=${this._loadReportSources} .schedules=${['admin', 'manage'].includes(this._role) ? this._schedules : null} .createBundleHref=${repoId => Number.isSafeInteger(repoId) && repoId > 0 ? managedRoutePath({ view: 'manage-bundles', createRepoId: repoId }) : null}></deepview-scan-page>
     </div>`
   }
 }

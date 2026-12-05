@@ -104,6 +104,37 @@ export async function fetchRepositoryLockfiles(repoId, signal) {
     configs: Array.isArray(body?.configs) ? body.configs.filter(path => typeof path === 'string') : [] }
 }
 
+// Errors carry the server's `code` and `status` so the Schedules tab can explain them.
+async function scheduleRequest(path, { method = 'GET', body, csrfToken, signal } = {}) {
+  const headers = { accept: 'application/json' }
+  if (body !== undefined) headers['content-type'] = 'application/json'
+  if (csrfToken) headers['x-csrf-token'] = csrfToken
+  const res = await managedFetch(path, { method, credentials: 'same-origin', headers, ...signal ? { signal } : {}, ...body === undefined ? {} : { body: JSON.stringify(body) } })
+  const answer = await res.json().catch(() => null)
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}${typeof answer?.error === 'string' ? `: ${answer.error}` : ''}`), { status: res.status, code: typeof answer?.error === 'string' ? answer.error : null })
+  return answer
+}
+
+export async function fetchScanSchedules(signal) {
+  const body = await scheduleRequest('/api/admin/scan-schedules', { signal })
+  if (!Array.isArray(body?.schedules)) throw new TypeError('No schedules returned')
+  return body.schedules
+}
+
+export async function fetchScheduleLockfiles(repoId, signal) {
+  const body = await scheduleRequest(`/api/admin/scan-schedules/lockfiles?repoId=${encodeURIComponent(repoId)}`, { signal })
+  return { lockfiles: Array.isArray(body?.lockfiles) ? body.lockfiles.filter(one => typeof one?.path === 'string').map(one => ({ path: one.path, configured: one.configured === true })) : [], cut: body?.cut === true }
+}
+
+export const saveScanSchedule = (input, id, csrfToken) =>
+  scheduleRequest(`/api/admin/scan-schedules${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PATCH' : 'POST', body: input, csrfToken })
+
+export const setScanScheduleEnabled = (id, enabled, csrfToken) =>
+  scheduleRequest(`/api/admin/scan-schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: { enabled }, csrfToken })
+
+export const deleteScanSchedule = (id, csrfToken) =>
+  scheduleRequest(`/api/admin/scan-schedules/${encodeURIComponent(id)}`, { method: 'DELETE', csrfToken })
+
 const PUBLIC_REPOSITORY_ERRORS = {
   400: 'Enter a repository as owner/repo or a GitHub repository URL.',
   403: 'You do not have permission to add arbitrary public repositories.',
