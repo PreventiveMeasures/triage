@@ -126,6 +126,31 @@ test('a wait asks only a listing not fresh, waited on until it aborts at most: o
   assert.deepEqual(asked.github.toSorted(), ['org/down', 'org/old', 'org/slow'], 'the fresh one not asked')
 })
 
+test('a wait joins a listing asked behind though still in turn, rather than asking GitHub of it again', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  // The first four asked behind under way till `gate` lets them, the fifth in turn.
+  const gate = Promise.withResolvers(), repos = ['org/a', 'org/b', 'org/c', 'org/d', 'org/e']
+  const asked = stub(t, Object.fromEntries(repos.map(repo => [repo, [repoAdvisory('GHSA-2345-6789-cfgh', 'dep'), repoAdvisory('GHSA-3456-789c-fghj', 'dep')]])))
+  const answered = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (String(input) !== listingUrl('org/e')) await gate.promise
+    return answered(input, init)
+  })
+  for (const repo of repos) await keep(db, repo, ['GHSA-2345-6789-cfgh'], 3 * HOUR)
+  const work = behind()
+  const known = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work })
+  for (const repo of repos) await known.read('github/advisories', repo)
+  const waiting = knownListings(db, new AbortController().signal, { github: createClient({ token: null }), behind: work, wait: new AbortController().signal })
+  const read = waiting.read('github/advisories', 'org/e')
+  await new Promise(resolve => { setTimeout(resolve, 20) })
+  assert.deepEqual(asked.github, [], 'not asked out of turn')
+  gate.resolve()
+  assert.equal((await read).advisories.length, 2, 'as GitHub gave it')
+  await work.settled()
+  assert.deepEqual(asked.github.toSorted(), repos, 'each once')
+})
+
 test('a recheck answers each listing as GitHub gave it, though it can\'t be kept', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())

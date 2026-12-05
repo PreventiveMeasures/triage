@@ -6,7 +6,8 @@
 // publishes advisories, or why they couldn't be had for AUDIT_FAILED_KEPT_MS.
 // Told with those its packages' repositories publish (the source's
 // `repositories`) as known then, never waited on; where those weren't all
-// known fresh, again once the scan is done, waited on (ToldAudit `again`).
+// known fresh, again with their listings waited on, and where packages'
+// repositories still weren't known, once more (ToldAudit `again`, auditAgain).
 import type { Advisory } from '@preventive/upstream/advisories.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
@@ -19,8 +20,8 @@ export type AdvisoryRow = Omit<Advisory, 'malware'> & { malware: boolean }
 // A lockfile's advisories, or why they couldn't be had.
 export type Audit = AdvisoryRow[] | RiskFailure
 // A lockfile's audit as told, and where its repositories' advisories weren't
-// all known fresh, how to have it with them once they are.
-export type ToldAudit = { audit: Audit; again: ((signal: AbortSignal) => Promise<Audit>) | null }
+// all known fresh, how to have it with them as they are then.
+export type ToldAudit = { audit: Audit; again: ((signal: AbortSignal) => Promise<ToldAudit>) | null }
 type AskedVersions = { name: string; versions: string[] }[]
 
 export interface AuditSource {
@@ -92,11 +93,21 @@ async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audi
 const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Number(a.name < b.name)
 
 // `audit`, where it has advisories, with those its packages' repositories
-// publish, as known (or with `wait`, as had by the time `signal` aborts):
-// without them where they can't be had, as no audit fails for them.
-async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, wait = false): Promise<ToldAudit> {
+// publish, as known (or `waits` times on, as had by the time `signal`
+// aborts): without them where they can't be had, as no audit fails for them.
+// Asked again twice at most.
+async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, waits = 0): Promise<ToldAudit> {
   if (!source.repositories || !Array.isArray(audit)) return { audit, again: null }
-  const found = await source.repositories(asked, signal, wait).catch(() => null)
+  const found = await source.repositories(asked, signal, waits > 0).catch(() => null)
   const told = found && found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
-  return { audit: told, again: wait || (found && !found.again) ? null : async next => (await withRepositories(source, audit, asked, next, true)).audit }
+  return { audit: told, again: waits >= 2 || (found && !found.again) ? null : next => withRepositories(source, audit, asked, next, waits + 1) }
+}
+
+// A lockfile's audit `told` had again (its `again`), told by `tell` where it
+// changed; that one where it may change once more, else null.
+export async function auditAgain(told: ToldAudit, signal: AbortSignal, tell: (audit: Audit) => void): Promise<ToldAudit | null> {
+  const now = signal.aborted || !told.again ? null : await told.again(signal).catch(() => null)
+  if (!now || signal.aborted) return null
+  if (JSON.stringify(now.audit) !== JSON.stringify(told.audit)) tell(now.audit)
+  return now.again ? now : null
 }
