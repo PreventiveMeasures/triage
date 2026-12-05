@@ -40,7 +40,7 @@ const LOCK = 'SELECT pg_advisory_xact_lock(1937006964, 1835101793)'
 // Whether every version up to the latest is recorded, in one round trip at
 // a cold start: a database with no versions table yet (undefined_table) has
 // none. Outside a transaction, so the failed read aborts nothing.
-const SCHEMA_VERSIONS = 39
+const SCHEMA_VERSIONS = 40
 async function currentSchema(db: PgConnection): Promise<boolean> {
   try {
     const { rows } = await db.query(`SELECT count(*) AS n FROM managed_schema_version WHERE version BETWEEN 1 AND ${SCHEMA_VERSIONS}`)
@@ -121,18 +121,18 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
     'CREATE INDEX IF NOT EXISTS managed_dependency_review_team_idx ON managed_dependency_review_team(team_id, review_id)')
   await migration(db, 31, REPO_UPLOAD_INDEXES)
   // Tarball shasums, unknown for reviews written before.
-  await migration(db, 32, `ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`)
+  await migration(db, 32, postgresSchema(`ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`))
   // The patch a dependency review is of, and where it was read, none of
   // those written before; each author's one draft of a comparison held to its
   // patch too.
-  await migration(db, 33, `ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`, DEPENDENCY_REVIEW_INDEXES)
+  await migration(db, 33, postgresSchema(`ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`), DEPENDENCY_REVIEW_INDEXES)
   await migration(db, 34, postgresSchema(TEAM_APP_SUMMARY_SCHEMA))
   // The issue a saved one was closed as a duplicate of, none known of those
   // checked before.
   await migration(db, 35, 'ALTER TABLE managed_finding_issue ADD COLUMN IF NOT EXISTS duplicate_of_url TEXT')
   // The patch a dependency review's base is of, none of those written
   // before; each author's one draft of a comparison held to it too.
-  await migration(db, 36, `ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`, DEPENDENCY_REVIEW_INDEXES)
+  await migration(db, 36, postgresSchema(`ALTER TABLE managed_dependency_review ${addColumns(DEPENDENCY_REVIEW_COLUMNS)}`), DEPENDENCY_REVIEW_INDEXES)
   // Whether a report may open on Confirmed, existing ones read for it as the
   // reports page lists them (report-opening.ts), and none switched yet.
   await migration(db, 37, `ALTER TABLE managed_report ${addColumns(REPORT_OPENING_COLUMNS)}`)
@@ -142,6 +142,9 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   // A team's icon, none chosen for those created before: a GitHub id, so
   // BIGINT, as postgresSchema makes SQLite's INTEGER.
   await migration(db, 39, postgresSchema(`ALTER TABLE managed_team ${addColumns(TEAM_ICON_COLUMNS)}`))
+  // shared_at as 32, 33 or 36 added it before 38, an INTEGER no time in
+  // milliseconds fits, which 38 left as it was.
+  await migration(db, 40, 'ALTER TABLE managed_dependency_review ALTER COLUMN shared_at TYPE BIGINT')
 }
 
 async function initialize(db: PgConnection): Promise<void> {
