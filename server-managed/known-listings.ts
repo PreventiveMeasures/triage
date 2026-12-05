@@ -1,0 +1,89 @@
+// Repositories' advisory listings as known, so that no answer waits on GitHub
+// for one: each kept for good where audits keep listings (upstream-cache.ts),
+// answered however old as kept just now, so that upstream takes it, and one
+// none is kept of answered as listing none for now. Each of those older than
+// upstream takes, and each missing, is asked of GitHub behind the answer; a
+// failure leaves the listing as kept. A reader's recheck (`recheck`) asks
+// each first instead, waited on until `recheck` aborts at most.
+import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
+import type { Client } from '@preventive/upstream/github.js'
+import { type Lru, lru } from './lru.ts'
+import { inTurns } from './queue.ts'
+import { LISTINGS, type UpstreamCacheStore, upstreamCache } from './upstream-cache.ts'
+
+// How long upstream takes a listing as it is (its github.js LISTING_TTL_MS),
+// and the record version it keeps one as (its VERSION).
+const FRESH_MS = 90 * 60_000
+const VERSION = 3
+// How long a repository asked behind an answer isn't asked behind another
+// by this instance, whatever came of it, by the database it is kept in; and
+// how many are asked at once.
+const AGAIN_MS = 10 * 60_000
+const askedAt = new WeakMap<UpstreamCacheStore, Lru<number>>()
+const inTurn = inTurns(4)
+
+// `repo`'s listing asked of GitHub where `db` keeps none fresh, as upstream
+// asks a `github` package's own advisories alone (`internal`), and kept as
+// upstream keeps one: whether that worked. One asked at once for another is
+// that one's.
+const asking = new Map<string, Promise<boolean>>()
+function ask(repo: string, github: Client, db: UpstreamCacheStore): Promise<boolean> {
+  let asked = asking.get(repo)
+  if (!asked) {
+    const cache = upstreamCache(db, AbortSignal.timeout(60_000))
+    asked = advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false })
+      .then(() => true, () => false).finally(() => { asking.delete(repo) })
+    asking.set(repo, asked)
+  }
+  return asked
+}
+
+const isListing = (value: unknown, key: string): value is { at: number } => typeof value === 'object' && value !== null
+  && (value as { v?: unknown }).v === VERSION && (value as { name?: unknown }).name === key
+  && typeof (value as { at?: unknown }).at === 'number' && Array.isArray((value as { advisories?: unknown }).advisories)
+
+// The store upstream reads listings in, kept in `db` (those of `keys` read at
+// once, upstream-cache.ts auditedKeys), and the rest it keeps as `db` keeps
+// them; GitHub asked with `github`, behind the answer as `behind` (http.ts
+// trackBehind) lets work go on past it. With `recheck`, the repositories
+// whose listing wasn't had by then (GitHub failed, or is still answering)
+// are noted in `unchecked`, lowercased.
+export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck }: {
+  github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined
+}): CacheStore & { unchecked: Set<string> } {
+  // A recheck reads each listing once it is asked, not all at once before.
+  const base = upstreamCache(db, signal, false, recheck ? [] : keys)
+  const unchecked = new Set<string>()
+  const read = new Map<string, Promise<unknown>>()
+  let behindAt = askedAt.get(db)
+  if (!behindAt) askedAt.set(db, behindAt = lru<number>(10_000))
+  const until = recheck && new Promise<false>(resolve => {
+    if (recheck.aborted) resolve(false)
+    else recheck.addEventListener('abort', () => { resolve(false) }, { once: true })
+  })
+  const readOnce = async (key: string) => {
+    if (until) {
+      const asked = ask(key, github, db)
+      behind(asked)
+      if (!await Promise.race([asked, until])) unchecked.add(key)
+    }
+    return await base.read(LISTINGS, key)
+  }
+  return {
+    unchecked,
+    async read(type, key) {
+      if (type !== LISTINGS) return await base.read(type, key)
+      let kept = read.get(key)
+      if (!kept) read.set(key, kept = readOnce(key))
+      const listing = await kept
+      const age = isListing(listing, key) ? Date.now() - listing.at : Number.NaN
+      const last = behindAt.get(key), now = Date.now()
+      if (!until && !(age >= 0 && age < FRESH_MS) && !(last !== undefined && now - last >= 0 && now - last < AGAIN_MS)) {
+        behindAt.set(key, now)
+        behind(inTurn(() => ask(key, github, db)))
+      }
+      return isListing(listing, key) ? { ...listing, at: now } : { v: VERSION, at: now, name: key, advisories: [] }
+    },
+    write: (type, key, value) => base.write(type, key, value),
+  }
+}

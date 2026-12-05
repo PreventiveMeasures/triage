@@ -172,7 +172,7 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories, fetchKnownBundleAdvisories } from './bundle-advisories.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
 import { UPLOAD_CHUNK_BYTES, type UploadKind, deleteUpload, newUploadKey, openSessionUpload, putUploadPart, readUpload, uploadPublicKey, validUpload, validUploadPart } from './uploads.ts'
@@ -4047,13 +4047,16 @@ async function handleBundleAdvisories(res: ServerResponse, deps: ManagedHttpDeps
       ...init, signal: init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
     })) : null
     if (res.destroyed || (needsGithub && !(await authorize()))) return
-    const result = await fetchBundleAdvisories(inventory.packages, controller.signal, {
-      debug: deps.config.debug, repoAdvisories, details, githubToken,
-      cache: auditCache(deps.config.upstreamCacheDir, deps.db, controller.signal, deps.config.debug, auditedKeys(inventory.packages, repoAdvisories)),
+    // Its repositories' advisories as known, GitHub asked behind the answer,
+    // with the reader's token asked for then where it wasn't before;
+    // `repoAdvisories`, the reader's recheck, asks GitHub first (`unchecked`).
+    const result = await fetchKnownBundleAdvisories(inventory.packages, controller.signal, {
+      debug: deps.config.debug, recheck: repoAdvisories, details, db: deps.db, behind: work => { trackBehind(deps, work) },
+      githubToken: async () => githubToken ?? await ensureUserAccessToken(deps.config, deps.db, session.userId, Date.now()),
     })
     if (res.destroyed || !(await authorize())) return
     // Return just inventory and public advisories, never source or report data.
-    sendJson(res, result.status, result.status === 200 ? { ...inventory, advisories: result.body } : result.body)
+    sendJson(res, result.status, result.status === 200 ? { ...inventory, advisories: result.body, unchecked: result.unchecked } : result.body)
   } finally {
     clearTimeout(timer)
     res.off('close', onClose)

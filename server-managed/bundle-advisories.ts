@@ -1,6 +1,8 @@
 import { type Advisory, type CacheStore, type Package, advisories } from '@preventive/upstream/advisories.js'
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
 import { USER_AGENT } from './github-requests.ts'
+import { knownListings } from './known-listings.ts'
+import { type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
 
@@ -76,4 +78,41 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
   } finally {
     if (onAbort) signal.removeEventListener('abort', onAbort)
   }
+}
+
+// advisoryGithubClient with the token `token` gives, asked for once as it is
+// first needed (none where that fails), so that an answer asking GitHub only
+// behind it asks for none before it.
+export function lazyGithubClient(token: () => Promise<string | null>): Client {
+  let client: Promise<Client> | undefined
+  const ready = () => client ??= token().catch(() => null).then(value => advisoryGithubClient(value, new AbortController().signal))
+  return Object.fromEntries(Object.keys(createClient({ token: null })).map(name => [name, async (...args: unknown[]) =>
+    await ((await ready()) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)[name]!(...args)])) as unknown as Client
+}
+
+// As upstream orders advisories: by ecosystem, then package.
+const order = (a: string, b: string) => Number(a > b) - Number(a < b)
+const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) || order(a.name, b.name)
+
+// A bundle's advisories, as fetchBundleAdvisories asks them, with those its
+// packages' repositories publish as known (known-listings.ts): each listing
+// as kept, however old, none asked of GitHub before the answer, nor any
+// package's repository looked up where it names none. With `recheck`, each
+// listing is asked of GitHub first, waited on for half the audit's time at
+// most, and each package's repository looked up where it names none, as
+// upstream's `repoAdvisories` does; those not had by then `unchecked`, and
+// answered as known. GitHub is asked with the token `githubToken` gives.
+export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
+  recheck?: boolean; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
+}): Promise<{ status: 200; body: Advisory[]; unchecked?: string[] } | { status: 502; body: { error: string } }> {
+  const github = lazyGithubClient(githubToken)
+  const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true),
+    recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS / 2)]) : undefined })
+  const named = (pkg: Package) => recheck || pkg.github !== undefined
+  const audit = (part: Package[], repoAdvisories: boolean) => fetchBundleAdvisories(part, signal, { debug, repoAdvisories, details, github, cache })
+  const [repositories, rest] = await Promise.all([audit(packages.filter(named), true), audit(packages.filter(pkg => !named(pkg)), false)])
+  if (repositories.status !== 200) return repositories
+  if (rest.status !== 200) return rest
+  const unchecked = [...cache.unchecked].toSorted()
+  return { status: 200, body: [...repositories.body, ...rest.body].toSorted(byPackage), ...unchecked.length > 0 ? { unchecked } : {} }
 }

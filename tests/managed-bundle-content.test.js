@@ -1284,6 +1284,8 @@ for (const mode of ['refresh', 'expired', 'revoked', 'rejected']) {
     })
     const response = await h.send(`/api/bundles/${record.id}/advisories`, 'viewer')
     assert.equal(response.status, mode === 'revoked' ? 403 : 200)
+    // Its listing, known of none, is asked behind the answer.
+    await Promise.allSettled([...h.pending])
     assert.equal(calls.length, { refresh: 2, expired: 1, revoked: 1, rejected: 2 }[mode], 'a rejected token asked once, the listing asked again without it')
     if (mode === 'revoked') assert.deepEqual(response.json(), { error: 'security-access-required' })
     else assert.deepEqual(response.json().advisories, [])

@@ -12,8 +12,7 @@ import { TeamReportsError, loadTeamAnnotations, loadTeamReportsResponse, teamRep
 import { triageWireEntry } from './triage-response.ts'
 import { MAX_PACKAGE_INVENTORY_BYTES } from './bundle-cache.ts'
 import { backfillBundleSummaries, bundleSummaries } from './bundle-catalog.ts'
-import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
-import { auditCache, auditedKeys } from './upstream-cache.ts'
+import { ADVISORIES_TIMEOUT_MS, fetchKnownBundleAdvisories } from './bundle-advisories.ts'
 import { serveTeamFeed } from './team-feed.ts'
 import { type ComparedSide, PrettyError, compared, prettyRequest, prettyText } from './pretty-print.ts'
 import { renameDiffOf, renameDiffRequest, renamedPairs } from './rename-diff.ts'
@@ -209,13 +208,13 @@ async function serveBundle(res: ServerResponse, deps: ManagedHttpDeps, bundle: M
     if (inventory === undefined) { json(res, 400, { error: entry ? 'unknown-entry' : 'unknown-reason' }); return }
     if (Buffer.byteLength(JSON.stringify(inventory)) > MAX_PACKAGE_INVENTORY_BYTES) { json(res, 413, { error: 'payload-too-large' }); return }
     const signal = AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)
-    const repoAdvisories = url.searchParams.get('repoAdvisories') === 'true'
-    const result = await fetchBundleAdvisories(inventory.packages, signal, {
-      debug: deps.config.debug, repoAdvisories, details: url.searchParams.get('details') === 'true',
-      cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(inventory.packages, repoAdvisories)),
+    // As a member's (http.ts handleBundleAdvisories), GitHub asked anonymously.
+    const result = await fetchKnownBundleAdvisories(inventory.packages, signal, {
+      debug: deps.config.debug, recheck: url.searchParams.get('repoAdvisories') === 'true', details: url.searchParams.get('details') === 'true',
+      db: deps.db, behind: work => { deps.track(work); deps.waitUntil?.(work) },
     })
     await recheck()
-    json(res, result.status, result.status === 200 ? { ...inventory, advisories: result.body } : result.body); return
+    json(res, result.status, result.status === 200 ? { ...inventory, advisories: result.body, unchecked: result.unchecked } : result.body); return
   }
   let cached
   try { cached = await deps.bundleCache.open(bundle, part as 'metadata' | 'contents') }
