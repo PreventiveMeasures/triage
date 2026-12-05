@@ -23,10 +23,9 @@ function npmPerson(value: unknown): NpmPerson | null {
   return parts ? { name: text(parts[1]), email: text(parts[2]) } : { name: text(value), email: null }
 }
 
-// The GitLab project (`group/project`, subgroups and all) a package names as
-// its repository, in any of the forms npm takes (`gitlab:group/project`,
-// `git@gitlab.com:…`, `git+https://gitlab.com/….git`); null for another.
-// GitLab's are only on gitlab.com, as npm's provenance has them.
+// The GitLab project (`group/project`, subgroups and all) a package names as its repository,
+// in any form npm takes (`gitlab:group/project`, `git@gitlab.com:…`, `git+https://gitlab.com/….git`);
+// null for another. Only gitlab.com's, as npm's provenance has them.
 function gitlabProject(repository: unknown): string | null {
   const url = typeof repository === 'string' ? repository : plainObject(repository) && typeof repository['url'] === 'string' ? repository['url'] : ''
   if (url.length > 2048) return null

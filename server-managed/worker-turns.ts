@@ -1,9 +1,6 @@
-// Jobs each run in their own worker, off the event loop (npm-delta.ts,
-// rename-diff.ts, type-only.ts): `active` at once per process, up to `waiting`
-// queued, more refused (429 `busy`). Waiting and running both end at the
-// deadline (504 `timeout`). A worker that can't start is 503 `unavailable`, one
-// exiting without an answer 422 `failed`, unless it first sent an `early`
-// fallback answer. Errors are built with `error`; `what` names jobs in the log.
+// Jobs each run in their own worker, off the event loop (npm-delta.ts, rename-diff.ts,
+// type-only.ts): `active` at once per process, up to `waiting` queued, more refused (429 `busy`).
+// Waiting and running both end at the deadline (504 `timeout`).
 import { Worker, type WorkerOptions } from 'node:worker_threads'
 
 export function workerTurns({ what, active, waiting, error: Failure, busy, timeout, failed }: {

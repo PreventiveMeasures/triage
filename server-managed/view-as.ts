@@ -1,12 +1,6 @@
-// An administrator's read-only view as another user, for checking what that
-// account can access. The view is a session row for the viewed user (so every
-// access check applies that user's role, teams and permissions unchanged) tied
-// to the admin's own session, carried in its own cookie beside the session
-// cookie. Ending the admin session, or the admin role, ends the view.
-//
-// The router refuses writes for any request that carries the view cookie, and
-// such requests never act with the viewed user's GitHub credentials: GitHub
-// data that needs them is left out instead.
+// An administrator's read-only view as another user: a session row for the viewed user (so every
+// access check applies that user's role, teams and permissions unchanged) tied to the admin's own
+// session, in its own cookie. Ending the admin session, or the admin role, ends the view.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, ManagedSession } from './db.ts'
@@ -46,6 +40,8 @@ export async function endViewSession(config: ManagedConfig, db: ManagedDb, cooki
   if (token != null) await db.deleteSession(hashToken(token))
 }
 
+// A view never acts with the viewed user's GitHub credentials (ensureUserAccessToken):
+// GitHub data that needs them is left out instead.
 const viewing = new AsyncLocalStorage<boolean>()
 
 export function runViewing<T>(active: boolean, work: () => T): T {

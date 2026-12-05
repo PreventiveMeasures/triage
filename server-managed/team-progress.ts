@@ -46,10 +46,9 @@ async function tallyTeam(db: ManagedDb, store: BlobStore, sessionId: string, tea
   }
 }
 
-// The bucket a row shows in, as its findings view rolls its findings up
-// (ui/view/group.js groupState commonTriage): the one its triaged or colored
-// findings agree on, none where two differ in either, a colored finding
-// triaged none differing from one triaged.
+// The bucket a row shows in, as its findings view rolls findings up (ui/view/group.js
+// groupState commonTriage): the one its triaged or colored findings agree on; none where
+// two differ in either, or where a colored finding triaged none differs from one triaged.
 export function rowTriage(ids: readonly string[], triage: ReadonlyMap<string, Annotation>): string | null {
   let annotated = false, bucket: string | null = null, color: string | null = null
   for (const id of ids) {

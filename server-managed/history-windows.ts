@@ -1,7 +1,6 @@
-// The Pulse's history (repository-pulse.ts yearCommits): once kept pages run
-// out, the rest is read at once in windows of time (GitHub's `history(since:,
-// until:)`) rather than page after page. The pages GitHub would list are then
-// kept by their tops, so later walks (a moved head, the Commits tab) read them kept.
+// The Pulse's history (repository-pulse.ts yearCommits): once kept pages run out, the rest
+// is read at once in windows of time (`history(since:, until:)`), not page after page. The
+// pages GitHub would list are kept by their tops, for later walks (a moved head, Commits tab).
 import { linkNoreplyUsers } from './github-accounts.ts'
 import { githubGraphql } from './github-graphql.ts'
 import { COMMIT_FRAGMENT, type Connection, type GraphCommit, HISTORY_PAGE, type HistoryCommit, type HistoryPages, PAGES_PARALLEL, PAGES_PER_QUERY, commitActors, graphCommit,

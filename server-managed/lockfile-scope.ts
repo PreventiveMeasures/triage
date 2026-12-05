@@ -1,7 +1,6 @@
-// The lockfiles a repository's dependency review holds to: all but those
-// `exclude` names, or only those `include` names. A path ending in `/` names
-// every lockfile under it. `include` may also name stasis.config.json files,
-// holding the review to the versions their entries reach (stasis-dependencies.ts).
+// The lockfiles a repository's dependency review holds to: all but those `exclude` names,
+// or only those `include` names (a path ending in `/` names every lockfile under it).
+// `include` may also name stasis.config.json files, holding it to the versions their entries reach.
 import { isStasisConfig } from '../common/managed/stasis-config.ts'
 
 export { isStasisConfig }

@@ -1,9 +1,6 @@
-// Strips TypeScript with Node's own eraser so this package's `.ts` runs once
-// installed: Node refuses to strip under node_modules, and a load hook that
-// reads the source itself (not via nextLoad) isn't bound by that rule.
-//   node --import @preventive/triage/strip-types-loader <entry>
-//
-// Strip mode blanks each erased unit in place, so stack traces stay exact.
+// `node --import @preventive/triage/strip-types-loader <entry>`: strips this package's `.ts`
+// with Node's own eraser once installed. Node refuses to strip under node_modules, but a
+// load hook that reads the source itself (not via nextLoad) isn't bound by that rule.
 
 import { isUtf8 } from 'node:buffer'
 import { readFileSync } from 'node:fs'
@@ -39,6 +36,7 @@ registerHooks({
     // Stripping drops a byte order mark, which would read as a unit erased.
     const decoded = bytes.toString('utf8')
     const raw = decoded.startsWith('\uFEFF') ? decoded.slice(1) : decoded
+    // Strip mode blanks each erased unit in place, so stack traces stay exact.
     const stripped = stripTypeScriptTypes(raw, { mode: 'strip' })
     assertOnlyErased(url, raw, stripped)
     return { format: match.groups.kind === 'c' ? 'commonjs' : 'module', source: stripped, shortCircuit: true }

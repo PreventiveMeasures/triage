@@ -7,12 +7,9 @@ import { gunzip, gzip } from 'node:zlib'
 import type { CacheStore, Package } from '@preventive/upstream/advisories.js'
 import type { ManagedSql } from './sql.ts'
 
-// Records @preventive/upstream would otherwise keep in its disk cache, shared
-// by every instance: repositories' advisory listings (`github/advisories/owner/name`)
-// and whether an npm package or GitHub repository is public (`npm/public/name`,
-// `github/public/owner/name`). Upstream stamps and expires values (90 minutes,
-// a month); one row per key, so none is evicted. Only public data is kept, so
-// rows are shared across viewers.
+// Records @preventive/upstream would otherwise keep in its disk cache, shared by every instance:
+// repositories' advisory listings and whether npm packages or GitHub repositories are public.
+// Upstream stamps and expires values, so rows are never evicted; only public data, so shared across viewers.
 export const UPSTREAM_CACHE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_upstream_cache (
   cache_key TEXT PRIMARY KEY,
@@ -98,11 +95,9 @@ const PUBLIC_NAMES = 'npm/public'
 const PUBLIC_REPOS = 'github/public'
 const CACHED_TYPES = new Set([LISTINGS, PUBLIC_NAMES, PUBLIC_REPOS])
 
-// The keys an audit of `packages` reads first: listings of the repositories it
-// knows (`github` packages, `soldeer` packages' repositories, and with
-// `repoAdvisories` every package's), and whether each npm package and
-// non-`internal` `github` repository is public. Repositories lowercased, as
-// upstream asks.
+// The keys an audit of `packages` reads first: listings of the repositories it knows (`github`
+// packages, `soldeer` packages' repositories, every package's with `repoAdvisories`), lowercased
+// as upstream asks, and whether each npm package and non-`internal` `github` repository is public.
 export function auditedKeys(packages: Iterable<Package>, repoAdvisories: boolean): string[] {
   return [...new Set([...packages].flatMap(pkg => {
     const repo = pkg.ecosystem === 'github' ? pkg.name : pkg.ecosystem === 'soldeer' || repoAdvisories ? pkg.github : undefined
@@ -115,10 +110,9 @@ export function auditedKeys(packages: Iterable<Package>, repoAdvisories: boolean
 // The cache is an optimization: a database failure is a miss, never a failed
 // audit. Once `signal` aborts, the request's database work is over and the
 // store is left alone, though upstream may still be reading.
-// Upstream reads keys one (or eight) at a time and a request's queries share
-// one connection (Neon), so the first read fetches all of `keys` at once.
-// Other keys, or all if that read fails, are read alone.
 export function upstreamCache(db: UpstreamCacheStore, signal: AbortSignal, debug = false, keys: Iterable<string> = []): CacheStore {
+  // Upstream reads keys one (or eight) at a time and a request's queries share one connection
+  // (Neon), so the first read fetches all of `keys` at once; others, or all if that fails, alone.
   const batched = new Set(keys)
   let batch: Promise<Map<string, string> | null> | undefined
   const readBatch = () => batch ??= db.getUpstreamCacheEntries([...batched]).catch((error: unknown) => {

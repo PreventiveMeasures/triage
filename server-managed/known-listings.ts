@@ -1,7 +1,6 @@
 // Advisory listings answered from what is kept, so no answer waits on GitHub: a
 // kept one however old (stamped now so upstream takes it), else none for now.
-// Stale or missing ones are asked of GitHub behind the answer. A `recheck` or
-// `wait` asks GitHub first instead, waiting until it aborts at most.
+// Stale or missing ones are asked of GitHub behind the answer.
 import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
 import type { Client } from '@preventive/upstream/github.js'
 import { type Lru, lru } from './lru.ts'
@@ -77,6 +76,7 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
   const firstTurn = inTurns(FIRST_AT_ONCE)
   let behindAt = askedAt.get(db)
   if (!behindAt) askedAt.set(db, behindAt = lru<number>(10_000))
+  // A `recheck` or `wait` asks GitHub first instead, waiting until it aborts at most.
   const by = recheck ?? wait
   const until = by && new Promise<false>(resolve => {
     if (by.aborted) resolve(false)

@@ -1,143 +1,5 @@
 // HTTP router for the managed auth server. There is no api/sync here: a managed
-// server doesn't speak the e2e sync protocol yet. The boot's `track()` keeps
-// in-flight requests drainable on shutdown.
-//
-//   GET  /api/config             → { mode:'managed', managed:{ loginPath, cookieName }, session }  (public;
-//        `session` is null signed out, absent when it could not be read)
-//   GET  /api/oauth/github/login → 302 to GitHub (+ state cookie)
-//   GET  /api/oauth/github/callback → the OAuth hook (see github-oauth.ts)
-//   GET  /api/auth/session       → { user, csrfToken } | 401
-//   GET  /api/auth/profile       → { profile: { login, name, githubName, nameAccount, avatarAccount, accounts } } | 401/403
-//   POST /api/auth/profile       → CSRF, { name?, avatar? }: a linked account's id, null the sign-in one | 400/401/403/404
-//   DELETE /api/auth/profile/accounts/<id> → CSRF, unlinks a linked GitHub account | 401/403/404
-//   GET  /api/oauth/github/link  → 302 to GitHub to link another account (+ state cookie); the callback lands on /my/profile
-//   GET  /api/teams              → the current user's teams + their reports and bundles | 401
-//   GET  /api/teams/progress     → per team and overall: findings In progress/Fixed and linked issues/PRs by cached
-//        status, GitHub not asked (team-progress.ts) | 401
-//   GET  /api/teams/<id>/fixes → PR/issue metadata from visible findings' stored Fix links
-//   GET  /api/teams/<id>/reports → all reports and links filtered through this team | 401/404
-//   GET  /api/teams/<id>/feed    → SSE notifications for visible triage and comments | 401/404
-//   GET  /api/reports/<id>       → admin/manager report preview | 401/403/404
-//   POST /api/reports/query      → admin/manager batch preview, with repository metadata | 400/401/403/404/503
-//   GET  /api/reports/<id>/triage → triage entries (by finding id, shared across reports) for a viewable report's findings | 401/404
-//   POST /api/reports/<id>/triage → write triage entries: admin, or ≥triage role + membership | 401/403/404
-//   GET  /api/reports/<id>/triage/history?finding=<fid> → one visible finding's triage trail, newest first | 400/401/404
-//   GET  /api/avatar/<id>[?own]  → cached avatar by user id (`own`: the sign-in account's) or linked account id;
-//        `app-<id>`/`user-<id>` an agent's (GITHUB_AGENTS); `org-<id>` a team icon (team-icons.ts) | 401/404
-//   GET  /api/admin/users        → admin-only user list | 401/403
-//   GET  /api/admin/history      → paginated activity (admin), team content activity (manage) | 401/403
-//   POST /api/admin/set-role     → admin sets another user's role | 401/403/404
-//   GET  /api/admin/repositories → admin repo list (each flagged selected) | 401/403
-//   POST /api/admin/repositories/select → admin selects/deactivates a repo | 401/403
-//   POST /api/admin/repositories/dependency-review → admin sets a repo's dependency review: enabled, reviews needed
-//        per version, and the commit after which locked versions need them | 400/401/403/404
-//   GET /api/admin/repositories/impact → admin attached data summary
-//   The code viewer's reads below are open to every team member: view or above, within the reader's team grants,
-//   with GitHub read access. All but browsable/refs/contents answer 400/401/403/404/409/429/502.
-//   GET /api/admin/repositories/{browsable,refs,contents}
-//   GET /api/admin/repositories/code?repoId=&ref=&path= → a directory's files at a revision, Brotli-encoded (also 413)
-//   GET /api/admin/repositories/history?repoId=&ref=&path=&page=[&all=true[&from=]] → a page of the commits a revision,
-//        or the most recently updated branches, reach, with the branches and tags naming them
-//   GET /api/admin/repositories/changes?repoId=&path=&shas= → each commit's (≤50) changes within `path`, as
-//        `git log --name-status` lists them
-//   GET /api/admin/repositories/tree?repoId=&path=&commit= → up to 75,000 files of a commit within `path`, for Replay
-//   GET /api/admin/repositories/issues?repoId=&kind=issues|pulls&state=open|closed[&after=] → a page of issues or PRs,
-//        recently updated first, with open and closed counts
-//   GET /api/admin/repositories/agents?repoId=[&pulls=&commits=] → a page of agents' PRs and default-branch commits no PR
-//        merged, with issues, agents' branches and the app agents
-//   GET /api/admin/repositories/item?repoId=&number= → an issue or PR as its popup shows it, with its Markdown
-//   GET /api/admin/repositories/pull?repoId=&number= → a PR as its diff page shows it, with the commits its
-//        changes read between
-//   GET /api/admin/repositories/pull-dependencies?repoId=&number= → the versions a PR's npm, pnpm and Yarn 1 lockfiles
-//        newly lock, by directory; review=1 adds each's review and the reader's draft, remaining=1 leaves out those the
-//        reader reviewed; numbers=1,2,3 (≤20) answers { pulls }, a failed one as { number, error }
-//   GET /api/admin/repositories/branch-dependencies?repoId= → the default branch's locked versions wanting review, where
-//        review is in effect for the reader
-//   GET /api/admin/repositories/lockfiles?repoId= → the default branch's reviewed lockfiles and stasis.config.json files
-//   GET /api/admin/repositories/pulse?repoId=&weeks=1|4|13|52 → the default branch's weekly and daily commits, lines and
-//        contributors over the last year, and PRs and issues opened and closed this period and the one before
-//   GET /api/admin/repositories/pulse/items?repoId=&weeks=&from=[&to=&authors=] → those PRs and issues of a UTC day
-//        range (YYYY-MM-DD), optionally by comma-separated logins
-//        History, issues, item, agents and pulse carry `users` by login (github-users.ts).
-//   POST /api/admin/repositories/remove → admin permanently removes a repo
-//   GET  /api/admin/repositories/risk[?team=|?repo=] → npm lockfiles' packages and their risk, Brotli-encoded ndjson;
-//        admin, or a manager for a team they're in (readRiskSession) | 400/401/403/404
-//   GET  /api/admin/repositories/risk/stasis?repoId=&commit=&path=…[&team=] → admin, or a manager of `team`: what Stasis
-//        reaches of a repo's stasis.config.json files at a commit | 400/401/403/404
-//   GET  /api/admin/repositories/risk/lockfile?repoId=&commit=&path=[&team=] → admin, or a manager of `team`: a lockfile at
-//        a commit with the package.json (and .yarnrc.yml) beside it where needed | 400/401/403/404/429/502
-//   GET  /api/admin/reports      → admin|manage list of uploaded reports | 401/403
-//   POST /api/admin/reports      → admin|manage uploads a report (raw body) | 401/403/413
-//   GET  /api/admin/reports/<id> → admin|manage downloads a stored report | 401/403/404
-//   DELETE /api/admin/reports/<id> → admin|manage deletes a report | 401/403/404
-//   POST /api/admin/reports/set-repo → admin|manage attaches/detaches a report's repo | 401/403/404
-//   POST /api/admin/reports/set-opening → admin|manage switches a report to open on Confirmed, where it offers that | 401/403/404/409/503
-//   GET  /api/admin/reports/<id>/location → admin|manage live location suggestion | 401/403/404/503
-//   GET  /api/bundles/<id>/{metadata,contents} → authorized encoded bytes | 401/404/422
-//   GET  /api/bundles/<id>/advisories → published dependency advisories (security access), of one ?reason= or ?entry= point where given | 400/401/403/404
-//   GET  /api/bundles/<id>/dependency-review → its npm versions wanting review, as locked at its build commit, for a
-//        reader of all of its repository | 401/404/409/413/422/429/502
-//   GET  /api/bundles/<id>/validation → its last validation the reader may see; POST validates its code and dependencies
-//        anew against GitHub and upstream packages | 401/403/404/409/422/429/502
-//   GET  /api/bundles/<id>/download → authorized original upload | 401/404
-//   GET  /api/bundles/<id>/pretty?path=&hash= → one file pretty-printed, `{ text, blank }`, Brotli-encoded JSON | 400/401/404/409/413/422/429
-//   GET  /api/bundles/<id>/pretty?other= → files changed against another bundle, both sides pretty-printed, Brotli-encoded ndjson | 400/401/404/422/503
-//   GET  /api/bundles/<id>/rename-diff?path=&hash=&other=&otherPath=&otherHash= → a JavaScript file diffed with another
-//        bundle's, renamed names hidden, whitespace changes shown and hidden | 400/401/404/409/413/422/429/504
-//   GET  /api/bundles/<id>/rename-diff?other=&scope= → every such JavaScript file pair, Brotli-encoded ndjson | 400/401/404/422/503
-//   GET  /api/bundles/<id>/type-only?other=&scope=&runs= → files changed in types alone (@preventive/compare); runs=1 adds
-//        those changed in types but for what runs, Brotli-encoded ndjson | 400/401/404/422/501/503
-//   GET  /api/admin/bundles      → admin all bundles; managers own/team bundles | 401/403
-//   POST /api/admin/bundles      → admin|manage uploads a bundle (raw body) | 401/403/413
-//   GET  /api/admin/bundles/<id> → admin|manage downloads a stored bundle | 401/403/404
-//   GET  /api/admin/bundles/<id>/usage → admin|manage the reports linked to it or declaring it, asked before a delete | 401/403/404
-//   DELETE /api/admin/bundles/<id> → admin|manage deletes a bundle | 401/403/404
-//   POST /api/admin/bundles/set-repo → admin|manage attaches/detaches a bundle's repo | 401/403/404
-//   GET  /api/admin/uploads/key  → admin|manage public key for sealed upload bodies | 401/403
-//   GET  /api/admin/teams        → admin teams (+ members/repos) + pickers | 401/403
-//   POST /api/admin/teams        → admin creates a team | 401/403/409
-//   POST /api/admin/teams/rename → admin renames a team | 401/403/404/409
-//   POST /api/admin/teams/set-hidden → admin hides/restores a team | 401/403/404
-//   POST /api/admin/teams/delete → admin deletes a team | 401/403/404
-//   POST /api/admin/teams/{set,remove}-repo   → admin links/unlinks a repo (+path) | 401/403/404
-//   POST /api/admin/teams/{set,remove}-member → admin links/unlinks a user (+perms) | 401/403/404
-//   POST /api/admin/teams/set-dependency-review → admin toggles dependency review publication for a team | 400/401/403/404
-//   POST /api/admin/teams/set-npm-scopes → admin replaces a team's npm scopes | 400/401/403/404
-//   GET  /api/admin/teams/icons?teamId= → admin: a team's icon choices, the organizations owning its repositories, and
-//        the owners GitHub could not be asked about | 400/401/403/404
-//   POST /api/admin/teams/set-icon → admin sets a team's icon ({ teamId, organization: login | null }) | 400/401/403/404/502
-//   GET/POST /api/npm/reviews → read private/team reviews; save, publish, revoke or continue a set; a patched version's
-//        (patchHash) changed with where its patch is (patchRepoId, patchCommit, patchPath) | 400/401/403/404/409/422
-//   POST /api/npm/reviews/publish → publish several drafts, `{ reviews: [{ …context, reviewId, revision, teamIds,
-//        finalStatus, finalComment }], pullRequest?: { repoId, number, remaining? } }`, each answered in `results`, and the
-//        PR's dependencies read again (`pull`) once one is published | 200/400/401/403
-//   POST /api/npm/reviews/discard → author discards an unpublished review and its file rows | 400/401/403/409
-//   GET /api/npm/reviews/latest → latest own review for exact target bytes, across all bases | 400/401/403
-//   GET /api/npm/reviews/team?teamId=&beforeTime=&beforeId= → a team's published reviews, latest first | 400/401/404
-//   GET  /api/npm/package?name=&version= → a published version's manifest and files | 400/401/404/413/429/502
-//   GET  /api/npm/package?name=&version=&patchHash=&patchRepoId=&patchCommit=&patchPath= → its files as a pnpm patch
-//        changes them, as kept where all three locate it | 400/401/403/404/409/413/422/429/502
-//   GET  /api/npm/versions?name= → its dist-tags, versions, publish times, and whether a team lists its scope | 400/401/404/429/502
-//   GET  /api/npm/download?name=&version= → its tarball | 400/401/404/413/429/502
-//   GET  /api/npm/stats?name= → its downloads over the last year and its GitHub repository's figures | 400/401/404/429/502
-//   GET  /api/npm/advisories?name= → its advisories across every published version, npm's and its repository's | 400/401/404/429/502
-//   GET  /api/npm/tags?name=&version= → the tags pointing to its publish commit | 400/401/404/429/502
-//   GET  /api/npm/socket?name=&version= → Socket's scores and alerts for a public version | 400/401/404/429/502
-//   GET  /api/npm/provenance?name=&version= → npm's provenance for a public version | 400/401/404/429/502
-//   GET  /api/npm/pretty?name=&version=[&otherVersion=] → its files needing it pretty-printed, or those changed against
-//        another version, Brotli-encoded ndjson | 400/401/404/413/429/502/503
-//   GET  /api/npm/pretty?name=&version=&path=&hash= → one file pretty-printed, Brotli-encoded JSON | 400/401/404/409/413/422/429/502/503
-//   GET  /api/npm/rename-diff?name=&version=&path=&hash=&otherVersion=&otherPath=&otherHash= → as the bundle route
-//        | 400/401/404/409/413/422/429/502/503/504
-//   GET  /api/npm/rename-diff?name=&version=&otherVersion= → as the bundle route | 400/401/404/413/429/502/503
-//   GET  /api/npm/type-only?name=&version=&otherVersion=&runs= → as the bundle route; otherVersion (empty) compares
-//        against no files | 400/401/404/413/429/501/502/503
-//   GET  /api/npm/delta?name=&version=&otherVersion= → lines added and removed against another version or `(empty)`,
-//        per file at their fewest (`best`), and whether binary files changed | 400/401/404/413/422/429/502/503/504
-//   GET  /api/npm/risk?name=&version=&otherVersion= → what calls for a look at a version, against another where given | 400/401/404/413/429/502
-//   POST /api/auth/logout        → same-origin + CSRF, drops the session (and any view)
-//   POST /api/auth/view-as       → admin opens a read-only view as another user | 400/401/403/404
-//   DELETE /api/auth/view-as     → ends the view (the view's CSRF token)
+// server doesn't speak the e2e sync protocol yet.
 import { mergeLinkGroups } from './link-reports.ts'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -500,6 +362,7 @@ export interface ManagedHttpDeps {
   uploadStore?: BlobStore
   originGate: OriginGate
   isShuttingDown: () => boolean
+  // Keeps in-flight requests drainable on shutdown.
   track: (p: Promise<unknown>) => void
   // Serverless (Vercel's): keeps the invocation alive for work that goes on
   // past its answer, as a kept read read again behind it does.
@@ -1354,8 +1217,7 @@ async function sendUploadedReport(req: IncomingMessage, res: ServerResponse, dep
 
 // The repository comes from the report's header, else the X-Repo-* headers, else
 // the repository its findings name within the uploader's access. Bytes are written
-// before the row: a definite insert failure or duplicate drops the orphan blob,
-// an uncertain commit keeps it.
+// before the row; an orphan blob is dropped only once the insert surely failed.
 async function handleUploadReport(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   let s = await manageMutation(req, res, deps, cookie, { handed: true })
   if (s == null) return
@@ -1986,13 +1848,12 @@ const repositoryRereads = new Map<string, Promise<unknown>>()
 const refusedRead = (err: unknown) => err instanceof GithubApiError
   && (err.status === 401 || err.status === 403 || err.status === 404 || err.message === 'github-status-403')
 
-// A repository read shared by every reader (whose access is checked before):
-// stale-while-revalidate past REPOSITORY_READ_FRESH_MS, the reread tracked
-// behind the answer. `fresh` reads now (unless read within the floor), falling
-// back to the kept answer. A GitHub refusal drops what was kept. With `stamp`,
-// a reread is skipped while the repository's change stamp hasn't moved, for
-// at most STAMP_TRUSTED_MS since the last whole read.
+// With `stamp`, a reread is skipped while the repository's change stamp hasn't
+// moved, for at most STAMP_TRUSTED_MS since the last whole read.
 const STAMP_TRUSTED_MS = 60 * 60_000
+// A repository read shared by every reader (whose access is checked before):
+// stale-while-revalidate past REPOSITORY_READ_FRESH_MS. `fresh` reads now (unless
+// read within the floor), falling back to the kept answer.
 async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>,
   keepThrough: (err: unknown) => boolean = () => false, fresh = false, stamp: Stamp | null = null): Promise<{ value: T; kept: boolean; at: number }> {
   const store = repositoryReadStore(deps.db, deps.config.debug)
@@ -2358,10 +2219,9 @@ function itemNumber(text: string | null): number | null {
   return /^[1-9]\d{0,9}$/u.test(text ?? '') && number <= 2 ** 31 - 1 ? number : null
 }
 
-// A pull request's commits are kept by its number (its head moves with each
-// push), and what they tell by the commits. Reviews are read afresh each time,
-// as they are published meanwhile. Several pull requests (`numbers=`) share one
-// access check before and one after.
+// A pull request's commits are kept by its number (its head moves with each push),
+// and what they tell by the commits; reviews are read afresh, as they're published
+// meanwhile. Several pull requests (`numbers=`) share one access check before and after.
 const MAX_ASKED_PULLS = 20
 const PULLS_AT_ONCE = 3
 async function handleRepositoryPullDependencies(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
@@ -2544,12 +2404,9 @@ async function handleRepositoryLockfiles(res: ServerResponse, deps: ManagedHttpD
   })
 }
 
-// One ndjson stream for a team's Dependencies tab: per repository a
-// `{ repoId, branch, pulls }` line (or `branch: null`, or `error`), then
-// `{ repoId, dependencies }` batches, then `{ done: true }` or, out of time,
-// `{ done: false, unread }`. The session is rechecked before each line, team and
-// grants before each repository's. `kept=1` first sends each repository's lines
-// kept from the reader's last complete read.
+// One ndjson stream for a team's Dependencies tab: per repository `{ repoId, branch, pulls }`
+// (or `branch: null`, or `error`), then `{ repoId, dependencies }` batches, then `{ done: true }`
+// or, out of time, `{ done: false, unread }`.
 const TEAM_REPOSITORIES_AT_ONCE = 4
 const TEAM_DEPENDENCIES_MS = 240_000
 const TEAM_PULL_PAGES = 20
@@ -2609,6 +2466,7 @@ async function handleTeamDependencies(res: ServerResponse, deps: ManagedHttpDeps
     if ('error' in access || !setting?.enabled) answered.push({ repoId, branch: null })
     else reading.push({ access, setting })
   }
+  // `kept=1`: each repository's lines from the reader's last complete read go first.
   const kept = query.get('kept') === '1' ? await keptTeamLines(deps, reading, every) : []
   if (answered.length + kept.length > 0 && !await send(...answered, ...kept)) return
   const done = await eachOf(reading, TEAM_REPOSITORIES_AT_ONCE, ({ access, setting }) => stopped || Date.now() > deadline ? Promise.resolve(false)
@@ -2726,8 +2584,7 @@ const withDeltas = async (deps: ManagedHttpDeps, answers: object[]) => {
 }
 
 // Where the repository has a DEPENDENCIES_LABEL label, only pull requests with
-// it, so many open ones need few pages. After a page answered smaller (GitHub
-// was slow), later pages ask no more. A failed page or the deadline ends it
+// it, so many open ones need few pages. A failed page or the deadline ends it
 // with `failed`; the next request reads on from the kept pages.
 async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, deadline: number) {
   const labelled = await keptAnswer(deps, `${repoId}\0label\0${DEPENDENCIES_LABEL}`, () => repositoryLabel(fullName, token, DEPENDENCIES_LABEL))
@@ -2749,6 +2606,7 @@ async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: st
     }
     kept &&= answer.kept
     const value = answer.value as OpenPullsPage
+    // After a page answered smaller (GitHub was slow), later pages ask no more.
     if (typeof value.size === 'number' && value.size > 0) size = Math.min(size, value.size)
     if (typeof value.defaultBranch === 'string' && value.defaultBranch) defaultBranch ??= value.defaultBranch
     items.push(...(Array.isArray(value.items) ? value.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0))
@@ -2863,8 +2721,7 @@ async function handleRepositoryPulse(res: ServerResponse, deps: ManagedHttpDeps,
 
 // After PULSE_YEAR_WAIT_MS an answer goes without its year (`behind`), which is
 // read on behind it; concurrent askers share that read unless its last part is
-// PULSE_YEAR_HELD_MS old. Serverless reads one part per answer (keptWalk),
-// otherwise parts continue while each reads further.
+// PULSE_YEAR_HELD_MS old.
 const PULSE_YEAR_WAIT_MS = 1500
 const PULSE_YEAR_HELD_MS = 60_000
 const PULSE_YEAR_PARTS = 200
@@ -2882,6 +2739,7 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   const reached = (part: PulseYear) => part.reading ?? part.pulls
   const readOn = async () => {
     let part = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
+    // Serverless reads one part per answer (keptWalk); otherwise parts go on while each reads further.
     for (let parts = 1; !deps.config.serverless && reached(part) !== null && parts < PULSE_YEAR_PARTS; parts++) {
       year.began = Date.now()
       const next = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
@@ -2943,11 +2801,9 @@ async function handleRepositoryPulseItems(res: ServerResponse, deps: ManagedHttp
   })
 }
 
-// The default branch's year, counted from its commits as the Commits tab keeps
-// them and kept by the head read from. Agents' merges are told by the pull
-// requests kept for the Agents tab. While not read as far as the period needs,
-// it answers its progress beside the year last counted; past YEAR_COMMITS it is
-// GitHub's statistics (`pending` while GitHub first computes them).
+// The default branch's year, counted from its commits as the Commits tab keeps them
+// and kept by the head read from; agents' merges come from the Agents tab's kept PRs.
+// Until read as far as the period needs, it answers its progress beside the year last counted.
 async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, progress: { commits: number }) {
   const now = Date.now()
   const first = pulseSince(52, now)
@@ -4136,10 +3992,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   writeResponseParts(res, parts, outputBytes)
 }
 
-// The server selects the complete published workspace for classification.
-// Privileged hidden-report previews are independently scoped and bounded.
-// File trees are asked for separately (graph, Files), and the board asks for
-// reports without findings' detail (`?lite=1`).
+// The server selects the complete published workspace for classification; privileged
+// hidden-report previews are independently scoped and bounded. File trees are asked for
+// separately (graph, Files), and the board asks for reports without findings' detail (`?lite=1`).
 async function handleTeamReports(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, teamId: string, reportId: string | null,
   part: TeamResponsePart = 'reports'): Promise<void> {
   const snapshot = await teamSnapshot(deps.db, session.id, teamId, reportId)
@@ -5335,8 +5190,8 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
       await handlePublicWorkspace(req, res, deps, url); return
     }
 
-    // Also sends the session, sparing a GET /api/auth/session; a failed session
-    // read never fails the probe.
+    // Also sends the session, sparing a GET /api/auth/session: null signed out.
+    // A failed session read never fails the probe; `session` is then absent.
     if (path === CONFIG_PATH) {
       if (method !== 'GET') { send405(res, 'GET'); return }
       const info = deps.serverInfo ?? { mode: 'managed', managed: { loginPath: LOGIN_PATH, cookieName: config.sessionCookieName } }

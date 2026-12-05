@@ -1,8 +1,6 @@
 // Fixture server for the managed UI: no auth, persistence or OAuth, just fixture
-// data and in-memory triage. Run beside `node build.js serve`:
-//   node server-managed/test-server.ts
-//   BACKEND_PORT=8766 PROXY_PORT=8016 node build.js serve
-// MANAGED_TEST_ROLE (default admin): view previews the team landing, manage the content role.
+// data and in-memory triage. Run `node server-managed/test-server.ts` beside
+// `BACKEND_PORT=8766 PROXY_PORT=8016 node build.js serve`.
 /* eslint-disable max-lines */
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
@@ -30,6 +28,7 @@ import { SHA } from './github-values.ts'
 
 const host = process.env['MANAGED_TEST_HOST'] ?? '127.0.0.1'
 const port = Number(process.env['MANAGED_TEST_PORT'] ?? 8766)
+// `view` previews the team landing, `manage` the content role.
 const role = process.env['MANAGED_TEST_ROLE'] ?? 'admin'
 // An admin or a manager: one who manages content, hidden reports and bundles too.
 const manages = role === 'admin' || role === 'manage'

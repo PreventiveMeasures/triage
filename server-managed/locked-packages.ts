@@ -1,7 +1,6 @@
-// The packages an npm-ecosystem lockfile locks (@preventive/lockfile): npm's
-// lockfileVersion 2 and 3, pnpm 9 to 12 and Yarn 1, each with its source and
-// whether only devDependencies need it (repository-risk.ts). npm 6's and
-// Yarn 4's are read too, but not for reviews.
+// The packages an npm-ecosystem lockfile locks (@preventive/lockfile): npm's lockfileVersion
+// 2 and 3, pnpm 9 to 12 and Yarn 1 (npm 6's and Yarn 4's too, but not for reviews), each
+// with its source and whether only devDependencies need it (repository-risk.ts).
 import { LockfileError, parseNpmLockfile } from '@preventive/lockfile/npm.js'
 import { parsePnpmLockfile } from '@preventive/lockfile/pnpm.js'
 import { parseYarn1Lockfile } from '@preventive/lockfile/yarn1.js'

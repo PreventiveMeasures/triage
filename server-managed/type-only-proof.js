@@ -1,8 +1,6 @@
-// Whether a pair of compared files (`{ path, text }`, null for a side not there)
-// changed in types alone: typeOnlyStamped as compareTrees stamps `typeOnly`, and
-// typeOnlyRuns for declaration files whose runtime lines changed, telling those
-// lines as `[from, to)` ranges counted from zero. A file's own source map comment
-// (as tsc writes with a declaration map) counts as types (withoutOwnMap).
+// Whether a pair of compared files (`{ path, text }`, null for a side not there) changed in
+// types alone: typeOnlyStamped as compareTrees stamps `typeOnly`, typeOnlyRuns for declaration
+// files whose runtime lines changed (zero-based `[from, to)` ranges). Own map comments count as types.
 import { stripTypeScriptTypes } from 'node:module'
 import { compareTrees, proveTypeOnly } from '@preventive/compare'
 import { parseSync } from 'oxc-parser'

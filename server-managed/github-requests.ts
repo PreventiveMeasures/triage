@@ -51,9 +51,8 @@ export async function shareGithubRead<T>(fetchImpl: typeof fetch, request: strin
 }
 
 // GETs answered with an ETag are asked again If-None-Match: a 304 doesn't count
-// against the rate limit. Installation tokens share one key since the App mints
-// them anew every few minutes; GitHub still checks access. Held LRU per transport,
-// and in a store beyond this process (keepTaggedReadsIn) for fresh serverless instances.
+// against the rate limit. Held LRU per transport, and in a store beyond this
+// process (keepTaggedReadsIn) for fresh serverless instances.
 const MAX_TAGGED_READS = 1000
 const MAX_TAGGED_BYTES = 32 * 1024 * 1024
 const MAX_TAGGED_READ_BYTES = 1024 * 1024
@@ -65,6 +64,8 @@ const taggedOf = (fetchImpl: typeof fetch) => {
   if (!tagged) taggedReads.set(fetchImpl, tagged = { reads: new Map(), bytes: 0 })
   return tagged
 }
+// Installation tokens share one key since the App mints them anew every few
+// minutes; GitHub still checks access.
 const taggedRequest = (url: string, token: string | null) => JSON.stringify([url, token?.startsWith('ghs_') ? { installation: true } : token])
 
 // http.ts registers the database's. Its failures are ignored.
@@ -108,10 +109,9 @@ function holdTaggedRead(fetchImpl: typeof fetch, key: string, read: TaggedRead) 
 export const encodedPath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 export const repoApi = (fullName: string) => `${GITHUB_API}/repos/${encodedPath(fullName)}`
 
-// Network, non-2xx and malformed answers become a GithubApiError (401 passes
-// through for the caller). Identical GETs share an outstanding read; POSTs opt in
-// only for read-only GraphQL queries, never mutations or token mints. Redirects
-// fail as `github-moved`, as GitHub answers for renamed or transferred repositories.
+// Network, non-2xx and malformed answers become a GithubApiError (401 passes through for
+// the caller); redirects fail as `github-moved`, GitHub's answer for renamed or transferred
+// repos. Identical GETs share an outstanding read; POSTs opt in only for read-only GraphQL.
 export function githubJson(url: string, token: string | null, fetchImpl: typeof fetch, method: 'GET' | 'POST' = 'GET', body?: unknown,
   readOnly = method === 'GET'): Promise<unknown> {
   if (readOnly) return shareGithubRead(fetchImpl, JSON.stringify([url, token, method, body]), () => githubJson(url, token, fetchImpl, method, body, false))

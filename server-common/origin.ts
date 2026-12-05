@@ -1,9 +1,6 @@
 // Same-origin gate: an Origin header, when present, must match the server's
 // own host. Not required, as same-origin fetches and non-browser clients may
 // omit it; browser WebSocket handshakes always send it (RFC 6455).
-//
-// X-Forwarded-* is trusted only with `trustProxy` (default: loopback binds),
-// else a page on a public bind could forge X-Forwarded-Host to match its Origin.
 
 import type { IncomingMessage as HttpRequest } from 'node:http'
 
@@ -23,6 +20,8 @@ function firstHeaderValue(v: string | string[] | undefined): string | null {
 }
 
 export function createOriginGate(host: string, trustProxyEnv: string | undefined): OriginGate {
+  // X-Forwarded-* is trusted only with `trustProxy`, else a page on a public bind
+  // could forge X-Forwarded-Host to match its Origin.
   const trustProxy = trustProxyEnv == null
     ? LOOPBACK_HOSTS.has(host)
     : trustProxyEnv === '1' || trustProxyEnv.toLowerCase() === 'true'

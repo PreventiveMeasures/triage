@@ -1,26 +1,17 @@
 // The Lit-template minifier build.js runs over every source file.
-//
-// minify-html-literals joins a template's parts around the placeholder
-// `@TEMPLATE_EXPRESSION();`, whose semicolon the CSS minifier reads as a
-// declaration end: `style="--w: ${n}ch"` became `style="--w:${n}"`, unit lost.
-// So HTML minifies with CSS minification off. Static `css` templates go
-// through esbuild instead (the bundled clean-css drops @container wrappers);
-// interpolated CSS is left alone.
-//
-// A nested template is an inline fragment, so whitespace at its edge beside
-// text or an expression is a word's space (`merged${by ? html` by …`}`):
-// it is kept as one space. Beside a tag or a line break it still goes.
 import { transformSync } from 'esbuild'
 import { defaultShouldMinifyCSS, defaultStrategy, minifyHTMLLiterals } from 'minify-html-literals'
 
+// A nested template is an inline fragment: edge whitespace beside text or an
+// expression is a word's space (`merged${by ? html` by …`}`), kept as one space.
 const SPACED_START = /^[\t ]+[^\s<]/u
 const SPACED_END = /[^\s>][\t ]+$/u
-// An unquoted binding right before a tag's `/>`, `<path d=${d}/>`: Lit reads
-// the slash as the tag's, but the minifier reads it into the value it quotes,
-// `d="${d}/"`, and so takes the tag for an open one, the next as its child.
-// A space ends the value first, as Lit's reading has it.
+// `<path d=${d}/>`: Lit reads the slash as the tag's, but the minifier quotes it
+// into the value (`d="${d}/"`) and nests the next tag inside. A space ends the value.
 const SLASH_AFTER_BINDING = /(=@TEMPLATE_EXPRESSION_*\(\);)\/>/gu
 function minifyFragment(html, options = {}) {
+  // CSS minification off: it reads the semicolon of the parts' placeholder,
+  // `@TEMPLATE_EXPRESSION();`, as a declaration end (`--w: ${n}ch` lost its unit).
   const out = defaultStrategy.minifyHTML(html.replace(SLASH_AFTER_BINDING, '$1 />'), { ...options, minifyCSS: false })
   const start = SPACED_START.test(html) && !/^\s/u.test(out) ? ' ' : ''
   const end = SPACED_END.test(html) && !/\s$/u.test(out) ? ' ' : ''
@@ -30,6 +21,8 @@ function minifyFragment(html, options = {}) {
 const litStrategy = {
   ...defaultStrategy,
   minifyHTML: minifyFragment,
+  // Static css`…` only (interpolated CSS is left alone); esbuild because the
+  // bundled clean-css drops @container wrappers.
   minifyCSS: (css) => transformSync(css, { loader: 'css', minify: true }).code.trim(),
 }
 
