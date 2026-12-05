@@ -13,7 +13,7 @@ import { ManagedPage } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
-import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
+import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
 import { findingTip } from './repository-risk-finding.js'
@@ -130,15 +130,21 @@ const builtFrom = (locking, version, reach) => {
   const built = [...locking].filter(usedIn => reach.at.get(usedIn)?.has(version))
   return built.length > 0 ? built : [...locking]
 }
-// Of `kind` (KINDS): Stasis's where any build installs its version, whichever
+// Stasis's tab, split where some versions only builds' own consumers (isBuild) reach and others
+// not: Runtime's all but those, one no consumer is told of too; Build's all builds reach.
+const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-build': 'Build' }
+const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
+// As `stasis audit --reason=build` takes a build's consumers: `build` and `bundle:metro:build`.
+const isBuild = consumer => consumer === 'build' || consumer.endsWith(':build')
+// Of `kind` (KINDS): Stasis's where its builds install its version, whichever
 // lockfile it is told of; development where only devDependencies need it.
 const ofKind = (row, kind, reach) => kind === 'all' || regardless(row)
-  || (kind === 'stasis' ? reach.versions.has(versionKey(row)) : Boolean(row.dev) === (kind === 'development'))
+  || (isStasisKind(kind) ? reach.kinds[kind].has(versionKey(row)) : Boolean(row.dev) === (kind === 'development'))
 // The lockfiles a package of `kind` is shown used in: production's those
 // needing it beyond devDependencies, Stasis's those its builds install it
 // from (builtFrom); all where it is shown whatever its kind, or all are.
 const shownUsedIn = (row, kind, reach) => regardless(row) ? row.usedIn : kind === 'production' ? row.neededIn
-  : kind === 'stasis' ? builtFrom(row.usedIn, versionKey(row), reach) : row.usedIn
+  : isStasisKind(kind) ? builtFrom(row.usedIn, versionKey(row), reach) : row.usedIn
 const severityLabel = severity => `${severity[0].toUpperCase()}${severity.slice(1)}`
 
 // Each package filter's label and rows: Flagged's, shown first, those
@@ -158,7 +164,11 @@ const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match
 // Packages, and advisories by the versions they affect: all; production
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
 // Yarn 1's); development where only devDependencies do. Malware's either way.
-const KINDS = { all: 'All', production: 'Prod', development: 'Dev' }
+// Prod's and Dev's marked as lockfiles', Stasis's by its own mark.
+const icon = svg => html`<span class="risk-icon" aria-hidden="true">${appMarkup(svg)}</span>`
+const LOCKFILE_MARK = icon(LOCKFILE_ICON_SVG)
+const STASIS_MARK = html`<span class="risk-icon" aria-hidden="true"><img src="./stasis.svg" alt=""></span>`
+const KINDS = { all: 'All', production: html`${LOCKFILE_MARK}Prod`, development: html`${LOCKFILE_MARK}Dev` }
 // Advisories of those, and of the actions and reusable workflows the
 // workflows use; all's of both.
 const ADVISORY_KINDS = { ...KINDS, actions: 'Actions' }
@@ -166,8 +176,9 @@ const ADVISORY_KINDS = { ...KINDS, actions: 'Actions' }
 // findings and references that couldn't be resolved.
 const ACTION_FILTERS = { all: ['All', () => true], flagged: ['Flagged', row => row.findings.length > 0 || Boolean(row.line?.error)] }
 const noneFlagged = state => state === 'running' ? 'None flagged yet.' : 'None flagged.'
-// `kinds` with Stasis's before Prod's, where Stasis is told of (`stasis`).
-const withStasis = (kinds, stasis) => stasis ? Object.fromEntries(Object.entries(kinds).flatMap(entry => entry[0] === 'production' ? [['stasis', 'Stasis'], entry] : [entry])) : kinds
+// `kinds` with Stasis's (`stasis`, _stasisKinds) before Prod's.
+const withStasis = (kinds, stasis) => Object.fromEntries(Object.entries(kinds).flatMap(entry => entry[0] === 'production'
+  ? [...stasis.map(kind => [kind, html`${STASIS_MARK}${STASIS_KINDS[kind]}`]), entry] : [entry]))
 // How often a Stasis build still to be made is asked for again, as a
 // dependency review's page asks (stasis-dependencies.ts), and how many of a
 // repository's at once.
@@ -231,8 +242,6 @@ const formatCount = new Intl.NumberFormat()
 // Package rows' counts; `wasStale`, those told stale this scan.
 const tally = rows => ({ total: rows.length, told: rows.filter(row => row.risk).length, flagged: rows.filter(severityOf).length,
   stale: rows.filter(row => row.risk?.stale).length, wasStale: rows.filter(row => row.wasStale).length })
-
-const icon = svg => html`<span class="risk-icon" aria-hidden="true">${appMarkup(svg)}</span>`
 
 const DISMISSED_REASONS = {
   fix_started: 'A fix has already been started',
@@ -897,9 +906,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // own (`fallback`): All of packages, which have no Actions, and Prod of
   // advisories.
   _shownKind(kinds, fallback) {
-    const kind = this._kind
-    return Object.hasOwn(kinds, kind) || (kind === 'stasis' && this._hasStasis()) ? kind : fallback
+    const kind = this._kind, stasis = this._stasisKinds()
+    if (Object.hasOwn(kinds, kind) || stasis.includes(kind)) return kind
+    // Stasis's, split or joined since it was picked: the first of it now.
+    return isStasisKind(kind) && stasis.length > 0 ? stasis[0] : fallback
   }
+  // Stasis's kinds shown: none where no scan told of it (_hasStasis).
+  _stasisKinds() { return this._hasStasis() ? this._stasisReach().split ? ['stasis-runtime', 'stasis-build'] : ['stasis'] : [] }
   _packageKindShown() { return this._shownKind(KINDS, 'all') }
   _kindShown() { return this._shownKind(ADVISORY_KINDS, 'production') }
 
@@ -911,11 +924,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // workspace's is the root's.
   _stasisReach() { return this._derived('reach', () => this._reachOfStasis(), true) }
   _reachOfStasis() {
-    // `versions`, those any build installs, which alone say a row is
-    // Stasis's; `at`, by lockfile, which only tell where.
-    const reach = { versions: new Set(), at: new Map() }
+    // Each Stasis kind's versions (`stasis`'s any build installs, `versions`),
+    // which alone say a row is Stasis's; `at`, by lockfile, which only tell where.
+    const reach = { versions: new Set(), kinds: { 'stasis-runtime': new Set(), 'stasis-build': new Set() }, split: false, at: new Map() }
+    reach.kinds.stasis = reach.versions
     for (const { repo, config } of this._stasisConfigs()) {
-      for (const dependency of config.dependencies ?? []) reach.versions.add(versionKey(dependency))
+      for (const dependency of config.dependencies ?? []) {
+        const consumers = Object.keys(dependency.reason ?? {}), key = versionKey(dependency)
+        reach.versions.add(key)
+        if (consumers.some(isBuild)) reach.kinds['stasis-build'].add(key)
+        if (consumers.length === 0 || !consumers.every(isBuild)) reach.kinds['stasis-runtime'].add(key)
+      }
       const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
       const dir = dirOf(config.path)
       const above = [...repo.lockfiles?.keys() ?? []].filter(path => dirOf(path) === '' || dir === dirOf(path) || dir.startsWith(`${dirOf(path)}/`))
@@ -925,6 +944,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         for (const dependency of config.dependencies ?? []) at.add(versionKey(dependency))
       }
     }
+    const [runtime, build] = [reach.kinds['stasis-runtime'], reach.kinds['stasis-build']]
+    reach.split = runtime.size > 0 && [...build].some(key => !runtime.has(key))
     return reach
   }
 
@@ -948,7 +969,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const made = total - pending
     const why = [...this._repos.values()].flatMap(repo => repo.stasis?.error ? [{ repo: repo.fullName, why: errorText(repo.stasis.error), detail: repo.stasis.detail }]
       : [...repo.stasis?.configs.values() ?? []].filter(config => config.error).map(config => ({ repo: repo.fullName, path: config.path, why: errorText(config.error), detail: config.detail })))
-    return html`<p class="risk-stasis" role="status"><span class="risk-icon" aria-hidden="true"><img src="./stasis.svg" alt=""></span>
+    return html`<p class="risk-stasis" role="status">${STASIS_MARK}
       ${pending > 0 ? html`<span>Stasis is still building ${plural(pending, 'project')}${meanwhile > 0 ? '; the last builds made of them are shown meanwhile' : ''}.</span>
         <span class="risk-builds" role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${made}><span
           style=${styleMap({ width: `${total ? made / total * 100 : 0}%` })}></span></span><span class="risk-builds-n">${formatCount.format(made)}/${formatCount.format(total)}</span>` : nothing}
@@ -1004,7 +1025,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _packageKinds() {
     return this._derived('package-kinds', () => {
       const all = [...this._packages.values()], reach = this._stasisReach()
-      return Object.fromEntries(Object.keys(withStasis(KINDS, this._hasStasis())).map(kind => [kind, all.filter(row => ofKind(row, kind, reach))]))
+      return Object.fromEntries(Object.keys(withStasis(KINDS, this._stasisKinds())).map(kind => [kind, all.filter(row => ofKind(row, kind, reach))]))
     })
   }
 
@@ -1039,7 +1060,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       return locked || undefined
     }
     const reach = this._stasisReach()
-    const kinds = { all: [], production: [], development: [], stasis: [] }
+    const kinds = { all: [], production: [], development: [], ...Object.fromEntries(Object.keys(reach.kinds).map(kind => [kind, []])) }
     for (const row of this._advisories.values()) {
       const versions = [...row.versions]
       // Each lockfile's versions, of development's where only devDependencies
@@ -1058,7 +1079,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (row.malware) {
         kinds.production.push(all)
         kinds.development.push(all)
-        kinds.stasis.push(all)
+        for (const kind of Object.keys(reach.kinds)) kinds[kind].push(all)
         continue
       }
       // A kind's lockfiles alone, with their versions there.
@@ -1066,16 +1087,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         usedIn: new Set([...row.usedIn].filter(usedIn => at.has(usedIn))) })
       if (told.production.size > 0) kinds.production.push(kindOf(told.production, false))
       if (told.development.size > 0) kinds.development.push(kindOf(told.development, true))
-      // Stasis's where any build installs one of its versions, each told of
-      // the lockfiles it is built from (builtFrom).
-      const built = versions.filter(version => reach.versions.has(versionKey({ name: row.name, version })))
-      if (built.length > 0) {
+      // Each Stasis kind's where its builds install one of its versions, each
+      // told of the lockfiles it is built from (builtFrom).
+      for (const [kind, reached] of Object.entries(reach.kinds)) {
+        const built = versions.filter(version => reached.has(versionKey({ name: row.name, version })))
+        if (built.length === 0) continue
         const stasis = new Map()
         for (const version of built) {
           const locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
           for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), reach)) tell(stasis, usedIn, version)
         }
-        kinds.stasis.push({ ...kindOf(stasis, false), versions: new Set(built) })
+        kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built) })
       }
     }
     kinds.actions = this._actionAdvisories()
@@ -1398,7 +1420,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   _packageTable() {
     const byKind = this._packageKinds(), rows = this._rows()
-    const kind = this._packageKindShown(), kinds = withStasis(KINDS, this._hasStasis()), reach = this._stasisReach()
+    const kind = this._packageKindShown(), kinds = withStasis(KINDS, this._stasisKinds()), reach = this._stasisReach()
     const counts = Object.fromEntries(Object.entries(byKind).map(([each, of]) => [each, of.length]))
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
     // A Source column, unless all are from npm's registry, as most are.
@@ -1407,7 +1429,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => { this._kind = each })}
         ${this._filterToggle(kind)}
         ${this._search(rows.length, counts[kind], 'packages')}`)}
-      ${kind === 'stasis' ? this._stasisNote() : nothing}
+      ${isStasisKind(kind) ? this._stasisNote() : nothing}
       ${this._table(rows, this._filter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
         packageKey, row => this._packageRow(row, links, sourced, shownUsedIn(row, kind, reach), owner), 'Search or filter to see others.')}
     </section>`
@@ -1465,13 +1487,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown()
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
-      stasis: 'the versions Stasis builds install' }[kind]
+      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps',
+      'stasis-build': 'the versions Stasis builds’ build steps install' }[kind]
     const none = kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
       : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._hasStasis()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
-      ${this._notes(kind === 'stasis' ? this._stasisNote() : nothing, this._dependabotStatus())}
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+      ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,

@@ -157,6 +157,7 @@ a:hover { text-decoration: underline; }
 .risk-name:hover { color: var(--accent); text-decoration: none; }
 .risk-icon { display: inline-flex; flex: none; color: var(--muted); }
 .risk-icon svg { display: block; width: 14px; height: 14px; }
+.risk-scope .risk-icon { color: inherit; }
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }

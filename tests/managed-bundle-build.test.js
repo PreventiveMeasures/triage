@@ -517,8 +517,8 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
     'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) }
   const notes = [], stages = []
   const built = await lockfileOf(project, 'stasis.config.json', stage => stages.push(stage), (event, details) => notes.push([event, details.project ?? details.tree]))
-  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, files: { 'index.js': sha512('export const tool = () => {}\n') } }],
-    'the one its entry imports, with the integrity it was installed by and the file of it reached with its own; one the lockfile locks that nothing reaches, not')
+  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, files: { 'index.js': sha512('export const tool = () => {}\n') }, reason: { bundle: 1 } }],
+    'the one its entry imports, with the integrity it was installed by, the file of it reached with its own and who reached it; one the lockfile locks that nothing reaches, not')
   assert.deepEqual(stages, ['build', 'lockfile'], 'nothing serialized or compressed')
   assert.deepEqual(notes, [['project', ''], ['download', 'repo']])
   assert.deepEqual(await lockfileOf(under('app', project), 'app/stasis.config.json'), built, 'in a directory of its own')
@@ -541,7 +541,7 @@ test('real Stasis’s lockfile tells a version pnpm patches with its patch’s h
     'pnpm-workspace.yaml': 'patchedDependencies:\n  tool@1.0.0: patches/tool@1.0.0.patch\n', 'patches/tool@1.0.0.patch': patch,
     'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) })
   assert.deepEqual(await lockfileOf(project, 'app/stasis.config.json'), [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, patch: hash,
-    files: { 'index.js': sha512('export const tool = () => 1\n') } }])
+    files: { 'index.js': sha512('export const tool = () => 1\n') }, reason: { bundle: 1 } }])
 })
 
 // How many bytes the files in `dir` hold.
@@ -612,6 +612,10 @@ test('a Stasis lockfile’s dependencies are its npm versions with an evidence f
   const found = lockfileDependencies({ modules })
   assert.deepEqual(found.map(({ files: _files, ...one }) => one), [{ name: 'a', version: '1.0.0', integrity }, { name: 'b', version: '2.0.0', integrity, patch: 'ab'.repeat(32) },
     { name: 'git', version: '1.0.0' }], 'the project’s own, one installed from its directory, a package of its manifest alone and another ecosystem’s left out; one from git with no integrity')
+  const reason = { 'bundle': ['index.js', 'node_modules/a/lib/index.js', 'node_modules/a/package.json', 'node_modules/c/node_modules/a/lib/other.js'],
+    'bundle:metro:build': ['node_modules/a/lib/index.js', 'node_modules/b/index.js', 'node_modules/git/package.json'] }
+  assert.deepEqual(lockfileDependencies({ modules }, reason).map(one => one.reason), [{ 'bundle': 2, 'bundle:metro:build': 1 }, { 'bundle:metro:build': 1 }, undefined],
+    'how many of its evidence files each consumer reached, of every copy; none where none did')
   assert.deepEqual(found.map(one => Object.entries(one.files)), [
     [['lib/index.js', 'sha512-index'], ['lib/other.js', 'sha512-other'], ['package.json', 'sha512-manifest']],
     [['__proto__', 'sha512-proto'], ['index.js', 'sha512-b']],

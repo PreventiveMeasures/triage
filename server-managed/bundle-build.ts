@@ -127,7 +127,8 @@ interface BuildRequest {
 }
 // A Stasis lockfile's versions, as the worker tells them in place of a bundle
 // (bundle-build-worker.js buildStasisLockfile), with the integrity of each file reached.
-export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string }
+// `reason`: how many of its evidence files each consumer (`bundle`, `bundle:metro:build`) reached.
+export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string; reason?: Record<string, number> }
 export type StasisReached = StasisDependency & { files: Record<string, string> }
 export interface LockfileInput { repoId: number; commit: string; config: string; branch?: string }
 interface LockfileRequest { input: LockfileInput; github: string; token: string | null; cacheDir: string | null }

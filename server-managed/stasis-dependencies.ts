@@ -12,7 +12,7 @@ import { plainObject } from './npm-manifest.ts'
 import { type DirectoryDependencies, type PullDependencies, addedBetween, lockedAs } from './pull-dependencies.ts'
 
 // Part of every key: a bump builds every config again.
-export const STASIS_DEPENDENCIES_READ = 1
+export const STASIS_DEPENDENCIES_READ = 2
 // A transient failure (GitHub's, or an unexpected one) is held less long than
 // the commit's or the build's own.
 const TRANSIENT_HELD_MS = 60_000
@@ -65,8 +65,9 @@ const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${
 export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
 const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
+const counts = (value: unknown) => value === undefined || (plainObject(value) && Object.values(value).every(Number.isSafeInteger))
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
-  && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch'])) ? value as StasisDependency[] : null
+  && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch']) && counts(one['reason'])) ? value as StasisDependency[] : null
 
 export function stasisDependencyReader({ store, build, behind, stopping }: ReaderOptions): StasisDependencyReader {
   const known: Lru<{ read: StasisRead; until: number }> = lru(500_000, ({ read }) => read.status === 'ready' ? read.dependencies.length + 1 : 1)

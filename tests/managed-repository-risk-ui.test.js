@@ -1140,9 +1140,9 @@ const stasisLines = [
   { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'left-pad', version: '1.3.0' }, { name: 'debug', version: '4.4.0' }] },
     { path: 'apps/web/stasis.config.json', pending: true }] },
 ]
-// A toggle's buttons, `*` before the one pressed, each with its count.
+// A toggle's buttons, `*` before the one pressed, each with its count, its label's marks left out.
 const toggled = (page, name) => [...(new RegExp(`aria-label=${name}>([^]*?)</div>`, 'u').exec(templateText(page.render()))?.[1] ?? '')
-  .matchAll(/aria-pressed=(\w+) @click=[^]*?\)>([^<]+)<span class="n">(\d+)/gu)].map(([, pressed, label, n]) => `${pressed === 'true' ? '*' : ''}${label} ${n}`)
+  .matchAll(/aria-pressed=(\w+) @click=[^]*?\)>([^]*?)<span class="n">(\d+)/gu)].map(([, pressed, label, n]) => `${pressed === 'true' ? '*' : ''}${label.replaceAll(/<span class="risk-icon"[^]*?<\/span>/gu, '')} ${n}`)
 const advisoryOf = (name, versions, more = {}) => ({ id: `GHSA-${name}`, name, title: name, severity: 'high', url: null, range: '*', versions, malware: false, ...more })
 
 test('Stasis is a kind of packages and advisories of its own, before Prod, where a scan tells of stasis.config.json files: the versions their builds install', () => {
@@ -1173,6 +1173,35 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   page._reset()
   for (const line of stasisLines.slice(0, 3)) page._apply(line)
   assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
+})
+
+test('Stasis is split where some versions only its builds\' own steps reach and others more: Runtime\'s those reached beyond them, Build\'s those they reach; each kind by its mark', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  Object.assign(page, { _tab: 'packages', _filter: 'all' })
+  // left-pad and debug as the one config reaches them, of `reasons`.
+  const reached = (...reasons) => ({ ...stasisLines[3], configs: [{ path: 'stasis.config.json',
+    dependencies: [{ name: 'left-pad', version: '1.3.0', reason: reasons[0] }, { name: 'debug', version: '4.4.0', reason: reasons[1] }] }] })
+  for (const line of stasisLines.slice(0, 3)) page._apply(line)
+  page._apply(reached({ 'bundle': 1, 'bundle:metro:build': 1 }, { bundle: 2 }))
+  assert.deepEqual(toggled(page, 'Which packages'), ['*All 3', 'Stasis 2', 'Prod 2', 'Dev 1'], 'none a build step alone reaches')
+  assert.match(/aria-label=Which packages>([^]*?)<\/div>/u.exec(templateText(page.render()))[1],
+    /<img src="\.\/stasis\.svg" alt=""><\/span>Stasis<span[^]*?<span class="risk-icon" aria-hidden="true">[^<]*<\/span>Prod<span[^]*?<span class="risk-icon" aria-hidden="true">[^<]*<\/span>Dev<span/u)
+  page._kind = 'stasis'
+  page._apply(reached({ 'bundle': 1, 'bundle:metro:build': 1 }, { 'bundle:metro:build': 2 }))
+  assert.deepEqual(toggled(page, 'Which packages'), ['All 3', '*Runtime 1', 'Build 2', 'Prod 2', 'Dev 1'], 'Stasis\'s picked: the first of it now')
+  assert.match(/aria-label=Which packages>([^]*?)<\/div>/u.exec(templateText(page.render()))[1], /stasis\.svg" alt=""><\/span>Runtime<span[^]*?stasis\.svg" alt=""><\/span>Build<span/u, 'each by Stasis\'s mark')
+  assert.deepEqual(page._rows().map(row => row.name), ['left-pad'])
+  page._kind = 'stasis-build'
+  assert.deepEqual(page._rows().map(row => row.name).toSorted(), ['debug', 'left-pad'], 'those reached beyond build steps too')
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('debug', ['4.4.0'])] })
+  page._tab = 'advisories'
+  assert.deepEqual(toggled(page, 'Which advisories'), ['All 2', 'Runtime 1', '*Build 2', 'Prod 1', 'Dev 1', 'Actions 0'])
+  assert.deepEqual(page._advisoryRows().map(row => row.name).toSorted(), ['debug', 'left-pad'])
+  page._apply(reached(undefined, { build: 1 }))
+  assert.deepEqual(toggled(page, 'Which advisories').slice(1, 3), ['Runtime 1', '*Build 1'], '`build` a build\'s; one told no reason, not')
+  page._apply(reached({ build: 1 }, { 'bundle:next:build': 1 }))
+  assert.deepEqual(toggled(page, 'Which advisories').slice(1, 3), ['*Stasis 2', 'Prod 1'], 'joined again where build steps alone reach all')
 })
 
 test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {

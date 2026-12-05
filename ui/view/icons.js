@@ -26,6 +26,9 @@ export const BUNDLE_ICON_SVG = '<svg class="file-icon" viewBox="0 0 16 16" width
 // npm's mark: the `n` in its square, filled like the package icon in the Code tree.
 export const NPM_ICON_SVG = '<svg class="file-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h14v14H1Zm3 3v8h4V6h2v6h2V4Z"/></svg>'
 
+// A lockfile: a page with a padlock at its foot, stroked like the bundle.
+export const LOCKFILE_ICON_SVG = '<svg class="file-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 14.5H3V1.5h5.5L12 5v2.5"/><path d="M8.5 1.5V5H12"/><rect x="8.5" y="10.5" width="5.5" height="4" rx=".8"/><path d="M9.8 10.5V9.2a1.45 1.45 0 0 1 2.9 0v1.3"/></svg>'
+
 // A workspace: a tray, stroked like the bundle so the rows read as peers.
 export const WORKSPACE_ICON_SVG = '<svg class="file-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="11" height="9" rx="1.2"/><path d="M6 4V3h4v1"/></svg>'
 
