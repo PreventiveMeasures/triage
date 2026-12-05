@@ -5,6 +5,7 @@ import { isGithubRepoName } from '../github-pr.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
 import { parseRiskRoute, riskPath } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
+import { isRepoId, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
 import { filtersOf, filtersQuery } from './team-filters.js'
 
@@ -51,6 +52,7 @@ export function managedRoutePath(route) {
   if (route.view === 'profile') return '/my/profile'
   if (route.view === 'npm') return npmPackagePath(route)
   if (route.view === 'repository-code') return repositoryCodePath(route)
+  if (route.view === 'repository-pull') return repositoryPullPath(route)
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     if (!/^[A-Za-z0-9_-]+$/u.test(route.teamSlug ?? '')) return null
     return route.view === 'workspace-dependencies' ? dependenciesPath(route.teamSlug, route) : `/team/${route.teamSlug}/${route.view.slice(10)}`
@@ -194,7 +196,6 @@ export const isActivitySubtab = (tab, subtab) => tab === 'agents' ? typeof subta
   : ACTIVITY_SUBTABS.get(tab)?.has(subtab) === true
 const COMMIT = /^[a-f\d]{40}$/u
 const MAX_DIRECTORY = 500
-const isRepoId = value => Number.isSafeInteger(value) && value > 0
 
 // A directory as the server takes one (server-managed/repo-path.ts), in its
 // canonical form: `''` the root, else names with no empty, `.` or `..` one
@@ -222,7 +223,8 @@ function repositoryCodePath(route) {
 function parseRepositoryCodeRoute(url) {
   const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay|risk)(?:\/([^/]+)(?:\/([a-z]+))?)?)?)?$/u
     .exec(url.pathname.replace(/\/$/u, ''))
-  if (!match) return undefined
+  // Else a pull request's changes, of no commit (repository-routes.js).
+  if (!match) return parseRepositoryPullRoute(url)
   const repoId = Number(match[1])
   const path = url.searchParams.get('path') ?? ''
   // Commits' tab was History's, `/history`, which links still name.

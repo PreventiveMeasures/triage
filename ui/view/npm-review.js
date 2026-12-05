@@ -7,7 +7,7 @@ import { managedHistory } from './managed-history.js'
 import { showToast } from './toast.js'
 import { allowedReviewVerdicts, isReviewableFile, needsPackageJsonReview, summarizeReview } from '../../common/dependency-reviews.js'
 import { bundleComparisonDiff } from './bundle-comparison.js'
-import { comparisonFileList, withinComparisonLimits } from './bundle-compare-files.js'
+import { REVIEW_DISPLAY_LIMITS, comparisonFileList, withinComparisonLimits } from './bundle-compare-files.js'
 import { buildBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
 import { unifiedSections } from './bundle-compare-unified.js'
 import { reviewTitle, sameReviewContext, selectReviewOnOpen, takeReviewSelection } from './npm-review-presentation.js'
@@ -19,7 +19,6 @@ import './mode-switch.js'
 // A review's entries where none is shown, the same each time (`_summary`).
 const NO_ENTRIES = Object.freeze([])
 
-export const REVIEW_DISPLAY_LIMITS = { maxLines: 50_000, maxBytes: 2 * 1024 * 1024 }
 export const EMPTY_REVIEW_BASE = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
 // A review's context: its version, as `patch` changes it where given,
 // against `base` or none, each as its patch changes it where it is so

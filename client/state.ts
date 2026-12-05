@@ -37,7 +37,7 @@ export type FocusCodePos = {
 // count / sort preference — never alters report data. See ui/view/format.js
 // (displayedSeverity) and <severity-mode-switch>.
 export type SeverityMode = 'corrected' | 'original'
-export type CurrentView = 'findings' | 'files' | 'bundles' | 'lockfile' | 'workspace-reports' | 'workspace-bundles' | 'workspace-repositories' | 'links' | 'scan' | 'manage' | 'admin-users' | 'manage-repos' | 'manage-reports' | 'manage-bundles' | 'manage-history' | 'manage-scans' | 'manage-teams' | 'npm' | 'reviews' | 'profile'
+export type CurrentView = 'findings' | 'files' | 'bundles' | 'lockfile' | 'workspace-reports' | 'workspace-bundles' | 'workspace-repositories' | 'links' | 'scan' | 'manage' | 'admin-users' | 'manage-repos' | 'manage-reports' | 'manage-bundles' | 'manage-history' | 'manage-scans' | 'manage-teams' | 'npm' | 'reviews' | 'profile' | 'repository-pull'
 
 // The lockfile the 'lockfile' view shows, dropped in local or e2e mode and
 // never saved (ui/view/lockfile-drop.js): its name, as the Code tab's pane
@@ -167,6 +167,9 @@ export interface State {
   // Why linking a GitHub account was refused, as the profile's route named
   // it on landing there (ui/view/managed-profile.js).
   profileLinkError: string | null
+  // The pull request whose changes the 'repository-pull' view shows
+  // (ui/view/repository-pull-route.js).
+  repositoryPull: { repoId: number; number: number } | null
   // Another directory, or revision, opening in place of the one shown, by its
   // integrity, while the navigation that asked for it is current.
   repositoryCodePending: { integrity: string; generation: number; repository: object } | null
@@ -721,6 +724,7 @@ export const state: State = store<State>({
   repositoryCodeOpening: null,
   repositoryCodePending: null,
   profileLinkError: null,
+  repositoryPull: null,
   // Dropped with any other bundle or tab, like the Code request.
   bundleCompare: null,
   bundleOverviewFilesSort: 'name',

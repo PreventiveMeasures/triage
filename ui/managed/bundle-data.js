@@ -293,6 +293,22 @@ export function fetchRepositoryItem(repoId, number, { signal } = {}) {
   return requestRepository('item', { repoId, number }, signal, REPOSITORY_ITEM_ERRORS)
 }
 
+const REPOSITORY_PULL_ERRORS = {
+  ...REPOSITORY_ITEM_ERRORS,
+  'no-directory': 'A pull request’s changes show only with access to the whole repository.',
+  'github-not-found': 'GitHub has no pull request of that number here.',
+  'github-malformed': 'GitHub answered with a pull request that couldn’t be read.',
+  'github-token-required': 'Reading a pull request needs your GitHub sign-in.',
+  'github-status-403': 'GitHub refused to read this pull request. The GitHub App reading this repository needs Contents: read and Pull requests: read, which an owner of its installation approves.',
+  400: 'Not a pull request of a repository.',
+}
+
+// A pull request as its diff page shows it, with the commits its changes
+// read between: its merge base (`baseCommit`) and its head (`headCommit`).
+export function fetchRepositoryPull(repoId, number, { signal } = {}) {
+  return requestRepository('pull', { repoId, number }, signal, REPOSITORY_PULL_ERRORS)
+}
+
 const PULL_DEPENDENCIES_ERRORS = {
   ...REPOSITORY_ITEM_ERRORS,
   'github-not-found': 'GitHub has no pull request of that number here.',

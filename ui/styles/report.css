@@ -222,7 +222,7 @@
 /* `display: contents` flattens slot wrappers so the flex chain from #report
    reaches the view inside; otherwise its `flex: 1` list grows past the
    viewport instead of scrolling. */
-#bundles-slot, #packages-slot, #repositories-slot, #links-slot, #dropped-lockfile-slot { display: contents; }
+#bundles-slot, #packages-slot, #repositories-slot, #links-slot, #dropped-lockfile-slot, #repository-pull-slot { display: contents; }
 /* Report triage loading (render.js renderTriageLoading): centered on the
    page, under a team's header where one shows. */
 #triage-loading-slot {

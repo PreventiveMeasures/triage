@@ -15,6 +15,7 @@ import { refreshManagedBundleView } from './managed-bundle-refresh.js'
 import { openManagedBundle } from './managed-bundle-open.js'
 import { openNpmRoute } from './npm-package.js'
 import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-code.js'
+import { openRepositoryPullRoute } from './repository-pull-route.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
 import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
@@ -1599,6 +1600,8 @@ async function restoreManagedPageContent(route, isCurrent) {
   // The code viewer reads repositories as Create a bundle browses them, for
   // any team member (canReadRepositoryCode).
   if (route.view === 'repository-code') return canReadRepositoryCode(state.managedSession) && openRepositoryCodeRoute(route, isCurrent, renderSidebar)
+  // A pull request's changes, read as its code is (repository-pull-route.js).
+  if (route.view === 'repository-pull') return canReadRepositoryCode(state.managedSession) && openRepositoryPullRoute(route, renderSidebar)
   if (route.view === 'reviews' || route.view === 'profile') {
     if (state.managedSession.publicShare) return false
     cleanupGraph2()

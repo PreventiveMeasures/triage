@@ -51,7 +51,7 @@ import { createSyncSuggester } from './sync-suggest.js'
 import { findingDetailGroup, managedFindingSelectionRoute } from './finding-selection.js'
 import { managedHistory } from './managed-history.js'
 import { npmPackageInput, renderNpmLookup } from './npm-package.js'
-import { repositoryCodeName } from './repository-code.js'
+import { repositoryCodeName, repositoryFullName } from './repository-code.js'
 import { canViewFindingHistory } from './finding-history.js'
 import { filesButtonTemplate, renderWorkspaceContent, teamHeaderTemplate, triageLoadingTemplate, workspaceContent, workspaceContentButton, workspaceTitleTemplate } from './workspace-content.js'
 import './team-dependencies.js'
@@ -1042,6 +1042,11 @@ const PAINTED_VIEWS = {
   // as a bundle, in the same slot.
   'repository-code': ({ repositoryCodeOpening: opening }) =>
     ['bundles-slot', () => opening && renderRepositoryCodeOpening(opening), `Triage — ${opening?.repo ?? 'code'}`],
+  // A pull request's changes (repository-pull.js), in Compare's own bundle,
+  // named by its repository once the repositories the reader may browse are read.
+  'repository-pull': ({ repositoryPull: pull, managedSession: session }) => pull && ['repository-pull-slot',
+    () => withCompare(() => html`<repository-pull .repoId=${pull.repoId} .number=${pull.number} .session=${session}></repository-pull>`),
+    `Triage — ${repositoryFullName({ repoId: pull.repoId, repo: null }) ?? 'pull request '}#${pull.number}`],
   // Cross-report aggregations off the OPFS-wide finding index
   // (bundle-finding-index.js), not `state.reports`.
   packages: () => ['packages-slot', renderPackagesView, 'Triage — packages'],
