@@ -15,9 +15,8 @@ const bytes = n => Number.isFinite(n) && n >= 0 ? n : 0
 export const sizeFlowConnector = (node, minSize) => Math.max(node.removable, node.own) < minSize && node.filterSize >= minSize
 
 // Aim for at most 100 nodes, but don't take a step that would leave fewer
-// than 50. Count both size-qualified nodes and their required entry-point
-// paths. Filtering does not change the displayed bundle removal totals.
-// Package flow steps by packages: every package weighs at least one.
+// than 50, counting the entry-point paths they require too. Filtering does not
+// change the displayed bundle removal totals.
 export function sizeFlowLargeThreshold(model) {
   if (model.byId.size <= 100) return 0
   const steps = model.metric === 'count' ? [0, 2, 5, 10, 20, 50, 100, 200] : [0, 1, 4, 10, 20, 50, 100, 200].map(n => n * 1024)
@@ -83,10 +82,10 @@ function fileGraph(graph) {
   for (const entry of entries) if (entry.virtual && !files.has(entry.file)) files.set(entry.file, { ...entry, size: 0 })
   const links = new Map([...files.keys()].map(id => [id, new Set()]))
   let weakEdges = 0
+  const own = n => n.virtual ? n.pkg === '__own__' : graph.ownSourceFiles?.has(n.file)
   for (const [id, node] of files) {for (const to of node.virtual ? node.imports : graph.importsOf.get(id) ?? []) {
     const target = files.get(to)
     if (!target || links.get(id).has(to)) continue
-    const own = n => n.virtual ? n.pkg === '__own__' : graph.ownSourceFiles?.has(n.file)
     // A lockfile's copies load no files: every dependency of theirs counts.
     if (!graph.packagesOnly && !countsTowardsCycles(node.origFile ?? id, target.origFile ?? to, own(target), own(node))) { weakEdges++; continue }
     links.get(id).add(to)
@@ -145,7 +144,7 @@ export function buildSizeFlow(graph, { packages = false, metric = 'size' } = {})
     edge.targets.add(to); edge.count++
   }}
   const edges = [...pairs.values()]
-  for (const row of byId.values()) if (packages) row.instances = packageInstances(row.files, files)
+  if (packages) for (const row of byId.values()) row.instances = packageInstances(row.files, files)
   if (counts) packageCounts(links, roots, byId, edges)
   else {
     for (const row of byId.values()) Object.assign(row, reach.sum(row.files))
@@ -163,10 +162,8 @@ export function buildSizeFlow(graph, { packages = false, metric = 'size' } = {})
     total: counts ? { size: byId.size, missing: 0 } : reach.sum(roots), omittedFiles: files.size - active.size, omittedPackages }
 }
 
-// Longest-path ranks keep ordinary imports flowing down, including diamonds
-// and direct + indirect imports of the same module. Only entries are pinned;
-// cycles share a rank and retain explicit return ribbons.
-// Rows follow only the bars that are drawn: hidden and filtered nodes neither
+// Longest-path ranks keep ordinary imports flowing down; cycles share a rank
+// and keep explicit return ribbons. Only drawn bars count: hidden nodes neither
 // push their imports deeper nor keep otherwise unreachable bars in the flow.
 function flowLevels(model, roots, shown) {
   const active = new Set(roots), pending = [...roots], rootSet = new Set(roots)
@@ -180,10 +177,8 @@ function flowLevels(model, roots, shown) {
   return new Map(pending.map(id => [id, ranks[componentOf.get(id)]]))
 }
 
-// Lay each set of ports along its bar, ordered by the opposite endpoints.
-// Ribbons that fit sit side by side from the bar's left edge; otherwise spread
-// overlapping intervals across the bar while keeping their centers ordered and
-// their endpoints inside it.
+// Ports are ordered by their opposite endpoints. Ribbons that don't fit side by
+// side overlap, spread across the bar with centers ordered and ends inside it.
 function spreadFlowPorts(nodes, edges, byId) {
   const ports = new Map(nodes.map(n => [n.id, { from: [], to: [] }]))
   for (const edge of edges) { ports.get(edge.from).from.push(edge); ports.get(edge.to).to.push(edge) }
@@ -221,11 +216,9 @@ function crossings(left, right) {
   return [kept, swapped]
 }
 
-// Bars start in size order. Neighbors swap only when that removes crossings
-// with ribbons from the rows above, so a smaller bar moves left exactly when
-// it untangles the flow. Rows settle top-down: the entry row keeps its size
-// order and each row follows the rows already placed above it. A work budget
-// bounds the cost on very large, tangled graphs.
+// Bars start in size order; neighbors swap only when that removes crossings
+// with ribbons from the rows above, settled top-down. A work budget bounds the
+// cost on very large, tangled graphs.
 function untangleBands(bands, edges, byId) {
   const upstream = new Map()
   for (const edge of edges) {

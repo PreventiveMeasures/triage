@@ -39,7 +39,6 @@ export function forceLayout(files, importsOf, layoutW, layoutH, { groupOf = pack
     }
   }
 
-  // Group for centroid pull (per-package when ids are file paths).
   const byPkg = new Map()
   for (let i = 0; i < N; i++) {
     const p = groupOf(nodes[i].file) ?? '__own__'
@@ -47,7 +46,6 @@ export function forceLayout(files, importsOf, layoutW, layoutH, { groupOf = pack
     byPkg.get(p).push(i)
   }
 
-  // More iterations for larger graphs; fewer for tiny ones.
   const iterations = Math.min(500, Math.max(180, 100 + N * 3))
   const tempInit = Math.min(width, height) / 6
   const tempFinal = 0.3
@@ -87,7 +85,7 @@ export function forceLayout(files, importsOf, layoutW, layoutH, { groupOf = pack
     // Package centroid pull — stronger early (helps cluster formation),
     // fades as temperature drops so structural forces dominate later.
     const clusterStrength = 0.055 * Math.min(1, t / (tempInit * 0.3))
-    for (const [, indices] of byPkg) {
+    for (const indices of byPkg.values()) {
       if (indices.length < 2) continue
       let cx = 0, cy = 0
       for (const i of indices) { cx += nodes[i].x; cy += nodes[i].y }

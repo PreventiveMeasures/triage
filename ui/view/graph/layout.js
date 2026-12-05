@@ -1,12 +1,9 @@
 import { optimizeSunflowerOrder } from './sunflower-order.js'
 import { optimizePackageRings } from './package-order.js'
 
-// The overview's spiral layout. Each package becomes a disk in a Vogel
-// sunflower (golden-angle steps, sqrt-radius growth), the most coupled
-// packages nearest the center, where the entry-point package is pinned; its
-// files fill the disk. Positions are written onto the nodes, in the canvas's
-// own pixel space. (Force-directed, radial and grid layouts were slower or
-// misleading on large trees.)
+// The overview's spiral layout: each package a disk in a Vogel sunflower, the
+// most coupled nearest the pinned entry package. (Force-directed, radial and
+// grid layouts were slower or misleading on large trees.)
 
 // Cross-package imports per package, counted on both sides (a bidirectional
 // pair adds two to each), so a library many packages import reads as core
@@ -25,11 +22,9 @@ function crossDegByPkg(graph) {
   return map
 }
 
-// The package pinned at the center: the largest own package holding an entry
-// point, else the largest own package (packages are sorted by file count).
-// Only bundles without own source fall back to the largest package no other
-// package imports: that test alone would pick the native packages Metro
-// captures add without imports. Null when every package is imported.
+// Own packages win over the largest package no other imports: that test alone
+// would pick the native packages Metro captures add without imports. Packages
+// are sorted by file count.
 function findEntryPkg(graph) {
   const own = (pkg) => pkg === '__own__' || graph.ownSourcePackages?.has(pkg)
   const ownEntry = graph.packages.find((pkg) => own(pkg) && graph.entryPackages?.has(pkg)) ?? graph.packages.find(own)
@@ -103,14 +98,9 @@ function pickSlot(xs, ys, start, end, free, bary) {
   return best
 }
 
-// Seed each package's files on fixed Vogel slots in its disk — hubs in the
-// inner band [0, 0.3·groupR], members in [0.4·groupR, groupR] — then shorten
-// edges by reassigning them, never moving a slot or crossing disks. Packages
-// go in pkgInfo order (the center first, then by priority), so outer files
-// lean toward the inner files placed before them; files go hubs first, by
-// degree, each to the free slot of its band nearest its placed neighbors
-// (inside and outside the package). Files linked across packages thus sit on
-// the rim facing them, their edges short radial chords.
+// Each file takes the free Vogel slot of its band nearest its placed
+// neighbors, so files linked across packages sit on the rim facing them.
+// Swaps then shorten edges, never moving a slot or crossing disks.
 function placeFilesInDisk(graph, pkgInfo) {
   const filesByPkg = Map.groupBy(graph.nodes.filter((n) => pkgInfo.has(n.pkg)), (n) => n.pkg)
   for (const list of filesByPkg.values()) {
@@ -149,20 +139,9 @@ function placeFilesInDisk(graph, pkgInfo) {
   optimizeSunflowerOrder(graph, [...filesByPkg.values()].flatMap(hubGroups))
 }
 
-// Packages take Vogel sunflower slots ((i × 137.508°, sqrt(i/(N-1)))), whose
-// geometry is fixed; the layout only picks which package takes which slot:
-//
-//   1. Packages rank by cross-package degree (ties: file count), and ranks
-//      quantize into rings, ring k holding ranks [(k/M)² N, ((k+1)/M)² N):
-//      sqrt-density, so outer rings hold more, as the Vogel order does.
-//   2. Ring by ring outward, each package in rank order takes the free slot
-//      of its ring nearest its placed neighbors' barycenter, weighted by
-//      cross-package edges, else the next slot in Vogel order.
-//   3. Swaps within each ring shorten the unique cross-package links while
-//      keeping disks clear (package-order.js); file-import counts only seed.
-//
-// The entry package sits at the center; files fan out in each disk
-// (placeFilesInDisk). The seed costs O(N × (neighbors + ring slots)).
+// Packages rank by cross-package degree into sqrt-density rings; ring by ring,
+// each takes the free slot nearest its placed neighbors, then swaps within a
+// ring shorten links (package-order.js). O(N × (neighbors + ring slots)).
 export function layoutSpiral(graph, w, h) {
   const cx = w / 2, cy = h / 2
   // Unit space (1.0 = half the smaller side), scaled to pixels on write.
@@ -214,13 +193,9 @@ export function layoutSpiral(graph, w, h) {
   const numRings = Math.max(1, Math.min(10, Math.round(Math.sqrt(Nothers) / 1.2)))
   const ringStart = Array.from({ length: numRings + 1 }, (_, k) => k === numRings ? Nothers : Math.floor(k * k / (numRings * numRings) * Nothers))
 
-  // Each ring moves out by the previous ring's gap, scaled by that ring's
-  // average files per package: r1(k) = r1(k-1) + (r0(k) - r0(k-1)) ·
-  // (1 + 0.2 √(avg - 1)), r0 the Vogel radius at the ring's middle rank. A
-  // ring of single-file packages keeps its gap; averages of 4, 16 and 50
-  // widen it 1.35, 1.77 and 2.40 times. Packages keep their spread within
-  // the ring, which only shifts; outer rings may pass maxRUnit (computeFit
-  // reads the actual positions).
+  // Each ring's gap widens with the previous ring's average files per package
+  // (×1.35 at 4, ×2.40 at 50). Outer rings may pass maxRUnit: computeFit reads
+  // the actual positions.
   const ringDelta = []
   let r0Prev = 0, r1 = 0
   for (let k = 0; k < numRings; k++) {
@@ -280,9 +255,7 @@ export function layoutSpiral(graph, w, h) {
 }
 
 // A ring can lack a slot where every large disk fits. Push overlapping disks
-// apart, the smaller moving more and the center package staying put, until
-// none overlap by more than half a pixel or the passes run out. A sweep over
-// left edges finds the pairs.
+// apart, the smaller moving more and the center package staying put.
 function separateDisks(pkgInfo, pinned) {
   const disks = [...pkgInfo].map(([pkg, info]) => ({ info, pinned: pkg === pinned }))
   for (let pass = 0; pass < 100; pass++) {
@@ -310,12 +283,9 @@ function separateDisks(pkgInfo, pinned) {
   }
 }
 
-// A file-level Vogel sunflower for graphs too large for the force-directed
-// solver (a focused package past 50 files, the package graph past 50
-// packages): one seed per node, the innermost slots for own-source entry
-// packages, then other own packages, then dependencies, hubs first within
-// each tier, by degree. Swaps then shorten edges within each tier's hub and
-// member groups, never moving a slot.
+// For graphs too large for the force-directed solver: the innermost slots go
+// to own-source entry packages, then other own packages, then dependencies,
+// hubs first within each tier.
 export function layoutFilesVogel(graph, w, h) {
   const cx = w / 2, cy = h / 2
   const unitToPx = Math.min(w, h) / 2

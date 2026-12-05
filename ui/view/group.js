@@ -16,17 +16,14 @@ import { splitRevalidationInputs } from '../../common/revalidation-input-groups.
 import { tabKey } from '../../common/finding-filters.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
 
-// Every `state.reports[].groups[i]` is a Finding[] (wrapped at ingest).
-// `tabKey` names a tab (= finding); `groupKey` the group, by its first
-// member or the App identity of a separate workspace row, so it survives
-// tab sorting.
+// `tabKey` names a tab (= finding); `groupKey` the group, by its first member
+// or the App identity of a separate workspace row, so it survives tab sorting.
 export { tabKey }
 export function groupKey(group) { return group.workspaceKey ?? tabKey(group[0]) }
 
 // The detail stop of the App switch: a group the pass re-examined shows the
-// rows it re-rated too, not only the pass's row. In a workspace the rows the
-// pass RULED OUT are already gone (workspace-groups.js hideRuledOut), so the
-// stop can't bring those back there.
+// rows it re-rated too, not only the pass's row. In a workspace the rows it
+// RULED OUT are already gone (workspace-groups.js hideRuledOut).
 export function underlyingFindingsShown() {
   return state.revalidationDetailed === true
 }
@@ -53,9 +50,8 @@ export function canTriageFinding(f) {
 }
 
 // Public links and the Viewer role read triage but can never save it, so their
-// controls stay disabled instead of editing a copy nobody else sees. An admin
-// viewing as another account keeps that account's controls: the server refuses
-// those writes and the client puts the refused state back.
+// controls stay disabled. An admin viewing as another account keeps that
+// account's controls: the server refuses those writes.
 export function triageReadOnly() {
   const session = state.managedSession
   return isManagedUiMode() && (session?.publicShare === true || !roleAtLeast(session?.role, 'triage'))
@@ -95,11 +91,9 @@ export function tabTriage(f, entry = triageEntry(f)) {
   return sharedFindingTriage(f, entry, depsDirName()) ?? (isIgnored(f) ? 'ignored' : undefined)
 }
 
-// The tabs of a group the lens DRAWS. With the detail stop off (the
-// default), a group the pass re-examined is the pass's row alone; a group
-// it never saw keeps every tab. Through the gate (`isRevalidation`), so off
-// the App lens nothing is folded. The folded rows stay IN the group for
-// filtering and triage. Returns the group itself when nothing is hidden.
+// The tabs of a group the lens DRAWS: with the detail stop off, a group the
+// pass re-examined is the pass's row alone. The folded rows stay IN the group
+// for filtering and triage. Returns the group itself when nothing is hidden.
 export function drawnTabs(group) {
   // A links preview shows the whole original row, the clicked finding too.
   if (getLinksPreview()?.group === group) return group
@@ -115,13 +109,9 @@ function foldedTabs(group) {
   return group.length > 1 && group.some(isRevalidation) ? group.filter(isRevalidation) : group
 }
 
-// Tab order within a group: the revalidation row first (the pass that
-// re-examined the finding is what a reader opening it wants), then colored
-// tabs, then higher severity, then higher confidence. The first is the
-// group's primary: its representative for group sorting and the last-resort
-// active tab (activeTabFor). Returns the drawn array itself when there is
-// nothing to reorder — this runs several times per group per render.
-// Callers treat the result as read-only.
+// The revalidation row first (what a reader opening the finding wants), then
+// colored tabs, severity, confidence. Runs several times per group per render,
+// so a lone tab returns the drawn array itself: callers treat it as read-only.
 const TAB_RANKS = [
   (f) => (isRevalidation(f) ? 1 : 0),
   (f) => (triageEntry(f)?.color ? 1 : 0),
@@ -169,11 +159,9 @@ export function activeTabFor(group) {
     const match = sorted.find((f) => tabKey(f) === stored)
     if (match) return match
   }
-  // No explicit pick: while the analyzer/model dropdown is set, the tabs it
-  // matches (a group shows when ANY does, so it must not open on one it
-  // filtered away); else all of them. Within that, the first annotated tab,
-  // else the first. The full-strip fallback is for callers resolving groups
-  // outside the filtered render path.
+  // No explicit pick: a group shows when ANY tab matches the analyzer/model
+  // dropdown, so it must not open on one it filtered away. The full-strip
+  // fallback is for callers outside the filtered render path.
   let pool = sorted
   if (state.filterAnalyzer || state.filterModel || state.filterValidationModel) {
     const matching = sorted.filter(matchesRunTab)
@@ -182,26 +170,20 @@ export function activeTabFor(group) {
   return pool.find(tabHasMarks) ?? pool[0]
 }
 
-// The repo a finding's links resolve against: its report's `_repoFallback`
-// stamp (the report's declared repo, else the URL typed for it), then the
-// single-file view's `state.repoUrl`. `||`, not `??`: ingest stamps '' on a
-// report with no repo, and that must not stop a URL typed later.
+// The repo a finding's links resolve against. `||`, not `??`: ingest stamps
+// '' on a report with no repo, and that must not stop a URL typed later.
 export function findingRepoFallback(f) {
   return f?._repoFallback || state.repoUrl || ''
 }
 
-// That repo with its report's `directory` and commit (ingest's
-// `_repoDirectory` / `_repoCommit`): the `repoFallback` every file / line /
-// evidence link takes. A finding's OWN `repo` is read by fileUrl; the two
-// never mix.
+// The `repoFallback` every file / line / evidence link takes. A finding's OWN
+// `repo` is read by fileUrl; the two never mix.
 export function findingRepoTarget(f) {
   return { github: findingRepoFallback(f), directory: f?._repoDirectory ?? '', commit: f?._repoCommit ?? '' }
 }
 
-// The handoff's `Repo:` line: a node_modules file's package bucket's repo
-// when it maps to exactly one upstream, else the finding's `repo.github`,
-// else the fallback; null when none is known. A `repo` naming the package
-// the finding advises against is the report's (common/finding-repo.js).
+// The handoff's `Repo:` line; null when none is known. A `repo` naming the
+// package the finding advises against is the report's (common/finding-repo.js).
 export function findingRepo(f) {
   if (f._repoIgnored || ignoresOwnRepo(f, findingRepoFallback(f))) return findingRepoFallback(f) || null
   for (const bucket of getPackagesIndex().values()) {
@@ -212,33 +194,18 @@ export function findingRepo(f) {
   return f.repo?.github || findingRepoFallback(f) || null
 }
 
-// The members a group's triage speaks for and is read from: the app's own
-// members, never the upstream code beneath them. "Fixed" on the app's
-// finding means THIS app no longer has it; the dependency is no more fixed
-// for everyone else shipping it. Upstream members are triaged on their own,
-// under the upstream lens. A group of nothing but upstream members is its
-// own set. Returns the group itself when nothing is dropped.
+// The members a group's triage speaks for: never the upstream code beneath the
+// app's own, as "Fixed" there means THIS app no longer has it. Upstream members
+// are triaged under the upstream lens. Returns the group when nothing is dropped.
 export function triageTabs(group) {
   if (!Array.isArray(group)) return []
   const own = group.filter((f) => !f.isUpstream)
   return own.length === 0 || own.length === group.length ? group : own
 }
 
-// Group-level triage rollup over triageTabs:
-//   1. A tab is annotated when it has a color and/or a bucket; others are
-//      neutral and never conflict.
-//   2. Annotated tabs conflict when two distinct colors are present, or
-//      their buckets differ (an annotated tab without one counts as its own
-//      value). Conflict → dashed outline; the group stays in the live view.
-//   3. Otherwise the card takes the common color and the common bucket.
-//   4. Click handlers enforce the inverse (events.js).
-//   A(green, deleted), B(), C()            → deleted, A green
-//   A(green, deleted), B(deleted), C()     → deleted, A green
-//   A(green, deleted), B(red), C()         → conflict (colors)
-//   A(green, deleted), B(green), C()       → conflict (deleted vs none)
-//   A(green, fixed), B(green, deleted), C()→ conflict (fixed vs deleted)
-// One allocation-free pass: this runs per group in the orchestrator and
-// again per row/card template.
+// Tabs with a color and/or bucket conflict on two distinct colors or differing
+// buckets (none counts as its own value); untouched tabs never conflict.
+// Allocation-free: this runs per group, and again per row/card template.
 export function groupState(group) {
   const members = triageTabs(group)
   let annotated = 0
@@ -281,17 +248,13 @@ export function groupState(group) {
   }
 }
 
-// Whether a fix link edited on one tab can be offered to the group: it has
-// at least two editable tabs, each carrying no link or the very link being
-// edited (`current`, its value BEFORE the edit, '' for none). Differing
-// links mean someone said the members differ. Trimmed on both sides: sync
-// peers and imports can store a stray space.
+// Whether a fix link edited on one tab (`current`, its value BEFORE the edit)
+// can be offered to the group: differing links mean someone said the members
+// differ. Trimmed on both sides: sync peers and imports can store a stray space.
 export function canApplyFixToGroup(group, current) {
   if (!Array.isArray(group) || group.length < 2) return false
   const eligible = group.filter(canEditTriage)
-  if (eligible.length < 2) return false
-  const want = (current ?? '').trim()
-  return eligible.every((f) => fixApplies(f, want))
+  return eligible.length >= 2 && eligible.every((f) => fixApplies(f, current))
 }
 
 // One tab's half of that test, re-asked per tab at write time: a sync peer
@@ -302,10 +265,8 @@ export function fixApplies(f, current) {
   return fix === '' || fix === (current ?? '').trim()
 }
 
-// What a triage-menu click does: the tabs it applies to, and whether it
-// sets or clears — both decided for the GROUP (per tab, a re-click flipped
-// each tab instead of switching the state off). `clearing` when the scope
-// already shows `action`, and always for 'restore'.
+// What a triage-menu click does: the tabs it applies to, and whether it sets
+// or clears, both decided for the GROUP so a re-click switches the state off.
 export function triageActionPlan(group, action) {
   // Controls belong to the displayed finding, even when their write would
   // otherwise target eligible siblings. Kanban drops use triageScope directly.
@@ -340,13 +301,9 @@ export function scopedTriage(group, st = groupState(group), active = null) {
   return tabTriage(active ?? activeTabFor(group)) ?? null
 }
 
-// Level a group's triage: write the bucket its tabs agree on onto the tabs
-// that carry none (a group triaged from an active-tab surface holds it on a
-// subset, which exports and sync peers see as half in a bucket). Called
-// when a finding's details open. Disagreements are the user's to resolve,
-// and per-report ignores are left alone. Returns whether it wrote; callers
-// persist it, deferred (`queueMicrotask(saveTriage)`), so a whole-map
-// serialize can't land between an open and its paint.
+// Write the bucket a group's tabs agree on onto the tabs that carry none, so
+// exports and sync peers don't see it half in a bucket. Disagreements and
+// per-report ignores are left alone. Returns whether it wrote.
 export function syncGroupTriage(group) {
   // The rollup's own set: levelling is the rollup written back.
   const tabs = triageTabs(group)
@@ -419,12 +376,9 @@ export function getMergedGroups() {
   const groups = model.groups
   if (state.showRevalidation === false || state.upstreamOnly) return groups
   if (state.currentWorkspace) {
-    // Link grouping runs after visibility, report grouping and conflict
-    // detection, and ahead of the detail check: a link is the reader's own
-    // statement that two rows are one finding, whatever the stop shows.
-    // Which rows may bridge is asked of `foldedTabs` (the same at either
-    // stop); only the tabs the merged row keeps follow the stop, so the
-    // merge is cached per detail state and links tick.
+    // Ahead of the detail check: a link says two rows are one finding,
+    // whatever the stop shows. Only the tabs the merged row keeps follow the
+    // stop, so the merge is cached per detail state and links tick.
     const detailed = underlyingFindingsShown()
     if (!model.linkedGroups || model.linksTick !== state.linksTick || model.linkedDetailed !== detailed) {
       model.linkedGroups = mergeLinkedWorkspaceGroups(groups, duplicatesOf, foldedTabs, drawnTabs)
@@ -449,20 +403,16 @@ export function getMergedGroups() {
 }
 
 // The merged groups on SCREEN: the triage bucket the reader is in
-// (`state.shownTriage`, null for live), or every bucket in kanban — what
-// the opening filters (filters.js applyOpeningFilters) are asked of.
-// render.js's `allGroups` applies the same rule while counting buckets.
+// (`state.shownTriage`, null for live), or every bucket in kanban.
 export function getShownGroups() {
   const groups = getMergedGroups()
   if (state.viewMode === 'kanban') return groups
   return withRuledOutIds(groups.filter((g) => groupState(g).commonTriage === state.shownTriage), groups)
 }
 
-// A rendered group plus the revalidation rows the lens dropped from it (see
-// mergeReportGroups): the group a whole-group WRITE is about, since the
-// pass's row is the same issue re-rated. Matched by member, not gid, as
-// dropping a pass row can change `g[0]`. With the lens on, nothing was
-// dropped.
+// A rendered group plus the revalidation rows the lens dropped from it: what a
+// whole-group WRITE is about. Matched by member, not gid, as dropping a pass
+// row can change `g[0]`.
 export function groupWithPassRows(group) {
   if (state.showRevalidation || state.upstreamOnly || !Array.isArray(group) || group.length === 0) return group
   const keys = new Set(group.map(tabKey))

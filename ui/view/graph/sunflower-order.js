@@ -1,15 +1,8 @@
 import { diskSwapCheck } from './sunflower-disks.js'
 
-// Improve a sunflower's assignment, never its geometry. Every accepted swap
-// reduces the sum of Euclidean lengths of the drawn (undirected) edges. Groups
-// preserve disks, priority tiers and hub/member bands; edges to other groups
-// still contribute to cost. Degree ordering only seeds each group's assignment.
-//
-// Try slots near each node's neighbour centroid plus a deterministic spread of
-// other slots. The centroid proposes candidates; the acceptance test uses edge
-// lengths, not squared distances or distance to that centroid. Limit both slot
-// searches and edge visits so dense/large graphs cannot start an unbounded
-// all-pairs search. Storage is O(nodes + edges), with no distance matrix.
+// Improve a sunflower's assignment, never its geometry: every accepted swap,
+// within a group, shortens the drawn edges. Candidates are the slots nearest
+// the neighbour centroid plus a deterministic spread; visit budgets bound the work.
 const NEAR = 12, PASSES = 8, SCATTERED = 12
 const MAX_EDGE_VISITS = 8_000_000, MAX_SLOT_VISITS = 8_000_000
 

@@ -1,8 +1,6 @@
-// Slot coordinates stay fixed during sunflower ordering. Index them once so
-// checking a larger disk's new home only visits nearby occupied slots.
 // Equal-radius swaps preserve every clearance. With unequal radii, the smaller
-// disk can only improve clearance; require the larger disk to fit at its new
-// slot without overlapping another disk. Thus no slot pair's overlap increases.
+// disk can only improve clearance, so only the larger must fit at its new slot:
+// no slot pair's overlap increases. Slots are grid-indexed once.
 export function diskSwapCheck(xs, ys, radii, nodeAtSlot) {
   let maxRadius = 0
   for (const radius of radii) maxRadius = Math.max(maxRadius, radius)

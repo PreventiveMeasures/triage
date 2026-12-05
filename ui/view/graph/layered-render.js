@@ -63,7 +63,7 @@ export function drawDependencyLayers(ctx, layout, { theme, scale, colorOf, label
     ctx.beginPath()
     ctx.arc(cx, cy, radius, 0, Math.PI * 2)
     ctx.stroke()
-    if (row.share !== null && row.share > 0) {
+    if (row.share > 0) {
       ctx.strokeStyle = theme.labelDefault
       ctx.beginPath()
       ctx.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + row.share * Math.PI * 2)
@@ -84,9 +84,7 @@ export function drawDependencyLayers(ctx, layout, { theme, scale, colorOf, label
     const { id, x, y, width, height } = rect
     if (width <= 0) continue
     const color = colorOf(id)
-    const textColor = textOnPackage(color)
     ctx.globalAlpha = dim(id)
-    // Use the graph's exact theme-aware package fills at full opacity.
     ctx.fillStyle = color
     ctx.fillRect(x, y, width, height)
     // Clip separators to their own bar so a wider neighbor cannot draw over
@@ -115,7 +113,7 @@ export function drawDependencyLayers(ctx, layout, { theme, scale, colorOf, label
     ctx.beginPath()
     ctx.rect(x + 7, y + 4, Math.max(0, width - 14), height - 8)
     ctx.clip()
-    ctx.fillStyle = textColor
+    ctx.fillStyle = textOnPackage(color)
     ctx.font = '500 12px system-ui, sans-serif'
     ctx.fillText(labelOf(id), x + 9, y + 21)
     ctx.font = '10px system-ui, sans-serif'

@@ -1,8 +1,6 @@
-// Within a cyclic group, favor imports above the diagonal (importer first).
-// Compare a two-ended greedy ordering with DFS dependency order, retaining
-// whichever puts more imports above the diagonal. Both stay sparse; the heap
-// bounds the greedy pass to O((nodes + imports) log nodes), even for file cycles.
-// Ties keep the supplied alphabetical order stable.
+// Within a cyclic group, favor imports above the diagonal (importer first):
+// keep whichever of a two-ended greedy ordering and DFS dependency order puts
+// more there. The heap bounds the greedy pass to O((nodes + imports) log nodes).
 class BalanceQueue {
   constructor(nodes) {
     this.nodes = [...nodes]

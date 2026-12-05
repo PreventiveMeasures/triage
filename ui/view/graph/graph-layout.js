@@ -1,11 +1,6 @@
-// `<graph-layout>`: the graph view's shadow-DOM host (`.graph` a buildGraph
-// result, `.options` the topbar's), composing the topbar, the stage or the
-// Matrix / Size flow element, and the right panel. The shadow root scopes
-// graph2.css; the toolbar and tree-count-chip sheets are inlined so their
-// shared classes style alike in here. The refresh helpers (ui/graph.js) and
-// attachGraph2Interaction reach into the shadow root; clicks on data-g2-*
-// targets reach events.js's document delegate, which reads composedPath()
-// since the shadow boundary retargets `e.target`.
+// The graph view's shadow-DOM host. Clicks on data-g2-* targets reach
+// events.js's document delegate, which reads composedPath() since the shadow
+// boundary retargets `e.target`.
 import { LitElement, html, unsafeCSS } from 'lit'
 import graph2CSS from './graph2.css'
 import sidebarListCSS from './sidebar-list.css'
@@ -55,11 +50,8 @@ class GraphLayout extends LitElement {
 
   connectedCallback() {
     super.connectedCallback()
-    // Topbar / zoom / selection controls in here carry `data-tooltip`;
-    // the document-level handler can't see past this shadow boundary,
-    // so the root gets its own listener. Idempotent, and it covers the
-    // nested light-DOM chip elements (`<triage-filter>` and friends)
-    // too — they live in this tree, so `closest` reaches this root.
+    // The document-level tooltip handler can't see past this shadow
+    // boundary, so the root gets its own listener.
     installShadowTooltipListener(this.renderRoot)
   }
 
@@ -85,14 +77,9 @@ class GraphLayout extends LitElement {
     this._placeIssues()
   }
 
-  // The bundle Issues switch ends the first row while that row, switch
-  // included, fits on one line. Otherwise it leads the issue row, where
-  // the issue filters follow it. CSS can't move an item between rows, so
-  // this measures: in the first row, whether the switch fell below the
-  // first line; in the issue row, whether it would fit back, judged by the
-  // base sizes the browser breaks lines by. A return is only tried on a
-  // wider row than the last miss (or new row contents), so a misjudged fit
-  // can't bounce the switch between rows.
+  // CSS can't move the Issues switch between rows, so this measures. A return
+  // to the first row is only tried on a wider row than the last miss (or new
+  // row contents), so a misjudged fit can't bounce the switch between rows.
   _placeIssues() {
     const controls = this.renderRoot.querySelector('.g2-topbar-controls')
     const issues = this.renderRoot.querySelector('.g2-issues-switch')
@@ -135,11 +122,9 @@ class GraphLayout extends LitElement {
   }
 }
 
-// The switch sits below the row's first line (whose first item, the
-// layout tabs, is its tallest). Child elements that haven't rendered yet
-// have no height and would read as stacked, so no verdict until both have
-// a size; if the switch does wrap once they render, the row grows and the
-// observer asks again.
+// Unrendered children have no height and would read as stacked, so no verdict
+// until both have a size; if the switch wraps once they render, the row grows
+// and the observer asks again.
 function belowFirstLine(container, el) {
   const first = container.firstElementChild
   if (!first || first === el) return false
@@ -147,10 +132,8 @@ function belowFirstLine(container, el) {
   return box.height > 0 && firstBox.height > 0 && box.top >= firstBox.bottom - 1
 }
 
-// Would `el` fit at the end of the row's single line? Only when the row
-// doesn't wrap without it; then sums its items at their base sizes (a
-// growing item counts its flex basis) plus the gaps, the way the browser
-// decides where lines break.
+// Sums the items at their base sizes (a growing item counts its flex basis)
+// plus the gaps, the way the browser decides where lines break.
 function fitsOnFirstLine(container, el) {
   const items = [...container.children]
   if (items.length === 0) return true

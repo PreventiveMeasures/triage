@@ -36,9 +36,8 @@ const SEV_RINGS = {
   informational: ['#218bff', 2.8, 1.1],
 }
 
-// Canvas palettes per theme (see graphTheme), in JS so a frame needs no
-// getComputedStyle round-trip. The body-class observer below repaints on a
-// theme switch.
+// Canvas palettes per theme, in JS so a frame needs no getComputedStyle
+// round-trip.
 const LIGHT_THEME = {
   bg: GRAPH_BACKGROUNDS.light,
   grid: 'rgba(0, 0, 0, 0.04)',
@@ -87,10 +86,8 @@ const G2_THEMES = {
 const currentTheme = () => G2_THEMES[graphTheme()]
 
 const LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, monospace'
-// The base opacity of an edge.
 const EDGE_OPACITY = 0.22
 
-// Screen-space AABB overlap test shared by the label collision passes.
 const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 
 // Greedy label placement: highest `prio` first, dropping any candidate whose
@@ -122,11 +119,8 @@ function directed(e, na, nb) {
 // visibility predicate.
 const shown = () => true
 
-// Wire up the canvas: layout (deferred to the first resize so it gets real
-// dimensions), draw loop, hover / click hit-testing, pan / zoom and the zoom
-// readout. `refreshSidebar` rebuilds the selection card after a click;
-// `refreshTopPkgs` (optional) repaints the Packages list when a click changes
-// the solo'd package.
+// `refreshSidebar` rebuilds the selection card after a click; `refreshTopPkgs`
+// (optional) repaints the Packages list when a click changes the solo'd package.
 export function attachGraph2Interaction(container, graph, refreshSidebar, refreshTopPkgs) {
   // Callers pass the slot holding `<graph-layout>`; the canvas, overlays and
   // zoom controls live in its shadow root.
@@ -165,11 +159,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   let paintedFrame = null
   let paintBounds = null
 
-  // Layers and Dependencies are package-level layouts of bundle graphs, off
-  // while a package is focused (a file-level mode). The Graph layout shows
-  // packages when the Packages toggle is on and the graph qualifies
-  // (`canPackagesView`, so a toggle persisted from another bundle can't
-  // engage), and always for a graph of packages alone.
+  // Layers and Dependencies are package-level layouts, off while a package is
+  // focused. Graph needs `canPackagesView` too, so a Packages toggle persisted
+  // from another bundle can't engage.
   const layoutOn = (id) => graph.supportsLayers && graph2.bundleLayout === id && !graph2.focusedPkg
   const layersOn = () => layoutOn('layers')
   const dependenciesOn = () => layoutOn('dependencies')
@@ -261,15 +253,14 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     }
     // Package ids are names, which force-layout's default packageOf
     // clustering would mis-bucket: singleton groups disable its centroid pull.
-    if (pkgView) layoutCompact(getPkgGraph(), getPkgGraph().nodes.map((n) => n.pkg), { groupOf: (id) => id })
+    if (pkgView) layoutCompact(getPkgGraph(), nodes.map((n) => n.pkg), { groupOf: (id) => id })
     else if (focused) layoutCompact(fileGraph, fileGraph.files)
     else layoutSpiral(fileGraph, layoutW, layoutH)
     graph2.layoutCache = { files: graph.files, w: layoutW, h: layoutH, pos: new Map(nodes.map((n) => [n.file, { x: n.x, y: n.y }])), focused, pkgView }
   }
 
   // (k, tx, ty) fitting what's on screen into the viewport above one stats
-  // line. Pure: the wheel handler uses it for the min-zoom floor and the
-  // re-centering target.
+  // line. Pure, so the zoom handlers can take it as their floor.
   function computeFit() {
     const fitScale = (w, h, padShare, max) => {
       const pad = Math.max(20, Math.min(W, H) * padShare)
@@ -318,10 +309,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   }
 
   function fitToView() {
-    const fit = computeFit()
-    viewport.k = fit.k
-    viewport.tx = fit.tx
-    viewport.ty = fit.ty
+    Object.assign(viewport, computeFit())
   }
 
   function updateZoomLabel() {
@@ -358,7 +346,6 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     ctx.globalAlpha = 1
   }
 
-  // A radial glow from 0.6 r out to `haloR`, fading to transparent.
   function drawHalo(sx, sy, r, haloR, color, alpha) {
     const grad = ctx.createRadialGradient(sx, sy, r * 0.6, sx, sy, haloR)
     grad.addColorStop(0, color + alphaHex(alpha))
@@ -447,10 +434,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     }
   }
 
-  // Soft-dim predicate: a node renders at 0.1 opacity unless it passes every
-  // active filter — severity and mark color (any of its findings matching,
-  // as in the findings tab), the solo'd package, and the path filter (file
-  // path, package name or label containing the text).
+  // A node renders at 0.1 opacity unless it passes every active filter:
+  // severity and mark color (any of its findings matching, as in the findings
+  // tab), the solo'd package, and the path filter.
   function nodeIsDimmed(n) {
     const misses = (filter, values) => filter.size > 0 && !(values && [...filter].some((v) => values.has(v)))
     if (!graph.issuesHidden && (misses(graph2.selectedSeverities, n.severitySet) || misses(graph2.selectedColors, n.colorSet))) return true
@@ -462,7 +448,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     // Package nodes carry their member paths, lowercased, as `pathText`; the
     // label covers the `__own__` → "own source" naming gap.
     const matchesFile = n.pathText ? n.pathText.includes(q) : n.file.toLowerCase().includes(q)
-    return !matchesFile && !(n.pkg && n.pkg.toLowerCase().includes(q)) && !(n.label && n.label.toLowerCase().includes(q))
+    return !matchesFile && !n.pkg?.toLowerCase().includes(q) && !n.label?.toLowerCase().includes(q)
   }
 
   // The dot renderer's radius: hubs 1.4× members, growing with zoom up to a point.
@@ -903,8 +889,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     return best
   }
 
-  // A file's path in its package, its package, and its finding chips. Lit
-  // escapes the report's paths.
+  // Lit escapes the report's paths.
   function showTooltip(n, cx, cy) {
     if (!tooltip) return
     render(html`
@@ -942,8 +927,6 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     placeTooltip(cx, cy)
   }
 
-  // 12px below-right of the cursor, flipped at the stage's right and bottom
-  // edges, kept 4px inside its top-left.
   function placeTooltip(cx, cy) {
     const stageRect = stage.getBoundingClientRect()
     // Shown before measuring: a hidden tooltip has no layout.
@@ -959,7 +942,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     tooltip.style.left = `${tx}px`
     tooltip.style.top = `${ty}px`
   }
-  function hideTooltip() { if (tooltip) tooltip.classList.remove('show') }
+  function hideTooltip() { tooltip?.classList.remove('show') }
 
   // ── Pan / zoom / click ────────────────────────────────────────
   let dragging = false
@@ -1004,16 +987,14 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   const onMouseUp = (e) => {
     if (dragging && !dragMoved) {
       const hit = pickNode(...stagePoint(e))
-      if (selectsPackages()) {
+      const packages = selectsPackages()
+      if (packages) {
         // Toggle the package selection; empty space deselects.
         graph2.solo = hit && graph2.solo !== hit.pkg ? hit.pkg : null
         graph2.selected = null
-        refreshSidebar()
-        refreshTopPkgs?.()
-      } else {
-        graph2.selected = hit?.file ?? null
-        refreshSidebar()
-      }
+      } else graph2.selected = hit?.file ?? null
+      refreshSidebar()
+      if (packages) refreshTopPkgs?.()
       requestDraw()
     }
     dragging = false
@@ -1072,13 +1053,12 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   // but keeps the layout: relaying out on every drag of a window edge would
   // jitter the graph.
   resize()
-  const ro = new ResizeObserver(() => resize())
+  const ro = new ResizeObserver(resize)
   ro.observe(stage)
 
-  // Body-class changes: a fullscreen toggle lays out again for the new
-  // viewport (layout constants scale with the canvas) once the
-  // ResizeObserver reports, with a fallback for when the size ends up the
-  // same; any other change (a theme) repaints.
+  // A fullscreen toggle lays out again for the new viewport (layout constants
+  // scale with the canvas), with a fallback for when the size ends up the
+  // same; any other body-class change (a theme) repaints.
   const fsObserver = new MutationObserver((mutations) => {
     for (const m of mutations) {
       if ((m.oldValue || '').includes('report-fullscreen') !== document.body.classList.contains('report-fullscreen')) {
@@ -1087,7 +1067,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
         needsLayout = true
         needsFit = true
         graph2.layoutCache = null
-        setTimeout(() => resize(), 80)
+        setTimeout(resize, 80)
         return
       }
       requestDraw()
