@@ -170,9 +170,11 @@ async function fetchLocalAdvisories(query) {
   return res.json()
 }
 
-// The bundle's advisories in its scope, asked for once; `repoAdvisories`
-// (recheckBundleAdvisories) asks again, against its repositories too, the
-// results meanwhile kept.
+// The bundle's advisories in its scope, asked for once, with its packages'
+// repositories' advisories as the server last had them; `repoAdvisories`
+// (recheckBundleAdvisories) asks again, rechecking those repositories too,
+// the results meanwhile kept. The repositories GitHub didn't answer for
+// (`unchecked`) have their advisories as last known.
 export async function ensureBundleAdvisories(details, renderFn, repoAdvisories = false) {
   if (!details?.integrity || (!details.managedId && !hasConsent())) return
   const cache = advisoryCache(details), key = cacheKey(details)
@@ -186,7 +188,7 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
   let query = details.managedId ? new Map() : bundlePackageVersions(details, reasons.files(selected))
   if (!repoAdvisories) cache.set(key, { state: 'loading', query })
   try {
-    let json, skipped = []
+    let json, skipped = [], unchecked = []
     if (details.managedId) {
       // Fetch full descriptions only on an explicit repository recheck.
       const result = await fetchBundleAdvisories(details.managedId, undefined, selected, repoAdvisories, repoAdvisories)
@@ -196,10 +198,11 @@ export async function ensureBundleAdvisories(details, renderFn, repoAdvisories =
         : new Map(Object.entries(result.packages).map(([name, versions]) => [name, new Set(versions)]))
       json = result.advisories
       skipped = Array.isArray(result.skipped) ? result.skipped : []
+      unchecked = Array.isArray(result.unchecked) ? result.unchecked.filter(repo => typeof repo === 'string') : []
     } else {
       json = query.size > 0 ? await fetchLocalAdvisories(query) : {}
     }
-    cache.set(key, { state: 'ok', byPackage: groupAdvisories(json), query, skipped })
+    cache.set(key, { state: 'ok', byPackage: groupAdvisories(json), query, skipped, unchecked })
   } catch (err) {
     const reason = err?.message ?? 'fetch-failed'
     cache.set(key, repoAdvisories && ![401, 403, 404].includes(err?.status)
@@ -311,6 +314,21 @@ function renderNoAdvisories(details, entry) {
   return html`No advisories for the ${count} ${entry.skipped.length > 0 ? 'audited ' : ''}${count === 1 ? 'package' : 'packages'} in ${advisoryScope(details).selected ? 'this scope' : 'this bundle'}.`
 }
 
+// Repositories named at most before the rest are counted.
+const UNCHECKED_NAMED = 5
+
+// The repositories GitHub didn't answer for: their advisories as last known,
+// none where none ever were.
+function renderUnchecked(unchecked) {
+  const named = unchecked.slice(0, UNCHECKED_NAMED)
+  const more = unchecked.length - named.length
+  return html`<div class="bundle-advisories-empty bundle-advisories-unchecked" role="status">
+    GitHub didn’t answer for ${unchecked.length === 1 ? 'the repository' : `${unchecked.length} repositories`}
+    ${named.map((repo, i) => html`${i > 0 ? ', ' : ''}<span class="mono">${repo}</span>`)}${more > 0 ? ` and ${more} more` : ''}:
+    ${unchecked.length === 1 ? 'its' : 'their'} last known advisories are shown.
+  </div>`
+}
+
 function renderAdvisoriesBody(details, entry) {
   if (!details) return html`<div class="bundle-advisories-empty">Bundle not loaded yet.</div>`
   if (details.kind !== 'stasis' || (!details.managedId && !details.bundle)) {
@@ -328,13 +346,15 @@ function renderAdvisoriesBody(details, entry) {
   }
   const empty = entry.byPackage.size === 0
     ? html`<div class="bundle-advisories-empty"><span>${renderNoAdvisories(details, entry)}</span></div>` : nothing
-  if (entry.byPackage.size === 0 && entry.skipped.length === 0 && !entry.repositoryError) return empty
+  const { unchecked } = entry
+  if (entry.byPackage.size === 0 && entry.skipped.length === 0 && unchecked.length === 0 && !entry.repositoryError) return empty
   const worst = list => Math.min(...list.map((a) => severityRank(a.severity)))
   const sections = [...entry.byPackage.entries()].toSorted(([na, la], [nb, lb]) => worst(la) - worst(lb) || na.localeCompare(nb))
   return html`${empty}<div class="bundle-advisories">
     ${entry.repositoryError ? html`<div class="bundle-advisories-empty is-error" role="alert">
       Repository recheck failed: ${entry.repositoryError}. Previous results are shown.
     </div>` : nothing}
+    ${unchecked.length > 0 ? renderUnchecked(unchecked) : nothing}
     ${entry.skipped.length > 0 ? html`<section class="bundle-advisories-skipped" aria-label="Dependencies not audited">
       <h3>Not audited</h3>
       <ul>${entry.skipped.map(pkg => html`<li><span class="mono">${packageKey(pkg)}@${pkg.version}</span>: ${pkg.because}</li>`)}</ul>

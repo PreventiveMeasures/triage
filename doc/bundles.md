@@ -328,13 +328,14 @@ The bundle view's **Advisories** tab audits the bundle's dependencies:
 - The audit can be limited to the packages one of the bundle's reasons recorded (`?reason=`), or to those one of its entry points reaches through its imports instead (`?entry=`).
   Entry points are offered, here and in the Treemap, the Graph and Scans, only where some reason records more than one of them; a bundle recording no reasons counts as one.
 - Composer dev versions, git or unknown-source crates and unsupported ecosystems are listed as skipped and never sent upstream.
-- **Recheck against repositories** also asks GitHub for maintainer-published advisories, as `stasis audit --repo-advisories` does.
+- Maintainer-published advisories of the repositories the packages name are shown as last known, without waiting on GitHub: a listing not known yet counts as none, and stale or unknown listings are fetched in the background for the next view.
+- **Recheck against repositories** asks GitHub for those listings first, waiting up to 15 seconds, and looks up the repository of packages that name none, as `stasis audit --repo-advisories` does; repositories it couldn't recheck in time are named, their last known advisories shown.
 - View and triage users need bundle access and the team's `security` permission; `dependencies` is not required.
   `?team=<id>` limits the grant to one team.
 - Credentials go only to GitHub, never to npm, OSV or other registries.
   GitHub requests use the viewer's stored token; public links and viewers without a usable token, or whose token gets a `401`, read anonymously.
 - An npm-only audit contacts only npm and OSV.
-- Repository advisory listings are cached for 90 minutes and shared across viewers, since only public repositories publish them.
+- Repository advisory listings are kept for good and shared across viewers, since only public repositories publish them, and rechecked in the background once 90 minutes old.
 - Which npm packages npm answers for anonymously is cached for a month and shared across viewers; only public names are kept.
 - Failures return `502 upstream-unavailable`, without source contents or findings; an oversized package inventory returns `413` before upstream is contacted.
 

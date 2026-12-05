@@ -99,7 +99,7 @@ export function auditCache(cacheDir: string | null | undefined, db: UpstreamCach
 // Only listings and public names are kept: upstream's other records (npm
 // version documents, registries' repository lookups) read as misses and are
 // not written.
-const LISTINGS = 'github/advisories'
+export const LISTINGS = 'github/advisories'
 const PUBLIC_NAMES = 'npm/public'
 const PUBLIC_REPOS = 'github/public'
 const CACHED_TYPES = new Set([LISTINGS, PUBLIC_NAMES, PUBLIC_REPOS])
