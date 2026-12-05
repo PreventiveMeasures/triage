@@ -1,7 +1,6 @@
 /* Prism token palette, unscoped so each consumer adopts it where its markup
-   lives (view.css for the light DOM, finding-card and code dialogs in their
-   shadow roots); `.token` only comes from Prism. The `--code-*` colors are
-   theme.css's and cross shadow boundaries. Keyed off the kind (`token X`). */
+   lives (light DOM or shadow root); `.token` only comes from Prism. The
+   `--code-*` colors are theme.css's and cross shadow boundaries. */
 .token.comment,
 .token.prolog,
 .token.cdata { color: var(--code-comment); font-style: italic; }
@@ -36,9 +35,8 @@
 .token.inserted { color: var(--code-inserted); }
 .token.italic { font-style: italic; }
 .token.bold { font-weight: bold; }
-/* A control character shown as a box (view/control-chars.js): its label
-   small on the baseline, with no line height of its own so the gutters' line
-   math holds; unselectable so a copy leaves it out. */
+/* A control character shown as a box: no line height of its own so the
+   gutters' line math holds; unselectable so a copy leaves it out. */
 .code-control {
   padding: 0 .3em;
   margin: 0 .1em;
@@ -53,8 +51,7 @@
   white-space: nowrap;
   user-select: none;
 }
-/* A letter out of place in a word of another script (view/control-chars.js),
-   left as it is and marked. */
+/* A letter out of place in a word of another script, left as it is and marked. */
 .code-look-alike {
   background: rgb(from var(--warning) r g b / .14);
   text-decoration: underline wavy var(--warning);

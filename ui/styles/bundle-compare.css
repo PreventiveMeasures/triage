@@ -1,6 +1,5 @@
-/* <bundle-compare> (view/bundle-compare.js) renders into light DOM so its file
-   rows reach the document's [data-bundle-view-source] delegate. Git-style
-   colors: added / grew green, removed / shrank red, changed amber. */
+/* <bundle-compare> renders into light DOM so its file rows reach the
+   document's [data-bundle-view-source] delegate. */
 
 .bundles-slide-body > bundle-compare, npm-review > bundle-compare, .bundle-compare {
   display: flex;
@@ -18,8 +17,6 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* Picker row — the bundle compared with → the open one, each a searchable
-   bundle selector. */
 .bundle-compare-picker {
   display: flex;
   align-items: center;
@@ -43,17 +40,14 @@
   color: var(--muted);
 }
 .bundle-compare-select-wrap bundle-selector { flex: 1; min-width: 0; }
-/* A package's versions: each select fits the longest it lists (its
-   characters at the select's size, with room for its icon and chevron), not
-   the row. */
+/* A package's versions: each select fits the longest it lists (~.43rem a
+   character, plus room for its icon and chevron), not the row. */
 .bundle-compare-picker.is-versions {
   & .bundle-compare-select-wrap { flex: 0 1 auto; }
   & bundle-selector { flex: 0 1 auto; width: calc(var(--compare-select-chars) * .43rem + 4rem); }
 }
-/* Scope selector — at the right end of the picker row. */
 .bundle-compare-picker > bundle-scope-selector { margin-left: auto; }
-/* Clear button — a square as tall as the swap button, the glyph centered
-   in it so the button and its hover sit level with the selector. */
+/* As tall as the swap button, so it and its hover sit level with the selector. */
 .bundle-compare-clear {
   flex-shrink: 0;
   display: grid;
@@ -68,8 +62,6 @@
   font: 500 1rem/1 ui-monospace, monospace;
 }
 .bundle-compare-clear:hover { background: var(--surface-active); color: var(--text); }
-/* Swap button — set a little apart from the clear button. Trades A and B
-   and navigates to the other bundle. */
 .bundle-compare-swap {
   display: inline-flex;
   align-items: center;
@@ -87,8 +79,6 @@
 }
 .bundle-compare-swap-icon { font-size: .95rem; line-height: 1; }
 
-/* Summary band — file + size metrics and the bucket chips, then the
-   mode tabs, which stay at the right while the stats wrap. */
 .bundle-compare-summary {
   display: flex;
   align-items: flex-start;
@@ -119,7 +109,6 @@
 .bundle-compare-metric-value { color: var(--text); }
 .bundle-compare-metric-delta { font-weight: 600; color: var(--muted); }
 .bundle-compare-pct { font-weight: 500; color: var(--muted); }
-/* The file count and the chips that break it down, read as one. */
 .bundle-compare-files {
   display: inline-flex;
   align-items: center;
@@ -147,7 +136,6 @@
 }
 .bundle-compare-chip.unchanged { color: var(--muted); background: rgb(from var(--muted) r g b / .14); }
 
-/* Scrolling body — caption + package/file diff sections. */
 .bundle-compare-body {
   flex: 1;
   min-height: 0;
@@ -169,10 +157,7 @@
 }
 
 .bundle-compare-section { margin-bottom: 1rem; }
-/* A source's warning on the files the open one adds or changes, spaced as a
-   section over Files. */
 .bundle-compare-body > .npm-readability-warning { margin-bottom: 1rem; }
-/* The last block ends at the pane's own inset, no section's margin under it. */
 .bundle-compare-body > :last-child { margin-bottom: 0; }
 .bundle-compare-section-head {
   margin: 0 0 .4rem;
@@ -182,10 +167,9 @@
   letter-spacing: .05em;
   color: var(--muted);
 }
-/* Removed | Added | Changed lanes; Files' match Packages' where they can so
-   the columns line up (`--compare-lanes`, `data-lanes`, each card's
-   `--compare-lane`). Side by side once each has ~400px (Changed ~500px);
-   three lanes in between put Changed under the other two; then they stack. */
+/* Removed | Added | Changed lanes, Files' lined up with Packages' where they
+   can (`--compare-lanes`, each card's `--compare-lane`). Side by side once each
+   has ~400px (Changed ~500px); in between, Changed goes under the other two. */
 .bundle-compare-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -227,8 +211,6 @@
   max-height: max(5.5 * var(--compare-row),
     round(down, 100cqh - var(--compare-fill-around, 8.25rem) - var(--compare-row) / 2, var(--compare-row)) + var(--compare-row) / 2);
 }
-/* Sections that open on demand (Files, Import resolutions), the heading
-   the disclosure. */
 .bundle-compare-collapsible > summary {
   display: flex;
   align-items: center;
@@ -261,7 +243,6 @@
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
-/* The shared root the file rows leave out, after the Files count. */
 .bundle-compare-section-note {
   min-width: 0;
   overflow: hidden;
@@ -339,7 +320,6 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
   white-space: nowrap;
 }
 .bundle-compare-row-path.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* A package version's file rows, as its Files list's: its type's icon. */
 .bundle-compare-row > .source-file-icon { flex-shrink: 0; width: 13px; height: 13px; margin-right: -.2rem; }
 .bundle-compare-pkg-dot {
   width: 8px;
@@ -360,8 +340,7 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
 :is(.bundle-compare-metric-delta, .bundle-compare-row-delta).up { color: var(--green); }
 :is(.bundle-compare-metric-delta, .bundle-compare-row-delta).down { color: var(--critical); }
 
-/* Import resolutions: File | Import | Before | After | Conditions, one
-   ellipsized line each; a card each for removed, added and repointed. */
+/* Import resolutions: File | Import | Before | After | Conditions. */
 .bundle-compare-resolutions + .bundle-compare-resolutions { margin-top: .5rem; }
 .bundle-compare-resolutions table {
   width: 100%;
@@ -401,11 +380,9 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
 .bundle-compare-resolution-context { color: var(--muted); font-size: .68rem; }
 .bundle-compare-resolution-before { color: var(--critical); }
 .bundle-compare-resolution-after { color: var(--green); }
-/* The side a removed or added resolution has none on. */
 .bundle-compare-resolution-none { color: var(--muted); }
 
-/* Dependency updates' `old → new`, right of the name like the size columns;
-   mono and tabular so versions line up. The row carries the color. */
+/* Dependency updates' `old → new`, mono and tabular so versions line up. */
 .bundle-compare-ver {
   flex-shrink: 0;
   display: inline-flex;
@@ -444,7 +421,6 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
   color: var(--muted);
 }
 
-/* Empty / placeholder / identical states share the centered look. */
 .bundle-compare-empty,
 .bundle-compare-identical {
   padding: 1.5rem;
@@ -460,7 +436,6 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
 }
 .bundle-compare-identical { color: var(--green); }
 
-/* Overview | Code — the summary row's mode tabs, at its right end. */
 .bundle-compare-modes {
   flex: none;
   display: inline-flex;
@@ -478,18 +453,14 @@ button.bundle-compare-row-link:hover { background: var(--surface-active); }
 }
 
 /* ── Diff mode ──────────────────────────────────────────────────────
-   Every changed file's diff in one list (bundle-compare-all.js) beside
-   Code's rail, each head sticky over its diff. */
+   Every changed file's diff in one list, each head sticky over its diff. */
 bundle-compare-all { min-width: 0; background: var(--bg); }
 .bundle-compare-all-title { flex-shrink: 0; font-size: .78rem; font-weight: 600; }
-/* How a file reads, in its head: as it reads now, after how it read where
-   that differs. */
 .bundle-compare-code-readability {
   display: inline-flex; flex-shrink: 0; align-items: center; gap: .25rem;
   color: var(--muted); font-size: .7rem;
 }
 .bundle-compare-all-file + .bundle-compare-all-file { margin-top: .75rem; }
-/* Past the files drawn so far (bundle-compare-all.js FILE_BATCH), the rest on asking. */
 .bundle-compare-all-more { display: block; margin: .75rem auto; }
 /* Glass, as the app's other chrome over moving content. */
 .bundle-compare-all-file-head {
@@ -560,8 +531,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     font-size: .75rem;
   }
 }
-/* Code mode's hits (bundle-compare-code.js _renderSearch): a line's sign
-   between its number and its text, as its diff signs it. */
 .bundle-compare-search-sign {
   flex: none;
   width: 1ch;
@@ -572,8 +541,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   &.add { color: var(--green); }
   &.del { color: var(--critical); }
 }
-/* Under a file whose diff is too large to have found unasked, that its
-   removed lines aren't searched. */
 .bundle-compare-search-note {
   margin: 0;
   padding: .1rem .35rem .2rem .6rem;
@@ -581,8 +548,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-size: .66rem;
   font-style: italic;
 }
-/* The row a hit opened, ringed a moment as the list scrolls to it, clear of
-   the Diff view's sticky file head where it is scrolled to the top. */
+/* The row a search hit opened flashes; the scroll margin keeps it clear of the
+   Diff view's sticky file head. */
 .bundle-compare-diff-table > .diff-row.is-sought { animation: link-target-flash 1.6s ease-out; }
 .bundle-compare-all-file .diff-row { scroll-margin-top: 2.5rem; }
 @media (prefers-reduced-motion: reduce) {
@@ -593,7 +560,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   flex-wrap: wrap;
   gap: .3rem;
 }
-/* Kind filters read as the summary's chips; a hidden kind fades. */
 .bundle-compare-code-kind {
   padding: .1rem .4rem;
   border: 0;
@@ -612,7 +578,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* Tree rows: a status letter at the right, removed names struck through. */
 .bundle-compare-code-letter {
   flex: none;
   width: 1rem;
@@ -626,10 +591,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   /* A rename with its contents as they were. */
   &.renamed.pure { color: var(--info); }
 }
-/* A rename's changed part, `{old → new}`: the old red, the new green. */
 .bundle-compare-rename-from { color: var(--critical); }
 .bundle-compare-rename-to { color: var(--green); }
-/* A renamed file's old name, as much of it as changed, after the new. */
 .bundle-compare-code-name.renamed { flex: 0 1 auto; }
 /* Tags in a file's head and tree. */
 :is(.bundle-compare-code-entry, .bundle-compare-code-install, .bundle-compare-code-meta, .npm-runs-code, .npm-exfiltration,
@@ -638,18 +601,16 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   color: var(--text); border-radius: var(--ui-radius, 3px);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .62rem; font-weight: 600; line-height: 1.45;
 }
-/* A file a bundle or package starts from; a license file, in grey. */
+/* A file a bundle or package starts from, or a license file. */
 .bundle-compare-code-entry {
   background: color-mix(in srgb, var(--accent) 18%, var(--bg));
   border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--border));
 
   &.is-license { background: color-mix(in srgb, var(--muted) 14%, var(--bg)); border-color: var(--border); }
 }
-/* Warning tags: package.json install scripts (in its head and tree, and the
-   Overview), a stasis bundle's file changes (format, execute bit, entry
-   point), what a file's code can run (file-runs-code.js), exfiltration hosts
-   (file-hosts.js), and hosts new since the compared version
-   (npm-overview.js npmNewHostTag). What a file no longer is, struck through. */
+/* Warning tags: install scripts, a stasis bundle's file changes, what a file's
+   code can run, exfiltration hosts and hosts new since the compared version.
+   `.is-dropped`: what a file no longer is. */
 :is(.bundle-compare-code-install, .bundle-compare-code-meta, .npm-runs-code, .npm-exfiltration, .npm-new-host, .npm-install-script-name) {
   background: color-mix(in srgb, var(--high) 22%, var(--bg));
   border: 1px solid var(--high);
@@ -664,8 +625,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 /* An install script's name in the Overview, a little larger: what runs on
    install is what to read first. */
 .npm-install-script-name { padding: 0 .35rem; font-size: .66rem; }
-/* A file that can be hard to review by reading it, tagged in the tree as in its
-   head, as is what it is beyond that (a large code file, one obfuscated). */
+/* A file's encoding and flag tags (large, obfuscated), in the tree as in its head. */
 .bundle-code-tree-link > :is(.npm-encoding-tag, .npm-flag-tag) { flex: none; padding: 0 .25rem; font-size: .56rem; }
 .bundle-compare-code-oldname {
   flex: 1 1 auto;
@@ -687,7 +647,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-variant-numeric: tabular-nums;
 }
 
-/* File bar: status pill, path, line counts, sizes, change steps, layout. */
 .bundle-compare-code-pill {
   flex: none;
   padding: .05rem .4rem;
@@ -711,9 +670,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 }
 /* An added file's head counts no lines removed: its −0 unseen, keeping its room. */
 .bundle-code-main-bar:has(> .bundle-compare-code-pill.added) > .bundle-compare-code-counts > .del { visibility: hidden; }
-/* A file's lines added / removed in the tree, before its letter: `=` for a
-   pure rename, `≈` for changes the settings set aside; an empty count keeps
-   its room so the counts line up. */
+/* A file's lines added / removed in the tree; an empty count keeps its room
+   so the counts line up. */
 .bundle-compare-code-line-counts {
   flex: none;
   display: inline-flex;
@@ -752,14 +710,13 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   &[aria-disabled='true'] { opacity: .45; background: transparent; color: var(--muted); }
   &[hidden] { display: none; }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  /* Pretty-printing: busy while its copies are asked for; red where that failed. */
+  /* Pretty-printing: pending and failed. */
   &.is-loading { opacity: .55; cursor: default; }
   &.is-error { color: var(--critical); }
   /* JSON's third state, folded: its braces drawn closer together. */
   &.is-folded > svg { transform: scaleX(.7); }
 }
-/* What the diff hides: Hide:, then a named switch each (mode-switch), in a
-   frame as tall as the toggles, wrapping in a narrow pane. */
+/* The Hide: switches, framed as tall as the toggles. */
 .bundle-compare-code-hide {
   flex: 0 1 auto;
   display: inline-flex;
@@ -786,8 +743,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   .bundle-compare-code-pill { display: none; }
 }
 
-/* The diff: a row per line, number columns sticky while the code scrolls
-   sideways; unwrapped, the table is as wide as its widest line. */
 .bundle-compare-diff {
   flex: 1;
   min-height: 0;
@@ -852,7 +807,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   color: var(--muted);
   user-select: none;
 }
-/* Lines always wrap. */
 .diff-code {
   flex: 1;
   min-width: 0;
@@ -875,8 +829,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   & .diff-sign { color: var(--critical); }
   & .diff-word { background: var(--diff-del-word); }
 }
-/* A block differing in renamed names alone, marked rather than hidden: drawn
-   faint, its changed names still marked. */
+/* A block differing only in renamed names, shown faint rather than hidden. */
 .diff-row.renamed { opacity: .55; }
 .diff-word {
   color: inherit;
@@ -914,8 +867,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   & .diff-half { gap: .35rem; padding: .3rem .6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   & strong { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 }
-/* A fold of unchanged lines: expand controls in the gutter, the count
-   beside them, both kept in view while the code scrolls sideways. */
+/* A fold of unchanged lines; its controls and count stay in view while the
+   code scrolls sideways. */
 .diff-fold {
   align-items: center;
   min-height: 1.75rem;
@@ -955,8 +908,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   padding: 0 .75rem;
   white-space: nowrap;
 }
-/* Lines of types alone between a file's lines that run, set aside: said
-   across the diff as a file changed in types alone is. */
+/* Type-only lines set aside, noted across the diff. */
 .diff-types {
   flex-wrap: wrap;
   align-items: center;
@@ -978,8 +930,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   position: sticky;
   left: 0;
 }
-/* Why a diff with renamed names hidden shows them after all, or what they
-   may change hidden; its action a link in its text. */
+/* A note on hidden renamed names, its action a link in its text. */
 .bundle-compare-code-note {
   margin: 0;
   padding: .5rem .75rem;
@@ -1029,8 +980,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 .bundle-compare-code-pill.repointed,
 .bundle-compare-code-kind.repointed[aria-pressed='true'] { background: rgb(from var(--accent) r g b / .14); }
 
-/* Over package.json's diff, its dependencies' changes as chips tinted by
-   group (removed struck through), each range beside its name. */
+/* Over package.json's diff, its dependencies' changes as chips tinted by group. */
 .bundle-compare-code-deps {
   margin: .75rem;
   padding: .55rem .7rem;
@@ -1043,7 +993,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     color: var(--muted);
     font-size: .66rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
     & span { font-weight: 500; letter-spacing: 0; text-transform: none; }
-    /* How many call for a look, by what (npm-dependency-checks.js). */
+    /* How many call for a look. */
     & .bundle-compare-code-deps-flagged { color: color-mix(in srgb, var(--high) 60%, var(--text)); }
   }
   & ul { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
@@ -1072,8 +1022,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 
   & b { color: color-mix(in srgb, var(--dep) 75%, var(--text)); font-weight: 600; }
 }
-/* Repointed imports of the open file, over its diff: specifier, old and
-   new target, and the importing line. */
+/* Repointed imports of the open file, over its diff. */
 .bundle-compare-code-repointed {
   margin: .75rem;
   padding: .55rem .7rem;
@@ -1137,7 +1086,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   & .diff-num { background: transparent; }
   & code { flex: 1; padding-right: .5rem; white-space: pre; }
 }
-/* An Overview resolution's importer opens it in the Code view. */
 .bundle-compare-resolution-parent {
   flex: 1;
   min-width: 0;

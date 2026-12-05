@@ -6,8 +6,6 @@
   container-type: inline-size;
   animation: welcome-reveal .14s ease-out;
 
-  /* The full surface accepts drops; only the browse button opens the
-     picker, leaving the surrounding space available for window dragging. */
   &.hidden, &[hidden] { display: none; }
   &.hover .drop-import {
     background: rgb(from var(--accent) r g b / .1);
@@ -64,8 +62,8 @@
   color: var(--muted);
 }
 
-/* Welcome copy and instructions are interface chrome, including the
-   login prompt's alternative-mode label. Keep report content selectable. */
+/* Welcome copy and instructions are interface chrome; report content stays
+   selectable. */
 .drop-prompt,
 .managed-login,
 .managed-landing-hero,
@@ -169,9 +167,7 @@
   & .drop-prompt-intro { max-width: 52rem; }
 }
 
-/* All teams' progress, set in the heading as figures, not buttons: a kind
-   each, its name over its done of its total and those still open, over its
-   meter; one under another where narrow. */
+/* All teams' progress in the heading: figures, not buttons, so selectable. */
 .managed-progress-totals {
   display: grid; grid-template-columns: repeat(3, minmax(0, 15rem)); gap: 1.25rem 2.5rem;
   margin-top: 1.75rem;
@@ -192,7 +188,6 @@
   & .managed-progress-meter { flex-basis: 100%; height: 6px; }
 }
 
-/* Its done, large, of its total, smaller, both muted but the done. */
 .managed-progress-value {
   color: var(--muted);
   font-size: .8125rem; font-weight: 500; white-space: nowrap;
@@ -208,9 +203,8 @@
   .managed-progress-totals { grid-template-columns: minmax(0, 20rem); }
 }
 
-/* A kind's meter: its share done, in the color done is in its source,
-   triage's Fixed (toolbar.css) for findings, GitHub's closed and merged
-   for issues and pull requests, over a track a lighter step of it. */
+/* Filled in the color its source gives done: GitHub's closed and merged for
+   issues and pull requests, triage's Fixed (toolbar.css) for findings. */
 .managed-progress-meter {
   --fill: var(--purple);
 
@@ -234,7 +228,6 @@
 
 .managed-team-list { display: grid; gap: .5rem; }
 
-/* The landing's cards: a team, a managed page, a workspace. */
 .managed-team-card,
 .managed-content-card,
 .landing-workspace {
@@ -249,8 +242,8 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
-/* A team's, while its main button is hovered, lit more faintly than those:
-   half way to their background, its border a third of the way to theirs. */
+/* A team card while its main button is hovered: lit more faintly than the
+   other cards' hover. */
 .managed-team-card:has(.managed-team-findings:hover) {
   background: color-mix(in srgb, var(--surface-active) 50%, var(--surface));
   border-color: color-mix(in srgb, var(--muted) 35%, var(--border));
@@ -286,12 +279,12 @@
 
 .managed-team-name { overflow-wrap: anywhere; font-size: .9375rem; font-weight: 600; }
 
-/* Its links but its main button sit above that button's reach. */
+/* Above the main button's card-wide ::after, so they stay clickable. */
 .managed-team-repositories,
 .managed-team-links { position: relative; z-index: 1; }
 
-/* Under its name, as text; hovered, a button, its padding and border there
-   all along, its margins taking them back, so nothing moves. */
+/* Reads as text until hovered: its padding and border are there all along,
+   taken back by negative margins, so nothing moves. */
 .managed-team-repositories {
   display: inline-flex; align-items: center; gap: .35rem;
   max-width: calc(100% + .75rem + 2px);
@@ -309,10 +302,8 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
-/* Its other links, a tab of the team each: its lists, counting theirs, then
-   its tools, each pair a column. A column reaches into the card's padding,
-   so the card is no taller for it; all are as wide, as are its main
-   buttons, so they line up card to card. */
+/* A column of links reaches into the card's padding, so the card is no taller
+   for it; columns and main buttons are as wide on every card, so they line up. */
 .managed-team-links { display: flex; align-items: center; gap: .5rem; }
 
 .managed-team-stack {
@@ -321,7 +312,6 @@
   margin-block: -.375rem;
 }
 
-/* Its buttons: its other links and its main one, counting in a pill. */
 .managed-team-link,
 .managed-team-findings {
   color: var(--text);
@@ -343,7 +333,6 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
-/* Its other links, muted till hovered. */
 .managed-team-link {
   display: flex; align-items: center; gap: .375rem;
   color: var(--muted);
@@ -357,14 +346,9 @@
   & .n { min-width: 1.125rem; margin-left: auto; padding: .125rem .35rem; font-size: .625rem; text-align: center; }
 }
 
-/* Its main button, its findings, at its end, set apart from its other
-   links: opened from anywhere on the card but those. As wide on every card,
-   its progress where it was read: its findings' under its name, its issues'
-   after its name and count, its pull requests' under those, where they are
-   on every card but one counting into the tens of thousands; the room they
-   leave before the chevron at its end. As tall as the card's content and
-   its links' columns, reaching as they do into its padding, so the card is
-   no taller for it. */
+/* A team's main button: its ::after opens it from anywhere on the card but its
+   links. As wide on every card so its progress lines up; reaches into the
+   card's padding, as the link columns do, so the card is no taller for it. */
 .managed-team-findings {
   display: grid; grid-template-columns: auto minmax(3.25rem, auto) auto 1fr auto; align-content: center; align-items: center; gap: 0 .45rem;
   flex-shrink: 0; align-self: stretch;
@@ -379,19 +363,14 @@
   & > .n { justify-self: start; padding: .2rem .45rem; font-size: .6875rem; }
   & > svg { grid-area: 1 / 5 / span 2; color: var(--muted); }
   & > [data-kind='issues'] { grid-area: 1 / 3; }
-  /* Its second line apart by their margin, not a gap, so a button of none
-     centers its name as before. */
+  /* The second line is spaced by margin, not a gap, so a button without one
+     still centers its name. */
   & > [data-kind='findings'] { grid-area: 2 / 1 / auto / span 2; justify-self: start; margin-top: .4375rem; }
   & > [data-kind='pulls'] { grid-area: 2 / 3; margin-top: .4375rem; }
-  /* The issues' over the pull requests', their meters and numbers in line,
-     their column as narrow as its button leaves it: their meters narrower,
-     not the button wider, where their numbers and its count are wide. */
+  /* Wide numbers narrow the meters rather than widen the button. */
   & > :is([data-kind='issues'], [data-kind='pulls']) { min-width: 0; }
 }
 
-/* A kind's progress: its icon, its meter and its done of its total, its
-   icon and meter about as wide as its button's name over them, its meter
-   narrower where its numbers are too wide for it. */
 .managed-progress-item {
   display: inline-flex; align-items: center; gap: .3125rem;
   color: var(--muted);
@@ -401,8 +380,7 @@
   & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 }
 
-/* Too narrow for its other links beside it, a card sets them in a row of
-   their own under its name, its main button staying at its end. */
+/* Narrow: a card's links wrap to a row of their own under its name. */
 @container (width < 820px) {
   .managed-team-card { flex-wrap: wrap; row-gap: .625rem; }
   .managed-team-findings { flex: 1 1 15rem; width: auto; max-width: 20rem; }
@@ -614,9 +592,8 @@ body:is(.theme-green, .theme-pink) .managed-content-card .managed-content-icon {
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 }
 
-/* Explicit five / two / one-column layouts keep the format groups
-   together even with a collapsed sidebar or a narrow split preview. The
-   five columns are weighed by their widest rows, so none wraps at the
+/* Explicit five / two / one-column layouts keep the format groups together.
+   The five columns are weighed by their widest rows, so none wraps at the
    prompt's full width. */
 .drop-supported {
   display: grid;

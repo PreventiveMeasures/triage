@@ -1,4 +1,3 @@
-/* Review controls decorate the shared comparison layout, a version's or a pull request's (pull-dependency-review.js). */
 :is(npm-review, pull-dependency-review) {
   position: relative;
   display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
@@ -20,7 +19,6 @@ pull-dependency-review .npm-review-toolbar-group > .team-deps-count { padding-ri
 .pull-review-package-version { flex: 0 1 auto; color: var(--muted); font-weight: 400; font-size: .7rem; }
 .pull-review-package .npm-review-badge { flex: none; padding: 0 .3rem; }
 .pull-review-package .bundle-compare-code-dir-count { min-width: 2.4rem; text-align: right; }
-/* The files of the one shown, a level in. */
 .pull-review-package > details > .bundle-code-tree.root { margin-left: 14px; padding-left: 2px; border-left: 1px solid var(--border); }
 .pull-review-package-note { margin: .2rem 0 .35rem 1.2rem; color: var(--muted); font-size: .72rem; }
 .pull-review-finals { display: flex; flex-direction: column; gap: .7rem; list-style: none; margin: 0; padding: 0; }
@@ -112,7 +110,6 @@ npm-review .npm-review-progress-block button { min-height: 0; padding: 0; line-h
   }
 .dependency-review-patched { padding: 0 .3rem; cursor: default; }
 .npm-review-badge { display: inline-flex; padding: .1rem .4rem; cursor: default; }
-/* The toolbar's badge, a published review's copy button left of it. */
 .npm-review-status { display: inline-flex; align-items: center; gap: .25rem; }
 .npm-review-status dependency-review-copy { display: inline-flex; }
 .npm-review-status dependency-review-copy:empty { display: none; }
@@ -202,9 +199,8 @@ npm-review .npm-review-progress-block button { min-height: 0; padding: 0; line-h
   }
 .npm-review-close { position: absolute; top: 6px; right: 6px; z-index: 1; }
 /* WCO: the panel reaches the top-right corner, under the Windows / Linux
-   window controls; drop its content below that strip as
-   `.kanban-detail-side` does (findings.css explains the clamp). The close
-   button, placed from the padding box's edge, takes the same inset. */
+   window controls: its content and absolute close button drop below that strip
+   as `.kanban-detail-side` does (findings.css explains the clamp). */
 /* stylelint-disable media-feature-name-value-no-unknown, length-zero-no-unit */
 @media (display-mode: window-controls-overlay) {
   :is(npm-review, pull-dependency-review) .npm-review-dialog {
@@ -276,8 +272,6 @@ npm-review .npm-review-coverage button { min-height: 0; margin-left: .35rem; pad
   container-type: inline-size; container-name: review-list;
 }
 .dependency-review-list > p { color: var(--muted); margin: .4rem 0 1.6rem; }
-/* A team's, under its Dependencies tab's header: as wide as the tab, its
-   rows from the top. */
 .dependency-review-list.is-team {
   max-width: none; padding: 0;
   & > ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
@@ -297,10 +291,7 @@ npm-review .npm-review-coverage button { min-height: 0; margin-left: .35rem; pad
   }
 .dependency-review-section ol { list-style: none; }
 .dependency-review-section > .npm-review-muted { margin: 0; padding: .4rem .5rem .25rem; line-height: 1.5; }
-/* A review a line, in the list's shared columns: what it is of, verdict,
-   how much was checked, who (a team's), teams and notes, when, actions
-   (room for the most buttons a row has, so columns line up); details open
-   under it. */
+/* The actions column has room for the most buttons a row has, so columns line up. */
 .dependency-review-row { border-bottom: 1px solid var(--border); font-size: .78rem; }
 .dependency-review-row:hover, .dependency-review-row.is-expanded { background: var(--surface); }
 .dependency-review-row-main {
@@ -319,7 +310,6 @@ npm-review .npm-review-coverage button { min-height: 0; margin-left: .35rem; pad
   font: .78rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text); text-decoration: none;
 }
 .dependency-review-title > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Its ecosystem's icon, as the Code views' trees draw it. */
 .dependency-review-title > svg { flex: none; align-self: center; overflow: visible; }
 .dependency-review-title > span:last-child { flex: none; max-width: 60%; }
 .dependency-review-title span { color: var(--muted); }
@@ -381,8 +371,6 @@ dependency-review-copy svg, .dependency-review-discard svg { width: .95rem; heig
 .dependency-review-entries .npm-review-verdict { font-size: .68rem; white-space: nowrap; }
 .dependency-review-row .npm-review-note { margin: 0; color: var(--text); font-size: .72rem; line-height: 1.5; }
 .dependency-review-final-note .npm-review-note { font-size: .78rem; }
-/* Narrower, its teams and notes left to its details; narrower still, two
-   lines: what it is of over its verdict, who and when. */
 @container review-list (width <= 860px) {
   .dependency-review-row-main {
     grid-template-areas: 'title result coverage date actions';

@@ -1,6 +1,4 @@
-/* An advisory's row (advisory-parts.js advisoryRow) in the bundle
-   Advisories tab, the npm Overview and Compare's advisories dialog; in the
-   document (view.css) and that dialog's shadow root (unsafeCSS). */
+/* In the document and Compare's advisories dialog's shadow root. */
 .bundle-advisories-rows {
   list-style: none; margin: 0; padding: 0;
   min-width: 0;
@@ -14,8 +12,7 @@
 .bundle-advisory-row + .bundle-advisory-row {
   border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
 }
-/* Left rail: severity badge over the CVSS score, sized to the widest chip
-   so the body column aligns across rows. */
+/* Sized to the widest severity chip so the body column aligns across rows. */
 .bundle-advisory-rail {
   flex-shrink: 0;
   display: flex; flex-direction: column;
@@ -49,7 +46,6 @@
   display: flex; flex-direction: column;
   gap: .125rem;
 }
-/* Title row: the GHSA chip pinned right, on the title's baseline. */
 .bundle-advisory-header {
   display: flex;
   align-items: baseline;
@@ -84,8 +80,6 @@ button.bundle-advisory-title:focus-visible { outline: 2px solid var(--accent); o
   user-select: none;
 }
 .bundle-advisory-source > svg { width: 14px; height: 14px; }
-/* Second row: meta chips left, the CVSS vector right under the GHSA chip,
-   on one baseline. */
 .bundle-advisory-subrow {
   display: flex;
   align-items: baseline;
@@ -125,7 +119,6 @@ button.bundle-advisory-title:focus-visible { outline: 2px solid var(--accent); o
   user-select: none;
 }
 a.bundle-advisory-ghsa:hover .external-link-icon { opacity: 1; }
-/* CWE links: plain comma-separated text, no arrows; selectable. */
 .bundle-advisory-cwe {
   color: var(--muted);
   text-decoration: none;
@@ -134,8 +127,6 @@ a.bundle-advisory-ghsa:hover .external-link-icon { opacity: 1; }
 }
 a.bundle-advisory-ghsa:hover,
 .bundle-advisory-cwe:hover { color: var(--accent); }
-/* CVSS vector, right-aligned under the GHSA chip, one mono line that can
-   shrink and ellipsize. */
 .bundle-advisory-cvss-vector {
   flex-shrink: 1; min-width: 0;
   text-align: right;

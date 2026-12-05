@@ -1,5 +1,4 @@
-/* A GitHub login as the app's user (view/github-users.js): avatar and name,
-   inline. In the document and the repository item dialog's shadow root. */
+/* In the document and the repository item dialog's shadow root. */
 .app-user {
   display: inline-flex; align-items: center; gap: .3em; min-width: 0; max-width: 100%;
   vertical-align: bottom;
@@ -11,8 +10,6 @@
   background: var(--surface-active); color: var(--muted); font-size: .7em; font-weight: 600; line-height: 1;
   & img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 }
-/* An agent's bare mark: Claude's orange, Codex's and Copilot's in the text
-   color, Dependabot's avatar. */
 .app-user-mark {
   display: inline-flex; flex: none; width: 1.15em; height: 1.15em;
   & svg { flex: none; width: 100%; height: 100%; fill: currentcolor; stroke: none; }
@@ -21,9 +18,8 @@
   &:is(.is-codex, .is-copilot) { color: var(--text); }
 }
 .app-user-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A commit's authors stacked as GitHub does (commitAuthors), each tucked
-   behind the one before. An agent's mark is a solid avatar in its app's
-   colors whatever the theme, the light and dark ones ringed. */
+/* Authors stacked as GitHub does, each tucked behind the one before. Agent
+   marks keep their app's colors in every theme, the white and black ones ringed. */
 .commit-avatars { display: inline-flex; flex: none; isolation: isolate; }
 .commit-avatar {
   box-shadow: 0 0 0 1.5px var(--bg);

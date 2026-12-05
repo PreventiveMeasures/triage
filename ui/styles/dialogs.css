@@ -1,6 +1,4 @@
-/* The two light-DOM dialogs (reusable modals are the shadow-DOM AppDialog,
-   dialog-*.css): `<origin-migration-dialog>` (origin-check.js) and
-   `#lock-overlay` (lock-overlay.js). */
+/* Light-DOM dialogs; reusable modals are the shadow-DOM AppDialog (dialog-*.css). */
 
 /* Light-DOM <dialog>s sit ~5rem above center on tall screens: margin-top
    takes from the UA's auto margins (dialog-base.css does the same). */
@@ -8,8 +6,6 @@ dialog {
   margin-top: 5rem;
 }
 
-/* `<origin-migration-dialog>`: the boot-time prompt on legacy hosts that
-   the view moved to triage.space. */
 .origin-migration-dialog {
   border: 1px solid var(--border); border-radius: var(--ui-radius, 10px);
   background: var(--surface); color: var(--text);
@@ -37,7 +33,6 @@ dialog {
     border-radius: var(--ui-radius, 3px);
     word-break: break-all;
   }
-  /* The triage.space link: a <code> chip, accent and underlined. */
   & .om-link {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: .82em;
@@ -69,8 +64,7 @@ dialog {
   }
 }
 
-/* Full-page lock overlay (lock-overlay.js) while the passkey vault is
-   locked: above everything, since all state below is unreadable. */
+/* Above everything while the passkey vault is locked: all state below is unreadable. */
 #lock-overlay {
   position: fixed; inset: 0;
   z-index: 9999;
