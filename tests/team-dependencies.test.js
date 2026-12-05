@@ -189,12 +189,12 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   assert.match(cards[0], new RegExp(String.raw`<a class="team-deps-row" href=/npm/shared@1\.0\.0/review [^>]* data-tooltip=shared@1\.0\.0 \.tooltipContent=<div class="compare-tip">\s*` +
     String.raw`<div class="team-deps-tip-name"><svg class="bundle-code-tree-npm"[^]*?</svg><span>shared@1\.0\.0</span></div>\s*<div class="compare-tip-rows">` +
     String.raw`<span class="compare-tip-label">Review</span><span>0 reviews of 2 required</span><span class="compare-tip-label">Listed</span><span>under a#1</span></div>\s*` +
-    String.raw`<div class="compare-tip-head">Pull requests</div>\s*<div class="compare-tip-rows"><span class=team-deps-tip-pull>\[object Object\]a#1</span>\s*<span>adds it, 1/2</span>` +
+    String.raw`<npm-delta-tip \.of=\[object Object\]></npm-delta-tip>\s*<div class="compare-tip-head">Pull requests</div>\s*<div class="compare-tip-rows"><span class=team-deps-tip-pull>\[object Object\]a#1</span>\s*<span>adds it, 1/2</span>` +
     String.raw`<span class=team-deps-tip-pull team-deps-tip-here>\[object Object\]b#2</span>\s*<span>adds it, 0/2</span></div>\s*` +
     String.raw`<div class="compare-tip-head">Reviewed by</div>\s*<div class="compare-tip-rows"><span>cy</span>\s*<span>requests changes</span>` +
     String.raw`<span>kay</span>\s*<span>accepts, in a#1’s comments</span></div>\s*</div>>`, 'u'),
-  'its details its tooltip, formatted: its name and version whole, those present before, its review, the one listing it; the pull requests adding it, each with its review there, ' +
-  'the one it is listed under marked; and who reviews it, where')
+  'its details its tooltip, formatted: its name and version whole, those present before, its review, the one listing it; the lines it changes; the pull requests adding it, ' +
+  'each with its review there, the one it is listed under marked; and who reviews it, where')
   assert.match(cards[0], /<\/a><dependency-review-copy \.text=Reviewed rej \.label=Copy your dependency reviews><\/dependency-review-copy>(?:<a class="team-deps-together"[^]*?<\/a>)?<\/div>/u,
     'the reader\'s reviews of its versions to copy, as the server\'s host formats them, but its link to review them together after it')
   assert.doesNotMatch(cards.slice(1).join(''), /dependency-review-copy/u, 'none where it formats none')
@@ -202,7 +202,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
     'how many versions it wants reviewed, a link to review them together (pull-dependency-review.js)')
   assert.doesNotMatch(cards[0].split('</a>')[0], /team-deps-count/u, 'not told in its head too')
   assert.doesNotMatch(cards[0], /vouched/u, 'one the reviewed dependencies pass not told')
-  assert.match(cards[0], /rej[^]*<npm-delta \.name=rej [^]*shared[^]*<npm-delta \.name=shared \.version=1\.0\.0 \.base=\(empty\) \.baseName=shared \.patch=><\/npm-delta>/u,
+  assert.match(cards[0], /rej[^]*<npm-delta \.name=rej [^]*shared[^]*<npm-delta \.name=shared \.version=1\.0\.0 \.base=\(empty\) \.baseName=shared \.patch= \.tipless=true><\/npm-delta>/u,
     'the lines each wanting reviews changes, a new one\'s whole; the one reviewed there already first, the one another lists after its own')
   assert.match(cards[1], />b#6<[^]*class="team-deps-count">3 deps<[^]*and 3 more versions past those listed</u, 'one whose versions wanting reviews aren\'t listed kept')
   assert.doesNotMatch(cards[1], /<li>/u)
@@ -250,7 +250,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
   const patched = branch.split('<li>').find(row => row.includes('>pat<'))
   assert.match(patched, new RegExp(`href=/npm/pat@1\\.0\\.0/review\\?patch=${patch.hash}&repo=7&commit=${'f'.repeat(40)}&path=patches/pat%401\\.0\\.0\\.patch `, 'u'),
     'a patched one reviewed as patched, its patch read at the default branch\'s head')
-  assert.match(patched, new RegExp(`<span class="team-deps-patched">patched</span>\\s*<npm-delta \\.name=pat \\.version=1\\.0\\.0 \\.base=\\(empty\\) \\.baseName=pat \\.patch=\\[object Object\\]></npm-delta>\\s*<span class="team-deps-elsewhere">a#9</span>`, 'u'),
+  assert.match(patched, new RegExp(`<span class="team-deps-patched">patched</span>\\s*<npm-delta \\.name=pat \\.version=1\\.0\\.0 \\.base=\\(empty\\) \\.baseName=pat \\.patch=\\[object Object\\] \\.tipless=true></npm-delta>\\s*<span class="team-deps-elsewhere">a#9</span>`, 'u'),
     'its lines counted as its patch changes it; its reviews of it as patched, those a pull request\'s comments make of the same patch told so')
   assert.match(patched, /<div class="team-deps-tip-name">[^]*?<span>pat@1\.0\.0<\/span><span class="team-deps-tip-patched">patched<\/span><\/div>/u, 'tagged patched')
   assert.match(patched, /<span class="compare-tip-label">Patch<\/span><span><code class="team-deps-tip-hash">a{64}<\/code><\/span><span class="compare-tip-label">Patch file<\/span><span>patches\/pat@1\.0\.0\.patch<\/span>/u,
@@ -766,14 +766,23 @@ test('where the host names bases, a row reviews its version against the one it n
   const { versionRow } = await import('../ui/view/team-dependencies.js')
   const review = { required: 1, canReview: true, reviewedBases: true }
   const row = (pkg, more = review) => templateText(versionRow({ source: 'registry', version: '3.0.0', reviews: 0, ...pkg }, more, { added: true }))
-  assert.match(row({ name: 'ms', base: { name: 'ms', version: '2.0.0' } }), /href=\/npm\/ms@3\.0\.0\/review\/ms@2\.0\.0 [^]*<npm-delta \.name=ms \.version=3\.0\.0 \.base=2\.0\.0 \.baseName=ms \.patch=>/u)
+  assert.match(row({ name: 'ms', base: { name: 'ms', version: '2.0.0' } }), /href=\/npm\/ms@3\.0\.0\/review\/ms@2\.0\.0 [^]*<npm-delta \.name=ms \.version=3\.0\.0 \.base=2\.0\.0 \.baseName=ms \.patch= \.tipless=true>/u,
+    'with no tooltip of its own')
+  // The lines a row's tooltip tells (npm-delta.js npmDeltaTip): those its row shows.
+  const told = (...args) => templates(versionRow(...args)).find(template => template.strings.join('').includes('<npm-delta-tip')).values[0]
+  assert.deepEqual(told({ source: 'registry', name: 'ms', version: '3.0.0', reviews: 0, base: { name: 'ms', version: '2.0.0' } }, review),
+    { name: 'ms', version: '3.0.0', base: '2.0.0', baseName: 'ms', patch: null }, 'told in its row\'s tooltip')
   const forked = row({ name: '@fork/ms', base: { name: 'ms', version: '2.1.3' } })
   assert.match(forked, /href=\/npm\/@fork\/ms@3\.0\.0\/review\/ms@2\.1\.3 /u)
-  assert.match(forked, /<npm-delta \.name=@fork\/ms \.version=3\.0\.0 \.base=2\.1\.3 \.baseName=ms \.patch=>/u, 'its lines counted against another package\'s too')
+  assert.match(forked, /<npm-delta \.name=@fork\/ms \.version=3\.0\.0 \.base=2\.1\.3 \.baseName=ms \.patch= \.tipless=true>/u, 'its lines counted against another package\'s too')
   const forkPatch = { hash: 'a'.repeat(64), path: 'patches/@fork__ms@3.0.0.patch' }
   assert.match(templateText(versionRow({ source: 'registry', name: '@fork/ms', version: '3.0.0', reviews: 0, patch: forkPatch, base: { name: 'ms', version: '2.1.3' } }, review,
-    { repoId: 7, head: 'e'.repeat(40) })), /<npm-delta \.name=@fork\/ms \.version=3\.0\.0 \.base=2\.1\.3 \.baseName=ms \.patch=\[object Object\]>/u, 'a patched one\'s as patched')
-  assert.match(row({ name: 'ms', was: ['2.1.2'] }), /href=\/npm\/ms@3\.0\.0\/review [^]*\.base=\(empty\) \.baseName=ms \.patch=>/u, 'none named: whole, not against the version it was')
+    { repoId: 7, head: 'e'.repeat(40) })), /<npm-delta \.name=@fork\/ms \.version=3\.0\.0 \.base=2\.1\.3 \.baseName=ms \.patch=\[object Object\] \.tipless=true>/u, 'a patched one\'s as patched')
+  assert.deepEqual(told({ source: 'registry', name: '@fork/ms', version: '3.0.0', reviews: 0, patch: forkPatch, base: { name: 'ms', version: '2.1.3' } }, review, { repoId: 7, head: 'e'.repeat(40) }),
+    { name: '@fork/ms', version: '3.0.0', base: '2.1.3', baseName: 'ms', patch: { hash: forkPatch.hash, repoId: 7, commit: 'e'.repeat(40), path: forkPatch.path } }, 'its tooltip\'s too')
+  assert.match(row({ name: 'ms', was: ['2.1.2'] }), /href=\/npm\/ms@3\.0\.0\/review [^]*\.base=\(empty\) \.baseName=ms \.patch= \.tipless=true>/u, 'none named: whole, not against the version it was')
+  assert.equal(templates(versionRow({ source: 'registry', name: 'ms', version: '3.0.0', reviews: 1 }, { ...review, required: 1 })).some(template => template.strings.join('').includes('<npm-delta-tip')),
+    false, 'none in the tooltip of a row showing none')
   assert.match(row({ name: 'ms', was: ['2.1.2'] }, { ...review, reviewedBases: undefined }), /href=\/npm\/ms@3\.0\.0\/review\/ms@2\.1\.2 /u, 'where the host names none')
 })
 

@@ -193,3 +193,56 @@ test('a version\'s lines against another package\'s version, as the host may nam
   pending[0].resolve()
   forked._unwatch()
 })
+
+test('a row with a tooltip of its own tells its lines there, its element none of its own: counting, then each count as read, drawn again as it is read; why where not counted', async () => {
+  asked.length = 0
+  pending.length = 0
+  const drawn = []
+  const Tip = class extends customElements.get('npm-delta-tip') { requestUpdate() { drawn.push(this.of?.name) } }
+  const tip = Object.assign(new Tip(), { of: { name: 'row', version: '2.0.0', base: '1.0.0', patch: null } })
+  const row = Object.assign(new Delta(), { name: 'row', version: '2.0.0', base: '1.0.0', tipless: true })
+  row._watch()
+  near.get(row)(true)
+  assert.match(templateText(tip.render()), /<div class="compare-tip-head">Lines changed<\/div>\s*<div class="compare-tip-rows"><span class="compare-tip-label">Against<\/span><span>1\.0\.0<\/span>[^]*<div class="compare-tip-note">Counting…<\/div>/u,
+    'counting, asked as its row asks')
+  assert.doesNotMatch(templateText(tip.render()), /Published/u)
+  tip.connectedCallback()
+  await frame()
+  assert.deepEqual(asked, [[['row', '2.0.0', '1.0.0']]], 'asked once, for both')
+  drawn.length = 0
+  pending[0].tell({ name: 'other', version: '1.0.0', otherVersion: '(empty)', additions: 1, deletions: 0 })
+  pending[0].tell({ name: 'row', version: '2.0.0', otherVersion: '1.0.0', additions: 1234, deletions: 2, best: { additions: 30, deletions: 1 }, binary: true })
+  assert.deepEqual(drawn, ['row'], 'drawn again as its own is read alone')
+  const told = []
+  tip.dispatchEvent = event => told.push([event.type, event.bubbles])
+  tip.updated()
+  assert.deepEqual(told, [['tooltip-content-change', true]], 'which tells its tooltip to place itself again')
+  const text = templateText(tip.render())
+  assert.match(text, new RegExp(String.raw`<span class="compare-tip-label">Against</span><span>1\.0\.0</span>\s*` +
+    String.raw`<span class="compare-tip-label">To review</span><span><span class="is-added">\+30</span> <span class="is-deleted">−1</span></span>\s*` +
+    String.raw`<span class="compare-tip-label">Published</span><span><span class="is-added">\+1,234</span> <span class="is-deleted">−2</span></span></div>`, 'u'))
+  assert.match(text, /<div class="compare-tip-note">Binary files changed too, which no line counts<\/div>/u)
+  assert.doesNotMatch(text, /Counting…|To review:/u, 'nor what To review counts told')
+  const shown = templateText(row.render())
+  // `nothing` an attribute's value, it has none.
+  assert.match(shown, /^<span class="npm-delta" data-tooltip= \.tooltipContent=><span class="is-added">\+30<\/span> <span class="is-deleted">−1<\/span><span class="npm-delta-binary">, binary<\/span> <span class="npm-delta-published">/u,
+    'its element with no tooltip of its own')
+  tip.disconnectedCallback()
+  pending[0].tell({ name: 'row', version: '2.0.0', otherVersion: '1.0.0', additions: 1, deletions: 1 })
+  assert.deepEqual(drawn, ['row'], 'none once gone')
+  pending[0].resolve()
+  await setImmediate()
+
+  const failed = Object.assign(new Tip(), { of: { name: 'row-bad', version: '1.0.0' } })
+  const failedRow = Object.assign(new Delta(), { name: 'row-bad', version: '1.0.0', tipless: true })
+  failedRow._watch()
+  near.get(failedRow)(true)
+  failedRow.render()
+  await frame()
+  pending.at(-1).tell({ name: 'row-bad', version: '1.0.0', otherVersion: '(empty)', error: 'Counting its lines took too long.' })
+  assert.equal(templateText(failed.render()), '<div class="compare-tip-head">Lines not counted</div><div>Counting its lines took too long.</div>')
+  assert.equal(templateText(failedRow.render()), '<span class="npm-delta is-error" data-tooltip= .tooltipContent=>?</span>', 'its row telling why')
+  pending.at(-1).resolve()
+  row._unwatch()
+  failedRow._unwatch()
+})

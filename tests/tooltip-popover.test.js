@@ -18,8 +18,10 @@ test('tooltips preserve popover lifecycle and keep repository paths inside the v
   const bodyListeners = {}
   const windowListeners = {}
   let text = ''
+  const nodeListeners = {}
   const node = {
     id: '', style: {}, offsetWidth: 100, offsetHeight: 32, children: [],
+    addEventListener(type, listener) { nodeListeners[type] = listener },
     get textContent() { return text },
     set textContent(value) { text = value; this.children = [] },
     append(child) { this.children.push(child) },
@@ -180,6 +182,27 @@ test('tooltips preserve popover lifecycle and keep repository paths inside the v
       assert.equal(node.style.transform, 'none')
       hideTooltip()
     }
+    // Content redrawn once shown (a version's counts arriving) can grow it
+    // past the viewport's bottom edge: placed again by its anchor at the show,
+    // not where the cursor has moved since; not at all once hidden.
+    node.offsetHeight = 100
+    listeners.mousemove({ clientX: 300, clientY: 600 })
+    showTooltip({ dataset: { tooltip: 'counting' } })
+    assert.deepEqual([node.style.left, node.style.top], ['92px', '614px'])
+    listeners.mousemove({ clientX: 10, clientY: 10 })
+    node.offsetHeight = 260
+    nodeListeners['tooltip-content-change']()
+    assert.deepEqual([node.style.left, node.style.top], ['92px', '532px'], 'moved up to stay inside the viewport')
+    node.offsetWidth = 200
+    node.offsetHeight = 100
+    nodeListeners['tooltip-content-change']()
+    assert.deepEqual([node.style.left, node.style.top], ['300px', '614px'], 'and back by its anchor once it shrinks')
+    hideTooltip()
+    node.offsetHeight = 400
+    nodeListeners['tooltip-content-change']()
+    assert.deepEqual([node.style.left, node.style.top], ['300px', '614px'], 'none once hidden')
+    node.offsetWidth = 700
+    node.offsetHeight = 100
     await t.test('dependency tooltips keep the path first and add literal identity, icon, file count, and GitHub', () => {
       const icon = { tagName: 'svg', className: 'bundle-code-tree-soldeer' }
       const packageTarget = {

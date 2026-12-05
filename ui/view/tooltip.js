@@ -18,6 +18,9 @@
 //   - `data-tooltip-icon` (`commit`), a built-in icon before the text;
 //   - `tooltipContent`, a lit template shown in place of the text (Compare's
 //     advisories, Socket scores), `data-tooltip` still marking the target;
+//     content in it that redraws once shown (a version's line counts
+//     arriving: npm-delta.js) dispatches a bubbling `tooltip-content-change`,
+//     so the tooltip is placed again by the size it grew or shrank to;
 //   - `data-tooltip-commit-info` (bundleCommitTooltip in
 //     bundle-origin-links.js): the tags pointing at `data-tooltip-commit`,
 //     then its subject, author and date.
@@ -79,6 +82,9 @@ function ensureEl() {
   // is a modal `<dialog>` (top layer too), which no z-index can beat,
   // so the tooltip of anything inside one would sit behind it.
   tipEl.setAttribute('popover', 'manual')
+  // Rich content redrawn once shown can grow it past the viewport's edge,
+  // where it can't be scrolled to (`pointer-events: none`).
+  tipEl.addEventListener('tooltip-content-change', () => { if (currentAnchor) place(tipEl, currentAnchor) })
   document.body.append(tipEl)
   return tipEl
 }
@@ -94,6 +100,9 @@ function raise(node) {
 
 let currentTarget = null
 let currentContent = ''
+// Where the shown tooltip was anchored, `{ left, top, placement }`, to place
+// it again by (place), or null while none is shown.
+let currentAnchor = null
 let showTimer = null
 let pendingTarget = null
 
@@ -130,6 +139,27 @@ const RIGHT_GAP_PX = 8
 // Margin reserved between the tooltip and each viewport edge.
 const VIEWPORT_MARGIN_PX = 8
 
+// The shown tooltip `node` placed by its anchor (showTooltip), inside the viewport.
+function place(node, { left: anchorLeft, top: anchorTop, placement }) {
+  // Measure before anchoring: fixed-position auto width can otherwise shrink
+  // to the space left beside the sidebar instead of the tooltip's full width.
+  node.style.left = '0px'
+  node.style.top = '0px'
+  node.style.transform = 'none'
+  // Both placements must keep long repository paths inside the viewport.
+  const maxLeft = window.innerWidth - node.offsetWidth - VIEWPORT_MARGIN_PX
+  const left = Math.max(VIEWPORT_MARGIN_PX, Math.min(anchorLeft, maxLeft))
+  node.style.left = `${Math.round(left)}px`
+  // Measure height at the final horizontal position, after long paths wrap.
+  // Preserve the requested alignment, moving inward only when it would hide
+  // content above/below the viewport.
+  const height = node.offsetHeight
+  const preferredTop = placement === 'right' ? anchorTop - height / 2 : anchorTop
+  const maxTop = window.innerHeight - height - VIEWPORT_MARGIN_PX
+  const top = Math.max(VIEWPORT_MARGIN_PX, Math.min(preferredTop, maxTop))
+  node.style.top = `${Math.round(top)}px`
+}
+
 export function showTooltip(el, { placement = 'cursor' } = {}) {
   installTooltipLifecycle()
   clearTimeout(showTimer)
@@ -160,6 +190,7 @@ export function showTooltip(el, { placement = 'cursor' } = {}) {
   // segments. Reuse the visible node in that case instead of hiding and
   // re-showing it for every child.
   if (currentTarget === el && currentContent === content) return
+  currentAnchor = null
   node.textContent = textIcon || rich ? '' : text
   if (rich) {
     const body = textEl('div', 'tooltip-rich')
@@ -210,32 +241,17 @@ export function showTooltip(el, { placement = 'cursor' } = {}) {
     } else node.append(iconText('div', 'tooltip-bundle', BUNDLE_ICON_SVG, label))
   }
   raise(node)
-  // Measure before anchoring: fixed-position auto width can otherwise shrink
-  // to the space left beside the sidebar instead of the tooltip's full width.
-  node.style.left = '0px'
-  node.style.top = '0px'
-  node.style.transform = 'none'
   node.classList.add('visible')
-  let anchorLeft = lastClientX
-  let anchorTop = lastClientY + CURSOR_GAP_PX
+  let left = lastClientX
+  let top = lastClientY + CURSOR_GAP_PX
   if (placement === 'right' || placement === 'right-start') {
     // Anchor to the element's right edge, centered or aligned to its top.
     const rect = el.getBoundingClientRect()
-    anchorLeft = rect.right + RIGHT_GAP_PX
-    anchorTop = rect.top + (placement === 'right' ? rect.height / 2 : 0)
+    left = rect.right + RIGHT_GAP_PX
+    top = rect.top + (placement === 'right' ? rect.height / 2 : 0)
   }
-  // Both placements must keep long repository paths inside the viewport.
-  const maxLeft = window.innerWidth - node.offsetWidth - VIEWPORT_MARGIN_PX
-  const left = Math.max(VIEWPORT_MARGIN_PX, Math.min(anchorLeft, maxLeft))
-  node.style.left = `${Math.round(left)}px`
-  // Measure height at the final horizontal position, after long paths wrap.
-  // Preserve the requested alignment, moving inward only when it would hide
-  // content above/below the viewport.
-  const height = node.offsetHeight
-  const preferredTop = placement === 'right' ? anchorTop - height / 2 : anchorTop
-  const maxTop = window.innerHeight - height - VIEWPORT_MARGIN_PX
-  const top = Math.max(VIEWPORT_MARGIN_PX, Math.min(preferredTop, maxTop))
-  node.style.top = `${Math.round(top)}px`
+  currentAnchor = { left, top, placement }
+  place(node, currentAnchor)
   currentTarget = el
   currentContent = content
 }
@@ -255,6 +271,7 @@ export function hideTooltip(root) {
     if (typeof tipEl.hidePopover === 'function' && tipEl.matches(':popover-open')) tipEl.hidePopover()
   }
   currentTarget = null
+  currentAnchor = null
 }
 
 // Pluggable show predicate. Called pre-display; return false to
