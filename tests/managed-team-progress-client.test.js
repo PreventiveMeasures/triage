@@ -54,3 +54,18 @@ test('progress is read only whole: every count a safe integer, none negative', (
     assert.equal(teamProgressFrom(broken), null, JSON.stringify(broken))
   }
 })
+
+test('till a read lands, the landing shows the counts its catalog came with, each team\'s and their total where it came with one', async () => {
+  const kept = { ...counts, fixed: 7 }
+  const progress = (session, teams) => landingTeamProgress({ managed: true, session: { id: session, role: 'view' }, teams, shown: true }, () => {})
+  const teams = Object.assign([{ id: 't', progress: counts }, { id: 'u' }], { progress: kept })
+  const first = progress('kept', teams)
+  assert.deepEqual(first, { teams: new Map([['t', counts]]), total: kept })
+  assert.equal(progress('kept', teams), first, 'the same on each repaint')
+  const read = { teams: new Map([['u', counts]]), total: counts }
+  reads.at(-1).resolve(read)
+  await settle()
+  assert.equal(progress('kept', teams), read, 'a read replaces them')
+  assert.deepEqual(progress('team only', [{ id: 't', progress: counts }]), { teams: new Map([['t', counts]]), total: null }, 'no total where it came with none')
+  assert.equal(progress('none', [{ id: 't' }]), null)
+})

@@ -252,3 +252,14 @@ test('team probes keep a report\'s findings count and team bundle where the cata
   assert.deepEqual(team.reports.map(({ id, findings, bundleId }) => [id, findings, bundleId]),
     [['counted', 37, 'b1'], ['none', 0, undefined], ['odd', undefined, undefined], ['plain', undefined, undefined]])
 })
+
+test('team probes keep the counts the landing last counted of a team and of them all where the catalog tells them whole', async t => {
+  const counts = { inprogress: 1, fixed: 2, issues: { open: 3, closed: 4 }, pulls: { open: 5, merged: 6 } }
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams: [{ ...teams[0], progress: counts },
+    { ...teams[0], id: 'odd', progress: { ...counts, fixed: -1 } }, { ...teams[0], id: 'none' }], progressTotal: counts })))
+  const read = await probeTeams()
+  assert.deepEqual(read.map(team => [team.id, team.progress]), [['team', counts], ['odd', undefined], ['none', undefined]])
+  assert.deepEqual(read.progress, counts)
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams, progressTotal: { fixed: 1 } })))
+  assert.equal((await probeTeams()).progress, undefined)
+})

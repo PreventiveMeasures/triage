@@ -18,6 +18,7 @@ import type { IssueFixUpdate } from './github-issue-links.ts'
 import { type BundleBuildLeaseStore, bundleBuildLeaseMethods } from './bundle-build-leases.ts'
 import { type UpstreamCacheStore, upstreamCacheMethods } from './upstream-cache.ts'
 import { type TeamAppSummaryStore, teamAppSummaryMethods } from './team-app-summaries.ts'
+import { type TeamProgressStore, teamProgressMethods } from './team-progress-store.ts'
 import { type ImportTriageStore, importTriageMethods } from './import-triage.ts'
 import { type ManagedSql, jsonRows } from './sql.ts'
 import { type WorkspaceShareStore, workspaceShareMethods } from './workspace-shares.ts'
@@ -389,7 +390,7 @@ export interface UserTeam {
 }
 
 // Backend-agnostic store surface (SQLite + PostgreSQL implementations).
-export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyReviewStore, ActivityStore, CommentStore, GithubMetadataStore, GithubCommitStore, ManagedIssueStore, BundleBuildLeaseStore, UpstreamCacheStore, TeamAppSummaryStore, WorkspaceShareStore, ImportTriageStore, ManagementStore, ManagementCatalogStore, StorageDb, LinkReportStore, RepositoryAliasStore, TeamNpmScopeStore, GithubLinkStore {
+export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyReviewStore, ActivityStore, CommentStore, GithubMetadataStore, GithubCommitStore, ManagedIssueStore, BundleBuildLeaseStore, UpstreamCacheStore, TeamAppSummaryStore, TeamProgressStore, WorkspaceShareStore, ImportTriageStore, ManagementStore, ManagementCatalogStore, StorageDb, LinkReportStore, RepositoryAliasStore, TeamNpmScopeStore, GithubLinkStore {
   claimMaintenanceLease(owner: string, now: number, until: number, migration?: boolean): Promise<boolean>
   finishMaintenanceLease(owner: string, until: number): Promise<void>
   getFeedState(sessionId: string, now: number): Promise<{ user: Pick<StoredUser, 'id' | 'role'>; catalog: number; annotations: number } | null>
@@ -533,7 +534,8 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // Non-hidden teams, name-sorted, with the reports and bundles under their
   // repos: only the user's own memberships, for their sidebar.
   listTeamsForUser(userId: string): Promise<UserTeam[]>
-  getUserTeamFeedSnapshot(sessionId: string, now: number): Promise<{ user: Pick<StoredUser, 'id' | 'role'>; revision: string; teams: UserTeam[]; catalog: number } | null>
+  // With them, the user's landing counts as last counted (team-progress-store.ts), or null.
+  getUserTeamFeedSnapshot(sessionId: string, now: number): Promise<{ user: Pick<StoredUser, 'id' | 'role'>; revision: string; teams: UserTeam[]; catalog: number; progress: string | null } | null>
   // Whether `userId` may read `reportId`: true iff the report's repo belongs to
   // a non-hidden team the user is a member of. Backs the team-scoped report view endpoint.
   userCanReadReport(userId: string, reportId: string): Promise<boolean>
@@ -1089,7 +1091,8 @@ function prepareStatements(db: ManagedSql) {
     selectUserTeamReportsStmt: db.prepare(`${USER_TEAM_REPORTS_SQL('?')} ORDER BY r.uploaded_at DESC, r.filename ASC, r.id ASC`),
     selectUserTeamBundlesStmt: db.prepare(`${USER_TEAM_BUNDLES_SQL('?')} ORDER BY b.uploaded_at DESC, b.filename ASC, b.id ASC`),
     // getFeedState's and listTeamsForUser's reads in one statement, so one
-    // database snapshot answers them all; the lists are JSON arrays.
+    // database snapshot answers them all; the lists are JSON arrays. With them,
+    // the user's landing counts as last counted (team-progress-store.ts).
     selectUserTeamFeedStmt: db.prepare(
       `WITH viewer AS (
          SELECT u.id AS id, u.role AS role, r.catalog AS catalog, r.annotations AS annotations
@@ -1097,6 +1100,7 @@ function prepareStatements(db: ManagedSql) {
           WHERE s.id = ? AND s.expires_at > ?
        )
        SELECT v.id AS id, v.role AS role, v.catalog AS catalog, v.annotations AS annotations,
+              (SELECT p.progress FROM managed_team_progress p WHERE p.user_id = v.id) AS progress,
               (SELECT json_group_array(json_object('id', x.id, 'slug', x.slug, 'name', x.name, 'iconId', x.iconId, 'iconLogin', x.iconLogin, 'dependencyReview', x.dependencyReview,
                         'dependencies', x.dependencies, 'security', x.security) ORDER BY x.name ASC, x.id ASC)
                  FROM (${USER_TEAMS_SQL('v.id')}) AS x) AS teams,
@@ -1657,11 +1661,11 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
     async getUserTeamFeedSnapshot(sessionId: string, now: number) {
       // Never touch last-seen timestamps or include other users' memberships.
       const row = await stmts.selectUserTeamFeedStmt.get(sessionId, now) as {
-        id: string; role: Role; catalog: number; annotations: number; teams: unknown; scopes: unknown; links: unknown; reports: unknown; bundles: unknown
+        id: string; role: Role; catalog: number; annotations: number; progress: string | null; teams: unknown; scopes: unknown; links: unknown; reports: unknown; bundles: unknown
       } | undefined
       if (!row) return null
       const teams = row.role === 'none' ? [] : userTeams(jsonRows(row.teams), jsonRows(row.scopes), linkRevisionOf(jsonRows(row.links)), jsonRows(row.reports), jsonRows(row.bundles))
-      return { user: { id: row.id, role: row.role }, catalog: row.catalog, teams, revision: teamCatalogRevision(teams) }
+      return { user: { id: row.id, role: row.role }, catalog: row.catalog, teams, revision: teamCatalogRevision(teams), progress: row.progress ?? null }
     },
     async userCanReadReport(userId: string, reportId: string): Promise<boolean> {
       return (await selectReportReadableStmt.get(reportId, userId)) != null
@@ -1746,6 +1750,7 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
     ...bundleBuildLeaseMethods(db),
     ...upstreamCacheMethods(db),
     ...teamAppSummaryMethods(db),
+    ...teamProgressMethods(db),
     async claimMaintenanceLease(owner, now, until, migration = false) {
       return !!await claimLeaseStmt.get(migration ? 2 : 1, owner, until, now)
     },

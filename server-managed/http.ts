@@ -77,7 +77,7 @@ import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
 import { lookupFixes, storedFixUrls, workspaceFixUrls } from './github-pulls.ts'
-import { teamProgress } from './team-progress.ts'
+import { countedTeams, keptProgress, keptProgressFor, teamProgress } from './team-progress.ts'
 import { lookupIssueLinks } from './github-issue-links.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { IssueError, MAX_ISSUE_BODY_BYTES, createGithubIssue, parseIssueContext, prepareGithubIssue } from './github-issues.ts'
@@ -241,12 +241,17 @@ const MANAGED_DATA_PREFIXES = ['/api/admin', '/api/reports', '/api/bundles', '/a
 const VIEW_PREFIXES = [...MANAGED_DATA_PREFIXES, '/api/auth', '/api/oauth']
 const underPrefix = (path: string, prefixes: readonly string[]) => prefixes.some(prefix => path === prefix || path.startsWith(prefix + '/'))
 
+// Counts kept for the catalog to send next time (keptProgress); failing to
+// keep them fails nothing.
 async function handleTeamProgress(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   const snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  // A team of no reports has no findings to count.
-  const teamIds = snapshot.teams.filter(team => team.reports.length > 0).map(team => team.id)
-  sendJson(res, 200, await teamProgress(deps.db, deps.reportStore, session.id, teamIds))
+  const teams = countedTeams(snapshot.teams)
+  const progress = await teamProgress(deps.db, deps.reportStore, session.id, teams.map(team => team.id))
+  try { await deps.db.setTeamProgress(snapshot.user.id, keptProgress(teams, progress)) } catch (error) {
+    console.warn('managed: keeping team progress failed:', error)
+  }
+  sendJson(res, 200, progress)
 }
 
 async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, teamId: string, reportId: string | null): Promise<void> {
@@ -3682,6 +3687,8 @@ async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: Ma
 
 // Each team carries its App classification (team-app.ts), so the sidebar's
 // first paint already shows App teams collapsed.
+// It also carries the landing's counts as last counted (keptProgressFor):
+// each team's `progress` and their `progressTotal`, for its first paint.
 async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   let snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -3701,11 +3708,14 @@ async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session
   const { teams, revision } = snapshot
   // The revision sent is the reloaded catalog's, so classify what changed now.
   const apps = await teamAppStates(deps.db, deps.reportStore, session.id, teams, classified)
+  const kept = keptProgressFor(snapshot.progress, countedTeams(teams))
   sendJson(res, 200, {
     teams: teams.map(team => ({ ...withWorkspaceSummary(team, apps.get(teamAppKey(team))),
       bundles: team.bundles.map(bundle => ({ ...bundle, ...(summaries.get(bundle.integrity) ?? { summary: null, summaryRetryAt: null }),
-        commitInfo: commits.commitInfo(bundle) })) })),
+        commitInfo: commits.commitInfo(bundle) })),
+      ...kept?.teams[team.id] ? { progress: kept.teams[team.id] } : {} })),
     revision,
+    ...kept?.total ? { progressTotal: kept.total } : {},
   })
   await backfillBundleSummaries(teams.flatMap(team => team.bundles), deps.bundleCache)
   await backfillCatalogCommits(deps, session.userId, commits.missing)
