@@ -25,9 +25,9 @@ export function lockfileFormat(path) {
 }
 
 // The manifest beside a lockfile its reader takes, where the lockfile alone
-// doesn't say what the project asks for: Yarn's package.json, Composer's
-// composer.json.
-const MANIFESTS = new Map([['yarn', 'package.json'], ['composer', 'composer.json']])
+// doesn't say what the project asks for: Yarn's and npm 6's package.json,
+// Composer's composer.json.
+const MANIFESTS = new Map([['npm', 'package.json'], ['yarn', 'package.json'], ['composer', 'composer.json']])
 export const lockfileManifest = format => MANIFESTS.get(format) ?? null
 // Yarn 4's .yarnrc.yml, whose catalogs its `catalog:` ranges need.
 const CONFIGS = new Map([['yarn', '.yarnrc.yml']])

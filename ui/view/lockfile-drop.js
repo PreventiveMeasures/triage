@@ -14,9 +14,9 @@ let drops = 0
 
 // The lockfiles among a drop's files, which no report reader takes: the one
 // to show is the last, with the manifest dropped beside it that names its
-// project's dependencies where the lockfile doesn't, a yarn.lock's
-// package.json or a composer.lock's composer.json (lockfileManifest), and a
-// yarn.lock's .yarnrc.yml (`config`). Null when the drop has none. `nameOf`
+// project's dependencies where the lockfile doesn't, a package.json or a
+// composer.lock's composer.json (lockfileManifest), and a yarn.lock's
+// .yarnrc.yml (`config`). Null when the drop has none. `nameOf`
 // names a file as it was saved, a download's ` (1)` left out; `taken` holds
 // every file this answers for.
 export function droppedLockfile(files, nameOf) {
