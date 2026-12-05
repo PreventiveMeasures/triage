@@ -305,6 +305,15 @@ export function readTogether(store: NpmVersionStore, versions: { name: string; v
   } }
 }
 
+// Each version package `name`'s document `json` lists, newest published
+// first, its abbreviated document's and its whole one's alike; a document of
+// another package, or of no versions, is npm's answer gone wrong
+// (`upstream-invalid`).
+export function npmListedVersions(name: string, json: Record<string, unknown>): string[] {
+  if (json['name'] !== name || !plainObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
+  return Object.keys(json['versions']).filter(isNpmPackageSpec).toReversed()
+}
+
 // The package's dist-tags and versions, newest published first, from its
 // abbreviated document; with `times`, from its whole one, which alone has
 // when each was published, `times` by version (ISO dates), and `created`,
@@ -319,8 +328,7 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
     const found = await readDocument(name, registryUrl(name), privileged, { accept, limit: PACKUMENT_BYTES, signal, whole: times })
     if (!found) return null
     const { json } = found
-    if (json['name'] !== name || !plainObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
-    const versions = Object.keys(json['versions']).filter(isNpmPackageSpec).toReversed()
+    const versions = npmListedVersions(name, json)
     const distTags = Object.fromEntries(Object.entries(stringRecord(json['dist-tags']) ?? {}).filter(([, version]) => versions.includes(version)))
     const listed = { name, private: found.private, distTags, versions }
     if (!times) return listed

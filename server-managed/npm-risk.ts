@@ -43,7 +43,7 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { Client } from '@preventive/upstream/github.js'
 import type { CacheStore } from '@preventive/upstream/npm.js'
-import { DEFAULT_MINIMUM_RELEASE_AGE, type NpmAssessment, assessNpm, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
+import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, assessNpm, npmMalware, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
 import { readBytes } from './blob-store.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { npmVersionStore, pruneKept } from './npm-kept.ts'
@@ -241,6 +241,22 @@ export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick
     github: doc.private ? null : github, owned,
     packument: (name, { authorized }) => readNpmPackument(name, privileged && authorized, signal),
     tarball: async (_name, version) => tarballOf(await documentOf(version), signal) }))
+}
+
+// The malware finding npmRisk would tell of the version `doc` names, alone
+// (risk npmMalware): its package taken down by npm, and npm's advisories of
+// malware naming it, OSV's too where it isn't private, read and kept as
+// npmRisk reads and keeps them, but its repository's, which a caller wanting
+// them asks itself (as http.ts npmAdvisories does); none of its tarball nor
+// its dependencies read, so none of the assessments' places taken. Its
+// package's whole document as `packument` reads it, where given, as for its
+// reader (`privileged`) it would be read: a caller reading it too reads it
+// once. Null where none tells of any; an NpmRiskError where npm has no such
+// version, nor malware explaining one removed, or can't be asked.
+export function npmRiskMalware(doc: NpmVersionDocument, { privileged, signal, packument, ...stores }: NpmRiskStores & { privileged: boolean; signal: AbortSignal;
+  packument?: () => Promise<Record<string, unknown> | null> }): Promise<Finding | null> {
+  return npmMalware(doc.name, doc.version, { cache: npmRiskCache(stores, !doc.private), signal, osv: !doc.private,
+    packument: (name, { authorized }) => packument && name === doc.name && authorized ? packument() : readNpmPackument(name, privileged && authorized, signal) })
 }
 
 // An assessment made within MAX_ACTIVE_ASSESSMENTS, a `spare` one within
