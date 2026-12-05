@@ -1,9 +1,6 @@
-// Prism, an esbuild entry of its own (~50KB) that view/prism-highlight.js
-// imports by a runtime string the first time a known language is
-// highlighted. prismjs/prism.js publishes `window.Prism`, which the language
-// packs use as a free global, in import order: a base grammar precedes those
-// extending it (clike → javascript/typescript → jsx/tsx, c, java, ruby;
-// c → cpp, objectivec; markup → markup-templating → php → php-extras).
+// Prism (~50KB), its own esbuild entry, loaded on first highlight. The
+// language packs extend the `window.Prism` global as they import, so a base
+// grammar precedes those extending it (clike → javascript → jsx, c → cpp, …).
 import Prism from 'prismjs/prism.js'
 import { stringifySourceLinks } from './view/prism-source-links.js'
 import { scanTemplateLiterals } from './view/prism-template-literals.js'
@@ -75,12 +72,10 @@ function tokenNames(languages) {
 export function highlight(code, lang, resolveString = null) {
   const grammar = Prism.languages[lang]
   if (!grammar) return null
-  if (resolveString) {
-    const env = { code, grammar, language: lang }
-    Prism.hooks.run('before-tokenize', env)
-    env.tokens = Prism.tokenize(env.code, env.grammar)
-    Prism.hooks.run('after-tokenize', env)
-    return stringifySourceLinks(env.tokens, env.language, resolveString)
-  }
-  return Prism.highlight(code, grammar, lang)
+  if (!resolveString) return Prism.highlight(code, grammar, lang)
+  const env = { code, grammar, language: lang }
+  Prism.hooks.run('before-tokenize', env)
+  env.tokens = Prism.tokenize(env.code, env.grammar)
+  Prism.hooks.run('after-tokenize', env)
+  return stringifySourceLinks(env.tokens, env.language, resolveString)
 }

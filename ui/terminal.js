@@ -27,11 +27,9 @@ const TERMINAL_OPTIONS = {
 // its shortest path (`./` or `/` dropped). Both read text files only: a
 // binary arrives as `{ format: 'base64', data }`, which `cat` won't print.
 function bannerCommands(sources) {
-  const symbol = pickSearchSymbol(sources)
-  const cmds = ['ls', 'find /', `grep -r ${symbol} .`]
-  if (!sources || sources.size === 0) return cmds
+  const cmds = ['ls', 'find /', `grep -r ${pickSearchSymbol(sources)} .`]
   let shortest = null
-  for (const [key, content] of sources) {
+  for (const [key, content] of sources ?? []) {
     if (typeof content !== 'string') continue
     const p = key.replace(/^\.?\//u, '')
     if (shortest === null || p.length < shortest.length) shortest = p
@@ -44,17 +42,11 @@ function bannerCommands(sources) {
 const SEARCH_SYMBOLS = ['TODO', 'FIXME', 'XXX', 'HACK', 'NOTE', 'BUG', 'export', 'import', 'require', '//']
 
 function pickSearchSymbol(sources) {
-  if (!sources || sources.size === 0) return SEARCH_SYMBOLS[0]
-  for (const symbol of SEARCH_SYMBOLS) {
-    for (const content of sources.values()) {
-      if (typeof content === 'string' && content.includes(symbol)) return symbol
-    }
-  }
-  return SEARCH_SYMBOLS[0]
+  const texts = [...(sources?.values() ?? [])].filter((content) => typeof content === 'string')
+  return SEARCH_SYMBOLS.find((symbol) => texts.some((text) => text.includes(symbol))) ?? SEARCH_SYMBOLS[0]
 }
 
 class BundleTerminal extends LitElement {
-  // Render-driving state is reactive; the rest is `#`-private.
   static properties = {
     sources: { attribute: false },
     _lines: { state: true },
@@ -108,7 +100,7 @@ class BundleTerminal extends LitElement {
   willUpdate(changed) {
     if (changed.has('sources') && this.sources !== this.#lastSources) {
       this.#term = this.sources ? createTerminal(this.sources, TERMINAL_OPTIONS) : null
-      this._cwd = this.#term ? this.#term.cwd() : MOUNT
+      this._cwd = this.#term?.cwd() ?? MOUNT
       this._lines = [{ kind: 'banner', commands: bannerCommands(this.sources) }]
       this.#history = []
       this.#histIdx = -1
@@ -149,8 +141,7 @@ class BundleTerminal extends LitElement {
   // Public for a host that shows the terminal again, where firstUpdated's
   // focus has been spent (terminal-attach.js focusTerminal).
   focusInput() {
-    const input = this.renderRoot.querySelector('.input')
-    if (input) input.focus()
+    this.renderRoot.querySelector('.input')?.focus()
   }
 
   #scrollToBottom() {
@@ -158,10 +149,9 @@ class BundleTerminal extends LitElement {
     if (out) out.scrollTop = out.scrollHeight
   }
 
-  // One line at a time: `run` is truly asynchronous, and two lines in flight
-  // would each read a stale cwd and transcript (`cd sub` then `pwd`, or a
-  // `clear` a pending line appends to). A second send is refused, not
-  // queued; the field stays live.
+  // One line at a time: two lines in flight would each read a stale cwd and
+  // transcript (`cd sub` then `pwd`). A second send is refused, not queued;
+  // the field stays live.
   #onSubmit = async (e) => {
     e.preventDefault()
     if (!this.#term || this._running) return
@@ -228,10 +218,8 @@ class BundleTerminal extends LitElement {
 
   #cancelGhost() {
     this._ghost = ''
-    if (this.#ghostTimer !== null) {
-      clearTimeout(this.#ghostTimer)
-      this.#ghostTimer = null
-    }
+    clearTimeout(this.#ghostTimer)
+    this.#ghostTimer = null
   }
 
   #scheduleGhost() {
@@ -260,17 +248,17 @@ class BundleTerminal extends LitElement {
     this._ghost = first.slice(input.length)
   }
 
-  // A run's asides (`notes`: hidden entries, a literal glob, a truncating
-  // `head`) and the errors its command line silenced (silenced-gaps.js),
-  // labelled so, as nothing else explains their absence from the
-  // transcript. Gaps go last, so it is notes that overflow the stack.
+  // A run's asides (hidden entries, a literal glob, a truncating `head`) and
+  // the errors its command line silenced, labelled, as nothing else explains
+  // their absence from the transcript. Gaps go last, so notes overflow first.
   #pushHints(r) {
     const hints = r.notes.map((text) => ({ text, kind: 'note' }))
     for (const message of silencedGaps(r)) hints.push({ text: `silenced: ${message}`, kind: 'gap' })
     this.#pushNotes(hints)
   }
 
-  // Each hint expires on its own timer.
+  // Each hint expires on its own timer; dwell scales with its length (~45
+  // characters to a few hundred).
   #pushNotes(notes) {
     if (notes.length === 0) return
     const next = [...this._notes]
@@ -279,7 +267,7 @@ class BundleTerminal extends LitElement {
       // repeat() entry, restarting the CSS animation.
       const dup = next.findIndex((n) => n.text === text)
       if (dup !== -1) this.#dropNote(next, dup)
-      next.push({ id: ++this.#noteSeq, text, kind, dwell: BundleTerminal.#noteDwell(text) })
+      next.push({ id: ++this.#noteSeq, text, kind, dwell: Math.min(10000, 3200 + text.length * 55) })
     }
     while (next.length > BundleTerminal.#NOTE_MAX) this.#dropNote(next, 0)
     for (const note of next) {
@@ -289,21 +277,10 @@ class BundleTerminal extends LitElement {
     this._notes = next
   }
 
-  // Hints run from ~45 characters to a few hundred: dwell scales with length.
-  static #noteDwell(text) {
-    return Math.min(10000, 3200 + text.length * 55)
-  }
-
   #dropNote(stack, index) {
     const [note] = stack.splice(index, 1)
-    this.#clearNoteTimer(note.id)
-  }
-
-  #clearNoteTimer(id) {
-    const timer = this.#noteTimers.get(id)
-    if (timer === undefined) return
-    clearTimeout(timer)
-    this.#noteTimers.delete(id)
+    clearTimeout(this.#noteTimers.get(note.id))
+    this.#noteTimers.delete(note.id)
   }
 
   #expireNote(id) {
@@ -356,8 +333,7 @@ class BundleTerminal extends LitElement {
   // Firefox on the document.
   #onClickOutput = () => {
     const sel = this.renderRoot.getSelection?.() ?? document.getSelection()
-    if (sel && !sel.isCollapsed) return
-    this.focusInput()
+    if (!sel || sel.isCollapsed) this.focusInput()
   }
 
   render() {

@@ -5,12 +5,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- `worker-src` runs the brotli fallback off the main thread; `child-src`
-     repeats it for browsers predating `worker-src`, and `frame-src 'none'`
-     keeps that repeat from admitting frames. Trusted types: only Lit's
-     `lit-html` and `deepview` (view/trusted-types.js) may bless HTML or a
-     script URL. `style-src 'self'` allows no inline style, only
-     stylesheets, adopted sheets and the CSSOM, so injected markup can't
-     restyle the page. -->
+     repeats it for older browsers, and `frame-src 'none'` keeps that from
+     admitting frames. No inline style, so injected markup can't restyle the page. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; require-trusted-types-for 'script'; trusted-types lit-html deepview; worker-src 'self'; child-src 'self'; frame-src 'none'; style-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'none'; connect-src 'self'">
 <title>Triage</title>
 <link rel="icon" href="./icon.svg" type="image/svg+xml" />

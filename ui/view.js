@@ -62,10 +62,9 @@ import './view/brotli-decompress.js'
 import './view/drop-supported-icons.js'
 import './view/scan-navigation.js'
 
-// The client/ layer doesn't import ui/: these hooks repaint the view on a
-// remote triage update, a sibling tab's triage save (the imperatively
-// rendered kanban, counts and buckets don't react on their own), a presence
-// change, and a sync status change (the badge shows only while online).
+// client/ doesn't import ui/: these hooks repaint on remote and sibling-tab
+// triage changes (the imperatively rendered kanban, counts and buckets don't
+// react on their own), presence changes and sync status changes.
 setRedraw(render)
 setTriageReloadNotifier(render)
 onPresenceChange(render)
@@ -89,18 +88,21 @@ onBundleAutoDownloaded(async () => {
 installHydrationConflictResolver()
 installSyncAuthResolver()
 
-// `#share=<base64url>`: decrypt `{ id, name, privateKey }` with a password
-// and attach it under the SENDER's id, so both ends derive the same signing
-// keypair and chain. The fragment (and query) is stripped before the dialog
-// opens, so a cancelled or failed attempt leaves no encrypted blob in the
-// address bar or history. attachSharedWorkspace refuses a name or id
-// collision, which a sibling tab can cause while the dialog is open.
-async function handleShareHashIfPresent() {
-  const encoded = extractShareEncoded()
-  if (!encoded) return false
+// Before any await, so a re-entrant hashchange reads an empty hash and a
+// cancelled attempt leaves no encrypted blob in the address bar or history.
+function stripLocationHash() {
   try {
     history.replaceState(null, '', location.pathname)
   } catch {}
+}
+
+// `#share=<base64url>`: decrypt `{ id, name, privateKey }` with a password and
+// attach it under the SENDER's id, so both ends derive the same signing
+// keypair and chain.
+async function handleShareHashIfPresent() {
+  const encoded = extractShareEncoded()
+  if (!encoded) return false
+  stripLocationHash()
   let payload
   try {
     payload = await openWorkspaceUnlockLinkDialog({ encoded })
@@ -110,8 +112,8 @@ async function handleShareHashIfPresent() {
     return false
   }
   if (!payload) return false
-  // The check and the write share one Web Lock; the dialog already reported
-  // the common collisions inline.
+  // The check and the write share one Web Lock (a sibling tab can cause a
+  // collision while the dialog is open); the dialog reported the common ones.
   const result = await attachSharedWorkspace({
     id: payload.id,
     name: payload.name,
@@ -135,30 +137,21 @@ async function handleShareHashIfPresent() {
   return true
 }
 
-// `#finding=<id>[&v=<hints>]` (client/finding-link.js): open, un-hide and
-// reveal that finding (view/finding-link-nav.js). The fragment is stripped
-// before the first await, so a re-entrant hashchange reads an empty hash and
-// a later copied URL doesn't point at it. A miss alerts (a link doing
-// nothing looks broken) and falls through to the last-file restore.
+// `#finding=<id>[&v=<hints>]`: open, un-hide and reveal that finding. A miss
+// alerts (a link doing nothing looks broken) and falls through to the
+// last-file restore.
 async function handleFindingHashIfPresent() {
   const ref = extractFindingRef()
   if (!ref) return false
-  try {
-    history.replaceState(null, '', location.pathname)
-  } catch {}
+  stripLocationHash()
   const result = await revealFinding(ref)
-  if (!result.ok) {
-    alert(result.reason)
-    return false
-  }
-  return true
+  if (!result.ok) alert(result.reason)
+  return result.ok
 }
 
 // Everything touching encrypted data, sync sessions, OPFS or the restored
-// view, once per page load: from the boot IIFE, or on a later unlock. Until
-// then, with the vault locked, nothing operational runs in this tab (no
-// sidebar or OPFS scan, no sync connection, no auto-download); the lock
-// overlay is the only interactive surface.
+// view, once per page load. While the vault is locked nothing operational
+// runs in this tab; the lock overlay is the only interactive surface.
 let bootContinuationRan = false
 
 async function continueBoot() {
@@ -204,51 +197,43 @@ async function restoreInitialView() {
   const revealed = await handleFindingHashIfPresent()
   if (revealed || !isCurrent()) return
   const last = getSecureItem(LAST_FILE_KEY)
-  if (last) {
-    if (last.startsWith('wbs:') || last.startsWith('wrs:')) {
-      await switchToWorkspaceContent(last.slice(4), last.startsWith('wrs:') ? 'reports' : 'bundles')
-    } else if (last.startsWith('ws:')) {
-      const id = last.slice(3)
-      if (listWorkspaces().some((w) => w.id === id)) await switchToWorkspace(id)
-    } else if (last.startsWith('b:')) {
-      // `b:<integrity>[ <tab>]`, an unknown tab as Overview; a bundle
-      // deleted meanwhile leaves the drop zone.
-      const rest = last.slice(2)
-      const spaceIdx = rest.indexOf(' ')
-      const integrity = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest
-      const savedTab = spaceIdx >= 0 ? rest.slice(spaceIdx + 1) : ''
-      const tab = BUNDLE_TABS.has(savedTab) ? savedTab : 'overview'
-      if ((state.bundles ?? []).some((b) => b.integrity === integrity)) {
-        // The pointer keeps no workspace: restore it when one workspace
-        // holds the bundle, as opening it from that row would, so its row
-        // and the collapsed sidebar mark it current.
-        const owners = listWorkspaces().filter((w) => w.bundles.includes(integrity))
-        selectBundle(integrity, tab, { workspaceId: owners.length === 1 ? owners[0].id : null })
-        render()
-        openBundle(integrity)
-        // The first sidebar paint predates selection. Reveal the restored
-        // bundle's workspace section even when every count is already cached.
-        await renderSidebar()
-      }
-    } else {
-      const names = await listFiles()
-      if (!isCurrent()) return
-      const savedReport = decodeReportLocation(last)
-      if (savedReport && names.includes(savedReport.name)) {
-        await switchToFile(savedReport.name, undefined, { workspaceId: savedReport.workspaceId })
-      }
+  if (!last) return
+  if (last.startsWith('wbs:') || last.startsWith('wrs:')) {
+    await switchToWorkspaceContent(last.slice(4), last.startsWith('wrs:') ? 'reports' : 'bundles')
+  } else if (last.startsWith('ws:')) {
+    const id = last.slice(3)
+    if (listWorkspaces().some((w) => w.id === id)) await switchToWorkspace(id)
+  } else if (last.startsWith('b:')) {
+    // `b:<integrity>[ <tab>]`, an unknown tab as Overview; a bundle
+    // deleted meanwhile leaves the drop zone.
+    const rest = last.slice(2)
+    const spaceIdx = rest.indexOf(' ')
+    const integrity = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest
+    const savedTab = spaceIdx >= 0 ? rest.slice(spaceIdx + 1) : ''
+    const tab = BUNDLE_TABS.has(savedTab) ? savedTab : 'overview'
+    if (!state.bundles?.some((b) => b.integrity === integrity)) return
+    // The pointer keeps no workspace: restore it when one workspace holds the
+    // bundle, as opening it from that row would, so the sidebar marks it current.
+    const owners = listWorkspaces().filter((w) => w.bundles.includes(integrity))
+    selectBundle(integrity, tab, { workspaceId: owners.length === 1 ? owners[0].id : null })
+    render()
+    openBundle(integrity)
+    // The first sidebar paint predates selection. Reveal the restored
+    // bundle's workspace section even when every count is already cached.
+    await renderSidebar()
+  } else {
+    const names = await listFiles()
+    if (!isCurrent()) return
+    const savedReport = decodeReportLocation(last)
+    if (savedReport && names.includes(savedReport.name)) {
+      await switchToFile(savedReport.name, undefined, { workspaceId: savedReport.workspaceId })
     }
   }
 }
 
-// Vault state transitions: the first unlock after a locked boot runs
-// continueBoot. A sibling tab enabling or re-keying the vault, or disabling
-// it (not this tab's own disable, isDisablingInThisTab), reloads this tab:
-// its sessions, decrypted state and cache no longer match storage, and a
-// sibling's disable would otherwise fire spurious per-workspace deletes as
-// the cache empties. Anything else re-renders. The reload notice is an
-// alert, not a confirm: declining could do nothing useful under the overlay.
-// The baseline is set only once a confirmed mode permits local reads.
+// A sibling tab enabling, re-keying or disabling the vault reloads this tab,
+// whose sessions and cache no longer match storage (a disable would fire
+// spurious per-workspace deletes). The baseline waits for a confirmed mode.
 let lastSeenEnabled = false
 let reloadPending = false
 // Managed → local hydrates the cache without changing the vault: reset the
@@ -259,7 +244,8 @@ document.addEventListener('managed-client-mode-change', () => {
 function scheduleReload(reason) {
   if (reloadPending) return
   reloadPending = true
-  // After the caller's render paints the new vault state.
+  // After the caller's render paints the new vault state. An alert, not a
+  // confirm: declining could do nothing useful under the lock overlay.
   queueMicrotask(() => {
     alert(reason + ' This tab will reload to refresh its state. Any unsaved edits in this tab will be lost.')
     location.reload()
@@ -275,24 +261,19 @@ onVaultStateChange(async () => {
   const isEnabled = isEncryptionEnabled()
   lastSeenEnabled = isEnabled
   render()
-  if (!bootContinuationRan && isUnlocked()) {
-    continueBoot().catch((err) => console.warn('continueBoot:', err))
+  if (!bootContinuationRan) {
+    if (isUnlocked()) continueBoot().catch((err) => console.warn('continueBoot:', err))
     return
   }
-  if (bootContinuationRan && isEnabled && !isUnlocked()) {
+  if (isEnabled && !isUnlocked()) {
     scheduleReload('Encryption was just enabled in another tab.')
-    return
-  }
-  if (bootContinuationRan && wasEnabled && !isEnabled && !isDisablingInThisTab()) {
+  } else if (wasEnabled && !isEnabled && !isDisablingInThisTab()) {
     scheduleReload('Encryption was disabled in another tab.')
   }
 })
 
-// A link pasted into an open tab only changes the fragment, so its handlers
-// run again here. While locked (before continueBoot) the hash waits for the
-// unlock. Each handler strips its fragment before its first await, so a
-// re-entry or a hashchange racing boot finds it gone; a `#finding=` hash
-// passes the share handler untouched.
+// A link pasted into an open tab only changes the fragment. While locked the
+// hash waits for the unlock; a `#finding=` hash passes the share handler untouched.
 window.addEventListener('hashchange', () => {
   if (!bootContinuationRan || isManagedUiMode()) return
   ;(async () => {
@@ -321,13 +302,12 @@ window.addEventListener('hashchange', () => {
     // An installed app, as a native one, doesn't page-zoom (wheel, keys, pinch).
     const isInstalled = window.matchMedia?.('(display-mode: standalone)').matches || appHeader?.matches
     if (isInstalled) {
-      const viewport = document.querySelector('meta[name="viewport"]')
-      if (viewport) viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
+      document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
       // Not passive, so preventDefault holds; element handlers still run first.
       window.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) e.preventDefault() }, { passive: false })
       window.addEventListener('keydown', (e) => {
         if (!(e.ctrlKey || e.metaKey)) return
-        if (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0') e.preventDefault()
+        if (['=', '+', '-', '0'].includes(e.key)) e.preventDefault()
       })
     }
   } catch {}

@@ -1,7 +1,6 @@
-// Every dialog in view/dialogs/, an esbuild entry that view/lazy-dialogs.js
-// imports by a runtime string when a dialog first opens, so neither view.js
-// nor client-managed.js carries them; built with them, it shares their lit and
-// client state. Its exports are lazy-dialogs.js's stand-ins, name for name.
+// Every dialog, an esbuild entry that view/lazy-dialogs.js imports by a runtime
+// string on first open, so neither view.js nor client-managed.js carries them.
+// Its exports match lazy-dialogs.js's stand-ins, name for name.
 export { openAdvisoryDetailsDialog } from './view/dialogs/advisory-details-dialog.js'
 export { openCommentDialog } from './view/dialogs/comment-dialog.js'
 export { openDeleteBundleDialog } from './view/dialogs/delete-bundle-dialog.js'

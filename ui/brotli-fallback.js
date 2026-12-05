@@ -1,13 +1,10 @@
-// Brotli decoder for browsers without native `DecompressionStream('br')`, an
-// esbuild entry of its own so the foliojs decoder (~200KB) stays out of
-// view.js. view/brotli-decompress.js runs it as a module worker, as decoding a
-// multi-MB bundle synchronously freezes the tab for seconds; where no worker
-// can run (CSP, no module workers) it imports it on the main thread instead.
+// Brotli decoder (~200KB) for browsers without `DecompressionStream('br')`,
+// its own esbuild entry, run in a module worker (decoding a multi-MB bundle
+// freezes the tab for seconds) or, where none can run, on the main thread.
 //
-// Nothing here may touch the DOM or fetch: the worker's response carries
-// `default-src 'none'` (server-e2e/static.ts), which Firefox applies to its
-// static imports too, so build.js bundles this file alone, decoder inline,
-// and fails if the output imports anything.
+// No DOM or fetch here: the worker's response carries `default-src 'none'`
+// (server-e2e/static.ts), which Firefox applies to its static imports too, so
+// build.js bundles this file alone, decoder inline, and fails on any import.
 import decompress from 'brotli/decompress'
 
 export function brotliDecompress(bytes) {

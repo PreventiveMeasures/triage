@@ -54,8 +54,8 @@ export function managedReportSources(catalogue, scanResults) {
       appFindings: appFindingCount(data) }] : []
   })
   const repos = new Map((catalogue.repos ?? []).map(repo => [repo.repoId, { id: repo.repoId, label: repo.fullName }]))
-  for (const report of reports) {
-    if (!repos.has(report.repoIds[0])) repos.set(report.repoIds[0], { id: report.repoIds[0], label: report.repo ?? String(report.repoIds[0]) })
+  for (const { repoIds: [repoId], repo } of reports) {
+    if (!repos.has(repoId)) repos.set(repoId, { id: repoId, label: repo ?? String(repoId) })
   }
   const results = scanResults.results ?? []
   const bundleIds = new Set(results.map(result => result.bundleId))

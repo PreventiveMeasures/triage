@@ -1,10 +1,6 @@
-/* The results' tables take the page's whole width; the rest, their tabs,
-   controls and notes and the files read among it, keeps to the column every
-   page has (common.css .wrap), centered as it is: offset by half the page's
-   width past it (cqw, of the host, the container), so that it lines up in
-   the scroll panes too, whatever gutter each keeps for its scrollbar. The
-   results' head, which rows scroll under, stays as wide as they are, its
-   contents in the column. */
+/* The results' tables take the page's whole width; the rest keeps to the
+   centered page column (common.css .wrap), offset in cqw of the host so it
+   lines up in the scroll panes too, whatever gutter each keeps for its scrollbar. */
 .wrap { max-width: none; }
 .wrap > :not(.manage-list, .sr-only),
 .manage-list > .risk-files,
@@ -13,12 +9,8 @@
   max-width: var(--page-width);
   margin-left: max(0px, (100cqw - var(--page-width)) / 2);
 }
-/* A team's Risk tab (ui/view/workspace-content.js), and a repository's
-   (ui/view/render-bundle.js), have no such column: each takes its page, as
-   its other tabs do, its controls as wide as the results beneath them. */
+/* Embedded as a team's or a repository's Risk tab: no column, as their other tabs. */
 .wrap.is-embedded { --page-width: 100cqw; }
-/* The scan's progress: a metric each, wrapping where they don't fit, then
-   the arrow showing its details at the line's end. */
 .risk-progress {
   display: flex;
   flex-wrap: wrap;
@@ -28,17 +20,12 @@
   color: var(--muted);
   font-size: .8rem;
 }
-/* The line is as tall as the arrow ending it (.risk-files-toggle) from the
-   start, idle too, so that its metrics hold still as the arrow appears with
-   the first repository read, and goes as a scan starts again. */
+/* As tall as the arrow ending it (.risk-files-toggle) even while idle, so the
+   metrics hold still as the arrow appears and goes. */
 .risk-progress-line { display: flex; align-items: center; gap: .5rem 1.25rem; min-height: 2.25rem; margin: 0 0 1rem; }
 .risk-progress-line > .risk-progress { flex: 1; margin: 0; }
-/* The arrow ending the progress: muted till hovered or open, turning up
-   while open; how many couldn't be read in a bubble in its corner, the
-   toggles' count bubble (.risk-scope .n) in a critical risk score's colors
-   (.risk-score), set solid over the arrow's hover, the button
-   wide enough to hold it clear of the arrow and within the edge the page's
-   scroller (common.css .wrap) clips at. */
+/* Wide enough to hold the unreadable count's bubble clear of the arrow and
+   within the edge the page's scroller (common.css .wrap) clips at. */
 .risk-files-toggle {
   position: relative;
   display: inline-grid;
@@ -73,12 +60,8 @@
 .risk-files-toggle[aria-expanded=true] .risk-files-chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .risk-files-chevron { transition: none; } }
 .risk-progress-idle { margin: 0; }
-/* The scan's state and what changes it, as one pill by the arrow ending the
-   progress line (_scanControl), no taller than the metrics beside it: its
-   state, a label, not text to select, by a dot of its color; then, a rule
-   apart, its action. Before a first scan, its action alone, in the
-   accent's colors, as Manage's primary actions are (common.css
-   .btn.primary). */
+/* The scan's state and action as one pill, no taller than the metrics beside
+   it; before a first scan, its action alone, as common.css .btn.primary. */
 .risk-scan {
   display: inline-flex;
   flex: none;
@@ -121,8 +104,7 @@
 .risk-state[data-state=done]::before { background: var(--green); }
 @keyframes risk-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .risk-state[data-state=running]::before { animation: none; } }
-/* A metric's label and count on one line, its bar beneath, set solid so its
-   box is what shows of it, as the state is centered on it. */
+/* Set solid (line-height 1), so the state pill centers on what shows of it. */
 .risk-metric {
   display: grid;
   grid-template-columns: auto auto;
@@ -134,15 +116,13 @@
 }
 .risk-metric-label { font-size: .7rem; letter-spacing: .02em; text-transform: uppercase; }
 .risk-metric-value { color: var(--text); font-size: .95rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* A count of no total as wide as three digits at least, so that its metric
-   stays as wide from 1 to 999. */
+/* At least three digits wide, so the metric keeps its width from 1 to 999. */
 .risk-metric-value:not(:has(.risk-metric-of)) { min-width: 3ch; }
 .risk-metric-of { color: var(--muted); font-weight: 400; }
 .risk-metric-slash { margin: 0 .1em; }
 .risk-metric.risk-high .risk-metric-value { color: var(--high); }
-/* A metric's bar, unfilled the border's grey, filled a segment each: what
-   is read the accent, what an install for production takes a brighter shade
-   of it and what only devDependencies need a darker one, malware red. */
+/* Segments: read in the accent, production installs a brighter shade of it,
+   devDependencies-only a darker one, malware red. */
 .risk-bar { display: flex; grid-column: 1 / -1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--border); }
 .risk-bar > span { height: 100%; transition: width .25s; }
 .risk-bar-read { background: var(--accent); }
@@ -151,16 +131,14 @@
 .risk-bar-malware { background: var(--critical); }
 .risk-section { margin-top: 1rem; }
 .risk-section:first-child { margin-top: 0; }
-/* The files a scan reads, shown from the arrow ending the progress: their
-   tabs and filter, then a line a repository, in a panel of their own. */
+/* The files a scan reads, opened from the arrow ending the progress line. */
 .risk-files { margin-bottom: 1rem; padding: .5rem .75rem .25rem; border: 1px solid var(--border); border-radius: 6px; }
 .risk-files-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .25rem; }
 .risk-files-head .risk-tabs { margin-bottom: 0; }
 .risk-files-head h2 { margin: 0; font-size: .875rem; font-weight: 600; }
 .risk-files .risk-repos > li:last-child { border-bottom: 0; }
-/* The results' tabs and controls, on one line, wrapping where they don't
-   fit, stay at the top of the scroll pane (common.css .manage-list) as the
-   rows scroll under them. */
+/* Stays at the top of the scroll pane (common.css .manage-list) as rows
+   scroll under it. */
 .risk-results-head {
   position: sticky;
   top: 0;
@@ -170,38 +148,25 @@
 }
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
 .risk-results-head .risk-tabs { margin-bottom: 0; }
-/* The search and its count, taking what the line leaves, onto a line of
-   their own where that's under 18rem. */
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
-/* The shadow root has no link colors of its own: an advisory's link is the
-   accent's, a package's name the text's, neither the browser's, visited or
-   not. */
+/* The shadow root has no link colors of its own: links take the accent, a
+   package's name the text's, never the browser's visited color. */
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .risk-name, .risk-name:visited { color: var(--text); }
 .risk-name:hover { color: var(--accent); text-decoration: none; }
-/* An icon before a cell's text: npm's mark, a package's, or GitHub's, muted
-   as the tags beside it are. */
 .risk-icon { display: inline-flex; flex: none; color: var(--muted); }
 .risk-icon svg { display: block; width: 14px; height: 14px; }
-/* A package: its icon, its name, and its version, muted, the dev tag after
-   them, its name wrapping past about 32 characters (26ch of the text's
-   font), a scoped one's as `@opentelemetry/instrumentation-cassandra-driver`;
-   and a lockfile it is used in, a link to it on GitHub cut short after
-   GitHub's mark, of the link's color on hover. */
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .risk-package .risk-dev { margin-left: 0; }
-/* Its name, as wide as it is, to 26ch, past which it wraps, where it may (a
-   hyphen), else within a word; its version, where the Packages tab tells it
-   beside it, right after it, the 26ch widened by as many characters as it is
-   (`--version`), as the Advisories tab tells its versions apart; the dev tag
-   after them. As wide, too, where the table is narrowed, as no other
-   column's width (Used in's) takes its from it. */
+/* Wraps past 26ch (about 32 characters), widened by `--version` characters
+   where its version follows it; max-content keeps it as wide when the table
+   narrows, as no other column takes its width from it. */
 .risk-package-name { width: max-content; max-width: calc(26ch + var(--version, 0ch)); white-space: normal; overflow-wrap: break-word; }
 .risk-used .risk-clip { min-width: 0; }
-/* A lockfile's name opens, as a link reads, what depends on the row's package
-   there; its link on GitHub beside it is an arrow, as each leaving is. */
+/* A lockfile's name opens what depends on the row's package there; its
+   GitHub link beside it is an arrow. */
 .risk-used-why { min-width: 0; padding: 0; border: 0; font: inherit; background: none; }
 .risk-used-external { display: inline-flex; flex: none; color: var(--muted); }
 .risk-used .external-link-icon { flex: none; opacity: .6; }
@@ -211,9 +176,7 @@ a:hover { text-decoration: underline; }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
 .risk-name:hover .risk-icon { color: inherit; }
-/* Several lockfiles: how many, opening into a link to each, a line each.
-   Rows are drawn by their package, so one opened stays with it as a scan
-   sorts them. */
+/* Several lockfiles: a count opening into a link to each, a line each. */
 .risk-used-all summary { list-style: none; }
 .risk-used-all summary::-webkit-details-marker { display: none; }
 .risk-used-all summary:hover, .risk-used-all[open] summary { color: var(--accent); }
@@ -225,8 +188,6 @@ a:hover { text-decoration: underline; }
   list-style: none;
 }
 .risk-used-all .risk-used-lines { margin-top: .25rem; }
-/* Lockfiles, a line a repository: its name, after GitHub's mark, then its
-   lockfiles, wrapping. */
 .risk-repos { margin: 0; padding: 0; list-style: none; font-size: .8rem; }
 .risk-repos > li {
   display: grid;
@@ -237,8 +198,8 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--border);
 }
 .risk-repo-name { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-/* Its mark inline, so that the name is cut short as before and keeps its
-   baseline, which its lockfiles' line up with; about centred on its text. */
+/* Inline, so the name is still cut short and keeps the baseline its
+   lockfiles line up with. */
 .risk-repo-name .risk-icon { display: inline-block; margin-right: .4rem; vertical-align: -.2em; }
 .risk-lockfiles {
   display: flex;
@@ -253,16 +214,11 @@ a:hover { text-decoration: underline; }
 @container (max-width: 40rem) {
   .risk-repos > li { grid-template-columns: 1fr; gap: 0; }
 }
-/* The tables are links.css's, each cell on one line: a package's findings as
-   wide as they are, to a width past which they wrap, where it is used taking
-   what width the other columns leave and cut short, its tooltip telling it
-   whole. An advisory's versions wrap at about four to a line (`4.17.21,`'s,
-   in the text's font, 22ch, beside its padding), however wide the table. */
+/* The tables are links.css's, each cell on one line. An advisory's versions
+   wrap at about four to a line (22ch fits four `4.17.21,`), however wide the table. */
 th:last-child, td:last-child { text-align: left; }
 td { padding-block: .35rem; vertical-align: top; }
 .risk-used-column { width: 100%; }
-/* The advisories' columns, many, closer together; the first and last still
-   at the table's edges. */
 .risk-advisories :is(th, td) { padding-inline: .375rem; }
 .risk-advisories :is(th, td):first-child { padding-left: 0; }
 .risk-advisories :is(th, td):last-child { padding-right: 0; }
@@ -271,26 +227,17 @@ td { padding-block: .35rem; vertical-align: top; }
 .risk-clip { display: block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .risk-used-in { max-width: 14rem; }
 .risk-pending, .risk-none { color: var(--muted); }
-/* The Actions tab's Uses and Used in share alike the width Pinned to and
-   Findings leave. What a row uses, an action's reference or a step's
-   command, wraps in its half, where it may (a space, a hyphen), else within
-   a word (a URL), its icon centered on its first line; where it is used is
-   cut short in its, its tooltip telling it whole, no path widening its
-   column (a cell's max-width of 0, which its share overrides). */
+/* The Actions tab's Uses and Used in split what Pinned to and Findings leave;
+   a max-width of 0 keeps a long path from widening Used in. */
 .risk-half { width: 50%; }
 td.risk-used-half { max-width: 0; }
 .risk-used-half :is(.risk-clip, .risk-used-in) { max-width: none; }
 .risk-uses { white-space: normal; overflow-wrap: anywhere; }
 .risk-uses .risk-package { align-items: flex-start; }
 .risk-uses .risk-icon { margin-top: calc((1lh - 14px) / 2); }
-/* The tables' rows are read, not selected: the arrow over them, as over a
-   link (common.css), their code (.mono, which common.css gives the text
-   cursor) and the space between alike. */
+/* Rows are read, not selected: the arrow over them, their code (.mono, which
+   common.css gives the text cursor) included. */
 table, table :is(.mono, code) { cursor: default; }
-/* What Dependabot told, small, beneath the advisories' controls: its mark,
-   how many alerts of how many repositories, and, of the high color, of how
-   many they couldn't be had; and Stasis's builds, alike, beneath Stasis's
-   kind's. */
 .risk-dependabot, .risk-stasis {
   display: flex;
   flex-wrap: wrap;
@@ -300,19 +247,14 @@ table, table :is(.mono, code) { cursor: default; }
   color: var(--muted);
   font-size: .75rem;
 }
-/* Stasis's and Dependabot's notes on one line, a little apart, however
-   narrow: Stasis's as wide as it is, short as it is, Dependabot's taking
-   the rest, wrapping within it where it must. */
 .risk-notes { display: flex; align-items: flex-start; gap: 1.5rem; margin: .25rem 0 .5rem; }
 .risk-notes > :is(.risk-dependabot, .risk-stasis) { margin: 0; }
 .risk-notes > .risk-stasis { flex: none; }
 .risk-notes > .risk-dependabot { flex: 0 1 auto; min-width: 0; }
-/* What couldn't be had, Dependabot's alerts or Stasis's builds, its tooltip
-   saying why: a note, not text to select, so the arrow over it. */
+/* Alerts or builds that couldn't be had (the tooltip says why): a note, not
+   text to select. */
 .risk-dependabot-failed { cursor: default; color: var(--high); }
-/* What Stasis's kind leaves out as yet, as Dependabot's line, by Stasis's
-   mark: a bar of the builds made, as a team's Dependencies draws it
-   (report.css .team-deps-progress), and how many of all. */
+/* Stasis's builds made, drawn as report.css .team-deps-progress. */
 .risk-icon img { display: block; width: 14px; height: 14px; }
 .risk-builds {
   flex: none;
@@ -326,8 +268,7 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-builds-n { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .risk-builds > span { transition: none; } }
 .risk-error { color: var(--critical); }
-/* A severity's chip and a risk score's: labels, not text to select, so the
-   arrow over them, not the text cursor. */
+/* Labels, not text to select: the arrow over them. */
 .risk-chip, .risk-score {
   display: inline-block;
   border-radius: 999px;
@@ -337,13 +278,10 @@ table, table :is(.mono, code) { cursor: default; }
   background: color-mix(in srgb, var(--sev) 14%, transparent);
 }
 .risk-chip { padding: 0 .45rem; white-space: nowrap; }
-/* A package's risk score, in its level's color; plain where low. */
 .risk-score { min-width: 2.25rem; padding: 0 .4rem; font-variant-numeric: tabular-nums; text-align: center; }
 .risk-score.risk-low { color: var(--muted); background: none; font-weight: 400; }
-/* A risk told as kept and since gone stale (a scan assesses it again once
-   those with none kept are): dimmed, and said so; and a package only
-   devDependencies need, tagged alike. Tags, as a row's findings are, not
-   text to select, so the arrow over them, not the text cursor. */
+/* A kept risk gone stale (rescanned after those with none kept) is dimmed and
+   tagged, as is a devDependencies-only package; tags take the arrow cursor. */
 .is-stale .risk-score, .is-stale .risk-findings { opacity: .55; }
 .risk-stale, .risk-dev {
   margin-left: .35rem;
@@ -366,10 +304,8 @@ table, table :is(.mono, code) { cursor: default; }
   list-style: none;
 }
 .risk-findings li { color: var(--sev); white-space: nowrap; }
-/* An advisory's id, linking to it, in its severity's color, as the
-   Advisories tab and a reference's findings show it alike; one its source
-   rates none in the text's. Never underlined, a link's hover (`a:hover`)
-   included: its link icon brightening says it is one. */
+/* Never underlined, even on hover (`a:hover`): its link icon brightening
+   says it is a link. */
 .risk-advisory {
   color: var(--sev, currentcolor);
   text-decoration: none;
@@ -414,10 +350,8 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-scope button[aria-pressed=true],
 .risk-tabs button[aria-selected=true] { background: color-mix(in srgb, var(--accent) 15%, var(--bg)); color: var(--accent); }
 .risk-scope button:focus-visible, .risk-tabs button:focus-visible { outline-offset: -1px; }
-/* A toggle's or a tab's count: the bubble the severity and triage filters
-   count their chips in (toolbar.css .sev-chip .n), in flow, lifted to the
-   button's top edge and pulled tight to its label, of the button's color
-   where pressed. */
+/* The count bubble of toolbar.css .sev-chip .n, in flow, lifted to the
+   button's top edge and pulled tight to its label. */
 .risk-scope .n, .risk-tabs .n {
   align-self: flex-start;
   margin: -1px -5px 0;
@@ -433,7 +367,7 @@ table, table :is(.mono, code) { cursor: default; }
   line-height: 11px;
 }
 .risk-scope button[aria-pressed=true] .n, .risk-tabs button[aria-selected=true] .n { color: inherit; }
-/* A few teams, chosen as the scope is: wrapping where they don't fit. */
+/* A few teams can be chosen as the scope: they wrap. */
 .risk-scope { flex-wrap: wrap; max-width: 100%; }
 .risk-scope-bar select { min-width: 14rem; }
 .risk-scope-bar repository-selector { flex: 0 1 20rem; min-width: 14rem; }
