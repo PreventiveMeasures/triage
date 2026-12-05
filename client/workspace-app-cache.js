@@ -72,11 +72,9 @@ export function getWorkspaceAppModeHint(workspace) {
 export function getWorkspaceAppMetadata(workspace) {
   const cache = parse()
   const entry = cachedEntry(workspace, cache)
-  if (!entry) return null
   // Hydrated metadata may be newer than the index this tab uses to group
   // findings. Only expose it once those duplicate relationships agree.
-  if (!linksMatch(cache)) return null
-  return entry
+  return entry && linksMatch(cache) ? entry : null
 }
 
 // Capture before reading reports; both same-tab and sibling-tab mutations can
@@ -86,11 +84,9 @@ export async function workspaceAppCacheToken(workspace, reportsToken = null) {
   do { drained = pending; await drained } while (drained !== pending)
   const cache = parse()
   const reportRevision = cache.reportRevision ?? cache.revision
-  // A background links walk may finish after the workspace has loaded. Its
-  // new links can be applied to those reports, but changed report bytes or
-  // membership in this workspace require a fresh load. A sibling tab can also
-  // invalidate links without updating this tab's in-memory index: don't accept that revision
-  // until the indexed links match the persisted snapshot.
+  // A late links walk may apply to the loaded reports, but changed report
+  // bytes or membership need a fresh load. A sibling tab's links revision
+  // counts only once this tab's indexed links match it.
   if (reportsToken && (!reportsUnchanged(cache, workspace, reportsToken)
       || !linksMatch(cache))) return null
   return {

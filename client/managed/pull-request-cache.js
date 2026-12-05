@@ -41,9 +41,10 @@ export class FixCache {
 
   syncContext() {
     const next = this.getContext()
-    if (next?.key !== this.context?.key || next?.teamId !== this.context?.teamId || next?.reportId !== this.context?.reportId || next?.teams !== this.context?.teams) {
+    const sameView = next?.key === this.context?.key && next?.teamId === this.context?.teamId && next?.reportId === this.context?.reportId
+    if (!sameView || next?.teams !== this.context?.teams) {
       const scope = workspaceScope(next)
-      if (next?.key !== this.context?.key || next?.teamId !== this.context?.teamId || next?.reportId !== this.context?.reportId || scope !== this.scope) this.reset()
+      if (!sameView || scope !== this.scope) this.reset()
       this.context = next
       this.scope = scope
     }

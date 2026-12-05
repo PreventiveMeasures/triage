@@ -1,6 +1,4 @@
-// Type declarations for `client/workspaces.js`. Hand-written so the
-// JS source stays untouched while triage-sync.ts pulls a typed
-// surface; removable once `workspaces.js` is itself converted.
+// Hand-written types for `workspaces.js`.
 
 export interface Workspace {
   id: string
@@ -28,12 +26,7 @@ export function upsertWorkspace(workspace: {
   privateKey: string
   reports?: string[]
   bundles?: string[]
-  /**
-   * When true, `bundles` is ignored and the previously-persisted
-   * `bundles` for this id is reused (read inside the lock); first-
-   * insert defaults to []. Used by the import path so an older export
-   * predating the field doesn't wipe locally-attached bundles.
-   */
+  /** Ignore `bundles` and keep the persisted ones ([] on first insert). */
   preserveBundles?: boolean
   createdAt?: number
 }): Promise<Workspace>

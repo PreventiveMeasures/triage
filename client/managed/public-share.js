@@ -4,9 +4,8 @@ export function parsePublicShare(hash) {
   if (!hash?.startsWith('#public=')) return null
   const match = /^#public=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/u.exec(hash)
   // Malformed links stay in public mode and fail closed instead of using a
-  // signed-in account that happens to be present in this browser.
-  // New links use the short link ID; legacy links used the team ID here.
-  // The server resolves either form against the token's own workspace.
+  // signed-in account present in this browser. The id is a short link ID or,
+  // in legacy links, the team ID; the server resolves either.
   return match ? { id: match[1], token: match[2] } : { id: '', token: '' }
 }
 const initialHash = globalThis.location?.hash
