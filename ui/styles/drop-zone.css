@@ -66,7 +66,6 @@
    selectable. */
 .drop-prompt,
 .managed-login,
-.managed-landing-hero,
 .managed-landing-empty,
 .landing-github-link {
   cursor: default;
@@ -153,24 +152,10 @@
   }
 }
 
-.managed-landing-hero {
-  margin-bottom: 2rem;
-
-  & h1 {
-    color: var(--text);
-    max-width: 18em;
-    font-size: clamp(2rem, 5cqi, 3.25rem);
-    font-weight: 600; line-height: 1.08; letter-spacing: -.045em;
-    text-wrap: balance;
-  }
-
-  & .drop-prompt-intro { max-width: 52rem; }
-}
-
-/* All teams' progress in the heading: figures, not buttons, so selectable. */
+/* All teams' progress atop the landing: figures, not buttons, so selectable. */
 .managed-progress-totals {
   display: grid; grid-template-columns: repeat(3, minmax(0, 15rem)); gap: 1.25rem 2.5rem;
-  margin-top: 1.75rem;
+  margin-bottom: 2rem;
   user-select: text;
   -webkit-user-select: text;
 }
