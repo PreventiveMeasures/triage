@@ -262,6 +262,7 @@ For each lockfile, the runner:
    With **Only when changed**, a lockfile whose head is the commit it was last built at is `unchanged` and not built.
 3. Reads the `stasis.config.json` beside the lockfile and builds the entries it lists, as [Creating a bundle from a repository](#creating-a-bundle-from-a-repository) builds them, at that head.
    It skips the lockfile if it is gone (`no-lockfile`) or no config there lists entries (`no-entries`).
+   It fails without building any of them if the config lists more than 100 entries, or its patterns span more than 20 directories (`too-many-entries`).
 4. Checks the owner's GitHub access and grants again, then keeps the bundle as theirs (`provenance: build`).
    An identical bundle already kept is reused.
 5. Records the scans as not sent (`scanStatus: unsupported`): submitting them to a scan service is the one part not built yet.

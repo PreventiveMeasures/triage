@@ -123,7 +123,7 @@ export class ScanSchedules extends LitElement {
         <div class="scan-title"><strong data-tooltip-truncated data-tooltip=${schedule.name}>${schedule.name}</strong><span class=${`status ${schedule.enabled ? 'running' : 'stopped'}`}>${schedule.enabled ? 'Active' : 'Paused'}</span></div>
         <span class="scan-meta">${cadenceLabel(schedule.cadence)}${schedule.onlyChanged ? ' · when changed' : ''} · ${count(schedule.targets.length, 'lockfile', 'lockfiles')} · ${count(schedule.scans.length, 'scan', 'scans')} · ${next}${schedule.mine ? '' : ` · Owner ${schedule.owner.login}`}</span>
         ${targets.length > 0 ? html`<span class="scan-meta targets" data-tooltip-truncated data-tooltip=${targets.join('\n')}>${targets.join(', ')}</span>` : nothing}
-        ${this._lastRun(schedule)}
+        ${this._lastRun(schedule, targets)}
         ${schedule.hiddenTargets > 0 ? html`<span class="scan-meta warn">${count(schedule.hiddenTargets, 'lockfile is', 'lockfiles are')} in a repository or directory you can no longer read.</span>` : nothing}
       </div>
       <span class="scan-actions">
@@ -133,11 +133,11 @@ export class ScanSchedules extends LitElement {
       </span></div>`
   }
 
-  // Each lockfile's own result in its tooltip.
-  _lastRun(schedule) {
+  // Each lockfile's own result in its tooltip, `targets` naming them.
+  _lastRun(schedule, targets) {
     if (schedule.lastRunAt == null) return nothing
     const summary = lastRunSummary(schedule.targets)
-    const results = schedule.targets.map(target => `${target.fullName}/${target.path}: ${resultLabel(target.result)}`)
+    const results = schedule.targets.map((target, i) => `${targets[i]}: ${resultLabel(target.result)}`)
     return html`<span class="scan-meta last-run" data-tooltip=${results.join('\n')}>Last run ${localTime(schedule.lastRunAt)}${summary ? `: ${summary}` : ''}</span>`
   }
 

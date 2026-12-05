@@ -2498,10 +2498,9 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       // Not kept: a listing whose config GitHub failed to read is kept as listing no entries.
       const listing = await reader.directory(directory, commit, true)
       if (!listing.entries.some(entry => entry.path === target.path && entry.type === 'file')) return ended('skipped', 'no-lockfile')
-      const entries = 'configEntryPoints' in listing ? listing.configEntryPoints : []
+      const entries = listing.configEntryPoints ?? []
       if (entries.length === 0) return ended('skipped', 'no-entries')
       const input = parseBundleBuild({ repoId: target.repoId, commit, entries, ...reader.defaultBranch ? { branch: reader.defaultBranch } : {} })
-      if (scopedDirectory(input.directory, access.scopes) !== null) return ended('skipped', 'build-scope')
       signal.throwIfAborted()
       const commitCached = cacheCommitDetails(deps.db, reader, target.repoId, commit)
       const built = await buildScheduledBundle(deps.db, {

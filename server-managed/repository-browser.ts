@@ -305,7 +305,8 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
     async commitDetails(sha: string) {
       return SHA.test(sha) ? parseGithubCommit(sha, await read(`/commits?sha=${sha}&per_page=1`)) : null
     },
-    // `strict`: a stasis.config.json GitHub fails to read fails the listing (readConfigEntryPoints).
+    // `strict`, for a build: only stasis.config.json's entries are read, all of
+    // them or the listing fails (readConfigEntryPoints).
     async directory(path: string, commit: string, strict = false) {
       const data = await read(`/contents/${encodedPath(path)}?ref=${encodeURIComponent(commit)}`)
       if (!Array.isArray(data)) throw new GithubApiError(400, 'not-a-directory')
@@ -325,7 +326,7 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
       // are matched in this listing, and the trees it names.
       const config = listed(STASIS_CONFIG, MAX_STASIS_CONFIG_BYTES)
       const configEntryPoints = config ? await readConfigEntryPoints(config.sha, path, read, data, strict) : []
-      if (configEntryPoints.length > 0) return { entries, limited: data.length >= 1000, configEntryPoints }
+      if (configEntryPoints.length > 0 || strict) return { entries, limited: data.length >= 1000, configEntryPoints }
       const manifest = listed('package.json', MAX_PACKAGE_BYTES)
       // Both optional suggestions, read together: neither fails, each
       // answering none where its reads do.

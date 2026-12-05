@@ -57,8 +57,7 @@ Failures are logged without failing the request.
 This automatic path needs neither `/api/reap` nor `CRON_SECRET`.
 The authenticated cron is still useful when there is no traffic.
 
-Due [scan schedules](../doc/bundles.md#runs) run the same way, besides the hourly `GET /api/cron/scan-schedules`.
-Vercel's Hobby plan allows crons once a day at most and refuses an hourly one when deploying: there, remove that cron from `vercel.managed.json`, and schedules run behind traffic alone.
+Vercel's Hobby plan allows crons once a day at most and refuses an hourly one when deploying: there, remove the scan schedules cron from `vercel.managed.json`, and [schedules](../doc/bundles.md#runs) run behind traffic alone.
 
 Use `DATABASE_URL` for a shared database, or `MANAGED_DATABASE_URL` for a managed-specific database.
 The global URL cannot be combined with either `MANAGED_DATABASE_URL` or `E2E_DATABASE_URL`.

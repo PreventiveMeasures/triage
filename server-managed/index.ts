@@ -54,7 +54,6 @@ function scanScheduleRuns(deps: ManagedHttpDeps, signal: AbortSignal) {
     if (Date.now() < nextAt) return
     try { await runScanSchedules() } catch (err) { console.warn('managed: scan schedules failed:', err) }
   }
-  // Serverless has no timer: its runs come behind traffic and from the cron.
   if (!config.serverless) {
     const timer = setInterval(() => { void automaticScanSchedules() }, SCHEDULE_FOLLOW_MS)
     signal.addEventListener('abort', () => { clearInterval(timer) }, { once: true })

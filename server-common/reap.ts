@@ -23,7 +23,7 @@ export function createReapHandler(reapers: Reapers, options: Options = {}) {
 
 // A scheduled job's route, as Vercel Cron calls it: GET with `Bearer CRON_SECRET`.
 // Its answer adds what `job` tells to `ok`; a failure is `<name>-failed`.
-export function createCronHandler(job: () => Promise<object>, name: string, { secret = process.env['CRON_SECRET'], isShuttingDown = () => false }: Options = {}) {
+function createCronHandler(job: () => Promise<object>, name: string, { secret = process.env['CRON_SECRET'], isShuttingDown = () => false }: Options = {}) {
   const key = randomBytes(32)
   const hash = (value: string) => createHmac('sha256', key).update(value).digest()
   const expected = secret ? hash(`Bearer ${secret}`) : null

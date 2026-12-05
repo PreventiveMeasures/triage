@@ -25,6 +25,7 @@ const TREE = {
   'apps/web': { 'stasis.lock.json': null, 'stasis.config.json': { 'src/main.ts': {} } },
   'apps/cli': { 'stasis.lock.json': null, 'package.json': null },
   libs: { 'package.json': null },
+  big: { 'stasis.lock.json': null, 'stasis.config.json': Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`e${i}.js`, {}])) },
 }
 
 // Each config blob's id, by its directory; GitHub refusing to read them while `configLimited`.
@@ -115,7 +116,7 @@ test('the owner\'s access is checked again before a lockfile is built and before
   const run = async () => {
     f.clock.now += DAY
     await f.runner.run()
-    return (await f.db.listScanSchedules(f.users.admin.sid)).find(schedule => schedule.id === theirs.id).targets[0]?.result
+    return (await f.results('admin', theirs.id))['apps/web/stasis.lock.json']
   }
   f.clock.now = due - DAY
   // Their grant narrowed while it was built: nothing kept.
@@ -125,21 +126,22 @@ test('the owner\'s access is checked again before a lockfile is built and before
     await f.db.setTeamRepo('apps', 1, 'apps/cli')
     return f.built(request)
   }
-  assert.deepEqual([(await run()).state, (await run()).error], ['skipped', 'target-scope'])
+  assert.deepEqual(await run(), ['skipped', 'target-scope'])
+  assert.deepEqual(await run(), ['skipped', 'target-scope'])
   assert.deepEqual([f.builds.length, (await f.db.listBundles()).length, f.blobs.size], [1, 0, 0], 'once, then refused before building')
   await f.db.removeTeamRepo('apps', 1, 'apps/cli')
   await f.db.setTeamRepo('apps', 1, 'apps')
   await f.db.setTeamHidden('apps', true, Date.now())
-  assert.equal((await run()).error, 'no-repository', 'a hidden team grants nothing')
+  assert.deepEqual(await run(), ['skipped', 'no-repository'], 'a hidden team grants nothing')
   await f.db.setTeamHidden('apps', false, Date.now())
   await f.db.deactivateRepo(1)
   f.clock.now += DAY
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, skipped: 1 }), 'nor is a disconnected repository built')
   await f.db.reactivateRepo(1)
   await f.db.setUserTokens(f.users.manager.userId, { accessToken: null, refreshToken: null, expiresAt: null })
-  assert.equal((await run()).error, 'github-token-required')
+  assert.deepEqual(await run(), ['skipped', 'github-token-required'])
   await f.db.setUserRole(f.users.manager.userId, 'triage')
-  assert.equal((await run()).error, 'owner-role')
+  assert.deepEqual(await run(), ['skipped', 'owner-role'])
   assert.equal(f.builds.length, 1)
 })
 
@@ -171,6 +173,14 @@ test('a lockfile whose build slot is another\'s waits for the next runner, its t
   build = (_db, request) => Promise.resolve(f.built(request))
   f.clock.now = due + 3 * DAY
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, built: 1 }))
+})
+
+test('a config whose entries a build can\'t take whole fails, none of it built', async t => {
+  const f = await fixture(t)
+  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'big/stasis.lock.json' }]), due - 1)
+  assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 1 }))
+  assert.deepEqual(await f.results('admin', mine.id), { 'big/stasis.lock.json': ['failed', 'too-many-entries'] })
+  assert.equal(f.builds.length, 0)
 })
 
 test('one run at a time: a runner asked again meanwhile answers with the run under way', async () => {

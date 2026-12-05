@@ -130,6 +130,7 @@ const RESULT_ERRORS = {
   'no-head': 'the default branch has no commit',
   'no-lockfile': 'the default branch no longer has it',
   'no-entries': 'no stasis.config.json beside it lists entries',
+  'too-many-entries': 'its stasis.config.json lists more than 100 entries, or its patterns span more than 20 directories',
   'gave-up': 'its build was tried 3 times without finishing',
   'run-failed': 'an unexpected error',
 }
