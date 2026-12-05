@@ -16,7 +16,7 @@ const tables = ['managed_user', 'managed_session', 'managed_bundle', 'managed_re
   'managed_storage_encryption', 'managed_link_report', 'managed_repository_alias', 'managed_change_revision', 'managed_maintenance_lease', 'managed_bundle_build_lease', 'managed_upstream_cache', 'managed_team_app_summary', 'managed_team_progress',
   'managed_team', 'managed_team_npm_scope', 'managed_github_link', 'managed_activity', 'managed_github_metadata', 'managed_github_repository_visibility', 'managed_github_commit', 'managed_github_tag', 'managed_github_tag_listing',
   'managed_dependency_review', 'managed_dependency_file_review', 'managed_dependency_review_team',
-  'managed_workspace_share', 'managed_finding_issue', ...renamed.map(name => `managed_${name}`)]
+  'managed_workspace_share', 'managed_finding_issue', 'managed_scan_schedule', 'managed_scan_schedule_target', ...renamed.map(name => `managed_${name}`)]
 
 // These tests run sequentially; only the engine is shared, never the schema.
 let sharedPg

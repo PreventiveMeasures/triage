@@ -13,6 +13,11 @@ Its host supplies:
   `mode: 'dependencies'` opens Dependency alerts instead of Code.
 - `scopeLabel`: Repository by default; local/E2E hosts use Workspace
 - `createBundleHref(repoId)`: optional link for **Create a bundle** for the selected repository, or null for none
+- `schedules`: optional; where given, a **Schedules** tab (`schedules.js`) for scan schedules.
+  It is `{ list(signal), lockfiles(repoId, signal), save(input, id), setEnabled(id, enabled), remove(id) }`.
+  Failures are `Error`s carrying the server's `code` and `status`.
+  Managed Scans passes it to managers and admins; local/E2E passes none.
+  See [Scheduled scans](../../doc/bundles.md#scheduled-scans).
 - `hideHeading`: hides the visible page heading when the host already supplies navigation
 - `navigation` slot: the host’s breadcrumb or Home button
 - `access` slot: the host's optional access controls, above the scan options
@@ -59,6 +64,28 @@ For a bundle shared across workspaces, the workspace row clicked in the sidebar 
 Managed scan links include the bundle ID, so Back/Forward and reload keep the requested input.
 An unavailable selection never silently switches to another bundle.
 The managed Advisories tab's Validate button opens the same setup in Dependency alerts mode, and its link keeps that mode too.
+
+## Schedules
+
+The Schedules tab lists the reader's scan schedules.
+Each row shows the schedule's cadence, its lockfiles and scans, and its next run in the reader's time zone.
+A schedule someone else owns also shows its owner.
+Rows have Pause or Resume and Delete; Edit appears only on the owner's own schedules.
+
+The editor is built from Scans' own controls:
+
+- `scan-mode-selector`, limited by its `modes` property to Code, Dependency alerts and Agentic;
+- `scan-model-picker` with `scan-depth-toggle`, or `scan-regime-editor` for Advanced;
+- the Agentic prompt rows.
+
+A schedule can hold up to 8 scans, and only one is expanded at a time.
+A new scan takes the previous scan's model.
+
+`scan-schedule-lockfiles` lists every repository's `stasis.lock.json` files, 4 repositories at a time.
+It groups them by repository, with a filter and a checkbox for all of a repository's lockfiles.
+A repository with none is counted, not shown.
+Save stays disabled until the schedule is complete; the footer says what is missing.
+`schedule-format.js` converts between the editor's drafts and the server's `ScheduleInput` (common/managed/scan-schedule.ts).
 
 ## Reports and Advanced Code scans
 

@@ -1,4 +1,5 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
+import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
 import { AGENTIC_ICON_SVG, CODE_ICON_SVG, DEPENDENCIES_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
 import styles from './mode-selector.css'
@@ -20,9 +21,10 @@ const REPORT_MODES = [
   { id: 'merge', label: 'Merge', detail: 'Combine scan results for one bundle' },
 ]
 
-// The host owns scan settings. Native radio groups provide keyboard navigation.
-class ScanModeSelector extends LitElement {
-  static properties = { mode: {}, analyzer: {}, reportMode: {} }
+// The host owns scan settings and may limit `modes` (schedules offer no Reports).
+// Native radio groups provide keyboard navigation.
+export class ScanModeSelector extends LitElement {
+  static properties = { mode: {}, analyzer: {}, reportMode: {}, modes: { attribute: false } }
   static styles = unsafeCSS(styles)
 
   constructor() {
@@ -30,6 +32,7 @@ class ScanModeSelector extends LitElement {
     this.mode = 'code'
     this.analyzer = 'generic'
     this.reportMode = 'link'
+    this.modes = null
   }
 
   _choose(event, detail) {
@@ -41,10 +44,11 @@ class ScanModeSelector extends LitElement {
     const report = this.mode === 'report'
     const options = code ? FOCUSES : REPORT_MODES
     const value = code ? this.analyzer : this.reportMode
+    const modes = this.modes ? MODES.filter(option => this.modes.includes(option.id)) : MODES
     return html`<section aria-labelledby="mode-heading">
       <header><h2 id="mode-heading">Scan mode</h2><span>Choose what the server should analyze</span></header>
-      <fieldset class="modes"><legend class="sr-only">Scan mode</legend>
-        ${MODES.map(option => html`<label class="mode">
+      <fieldset class="modes" style=${styleMap({ '--mode-count': String(modes.length) })}><legend class="sr-only">Scan mode</legend>
+        ${modes.map(option => html`<label class="mode">
           <input type="radio" name="scan-mode" .checked=${this.mode === option.id} aria-label=${option.label}
             @change=${() => this._choose('scan-mode-change', { mode: option.id })}>
           <span class="mode-icon" aria-hidden="true">${appMarkup(option.icon)}</span>

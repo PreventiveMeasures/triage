@@ -25,6 +25,7 @@ import { APP_AGENTS } from './app-agents.ts'
 import { usesOfKey } from '../risk/index.js'
 import { actionsLines } from './repository-actions.ts'
 import { SHA } from './github-values.ts'
+import { nextScheduleRun, parseScheduleInput } from '../common/managed/scan-schedule.ts'
 
 const host = process.env['MANAGED_TEST_HOST'] ?? '127.0.0.1'
 const port = Number(process.env['MANAGED_TEST_PORT'] ?? 8766)
@@ -1400,6 +1401,55 @@ const ADMIN_LISTINGS = new Map<string, (url: URL) => unknown>([
     permissions: ['dependencies', 'security'] })],
 ])
 
+// In memory, all the fixture user's own.
+const SCHEDULE_LOCKFILES = new Map<number, { path: string; configured: boolean }[]>([
+  [101, [{ path: 'apps/mobile/stasis.lock.json', configured: false }, { path: 'apps/web/stasis.lock.json', configured: true }, { path: 'stasis.lock.json', configured: true }]],
+  [102, [{ path: 'stasis.lock.json', configured: true }]],
+  [106, [{ path: 'packages/core/stasis.lock.json', configured: true }]],
+])
+const scanSchedules: Record<string, unknown>[] = [{
+  id: '00000000-0000-4000-8000-000000000001', name: 'Nightly security', enabled: true, cadence: { every: 'day', hour: 6 }, onlyChanged: true,
+  targets: [{ repoId: 101, path: 'stasis.lock.json', fullName: 'example/managed-fixtures' }], hiddenTargets: 0,
+  scans: [{ mode: 'code', analyzer: 'security', isolate: false, model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }],
+  owner: { id: 'fixture-user', login: 'fixture-user' }, mine: true, nextRunAt: nextScheduleRun({ every: 'day', hour: 6 }, Date.now()), lastRunAt: null, createdAt: Date.now(), updatedAt: Date.now(),
+}]
+
+async function serveScheduleFixture(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<boolean> {
+  if (url.pathname === '/api/admin/scan-schedules/lockfiles') {
+    if (method !== 'GET') { send405(res); return true }
+    const repoId = Number(url.searchParams.get('repoId'))
+    if (!connectedRepos().some(repo => repo.repoId === repoId)) { sendJson(res, 404, { error: 'no-repo' }); return true }
+    sendJson(res, 200, { repoId, head: 'a'.repeat(40), lockfiles: SCHEDULE_LOCKFILES.get(repoId) ?? [], cut: false })
+    return true
+  }
+  const match = /^\/api\/admin\/scan-schedules(?:\/([a-f\d-]{36}))?$/iu.exec(url.pathname)
+  if (!match) return false
+  const id = match[1]
+  if (!(id ? ['PATCH', 'DELETE'] : ['GET', 'POST']).includes(method)) { send405(res); return true }
+  if (method === 'GET') { sendJson(res, 200, { schedules: scanSchedules.toSorted((a, b) => String(a['name']).localeCompare(String(b['name']))) }); return true }
+  const index = id ? scanSchedules.findIndex(schedule => schedule['id'] === id) : -1
+  if (id && index < 0) { sendJson(res, 404, { error: 'no-schedule' }); return true }
+  if (method === 'DELETE') { scanSchedules.splice(index, 1); sendJson(res, 200, { ok: true }); return true }
+  const body = await readJson(req) as Record<string, unknown>
+  const now = Date.now()
+  if (id && Object.keys(body).length === 1 && typeof body['enabled'] === 'boolean') {
+    const kept = scanSchedules[index]!
+    const enabled = body['enabled']
+    scanSchedules[index] = { ...kept, enabled, nextRunAt: enabled ? kept['nextRunAt'] ?? nextScheduleRun(kept['cadence'] as Parameters<typeof nextScheduleRun>[0], now) : null, updatedAt: now }
+    sendJson(res, 200, scanSchedules[index]); return true
+  }
+  const parsed = parseScheduleInput(body, MANAGED_SCAN_MODELS)
+  if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true }
+  const { schedule } = parsed
+  const saved = { ...index >= 0 ? scanSchedules[index] : { id: randomUUID(), owner: { id: 'fixture-user', login: 'fixture-user' }, mine: true, lastRunAt: null, createdAt: now },
+    ...schedule, targets: schedule.targets.map(target => ({ ...target, fullName: repoById(target.repoId)?.fullName ?? `repository-${target.repoId}` })), hiddenTargets: 0,
+    nextRunAt: schedule.enabled ? nextScheduleRun(schedule.cadence, now) : null, updatedAt: now }
+  if (index >= 0) scanSchedules[index] = saved
+  else scanSchedules.push(saved)
+  sendJson(res, id ? 200 : 201, saved)
+  return true
+}
+
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
   const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
@@ -1411,6 +1461,7 @@ async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: 
     sendJson(res, 403, { error: 'forbidden' }); return
   }
   if (handleAdminCatalog(url, method, res)) return
+  if (await serveScheduleFixture(req, url, method, res)) return
   if (repositoryBrowser) { handleRepositoryBrowserFixture(url, method, res); return }
   if (url.pathname === '/api/admin/bundles/create') { await createBundleFixture(req, res, method); return }
   if (url.pathname === '/api/admin/repositories/connect-app' && method === 'POST') { await connectAppFixture(req, res); return }

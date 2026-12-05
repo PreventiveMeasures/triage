@@ -155,6 +155,93 @@ Every read of a repository must pass both gates, each time:
   A refusal is never kept, and once GitHub rejects a token with `401`, nothing kept for it is used.
 - GitHub lists at most 1,000 entries per directory, and the page says when a listing hits that limit.
 
+## Scheduled scans
+
+Manage → Scans has a **Schedules** tab for managers and admins.
+A schedule builds committed `stasis.lock.json` files into bundles on a cadence and scans each build.
+
+> [!NOTE]
+> Schedules are stored and shown with their next run, but nothing runs them yet, because scans aren't connected to a scan service.
+> [What a run will do](#what-a-run-will-do) describes the runner they are designed for.
+
+### What a schedule holds
+
+A schedule has:
+
+- **Name**: up to 100 characters.
+- **Cadence**: daily, or weekly on a chosen weekday, at a whole hour in UTC.
+  The editor shows the next run in the reader's own time zone.
+- **Only when changed**: skips a lockfile while its default branch head is still the commit it was last built at.
+- **Active**: a paused schedule keeps its settings but has no next run.
+  Resuming it counts the next run from that moment.
+- **Lockfiles**: 1 to 100 `stasis.lock.json` files in connected repositories.
+  Each is built from its directory, as `stasis github-bundle` builds that directory, at its repository's default branch head.
+- **Scans**: 1 to 8 scans, none repeated, set up with the same controls Scans uses to start one:
+  - Code: Generic, Security or Correctness, each with its model, effort and depth; or Advanced, with up to 16 regimes and an app model.
+  - Dependency alerts.
+  - Agentic: up to 10 prompts of at most 4,000 characters each. Blank prompts are dropped, and at least one must be left.
+
+  Reports isn't offered, because it reads saved reports or scan results rather than a bundle.
+  A schedule's scan has no scope and leaves no files out: it scans the whole build (for Code, its code files).
+  It is never Offline.
+
+The server checks models and efforts against the scan model catalogue (`/api/admin/scan/models`).
+
+The **Lockfiles** list holds each `stasis.lock.json` at each repository's default branch head that sits in a directory the reader's grants reach.
+It also says whether a `stasis.config.json` sits beside each one.
+The default branch head is the one the repository's pages read.
+Its file tree is kept per commit and shared with the repository's other reads of that commit, such as the code viewer and dependency review settings.
+The list leaves out:
+
+- a lockfile inside a `node_modules` directory;
+- a path with an empty, `.` or `..` part.
+
+Up to 4 repositories are listed at once.
+A lockfile already chosen that the listing no longer holds stays chosen, marked, until it is cleared.
+
+### Access
+
+- A schedule belongs to the user who created it, and only its owner can change it.
+  An admin sees every schedule and can pause, resume or delete any of them; a manager sees only their own.
+- Saving checks each lockfile against the owner's grants at that moment:
+  - `404 no-repository` when the repository isn't connected or none of the owner's non-hidden teams has a grant for it;
+  - `403 target-scope` when the lockfile's directory is outside those grants.
+
+  Admins may choose any lockfile in a connected repository.
+- A schedule is listed as its reader can read it now.
+  A lockfile in a repository that has been disconnected, or in a directory the reader's grants no longer reach (including through a team that has been hidden), isn't shown but is counted (`hiddenTargets`).
+  When its owner saves the schedule again, the lockfiles they can no longer read are dropped, and the editor says so first.
+- Deleting a repository deletes its lockfiles from every schedule, and deleting a user deletes their schedules.
+- Listing lockfiles needs the reader's own GitHub token (`403 github-token-required`), and access is checked again after GitHub answers, as for every repository read.
+
+### Endpoints
+
+| Request | Who | Answer |
+| --- | --- | --- |
+| `GET /api/admin/scan-schedules` | manager, admin | `{ schedules }` |
+| `POST /api/admin/scan-schedules` | manager, admin | `201`: the schedule created |
+| `PATCH /api/admin/scan-schedules/<id>` | its owner | the schedule, replaced whole |
+| `PATCH /api/admin/scan-schedules/<id>` with `{ enabled }` alone | its owner, an admin | the schedule, paused or resumed |
+| `DELETE /api/admin/scan-schedules/<id>` | its owner, an admin | `{ ok: true }` |
+| `GET /api/admin/scan-schedules/lockfiles?repoId=` | manager, admin | `{ repoId, head, lockfiles: [{ path, configured }], cut }` |
+
+- Changes need a same-origin request and a valid CSRF token.
+- A body is at most 1 MiB.
+- A malformed schedule is refused with `400` and one of `bad-schedule`, `bad-name`, `bad-cadence`, `bad-targets` or `bad-scans` (common/managed/scan-schedule.ts), naming the first part that's wrong.
+- Someone else's schedule answers `404 no-schedule` to a manager, and `403 not-owner` to an admin changing it.
+
+### What a run will do
+
+The runner is not built yet.
+Its intended behavior:
+
+- At a schedule's `nextRunAt`, the runner takes the schedule and advances `next_run_at` in the same transaction, so two server instances never run it twice.
+- For each lockfile, it checks the owner again: their role, their grants for the lockfile's directory, and their GitHub access.
+  A lockfile that fails any check is skipped for that run and recorded as such.
+- With **Only when changed**, a lockfile whose default branch head is the commit it was last built at is skipped.
+- Each build is made as [Creating a bundle from a repository](#creating-a-bundle-from-a-repository) makes one: with the entries its `stasis.config.json` lists, under the same [build limits](#build-limits), and reusing a bundle with identical bytes.
+- Each scan is submitted for each build once the scan service accepts jobs, and `last_run_at` is recorded.
+
 ## Repository risk scan
 
 Admins open the scan from Manage's **Risk** tab, which opens on choosing a team, one click from a team's scan or every repository's.

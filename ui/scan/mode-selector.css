@@ -36,7 +36,8 @@ fieldset {
 }
 .modes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Set from `modes`, which may hide some. */
+  grid-template-columns: repeat(var(--mode-count, 4), minmax(0, 1fr));
   gap: .5rem;
   padding: 0 1rem .9rem;
 }

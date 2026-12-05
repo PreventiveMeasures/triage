@@ -12,6 +12,7 @@ import './report-inputs.js'
 import './regime-editor.js'
 import './depth-toggle.js'
 import './mode-selector.js'
+import './schedules.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
 import { codeScanFiles, formatBytes, sourceMetrics, sourceStats } from './metrics.js'
@@ -38,6 +39,8 @@ export class ScanPage extends LitElement {
     scopeLabel: { type: String, attribute: 'scope-label' },
     createBundleHref: { attribute: false },
     source: { attribute: false }, loadBundle: { attribute: false }, loadModels: { attribute: false }, loadReportSources: { attribute: false }, canRun: { attribute: false },
+    // No Schedules tab without it.
+    schedules: { attribute: false },
     _loadingBundle: { state: true }, _bundleError: { state: true },
     _tab: { state: true },
     _mode: { state: true },
@@ -59,7 +62,7 @@ export class ScanPage extends LitElement {
 
   constructor() {
     super()
-    Object.assign(this, { loadModels: fetchScanModels, canRun: true, hideHeading: false, source: null, selection: null, scopeLabel: 'Repository',
+    Object.assign(this, { loadModels: fetchScanModels, canRun: true, hideHeading: false, source: null, selection: null, scopeLabel: 'Repository', schedules: null,
       sourceLoading: false, loadBundle: null, _tab: 'new', _mode: 'code', _loadingBundle: false, _bundleError: null, _bundles: [],
       _reportMode: 'link', _reportInput: null, _reportRestore: null, _scans: [], _selectedRepoId: null,
       _selectedBundleId: null, _reason: '', _prompts: [{ id: 1, text: '' }],
@@ -108,6 +111,7 @@ export class ScanPage extends LitElement {
 
   updated(changed) {
     if (changed.has('source') || changed.has('selection') || changed.has('loadBundle')) void this._loadSelectedBundle()
+    if (changed.has('schedules') && !this.schedules && this._tab === 'schedules') this._tab = 'new'
   }
 
   async _loadSelectedBundle() {
@@ -137,6 +141,15 @@ export class ScanPage extends LitElement {
 
   get _repositories() { return this.source?.repositories ?? [] }
 
+  // Kept while the source is, so the lockfile picker doesn't relist on every render.
+  get _scheduleRepositories() {
+    if (this._scheduleSource !== this.source) {
+      this._scheduleSource = this.source
+      this._scheduleRepos = this._repositories.filter(repo => Number.isSafeInteger(repo.id) && repo.id > 0)
+    }
+    return this._scheduleRepos
+  }
+
   get _repoBundles() { return this._bundles.filter((bundle) => bundle.repoId === this._selectedRepoId) }
 
   get _bundle() { return this._repoBundles.find((bundle) => bundle.id === this._selectedBundleId) }
@@ -165,15 +178,16 @@ export class ScanPage extends LitElement {
     return html`<div class="wrap">
       ${this.hideHeading ? html`<h1 class="sr-only">Scans</h1>` : html`<div class="head"><div class="head-title"><slot name="navigation"></slot><h1>Scans</h1></div></div>`}
       <div class="intro-row">
-        <p class="intro">${this._tab === 'history' ? 'Review past scans and save completed results as reports.' : this._mode === 'report' ? 'Choose inputs and start a scan. Save the report when it finishes.' : 'Choose a bundle and start a scan. Save the report when it finishes.'}</p>
+        <p class="intro">${this._tab === 'history' ? 'Review past scans and save completed results as reports.' : this._tab === 'schedules' ? html`Build stasis.lock.json files into bundles on a schedule and scan each build. <span>Schedules are saved, but don’t run yet: scans aren’t connected to a scan service.</span>` : this._mode === 'report' ? 'Choose inputs and start a scan. Save the report when it finishes.' : 'Choose a bundle and start a scan. Save the report when it finishes.'}</p>
         <div class="head-tabs" role="tablist" aria-label="Scan views">
           <button class=${this._tab === 'new' ? 'active' : ''} role="tab" aria-selected=${this._tab === 'new'} @click=${() => { this._tab = 'new' }}>New scan</button>
           <button class=${this._tab === 'history' ? 'active' : ''} role="tab" aria-selected=${this._tab === 'history'} @click=${() => { this._tab = 'history' }}>Scan history</button>
+          ${this.schedules ? html`<button class=${this._tab === 'schedules' ? 'active' : ''} role="tab" aria-selected=${this._tab === 'schedules'} @click=${() => { this._tab = 'schedules' }}>Schedules</button>` : nothing}
         </div>
       </div>
-      ${this._notice ? html`<p class="notice" role="status">${this._notice}</p>` : nothing}
-      ${this._bundleError ? html`<p class="notice" role="alert">Couldn’t load bundle: ${this._bundleError}<button @click=${() => void this._loadSelectedBundle()}>Retry</button></p>` : nothing}
-      ${this._tab === 'new' ? this._newScan() : this._history()}
+      ${this._notice && this._tab !== 'schedules' ? html`<p class="notice" role="status">${this._notice}</p>` : nothing}
+      ${this._bundleError && this._tab !== 'schedules' ? html`<p class="notice" role="alert">Couldn’t load bundle: ${this._bundleError}<button @click=${() => void this._loadSelectedBundle()}>Retry</button></p>` : nothing}
+      ${this._tab === 'new' ? this._newScan() : this._tab === 'schedules' && this.schedules ? html`<scan-schedules .host=${this.schedules} .repositories=${this._scheduleRepositories} .loadModels=${this.loadModels} ?loading-repositories=${this.sourceLoading}></scan-schedules>` : this._history()}
     </div>`
   }
 
