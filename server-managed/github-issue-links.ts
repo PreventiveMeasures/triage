@@ -27,7 +27,7 @@ type Job = { repo: Repository; kind: 'pull' | 'issue'; number: number; aliases: 
   linked: boolean; cursor: string | null; pulls: Pull[]; complete: boolean; duplicateOf?: Duplicate | undefined }
 type Metadata = Exclude<GithubFixResult, { error: string }>
 // A batch's answer: each job's repository by its alias (metadataQuery).
-type Page = Record<string, { databaseId: number; nameWithOwner: string; item: Issue | Pull } | null>
+type Page = Record<string, { databaseId: number; nameWithOwner: string; visibility?: unknown; item: Issue | Pull } | null>
 const pullFields = 'number title body state isDraft createdAt repository { databaseId nameWithOwner }'
 // A linked issue's: the issue it was closed as a duplicate of, and a page of
 // the pull requests linked to it.
@@ -51,7 +51,7 @@ function metadataQuery(jobs: Job[]) {
   return `{ ${jobs.map((job, index) => {
     const [owner, name] = job.repo.github.split('/')
     const fields = job.kind === 'pull' ? pullFields : `number title body state stateReason ${job.linked ? linkedFields(job.cursor) : ''}`
-    return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { databaseId nameWithOwner item: ${job.kind === 'pull' ? 'pullRequest' : 'issue'}(number: ${job.number}) { ${fields} } }`
+    return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { databaseId nameWithOwner visibility item: ${job.kind === 'pull' ? 'pullRequest' : 'issue'}(number: ${job.number}) { ${fields} } }`
   }).join('\n')} }`
 }
 
@@ -230,12 +230,31 @@ async function readBatch(batch: Job[], token: string, fetchImpl: typeof fetch): 
   } catch { return null }
 }
 
+// What a lookup read, kept in the shared cache (managed_github_metadata) as
+// lookupFixes keeps what it reads, by the same keys, for those that read it
+// there: lookupFixes, and the landing's counts (cachedFixStatuses) alone.
+// Each item only where GitHub told its repository's visibility as it was
+// read; a private one's recorded first, newer than any record of it public,
+// so no older public grant serves what this viewer alone was shown, nor does
+// a reader that checks it after reading the cache, as lookupFixes does.
+async function keepRead(db: ManagedDb, jobs: Map<string, Job>, metadata: Map<string, Metadata>, seen: Map<number, { repo: Repository; public: boolean; at: number }>) {
+  const read = [...jobs].flatMap(([key, job]) => {
+    const found = metadata.get(job.aliases[0]!), repository = seen.get(job.repo.repoId)
+    return found && repository ? [{ key, title: found.title, description: found.description, status: found.status, stateReason: found.stateReason, fetchedAt: repository.at }] : []
+  })
+  if (read.length === 0) return
+  const hidden = [...seen.values()].filter(repository => !repository.public)
+  if (hidden.length > 0) await db.setGithubRepositoryVisibility(hidden.map(({ repo, at }) => ({ repoId: repo.repoId, github: repo.github, public: false, checkedAt: at })))
+  await db.setGithubMetadata(read)
+}
+
 // Fetch issue details, linked PR states and manual Fix metadata in one batch.
 // Pagination, workspaces with over 200 distinct links, and issues closed as a
 // duplicate of one not yet read need further batches. A duplicate saved last
 // time is read in the first, as a redirect kept is: its URL among `urls`.
-// Live GraphQL results prove this viewer's access; never publish them into the
-// REST shared cache under an older public-visibility grant.
+// Live GraphQL results prove this viewer's access; they are kept in the
+// shared cache only as keepRead keeps them, never under an older
+// public-visibility grant.
 export async function lookupIssueLinks(config: ManagedConfig, db: ManagedDb, snapshot: TeamReportAccessSnapshot,
   urls: string[], issues: ManagedIssue[], fetchImpl: typeof fetch = fetch): Promise<{ fixes: GithubFixResult[]; updates: IssueFixUpdate[] }> {
   const checkedAt = Date.now(), signal = AbortSignal.timeout(10_000)
@@ -246,19 +265,24 @@ export async function lookupIssueLinks(config: ManagedConfig, db: ManagedDb, sna
   const token = await ensureUserAccessToken(config, db, snapshot.user.id, checkedAt, withinDeadline)
   if (!token) return { fixes: await lookupFixes(config, db, snapshot, urls, withinDeadline), updates: [] }
   const metadata = new Map<string, Metadata>()
+  // Each repository's visibility as GitHub last told it, and when (keepRead).
+  const seen = new Map<number, { repo: Repository; public: boolean; at: number }>()
   let pending = [...jobs.values()]
   for (let page = 0; pending.length > 0 && page < 100 && !signal.aborted; page++) {
     const batch = pending.slice(0, 200)
     const answer = await readBatch(batch, token, withinDeadline)
     if (!answer) break
+    const at = Date.now()
     pending = pending.slice(batch.length)
     for (const [index, job] of batch.entries()) {
       const repository = answer.data[`r${index}`]
       if (repository?.databaseId !== job.repo.repoId || typeof repository.nameWithOwner !== 'string' || repository.nameWithOwner.toLowerCase() !== job.repo.github.toLowerCase()) continue
+      if (typeof repository.visibility === 'string') seen.set(job.repo.repoId, { repo: job.repo, public: repository.visibility === 'PUBLIC', at })
       if (readPage(job, repository.item, metadata, allowed, answer.refused.has(`r${index}`))) pending.push(job)
     }
     for (const job of duplicateJobs(jobs, byIssue.keys())) if (!pending.includes(job)) pending.push(job)
   }
+  await keepRead(db, jobs, metadata, seen)
   const updates = issueUpdates(jobs, byIssue, allowed, checkedAt, metadata)
   return { fixes: [...metadata.values()], updates }
 }
