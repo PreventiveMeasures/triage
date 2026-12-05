@@ -18,8 +18,7 @@ export function writeResponse(res: ServerResponse, body: string | Buffer): void 
   writeResponseParts(res, [bytes], bytes.length)
 }
 
-// A body of `length` bytes held in parts, written as writeResponse writes
-// one without first copying them into one buffer.
+// Avoids copying the parts into one buffer.
 export function writeResponseParts(res: ServerResponse, parts: Buffer[], length: number): void {
   if (length <= UPLOAD_CHUNK_BYTES) { res.end(parts.length === 1 ? parts[0] : Buffer.concat(parts, length)); return }
   for (const part of parts) {
@@ -33,10 +32,8 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   writeResponse(res, JSON.stringify(body))
 }
 
-// Lines of JSON, Brotli-encoded and sent as each is written, so the reader
-// has each while the next is made. A reader gone, or no longer `allowed`
-// before a line, has the response cut short, as is one whose lines fail: a
-// response that ends is one with every line.
+// A reader gone or no longer `allowed`, or a failing line, cuts the response
+// short: only a response that ends has every line.
 export async function sendLines(res: ServerResponse, lines: AsyncIterable<unknown>, allowed: () => Promise<boolean>) {
   const out = openLines(res)
   try {
@@ -52,9 +49,8 @@ export async function sendLines(res: ServerResponse, lines: AsyncIterable<unknow
   await out.end()
 }
 
-// A response of lines of JSON as sendLines sends them, written as its caller
-// has each: `write` sends one, flushed, false where the reader is gone; `end`
-// ends it with every line; `cut` ends it short.
+// Brotli-encoded ndjson, each line flushed as written. `write` is false once
+// the reader is gone; `cut` ends the response short.
 export function openLines(res: ServerResponse) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'content-encoding': 'br', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
   const encoder = createBrotliCompress({ params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })

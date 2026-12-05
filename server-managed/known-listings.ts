@@ -1,46 +1,31 @@
-// Repositories' advisory listings as known, so that no answer waits on GitHub
-// for one: each kept for good where audits keep listings (upstream-cache.ts),
-// answered however old as kept just now, so that upstream takes it, and one
-// none is kept of answered as listing none for now. Each of those older than
-// upstream takes, and each missing, is asked of GitHub behind the answer; a
-// failure leaves the listing as kept. A reader's recheck (`recheck`) asks
-// each first instead, but those GitHub gave in the last RECHECKED_MS, and a
-// wait (`wait`) each of those, waited on until it aborts at most.
+// Advisory listings answered from what is kept, so no answer waits on GitHub: a
+// kept one however old (stamped now so upstream takes it), else none for now.
+// Stale or missing ones are asked of GitHub behind the answer. A `recheck` or
+// `wait` asks GitHub first instead, waiting until it aborts at most.
 import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
 import type { Client } from '@preventive/upstream/github.js'
 import { type Lru, lru } from './lru.ts'
 import { inTurns } from './queue.ts'
 import { LISTINGS, type UpstreamCacheStore, upstreamCache } from './upstream-cache.ts'
 
-// How long upstream takes a listing as it is (its github.js LISTING_TTL_MS),
-// and the record version it keeps one as (its VERSION).
+// Upstream's github.js LISTING_TTL_MS and record VERSION.
 const FRESH_MS = 90 * 60_000
 const VERSION = 3
-// How long a listing GitHub gave is taken as rechecked: a reader's recheck
-// asks again only those kept longer ago, so that a recheck goes on from
-// where the last one stopped.
+// A recheck skips listings GitHub gave within this, so it resumes where the last stopped.
 const RECHECKED_MS = 10 * 60_000
-// How long a repository asked behind an answer isn't asked behind another
-// by this instance, whatever came of it, by the database it is kept in; and
-// how many are asked at once (`behindTurn`). A reader's recheck or wait asks
-// its own FIRST_AT_ONCE at once, ahead of those, taking any of its own from
-// their turn.
+// A repository asked behind an answer isn't again for AGAIN_MS, per database,
+// whatever came of it. A recheck or wait asks its own FIRST_AT_ONCE ahead of those.
 const AGAIN_MS = 10 * 60_000
 const askedAt = new WeakMap<UpstreamCacheStore, Lru<number>>()
 type Turns = ReturnType<typeof inTurns>
 const behindTurn = inTurns(4)
 const FIRST_AT_ONCE = 8
 
-// How a listing was answered: as GitHub gave it, or kept within FRESH_MS
-// (`fresh`); as kept longer ago (`cached`); or as none, none being kept
-// (`unknown`).
+// `fresh`: from GitHub or kept within FRESH_MS; `cached`: kept longer; `unknown`: none kept.
 export type ListingState = 'fresh' | 'cached' | 'unknown'
 
-// `repo`'s listing asked of GitHub, however fresh the one `db` keeps (none is
-// read, so that a recheck rechecks), as upstream asks a `github` package's
-// own advisories alone (`internal`), and kept as upstream keeps one: as
-// upstream gave it to keep, kept or not (null where it kept none, as for a
-// repository gone), or null where that failed.
+// The kept listing is never read, so a recheck rechecks. Null where asking
+// failed; `listing` null where upstream kept none (a repository gone).
 const keeping = new AbortController().signal
 function listed(repo: string, github: Client, db: UpstreamCacheStore): Promise<{ listing: unknown } | null> {
   const kept = upstreamCache(db, keeping)
@@ -50,13 +35,9 @@ function listed(repo: string, github: Client, db: UpstreamCacheStore): Promise<{
   return advisories([{ ecosystem: 'github', name: repo, versions: ['0.0.0'], internal: true }], { github, cache, githubAliases: false }).then(() => ({ listing }), () => null)
 }
 
-// `repo`'s listing as listed asks it, in `turn` with others: behind an
-// answer (`behindTurn`), or a reader's. One asked for another meanwhile,
-// under way or still in turn, is that one's, a reader's taking one still in
-// turn behind an answer into its own. Kept however long GitHub took to give
-// it, as the work behind an answer is waited for (http.ts trackBehind), and
-// each kept as given, so that what is had of many is kept though the rest
-// never are.
+// Concurrent asks for a repository share one; a reader's turn takes over one
+// still queued behind an answer. Each listing is kept as GitHub gives it, so
+// what is had of many survives though the rest never come.
 const asking = new Map<string, { asked: Promise<{ listing: unknown } | null>; first(turn: Turns): void }>()
 function ask(repo: string, github: Client, db: UpstreamCacheStore, turn: Turns): Promise<{ listing: unknown } | null> {
   const under = asking.get(repo)
@@ -84,14 +65,9 @@ const isListing = (value: unknown, key: string): value is { at: number } => type
   && typeof (value as { at?: unknown }).at === 'number' && Array.isArray((value as { advisories?: unknown }).advisories)
 const isFresh = (value: unknown, key: string, ms = FRESH_MS) => isListing(value, key) && Date.now() - value.at >= 0 && Date.now() - value.at < ms
 
-// The store upstream reads listings in, kept in `db` (those of `keys` read at
-// once, upstream-cache.ts auditedKeys), and the rest it keeps as `db` keeps
-// them; GitHub asked with `github`, behind the answer as `behind` (http.ts
-// trackBehind) lets work go on past it. With `recheck` or `wait`, the
-// repositories whose listing it asked wasn't had by then (GitHub failed, or
-// is still answering) are noted in `unchecked`, lowercased; without, those
-// not fresh, asked behind. Each repository read, lowercased, by how its
-// listing was answered (`states`).
+// `behind` (http.ts trackBehind) lets work go on past the answer. `unchecked`
+// holds the repositories not had in time with `recheck` or `wait`, else those
+// not fresh; `states` how each was answered. Both lowercased.
 export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { github, behind, keys = [], recheck, wait }: {
   github: Client; behind: (work: Promise<unknown>) => void; keys?: Iterable<string>; recheck?: AbortSignal | undefined; wait?: AbortSignal | undefined
 }): CacheStore & { unchecked: Set<string>; states: Map<string, ListingState> } {
@@ -106,8 +82,7 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
     if (by.aborted) resolve(false)
     else by.addEventListener('abort', () => { resolve(false) }, { once: true })
   })
-  // With a recheck, one not rechecked, or a wait, one not fresh, as GitHub
-  // gave it (`answered`), else as kept.
+  // A recheck asks for those not lately rechecked, a wait for those not fresh.
   const readOnce = async (key: string) => {
     const kept = await base.read(LISTINGS, key)
     if (!until || isFresh(kept, key, recheck ? RECHECKED_MS : FRESH_MS)) return { listing: kept, answered: false }

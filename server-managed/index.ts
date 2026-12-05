@@ -22,12 +22,10 @@ import { setCacheDir } from '@preventive/upstream/npm.js'
 // without a timer or cron. Failed sweeps retry on later traffic after a minute.
 const REAP_INTERVAL_MS = 3_600_000
 const REAP_RETRY_MS = 60_000
-// A team's stored catalog summary (team-app-summaries.ts) not stored again in
-// this long: one still asked for is worked out again once.
+// Older team catalog summaries are dropped; one still asked for is worked out again.
 const TEAM_APP_SUMMARY_KEPT_MS = 30 * 86_400_000
 
-// Rows kept past their time: expired sessions, how many, and teams' catalog
-// summaries stored too long ago.
+// Returns how many expired sessions were removed.
 async function reapRows(db: Pick<ManagedDb, 'deleteExpiredSessions' | 'deleteTeamAppSummaries'>): Promise<number> {
   const now = Date.now()
   const [sessions] = await Promise.all([db.deleteExpiredSessions(now), db.deleteTeamAppSummaries(now - TEAM_APP_SUMMARY_KEPT_MS)])
@@ -38,17 +36,15 @@ async function reapRows(db: Pick<ManagedDb, 'deleteExpiredSessions' | 'deleteTea
 type ManagedAppOptions = Partial<Pick<ManagedHttpDeps, 'next' | 'serverInfo' | 'isShuttingDown' | 'reviewedDependencies'>> & { ui?: boolean }
 
 export async function createManagedApp(config: ManagedConfig, options: ManagedAppOptions = {}) {
-  // Audits keep upstream's records on disk where the config has a cache
-  // directory; bundle builds set it in their own worker. The npm viewer
-  // keeps the tarballs it downloads there too, beside theirs, and public
-  // packages' whole documents (npm-packages.ts).
+  // Audits, npm tarballs and public packuments share the upstream cache
+  // directory; bundle builds set it in their own worker.
   setCacheDir(config.upstreamCacheDir ?? false)
   setNpmTarballCache(config.upstreamCacheDir ?? null)
   setNpmDocumentCache(config.upstreamCacheDir ?? null)
   // Load the optional peer only for serverless managed deployments. Embedding
   // hosts can discard listener promises, so retain maintenance inside the app.
   const waitUntil = config.serverless ? (await import('@vercel/functions')).waitUntil : undefined
-  // The host's reviewed dependencies, registered before; none after.
+  // Only what the host registered before this call counts.
   const reviewedDependencies = assembledReviewedDependencies()
   const assembled = { ...options, ...reviewedDependencies ? { reviewedDependencies } : {} }
   return await initializeApp(rollback => assembleManagedApp(config, assembled, rollback, waitUntil))
@@ -142,8 +138,6 @@ async function assembleManagedApp(config: ManagedConfig, { ui = true, ...options
   return { handleRequest, reap, isShuttingDown, stop, close }
 }
 
-// The startup lines, once `server` listens: its port, the configured one
-// where its address gives none.
 export function logManagedStartup(config: ManagedConfig, server: Server, mode = 'managed'): void {
   const address = server.address()
   const port = typeof address === 'object' && address ? address.port : config.port

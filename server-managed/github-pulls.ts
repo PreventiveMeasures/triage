@@ -32,8 +32,7 @@ type RepositoryAccessContext = {
   includePrivateList?: boolean
 }
 
-
-// `fetchImpl`, each request of it cut short at `signal`, and none started past it.
+// Each request is cut short at `signal`, and none starts past it.
 export function deadlineFetch(fetchImpl: typeof fetch, signal: AbortSignal): typeof fetch {
   return (input, init) => {
     signal.throwIfAborted()
@@ -45,8 +44,7 @@ function githubRequest(token: string | null): RequestInit {
   return { headers: githubHeaders(token || null), redirect: 'error' }
 }
 
-// The repositories of `byId` that `visibility` found public, by the name they
-// have still: one renamed since is not known public.
+// A repository renamed since its check is not known public.
 function foundPublic(visibility: GithubRepositoryVisibility[], byId: Map<number, Repository>): Repository[] {
   return visibility.flatMap(entry => {
     const repo = byId.get(entry.repoId)
@@ -150,14 +148,9 @@ async function fetchMetadata(ref: GithubFixRef, token: string | null, fetchImpl:
   } catch { return null }
 }
 
-// What a load reads of its `entries`, by what is cached of them at `now`:
-// those missing or stale, the least recently checked first, as many as
-// MAX_GITHUB_LOOKUPS. Closed items are kept once fetched, but GitHub can
-// reopen them (merged ones are final): a load reading open or unknown items
-// anew also rechecks a tenth as many closed ones, the least recently checked
-// first, after them. None where every item is closed or fresh, and a busy
-// workspace cycles through its closed items, a recheck rotating its item
-// behind the others whether or not GitHub answers.
+// Missing or stale entries, least recently checked first, up to
+// MAX_GITHUB_LOOKUPS. GitHub can reopen closed items (merged ones are final), so
+// a load rereading open or unknown items also rotates through a tenth as many closed ones.
 function readsOf<Entry extends [string, GithubFixRef]>(entries: Entry[], metadata: Map<string, GithubMetadata>, now: number): Entry[] {
   const lastCheckedAt = ([key]: Entry) => Math.max(metadata.get(key)?.fetchedAt ?? 0, metadata.get(key)?.attemptedAt ?? 0)
   const oldestFirst = (a: Entry, b: Entry) => lastCheckedAt(a) - lastCheckedAt(b)
@@ -249,8 +242,6 @@ export async function lookupFixes(config: ManagedConfig, db: ManagedDb, snapshot
   })
 }
 
-// The issue or pull request `url` names, where it is one of `allowed`'s, with
-// its metadata key; null for any other URL.
 function allowedFixRef(allowed: Map<string, Repository>, url: string | null) {
   const ref = parseGithubFixUrl(url)
   const repo = ref && allowed.get(ref.repo.toLowerCase())
@@ -259,14 +250,9 @@ function allowedFixRef(allowed: Map<string, Repository>, url: string | null) {
 
 export type CachedFixStatus = { kind: GithubFixRef['kind']; status: GithubFixStatus }
 
-// The status each of `urls` naming a workspace repository's issue or pull
-// request (under any of its names, allowedRepositories with `aliases`) had
-// when GitHub was last read for it (lookupFixes), by the item: its
-// repository's ID and its number, which an issue and a pull request share,
-// so that one item linked by several URLs, findings or teams is one, a pull
-// request's read where it was read as either. GitHub is not asked, and an
-// item never read is left out. Only the status is told, never a title or
-// description.
+// Statuses as lookupFixes last read them, keyed by repository ID and number
+// (which an issue and a pull request share), so an item linked many times is
+// one. GitHub is not asked, and never a title or description told.
 export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAccessSnapshot, urls: readonly string[], aliases: readonly RepositoryAlias[] = []): Promise<Map<string, CachedFixStatus>> {
   const allowed = allowedRepositories(snapshot, aliases)
   const items = new Map<string, { item: string; kind: GithubFixRef['kind'] }>()
@@ -282,8 +268,7 @@ export async function cachedFixStatuses(db: ManagedDb, snapshot: TeamReportAcces
   return statuses
 }
 
-// `status` kept as `item`'s in `statuses`: a pull request's over an issue's
-// of its number, whichever was read first.
+// A pull request's status wins over an issue's of the same number.
 export function keepFixStatus(statuses: Map<string, CachedFixStatus>, item: string, status: CachedFixStatus): void {
   if (status.kind === 'pull' || !statuses.has(item)) statuses.set(item, status)
 }
@@ -292,10 +277,7 @@ export function storedFixUrls(fixes: readonly (string | null)[]): string[] {
   return [...new Set(fixes.filter((fix): fix is string => parseGithubFixUrl(fix) !== null))].toSorted()
 }
 
-// The issue and pull request links a workspace's findings have, each once:
-// their Fix links naming GitHub (storedFixUrls), and their saved issues
-// (visibleManagedIssues) with the pull requests fixing them and the issues
-// they were closed as duplicates of.
+// Fix links plus saved issues with their fixing PRs and duplicate targets, each once.
 export function workspaceFixUrls(fixes: readonly (string | null)[], issues: readonly ManagedIssue[]): string[] {
   return [...new Set([...storedFixUrls(fixes), ...issues.flatMap(issue => [issue.issueUrl, issue.autoFixUrl, issue.duplicateOfUrl].filter(url => url !== null))])]
 }

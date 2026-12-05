@@ -6,9 +6,6 @@ export const GITHUB_API = 'https://api.github.com'
 export const API_VERSION = '2022-11-28'
 export const USER_AGENT = 'deepview-triage'
 
-// What GitHub's REST API is asked with: its media type and version, as
-// USER_AGENT, and `token` as Bearer where there is one (githubJson and the
-// readers that ask GitHub themselves).
 export const githubHeaders = (token: string | null) => ({
   ...(token == null ? {} : { authorization: `Bearer ${token}` }), 'accept': 'application/vnd.github+json',
   'user-agent': USER_AGENT, 'x-github-api-version': API_VERSION,
@@ -53,17 +50,10 @@ export async function shareGithubRead<T>(fetchImpl: typeof fetch, request: strin
   } finally { pending.delete(key) }
 }
 
-// GitHub's answers to GETs that came with an ETag, by the request (its URL
-// and credential, hashed as outstanding reads are; an installation's token,
-// which the App mints anew every few minutes on every instance, as the
-// installations' one credential, GitHub telling apart which may read what):
-// the next asked again If-None-Match, GitHub checking the credential as
-// ever, and a 304, which it doesn't count against the rate limit, answered
-// by the body kept. Each transport's own, as many as MAX_TAGGED_READS and
-// MAX_TAGGED_BYTES hold, the least recently used first to go; none larger
-// than MAX_TAGGED_READ_BYTES. Those one this process doesn't hold, read of
-// the store kept beyond it (keepTaggedReadsIn), as a serverless instance
-// starting anew holds none, as many as fit it (MAX_STORED_READ_BYTES).
+// GETs answered with an ETag are asked again If-None-Match: a 304 doesn't count
+// against the rate limit. Installation tokens share one key since the App mints
+// them anew every few minutes; GitHub still checks access. Held LRU per transport,
+// and in a store beyond this process (keepTaggedReadsIn) for fresh serverless instances.
 const MAX_TAGGED_READS = 1000
 const MAX_TAGGED_BYTES = 32 * 1024 * 1024
 const MAX_TAGGED_READ_BYTES = 1024 * 1024
@@ -75,19 +65,13 @@ const taggedOf = (fetchImpl: typeof fetch) => {
   if (!tagged) taggedReads.set(fetchImpl, tagged = { reads: new Map(), bytes: 0 })
   return tagged
 }
-// A GET's request as its answer is kept by: its URL and credential.
 const taggedRequest = (url: string, token: string | null) => JSON.stringify([url, token?.startsWith('ghs_') ? { installation: true } : token])
 
-// Where GitHub's tagged answers are kept beyond this process (http.ts
-// registers the database's), by the request's key; its failures are none
-// kept, or none written.
+// http.ts registers the database's. Its failures are ignored.
 export interface TaggedStore { read(key: string): Promise<TaggedRead | null>; write(key: string, read: TaggedRead): Promise<void> }
 let taggedStore: TaggedStore | null = null
 export function keepTaggedReadsIn(store: TaggedStore | null): void { taggedStore = store }
 
-// The answer kept to `request`, its ETag and body as GitHub wrote it: as
-// this process holds it, else, where a store is kept beyond it, as that
-// keeps it.
 function taggedRead(fetchImpl: typeof fetch, request: string): TaggedRead | undefined | Promise<TaggedRead | undefined> {
   const { reads } = taggedOf(fetchImpl)
   const key = requestKey(request)
@@ -102,7 +86,6 @@ async function storedTaggedRead(fetchImpl: typeof fetch, key: string, store: Tag
   return stored
 }
 
-// `text` kept as GitHub's answer to `request`, by its ETag.
 async function keepTaggedRead(fetchImpl: typeof fetch, request: string, etag: string, text: string): Promise<void> {
   const key = requestKey(request)
   holdTaggedRead(fetchImpl, key, { etag, text })
@@ -122,26 +105,17 @@ function holdTaggedRead(fetchImpl: typeof fetch, key: string, read: TaggedRead) 
   }
 }
 
-// `path` (a repository's full name, a branch, a file's path) with each of its
-// segments URL-encoded, and the REST API's URL of the repository `fullName`.
 export const encodedPath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 export const repoApi = (fullName: string) => `${GITHUB_API}/repos/${encodedPath(fullName)}`
 
-// One GitHub API call returning parsed JSON, optionally Bearer-authed by a
-// user token, App JWT, or installation token, `body` sent as JSON (a GraphQL
-// query's, given longer to answer). Network / non-2xx / malformed fold into a
-// GithubApiError (401 passes through for the caller to handle). Identical GETs
-// share an outstanding read through its body; one GitHub answered with an
-// ETag is asked again If-None-Match, its body kept answering a 304
-// (taggedRead). POSTs only opt in for read-only GraphQL
-// queries (repository-history.ts), never for mutations or token mints. A
-// redirect is never followed: it fails as `github-moved` (github-errors.ts),
-// as GitHub answers of a repository renamed or transferred.
+// Network, non-2xx and malformed answers become a GithubApiError (401 passes
+// through for the caller). Identical GETs share an outstanding read; POSTs opt in
+// only for read-only GraphQL queries, never mutations or token mints. Redirects
+// fail as `github-moved`, as GitHub answers for renamed or transferred repositories.
 export function githubJson(url: string, token: string | null, fetchImpl: typeof fetch, method: 'GET' | 'POST' = 'GET', body?: unknown,
   readOnly = method === 'GET'): Promise<unknown> {
   if (readOnly) return shareGithubRead(fetchImpl, JSON.stringify([url, token, method, body]), () => githubJson(url, token, fetchImpl, method, body, false))
   const request = method === 'GET' && body === undefined ? taggedRequest(url, token) : null
-  // Each call told in its request's Server-Timing (request-timing.ts).
   return timed('gh', async () => {
     const held = request === null ? undefined : taggedRead(fetchImpl, request)
     const tagged = held instanceof Promise ? await held : held
@@ -162,10 +136,8 @@ export function githubJson(url: string, token: string | null, fetchImpl: typeof 
     if (res.status === 401 && token) tokenRejected(token, fetchImpl)
     if (res.status === 304 && tagged) return JSON.parse(tagged.text) as unknown
     if (!res.ok) await throwGithubResponseError(res)
-    // The answer's body is read within the same timeout: one not read whole is
-    // GitHub not reached, as one not answered is; only one that isn't JSON is
-    // malformed.
-    // Kept only whole: never a 202's, GitHub still working out its answer.
+    // The body is read within the same timeout, so one cut short is unreachable;
+    // only non-JSON is malformed. A 202 (GitHub still working) is never kept.
     const etag = request === null || res.status !== 200 ? null : res.headers?.get('etag') ?? null
     let text: string | null = null, value: unknown
     try {

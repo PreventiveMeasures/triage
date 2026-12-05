@@ -41,8 +41,7 @@ function decryptGroups(key: StorageKey | null, id: string, payload: string): str
 export async function linkRevision(db: ManagedSql): Promise<string> {
   return linkRevisionOf(await db.prepare('SELECT id, sha256 FROM managed_link_report WHERE enabled = 1 ORDER BY id').all())
 }
-// The revision of the enabled link reports' `{ id, sha256 }` rows, by id,
-// however they were read.
+// Of the enabled reports' `{ id, sha256 }` rows, ordered by id.
 export function linkRevisionOf(rows: unknown[]): string {
   return rows.length > 0 ? createHash('sha256').update(JSON.stringify(rows)).digest('base64url') : ''
 }
