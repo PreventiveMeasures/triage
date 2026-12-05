@@ -52,8 +52,6 @@ export function issueState(kind, item) {
     : ['completed', 'Closed']
 }
 
-// Claude's mark in its orange, Codex OpenAI's, Copilot GitHub Copilot's, as
-// the app draws them elsewhere (provider-icons.js).
 const AGENT_ICONS = {
   claude: html`<span class="agent-logo" aria-hidden="true">${providerIcon('anthropic')}</span>`,
   codex: html`<span class="agent-logo" aria-hidden="true">${providerIcon('openai')}</span>`,
@@ -61,15 +59,13 @@ const AGENT_ICONS = {
 }
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' }
 // The agents known by their GitHub Apps or accounts, as the server named
-// them (its APP_AGENTS, repository-agents.ts), by id: each its name and
-// avatar.
+// them, by id: each its name and avatar.
 const appAgents = new Map()
 export function knowAgents(agents) {
   for (const agent of agents) appAgents.set(agent.id, agent)
 }
-// An agent's name and mark: Claude's, Codex's or Copilot's, else an app
-// agent's, its GitHub App's or account's avatar, served by the server
-// (/api/avatar/<avatar>).
+// An app agent's mark is its GitHub App's or account's avatar, as the
+// server serves it.
 export const agentName = agent => AGENT_NAMES[agent] ?? appAgents.get(agent)?.name ?? agent
 export function agentIcon(agent) {
   if (AGENT_ICONS[agent]) return AGENT_ICONS[agent]
@@ -95,7 +91,8 @@ export function sessionOnGithub(session, repo) {
 
 // A branch on GitHub; a fork's (`owner:branch`) in that owner's fork.
 export function branchOnGithub(repo, branch) {
-  const [owner, name] = branch.includes(':') ? [branch.slice(0, branch.indexOf(':')), branch.slice(branch.indexOf(':') + 1)] : [null, branch]
+  const colon = branch.indexOf(':')
+  const [owner, name] = colon === -1 ? [null, branch] : [branch.slice(0, colon), branch.slice(colon + 1)]
   const path = name.split('/').map(encodeURIComponent).join('/')
   return owner ? `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo.split('/')[1] ?? '')}/tree/${path}` : `https://github.com/${repo}/tree/${path}`
 }

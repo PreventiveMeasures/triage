@@ -1,11 +1,6 @@
-// The code viewer's Issues and Pull requests tabs (render-bundle.js): the
-// repository's open or closed issues or pull requests, the latest updated
-// first, as a grid of compact tiles, a page at a time as the end of the
-// scroll nears (GET /api/admin/repositories/issues). A tile shows its state,
-// number, author, age, title and labels, a pull request's branches, size,
-// review and checks, and an open one's package versions new to its lockfiles
-// (pull-dependencies.js). Each shows its item as read latest, by its list or
-// its popup (repository-items.js), and the counts with it.
+// The code viewer's Issues and Pull requests tabs: open or closed, the latest
+// updated first, as a grid of compact tiles, a page at a time. Each shows its
+// item as read latest, by its list or its popup (repository-items.js).
 import { html, nothing } from 'lit'
 import { StateElement } from '@rray/frontend/state-element'
 import { classMap } from 'lit/directives/class-map.js'
@@ -44,14 +39,9 @@ function checked(answer) {
     readAt: readAtOf(answer) }
 }
 
-// A list of `kind` of repository `repoId`, those open or closed (`listState`),
-// as now known (repository-items.js): each it lists as read latest, one read
-// since in the other state left where it was; where the list reaches them,
-// those read since that are now in its state, by when each was updated; and
-// its counts, each known item moved between open and closed where it is now
-// in the other than they counted it in (`counted`): as recorded when they
-// were adopted, unless GitHub closed one now closed, or updated one now open,
-// no later than they were read (`countsAt`), which counted it as it is.
+// A list as now known: each item as read latest, those read since that are
+// now in its state slotted in by update time; and its counts, each known item
+// moved between open and closed where it is now in the other than they counted.
 function listedNow(repoId, kind, listState, entry) {
   const belongs = item => (item.state === 'open') === (listState === 'open')
   const latest = entry.items.map(item => knownItem(repoId, item.number) ?? { item, readAt: entry.readAt })
@@ -83,9 +73,8 @@ function listedNow(repoId, kind, listState, entry) {
   return { items, counts }
 }
 
-// What a list's counts, as it adopts them, counted each known one of its
-// repository and kind in, as best known then (groupAt at `countsAt`): one
-// moving after, either way, moves them (listedNow).
+// What a list's counts, as it adopts them, counted each known item in, so
+// one moving after moves them (listedNow).
 function rebase(repoId, kind, entry) {
   const counted = new Map(knownItems(repoId, kind).map(held => [held.item.number, groupAt(held, entry.countsAt)]))
   for (const item of entry.items) if (!counted.has(item.number)) counted.set(item.number, groupOf(item))
@@ -104,10 +93,8 @@ const compactThousands = new Intl.NumberFormat('en-US', { notation: 'compact', m
 // two digits at most and their unit ("1.2K", "12K").
 export const commentCount = count => count < 1000 ? String(count) : compactThousands.format(count)
 
-// A tile's labels, each by a dot of its color, whole while they fit, the
-// last shortened to its dot first: each after the first nested in a run of
-// those after it, which gives way before it does (report.css). Eight, else
-// seven and how many more.
+// Each label after the first is nested in a run of those after it, which
+// gives way before it does (report.css). Eight, else seven and how many more.
 function labelChips(item) {
   const total = item.labels.length + (item.moreLabels ?? 0)
   const shown = item.labels.slice(0, total > MAX_LABELS ? MAX_LABELS - 1 : MAX_LABELS)
@@ -127,14 +114,9 @@ function failedTold({ versions, count, unread, unchecked, cut }) {
   unread.length > 0 || unchecked > 0 || cut ? 'not every lockfile it changes was read' : null].filter(Boolean).join('; ')
 }
 
-// The package versions new to a pull request's lockfiles, once read: their
-// packages' names, how many are new packages and how many new versions ("+"
-// where more than were sent), each named on hover, TOLD_PACKAGES at most.
-// Where its review is in effect, whether they pass: that it fails (a version
-// can't be reviewed or a lockfile couldn't be read, reviewFailures); a check
-// where every version passes; else how many of its own, and of the others
-// they lock, want reviews; and that Stasis still works out what its
-// stasis.config.json reaches (`pending`).
+// The package versions new to a pull request's lockfiles, once read, each
+// named on hover (TOLD_PACKAGES at most); and, where its review is in effect,
+// whether they pass, or how many want reviews.
 function dependencyLine(entry) {
   if (entry.status !== 'ready') return nothing
   const { versions, fresh, updated, more, toReview } = addedVersions(entry)
@@ -165,10 +147,7 @@ function dependencyLine(entry) {
       : html`<span class="issue-deps-review is-passed" role="img" aria-label="Every version reviewed">${CHECKS.success[1]}</span>` : nothing}</span>`
 }
 
-// The tab's body, for the repository a directory shown (`repository`, an
-// entry's) is in, by its full name (`repo`, repository-code.js
-// repositoryFullName, once known): its issues, or its pull requests (`kind`
-// 'pulls').
+// Its issues, or its pull requests (`kind` 'pulls').
 class RepositoryIssues extends Shown {
   static properties = { kind: {}, _filter: { state: true } }
 
@@ -184,10 +163,8 @@ class RepositoryIssues extends Shown {
     this.watchMore(() => !this._filter.trim())
   }
 
-  // Those open or closed (`listState`), as held, else read (pagedRead):
-  // 'loading', then 'ready' with its `items` and `counts`, or 'error'; on
-  // its next page its counts the latest read, a page the server kept from
-  // before the one they came with leaving them.
+  // On a next page its counts are the latest read: a page the server kept
+  // from before the one they came with leaves them.
   list(listState) {
     const { repoId } = this.repository
     const kind = this.kind
@@ -213,8 +190,6 @@ class RepositoryIssues extends Shown {
 
   render() {
     if (!this.repository) return nothing
-    // Open or closed, as its route's sub-tab names them (repository-activity.js),
-    // open where it names none.
     const listState = activitySubtab(this.kind) ?? 'open'
     const { key, entry, more } = this.list(listState)
     const ready = entry.status === 'ready'
@@ -258,10 +233,6 @@ class RepositoryIssues extends Shown {
     this.openPopup(event, { number: item.number, preview: { ...item, kind: this.kind } })
   }
 
-  // A tile: its state's icon, and under it a pull request's review and
-  // checks and how many comments, as a rail beside its title, number, author
-  // and age, labels, a pull request's branches and size, and an open one's
-  // reviews (pull-reviews.js) and package versions new to its lockfiles.
   renderTile(item, stateClass, stateName) {
     const pulls = this.kind === 'pulls'
     const dependencies = pulls && item.state === 'open' && readsDependencies(item) ? pullDependencies(this.repository.repoId, item.number, true, { listed: true }) : null

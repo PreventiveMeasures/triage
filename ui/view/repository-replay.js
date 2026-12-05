@@ -1,12 +1,6 @@
-// The code viewer's Replay (render-bundle.js), the latest commits of the
-// revision shown (a directory's, below the root) played as Gource plays a
-// history (replay-model.js), on a canvas: directories a tree, files dots in
-// their kinds' colors, those who made each commit beaming to the files it
-// changes, green added, amber modified, red removed. It starts from the
-// files before its first commit (GET /api/admin/repositories/tree), and
-// reads what each commit changes (GET /api/admin/repositories/changes)
-// ahead of where it plays, as a video buffers, waiting where not read yet.
-// It plays as it opens, unless the reader asks for less motion.
+// The code viewer's Replay: the latest commits of the revision shown played
+// as Gource plays a history (replay-model.js), on a canvas. What each commit
+// changes is read ahead of where it plays, as a video buffers.
 import { LitElement, html, nothing, svg } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
 import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js'
@@ -31,11 +25,8 @@ const READ = 50
 const KINDS = 8
 // The colors it draws in besides the kinds', each read off a swatch of its own.
 const SWATCHES = ['background', 'text', 'muted', 'surface', 'added', 'modified', 'removed']
-// How near the canvas's edges the tree comes (clear of the day and commit
-// over and under it), the most zoom, the most files named at once, a maker's
-// disc and spacing, how often at most the tree is laid out again (a large
-// one takes tens of milliseconds), and how long after the last commit it
-// stops.
+// The margins keep the tree clear of the day and commit over and under it.
+// LAYOUT_MS throttles relayout: a large tree takes tens of milliseconds.
 const MARGIN = { side: 40, top: 64, bottom: 40 }
 const MAX_ZOOM = 3
 const NAMES = 10
@@ -65,9 +56,7 @@ watchActivitySubtabs(tab => { if (tab === 'replay') repaint() })
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
 // The replay of the latest `count` commits of the directory `repository`
-// shows, as held, else new: its commits and when each plays (once its
-// history is read), the kinds of files counted and colored, its scene, where
-// it is (`clock`, `next`), and whether it plays, waits or ended.
+// shows, as held, else new.
 function replayOf(repository, count) {
   const { repoId, commit, path } = repository
   const key = `${repoId}\0${commit}\0${path}\0${count}`
@@ -89,18 +78,15 @@ function dropReplay(key, replay) {
   for (const read of [changesRead, treesRead, cutCommits]) for (const of of [...read.keys()]) if (of.startsWith(prefix)) read.delete(of)
 }
 
-// The commit a replay starts from: its first commit's parent, the files it
-// holds (their paths from the directory shown) drawn at first, as read
-// (startOf); none for the repository's first commit, which starts from no
-// files; undefined till they are read.
+// A replay starts from its first commit's parent's files (none for the
+// repository's first commit); undefined till they are read.
 const NO_FILES = { files: [], cut: false }
 const startCommit = replay => replay.commits[0]?.parents[0] ?? null
 const startOf = replay => startCommit(replay) ? treeOf(replay, startCommit(replay)) : NO_FILES
 
-// What a commit of a replay changes, its files' paths from the directory
-// shown, as read; undefined where it isn't yet. One whose files were more
-// than the server reads (`more`, repository-changes.ts MAX_FILES) is cut
-// (isCut), and made whole by the files it leaves (treeOf), read too.
+// What a commit changes, as read; undefined where it isn't yet. One with
+// more files than the server reads is cut (isCut), and made whole by the
+// files it leaves (treeOf), read too.
 const changesKey = (replay, sha) => `${replay.repoId}\0${replay.path}\0${sha}`
 const changesOf = (replay, sha) => changesRead.get(changesKey(replay, sha))
 const isCut = (replay, sha) => cutCommits.has(changesKey(replay, sha))
@@ -124,9 +110,8 @@ function fileOf(file, path) {
   return status === 'R' ? [to, status, from] : [to, status]
 }
 
-// The kinds of files a replay holds, of the files it starts from and those
-// its commits add and modify, as far as they are read, counted again as more
-// are, and the kinds counted most colored (replay-model.js assignColors).
+// The kinds of files a replay holds, as far as they are read, counted again
+// as more are, and the kinds counted most colored.
 function countKinds(replay) {
   const start = startOf(replay)
   const read = replay.commits.filter(commit => changesOf(replay, commit.sha))
@@ -143,9 +128,8 @@ function countKinds(replay) {
 // A replay's commits from where it plays on, then those before.
 const fromNext = replay => [...replay.commits.slice(replay.next), ...replay.commits.slice(0, replay.next)]
 
-// `ask`'s answer for a replay, its `flag` set meanwhile, taken (`took`)
-// while the replay is still the one held; a failure but an abort's said
-// (`error`), for the reader to ask again.
+// `ask`'s answer is taken only while the replay is still the one held; a
+// failure but an abort's is said (`error`), for the reader to ask again.
 function readFor(replay, flag, ask, took, error) {
   replay[flag] = true
   ask().then(answer => {
@@ -160,10 +144,8 @@ function readFor(replay, flag, ask, took, error) {
   })
 }
 
-// The files commits hold that a replay needs, one commit's at a time, each
-// once: those it starts from first, then those each cut commit leaves, from
-// where it plays on; as many as the server answers (repository-changes.ts
-// MAX_TREE_FILES), `cut` where there were more.
+// The trees a replay needs, one at a time: the one it starts from first,
+// then those each cut commit leaves, from where it plays on.
 function readTrees(replay) {
   if (replay.treeReading || replay.error) return
   const start = startCommit(replay) && !startOf(replay)
@@ -196,9 +178,8 @@ function sceneAt(replay, at) {
   return scene
 }
 
-// The next of a replay's commits what each changes is read of, from where
-// it plays on: READ, or FIRST_READ before any is. One the server told
-// nothing of changes none.
+// READ commits from where it plays on, or FIRST_READ before any is. One the
+// server told nothing of changes none.
 function readChanges(replay) {
   if (replay.reading || replay.error || !replay.commits) return
   const size = bufferedOf(replay) === 0 ? FIRST_READ : READ
@@ -214,10 +195,8 @@ function readChanges(replay) {
 }
 
 // Who made a commit, author and co-authors each once, as the app tells them
-// apart: a user of the app by their account, with their avatar; an agent by
-// any of its accounts or names, by its mark (as Commits draws it), else its
-// avatar; anyone else by login, else name; each by the name the app shows,
-// and a letter where no mark or avatar.
+// apart: a user of the app by their account, an agent by any of its accounts
+// or names, anyone else by login, else name.
 export function makersOf(commit) {
   const makers = new Map()
   for (const { login = null, name = null, agent = null } of [{ login: commit.authorLogin, name: commit.authorName }, ...commit.coauthors ?? []]) {
@@ -235,12 +214,10 @@ export function makersOf(commit) {
   return [...makers.values()]
 }
 
-// The agents' marks, as Commits draws them (provider-icons.js): each its
-// path and the square of it drawn (its left, top and side), made once drawn.
+// The agents' marks: each its path and the square of it drawn (its left,
+// top and side).
 const MARKS = { anthropic: [CLAUDE_MARK_PATH, 4, 5, 8], openai: [OPENAI_MARK_PATH, 4, 5, 8], 'github-copilot': [COPILOT_MARK_PATH, 0, 0, 24] }
-// The agents' discs as their apps' icons are, whatever the theme: Claude's
-// mark white on its orange, OpenAI's black on white, Copilot's white on
-// GitHub's dark.
+// The agents' discs as their apps' icons are, whatever the theme.
 const BADGES = { claude: ['#d97757', '#fff'], codex: ['#fff', '#000'], copilot: ['#0d1117', '#fff'] }
 const markPaths = new Map()
 const markPath = mark => markPaths.get(mark) ?? markPaths.set(mark, new Path2D(MARKS[mark][0])).get(mark)
@@ -265,9 +242,6 @@ const PLAY_ICON = svg`<path d="M5 3.25v9.5L12.75 8z" fill="currentColor"/>`
 const PAUSE_ICON = svg`<path d="M5.25 3.5v9M10.75 3.5v9"/>`
 const AGAIN_ICON = svg`<path d="M3.25 8a4.75 4.75 0 1 0 1.4-3.36M3.25 2.5v2.75H6"/>`
 
-// The tab's body, for the directory shown (`repository`, an entry's) and its
-// repository's full name (`repo`, repository-code.js repositoryFullName,
-// once known), which its commit line links to GitHub by.
 class RepositoryReplay extends Shown {
   constructor() {
     super()
@@ -291,8 +265,8 @@ class RepositoryReplay extends Shown {
     // A theme picked, drawn in its colors at once, as the other graphs are.
     this._themes = new AbortController()
     globalThis.addEventListener('deepview-theme-changed', () => this.themeChanged(), { signal: this._themes.signal })
-    // Resized, drawn again to its size on the next frame, however still it
-    // is, the canvas never left stretched.
+    // Resized, drawn again on the next frame however still it is, so the
+    // canvas is never left stretched.
     this._resize = globalThis.ResizeObserver ? new ResizeObserver(() => { this.restless() }) : null
     this._resize?.observe(this)
     this._last = performance.now()
@@ -311,9 +285,8 @@ class RepositoryReplay extends Shown {
   }
 
   // Its commits once its history is read that far (a page failing waits for
-  // the reader: renderStatus), then the files they start from and what they
-  // change, read ahead while it shows; playing the first time once its first
-  // commit's are read.
+  // the reader), then what they change, read ahead while it shows; it plays
+  // once its first commit's are read.
   updated() {
     const replay = this.replay
     if (!replay) return
@@ -363,8 +336,7 @@ class RepositoryReplay extends Shown {
     this.requestUpdate()
   }
 
-  // Played to its `to`th commit, as far as what they change is read: the
-  // scene of those before it made at once, as they stand after them.
+  // Played to its `to`th commit, as far as what they change is read.
   seek(to) {
     const replay = this.replay
     if (!replay?.commits || !startOf(replay)) return
@@ -378,17 +350,13 @@ class RepositoryReplay extends Shown {
     this._restless = performance.now() + 3000
   }
 
-  // Another theme picked: its colors read, and the scene drawn in them now,
-  // not on the next frame, however still it is.
+  // Drawn now, not on the next frame, however still it is.
   themeChanged() {
     this.readColors()
     this.restless()
     if (this.replay) this.draw(this.replay, 0)
   }
 
-  // A frame: the replay played on as far as its clock goes, the scene moved
-  // on and drawn, while it plays or moves; its overlay rendered again as a
-  // commit plays.
   frame(time) {
     this._frame = requestAnimationFrame(next => this.frame(next))
     const dt = Math.min(0.1, Math.max(0, (time - this._last) / 1000))
@@ -415,9 +383,8 @@ class RepositoryReplay extends Shown {
     }
   }
 
-  // Its clock on by `dt` at the speed picked, each commit due by then
-  // played, waiting at one what it changes isn't read of yet; past its last
-  // a while, ended.
+  // Each commit due by then played, waiting at one what it changes isn't
+  // read of yet; past its last a while, ended.
   play(replay, dt) {
     let clock = replay.clock + dt * shownSpeed
     const waiting = replay.waiting
@@ -442,8 +409,7 @@ class RepositoryReplay extends Shown {
     if (waiting !== replay.waiting || replay.ended) this.requestUpdate()
   }
 
-  // The colors it draws in, as the page's theme gives them (its swatches'):
-  // read once it shows, and again as another theme is picked.
+  // The colors it draws in, as the page's theme gives its swatches.
   readColors() {
     const swatches = this.querySelector('.replay-swatches')
     if (!swatches) return
@@ -462,10 +428,6 @@ class RepositoryReplay extends Shown {
     this._colors = colors
   }
 
-  // The scene on the canvas, the camera easing toward the box it fills
-  // (MAX_ZOOM at most): branches, files in their kinds' colors (touched ones
-  // a while brighter, removed ones shrinking), beams, those who made commits,
-  // and the names room allows; what lies under the pointer told over it.
   draw(replay, dt) {
     const canvas = this.querySelector('canvas')
     const colors = this._colors
@@ -500,8 +462,7 @@ class RepositoryReplay extends Shown {
     context.stroke()
 
     // Files, a path a color; those glowing or going after, each its own.
-    // None off the canvas; dots of a few pixels, as a large tree's are,
-    // squares, as they look, set as pixels (dotLayer).
+    // Dots of a few pixels, as a large tree's are, are set as pixels (dotLayer).
     const dot = Math.max(1.2, FILE_DOT * camera.zoom)
     const square = dot < SQUARE_DOT
     const kindOf = file => replay.colors.has(file.extension) ? colors.kinds[replay.colors.get(file.extension)] : colors.muted
@@ -552,7 +513,7 @@ class RepositoryReplay extends Shown {
       context.stroke()
     }
 
-    // Names, each on a halo of the background: directories near the root, or
+    // Names on a halo of the background: directories near the root, or
     // touched lately; files touched lately, while few are.
     const label = (text, x, y) => {
       context.strokeText(text, x, y)
@@ -578,9 +539,8 @@ class RepositoryReplay extends Shown {
       }
     }
 
-    // Those who made commits, each on a disc, solid as an avatar is: an
-    // agent with a mark as its app's icon is (BADGES), else their avatar or
-    // letter; their name under it; fading once idle.
+    // Those who made commits, each on a disc: an agent's mark, else their
+    // avatar or letter; fading once idle.
     context.textAlign = 'center'
     for (const user of scene.users.values()) {
       if (Number.isNaN(user.x)) continue
@@ -628,9 +588,8 @@ class RepositoryReplay extends Shown {
     this.hover(scene, sx, sy, fileX, fileY, dot)
   }
 
-  // The files' dots (`byColor`: each color's x, y pairs; `ratio` device
-  // pixels to each) as squares `half` pixels out, set as pixels of a layer
-  // the canvas's size at `alpha`: thousands set sooner than drawn.
+  // The files' dots as squares set as pixels of a layer the canvas's size:
+  // thousands are set sooner than drawn.
   dotLayer(canvas, byColor, ratio, half, alpha) {
     const [wide, high] = [canvas.width, canvas.height]
     if (this._dots?.wide !== wide || this._dots?.high !== high) {
@@ -656,9 +615,8 @@ class RepositoryReplay extends Shown {
     return layer
   }
 
-  // Where the camera looks, and how near: easing toward the middle of the
-  // box the scene fills and the zoom that fits it, at once where it hasn't
-  // yet (as a replay sought is drawn).
+  // The camera eases toward the box the scene fills, at once where it hasn't
+  // looked yet (as a replay sought is drawn).
   aim(scene, width, height, dt) {
     const box = sceneBounds(scene)
     const fits = Number.isFinite(box.minX)
@@ -677,7 +635,7 @@ class RepositoryReplay extends Shown {
   }
 
   // What lies under the pointer: one who made commits, else the file
-  // nearest, else a directory; told over the canvas as it changes.
+  // nearest, else a directory.
   hover(scene, sx, sy, fileX, fileY, dot) {
     const pointer = this._pointer
     let found = null
@@ -723,8 +681,7 @@ class RepositoryReplay extends Shown {
     const buffered = bufferedOf(replay)
     const last = replay.next > 0 ? replay.commits[replay.next - 1] : null
     const people = replay.commits ? replay.people ??= new Set(replay.commits.flatMap(commit => makersOf(commit).map(maker => maker.key))).size : 0
-    // Drawn in part where the files it starts from, or a cut commit leaves,
-    // are more than were read.
+    // Drawn in part where a tree read was cut short.
     const start = replay.commits ? startOf(replay) : null
     const inPart = start?.cut || replay.commits?.some(commit => isCut(replay, commit.sha) && treeOf(replay, commit.sha)?.cut)
     const summary = replay.commits && total > 0
@@ -750,8 +707,6 @@ class RepositoryReplay extends Shown {
       ${this.renderControls(replay, total, buffered)}`
   }
 
-  // The commit last played, as Commits lists it: its short id and subject,
-  // linking on GitHub, and who made it.
   renderCommit(commit) {
     const github = githubOf(this.repo ?? this.repository.repo)
     const short = commit.sha.slice(0, 7)
@@ -761,8 +716,6 @@ class RepositoryReplay extends Shown {
       <span class="replay-commit-author">${commitAuthors(commit.authorLogin, commit.authorName, commit.coauthors)}</span></p>`
   }
 
-  // The kinds of files colored, the most counted first, then Other; and
-  // what the beams' colors tell.
   renderKey(replay) {
     if (replay.colors.size === 0) return nothing
     const kinds = [...replay.colors].toSorted((a, b) => (replay.counts.get(b[0]) ?? 0) - (replay.counts.get(a[0]) ?? 0))
@@ -775,9 +728,7 @@ class RepositoryReplay extends Shown {
     </ul>`
   }
 
-  // What it waits for, over the canvas: its history read, how many commits
-  // so far, what they change read, the next commit's; or why it can't play,
-  // and a button to read again: drawn anew for each failure, so the alert
+  // What it waits for, or why it can't play: keyed per failure, so the alert
   // is new and nothing keeps the focus of the last one's button.
   renderStatus(replay, history, buffered) {
     const [failure, failed, retry] = history?.entry.status === 'error' ? ['history', history.entry.error, () => rereadHistory(history.key)]
@@ -798,8 +749,6 @@ class RepositoryReplay extends Shown {
     return nothing
   }
 
-  // Play and pause, played again once ended; the commits to seek through,
-  // as far as what they change is read, which shows behind them; how fast.
   renderControls(replay, total, buffered) {
     const name = replay.ended ? 'Play again' : replay.playing ? 'Pause' : 'Play'
     const ready = buffered > 0 && Boolean(replay.commits && startOf(replay))

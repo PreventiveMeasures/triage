@@ -43,7 +43,6 @@ function pieceMotion(points, impact, height, random) {
     distance: Math.hypot(center.x - impact.x, center.y - impact.y),
     dx: Math.cos(angle) * (80 + random() * 200) + (random() - .5) * 90,
     // Even after rotation, the topmost vertex finishes below the viewport.
-    // A fixed 1200px fall left large/rotated pieces hanging on screen.
     dy: height - center.y + radius + 40,
     rotation: (random() - .5) * 160,
     delay: random() * 120,
@@ -72,8 +71,8 @@ export function createCrackModel(width, height, seed = 7) {
     return clamp({ x: impact.x + Math.cos(angle) * distance, y: impact.y + Math.sin(angle) * distance })
   }))
 
-  // Each edge is built once and shared by its neighbors, including the core.
-  // The reference randomized the core separately, leaving overlaps and holes.
+  // Each edge is built once and shared by its neighbors, including the core,
+  // so the pieces leave no overlaps or holes.
   const ringEdges = loops.map((points, ring) => points.map((point, i) => {
     const next = points[(i + 1) % points.length]
     const midpoint = { x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 }

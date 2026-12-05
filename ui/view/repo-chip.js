@@ -1,15 +1,6 @@
-// `<repo-chip>` — the page header's GitHub repo: editable (a pill with the
-// value, or `Set repo` when empty, and a pencil opening an input that Enter
-// / blur commits and Escape rolls back), or read-only (no pencil, for a repo
-// every non-module finding shares). The shown `user/repo` slug is
-// click-to-copy, with a brief "Copied" overlay. The component focuses the
-// input itself: autofocus only fires on the page's first load. `editing`
-// reflects so the host can drive it open; commit / cancel flip it back.
-//
-// Events (bubbling, composed) for the host: `repo-edit-start` (pencil:
-// set `editing`), `repo-input(detail.url)` (each keystroke: persist),
-// `repo-commit(detail.url)` (Enter / blur: persist, clear `editing`),
-// `repo-cancel(detail.url)` (Escape: restore the pre-edit `detail.url`).
+// `<repo-chip>`: the page header's GitHub repo, editable or read-only. The
+// host drives `editing` on `repo-edit-start` and clears it on `repo-commit`
+// (Enter / blur) or `repo-cancel` (Escape, with the pre-edit `detail.url`).
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { live } from 'lit/directives/live.js'
 import chipCSS from './repo-chip.css'
@@ -89,26 +80,24 @@ class RepoChip extends LitElement {
     >${text}</span>`
   }
 
-  // Focus on opening; `select()` primes "type to replace".
+  // Focused here, as autofocus only fires on the page's first load;
+  // `select()` primes "type to replace".
   updated(changed) {
-    if (changed.has('editing') && this.editing) {
-      const input = this.renderRoot.querySelector('input')
-      if (input) {
-        input.focus()
-        input.select()
-      }
-    }
+    if (!changed.has('editing') || !this.editing) return
+    const input = this.renderRoot.querySelector('input')
+    input?.focus()
+    input?.select()
   }
 
   // Stopping the bubble keeps the pencil's click off the chip's handler.
   _onEdit = (e) => {
-    if (e) e.stopPropagation()
+    e?.stopPropagation()
     this._emit('repo-edit-start')
   }
 
   // A silent no-op without clipboard access (an insecure context).
   _onCopyLabel = (e) => {
-    if (e) e.stopPropagation()
+    e?.stopPropagation()
     const text = prettyRepoLabel(this.url)
     if (!text) return
     try {

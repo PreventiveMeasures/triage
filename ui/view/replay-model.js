@@ -1,8 +1,6 @@
 // The model of Replay (repository-replay.js), as Gource draws a history:
 // directories a tree from the root, files clustered about theirs, and those
-// who made each commit beaming to the files it changes. Pure but for the
-// time it is given: which commits play when, the scene, and where
-// everything sits and moves to.
+// who made each commit beaming to the files it changes. Pure but for time.
 
 import { historyOrder } from './history-graph.js'
 
@@ -11,10 +9,9 @@ const DAY_MS = 86_400_000
 // How many of the latest commits Replay plays, as the reader picks.
 export const REPLAY_COUNTS = [100, 300, 1000]
 
-// Whether a commit plays: one with a time, but a merge (whose files its other
-// parents' commits change); and the latest `count` that do, oldest first, in
-// historyOrder's order: never a commit before its parent, whatever a clock
-// off dates them.
+// A merge doesn't play: its other parents' commits change its files. The
+// latest `count` that play go oldest first in historyOrder's order: never a
+// commit before its parent, whatever a clock off dates them.
 export const playable = commit => commit.parents.length <= 1 && Number.isFinite(commit.committedAt)
 export const playedCommits = (commits, count) => historyOrder(commits).filter(playable).slice(0, count).toReversed()
 
@@ -167,8 +164,7 @@ export function settleCommit(scene, files) {
 
 // What makes the scene's files a tree's (`files`, `cut` where more were not
 // read) once the changes due and `changes` are made: the tree's missing
-// files added, and, unless cut, those it lacks removed. How a commit with
-// more files than were read is made whole by those it leaves.
+// files added, and, unless cut, those it lacks removed.
 export function treeChanges(scene, files, cut, changes = []) {
   const held = new Set([...scene.files.values()].filter(file => file.removed === null).map(file => file.path))
   for (const [path, kind] of [...scene.due.map(due => [due.path, due.kind]), ...changes]) {
@@ -217,11 +213,9 @@ function fileOffset(index) {
   return [radius * Math.cos(index * GOLDEN_ANGLE), radius * Math.sin(index * GOLDEN_ANGLE)]
 }
 
-// Where each directory sits: its files a disc about it (`cluster`), each
-// subtree a disc (`radius`) packed beside them and each other, turned to
-// face away from its parent. Packed tight at first, the largest nearest
-// (packSiblings); then only what a change dirties is laid out again, moved
-// no more than it must be (relax), so trees shift a little as it plays.
+// Each subtree is a disc packed beside its directory's files, turned to face
+// away from its parent. Packed tight at first (packSiblings); then only what
+// a change dirties moves, no more than it must (relax), so trees shift little.
 export function layoutScene(scene) {
   measure(scene.root)
   place(scene.root, -scene.root.node[0], -scene.root.node[1], 0)
@@ -273,10 +267,9 @@ function place(dir, x, y, turn) {
   }
 }
 
-// Discs (`circles`, each its `r`) packed as tight as they go, each beside
-// those before it, as near their middle as it goes (Wang, Wang, Dai and
-// Wang's front-chain packing, as d3-hierarchy packs siblings): each its
-// `x` and `y`.
+// Discs (`circles`, each its `r`) packed as tight as they go, setting each
+// one's `x` and `y` (Wang, Wang, Dai and Wang's front-chain packing, as
+// d3-hierarchy packs siblings).
 function packSiblings(circles) {
   const [a, b, c] = circles
   if (!a) return
@@ -352,9 +345,8 @@ function nearness(link) {
 }
 
 // The least disc holding `circles` (Welzl's move-to-front, as d3-hierarchy
-// encloses packed circles), in an order of their own, the same each time;
-// where rounding finds none (three in a line), or ENCLOSE_TRIES a circle
-// don't settle, the disc about their box's middle.
+// encloses packed circles); where rounding finds none (three in a line), or
+// ENCLOSE_TRIES a circle don't settle, the disc about their box's middle.
 const ENCLOSE_TRIES = 64
 function enclose(circles) {
   const order = circles.toSorted((a, b) => keyAngle(`${a.x},${a.y}`) - keyAngle(`${b.x},${b.y}`))
@@ -387,7 +379,7 @@ function widened(basis, circle) {
         && basis.every(held => within(discOf([one, other, circle]), held))) return [one, other, circle]
     }
   }
-  return [...basis, circle].length <= 3 ? [...basis, circle] : [circle]
+  return basis.length < 3 ? [...basis, circle] : [circle]
 }
 
 // Whether disc `a` holds `b` whole, short of its edge (`holds`), or as
@@ -416,11 +408,9 @@ function discOf([a, b, c]) {
   return { x: a.x + xa + xb * r, y: a.y + ya + yb * r, r }
 }
 
-// A directory's subtrees (`trees`, from its files, `own`) moved no more than
-// they must: a new one (no `x`) set in the nearest room (roomFor); then,
-// for SEPARATE_ROUNDS at most, any two overlapping pushed apart, the smaller
-// further, and any on its files pushed out, overlaps under SLACK (the
-// pushes' own rounding) let be. Room left by one shrunk or gone stays.
+// A directory's subtrees moved no more than they must: a new one (no `x`)
+// set in the nearest room, then overlaps pushed apart, the smaller further;
+// overlaps under SLACK (the pushes' own rounding) are let be.
 const SEPARATE_ROUNDS = 60
 const SLACK = 0.5
 function relax(own, trees) {
@@ -488,11 +478,9 @@ function nearPairs(circles, reach, each) {
   }
 }
 
-// Everything `dt` seconds nearer where it sits: directories toward their
-// places, files about their directories, those who made commits toward the
-// files their beams reach, stopping short of them, and apart from each other
-// where they come closer than `space` (SPACE where not told, as near as the
-// scene is drawn on); one new where its first beams' files are, further out.
+// Everything `dt` seconds nearer where it sits. Those who made commits head
+// toward the files their beams reach, stopping short of them, and keep
+// `space` apart; one new starts further out from its first beams' files.
 export function moveScene(scene, dt, space = SPACE) {
   const ease = rate => 1 - Math.exp(-dt * rate)
   const dirs = ease(3), files = ease(6), users = ease(2.5)

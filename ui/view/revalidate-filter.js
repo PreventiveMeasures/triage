@@ -1,26 +1,6 @@
-// `<revalidate-filter>` — the dropdown narrowing the findings to one
-// outcome of the revalidation pass, inside `<conf-filter>`'s block. The
-// parent hands down only the options the loaded set reaches (format.js
-// reachableRevalidateFilters) and clears a selection that stops being
-// reachable, which is why the value binding is `live()`: without it the
-// native select would keep showing the cleared option. `?selected=` on the
-// options carries the FIRST paint, which `live()` can't reach: Lit commits
-// the `<select>`'s bindings before its options exist, and the filter
-// outlives the element (the chrome is rebuilt on cross-view entry).
-//
-// Dispatches `revalidate-change(detail.value)`; events.js writes the state.
-// A dedup group shows in full when any of its rows carries the outcome —
-// except under Not revalidated, offered last while the underlying findings
-// are on screen, which keeps a group only when NONE of its rows carries one
-// (filters.js matchesOutcomeRow).
-//
-// CONFIRMED carries a second question: it takes the partial confirmations
-// along with the full ones (format.js REVALIDATE_FILTERS), and a chip
-// INSIDE that option cycles `+ Partial` → `− Partial` → `only Partial`
-// (format.js activeRevalidateKinds), shown only when Confirmed is up and the
-// set has partial rows. It dispatches `partial-change(detail.value)`. It sits
-// at the row's right end, before the chevron: anchoring it to the word
-// "Confirmed" would mean measuring that word in the theme's font.
+// `<revalidate-filter>`: narrows the findings to one revalidation outcome.
+// The parent clears an unreachable selection, hence `live()`; `?selected=`
+// carries the first paint, as Lit binds the `<select>` before its options exist.
 import { nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { classMap } from 'lit/directives/class-map.js'
@@ -29,9 +9,7 @@ import { ToolbarControl } from './toolbar-control.js'
 import { PARTIAL_MODES } from './format.js'
 import { state } from '#client/index.js'
 
-// The chip's face per mode — green / red / yellow for in, out and only
-// (toolbar.css): every mode is a state, the default included. `−` is the
-// MINUS SIGN, balancing the `+`.
+// `−` is the MINUS SIGN, balancing the `+`.
 const PARTIAL_FACES = {
   '':      { cls: 'included', label: '+ Partial',            title: 'Confirmed, partial and revalidation rows — click for full confirmations only' },
   exclude: { cls: 'excluded', label: '− Partial',       title: 'Full confirmations only — click to show the partial ones only' },
@@ -71,8 +49,8 @@ class RevalidateFilter extends ToolbarControl {
     ${this.hasPartial && state.filterRevalidate === 'confirmed' ? this._partialChip() : nothing}`
   }
 
-  // Reads `state.filterPartial` only when the chip is up, so the
-  // autorun doesn't track the mode while Confirmed isn't selected.
+  // Reads `state.filterPartial` only when the chip is up, so the autorun
+  // doesn't track the mode while Confirmed isn't selected.
   _partialChip() {
     const face = PARTIAL_FACES[state.filterPartial] ?? PARTIAL_FACES['']
     return html`<button

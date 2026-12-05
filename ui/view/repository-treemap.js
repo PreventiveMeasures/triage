@@ -1,9 +1,6 @@
-// The Treemap of a directory too large to open (render-bundle.js
-// renderRepositoryCodeOpening): its files as its commit's tree lists them,
-// each by its bytes (GET /api/admin/repositories/tree), drawn as an opened
-// directory's are (bundle-treemap.js) with none of their text read; where
-// the listing leaves files out, it says so. Kept for the session that read
-// it, the last KEPT_TREES directories read, each a whole commit's listing at most.
+// The Treemap of a directory too large to open: its files' sizes as its
+// commit's tree lists them, drawn as an opened directory's are with none of
+// their text read. The last KEPT_TREES read are kept for the session.
 import { LitElement, html, nothing } from 'lit'
 import { fetchRepositoryTree } from './client-managed.js'
 import { number, readingBody, sessionKept, shownElements } from './activity-reads.js'
@@ -14,10 +11,8 @@ const KEPT_TREES = 4
 const sessionTrees = sessionKept(new Map())
 const { Shown, repaint } = shownElements(LitElement)
 
-// The files of the directory `repository` shows, at its commit, as held,
-// else read: 'loading', then 'ready' with the `details` the Treemap draws
-// (`listedOnly`: their sizes alone) and whether the listing was `cut`, or
-// 'error' with its `error`.
+// 'loading', then 'ready' with the `details` the Treemap draws and whether
+// the listing was `cut`, or 'error'.
 function treeRead({ repoId, commit, path }) {
   const key = `${repoId}\0${commit}\0${path}`
   const trees = sessionTrees()

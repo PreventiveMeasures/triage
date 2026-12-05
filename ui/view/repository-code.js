@@ -1,9 +1,6 @@
 // The managed code viewer: a connected repository's directory at a commit
-// opens in the bundle view as a bundle of its files, as an npm version does
-// (npm-package.js), its header picking the repository and revision
-// (RepositoryCodeSource); `/repo/<repo id>` opens the default branch's head.
-// Read with the reader's own GitHub access, within their grants
-// (GET /api/admin/repositories/code), and kept only while shown.
+// opens in the bundle view as a bundle of its files, as an npm version does.
+// Read with the reader's own GitHub access, and kept only while shown.
 import { LitElement, html, nothing } from 'lit'
 import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
@@ -36,20 +33,16 @@ const sameDirectory = (a, b) => a.repoId === b.repoId && a.commit === b.commit &
 export const repositoryCodeName = ({ repo, path }) => path ? `${repo}/${path}` : repo
 
 // What the header reads, for the session that read it: the repositories the
-// reader may browse, and each one's branches and tags, read again as its
-// code opens anew HEADER_FRESH_MS after (going between its views reads
-// none), those read before shown meanwhile and kept where that read fails;
-// and the revision each commit was opened by, to name it so again
-// (`{ kind, name }`, `name` null for the default branch).
+// reader may browse and each one's refs; and the revision each commit was
+// opened by (`{ kind, name }`, `name` null for the default branch).
 const revisionNames = new Map()
 const sessionData = sessionKept(new Map(), revisionNames)
 const DATA_RETRY_MS = 30_000
 const HEADER_FRESH_MS = 30_000
 
 // `{ status }`: 'loading', then 'ready' with its `value`, or 'error' till
-// its retry is due; each a new object, so the header repaints. One read
-// again (rereadHeader) stays 'ready' with what it held, kept where the read
-// fails.
+// its retry is due; each a new object, so the header repaints. A stale one
+// stays 'ready' with what it held, kept where the reread fails.
 function headerRead(key, ask) {
   const data = sessionData()
   const held = data.get(key)
@@ -134,10 +127,8 @@ export function repositoryCodeRoute(entry, tab = 'code', location = null) {
 }
 
 // Opens a repository's directory on `bundleTab`: at `commit`, else at `ref`
-// (`heads/<branch>`, `tags/<tag>`, a commit, '' the default branch's head),
-// `revision` naming it in the header, `file` for Code to open on, `repo` the
-// header's name while it opens, `compare` Compare's `{ target, mode }`
-// (repository-compare.js, a commit by its route, a name till read).
+// (`heads/<branch>`, `tags/<tag>`, a commit, '' the default branch's head);
+// `compare` is Compare's `{ target, mode }`.
 export function navigateToRepositoryCode({ repoId, commit = null, ref = null, revision = undefined, path = '', repo = null, file = null, bundleTab = 'code', compare = null }) {
   if (!isManagedUiMode() || !managedHistory?.active) return
   const compared = compare?.target ? { ...COMMIT.test(compare.target) ? { compareCommit: compare.target.toLowerCase() } : { compareTarget: compare.target },
@@ -221,12 +212,9 @@ async function sizeAt(opening) {
 // Activity alone can show).
 export const openRepositoryCodeTab = (opening, bundleTab) => openDirectory(opening, opening.path, bundleTab, opening.ref ?? '')
 
-// The directory's code being read (fetchRepositoryCode), one at a time,
-// whichever of its tabs asked: the routes after it of the same directory at
-// the same revision (`ref`, or the commit it turned out to be) take it as it
-// is, read or still reading, its tabs switched meanwhile (an Activity view
-// shown at once, reading none of its files); given up once a navigation
-// leaves it, none of its routes asking for it, or another's is read.
+// The directory's code being read, one at a time: later routes of the same
+// directory at the same revision take it as it is, read or still reading; it
+// is given up once a navigation leaves it, or another's is read.
 let codeLoad = null
 const isLoad = (load, repoId, ref, path) => load?.repoId === repoId && load.path === path && (load.ref === ref || (load.commit !== null && load.commit === ref))
 function keepCodeLoad(load) {
@@ -268,14 +256,12 @@ function claimCodeLoad(repoId, ref, path, commit = null) {
   keepCodeLoad(codeLoad)
 }
 
-// Open a `repository-code` route: the directory replaces the bundle shown,
-// its header showing (or the one shown kept) while it opens. Answers the
-// route it ends on, at the commit opened, or false; one that fails says why
-// at its route, for a reload to read it again.
+// Open a `repository-code` route: the directory replaces the bundle shown.
+// Answers the route it ends on, at the commit opened, or false; one that
+// fails says why at its route, for a reload to read it again.
 export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   const { repoId, commit = null, path = '' } = route
   const tab = REPOSITORY_CODE_TABS.has(route.bundleTab) ? route.bundleTab : 'code'
-  // An Activity view on the sub-tab the route names, its first where none.
   showActivitySubtab(tab, route.subtab)
   const routeAt = at => ({ view: 'repository-code', repoId, commit: at, path, bundleTab: tab, ...activitySubtabField(tab) })
   sessionData()
@@ -290,14 +276,11 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     showOpening({ ...failed, tab })
     return routeAt(commit)
   }
-  // History, Issues and Pull requests read none of its files: a directory at
-  // a commit shows them alone, its other tabs opening them; at a revision
-  // named, at the commit the repository's root is read at, the directory
-  // there or not, as its history lists the commits that touched it.
+  // Tabs reading none of its files show alone; at a revision named, at the
+  // commit the repository's root is read at, the directory there or not.
   const fileless = !entry && REPOSITORY_FILELESS_TABS.has(tab)
-  // Its view's first read asked for as its bundle loads, before the commit
-  // it opens at is read, an Activity view's (not Risk's, which reads its
-  // own); its code still read for its other tabs.
+  // An Activity view's first read is asked for before the commit it opens at
+  // is read (not Risk's, which reads its own).
   if (fileless) {
     if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab)
     claimCodeLoad(repoId, routeRef(route), path)
@@ -335,10 +318,8 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     return routeAt(at)
   }
   if (!entry) {
-    // A Treemap draws its tree's sizes while the files read (repository-
-    // treemap.js), at its commit, the root's where the route names none;
-    // otherwise the one shown stays, dimmed, the header naming the one
-    // opening (repositoryCodePending).
+    // A Treemap draws its tree's sizes while the files read; otherwise the
+    // one shown stays, dimmed, the header naming the one opening.
     const sizing = tab === 'treemap'
     const pending = shown && !sizing ? { integrity: shown.integrity, generation: currentViewGeneration(), tab,
       repository: { repoId, repo: opening.repo, commit, ref: opening.ref, path, revision } } : null
@@ -410,8 +391,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
 
 // The revision a directory shows: the name it was opened by (the default
 // branch's once the branches arrive); else, opened by commit, the branch
-// whose head it is, the default first, else its tag (refs.value's
-// `branchCommits`, `tagCommits`), else the commit.
+// whose head it is, the default first, else its tag, else the commit.
 export function shownRevision({ revision, commit }, refs) {
   if (revision?.name) return revision
   const listed = refs?.status === 'ready' ? refs.value : null
@@ -436,12 +416,8 @@ export function revisionPicked({ how, kind, name }) {
   return { kind, name: typed }
 }
 
-// The header of a repository's directory, or of one opening
-// (render-bundle.js bundleSlideView): the repository (`repos`), another
-// opening at its default branch's head on the same tab; and, on the tabs
-// they change (not REVISIONLESS_TABS), the path, each part opening that
-// directory, the revision (`refs`), another opening the same directory
-// there, and the commit, linking its tree on GitHub.
+// The header of a repository's directory, or of one opening: the
+// repository, and on the tabs they change, the path, revision and commit.
 class RepositoryCodeSource extends LitElement {
   static properties = {
     repository: { attribute: false }, tab: { type: String }, repos: { attribute: false }, refs: { attribute: false },

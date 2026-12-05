@@ -1,20 +1,12 @@
-// The issues and pull requests the code viewer has read, the latest read of
-// each, by the Issues and Pull requests lists (repository-issues.js) or an
-// item's popup (dialogs/repository-item-dialog.js): each shows them as the
-// latest read does, so one its popup read as merged shows merged on its tile
-// too. The latest is the one the server read from GitHub last (`readAt`),
-// else the one answered last. Kept for the session that read them, in a
-// store (client/state.ts's library), so what shows them draws again as they
-// change.
+// The latest read of each issue and pull request, by its list or its popup,
+// so one its popup read as merged shows merged on its tile too. Kept for the
+// session that read them in a store, so what shows them draws again as they change.
 import { store } from '@rray/frontend/state-management'
 import { sessionKept, sessionOf } from './activity-reads.js'
 
 // By the session, repository and number (an issue and a pull request never
-// share one): `{ item, readAt, moved }`, the item with its `kind`, and where
-// a read before knew it in the other of open and closed, which (`from`) and
-// when that read was (`before`), else null; and how many times they changed,
-// which what reads them all observes, as the store tells those iterating
-// them of none replaced.
+// share one): `{ item, readAt, moved }`, `moved` naming the other state an
+// earlier read knew it in (`from`) and when (`before`).
 const known = store({ items: new Map(), changes: 0 })
 const sessionItems = sessionKept(known.items)
 
@@ -61,9 +53,7 @@ export const knownChanges = () => known.changes
 export const groupOf = item => item.state === 'open' ? 'open' : 'closed'
 
 // Which of open and closed one known (`held`, knownItem's) was in at `at`, as
-// best known: as read, where it was read no later; where it moved since, as it
-// was, where a read knew it so no earlier than `at`, or GitHub closed it after
-// `at`; else as it is.
+// best known.
 export function groupAt(held, at) {
   const now = groupOf(held.item)
   if (held.readAt <= at || !held.moved) return now
