@@ -31,6 +31,19 @@ async function branchCommits(read: (suffix: string) => Promise<unknown>, branche
 
 export interface RepositoryEntry { name: string; path: string; type: 'dir' | 'file' | 'symlink' | 'submodule' }
 
+// A directory's entries at a commit and what they suggest building (directory()).
+interface DirectoryListing {
+  entries: RepositoryEntry[]; limited: boolean
+  configEntryPoints?: string[]; packageEntryPoints?: string[]; solidityEntryPoints?: string[]; soliditySuggestionsLimited?: boolean
+  degraded?: true
+}
+
+// `read`, telling `failed` of each read GitHub failed (a GithubApiError).
+const telling = (read: (suffix: string) => Promise<unknown>, failed: () => void) => (suffix: string) => read(suffix).catch((error: unknown) => {
+  if (error instanceof GithubApiError) failed()
+  throw error
+})
+
 // Restricted managers can walk the ancestors of their grants, without seeing
 // sibling names or files outside those grants. null means the entire repo.
 export function scopedDirectory(path: string, scopes: (string | null)[]): RepositoryEntry[] | null {
@@ -308,8 +321,11 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
     },
     // `strict`, for a build: only stasis.config.json's entries are read, all of
     // them or the listing fails (readConfigEntryPoints), as does one GitHub
-    // may have cut short, at its first 1,000 items.
-    async directory(path: string, commit: string, strict = false) {
+    // may have cut short, at its first 1,000 items. Otherwise its suggestions
+    // are optional, each listing none where its reads fail; `degraded` where
+    // GitHub failed one (a rate limit, a timeout, a 5xx), as a read again may
+    // not, so the listing isn't kept as though the commit had none.
+    async directory(path: string, commit: string, strict = false): Promise<DirectoryListing> {
       const data = await read(`/contents/${encodedPath(path)}?ref=${encodeURIComponent(commit)}`)
       if (!Array.isArray(data)) throw new GithubApiError(400, 'not-a-directory')
       const limited = data.length >= 1000
@@ -325,19 +341,26 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
       const listed = (name: string, maxBytes: number) => data.find(item => item?.path === (path ? `${path}/${name}` : name) && item.name === name
         && item.type === 'file' && !item.submodule_git_url && typeof item.size === 'number' && item.size >= 0 && item.size <= maxBytes
         && typeof item.sha === 'string' && /^[a-f\d]{40}$/iu.test(item.sha))
+      // The suggestions' reads, each GitHub failed telling the listing
+      // degraded, whether or not its reader then lists none for it. A blob
+      // malformed or too large, or text that isn't JSON, is no read failed.
+      let degraded = false
+      const optional = telling(read, () => { degraded = true })
+      const told = () => (degraded ? { degraded: true as const } : {})
       // The entries stasis.config.json lists are suggested before any guess:
       // a build takes them alone, with their options there. Its patterns
       // are matched in this listing, and the trees it names.
       const config = listed(STASIS_CONFIG, MAX_STASIS_CONFIG_BYTES)
-      const configEntryPoints = config ? await readConfigEntryPoints(config.sha, path, read, data, strict) : []
-      if (configEntryPoints.length > 0 || strict) return { entries, limited, configEntryPoints }
+      const configEntryPoints = config ? await readConfigEntryPoints(config.sha, path, optional, data, strict) : []
+      if (configEntryPoints.length > 0 || strict) return { entries, limited, configEntryPoints, ...told() }
       const manifest = listed('package.json', MAX_PACKAGE_BYTES)
       // Both optional suggestions, read together: neither fails, each
       // answering none where its reads do.
-      const [packageEntryPoints, solidity] = await Promise.all([manifest ? readPackageEntryPoints(manifest.sha, path, read) : undefined,
-        readSolidityEntryPoints(path, data, read)])
+      const [packageEntryPoints, solidity] = await Promise.all([manifest ? readPackageEntryPoints(manifest.sha, path, optional) : undefined,
+        readSolidityEntryPoints(path, data, optional)])
       return { entries, limited, ...(packageEntryPoints ? { packageEntryPoints } : {}),
         ...(solidity.paths.length > 0 || solidity.limited ? { solidityEntryPoints: solidity.paths, soliditySuggestionsLimited: solidity.limited } : {}),
+        ...told(),
       }
     },
   }
