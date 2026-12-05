@@ -49,11 +49,11 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   await tick()
   assert.deepEqual(one.builds.map(({ input, github, token }) => [input, github, token]), [[{ repoId: 1, commit: head, config, branch: 'release' }, 'org/repo', 'token']],
     'told the branch its commit is said to be of')
-  const dependencies = [dep('ms', '2.1.3'), dep('tool', '1.0.0', { patch: PATCH })]
+  const dependencies = [dep('ms', '2.1.3'), dep('tool', '1.0.0', { patch: PATCH, reason: { 'bundle': 1, 'bundle:metro:build': 1 } })]
   const reached = dependencies.map((version, at) => ({ ...version, files: { 'index.js': sri(`index ${at}`), 'package.json': sri(`manifest ${at}`) } }))
   one.builds.shift().resolve(reached)
   await one.settled()
-  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies }, 'its versions alone told')
+  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies }, 'its versions alone told, with who reached each')
   assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[filesKeyOf(1, head, config), reached], [key(head), dependencies]],
     'its versions, and apart from them each with the files of it reached, nothing else of the lockfile built')
   // Another instance, cold: kept beyond the one that built it; what is kept that isn't one, built again.
@@ -62,8 +62,10 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   other.build([want(head)])
   await other.settled()
   assert.equal(other.builds.length, 0, 'built by none again')
-  one.store.kept.set(key(base), { at: Date.now(), value: [{ name: 'x', version: '1.0.0', patch: 1 }] })
-  assert.deepEqual(await other.read(1, base, config), pending)
+  for (const malformed of [{ patch: 1 }, { reason: { bundle: '1' } }, { reason: [1] }]) {
+    one.store.kept.set(key(base), { at: Date.now(), value: [{ name: 'x', version: '1.0.0', ...malformed }] })
+    assert.deepEqual(await reader({ store: one.store }).read(1, base, config), pending)
+  }
 })
 
 test('the last built of a stasis.config.json at a branch\'s head is told, for a risk scan to show while a later commit\'s is still to be made, that read as the head last whichever was built or told last; none of another branch or file, nor of a build told no branch or not of its head', async () => {

@@ -302,7 +302,7 @@ test('a bundle past 512 MiB of JSON is too large, as one with a module too long 
 
 test('a lockfile\'s build gives Stasis the branch its commit is said to be of, and none where none is said', async () => {
   const asked = []
-  build = options => { asked.push(options); return Promise.resolve({ lockfile: { modules: new Map() } }) }
+  build = options => { asked.push(options); return Promise.resolve({ bundle: {}, lockfile: { modules: new Map() } }) }
   const client = { listRepoDir: ({ directory }) => Promise.resolve(directory ? [file('stasis.config.json')] : [{ path: 'app', mode: '040000', type: 'tree' }]),
     getRepoFile: () => Promise.resolve(config({ 'index.js': {} })) }
   const run = more => buildStasisLockfile({ input: { repoId: 1, commit, config: 'app/stasis.config.json', ...more }, github: 'org/repo', token: null }, client)

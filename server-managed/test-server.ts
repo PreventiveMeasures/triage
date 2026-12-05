@@ -1312,9 +1312,9 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       { name: 'minimist', version: '1.2.5', source: 'registry' }, { name: 'internal-utils', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/example/internal-utils.git' }, { name: 'path-to-regexp', version: '0.1.12', source: 'registry' },
     ] },
     { type: 'lockfile', repo: first!.id, path: 'docs/bun.lock', format: 'bun', error: 'unsupported-format' },
-    // Its stasis.config.json files: one built, one still to be (serveRiskStasisFixture).
+    // Its stasis.config.json files: one built, one still to be (serveRiskStasisFixture); minimist reached by a build step alone.
     { type: 'stasis', repo: first!.id, configs: [
-      { path: 'stasis.config.json', dependencies: [{ name: 'event-stream', version: '3.3.6' }, { name: 'minimist', version: '1.2.5' }] },
+      { path: 'stasis.config.json', dependencies: [{ name: 'event-stream', version: '3.3.6', reason: { bundle: 4 } }, { name: 'minimist', version: '1.2.5', reason: { 'bundle:metro:build': 1 } }] },
       { path: 'apps/web/stasis.config.json', pending: true },
     ] },
     ...fixtureWorkflows(first!.id, first!.fullName.split('/')[0]!, ['left-pad', 'lodash', 'event-stream', 'minimist', 'internal-utils']),
@@ -1374,7 +1374,7 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
 // pending built by then, as lodash and left-pad.
 function serveRiskStasisFixture(url: URL, method: string, res: ServerResponse): boolean {
   if (url.pathname !== '/api/admin/repositories/risk/stasis' || method !== 'GET') return false
-  const reached = [{ name: 'lodash', version: '4.17.21' }, { name: 'left-pad', version: '1.3.0' }]
+  const reached = [{ name: 'lodash', version: '4.17.21', reason: { 'bundle': 2, 'bundle:metro:build': 1 } }, { name: 'left-pad', version: '1.3.0', reason: { bundle: 1 } }]
   sendJson(res, 200, { configs: url.searchParams.getAll('path').map(path => path === 'apps/web/stasis.config.json' ? { path, dependencies: reached } : { path, error: 'no-config' }) })
   return true
 }

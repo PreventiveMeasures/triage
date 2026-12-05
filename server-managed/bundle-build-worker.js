@@ -187,22 +187,29 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
 
 // npm versions with evidence files (Stasis's audit rule), each once per integrity
 // and patch hash (hex sha256, as pnpm names it), with every copy's reached files.
-// Directory installs are the repository's own code (isDirectoryPackage).
-export function lockfileDependencies(lockfile) {
-  const found = new Map()
+// Directory installs are the repository's own code (isDirectoryPackage). Of a
+// bundle's `reason` (consumer → files), each `reason` counts the evidence files
+// each consumer reached, as Stasis's audit takes a package's (reasonIndex).
+export function lockfileDependencies(lockfile, reason) {
+  const consumers = new Map(), found = new Map()
   const byPath = ([a], [b]) => a < b ? -1 : 1
+  for (const [consumer, files] of Object.entries(reason ?? {})) for (const file of files) consumers.set(file, [...consumers.get(file) ?? [], consumer])
   for (const [dir, info] of lockfile.modules) {
     const { name, version } = info
     if (dir === '.' || isDirectoryPackage(info) || dependencyEcosystem(dir, info.ecosystem) !== 'npm' || typeof name !== 'string' || !name || typeof version !== 'string' || !version) continue
-    if (!Object.keys(info.files).some(file => isEvidenceFile(name, version, file, 'npm'))) continue
+    const evidence = Object.keys(info.files).filter(file => isEvidenceFile(name, version, file, 'npm'))
+    if (evidence.length === 0) continue
     const patch = typeof info.patch?.integrity === 'string' ? integrityHex(info.patch.integrity) : undefined
     const integrity = typeof info.integrity === 'string' ? info.integrity : undefined
     const key = `${name}\0${version}\0${integrity ?? ''}\0${patch ?? ''}`
     // No prototype: a package's file may be named __proto__.
-    if (!found.has(key)) found.set(key, { name, version, ...(integrity && { integrity }), ...(patch && { patch }), files: Object.create(null) })
-    Object.assign(found.get(key).files, info.files)
+    if (!found.has(key)) found.set(key, { name, version, ...(integrity && { integrity }), ...(patch && { patch }), files: Object.create(null), reached: new Map() })
+    const one = found.get(key)
+    Object.assign(one.files, info.files)
+    for (const file of evidence) for (const consumer of consumers.get(`${dir}/${file}`) ?? []) (one.reached.get(consumer) ?? one.reached.set(consumer, new Set()).get(consumer)).add(file)
   }
-  return [...found].toSorted(byPath).map(([, one]) => ({ ...one, files: Object.fromEntries(Object.entries(one.files).toSorted(byPath)) }))
+  return [...found].toSorted(byPath).map(([, { reached, ...one }]) => ({ ...one, files: Object.fromEntries(Object.entries(one.files).toSorted(byPath)),
+    ...(reached.size > 0 && { reason: Object.fromEntries([...reached].toSorted(byPath).map(([consumer, files]) => [consumer, files.size])) }) }))
 }
 
 // npm downloads kept for later builds in this serverless instance. Found past
@@ -257,11 +264,11 @@ export async function buildStasisLockfile({ input, github, token, cacheDir = nul
   // One Stasis can't tell the entries of is config-invalid before anything is fetched.
   await directoryConfig(configText, directory)
   note('project', { project: directory, configured: true })
-  const { lockfile } = await buildGitHubBundle({ github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: directory || undefined, lockfile: LOCK_FILE, client: buildClient,
+  const { bundle, lockfile } = await buildGitHubBundle({ github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: directory || undefined, lockfile: LOCK_FILE, client: buildClient,
     ...await cacheOf(cacheDir, instanceDir) })
   progress('lockfile')
   if (!lockfile) throw new Error('Stasis built no lockfile of these entries')
-  return lockfileDependencies(lockfile)
+  return lockfileDependencies(lockfile, bundle.reason)
 }
 
 // Never upstream bodies or paths outside the caller's grants: those stay in the
