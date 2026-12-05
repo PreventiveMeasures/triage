@@ -40,11 +40,6 @@ const meterPattern = String.raw`<span class="managed-progress-meter" aria-hidden
 const progressItem = new RegExp(String.raw`<span class="managed-progress-item" data-kind=(\w+)>(<svg[\s\S]*?<\/svg>)?${meterPattern}<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span><\/span>`, 'gu')
 const progressItems = markup => [...markup.matchAll(progressItem)]
   .map(([, kind, svg, done, shown, told]) => `${kind}:${iconOf(svg)} ${done} ${shown} (${told})`)
-// A Findings button's: those before its line, after its name and count, and those on it.
-const progressOf = card => {
-  const [top, under = ''] = card.split('<span class="managed-team-progress">')
-  return { top: progressItems(top), under: progressItems(under) }
-}
 const cards = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
   const repositories = /<(?:a|span) class=managed-team-repositories(?: href=(\S+))?[^>]*>(<svg[\s\S]*?<\/svg>)<span>([^<]*)<\/span>/u.exec(card)
   const findings = /<(?:a|span) class=managed-team-findings(?: href=(\S+))?[^>]*><span>Findings<\/span>(?: <span class="n">([^<]*)<\/span>)?/u.exec(card)
@@ -54,9 +49,8 @@ const cards = () => managedText().split('<div class="managed-team-card"').slice(
     stacks: card.split('<div class="managed-team-stack">').slice(1).map(stack => [...stack.split('</div>')[0]
       .matchAll(/<(?:a|span) class=managed-team-link(?: href=(\S+))?[^>]*><svg[\s\S]*?<\/svg><span>(\w+)<\/span>(?: <span class="n">([^<]*)<\/span>)?/gu)]
       .map(([, href, label, count]) => said(counted(label, count), href))),
-    // Its progress, where its Findings button counts any: those right after
-    // its name and count, and those on the line under them.
-    ...card.includes('class="managed-progress-item"') && { progress: progressOf(card) } }
+    // Its progress, where its Findings button counts any.
+    ...card.includes('class="managed-progress-item"') && { progress: progressItems(card) } }
 })
 const cardOf = name => cards().find(card => card.name === name)
 
@@ -293,12 +287,13 @@ test('managed landing counts each team\'s progress in its Findings button, each 
   }
   updateManagedLanding({ serverMode: 'managed', session, teams })
   assert.deepEqual(findings(), [
-    ['Busy', {
-      top: ['findings: 99.8% 1,200/1,203 (1,200 of 1,203 findings fixed, 3 in progress)'],
-      under: ['issues: issue 0% 0/2 (0 of 2 issues closed, 2 open)', 'pulls: pull 80% 4/5 (4 of 5 pull requests merged, 1 open)'],
-    }],
+    ['Busy', [
+      'findings: 99.8% 1,200/1,203 (1,200 of 1,203 findings fixed, 3 in progress)',
+      'issues: issue 0% 0/2 (0 of 2 issues closed, 2 open)',
+      'pulls: pull 80% 4/5 (4 of 5 pull requests merged, 1 open)',
+    ]],
     ['Quiet', null],
-    ['Issues alone', { top: [], under: ['issues: issue 100% 1/1 (1 of 1 issue closed)'] }],
+    ['Issues alone', ['issues: issue 100% 1/1 (1 of 1 issue closed)']],
     ['Unread', null],
   ])
   assert.equal(cardOf('Busy').findings, 'Findings → /team/busy', 'its progress after its name and count')
