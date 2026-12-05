@@ -52,7 +52,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
-import { type AdvisoryRow, type Audit, type AuditSource, type ToldAudit, auditAgain, auditLockfiles } from './repository-risk-audit.ts'
+import { type AdvisoryRow, type Audit, type AuditSource, type PendingAudit, type ToldAudit, auditAgain, auditLockfiles, pend, resumedAudit } from './repository-risk-audit.ts'
 import { type DependabotAlertRow, type ListedLockfile, type LockfileRead, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
@@ -133,11 +133,11 @@ export type RepositoryRiskLine =
 // by its id, its name and a team's directories in it then, and its
 // lockfiles' keys (`${format}\0${sha}`) of those read, the references its
 // Actions make, to resolve, the versions its Stasis builds made install
-// (versionKey), assessed before the rest, and its builds still to be made,
-// to watch.
+// (versionKey), assessed before the rest, its builds still to be made, to
+// watch, and its lockfiles' advisories still to be had again (PendingAudit).
 export interface ScanProgress { repos: ToldRepository[] }
 interface ToldRepository { id: number; name: string; paths: readonly string[] | null; lockfiles: string[]; actions?: ActionRef[]; stasis?: string[]
-  building?: { commit: string; configs: string[] } }
+  building?: { commit: string; configs: string[] }; again?: PendingAudit[] }
 
 export type RiskLine = Extract<RepositoryRiskLine, { type: 'risk' }>
 
@@ -180,8 +180,7 @@ interface Scan {
   // The lockfiles told with their repositories' advisories not all known
   // fresh, had again meanwhile, AUDITS_AT_ONCE (`retells`), each with what to
   // have once the rest is done where it may change once more.
-  retells: ReturnType<typeof inTurns>
-  again: Promise<{ line: LockfileLine; told: ToldAudit } | null>[]
+  retells: ReturnType<typeof inTurns>; again: Promise<(() => Promise<unknown>) | null>[]
   // Whether what is kept is told first; its writes under way, waited for as it or its part ends.
   keptFirst: boolean
   keeping: Promise<unknown>[]
@@ -294,11 +293,13 @@ function madeSince(scan: Scan, build: StasisBuild, versions: string[]) {
 export type LockfileLine = Extract<RepositoryRiskLine, { type: 'lockfile' }>
 
 // A lockfile's advisories line, of its audit (repository-risk-audit.ts auditLockfile).
-const advisoriesLine = ({ repo, path }: LockfileLine, audit: Audit) => ({ type: 'advisories', repo, path, ...Array.isArray(audit) ? { advisories: audit } : audit } as const)
+const advisoriesLine = ({ repo, path }: Pick<LockfileLine, 'repo' | 'path'>, audit: Audit) => ({ type: 'advisories', repo, path, ...Array.isArray(audit) ? { advisories: audit } : audit } as const)
 
-// A lockfile's audit `told` had again, told where it changed (auditAgain).
-const retell = (scan: Scan, line: LockfileLine, told: ToldAudit) => scan.retells(() => auditAgain(told, scan.signal, audit => { scan.lines.add(advisoriesLine(line, audit)) }))
-  .then(again => again && { line, told: again }, () => null)
+// A lockfile's audit `told` had again, told where it changed, as `entry` of
+// its repository's `pending` notes it (auditAgain); then what to have once
+// the rest is done, where it may change once more.
+const retell = (scan: Scan, repo: number, pending: PendingAudit[], entry: PendingAudit, told: ToldAudit): Promise<(() => Promise<unknown>) | null> => scan.retells(() => auditAgain(told,
+  pending, entry, scan.signal, audit => { scan.lines.add(advisoriesLine({ repo, path: entry.path }, audit)) })).then(again => again && (() => retell(scan, repo, pending, entry, again)), () => null)
 
 // A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE
 // across the scan (auditLockfiles), to tell in turn once access is checked again.
@@ -328,7 +329,7 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
   const tell = (line: RepositoryRiskLine) => { told.push(line); scan.lines.add(line) }
   const { commit, lockfiles } = read
   tell({ type: 'repo', id: repo.repoId, commit, lockfiles: lockfiles.map(({ line: { path, format } }) => ({ path, format })) })
-  const building = stasisBuilding(read.stasis), reached = stasisVersions(read.stasis)
+  const building = stasisBuilding(read.stasis), pending: PendingAudit[] = [], reached = stasisVersions(read.stasis)
   reach(scan, reached)
   scan.reach.building(building.map(config => ({ repoId: repo.repoId, commit, config })))
   for (const { line } of lockfiles) {
@@ -337,11 +338,11 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
   }
   if (read.stasis) tell({ type: 'stasis', repo: repo.repoId, ...read.stasis })
   const refs = read.actions ? tellActions(scan, repo, read.actions, lockfiles, tell) : []
-  for (const [at, { line }] of lockfiles.entries()) {
+  for (const [at, { sha, line }] of lockfiles.entries()) {
     if (scan.signal.aborted) return
     const audit = await read.audits[at]
     if (audit) tell(advisoriesLine(line, audit.audit))
-    if (audit?.again) scan.again.push(retell(scan, line, audit))
+    if (audit?.again) scan.again.push(retell(scan, repo.repoId, pending, pend(pending, line.path, `${line.format}\0${sha}`, audit.audit), audit))
   }
   if (scan.signal.aborted) return
   const dependabot = read.dependabot && await rechecked(read.dependabot)
@@ -349,7 +350,7 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
   if (dependabot) scan.lines.add(dependabotLine(repo.repoId, dependabot, lockfiles))
   scan.told.set(repo.repoId, { id: repo.repoId, name: repo.fullName, paths: repo.paths ?? null,
     lockfiles: lockfiles.flatMap(({ sha, line }) => 'packages' in line ? [`${line.format}\0${sha}`] : []), ...refs.length > 0 ? { actions: refs } : {}, ...reached.length > 0 ? { stasis: reached } : {},
-    ...building.length > 0 ? { building: { commit, configs: building } } : {} })
+    ...building.length > 0 ? { building: { commit, configs: building } } : {}, ...pending.length > 0 ? { again: pending } : {} })
   keep(scan.source.kept?.write(repo, { name: repo.fullName, lines: told, refs }, Date.now()))
 }
 
@@ -390,6 +391,7 @@ async function toldBefore(scan: Scan, repo: RepositoryRiskRepo) {
   const { building } = told
   reseed(scan, { stasis: told.stasis ?? [], building: building?.configs.map(config => ({ repoId: told.id, commit: building.commit, config })) ?? [], packages: reads,
     refs: told.actions ?? [] })
+  for (const entry of [...told.again ?? []]) scan.again.push(retell(scan, told.id, told.again!, entry, resumedAudit(scan.source, scan.caches.advisories, entry, reads[told.lockfiles.indexOf(entry.key)] ?? [])))
   return true
 }
 
@@ -461,7 +463,7 @@ async function runScan(scan: Scan, fail: (error: unknown) => void, everyMs: numb
     }
     // then the advisories of lockfiles had again meanwhile that may change
     // once more, as their packages' repositories are known now.
-    await Promise.all((await Promise.all(scan.again.splice(0))).map(again => again && retell(scan, again.line, again.told)))
+    await Promise.all((await Promise.all(scan.again.splice(0))).map(again => again?.()))
     await scan.actions?.close()
     await Promise.all(scan.keeping)
     if (!scan.signal.aborted) scan.lines.add({ type: 'done' })

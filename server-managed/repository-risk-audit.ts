@@ -7,7 +7,9 @@
 // Told with those its packages' repositories publish (the source's
 // `repositories`) as known then, never waited on; where those weren't all
 // known fresh, again with their listings waited on, and where packages'
-// repositories still weren't known, once more (ToldAudit `again`, auditAgain).
+// repositories still weren't known, once more (ToldAudit `again`, auditAgain),
+// those still to be had as a scan's part ends had by its next (PendingAudit).
+import { createHash } from 'node:crypto'
 import type { Advisory } from '@preventive/upstream/advisories.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
@@ -19,9 +21,10 @@ import { RISK_KEPT_MS, type RiskFailure, failureOf } from './repository-risk-ass
 export type AdvisoryRow = Omit<Advisory, 'malware'> & { malware: boolean }
 // A lockfile's advisories, or why they couldn't be had.
 export type Audit = AdvisoryRow[] | RiskFailure
-// A lockfile's audit as told, and where its repositories' advisories weren't
+// A lockfile's audit as told, and whether its repositories' advisories were
+// had (`had`: without them where they couldn't be), and where they weren't
 // all known fresh, how to have it with them as they are then.
-export type ToldAudit = { audit: Audit; again: ((signal: AbortSignal) => Promise<ToldAudit>) | null }
+export type ToldAudit = { audit: Audit; had: boolean; again: ((signal: AbortSignal) => Promise<ToldAudit | null>) | null }
 type AskedVersions = { name: string; versions: string[] }[]
 
 export interface AuditSource {
@@ -94,20 +97,49 @@ const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Num
 
 // `audit`, where it has advisories, with those its packages' repositories
 // publish, as known (or `waits` times on, as had by the time `signal`
-// aborts): where they can't be had, as `last` told it, without them at
-// first, as no audit fails for them. Asked again twice at most.
-async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, waits = 0, last = audit): Promise<ToldAudit> {
-  if (!source.repositories || !Array.isArray(audit)) return { audit, again: null }
+// aborts): without them where they can't be had, as no audit fails for
+// them. Asked again twice at most.
+async function withRepositories(source: AuditSource, audit: Audit, asked: AskedVersions, signal: AbortSignal, waits = 0): Promise<ToldAudit> {
+  if (!source.repositories || !Array.isArray(audit)) return { audit, had: true, again: null }
   const found = await source.repositories(asked, signal, waits > 0).catch(() => null)
-  const told = found === null ? last : found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
-  return { audit: told, again: waits >= 2 || (found && !found.again) ? null : next => withRepositories(source, audit, asked, next, waits + 1, told) }
+  const told = found && found.advisories.length > 0 ? [...audit, ...found.advisories.map(advisory => ({ ...advisory, malware: advisory.malware === true }))].toSorted(byName) : audit
+  return { audit: told, had: found !== null, again: waits >= 2 || (found && !found.again) ? null : next => withRepositories(source, audit, asked, next, waits + 1) }
 }
 
-// A lockfile's audit `told` had again (its `again`), told by `tell` where it
-// changed; that one where it may change once more, else null.
-export async function auditAgain(told: ToldAudit, signal: AbortSignal, tell: (audit: Audit) => void): Promise<ToldAudit | null> {
-  const now = signal.aborted || !told.again ? null : await told.again(signal).catch(() => null)
-  if (!now || signal.aborted) return null
-  if (JSON.stringify(now.audit) !== JSON.stringify(told.audit)) tell(now.audit)
-  return now.again ? now : null
+// A lockfile's advisories still to be had again, of a repository a scan told
+// whole, as its progress keeps them for its next part (repository-risk.ts
+// ScanProgress): the lockfile's path and key, and a digest of the audit last
+// told of it.
+export type PendingAudit = { path: string; key: string; told: string }
+const digestOf = (audit: Audit) => createHash('sha256').update(JSON.stringify(audit)).digest('base64url')
+// `audit`, told of the lockfile at `path` by its `key`, noted among `pending`.
+export function pend(pending: PendingAudit[], path: string, key: string, audit: Audit): PendingAudit {
+  const entry = { path, key, told: digestOf(audit) }
+  pending.push(entry)
+  return entry
 }
+
+// A lockfile's audit `told` had again (its `again`), as `entry` of `pending`
+// notes it was last told: told by `tell` where it changed, with its
+// repositories' had, and so noted; that one where it may change once more,
+// else null, `entry` let go of: but not once `signal` aborts, for a next
+// part to have it.
+export async function auditAgain(told: ToldAudit, pending: PendingAudit[], entry: PendingAudit, signal: AbortSignal, tell: (audit: Audit) => void): Promise<ToldAudit | null> {
+  const now = signal.aborted || !told.again ? null : await told.again(signal).catch(() => null)
+  if (signal.aborted) return null
+  if (now?.had && digestOf(now.audit) !== entry.told) {
+    entry.told = digestOf(now.audit)
+    tell(now.audit)
+  }
+  if (now?.again) return now
+  const at = pending.indexOf(entry)
+  if (at !== -1) pending.splice(at, 1)
+  return null
+}
+
+// A lockfile's audit an earlier part of the scan was still to have again
+// (`entry`), its `packages` as kept, to have as auditAgain has it: audited
+// as at first (auditLockfile), its npm advisories as kept, its repositories'
+// as known now.
+export const resumedAudit = (source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, entry: PendingAudit, packages: readonly LockedPackage[]): ToldAudit =>
+  ({ audit: [], had: false, again: signal => auditLockfile(source, memory, signal, entry.key, packages) })
