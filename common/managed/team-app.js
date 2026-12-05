@@ -2,7 +2,7 @@ import { inheritReportMeta, isAppFinding, reportEntries, revalidateKindOf } from
 import { collectDuplicates } from '../../client/linked-findings.js'
 import { dependencyDirectory, isDependencyFile } from '../../client/dependency-paths.js'
 import { hasRevalidateStamp } from '../finding-filters.js'
-import { confirmedDefaultOffered, workspaceApp, workspaceAppMetadata, workspaceAppRows } from '../workspace-app.js'
+import { confirmedDefaultOffered, linkedWorkspaceRows, workspaceApp, workspaceAppMetadata, workspaceAppRows } from '../workspace-app.js'
 import { mergeReportGroups } from '../workspace-groups.js'
 
 // The same classification as local workspaces, using only the complete,
@@ -46,32 +46,51 @@ export function managedTeamLens(workspace) {
 // their own), the rows its App view shows (managedTeamAppRows), and, asked
 // only where wanted, whether copies contradict the pass
 // (managedTeamRevalidationConflicted) and what its rows offer the toolbar
-// (managedTeamLens). With it, which of the workspace's reports open as App
-// views on their own (`opensAsApp`, by its index), which its view is told
-// beside each report (server-managed/team-reports.ts).
+// (managedTeamLens), and its rows' triage members (`findingRows`). With it,
+// which of the workspace's reports open as App views on their own
+// (`opensAsApp`, by its index), which its view is told beside each report
+// (server-managed/team-reports.ts).
 export function managedTeamView(workspace) {
   const { reports, duplicates, opensAsApp } = viewReports(workspace)
-  const { metadata, rows } = workspaceApp(reports, id => [...duplicates.get(id) ?? []], { countFindings: true })
+  const duplicatesOf = id => [...duplicates.get(id) ?? []]
+  const { metadata, rows } = workspaceApp(reports, duplicatesOf, { countFindings: true })
   const app = metadata.appMode ? metadata : { ...metadata, appReports: opensAsApp.filter(Boolean).length }
   let merged = null
   const plain = () => merged ??= mergeReportGroups(reports)
-  return { app, rows, opensAsApp, conflicted: () => plain().conflicts.size > 0, lens: () => lensOf(reports, plain().groups) }
+  return { app, rows, opensAsApp, conflicted: () => plain().conflicts.size > 0, lens: () => lensOf(reports, plain().groups),
+    findingRows: () => findingRowsOf(reports, linkedWorkspaceRows(plain().groups, duplicatesOf)) }
 }
 
 const RULED_OUT = new Set(['refuted', 'unreachable'])
 
+// Whether a finding is upstream code, as a view stamps it
+// (ui/view/format.js stampUpstreamFindings), `directory` its reports'
+// dependency directory.
+const isUpstreamIn = directory => f => f.isUpstream === true || f.isApp === false && !('isUpstream' in f) && isDependencyFile(f.file, directory)
+
 function lensOf(reports, groups) {
   const rows = reports.flatMap(report => report.groups.flat())
-  const directory = dependencyDirectory(reports)
   const detail = groups.some(group => {
     const kinds = group.map(revalidateKindOf)
     return kinds.includes('partial') || kinds.includes('revalidation') && kinds.some(kind => kind !== 'revalidation' && !RULED_OUT.has(kind))
   })
-  return {
-    drop: rows.some(hasRevalidateStamp),
-    detail,
-    upstream: rows.some(f => f.isUpstream === true || f.isApp === false && !('isUpstream' in f) && isDependencyFile(f.file, directory)),
-  }
+  return { drop: rows.some(hasRevalidateStamp), detail, upstream: rows.some(isUpstreamIn(dependencyDirectory(reports))) }
+}
+
+// Each of the workspace's rows, as its findings view merges them and none
+// left out, by the IDs of the findings its triage speaks for (`ids`,
+// ui/view/group.js triageTabs): its own, not the upstream code under them,
+// where it has any of its own; and of those, its App findings' (`app`), by
+// which the same row is told in another workspace. A row of none, none.
+function findingRowsOf(reports, groups) {
+  const upstream = isUpstreamIn(dependencyDirectory(reports))
+  const idsOf = findings => [...new Set(findings.map(f => f.id).filter(id => typeof id === 'string'))]
+  return groups.flatMap(group => {
+    const own = group.filter(f => !upstream(f))
+    const members = own.length > 0 ? own : group
+    const ids = idsOf(members)
+    return ids.length > 0 ? [{ ids, app: idsOf(members.filter(f => f.isApp)) }] : []
+  })
 }
 
 // Whether one stored report, alone and whole, may be switched to open on

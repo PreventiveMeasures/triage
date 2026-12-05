@@ -422,8 +422,8 @@ async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, 
   const snapshot = await teamSnapshot(deps.db, s.session.id, teamId, reportId)
   const ids = [...await teamWorkspaceFindingIds(deps.db, deps.reportStore, snapshot)]
   const manualUrls = storedFixUrls(await deps.db.listTriageFixes(ids))
-  const storedIssues = await deps.db.listManagedIssues(ids)
-  const issues = visibleManagedIssues(storedIssues, snapshot)
+  const [storedIssues, aliases] = await Promise.all([deps.db.listManagedIssues(ids), deps.db.listRepositoryAliases()])
+  const issues = visibleManagedIssues(storedIssues, snapshot, aliases)
   const visibleIds = new Set(issues.map(issue => issue.findingId))
   // A saved issue's duplicate is read with it, as a kept redirect is followed:
   // its status even where only cached metadata can be shown.

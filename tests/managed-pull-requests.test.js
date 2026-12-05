@@ -838,6 +838,7 @@ test('public refresh verification shares the direct-check budget already used by
   const db = {
     getUserTokens: () => Promise.resolve({ accessToken: 'viewer-token', refreshToken: null, expiresAt: null }),
     listGithubRepositoryVisibility: () => Promise.resolve(visibility),
+    listRepositoryAliases: () => Promise.resolve([]),
     setGithubRepositoryVisibility: () => Promise.resolve(),
     recordGithubMetadataAttempts: () => Promise.resolve(),
     listGithubMetadata: keys => Promise.resolve(keys.map(key => ({ key, title: 'Cached', description: null,
@@ -921,6 +922,7 @@ test('repository authorization caps direct checks and keeps bounded concurrency 
       const db = {
         getUserTokens: () => Promise.resolve({ accessToken: 'viewer-token', refreshToken: null, expiresAt: null }),
         listGithubRepositoryVisibility: () => Promise.resolve([]),
+        listRepositoryAliases: () => Promise.resolve([]),
         setGithubRepositoryVisibility: () => Promise.resolve(),
         listGithubMetadata: keys => Promise.resolve(keys.map(key => ({ key, title: 'Cached', description: 'Private body', status: 'merged', stateReason: null, fetchedAt: 1, attemptedAt: null }))),
       }

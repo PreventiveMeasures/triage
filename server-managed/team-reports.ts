@@ -9,7 +9,7 @@ import { filterReportData, projectFinding } from '../common/managed/report-filte
 import { revalidationLinks, securityLinks } from '../common/security-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
-import { managedTeamView } from '../common/managed/team-app.js'
+import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
 import { packTeamReports, unpackTeamReport } from '../common/managed/finding-values.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
@@ -27,7 +27,10 @@ type Finding = Record<string, unknown>
 // confirmedCoverage); each left out otherwise.
 type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true; opensAsApp?: true }
 type ReportVisibility = { ids: Set<string>; sourcePaths: Set<string> }
-type Visibility = Map<string, ReportVisibility>
+// What a reader's workspace shows: each report's findings and source paths,
+// by its ID, and its rows as its findings view merges them (`rows`,
+// common/managed/team-app.js managedTeamView findingRows).
+type Visibility = { reports: Map<string, ReportVisibility>; rows: readonly FindingRow[] }
 const VISIBILITY_CACHE_MAX_ITEMS = 250_000
 const VISIBILITY_CACHE_MAX_SNAPSHOTS = 32
 const caches = new WeakMap<ManagedDb, Map<string, Visibility>>()
@@ -69,7 +72,8 @@ function retainReports(db: ManagedDb, key: string, encoded: EncodedWorkspace) {
   cache.set(key, kept)
 }
 function visibilityWeight(visible: Visibility): number {
-  return [...visible.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
+  return [...visible.reports.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
+    + visible.rows.reduce((sum, row) => sum + row.ids.length, 0)
 }
 function retainVisibility(db: ManagedDb, key: string, visible: Visibility): void {
   let cache = caches.get(db)
@@ -185,7 +189,7 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
     ...globalLinks, ...reports.flatMap(report => linksOf(report.data) ?? []), ...revalidationLinks(groups.flat()),
   ]).linkedIds })
   const securityIds = new Set(groups.flat().filter(f => f['isSecurity'] === true).map(f => String(f['id'])))
-  const allIds = new Set<string>(), visible: Visibility = new Map()
+  const allIds = new Set<string>(), visible: Visibility['reports'] = new Map()
   for (let i = 0; i < reports.length; i++) {
     const access = snapshot.reports[i]!, report = reports[i]!
     // A finding's `repo` none of the team's (common/finding-repo.js
@@ -240,9 +244,10 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
     summary: { app: view.app, empty: restricted ? reports.filter(report => !hasContent(report.data)).map(report => report.id) : [],
       findings: Object.fromEntries(reports.map(report => [report.id, visible.get(report.id)?.ids.size ?? 0])) },
   }
-  retainVisibility(db, workspaceKey(snapshot), visible)
+  const kept: Visibility = { reports: visible, rows: view.findingRows() }
+  retainVisibility(db, workspaceKey(snapshot), kept)
   retainReports(db, workspaceKey(snapshot), encoded)
-  return { ...encoded, visible }
+  return { ...encoded, visible: kept }
 }
 // `{ reports, links }` as a response sends them, `spent` bytes already
 // counted against the bound; `folded` and its `lens` where the board's copy
@@ -303,10 +308,16 @@ async function teamVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamRep
   // another request. Authorization uses this load's result in either case.
   return caches.get(db)?.get(workspaceKey(snapshot)) ?? (await loadTeamWorkspace(db, store, snapshot)).visible
 }
-// The findings `visible`'s reports show, each once.
-const findingIdsOf = (visible: Visibility) => new Set([...visible.values()].flatMap(report => [...report.ids]))
+// The findings `reports` show, each once.
+const findingIdsOf = (reports: Visibility['reports']) => new Set([...reports.values()].flatMap(report => [...report.ids]))
 export async function teamWorkspaceFindingIds(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<Set<string>> {
-  return findingIdsOf(await teamVisibility(db, store, snapshot))
+  return findingIdsOf((await teamVisibility(db, store, snapshot)).reports)
+}
+// Those, and its rows as its findings view merges them, each of the IDs of
+// the findings its triage speaks for (common/managed/team-app.js).
+export async function teamWorkspaceRows(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<{ ids: Set<string>; rows: readonly FindingRow[] }> {
+  const visible = await teamVisibility(db, store, snapshot)
+  return { ids: findingIdsOf(visible.reports), rows: visible.rows }
 }
 
 // What a focused team's annotations are at, for the snapshot reading them, as
@@ -324,7 +335,7 @@ export const annotationRevisionDigest = (revision: string): string => createHash
 export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot, reportId: string): Promise<ReportVisibility> {
   if (!snapshot.reports.some(r => r.id === reportId)) throw new TeamReportsError(404, 'no-report')
   const visible = await teamVisibility(db, store, snapshot)
-  return visible.get(reportId)!
+  return visible.reports.get(reportId)!
 }
 // A report's visibility for the session's current snapshot. A workspace built
 // (or waited for) here outlives that snapshot's read, so the team's access is
@@ -332,7 +343,7 @@ export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snap
 // leaves nothing for another snapshot read to guard.
 async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility> {
   const snapshot = await teamSnapshot(db, sessionId, teamId, reportId)
-  const kept = caches.get(db)?.get(workspaceKey(snapshot))?.get(reportId)
+  const kept = caches.get(db)?.get(workspaceKey(snapshot))?.reports.get(reportId)
   if (kept) return kept
   const visible = await teamReportVisibility(db, store, snapshot, reportId)
   await recheckTeam(db, sessionId, snapshot)
@@ -355,7 +366,7 @@ export async function loadTeamAnnotations(db: ManagedDb, store: BlobStore, snaps
   // Restrict annotation reads only after classifying the complete workspace:
   // links and findings in other reports can affect this report's visibility.
   if (reportId !== null && !snapshot.reports.some(r => r.id === reportId)) throw new TeamReportsError(404, 'no-report')
-  const workspace = await teamVisibility(db, store, snapshot)
+  const workspace = (await teamVisibility(db, store, snapshot)).reports
   const visible = reportId === null ? workspace : new Map([[reportId, workspace.get(reportId)!]])
   const all = findingIdsOf(workspace), ids = findingIdsOf(visible)
   const revision = await teamAnnotationRevision(db, snapshot, [...all])

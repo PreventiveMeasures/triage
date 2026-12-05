@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { mergeRows, rowTriage } from '../server-managed/team-progress.ts'
+import { allowedRepositories } from '../server-managed/workspace-repositories.ts'
 
 const config = {
   port: 8765, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -80,6 +82,38 @@ test('progress counts each team\'s In progress and Fixed findings and its linked
     'a finding or item two teams share counts once')
 })
 
+test('findings count by their rows as the findings view merges them, a row once however many findings it holds, in the bucket it shows in', async t => {
+  const f = await fixture(t)
+  const app = (id, ...sources) => [{ id, file: 'src/x.js', isApp: true }, ...sources.map(source => ({ id: source, file: `src/${source}.js`, isApp: false }))]
+  // An App finding and its duplicate, each over source findings, one of them
+  // both's: one row, [app, dup, s1, s2, s3].
+  await f.seed('app', { findings: [app('app', 's1', 's2'), app('mixed', 'm1', 'm2'), app('half', 'h1', 'h2')] })
+  await f.seed('again', { findings: [app('dup', 's2', 's3')] })
+  await f.seed('linked', { source: 'links', findings: [], links: [['app', 'dup']] })
+  await f.db.setTriageEntries([
+    ...['app', 'dup', 's1', 's2', 's3'].map(id => [id, { triage: 'fixed' }]),
+    // Its findings differing: in neither, as the view shows it.
+    ['mixed', { triage: 'fixed' }], ['m1', { triage: 'inprogress' }],
+    // Some triaged, the rest none: the bucket they agree on.
+    ['half', { triage: 'inprogress' }], ['h1', { triage: 'inprogress' }],
+  ], f.session.userId, 'alice', Date.now())
+  const { body } = await f.send()
+  assert.deepEqual(body.teams.team, { ...none, inprogress: 1, fixed: 1 })
+  assert.deepEqual(body.teams.wide, { ...none, inprogress: 1, fixed: 1 })
+  assert.deepEqual(body.total, { ...none, inprogress: 1, fixed: 1 }, 'a row two teams share counts once')
+})
+
+test('a row is in the bucket its findings agree on, and rows of several workspaces are one where they share an App finding, or have none and share any', () => {
+  const triage = new Map([['a', { triage: 'fixed', color: null }], ['b', { triage: null, color: 'red' }], ['c', { triage: 'fixed', color: 'red' }],
+    ['d', { triage: 'fixed', color: 'blue' }], ['e', { triage: 'inprogress', color: null }]])
+  assert.deepEqual([['a', 'x'], ['a', 'c'], ['a', 'e'], ['a', 'b'], ['c', 'd'], ['x']].map(ids => rowTriage(ids, triage)), ['fixed', 'fixed', null, null, null, null],
+    'one triaged none but colored differs from one triaged, as two colors differ')
+  const merged = mergeRows([{ ids: ['a', 's1'], app: ['a'] }, { ids: ['a', 's1', 's2'], app: ['a'] }, { ids: ['b', 's1'], app: ['b'] },
+    { ids: ['x'], app: [] }, { ids: ['x', 'y'], app: [] }, { ids: ['s1'], app: [] }])
+  assert.deepEqual(merged.map(row => row.ids.toSorted()), [['a', 's1', 's2'], ['b', 's1'], ['x', 'y'], ['s1']],
+    'App rows sharing a source finding are two, as a workspace keeps them')
+})
+
 test('progress reads only the reader\'s teams, and none of a signed-out request', async t => {
   const f = await fixture(t)
   await f.db.setTriageEntries([['e', { triage: 'fixed' }]], f.session.userId, 'alice', Date.now())
@@ -111,4 +145,46 @@ test('Fix links a user entered count whether they name an issue or a pull reques
   await f.cache([['7:issue:1', 'open'], ['7:pull:2', 'merged'], ['8:pull:3', 'merged']])
   assert.deepEqual((await f.send()).body.teams.team, { ...none, issues: { open: 1, closed: 0 }, pulls: { open: 0, merged: 1 } },
     'another repository\'s, or one not on GitHub, counts in none')
+})
+
+test('a link naming a repository as GitHub named it before a rename counts as it, and an item counts once however many links and findings name it', async t => {
+  const f = await fixture(t)
+  assert.ok(await f.db.renameRepository({ repoId: 7, fullName: 'NewOrg/NewRepo', htmlUrl: 'https://github.com/NewOrg/NewRepo' }, repo, true))
+  const renamed = number => `https://github.com/neworg/newrepo/pull/${number}`
+  await f.db.setTriageEntries([
+    ['a', { fix: pull(1) }], ['b', { fix: `${renamed(1)}/files` }], ['c', { fix: issue(1) }], ['d', { fix: 'https://github.com/NewOrg/NewRepo/issues/2' }],
+    ['e', { fix: issue(2) }],
+  ], f.session.userId, 'alice', Date.now())
+  // Pull request 1 read as one and as an issue: one item, GitHub's numbers
+  // being an issue's and a pull request's both.
+  await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open'], ['7:issue:2', 'closed', 'completed']])
+  const { body } = await f.send()
+  assert.deepEqual(body.teams.team, { ...none, issues: { open: 0, closed: 1 }, pulls: { open: 0, merged: 1 } })
+  assert.deepEqual(body.total, { ...none, issues: { open: 0, closed: 1 }, pulls: { open: 0, merged: 1 } })
+})
+
+test('a number one team links as a pull request and another as an issue counts as the pull request in the total, whichever team is read last', async t => {
+  const f = await fixture(t)
+  await f.db.removeTeamMember('wide', f.session.userId)
+  for (const id of ['first', 'zlast']) {
+    await f.db.createTeam(id, id, Date.now())
+    await f.db.setTeamRepo(id, 7, 'lib')
+    await f.db.setTeamMember(id, f.session.userId, { dependencies: true, security: true })
+  }
+  await f.db.setTriageEntries([['a', { fix: pull(1) }], ['e', { fix: issue(1) }]], f.session.userId, 'alice', Date.now())
+  await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open']])
+  const { body } = await f.send()
+  assert.deepEqual(body.teams, { first: { ...none, issues: { open: 1, closed: 0 } }, team: { ...none, pulls: { open: 0, merged: 1 } },
+    zlast: { ...none, issues: { open: 1, closed: 0 } } })
+  assert.deepEqual(body.total, { ...none, pulls: { open: 0, merged: 1 } })
+})
+
+test('a workspace\'s repositories go by their names now and by those of whole-repository aliases, not by an alias of a directory or into one', () => {
+  const snapshot = { repositories: [{ repoId: 7, github: 'NewOrg/NewRepo', path: 'src' }, { repoId: 8, github: 'Org/Other', path: null }] }
+  const alias = (oldRepo, repoId, oldPath = '', newPath = '') => ({ id: oldRepo, oldRepo, oldPath, repoId, newPath })
+  const allowed = allowedRepositories(snapshot, [alias('oldorg/oldrepo', 7), alias('org/mono', 7, 'packages/a'), alias('org/split', 8, '', 'lib'),
+    alias('org/elsewhere', 9), alias('neworg/newrepo', 8)])
+  assert.deepEqual([...allowed].map(([name, { repoId }]) => [name, repoId]).toSorted(), [['neworg/newrepo', 7], ['oldorg/oldrepo', 7], ['org/other', 8]],
+    'an alias of a repository outside the workspace names none of it, and a repository\'s own name wins over an alias of it')
+  assert.deepEqual([...allowedRepositories(snapshot).keys()], ['neworg/newrepo', 'org/other'])
 })

@@ -105,14 +105,14 @@ test('a workspace whose whole reports are too large to keep keeps its board\'s c
 })
 
 test('visibility eviction includes the incoming snapshot and permits exactly the total limit', async () => {
-  // Each snapshot contains one ID and 124,999 paths: two fit exactly.
-  const h = fixture(124_999)
+  // Each snapshot contains one ID, one row of it and 124,998 paths: two fit exactly.
+  const h = fixture(124_998)
   await h.load('first')
   await h.load('second')
   await h.load('second') // Replacing a snapshot must not count its weight twice.
   const warm = h.reads
   assert.deepEqual([...await h.ids('first')], ['finding'])
-  assert.equal((await h.paths('second')).size, 124_999)
+  assert.equal((await h.paths('second')).size, 124_998)
   assert.equal(h.reads, warm)
   await h.load('third')
   const full = h.reads

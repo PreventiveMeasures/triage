@@ -5,7 +5,8 @@ import type { IssueTracking, ManagedIssue } from './managed-issues.ts'
 import { ensureUserAccessToken } from './github-oauth.ts'
 import { GITHUB_API, USER_AGENT } from './github-requests.ts'
 import { githubFixKey as jobKey } from './github-metadata.ts'
-import { allowedRepositories, deadlineFetch, lookupFixes } from './github-pulls.ts'
+import { deadlineFetch, lookupFixes } from './github-pulls.ts'
+import { workspaceRepositories } from './workspace-repositories.ts'
 import { isId } from './github-values.ts'
 
 export type IssueFixUpdate = { findingId: string; issueUrl: string; previous: IssueTracking; next: IssueTracking; checkedAt: number }
@@ -258,7 +259,7 @@ async function keepRead(db: ManagedDb, jobs: Map<string, Job>, metadata: Map<str
 export async function lookupIssueLinks(config: ManagedConfig, db: ManagedDb, snapshot: TeamReportAccessSnapshot,
   urls: string[], issues: ManagedIssue[], fetchImpl: typeof fetch = fetch): Promise<{ fixes: GithubFixResult[]; updates: IssueFixUpdate[] }> {
   const checkedAt = Date.now(), signal = AbortSignal.timeout(10_000)
-  const allowed = allowedRepositories(snapshot)
+  const allowed = await workspaceRepositories(db, snapshot)
   const { jobs, byIssue } = jobsOf(urls, issues, allowed)
   if (jobs.size === 0) return { fixes: [], updates: [] }
   const withinDeadline = deadlineFetch(fetchImpl, signal)

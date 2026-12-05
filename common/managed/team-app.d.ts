@@ -8,6 +8,9 @@ export function managedTeamRevalidationConflicted(workspace: TeamWorkspace): boo
 export function managedTeamAppRows(workspace: TeamWorkspace): Set<string> | null
 export function managedTeamLens(workspace: TeamWorkspace): { drop: boolean; detail: boolean; upstream: boolean }
 export function managedReportConfirmedDefaultOffered(filename: string, data: unknown): boolean
+// A row of a workspace, as its findings view merges it: the IDs of the
+// findings its triage speaks for, and of those its App findings'.
+export interface FindingRow { ids: string[]; app: string[] }
 export interface ManagedTeamView {
   app: TeamAppMetadata
   rows: Set<string> | null
@@ -15,5 +18,6 @@ export interface ManagedTeamView {
   opensAsApp: boolean[]
   conflicted(): boolean
   lens(): { drop: boolean; detail: boolean; upstream: boolean }
+  findingRows(): FindingRow[]
 }
 export function managedTeamView(workspace: TeamWorkspace): ManagedTeamView

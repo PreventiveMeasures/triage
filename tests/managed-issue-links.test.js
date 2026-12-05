@@ -187,6 +187,22 @@ test('workspace refresh saves the derived Fix and exposes both links through sco
   assert.ok(data.reports[reportId].includes('shared-finding'))
 })
 
+test('a link naming a repository as GitHub named it before a rename is read under its name now, and kept as it', async t => {
+  const f = await fixture(t)
+  assert.ok(await f.db.renameRepository({ repoId: 1, fullName: 'org/renamed', htmlUrl: 'https://github.com/org/renamed' }, 'org/repo1', true))
+  const snapshot = await f.db.getTeamReportAccessSnapshot(f.sessionId, Date.now(), 'team')
+  const reads = []
+  const result = await lookupIssueLinks(config, f.db, snapshot, [issueUrl, pullUrl(2)], await f.db.listManagedIssues(['shared-finding']), (url, init) => {
+    const { query } = JSON.parse(init.body)
+    reads.push(...[...query.matchAll(/repository\(owner: "([^"]+)", name: "([^"]+)"\)/gu)].map(([, owner, name]) => `${owner}/${name}`))
+    return Response.json({ data: { r0: { databaseId: 1, nameWithOwner: 'org/renamed', visibility: 'PRIVATE', item: issue([]) },
+      r1: { databaseId: 1, nameWithOwner: 'org/renamed', visibility: 'PRIVATE', item: pull(2, { state: 'MERGED' }) } } })
+  })
+  assert.deepEqual(reads, ['org/renamed', 'org/renamed'])
+  assert.deepEqual(result.fixes.map(fix => [fix.url, fix.status]), [[issueUrl, 'open'], [pullUrl(2), 'merged']], 'told by the URLs it was asked for')
+  assert.deepEqual((await f.db.listGithubMetadata(['1:issue:1', '1:pull:2'])).map(entry => [entry.key, entry.status]).toSorted(), [['1:issue:1', 'open'], ['1:pull:2', 'merged']])
+})
+
 test('the landing counts a team\'s saved issues and its Fix links as its fixes were last read, its saved issue\'s fixing pull request once that is read too', async t => {
   const f = await fixture(t), store = memoryStore()
   const reportId = await seedReport(f.db, store, f.session.userId)

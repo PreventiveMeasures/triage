@@ -44,6 +44,13 @@ export function workspaceApp(reports, duplicatesOf = () => [], { countFindings =
   return { metadata: metadataOf(view, countFindings), rows: rowsOf(view) }
 }
 
+// A workspace's rows as its findings view merges them (ui/view/group.js),
+// `groups` merged across its reports (common/workspace-groups.js), the rows
+// its links name one, bridged by the tabs its App view draws.
+export function linkedWorkspaceRows(groups, duplicatesOf = () => []) {
+  return mergeLinkedWorkspaceGroups(groups, duplicatesOf, appTabs)
+}
+
 function metadataOf({ linked, app }, countFindings) {
   if (!app) return countFindings ? { appMode: false, findings: linked.length } : { appMode: false }
   return {
