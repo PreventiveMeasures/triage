@@ -73,7 +73,7 @@ function requireStr(name: string): string {
 
 function intEnv(name: string, def: number, min: number, max: number): number {
   const raw = env[name]
-  const n = raw == null ? def : Number(raw)
+  const n = raw == null || raw === '' ? def : Number(raw)
   if (!Number.isSafeInteger(n) || n < min || n > max) {
     fail(`Invalid ${name}: ${raw} — must be an integer in [${min}, ${max}].`)
   }
@@ -104,7 +104,7 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
   if (storageEncryptionMigrate && !storageEncryptionKey) fail('MANAGED_STORAGE_ENCRYPTION_MIGRATE requires MANAGED_STORAGE_ENCRYPTION_KEY.')
   if (serverless && !neonUrl) fail('Vercel managed mode requires DATABASE_URL or MANAGED_DATABASE_URL.')
   if (neonUrl && !blobToken) fail('Managed Neon mode requires BLOB_READ_WRITE_TOKEN.')
-  const host = env['HOST'] ?? '127.0.0.1'
+  const host = env['HOST'] || '127.0.0.1'
   const oauthCallbackUrl = requireStr('OAUTH_CALLBACK_URL')
   const callback = urlOrFail('OAUTH_CALLBACK_URL', oauthCallbackUrl)
   const cookieSecure = callback.protocol === 'https:'
@@ -114,7 +114,7 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
   if ((serverless || !LOOPBACK_HOSTS.has(host)) && !cookieSecure) {
     fail(`Vercel or non-loopback HOST=${host} requires an https OAUTH_CALLBACK_URL — the session cookie needs Secure.`)
   }
-  const sessionCookieName = env['SESSION_COOKIE_NAME'] ?? '__Host-dvsid'
+  const sessionCookieName = env['SESSION_COOKIE_NAME'] || '__Host-dvsid'
   if (sessionCookieName.startsWith('__Host-') && !cookieSecure) {
     fail(`SESSION_COOKIE_NAME=${sessionCookieName} uses the __Host- prefix but the callback is not https. Use a non-prefixed name for loopback http dev.`)
   }
@@ -129,7 +129,7 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
     port: intEnv('PORT', 8765, 0, 65535),
     host,
     // DB_PATH belongs to e2e in a combined process. Keep the two stores apart.
-    dbPath: env['MANAGED_DB_PATH'] ?? (combined ? undefined : env['DB_PATH']) ?? 'server-managed/data/managed.db',
+    dbPath: env['MANAGED_DB_PATH'] || (combined ? undefined : env['DB_PATH']) || 'server-managed/data/managed.db',
     debug: env['DEBUG'] === '1' || env['DEBUG'] === 'true',
     allowShare: env['DEEPVIEW_ALLOW_SHARE'] === '1',
     trustProxyEnv: env['TRUST_PROXY'] ?? (serverless ? '1' : undefined),
@@ -141,9 +141,9 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
     sessionCookieName,
     sessionTtlMs: intEnv('SESSION_TTL_MS', 1_209_600_000, 60_000, 7_776_000_000),
     repositoryAccessCacheMs: intEnv('MANAGED_REPOSITORY_ACCESS_CACHE_MS', 300_000, 0, 3_600_000),
-    githubAppId: env['GITHUB_APP_ID'] ?? null,
+    githubAppId: env['GITHUB_APP_ID'] || null,
     githubAppPrivateKey: normalizePem(env['GITHUB_APP_PRIVATE_KEY']),
-    githubAppSlug: env['GITHUB_APP_SLUG'] ?? null,
+    githubAppSlug: env['GITHUB_APP_SLUG'] || null,
     githubNewIssueLabels: env['GITHUB_NEW_ISSUE_LABELS'] ?? '',
     maxReportBytes: intEnv('MAX_REPORT_BYTES', 26_214_400, 1, 104_857_600),
     maxBundleBytes: intEnv('MAX_BUNDLE_BYTES', 209_715_200, 1, MAX_UPLOAD_BYTES),

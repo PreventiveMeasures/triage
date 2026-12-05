@@ -49,6 +49,24 @@ test('GitHub\'s answer on repository access is kept five minutes by default, MAN
   }
 })
 
+test('an optional setting left empty takes its default, as one unset does', t => {
+  useEnv(t, {})
+  const defaults = [false, true].map(combined => loadManagedConfig({ combined }))
+  const empty = ['HOST', 'PORT', 'SESSION_COOKIE_NAME', 'SESSION_TTL_MS', 'MANAGED_REPOSITORY_ACCESS_CACHE_MS', 'MANAGED_DB_PATH', 'DB_PATH',
+    'GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_SLUG', 'MAX_REPORT_BYTES', 'MAX_BUNDLE_BYTES', 'TRIAGE_HISTORY_LIMIT',
+    'MANAGED_STORAGE_ENCRYPTION_MIGRATE_MAX_MS']
+  for (const name of empty) process.env[name] = ''
+  assert.deepEqual([false, true].map(combined => loadManagedConfig({ combined })), defaults)
+  const config = loadManagedConfig()
+  assert.equal(config.port, 8765)
+  assert.equal(config.host, '127.0.0.1')
+  assert.equal(config.sessionCookieName, '__Host-dvsid')
+  assert.equal(config.dbPath, 'server-managed/data/managed.db')
+  assert.equal(config.repositoryAccessCacheMs, 300_000)
+  assert.equal(config.githubAppId, null)
+  assert.equal(config.githubAppSlug, null)
+})
+
 test('the session cookie cannot take the name of another managed cookie', t => {
   useEnv(t, {})
   for (const name of ['dvstate', 'dvissuestate', 'dvview', '__Host-dvstate', '__Host-dvissuestate', '__Host-dvview']) {
