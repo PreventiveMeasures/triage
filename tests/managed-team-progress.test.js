@@ -101,3 +101,14 @@ test('a team whose workspace cannot be read is left out, its total too', async t
   assert.deepEqual(Object.keys(body.teams), ['team'])
   assert.deepEqual(body.total, { ...none, fixed: 1 })
 })
+
+test('Fix links a user entered count whether they name an issue or a pull request, on the team\'s repositories alone', async t => {
+  const f = await fixture(t)
+  await f.db.selectRepo({ repoId: 8, fullName: 'OtherOrg/OtherRepo', private: true, installationId: 99, defaultBranch: 'main', htmlUrl: '', addedBy: f.session.userId }, Date.now())
+  await f.db.setTriageEntries([
+    ['a', { fix: issue(1) }], ['b', { fix: `${pull(2)}/files#diff` }], ['c', { fix: 'https://github.com/OtherOrg/OtherRepo/pull/3' }], ['d', { fix: 'https://example.test/ticket/4' }],
+  ], f.session.userId, 'alice', Date.now())
+  await f.cache([['7:issue:1', 'open'], ['7:pull:2', 'merged'], ['8:pull:3', 'merged']])
+  assert.deepEqual((await f.send()).body.teams.team, { ...none, issues: { open: 1, closed: 0 }, pulls: { open: 0, merged: 1 } },
+    'another repository\'s, or one not on GitHub, counts in none')
+})

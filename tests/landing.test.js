@@ -11,7 +11,7 @@ mock.module('../client/index.js', { namedExports: {
 } })
 const { updateManagedLanding } = await import('../ui/view/landing-managed.js')
 const { renderLandingWorkspaces } = await import('../ui/view/landing-workspaces.js')
-const { GITHUB_ICON_SVG, REPO_ICON_SVG } = await import('../ui/view/icons.js')
+const { GITHUB_ICON_SVG, ISSUE_CLOSED_ICON_SVG, ISSUE_OPEN_ICON_SVG, MERGED_ICON_SVG, PULL_ICON_SVG, REPO_ICON_SVG } = await import('../ui/view/icons.js')
 
 const managedSlot = {}, workspaceSlot = {}
 const landing = {
@@ -245,37 +245,52 @@ test('managed landing links a team\'s tabs, its findings the main one, Dependenc
   assert.doesNotMatch(managedText(), /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /u)
 })
 
-test('managed landing shows each team\'s progress under its name, the parts it counts any of, and all teams\' over the cards', () => {
+test('managed landing counts each team\'s progress in its Findings button, the parts it has any of, and all teams\' in its heading', () => {
   const progress = (inprogress, fixed, issues, pulls) => ({ inprogress, fixed, issues: { open: issues[0], closed: issues[1] }, pulls: { open: pulls[0], merged: pulls[1] } })
   const teams = [
-    { id: 'busy', name: 'Busy', reports: ['a', 'b'] },
-    { id: 'quiet', name: 'Quiet', reports: ['a'] },
-    { id: 'issues', name: 'Issues alone', reports: ['a'] },
-    { id: 'unread', name: 'Unread', reports: ['a'] },
+    { id: 'busy', slug: 'busy', name: 'Busy', reports: ['a', 'b'] },
+    { id: 'quiet', slug: 'quiet', name: 'Quiet', reports: ['a'] },
+    { id: 'issues', slug: 'issues', name: 'Issues alone', reports: ['a'] },
+    { id: 'unread', slug: 'unread', name: 'Unread', reports: ['a'] },
   ]
-  // Each card's progress, its parts apart as its style sets them: a dot between.
   const text = markup => markup.replaceAll(/<[^>]*>/gu, '').replaceAll(/\s+/gu, ' ').trim()
-  const lines = () => managedText().split('<div class="managed-team-card"').slice(1)
-    .map(card => [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1],
-      (/<p class="managed-team-progress">([\s\S]*?)<\/p>/u.exec(card)?.[1] ?? '').split('</span>').map(text).filter(Boolean).join(' · ')])
-  const tiles = () => [...managedText().matchAll(/<div class="managed-progress-tile"><dt>([^<]*)<\/dt><dd>([^<]*)<\/dd><\/div>/gu)].map(([, label, count]) => `${label} ${count}`)
+  const icons = { [ISSUE_OPEN_ICON_SVG]: 'issue-open', [ISSUE_CLOSED_ICON_SVG]: 'issue-closed', [PULL_ICON_SVG]: 'pull', [MERGED_ICON_SVG]: 'merged' }
+  // Each card's Findings button, its progress after its name: a triage
+  // state's count as it reads, an issue's or pull request's by its icon,
+  // the number shown, and its name told to screen readers and the tooltip.
+  const findings = () => managedText().split('<div class="managed-team-card"').slice(1).map(card => {
+    const button = /<a class=managed-team-findings[^>]*>([\s\S]*?)<\/a>/u.exec(card)[1]
+    return [/<strong class="managed-team-name">([^<]*)<\/strong>/u.exec(card)[1], [...button.matchAll(/<span class="managed-progress-item" ([^>]*)>(<i><\/i><b>[^<]*<\/b>[^<]*|<svg[\s\S]*?<\/svg><b[^>]*>[^<]*<\/b><span class="sr-only">[^<]*<\/span>)<\/span>/gu)]
+      .map(([, attributes, content]) => {
+        const triage = /data-triage=(\w+)/u.exec(attributes)?.[1]
+        if (triage) return `${triage}: ${text(content)}`
+        const [, svg, shown, told] = /^(<svg[\s\S]*?<\/svg>)<b aria-hidden="true">([^<]*)<\/b><span class="sr-only">([^<]*)<\/span>$/u.exec(content)
+        assert.match(attributes, new RegExp(`data-tooltip=${told.replaceAll(' ', '\\s')}`, 'u'))
+        return `${icons[svg]} ${shown} (${told})`
+      })]
+  })
+  const figures = () => [...managedText().matchAll(/<div class="managed-progress-figure"><dt>([\s\S]*?)<span>([^<]*)<\/span><\/dt><dd>([^<]*)<\/dd><\/div>/gu)]
+    .map(([, mark, label, count]) => `${icons[/<svg[\s\S]*<\/svg>/u.exec(mark)?.[0]] ?? /data-triage=(\w+)/u.exec(mark)[1]} ${label} ${count}`)
   updateManagedLanding({ serverMode: 'managed', session, teams })
-  assert.deepEqual(lines().map(([, line]) => line), ['', '', '', ''], 'none till progress is read')
-  assert.deepEqual(tiles(), [])
+  assert.deepEqual(findings().map(([, items]) => items), [[], [], [], []], 'none till progress is read')
+  assert.deepEqual(figures(), [])
   updateManagedLanding({ serverMode: 'managed', session, teams, progress: {
-    teams: new Map([['busy', progress(3, 1200, [2, 0], [1, 4])], ['quiet', progress(0, 0, [0, 0], [0, 0])], ['issues', progress(0, 0, [0, 5], [0, 0])]]),
+    teams: new Map([['busy', progress(3, 1200, [2, 0], [1, 4])], ['quiet', progress(0, 0, [0, 0], [0, 0])], ['issues', progress(0, 0, [0, 1], [0, 0])]]),
     total: progress(3, 1200, [2, 5], [1, 4]),
   } })
-  assert.deepEqual(lines(), [
-    ['Busy', '3 in progress · 1,200 fixed · Issues 2 open, 0 closed · PRs 1 open, 4 merged'],
-    ['Quiet', ''],
-    ['Issues alone', 'Issues 0 open, 5 closed'],
-    ['Unread', ''],
+  assert.deepEqual(findings(), [
+    ['Busy', ['inprogress: 3 in progress', 'fixed: 1,200 fixed', 'issue-open 2 (2 open issues)', 'pull 1 (1 open pull request)', 'merged 4 (4 merged pull requests)']],
+    ['Quiet', []],
+    ['Issues alone', ['issue-closed 1 (1 closed issue)']],
+    ['Unread', []],
   ])
-  assert.match(managedText(), /<dl class="managed-progress-totals"[^>]*>[\s\S]*<nav class="managed-team-list"/u, 'the totals sit over the cards')
-  assert.deepEqual(tiles(), ['In progress 3', 'Fixed 1,200', 'Open issues 2', 'Closed issues 5', 'Open PRs 1', 'Merged PRs 4'])
+  assert.equal(cardOf('Busy').findings, 'Findings → /team/busy', 'its progress after its name and count')
+  assert.match(managedText(), /<div class="managed-landing-hero">(?:(?!<\/div>\s*<nav)[\s\S])*<div class="managed-progress-totals" role="group"/u, 'the totals sit in the heading')
+  assert.doesNotMatch(managedText(), /<(?:a|button)[^>]*>(?:(?!<\/(?:a|button)>)[\s\S])*managed-progress-figure/u, 'no total is a button or a link')
+  assert.deepEqual(figures(), ['inprogress In progress 3', 'fixed Fixed 1,200', 'issue-open Open issues 2', 'issue-closed Closed issues 5',
+    'pull Open pull requests 1', 'merged Merged pull requests 4'])
   updateManagedLanding({ serverMode: 'managed', session, teams: [], progress: { teams: new Map(), total: progress(1, 0, [0, 0], [0, 0]) } })
-  assert.deepEqual(tiles(), [], 'no totals without a team to show')
+  assert.deepEqual(figures(), [], 'no totals without a team to show')
 })
 
 test('workspace quick links omit empty workspaces and retain bundle-only workspaces', () => {

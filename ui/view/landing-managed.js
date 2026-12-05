@@ -1,7 +1,7 @@
 import { html, nothing, render } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, MANAGE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
+import { BUNDLE_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, ISSUE_CLOSED_ICON_SVG, ISSUE_OPEN_ICON_SVG, MANAGE_ICON_SVG, MERGED_ICON_SVG, NPM_ICON_SVG, PULL_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG, SCAN_ICON_SVG, WORKSPACE_ICON_SVG } from './icons.js'
 import { getPublicShare, publicSharePath } from '../../client/managed/public-share.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { canReadRepositoryCode } from '../../common/managed/roles.ts'
@@ -19,31 +19,53 @@ const cardLink = (className, href, content, repo = nothing) => href
 
 const countPill = count => count == null ? nothing : html` <span class="n">${count.toLocaleString()}</span>`
 
-// A team's progress (fetchTeamProgress), a line under its name: its findings
-// In progress and Fixed, then the GitHub issues and pull requests linked to
-// them, each part where it counts any; none where none does.
+// What a team's progress (fetchTeamProgress) counts, or all teams': its
+// findings by their triage, each by its color (toolbar.css triage-state-*),
+// and the issues and pull requests linked to them, each by its icon and its
+// color as GitHub marks it: open green, closed and merged purple.
+const TRIAGE_COUNTS = [
+  { state: 'inprogress', label: 'In progress', count: progress => progress.inprogress },
+  { state: 'fixed', label: 'Fixed', count: progress => progress.fixed },
+]
+const GITHUB_COUNTS = [
+  { tone: 'open', icon: ISSUE_OPEN_ICON_SVG, label: 'Open issues', one: 'open issue', count: progress => progress.issues.open },
+  { tone: 'done', icon: ISSUE_CLOSED_ICON_SVG, label: 'Closed issues', one: 'closed issue', count: progress => progress.issues.closed },
+  { tone: 'open', icon: PULL_ICON_SVG, label: 'Open pull requests', one: 'open pull request', count: progress => progress.pulls.open },
+  { tone: 'done', icon: MERGED_ICON_SVG, label: 'Merged pull requests', one: 'merged pull request', count: progress => progress.pulls.merged },
+]
+const numberOf = count => count.toLocaleString()
+// `count` of a GitHub item, in words: "1 open issue", "2 open issues".
+const phrase = (item, count) => `${numberOf(count)} ${item.one}${count === 1 ? '' : 's'}`
+
+// A team's progress, a line of its Findings button, of the counts it has any
+// of: its findings In progress and Fixed by their names, then its issues and
+// pull requests by their icons, each named to a screen reader and in its
+// tooltip; none where it counts nothing.
 function teamProgressTemplate(progress) {
   if (!progress) return nothing
-  const { inprogress, fixed, issues, pulls } = progress
-  const n = count => html`<b>${count.toLocaleString()}</b>`
-  const parts = [
-    inprogress > 0 ? html`<span>${n(inprogress)} in progress</span>` : null,
-    fixed > 0 ? html`<span>${n(fixed)} fixed</span>` : null,
-    issues.open + issues.closed > 0 ? html`<span>Issues ${n(issues.open)} open, ${n(issues.closed)} closed</span>` : null,
-    pulls.open + pulls.merged > 0 ? html`<span>PRs ${n(pulls.open)} open, ${n(pulls.merged)} merged</span>` : null,
-  ].filter(Boolean)
-  return parts.length > 0 ? html`<p class="managed-team-progress">${parts}</p>` : nothing
+  const triage = TRIAGE_COUNTS.filter(item => item.count(progress) > 0)
+  const github = GITHUB_COUNTS.filter(item => item.count(progress) > 0)
+  if (triage.length + github.length === 0) return nothing
+  return html`<span class="managed-team-progress">
+    ${triage.length > 0 ? html`<span class="managed-progress-set">${triage.map(item => html`<span class="managed-progress-item" data-triage=${item.state}><i></i><b>${numberOf(item.count(progress))}</b> ${item.label.toLowerCase()}</span>`)}</span>` : nothing}
+    ${github.length > 0 ? html`<span class="managed-progress-set">${github.map(item => {
+      const label = phrase(item, item.count(progress))
+      return html`<span class="managed-progress-item" data-tone=${item.tone} data-tooltip=${label}>${appMarkup(item.icon)}<b aria-hidden="true">${numberOf(item.count(progress))}</b><span class="sr-only">${label}</span></span>`
+    })}</span>` : nothing}
+  </span>`
 }
 
-// All teams' progress, over their cards: each count a tile, every finding and
-// item once however many teams share it.
+// All teams' progress, figures set in the landing's heading, not buttons:
+// each count by its name, its dot or icon beside it, every finding and item
+// once however many teams share it; findings, issues and pull requests apart.
 function progressTotalsTemplate(total) {
   if (!total) return nothing
-  const tiles = [['In progress', total.inprogress], ['Fixed', total.fixed], ['Open issues', total.issues.open], ['Closed issues', total.issues.closed],
-    ['Open PRs', total.pulls.open], ['Merged PRs', total.pulls.merged]]
-  return html`<dl class="managed-progress-totals" aria-label="Across your teams">
-    ${tiles.map(([label, count]) => html`<div class="managed-progress-tile"><dt>${label}</dt><dd>${count.toLocaleString()}</dd></div>`)}
-  </dl>`
+  const figure = (label, mark, count) => html`<div class="managed-progress-figure"><dt>${mark}<span>${label}</span></dt><dd>${numberOf(count)}</dd></div>`
+  return html`<div class="managed-progress-totals" role="group" aria-label="Across your teams">
+    <dl class="managed-progress-group">${TRIAGE_COUNTS.map(item => figure(item.label, html`<i data-triage=${item.state}></i>`, item.count(total)))}</dl>
+    <dl class="managed-progress-group">${GITHUB_COUNTS.slice(0, 2).map(item => figure(item.label, html`<span data-tone=${item.tone}>${appMarkup(item.icon)}</span>`, item.count(total)))}</dl>
+    <dl class="managed-progress-group">${GITHUB_COUNTS.slice(2).map(item => figure(item.label, html`<span data-tone=${item.tone}>${appMarkup(item.icon)}</span>`, item.count(total)))}</dl>
+  </div>`
 }
 
 const CHEVRON = html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>`
@@ -82,10 +104,11 @@ function teamLinks(team, session) {
   }
 }
 
-// A team's card: its name, over the repositories it covers and its progress
-// where it was read; its lists and its tools, each a column of the two where
-// it has both; then its main button, its findings, counted where its catalog
-// counts them, opened from anywhere on the card but its other links.
+// A team's card: its name, over the repositories it covers; its lists and
+// its tools, each a column of the two where it has both; then its main
+// button, its findings, counted where its catalog counts them, over its
+// progress where it was read, opened from anywhere on the card but its
+// other links.
 function teamCardTemplate(team, teams, session, progress) {
   const { lists, tools } = teamLinks(team, session)
   const stack = links => links.length > 0 ? html`<div class="managed-team-stack">${links.map(link => cardLink('managed-team-link',
@@ -95,10 +118,9 @@ function teamCardTemplate(team, teams, session, progress) {
     <div class="managed-team-copy">
       <strong class="managed-team-name">${team.name}</strong>
       ${teamRepositoriesTemplate(team, teams, session)}
-      ${teamProgressTemplate(progress)}
     </div>
     ${lists.length + tools.length > 0 ? html`<div class="managed-team-links">${stack(lists)}${stack(tools)}</div>` : nothing}
-    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${CHEVRON}`)}
+    ${cardLink('managed-team-findings', teamPageHref(team, teams, 'findings'), html`<span>Findings</span>${countPill(managedTeamFindings(team.app))}${teamProgressTemplate(progress)}${CHEVRON}`)}
   </div>`
 }
 
@@ -153,9 +175,9 @@ export function updateManagedLanding(options) {
       <p class="drop-prompt-intro">${nonemptyTeams.length > 0
         ? 'Review the security findings shared with your account and turn them into clear next steps.'
         : 'Reports shared with your teams will appear here.'}</p>
+      ${nonemptyTeams.length > 0 ? progressTotalsTemplate(progress?.total) : nothing}
     </div>
     ${nonemptyTeams.length > 0 ? html`
-      ${progressTotalsTemplate(progress?.total)}
       <nav class="managed-team-list" aria-label="Teams">
         ${repeat(nonemptyTeams, (team) => team.id, (team) => teamCardTemplate(team, teams, session, progress?.teams.get(team.id)))}
       </nav>

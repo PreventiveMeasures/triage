@@ -169,6 +169,60 @@
   & .drop-prompt-intro { max-width: 52rem; }
 }
 
+/* All teams' progress, set in the heading as figures, not buttons: each a
+   name over its number, findings, issues and pull requests apart, a rule
+   between; wrapped two a row where narrow. */
+.managed-progress-totals {
+  display: flex; flex-wrap: wrap; row-gap: 1rem;
+  margin-top: 1.75rem;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.managed-progress-group {
+  display: flex; gap: 2rem;
+  margin: 0; padding-inline: 1.75rem;
+
+  &:first-child { padding-left: 0; }
+  & + & { border-left: 1px solid var(--border); }
+}
+
+.managed-progress-figure {
+  display: flex; flex-direction: column; gap: .4rem;
+
+  & dt {
+    display: flex; align-items: center; gap: .4rem;
+    color: var(--muted);
+    font-size: .75rem; font-weight: 500; white-space: nowrap;
+  }
+  & dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -.02em;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@container (width < 640px) {
+  .managed-progress-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1rem; }
+  .managed-progress-group { display: contents; }
+}
+
+/* A count's mark: a triage state's dot, in its color (toolbar.css
+   triage-state-*), or an issue's or pull request's icon, in GitHub's. */
+:is(.managed-progress-figure, .managed-progress-item) {
+  & i {
+    width: 7px; height: 7px; flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  & [data-triage='inprogress'], &[data-triage='inprogress'] i { background: var(--warning); }
+  & [data-triage='fixed'], &[data-triage='fixed'] i { background: var(--green); }
+  & svg { display: block; flex-shrink: 0; }
+  & [data-tone='open'], &[data-tone='open'] svg { color: var(--green); }
+  & [data-tone='done'], &[data-tone='done'] svg { color: var(--purple); }
+}
+
 .managed-team-list { display: grid; gap: .5rem; }
 
 /* The landing's cards: a team, a managed page, a workspace. */
@@ -222,37 +276,6 @@
 }
 
 .managed-team-name { overflow-wrap: anywhere; font-size: .9375rem; font-weight: 600; }
-
-/* Its progress, under its name: muted, its counts in the text's ink, a dot
-   between its parts. */
-.managed-team-progress {
-  margin: 0;
-  color: var(--muted);
-  font-size: .75rem; line-height: 1.4;
-
-  & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-  & span + span::before { content: ' · '; }
-}
-
-/* All teams' progress, over their cards: a tile each count. */
-.managed-progress-totals {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem;
-  margin: 0 0 1rem;
-}
-
-.managed-progress-tile {
-  display: flex; flex-direction: column; gap: .3rem;
-  min-width: 0;
-  padding: .75rem .875rem;
-  background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--ui-radius, 8px);
-  cursor: default;
-  user-select: none;
-  -webkit-user-select: none;
-
-  & dt { overflow: hidden; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
-  & dd { margin: 0; color: var(--text); font-size: 1.375rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
-}
 
 /* Its links but its main button sit above that button's reach. */
 .managed-team-repositories,
@@ -327,25 +350,50 @@
 }
 
 /* Its main button, its findings, centered at its end, set apart from its
-   other links: opened from anywhere on the card but those. */
+   other links: opened from anywhere on the card but those. As wide on every
+   card, its progress under its name and count where it was read, the
+   chevron beside both. */
 .managed-team-findings {
-  gap: .45rem; flex-shrink: 0;
-  min-width: 10rem; height: 2.25rem;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem .45rem;
+  flex-shrink: 0;
+  width: 16.5rem; min-height: 2.25rem;
   margin-left: 1.9375rem;
-  padding: 0 .625rem 0 .875rem;
+  padding: .5rem .625rem .5rem .875rem;
   background: color-mix(in srgb, var(--text) 5%, var(--surface));
   border-radius: var(--ui-radius, 7px);
   font-size: .8125rem; font-weight: 600;
 
   &::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius, 10px); }
-  & .n { padding: .2rem .45rem; font-size: .6875rem; }
-  & svg { flex-shrink: 0; margin-left: auto; color: var(--muted); }
+  & > span:first-child { grid-area: 1 / 1; }
+  & > .n { grid-area: 1 / 2; justify-self: start; padding: .2rem .45rem; font-size: .6875rem; }
+  & > svg { grid-area: 1 / 3 / span 2; flex-shrink: 0; color: var(--muted); }
+}
+
+/* Its progress: its findings' triage in words, then its issues and pull
+   requests by their icons, each set kept whole on its line. Its counts sit
+   above the button's reach, for their tooltips; clicked, they open it. */
+.managed-team-progress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem;
+  grid-area: 2 / 1 / auto / span 2;
+  color: var(--muted);
+  font-size: .6875rem; font-weight: 500; line-height: 1.2;
+}
+
+.managed-progress-set { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
+
+.managed-progress-item {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: .3rem;
+
+  & i { width: 6px; height: 6px; }
+  & b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 }
 
 /* Too narrow for its other links beside it, a card sets them in a row of
    their own under its name, its main button staying at its end. */
 @container (width < 820px) {
   .managed-team-card { flex-wrap: wrap; row-gap: .625rem; }
+  .managed-team-findings { flex: 1 1 14rem; width: auto; max-width: 20rem; }
   .managed-team-links { flex-wrap: wrap; order: 1; flex-basis: 100%; gap: .25rem; }
   .managed-team-stack { display: flex; gap: .25rem; min-width: 0; margin-block: 0; }
 }
