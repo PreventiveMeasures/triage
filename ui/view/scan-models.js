@@ -1,24 +1,5 @@
 // Presentation belongs to the client. The service supplies canonical ids and
 // allowed effort values, using ai/src/models.js's `efforts` vocabulary.
-const MODEL_NAMES = new Map([
-  ['openai/gpt-6-astra', 'GPT-6 Astra'],
-  ['openai/gpt-6-astra-pro', 'GPT-6 Astra Pro'],
-  ['openai/gpt-5.6-sol', 'GPT-5.6 Sol'],
-  ['openai/gpt-5.6-terra', 'GPT-5.6 Terra'],
-  ['openai/gpt-5.6-luna', 'GPT-5.6 Luna'],
-  ['anthropic/claude-fable-5.1', 'Claude Fable 5.1'],
-  ['anthropic/claude-opus-5', 'Claude Opus 5'],
-  ['anthropic/claude-sonnet-5', 'Claude Sonnet 5'],
-  ['moonshotai/kimi-k3', 'Kimi K3'],
-  ['z-ai/glm-5.4', 'GLM 5.4'],
-  ['z-ai/glm-5.3', 'GLM 5.3'],
-  ['qwen/qwen3.8-max', 'Qwen3.8 Max'],
-  ['qwen/qwen4-max', 'Qwen4 Max'],
-  ['qwen/qwen4-35b-a3b', 'Qwen4 35B A3B'],
-  ['deepseek/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'],
-  ['deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro'],
-])
-
 const DEVELOPER_NAMES = new Map([
   ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['moonshotai', 'Moonshot AI'],
   ['google', 'Google'], ['nvidia', 'NVIDIA'], ['qwen', 'Qwen'], ['deepseek', 'DeepSeek'],
@@ -30,35 +11,60 @@ const DEVELOPER_NAMES = new Map([
 // (`~unbiased/pareto-latest`). Each still names the one developer.
 const DEVELOPER_ALIASES = new Map([['meta-llama', 'meta']])
 
-const WORD_REPLACEMENTS = new Map([
-  ['gpt', 'GPT'], ['gptoss', 'GPT OSS'], ['oss', 'OSS'], ['o', 'O'], ['ai', 'AI'], ['api', 'API'],
-  ['4o', '4o'],
-  ['k3', 'K3'], ['k4', 'K4'], ['qwen', 'Qwen'], ['kimi', 'Kimi'], ['mimo', 'MiMo'], ['gemini', 'Gemini'],
-  ['claude', 'Claude'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'],
-  ['astra', 'Astra'], ['terra', 'Terra'], ['luna', 'Luna'], ['codex', 'Codex'],
-  ['deepseek', 'DeepSeek'], ['nemotron', 'Nemotron'], ['gemma', 'Gemma'],
+// A model's name comes from its id, so a new model of a known family needs no
+// entry: `qwen/qwen5-max` is Qwen5 Max and `z-ai/glm-6` GLM 6. Listed here are
+// only the words not written as a capital and then lowercase letters.
+const WORDS = new Map([
+  ['gpt', 'GPT'], ['gptoss', 'GPT OSS'], ['oss', 'OSS'], ['chatgpt', 'ChatGPT'], ['api', 'API'],
+  ['o', 'o'], ['4o', '4o'], ['glm', 'GLM'], ['flashx', 'FlashX'], ['deepseek', 'DeepSeek'],
+  ['minimax', 'MiniMax'], ['mimo', 'MiMo'], ['qwq', 'QwQ'], ['lfm', 'LFM'], ['moe', 'MoE'],
 ])
+
+function prettyWord(word) {
+  const lower = word.toLowerCase()
+  const known = WORDS.get(lower)
+  if (known) return known
+  // A family and its version (Qwen3.5, GLM5, o3), else a short code (K3, V4.1, M2.7).
+  const versioned = /^([a-z]+)(\d+(?:\.\d+)*)$/u.exec(lower)
+  if (versioned) {
+    const [, family, version] = versioned
+    return (WORDS.get(family) ?? (family.length > 2 ? capitalize(word.slice(0, family.length)) : family.toUpperCase())) + version
+  }
+  // Two letters or fewer are an abbreviation (VL, IT, R); a longer word is capitalized.
+  if (/^[a-z]+$/u.test(lower)) return lower.length > 2 ? capitalize(word) : lower.toUpperCase()
+  // Sizes and other codes: 35B, A3B, 2.4T, R1T2, 8x22B.
+  if (/[a-z]/u.test(lower)) return lower.toUpperCase().replaceAll(/(?<=\d)X(?=\d)/gu, 'x')
+  return word
+}
+
+function capitalize(word) {
+  return word[0].toUpperCase() + word.slice(1)
+}
 
 function prettySlug(slug) {
   const words = slug.replace(/:free$/u, '').replaceAll('_', '-').split('-').filter(Boolean)
   const result = []
   for (let index = 0; index < words.length; index++) {
     const word = words[index]
-    const next = words[index + 1]
-    if (/^\d+$/u.test(word) && /^\d+$/u.test(next ?? '')) {
-      result.push(`${word}.${next}`)
-      index++
+    if (!/^\d+$/u.test(word) || !/^\d+$/u.test(words[index + 1] ?? '')) {
+      result.push(prettyWord(word))
       continue
     }
-    const known = WORD_REPLACEMENTS.get(word.toLowerCase())
-    result.push(known ?? (/^(?:[a-z]+\d+|\d+[a-z]+)$/iu.test(word) ? word.toUpperCase() : word[0]?.toUpperCase() + word.slice(1)))
+    // Numbers in a row: a version split at its point (opus-4-5 is 4.5), else a
+    // date kept whole (2024-11-20, 08-2024, 02-23).
+    if (/^[1-9]\d?$/u.test(word) && /^\d{1,2}$/u.test(words[index + 1])) {
+      result.push(`${word}.${words[++index]}`)
+      continue
+    }
+    const date = [word]
+    while (/^\d+$/u.test(words[index + 1] ?? '')) date.push(words[++index])
+    result.push(date.join('-'))
   }
-  const name = result.join(' ')
-  return name.replace(/^GPT (\d)/u, 'GPT-$1')
+  return result.join(' ').replaceAll(/\bGPT (?=\d)/gu, 'GPT-')
 }
 
 export function modelName(id) {
-  return MODEL_NAMES.get(id) ?? prettySlug(id.includes('/') ? id.slice(id.indexOf('/') + 1) : id)
+  return prettySlug(id.includes('/') ? id.slice(id.indexOf('/') + 1) : id)
 }
 
 export function modelDeveloper(id) {

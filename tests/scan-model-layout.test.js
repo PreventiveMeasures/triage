@@ -60,6 +60,39 @@ test('Meta and Unbiased models are each one section under their own developer', 
   ])
 })
 
+test('a model is named from its id alone, a new one of a known family included', () => {
+  const names = {
+    'z-ai/glm-5.4': 'GLM 5.4',
+    'z-ai/glm-6': 'GLM 6',
+    'z-ai/glm-5.3-flashx': 'GLM 5.3 FlashX',
+    'z-ai/glm-4.6v': 'GLM 4.6V',
+    'qwen/qwen4-max': 'Qwen4 Max',
+    'qwen/qwen5-max': 'Qwen5 Max',
+    'qwen/qwen4-35b-a3b': 'Qwen4 35B A3B',
+    'qwen/qwen3.8-2.4t-a95b': 'Qwen3.8 2.4T A95B',
+    'qwen/qwen3-vl-235b-a22b-instruct': 'Qwen3 VL 235B A22B Instruct',
+    'qwen/qwq-32b': 'QwQ 32B',
+    'openai/gpt-6.3-astra-pro': 'GPT-6.3 Astra Pro',
+    'openai/gpt-oss-120b': 'GPT OSS 120B',
+    'openai/gpt-4o-2024-11-20': 'GPT-4o 2024-11-20',
+    'openai/o3-pro': 'o3 Pro',
+    'anthropic/claude-opus-5-5': 'Claude Opus 5.5',
+    'anthropic/claude-sonnet-6': 'Claude Sonnet 6',
+    'moonshotai/kimi-k4': 'Kimi K4',
+    'moonshotai/kimi-k3.1-pro': 'Kimi K3.1 Pro',
+    'deepseek/deepseek-v5-flash': 'DeepSeek V5 Flash',
+    'deepseek/deepseek-r1-0528': 'DeepSeek R1 0528',
+    'google/gemma-4-31b-it': 'Gemma 4 31B IT',
+    'minimax/minimax-m4': 'MiniMax M4',
+    'mistralai/mixtral-8x22b-instruct': 'Mixtral 8x22B Instruct',
+    'mistralai/mistral-large-4-0': 'Mistral Large 4.0',
+    'cohere/command-r-plus-08-2024': 'Command R Plus 08-2024',
+    'nvidia/nemotron-3.5-super-vl': 'Nemotron 3.5 Super VL',
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(names).map(id => [id, modelName(id)])), names)
+  assert.equal(modelDeveloper('minimax/minimax-m4').name, 'MiniMax')
+})
+
 function catalogue(lengths) {
   return lengths.flatMap((length, provider) => Array.from({ length }, (_, model) => ({ id: `provider-${provider}/model-${model}` })))
 }
@@ -121,10 +154,8 @@ describe('default scan models', () => {
     assert.equal(modelName('qwen/qwen4-max'), 'Qwen4 Max')
     const ids = defaults.models.map(model => model.id)
     assert.equal(ids.indexOf('qwen/qwen4-35b-a3b'), ids.indexOf('qwen/qwen4-max') + 1)
-    assert.equal(modelName('qwen/qwen4-35b-a3b'), 'Qwen4 35B A3B')
     assert.ok(!ids.includes('google/gemini-4-argon'))
     assert.ok(defaults.models.some(model => model.id === 'z-ai/glm-5.4'))
-    assert.equal(modelName('z-ai/glm-5.4'), 'GLM 5.4')
     assert.ok(defaults.models.some(model => model.id === 'deepseek/deepseek-v4-pro'))
     assert.ok(defaults.models.some(model => model.id === 'mistralai/mistral-large-4-0'))
     assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-carbon'))
