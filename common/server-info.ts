@@ -1,13 +1,6 @@
-// The sync-protocol mode a server advertises — shared by the server (which
-// emits it) and the client (which parses + caches it) so a change to the
-// shape surfaces as a compile error on BOTH sides, the same single-source
-// discipline as ./save-error-reason.ts.
-//
-// Delivered to the client as the first `server-info` frame on a sync
-// connection (the WS plane and the SSE+POST fallback share one send path).
-// A client uses it to detect whether a deployment speaks the end-to-end
-// (`e2e`, zero-knowledge) protocol, the trusted `managed` protocol, or both.
-// Combined discovery modes put the default protocol first.
+// The sync-protocol mode a server advertises, shared by server and client so a
+// shape change is a compile error on both sides. Sent as the first
+// `server-info` frame; combined modes put the default protocol first.
 
 export type ServerMode = 'e2e' | 'managed'
 
@@ -31,8 +24,7 @@ export interface ManagedSessionInfo {
   dependencyReview?: true
 }
 
-// The `server-info` frame payload (the `type` discriminant is added at the
-// send site). `managed` is null on e2e-only deployments.
+// The `type` discriminant is added at the send site.
 export interface ServerInfo {
   mode: ServerMode | 'managed+e2e' | 'e2e+managed'
   managed: ManagedServerInfo | null
@@ -40,7 +32,6 @@ export interface ServerInfo {
   githubNewIssueLabels?: string
 }
 
-// The mode-probe route. A client GETs this to learn a server's protocol up
-// front — a managed server has no WS plane to carry the connect frame — and
-// the response body is the same `ServerInfo` shape emitted as that frame.
+// The mode-probe route, answering a `ServerInfo`: a managed server has no WS
+// plane to carry the connect frame.
 export const CONFIG_PATH = '/api/config'

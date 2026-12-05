@@ -1,17 +1,12 @@
-// How a source map is listed (pretty-sourcemap.js): its values alone, each
-// key in order, its value as JSON on the key's row, but a list's items each on
-// a row of its own below it, sourcesContent's texts line by line, mappings a
-// line of the generated file to a row, and what follows the JSON (a line end)
-// as JSON on the last row. A segment is its values as the format writes them,
-// from the one before (sourcemap-mappings.js mappingsDeltas), so that a line
-// added above moves none of the rows below.
+// How a source map is listed: each key's value as JSON on its row, but lists an
+// item to a row, sourcesContent line by line, and mappings a generated line to a
+// row, each segment relative to the one before so a line added above moves none below.
 import { UNSEEN } from '../risk/files/characters.js'
 import { COPY_LIMIT } from './pretty-json.js'
 import { decodeMappings, encodeMappings, mappingsDeltas } from './sourcemap-mappings.js'
 
-// A line of a text written as JSON (`┊`) where it holds a character that
-// shows as another or none (risk/files/characters.js UNSEEN), so that a
-// listing never leaves one to the viewer.
+// A line holding a character that shows as another or none is written as
+// JSON (`┊`), so a listing never leaves one to the viewer.
 const UNSEEN_ALL = new RegExp(UNSEEN.source, 'gu')
 function escapeUnseen(char) {
   const point = char.codePointAt(0)
@@ -26,9 +21,7 @@ export const literal = value => JSON.stringify(value).replaceAll(UNSEEN_ALL, esc
 export const MAPPINGS_OPEN = '{'
 
 // A map's mappings as lines of segments, or null where they are shown as
-// written: `sources` (or `names`, where given) no list, mappings the format
-// doesn't allow (decodeMappings), or written otherwise than in the fewest
-// digits, which rows read back wouldn't be.
+// written: malformed, or not in the fewest digits, which rows wouldn't read back to.
 function decoded({ mappings, sources, names }) {
   if (typeof mappings !== 'string' || !Array.isArray(sources) || !(names === undefined || Array.isArray(names))) return null
   let lines

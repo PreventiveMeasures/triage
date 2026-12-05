@@ -10,14 +10,14 @@ function fieldsOf(finding) {
 
 export function recordRevalidationCopies(survivor, duplicate, reportName) {
   const fields = fieldsOf(duplicate)
+  const hasFields = Object.keys(fields).length > 0
   if (!survivor._revalidationCopies) {
     const own = fieldsOf(survivor)
-    if (Object.keys(own).length === 0 && Object.keys(fields).length === 0) return []
-    survivor._revalidationCopies = Object.keys(own).length > 0
-      ? [{ reportName: survivor._reportName ?? '', fields: own }]
-      : []
+    const hasOwn = Object.keys(own).length > 0
+    if (!hasOwn && !hasFields) return []
+    survivor._revalidationCopies = hasOwn ? [{ reportName: survivor._reportName ?? '', fields: own }] : []
   }
-  if (Object.keys(fields).length > 0) survivor._revalidationCopies.push({ reportName, fields })
+  if (hasFields) survivor._revalidationCopies.push({ reportName, fields })
   return survivor._revalidationCopies
 }
 
@@ -33,7 +33,6 @@ export function revalidationDifferences(copies) {
       const normalized = key === 'revalidate'
         ? revalidateKindOf(fields) || String(value).trim().toLowerCase()
         : String(value).trim()
-      if (key === 'revalidate' && !normalized) continue
       if (key === 'revalidate' && !knownKinds.has(normalized)) continue
       if (!byField.has(key)) byField.set(key, new Map())
       const variants = byField.get(key)

@@ -1,9 +1,6 @@
-// Type declarations for `common/gzip.js`. Hand-written so `tsc
-// --noEmit` can resolve the helpers from `.ts` callers without
-// `allowJs`. Returns are `Uint8Array<ArrayBuffer>` (not the default
-// `ArrayBufferLike`) because callers feed the bytes into WebCrypto /
-// AEAD paths that reject SharedArrayBuffer-backed views — same
-// narrowing rationale as `common/utf8.d.ts`.
+// Returns are `Uint8Array<ArrayBuffer>` (not the default `ArrayBufferLike`)
+// because callers feed the bytes into WebCrypto / AEAD paths that reject
+// SharedArrayBuffer-backed views.
 
 export function gzipBytes(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>>
 // `maxBytes` caps the decompressed size (a RangeError past it) — for callers

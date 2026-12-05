@@ -9,10 +9,8 @@ import { isActivitySubtab, isRepoId, isRepositoryDirectory, parseRepositoryPullR
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
 import { filtersOf, filtersQuery } from './team-filters.js'
 
-// How Compare reviews the changes, past its Overview: `code`, beside the
-// tree of changed files. A link names the mode after the bundle or version
-// compared with; an older one's `diff`, a mode since folded into Code,
-// opens Code.
+// Compare's mode past its Overview, named after what it compares with: `code`,
+// or an older link's `diff`, since folded into Code.
 const COMPARE_MODES = new Set(['code', 'diff'])
 export const compareModeOf = mode => COMPARE_MODES.has(mode) ? 'code' : 'overview'
 // A route's `compareMode` field, where `mode` is one; none for the Overview.
@@ -37,6 +35,7 @@ export const MANAGED_PAGES = Object.freeze({
 // A team's lists, each at /team/<slug>/<what it lists>; its dependencies'
 // pages (dependency-routes.js); and its risk, scanned at /team/<slug>/risk.
 const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
+const SLUG = /^[A-Za-z0-9_-]+$/u
 export { DEPENDENCY_TABS } from './dependency-routes.js'
 export { isActivitySubtab, isRepositoryDirectory }
 
@@ -55,23 +54,19 @@ export function managedRoutePath(route) {
   if (route.view === 'repository-code') return repositoryCodePath(route)
   if (route.view === 'repository-pull') return repositoryPullPath(route)
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
-    if (!/^[A-Za-z0-9_-]+$/u.test(route.teamSlug ?? '')) return null
+    if (!SLUG.test(route.teamSlug ?? '')) return null
     return route.view === 'workspace-dependencies' ? dependenciesPath(route.teamSlug, route) : `/team/${route.teamSlug}/${route.view.slice(10)}`
   }
   if (route.view === 'bundles') {
-    if (!/^[A-Za-z0-9_-]+$/u.test(route.bundleSlug ?? '')
-        || [route.teamSlug, route.compareSlug].some(slug => slug != null && !/^[A-Za-z0-9_-]+$/u.test(slug))) return null
+    if (!SLUG.test(route.bundleSlug ?? '')
+        || [route.teamSlug, route.compareSlug].some(slug => slug != null && !SLUG.test(slug))) return null
     const tab = route.bundleTab ?? 'overview'
     if (!BUNDLE_TABS.has(tab)) return null
     const parent = route.teamSlug ? `/team/${route.teamSlug}` : '/manage'
-    // Code names its open file by number: 1-based in the bundle's sorted
-    // sources, which its content hash fixes. Never by path from the bundle.
-    // Its marked lines follow in the fragment, as #L42 or #L42-L69.
+    // Code names its file by 1-based number in the bundle's sorted sources, which
+    // its content hash fixes, never by a path from the bundle.
     const file = tab === 'code' && isLineNumber(route.file) ? `/${route.file}` : ''
-    const lines = file && isLineNumber(route.line)
-      ? `#L${route.line}${isLineNumber(route.endLine) && route.endLine > route.line ? `-L${route.endLine}` : ''}` : ''
-    // Compare names the bundle compared with by its slug, then its mode
-    // (COMPARE_MODES) past the Overview.
+    const lines = file && linesFragment(route)
     const compare = tab === 'compare' && route.compareSlug != null
       ? `/${route.compareSlug}${compareModeSuffix(route.compareMode)}` : ''
     return `${parent}/bundle/${route.bundleSlug}${tab === 'overview' ? '' : `/${tab}`}${file}${compare}${lines}`
@@ -88,7 +83,7 @@ export function managedRoutePath(route) {
     return route.view === 'manage-history' && route.actor ? `${path}?actor=${encodeURIComponent(route.actor)}` : path
   }
   if (!['findings', 'files'].includes(route.view) || !route.teamSlug
-      || [route.teamSlug, route.reportSlug].some(id => id != null && !/^[A-Za-z0-9_-]+$/u.test(id))) return null
+      || [route.teamSlug, route.reportSlug].some(id => id != null && !SLUG.test(id))) return null
   const team = `/team/${encodeURIComponent(route.teamSlug)}`
   const report = route.reportSlug ? `/report/${encodeURIComponent(route.reportSlug)}` : ''
   if (route.finding) {
@@ -99,20 +94,9 @@ export function managedRoutePath(route) {
   return `${team}${report}${report ? '' : filtersQuery(route.filters)}`
 }
 
-// The npm viewer: its lookup page, or a package version's Overview, Code,
-// Search, Compare or Treemap tab, `/npm/<name>[@<version or dist-tag>][/<tab>…]`. Code names
-// its file by number and its lines in the fragment, as a bundle's Code
-// does: `/code/<file>#L4`. Compare names the version compared with, then
-// its mode past the Overview: `/compare/<version>/code` or `/diff`. Review
-// names the version reviewed against, and, of a version as a pnpm patch
-// changes it, the patch (`patch`): its hash, and where it is read, a
-// repository by its id, or by its name (`owner/name`) in its place, a commit
-// and its file's path there, or none, the patch looked for there,
-// `?patch=<hash>&repo=<repo id or name>&commit=<commit>&path=<path>`, or by
-// its hash alone, which only one kept answers (`?patch=<hash>`); and,
-// against a version as a patch changes it, that patch by its hash alone
-// (`basePatch`, `&basePatch=<hash>`). Past those, how its diff is drawn
-// (review-view-routes.js).
+// `/npm/<name>[@<version or dist-tag>][/<tab>…]`, its tabs as a bundle's. Review
+// names the version reviewed against and a pnpm patch applied to each side:
+// `?patch=<hash>[&repo=<id or owner/name>&commit=<commit>[&path=<path>]][&basePatch=<hash>]`.
 export const NPM_TABS = new Set(['overview', 'code', 'search', 'compare', 'review', 'treemap'])
 // A patch as the server reads one (server-managed/npm-patch.ts requestedPatch).
 const isPatch = patch => isPatchHash(patch?.hash) && (patch.repoId == null ? patch.commit == null && patch.path == null
@@ -132,8 +116,7 @@ function npmPackagePath(route) {
     return `/npm/${route.packageName}${route.packageSpec == null ? '' : `@${route.packageSpec}`}/review${base}${query ? `?${query}` : ''}`
   }
   const file = tab === 'code' && isLineNumber(route.file) ? `/${route.file}` : ''
-  const lines = file && isLineNumber(route.line)
-    ? `#L${route.line}${isLineNumber(route.endLine) && route.endLine > route.line ? `-L${route.endLine}` : ''}` : ''
+  const lines = file && linesFragment(route)
   const compare = tab === 'compare' && route.compareSpec != null ? `/${route.compareSpec}${compareModeSuffix(route.compareMode)}` : ''
   return `/npm/${route.packageName}${route.packageSpec == null ? '' : `@${route.packageSpec}`}${tab === 'overview' ? '' : `/${tab}`}${file}${compare}${lines}`
 }
@@ -168,19 +151,9 @@ function parseNpmRoute(path, hash, search) {
   return !match[5] && /^[1-9]\d*$/u.test(match[4]) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(hash) } : null
 }
 
-// The code viewer: a directory of a repository at a commit, on its Code,
-// Search, Treemap, Compare, Commits, Issues, Pull requests, Agents, Pulse,
-// Replay or Risk tab, `/repo/<repo id>/<commit>[/<tab>…][?path=<directory>]`,
-// the repository's root where it names no directory. Code, the tab a bare
-// link opens, names its file by number and its lines in the fragment, as a
-// bundle's Code does: `/code/<file>#L4`. Compare names the commit compared
-// with, then its mode past the Overview, as an npm version's does:
-// `/compare/<commit>/code`. An Activity view names its sub-tab past the
-// first (isActivitySubtab): `/pulse/year`. Without a commit,
-// `/repo/<repo id>[?path=<directory>]`, it opens on the default
-// branch's head, or on the revision a route held in memory names (`ref`),
-// and its route then names the commit it opened. Links from before it moved
-// name it under `/manage/code/`, and open the same.
+// `/repo/<repo id>/<commit>[/<tab>…][?path=<directory>]`, its tabs as a bundle's
+// and an Activity view's sub-tab past the first (`/pulse/year`). Without a commit
+// it opens on the default branch's head; older links name `/manage/code/`.
 export const REPOSITORY_CODE_TABS = new Set(['code', 'search', 'treemap', 'compare', 'commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
 // The tabs reading none of the directory's files, which a directory at a
 // commit shows alone: its Activity views, and its Risk, which scans the
@@ -198,8 +171,7 @@ function repositoryCodePath(route) {
   const file = tab === 'code' && isLineNumber(route.file) ? `/code/${route.file}` : tab === 'code' ? '' : `/${tab}`
   const compare = tab === 'compare' && route.compareCommit != null ? `/${route.compareCommit}${compareModeSuffix(route.compareMode)}` : ''
   const subtab = isActivitySubtab(tab, route.subtab) ? `/${route.subtab}` : ''
-  const lines = tab === 'code' && isLineNumber(route.file) && isLineNumber(route.line)
-    ? `#L${route.line}${isLineNumber(route.endLine) && route.endLine > route.line ? `-L${route.endLine}` : ''}` : ''
+  const lines = tab === 'code' && isLineNumber(route.file) ? linesFragment(route) : ''
   return `/repo/${route.repoId}/${route.commit}${file}${compare}${subtab}${directory}${lines}`
 }
 
@@ -225,6 +197,8 @@ function parseRepositoryCodeRoute(url) {
 function isLineNumber(value) {
   return Number.isSafeInteger(value) && value > 0
 }
+
+const linesFragment = ({ line, endLine }) => isLineNumber(line) ? `#L${line}${isLineNumber(endLine) && endLine > line ? `-L${endLine}` : ''}` : ''
 
 // `#L42` or `#L42-L69`, in either order; anything else marks no lines.
 function codeLines(hash) {
@@ -283,7 +257,7 @@ export function parseManagedRoute(url) {
   try {
     const teamSlug = decodeURIComponent(match[1])
     const reportSlug = match[2] ? decodeURIComponent(match[2]) : null
-    if ([teamSlug, reportSlug].some(id => id != null && !/^[A-Za-z0-9_-]+$/u.test(id))) return null
+    if ([teamSlug, reportSlug].some(id => id != null && !SLUG.test(id))) return null
     if (match[4]?.length > MAX_FINDING_ID_LENGTH * 9) return null
     const id = match[4] ? decodeURIComponent(match[4]) : null
     if (id != null && !findingPath(id)) return null
@@ -310,8 +284,7 @@ export function resolveManagedRoute(route, teams, adminBundles = []) {
     const ids = idsOf(bundleSlug)
     const bundle = (team?.bundles ?? adminBundles).find(entry => entry.slug === bundleSlug)
     if (!bundleSlug || !bundle || ids.size !== 1) return null
-    // The bundle compared with, by the same rule; one no longer listed drops
-    // out, leaving Compare to pick again.
+    // A compared bundle no longer listed drops out, leaving Compare to pick again.
     const compared = compareSlug == null ? null : idsOf(compareSlug)
     const compare = compared?.size === 1 ? { compareId: [...compared][0], ...compareModeField(compareMode) } : {}
     return { ...rest, teamId: team?.id ?? null, bundleId: bundle.id, ...compare }
@@ -322,12 +295,9 @@ export function resolveManagedRoute(route, teams, adminBundles = []) {
   const team = teamSlug && matches.length === 1 ? matches[0] : null
   const ids = reportSlug == null ? new Set() : new Set(teams.flatMap(entry => entry.reports ?? []).filter(report => report.slug === reportSlug).map(report => report.id))
   const reportId = reportSlug != null && ids.size === 1 ? [...ids][0] : null
-  // A finding's link has to name its finding alone. Its team and report are
-  // where it was copied, and its reader may hold the finding elsewhere: each
-  // resolves where its slug names one alone, the report in any team, and
-  // else to null, for the finding's lookup to prefer
-  // (ui/view/finding-link-route.js). `teamOnly` tells a link to a team's
-  // own findings from one whose report resolved to none.
+  // A finding's team and report are only where its link was copied, so each
+  // resolves where its slug names one alone, else null (ui/view/finding-link-route.js).
+  // `teamOnly` tells a team's own findings from a report that resolved to none.
   if (rest.finding) return { ...rest, teamId: team?.id ?? null, reportId, teamOnly: reportSlug == null }
   if (!team) return null
   if (reportSlug == null) return { ...rest, teamId: team.id, reportId: null }

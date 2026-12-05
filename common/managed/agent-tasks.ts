@@ -1,49 +1,24 @@
-// Agents' sessions and their tasks, reconstructed from what each
-// leaves on GitHub (the code viewer's Agents tab, repository-agents.js): a
-// task is a pull request it opened, or a commit it pushed to the default
-// branch without one; a session holds as many as name it, with the branches
-// they are on and the issues they work on. The server reads each artifact's
-// own texts, never others' comments on it (a pull request's body and its
-// head and merge commits' messages, where an agent links its session; a
-// commit's message; a branch's tip commit) for the marks an agent leaves
-// (agentSignals), sending those alone; agentSessions then groups them:
-// those naming one session, a pull request with its branch, a branch with
-// the session its commits name, an issue with the pull requests closing it
-// or a branch named for it. Without a session named, a branch's pull
-// requests are one session, and a commit its own.
-//
-// The agents are Claude and Codex, and those the server knows by their GitHub
-// Apps or accounts (server-managed/app-agents.ts APP_AGENTS): each told by its
-// fingerprint, a line of its texts, by the account its work is authored by
-// (github-agents.ts githubAgent), or by its branches' prefix, the server's to
-// read, and named to the client
-// by its id, name and avatar (AppAgent). Such an agent names no session:
-// a pull request of its is a session alone, with its branch; Claude's or
-// Codex's marks on its work show those as its tools. A pull request labelled
-// for an agent (labelAgents) is that agent's too, where its own texts and
-// branch name none: the mark one who ran it gives work it left unmarked.
+// Agents' sessions and their tasks, reconstructed from what each leaves on
+// GitHub: a task is a pull request it opened, or a commit it pushed to the
+// default branch without one. Only an artifact's own texts are read for marks,
+// never others' comments on it. An app agent names no session: its pull request
+// is a session alone, with its branch.
 import { githubAgent } from './github-agents.ts'
 
 // 'claude', 'codex', or an app agent's id.
 export type Agent = string
 
-// An agent known by its GitHub App or account, as the server names it to the
-// client: its id, its name, and its avatar, its mark (/api/avatar/<avatar>:
-// `app-<id>` a GitHub App's, `user-<id>` a GitHub account's), where the app
-// draws no mark of its own for it (Copilot's, ui/view/repository-tiles.js).
+// An agent known by its GitHub App or account. `avatar` is `app-<id>` or
+// `user-<id>`, for where the app draws no mark of its own for it.
 export interface AppAgent { id: string; name: string; avatar?: string }
-// How the server tells one, beside the accounts its work is authored by (its
-// id githubAgent's): its fingerprint, a line of an artifact's texts starting
-// with it; its branches' prefix.
+// How the server tells one beside its accounts: a line of an artifact's texts
+// starting with its fingerprint, or its branches' prefix.
 export interface AppAgentMarks { id: string; fingerprint?: string; prefix: string }
 // An artifact's author, as GitHub names its account: its login and id.
 export interface AgentAuthor { login: string; id: number }
 
-// What an artifact's texts say of the agents that made it: the Claude Code
-// sessions and Codex tasks they link, whether they carry Claude's marks,
-// its co-author trailer or its "Generated with" line, and Codex's, its
-// co-author trailer, and the app agents whose fingerprints they carry, or
-// whose branch it is.
+// What an artifact's texts say of the agents that made it: sessions and tasks
+// linked, whether they carry Claude's or Codex's marks, and app agents told.
 export interface AgentSignals { sessions: string[]; tasks: string[]; claude: boolean; codex: boolean; agents: string[] }
 
 // Each by its author's login, and their account's numeric id (`authorId`)
@@ -93,11 +68,9 @@ const CLAUDE_MARK = /^co-authored-by: claude\b|generated with \[claude code\]|^c
 const CODEX_MARK = /^co-authored-by:[ \t]*[^<\n]*<codex@openai\.com>[ \t]*$/imu
 const MAX_LINKS = 8
 
-// A message's trailers, as git reads them (`git interpret-trailers`): its
-// last paragraph, past its subject's, where each of its lines is a trailer
-// (`Key: value`) or goes on with one (indented), or, where it holds git's
-// own `Signed-off-by:`, a quarter of them are; none where it isn't, as
-// lines a description or example holds, fenced or not, are not.
+// A message's trailers, as `git interpret-trailers` reads them: its last
+// paragraph past the subject, where every line is a trailer or continues one
+// (or, holding a `Signed-off-by:`, a quarter are); else none.
 const TRAILER_LINE = /^[A-Za-z\d-]+[ \t]*:/u
 export function trailerBlock(text: string): string {
   const paragraphs = text.replaceAll('\r\n', '\n').trim().split(/\n[ \t]*\n/u)
@@ -119,11 +92,9 @@ export function labelAgents(labels: unknown[], ids: readonly string[]): Agent[] 
   }))]
 }
 
-// The sessions and tasks `texts` link, whether they carry Claude's marks and
-// Codex's, and the agents of `apps` whose fingerprints start a line of them
-// (not one a text quotes, as one describing it may), whose account `author`
-// is (githubAgent), or whose prefix the branch `branch` is under;
-// Claude, Codex or the agents of `apps` its `labels` name (labelAgents).
+// The agents of `apps` are told by a fingerprint starting a line (not one a
+// text quotes), by `author`'s account, by `branch`'s prefix, or by `labels`,
+// which can name Claude and Codex too.
 export function agentSignals(texts: unknown[], apps: readonly AppAgentMarks[] = [], branch: string | null = null,
   author: AgentAuthor | null = null, labels: unknown[] = []): AgentSignals {
   const strings = texts.filter((text): text is string => typeof text === 'string')
@@ -157,11 +128,8 @@ type Artifacts = { pulls?: AgentPull[]; commits?: AgentCommit[]; issues?: AgentI
 type Group = { agents: Set<Agent>; keys: string[] }
 
 // The artifacts joined (`pull:<n>`, `commit:<oid>`, `branch:<name>`,
-// `session:<id>`, `task:<id>`), each set with the agents whose marks are on
-// them: by the sessions and tasks they link and the branches pull requests
-// are from. An app agent's join none by what they link, and a pull request
-// of its its branch alone, where no pull request newer is from it, an app
-// agent's or another's: one a session.
+// `session:<id>`, `task:<id>`) by the sessions and tasks they link and the
+// branches pull requests are from, each set with the agents marked on them.
 function artifactGroups({ pulls = [], commits = [], branches = [] }: Artifacts): Group[] {
   const parent = new Map<string, string>()
   const find = (key: string): string => {
@@ -178,8 +146,10 @@ function artifactGroups({ pulls = [], commits = [], branches = [] }: Artifacts):
   const mark = (key: string, agents: Agent[]) => { for (const agent of agents) agentsOf.set(key, new Set([...agentsOf.get(key) ?? [], agent])) }
   const linked = (key: string, signals: AgentSignals) => {
     find(key)
-    if (signals.agents.length === 0) for (const session of signals.sessions) join(key, `session:${session}`)
-    if (signals.agents.length === 0) for (const task of signals.tasks) join(key, `task:${task}`)
+    if (signals.agents.length === 0) {
+      for (const session of signals.sessions) join(key, `session:${session}`)
+      for (const task of signals.tasks) join(key, `task:${task}`)
+    }
     mark(key, signalAgents(signals))
   }
   const branchNames = new Set(branches.map(branch => branch.name))
@@ -271,13 +241,9 @@ function sessionOf({ agents, keys }: Group, { pulls, commits, issues, branches }
   }
 }
 
-// The sessions `pulls`, `commits`, `issues` and `branches` make, the most
-// recently updated first: each a set of them, joined by the sessions and
-// tasks they link and the branches pull requests are from, with the issues
-// a pull request closes or a branch is named for.
-// Artifacts no agent left marks on belong to none. Where pull requests
-// updated before `branchesSince` are yet to be read, a session of branches
-// alone older than that waits for them: its pull request may be among them.
+// The sessions the artifacts make, the most recently updated first. Where pull
+// requests updated before `branchesSince` are yet to be read, a session of
+// branches alone older than that waits: its pull request may be among them.
 export function agentSessions(artifacts: Artifacts, { branchesSince = null }: { branchesSince?: number | null } = {}): AgentSession[] {
   const lookups = {
     pulls: new Map((artifacts.pulls ?? []).map(pull => [pull.number, pull])),

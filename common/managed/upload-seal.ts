@@ -1,16 +1,10 @@
-// Managed uploads cross TLS-terminating proxies (Cloudflare, corporate
-// gateways) that would otherwise read report and bundle bytes in plaintext.
-// The server sends each session an X25519 public key; the browser seals every
-// upload to it with a fresh ephemeral key (X25519 → HKDF-SHA-256 →
-// AES-256-GCM), so the content key itself never crosses the proxy. Text is
-// gzipped before sealing; binary content is sealed as is.
+// Managed uploads cross TLS-terminating proxies that would otherwise read them:
+// the browser seals each to the session's X25519 key with a fresh ephemeral one
+// (X25519 → HKDF-SHA-256 → AES-256-GCM). Text is gzipped before sealing.
 //
-// Sealed body: version(1) | flags(1) | ephemeral public key(32), then the
-// payload in 1 MiB segments, each sealed under nonce = big-endian segment
-// index with the last byte marking the final segment. The header is the HKDF
-// salt, so altering it changes the key. Segments bound browser memory for
-// large bundles, and their nonces reject reordered, truncated or extended
-// bodies. Every upload derives its own key, so counter nonces never repeat.
+// Body: version(1) | flags(1) | ephemeral public key(32), the header also the
+// HKDF salt; then 1 MiB segments, nonce = big-endian index with the last byte
+// marking the final one, rejecting reordered, truncated or extended bodies.
 
 import { gunzipBytes } from '../gzip.js'
 import { encodeUtf8 } from '../utf8.js'

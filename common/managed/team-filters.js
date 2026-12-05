@@ -1,11 +1,8 @@
 import { SEVERITIES } from '@preventive/report'
 
-// A team's board can be linked filtered by repository and severity, the
-// two filters a link names: `/team/<slug>?repo=owner/name&severity=critical,high`,
-// as `filters: { repo, severities }`. The repository is the key the
-// Repository filter matches (ui/view/filters.js repoOfFinding); the
-// severities are SEVERITIES' names, in their order. Only on the team's own
-// page: a report's or a finding's link is about that instead.
+// A team's board linked filtered by repository and severity:
+// `/team/<slug>?repo=owner/name&severity=critical,high`, as `filters: { repo, severities }`.
+// The repository is the key ui/view/filters.js repoOfFinding matches.
 const isRepoFilter = repo => typeof repo === 'string' && repo.length > 0 && repo.length <= 256 && !/[\p{Cc}]/u.test(repo)
 
 export function filtersOf(params) {

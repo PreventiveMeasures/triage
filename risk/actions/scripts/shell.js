@@ -12,10 +12,8 @@ const SHELL = new RegExp(String.raw`^(?:.*[\/\\])?${SHELLS}(?:\.exe)?$`, 'iu')
 // pipe, `&&` or `||` the next line goes on from), and the line it starts
 // on, counting from 0.
 export function scriptLines(script) {
-  // An expression (`${{ … }}`), which GitHub writes in before the shell reads
-  // the script, read as a variable is: a value unknown here, each line it
-  // spans past its first continuing the one it is on; a `}}` in one of its
-  // strings (`format('{{0}}')`) not its end.
+  // GitHub substitutes `${{ … }}` before the shell reads the script: read it
+  // as a variable, its lines continuing its first; a `}}` in a string isn't its end.
   const lines = script.replaceAll(/\$\{\{(?:'[^']*'|[^'])*?\}\}/gu, expression => `$EXPRESSION${' \\\n'.repeat(expression.split('\n').length - 1)}`).split('\n')
   const joined = []
   for (let at = 0; at < lines.length; at++) {
@@ -93,10 +91,9 @@ function closing(text, from) {
   return text.length
 }
 
-// A line's commands, each `{ argv, env, piped, out, nested }`, `env` the
-// settings it runs with, `piped` where a pipe feeds it, `out` the file it writes its output to and `nested` its
-// command substitutions' text, to read as lines of their own; and those of
-// none of them (`nested`).
+// A line's commands, each `{ argv, env, piped, out, nested }`: `piped` where a
+// pipe feeds it, `out` the file it writes to, `nested` its command substitutions'
+// text to read as lines of their own; and those of no command (`nested`).
 function commandsOf(text) {
   const commands = []
   let nested = [], piped = false, quote = null, start = 0
@@ -138,11 +135,9 @@ function shellLine([program, ...words]) {
 // written where a variable, `~`, `-` or an absolute path names it.
 export const pathFrom = (dir, to) => /^[$~/-]/u.test(to) ? to : resolved(dir ? dir.split('/') : [], to)?.join('/') ?? [dir, to].filter(Boolean).join('/')
 
-// Each command of a script, in the order they run (`order`): its `line` from
-// 0, the directory the `cd`s before it moved to (`dir`, by pathFrom), and
-// `pipedTo`, the commands its output is piped through; a command
-// substitution's before its command's, a shell's command line's (`sh -c`)
-// after it.
+// Each command of a script in the order they run (`order`), with its `line`,
+// the directory earlier `cd`s moved to (`dir`), and `pipedTo`. A substitution's
+// commands come before its command's, a shell's command line's (`sh -c`) after.
 export function scriptCommands(script) {
   const found = []
   let dir = '', read = 0

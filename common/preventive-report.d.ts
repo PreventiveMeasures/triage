@@ -1,12 +1,8 @@
-// Type declarations for `@preventive/report`, for the TypeScript consumers in
-// this repository (server-managed/, common/managed/). The published package
-// ships no types, so they are declared here — hand-written and deliberately
-// partial: only the surface a TS file imports is declared.
+// `@preventive/report` ships no types: deliberately partial, only the
+// surface a TS file here imports.
 
 declare module '@preventive/report' {
-  // Recognise, flatten, and give every finding an id — the whole read path in
-  // one call. `findings` are the parser's own objects; null when nothing
-  // recognises the text.
+  // `findings` are the parser's own objects; null when nothing recognises the text.
   export function loadFindings(content: string): Promise<{ format: string, data: unknown, findings: unknown[] } | null>
   export function readReport(content: string): { data: any, format: string | null, reason: string | null }
   export function reportRepoGithub(data: any): string | null

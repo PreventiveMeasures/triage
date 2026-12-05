@@ -31,7 +31,7 @@ function partsOf(path) {
 
 const hasExpression = text => /\$\{\{/u.test(text)
 const OWN_REPOSITORY = /^\$\{\{\s*github\.repository\s*\}\}$/u
-const inputText = value => value === undefined || value === null ? '' : String(value).trim()
+const inputText = value => value == null ? '' : String(value).trim()
 
 // A checkout's ref as a reference names it: a commit in either case; HEAD,
 // the default branch, for none; `refs/heads/…` and `refs/tags/…`, a branch
@@ -45,11 +45,9 @@ function checkoutRef(written) {
   return /^refs\//iu.test(written) ? { ref: written } : { ref: written, branchFirst: true }
 }
 
-// What a step checks out (actions/checkout) and where (`at`, the path's
-// parts): the repository's own (`own`); another's `repository` at its ref
-// (checkoutRef), with the comment its ref's line ends with; or, where an
-// expression names which, `unknown`. Null for no checkout, or one to a
-// path an expression names.
+// What a step checks out (actions/checkout) and where (`at`): the repository's
+// own (`own`), another's `repository` at its ref, or `unknown` where an
+// expression names which. Null for none, or one to a path an expression names.
 function checkoutOf(file, step, uses) {
   if (uses?.kind !== 'action' || uses.repo.toLowerCase() !== 'actions/checkout') return null
   const inputs = isMap(step.with) ? step.with : {}
@@ -65,17 +63,15 @@ function checkoutOf(file, step, uses) {
 // A step's condition: null where it always runs (none, or true), false
 // where it never does, else its expression's text.
 function conditionOf(step) {
-  if (step.if === undefined || step.if === null || step.if === true) return null
+  if (step.if == null || step.if === true) return null
   const text = step.if === false ? 'false' : String(step.if).trim().replace(/^\$\{\{([^]*)\}\}$/u, '$1').trim()
   if (text === '' || text === 'true') return null
   return text === 'false' ? false : text
 }
 
-// A step's `./` action, where a checkout before it in its job is at its
-// path, the latest's that runs whenever the step does (none's condition,
-// or the step's own): another repository's, as a `uses:` naming it at its
-// ref; the repository's own, from the path it is checked out to; as
-// written where an expression names which.
+// A step's `./` action as the latest checkout at its path that runs whenever
+// the step does has it: another repository's, as a `uses:` naming it at its
+// ref, or the repository's own from that path; as written where unknown.
 function checkedOut(uses, checkouts, when) {
   if (uses?.kind !== 'local' || uses.self) return uses
   const dir = partsOf(uses.path)

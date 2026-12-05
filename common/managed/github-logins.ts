@@ -1,10 +1,5 @@
-// The GitHub accounts an answer about a repository's activity names (its
-// commits', issues', pull requests', agents' and pulse's): as an author, one
-// who merged or a contributor, by login, and by the account's numeric id
-// where the answer names it beside the login. The server resolves them to the
-// app's users and agents (server-managed/github-users.ts), and the client
-// keeps those it answered with in place of what it held for them
-// (ui/view/github-users.js).
+// The GitHub accounts an answer about a repository's activity names, by login
+// and by numeric id where named beside it, for resolving to the app's users and agents.
 import { oneAgent } from './github-agents.ts'
 
 // Where answers name a login, each with where the account's id is named
@@ -14,12 +9,9 @@ const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}(?:\[bot\])?$/u
 const MAX_DEPTH = 8
 const accountId = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
 
-// The logins `answer` names, each once, with the numeric id of the account
-// named beside them (null where none is, or where those named are all one
-// agent's, oneAgent); `ambiguous` where a login, GitHub matching logins
-// regardless of case, is named beside more than one: by an account GitHub
-// named by it once, as what was kept of the history says, and one it names by
-// it now, which is no telling whose each is.
+// The logins `answer` names, each once, with the account id named beside them
+// (null where none is or all are one agent's); `ambiguous` where a login, case
+// aside, is named beside more than one, as after an account was renamed.
 export function namedAccounts(answer: unknown): Map<string, number | 'ambiguous' | null> {
   const named = new Map<string, Set<number>>()
   collect(answer, named, 0)

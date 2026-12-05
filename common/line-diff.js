@@ -41,16 +41,9 @@ export function indentHiddenBlocks(before, after) {
   return hidesMixedWhitespace(before, after, blocks) ? changeBlocks(before, after) : blocks
 }
 
-// Two printed copies as Compare draws their diff, `{ before, after }`: each
-// without those of its blank lines that are its layout alone (`blankBefore`,
-// `blankAfter`, their numbers: @preventive/compare layoutBlankLines) that the
-// other has none of there. The copies without any are diffed: a blank line
-// stays between two lines that diff leaves alike, where both sides have one
-// there (as many as the side with fewer), and between two lines of one change
-// on its side; one beside a change, or that one side alone has, goes. A
-// printer keeps one wherever the file it printed has one, so blank lines alone
-// then change nothing; and each side drawn is its copy but for blank lines its
-// layout alone holds, those kept drawn empty. A side with no numbers is ''.
+// Two printed copies as Compare draws their diff: a layout-only blank line
+// (`blankBefore`, `blankAfter`) stays where both sides have one between alike
+// lines, or within one change; one beside a change, or on one side alone, goes.
 export function withSharedBlankLines(before, after, blankBefore, blankAfter) {
   if (blankBefore.length === 0 && blankAfter.length === 0) return { before, after }
   const [a, b] = [[before, blankBefore], [after, blankAfter]].map(([text, blank]) => {
@@ -87,13 +80,9 @@ export function withSharedBlankLines(before, after, blankBefore, blankAfter) {
   return { before: drawn(a, keptA, before), after: drawn(b, keptB, after) }
 }
 
-// A file that changed in types alone but for what runs (type-only.js
-// typeProof), its types set aside: `before` and `after` the texts of each
-// side's lines that run (`runs`, `otherRuns`, `[from, to)` each), diffed in
-// place of the files' (`whole`); `lineOf` each of their lines' line in its file, and
-// `lines` the file's count, for diffRows to show where the types stand. False
-// where what runs reads alike on both sides, its types alone changed; else
-// null where that would hide no change.
+// A file's lines that run (`runs`, `otherRuns`), to diff in place of the whole
+// file with its types set aside; `lineOf` maps them back. False where what runs
+// reads alike on both sides; null where setting types aside would hide nothing.
 export function typeFolds(before, after, { runs, otherRuns }) {
   const side = (text, ranges) => {
     const lineOf = [], lines = textLines(text)
@@ -161,13 +150,9 @@ const lineEnds = text => {
 }
 export const isLargeDiff = (before, after) => before.length + after.length > LARGE_CHARS || lineEnds(before) + lineEnds(after) > LARGE_LINES
 
-// Whether `blocks` take `before`'s lines to `after`'s: each in order and apart
-// from the last, within both texts, and every line between them alike on both
-// sides (alike but for how much whitespace they have where `ignoreWhitespace`,
-// as diff -b has them, or for their indentation where it is `leading`), the
-// last line in a block where a newline was added or
-// dropped after it, so that a diff drawn from them hides no change. A check on
-// what changeBlocks found, or on one found apart from the texts drawn.
+// Whether `blocks` take `before`'s lines to `after`'s: in order, within both
+// texts, and every line between them alike (as `ignoreWhitespace` reads them),
+// so that a diff drawn from them hides no change.
 export function blocksHold(before, after, blocks, ignoreWhitespace = false) {
   if (!Array.isArray(blocks)) return false
   const a = textLines(before), b = textLines(after)

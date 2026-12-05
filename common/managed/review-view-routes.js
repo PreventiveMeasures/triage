@@ -1,8 +1,5 @@
-// How a review's diff is drawn, as its URL names it past what it reviews
-// (routes.js): changes hidden, `hide=whitespace,type-only` (`hideWhitespace`,
-// `hideTypes`), and pretty-printing, `pretty=on`, or for JSON `folded`
-// (`pretty`, as state.bundleSourcePretty has it: `indented` or `folded`).
-// Each setting by its name in the URL and its route field.
+// How a review's diff is drawn, as its URL names it: `hide=whitespace,type-only`
+// and `pretty=on|folded`. Each setting by its name in the URL and its route field.
 const HIDES = [['whitespace', 'hideWhitespace'], ['type-only', 'hideTypes']]
 const PRETTY = [['on', 'indented'], ['folded', 'folded']]
 
@@ -13,8 +10,7 @@ export function reviewViewQuery(route) {
   return [...hide.length > 0 ? [`hide=${hide.join(',')}`] : [], ...pretty ? [`pretty=${pretty}`] : []]
 }
 
-// The route fields a review URL's `search` names, each `hide` read. A
-// setting it doesn't know is left out, not the link refused: it changes how
+// A setting it doesn't know is left out, not the link refused: it changes how
 // the review is drawn, never what is reviewed.
 export function reviewViewOf(search) {
   const hide = new Set(search.getAll('hide').flatMap(names => names.split(',')))

@@ -70,8 +70,7 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
       else union(first, index)
     }
   }
-  // Explicit hints are retained for callers supplying already-deduplicated rows.
-  // Normal report loading no longer needs them: all original rows are retained.
+  // Explicit hints, for callers supplying already-deduplicated rows.
   for (const merge of merges) {
     let first = null
     for (const id of merge) {
@@ -93,11 +92,8 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
     const ids = original.map((f) => f.id).filter(Boolean)
     if (component.length === 1 && new Set(ids).size === ids.length && merges.length === 0) {
       const app = reports.length > 1 && original.find((f) => f.isApp)
-      if (app) {
-        const group = [...original]
-        group.workspaceKey = app.id ?? String(app._id)
-        groups.push(...splitOutput(component, group, showRevalidation, upstreamOnly))
-      } else groups.push(...splitOutput(component, original, showRevalidation, upstreamOnly))
+      const group = app ? Object.assign([...original], { workspaceKey: app.id ?? String(app._id) }) : original
+      groups.push(...splitOutput(component, group, showRevalidation, upstreamOnly))
       continue
     }
     const rowConflicts = new Map()

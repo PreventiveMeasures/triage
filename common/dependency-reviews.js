@@ -9,6 +9,7 @@ export const REVIEW_VERDICTS = {
   'request-changes': 'Request changes',
   reject: 'Reject',
 }
+const VERDICTS = Object.keys(REVIEW_VERDICTS)
 
 // Keep non-text files in the diff and its denominator. Verdicts for them are
 // disabled for now, including when either side of a change is non-text.
@@ -20,10 +21,9 @@ export function isReviewableFile(before, after) {
 // Publication saves all changed paths and their non-text subset. Null means
 // an older snapshot without type evidence: it cannot certify full coverage.
 export function summarizeReview(entries, files, nonTextFiles = []) {
-  const verdicts = Object.keys(REVIEW_VERDICTS)
   const excluded = new Set(nonTextFiles ?? [])
-  const checks = entries.filter(entry => nonTextFiles !== null && !excluded.has(entry.file) && verdicts.includes(entry.status))
-  const verdictLimit = verdicts.findLast(verdict => checks.some(entry => entry.status === verdict)) ?? 'accept'
+  const checks = entries.filter(entry => nonTextFiles !== null && !excluded.has(entry.file) && VERDICTS.includes(entry.status))
+  const verdictLimit = VERDICTS.findLast(verdict => checks.some(entry => entry.status === verdict)) ?? 'accept'
   if (files === null) return { coverage: null, checkedFiles: null, totalFiles: null, verdictLimit }
   const checked = new Set(checks.map(entry => entry.file))
   const checkedFiles = files.filter(file => checked.has(file)).length
@@ -31,8 +31,7 @@ export function summarizeReview(entries, files, nonTextFiles = []) {
 }
 
 export function allowedReviewVerdicts(entries, limit = 'accept') {
-  const verdicts = Object.keys(REVIEW_VERDICTS)
-  return verdicts.slice(Math.max(verdicts.indexOf(limit), verdicts.indexOf(summarizeReview(entries, null).verdictLimit)))
+  return VERDICTS.slice(Math.max(VERDICTS.indexOf(limit), VERDICTS.indexOf(summarizeReview(entries, null).verdictLimit)))
 }
 
 // npm's security placeholder, identified by its provenance as well as its name.
@@ -58,7 +57,7 @@ export function npmReviewVerdictLimit(npm, advisoryList, socket, risk) {
 export function needsPackageJsonReview(entries, files, nonTextFiles = []) {
   return summarizeReview(entries, files, nonTextFiles).coverage === 'partial'
     && (nonTextFiles === null || nonTextFiles.includes('package.json')
-      || !entries.some(entry => entry.file === 'package.json' && Object.keys(REVIEW_VERDICTS).includes(entry.status)))
+      || !entries.some(entry => entry.file === 'package.json' && VERDICTS.includes(entry.status)))
 }
 
 export function parseReviewNotes(comment) {

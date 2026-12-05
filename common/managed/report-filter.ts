@@ -83,7 +83,8 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   if (!key) return data
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.
-  const reportRepo = reportRepoGithub({ repo: repo === undefined ? report['repo'] : repo })
+  const assigned = repo === undefined ? report['repo'] : repo
+  const reportRepo = reportRepoGithub({ repo: assigned })
   const read = (original: unknown) => {
     const finding = projectFinding(original, report)
     return finding && dropForeignRepo(finding, reportRepo)
@@ -99,7 +100,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
     if (github) githubOrgs.add(github)
     if (npm) npmScopes.add(npm)
   }
-  addOrgs({ ...report, repo: repo === undefined ? report['repo'] : repo })
+  addOrgs({ ...report, repo: assigned })
   for (const finding of groups.flat()) {
     if (finding['isApp'] !== true && !isDependency(finding)) addOrgs(finding)
   }

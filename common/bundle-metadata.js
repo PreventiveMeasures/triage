@@ -6,20 +6,10 @@ import { utf8ByteLength } from './utf8.js'
 import { bundleFileSizes, bundleSourcesAsMap, bundleUnsizedFiles } from './bundle-sources.js'
 import { bundleSourcemapEdges, parseSourcemap, sourcemapEntries } from './bundle-sourcemap.js'
 
-// Version 2 sizes every file by its bytes, resources included. A version 1
-// index sized by what the source map held when it was written: before the
-// map asked each entry's format, that took a directory capture for a file
-// and a base64 resource for its spelling; after, it left every resource
-// out. Either way its sizes are not file sizes, so it is read for its
-// hashes alone and rebuilt on open.
-// Version 3 also retains the bundle's repository and package origin metadata.
-// Version 4 retains dependency repositories as well.
-// Version 5 counts lines of code, leaving blank lines out.
-// Version 6 reads a sourcemap whole (bundle-sourcemap.js): an index map's
-// files too, each once, keyed with `sourceRoot` in front, and the edges
-// between them.
+// Version 2 sizes every file by its bytes (a version 1 index's sizes aren't,
+// so it is read for its hashes alone); 3 adds repository and package origins,
+// 4 dependency repositories, 5 lines of code, 6 a sourcemap read whole with its edges.
 export const BUNDLE_METADATA_VERSION = 6
-const INDEX_VERSION = BUNDLE_METADATA_VERSION
 const hashJobs = new WeakMap()
 const SOURCE_TABS = new Set(['terminal', 'code', 'search', 'compare'])
 
@@ -50,15 +40,9 @@ export function computeBundleFileHashes(details) {
   return job
 }
 
-// Count lines of code: lines with anything but whitespace on them, comments
-// included for now, split at \r\n, \r or \n. Each such line is counted at
-// its first non-whitespace character, its rest passed over to the next line
-// break: no match runs a line's length, which past some 9 million characters
-// (a bundled payload's one line, as Shai-Hulud's 10 MB bun_environment.js)
-// overflows the stack a Unicode regular expression backtracks with in a
-// string holding any character past U+00FF.
-// The source map intentionally excludes non-text resources, so a null entry
-// remains the metadata marker for images, fonts, and other binary payloads.
+// Lines with anything but whitespace on them. Each is counted at its first
+// non-whitespace character and skipped to the next line break: a match running
+// a 9M+ character line would overflow a Unicode regexp's backtracking stack.
 export function bundleSourceLineCount(content) {
   if (typeof content !== 'string') return 0
   const code = /\S/gu, end = /[\r\n]/gu
@@ -72,10 +56,7 @@ export function bundleSourceLineCount(content) {
   return lines
 }
 
-// Each source's lines of code, by path: the index's where `details` has them,
-// else counted once and kept on it. `bundleSourcesAsMap` holds only textual
-// sources: Stasis resources (images, fonts, and other binary payloads) have
-// no lines, so they cannot distort the language shares.
+// Each textual source's lines of code, by path, counted once and kept on `details`.
 export function bundleLineCounts(details) {
   return details.lineCounts ??= new Map([...bundleSourcesAsMap(details)].map(([path, content]) => [path, bundleSourceLineCount(content)]))
 }
@@ -94,7 +75,7 @@ export async function createBundleMetadata(details) {
   const hashes = await computeBundleFileHashes(details)
   const sizes = bundleFileSizes(details)
   const sourceLines = bundleLineCounts(details)
-  const result = { version: INDEX_VERSION, integrity: details.integrity, kind: details.kind, size: details.size, codeStats: bundleCodeStats(sourceLines, sizes),
+  const result = { version: BUNDLE_METADATA_VERSION, integrity: details.integrity, kind: details.kind, size: details.size, codeStats: bundleCodeStats(sourceLines, sizes),
     files: [...sizes].map(([path, size]) => [path, size, hashes.get(path) ?? null, sourceLines.get(path) ?? null]) }
   const unsized = bundleUnsizedFiles(details)
   if (unsized.size > 0) result.unsized = [...unsized]
@@ -102,9 +83,8 @@ export async function createBundleMetadata(details) {
     const { version, file, sourceRoot, names } = details.json
     const entries = sourcemapEntries(details)
     result.json = { version, file, sourceRoot, sources: entries.map(([path]) => path) }
-    // A map's arrays as written can repeat a path with different/absent
-    // content. Keep the Overview's positional inventory, alongside the
-    // path-keyed graph index.
+    // A map's arrays can repeat a path with different/absent content: keep the
+    // Overview's positional inventory beside the path-keyed index.
     result.sourceSizes = entries.map(([, content]) => typeof content === 'string' ? utf8ByteLength(content) : null)
     result.namesCount = details.namesCount ?? names?.length ?? null
     // `[from, to]` or `[from, to, specifier]`, `from` and `to` rows of `files`.
@@ -151,9 +131,9 @@ export function createBundleSummary(details, metadata) {
 // answer report lookups, but an open rebuilds it for current sizes, line
 // counts and origin metadata.
 export function parseBundleMetadata(data, integrity) {
-  if (![1, 2, 3, 4, 5, INDEX_VERSION].includes(data?.version) || data.integrity !== integrity || !['stasis', 'sourcemap'].includes(data.kind)
+  if (![1, 2, 3, 4, 5, BUNDLE_METADATA_VERSION].includes(data?.version) || data.integrity !== integrity || !['stasis', 'sourcemap'].includes(data.kind)
       || !Number.isSafeInteger(data.size) || data.size < 0 || !Array.isArray(data.files)) throw new Error('Invalid bundle metadata')
-  const stale = data.version !== INDEX_VERSION
+  const stale = data.version !== BUNDLE_METADATA_VERSION
   const legacySizes = data.version === 1
   const fileHashes = new Map(), fileSizes = new Map(), lineCounts = new Map()
   for (const row of data.files) {
@@ -163,10 +143,10 @@ export function parseBundleMetadata(data, integrity) {
     if (typeof path !== 'string' || fileSizes.has(path) || (size !== null && (!Number.isSafeInteger(size) || size < 0))
         || (hash !== null && (typeof hash !== 'string' || !FILE_HASH.test(hash)))
         || (size === null && hash !== null) || (legacySizes && size !== null && hash === null)
-        || (lines !== undefined && lines !== null && (!Number.isSafeInteger(lines) || lines < 0))) throw new Error('Invalid bundle metadata file')
+        || (lines != null && (!Number.isSafeInteger(lines) || lines < 0))) throw new Error('Invalid bundle metadata file')
     fileSizes.set(path, size)
     if (hash !== null) fileHashes.set(path, hash)
-    if (lines !== undefined && lines !== null) lineCounts.set(path, lines)
+    if (lines != null) lineCounts.set(path, lines)
   }
   // Only a sizeless row can name a mounted file with no size, and only once.
   const unsized = new Set(data.unsized ?? [])
@@ -186,7 +166,7 @@ export function parseBundleMetadata(data, integrity) {
     }
     if ([...unsized].some((path) => formats.get(path) !== 'resource:base64')) throw new Error('Invalid bundle metadata inventory')
   } else {
-    if (!data.json || typeof data.json !== 'object' || ![null, undefined].includes(data.namesCount) && (!Number.isSafeInteger(data.namesCount) || data.namesCount < 0)) throw new Error('Invalid sourcemap metadata')
+    if (!data.json || typeof data.json !== 'object' || data.namesCount != null && (!Number.isSafeInteger(data.namesCount) || data.namesCount < 0)) throw new Error('Invalid sourcemap metadata')
     if (!Array.isArray(data.json.sources) || data.json.sources.some((path) => !fileSizes.has(path))
         || !Array.isArray(data.sourceSizes) || data.sourceSizes.length !== data.json.sources.length
         || data.sourceSizes.some((size) => size !== null && (!Number.isSafeInteger(size) || size < 0))

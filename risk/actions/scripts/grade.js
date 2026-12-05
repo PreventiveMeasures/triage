@@ -89,11 +89,9 @@ const fileLine = (run, line) => run.start === null ? run.line : run.start + line
 // null for anywhere.
 export const within = (dir, directory) => dir === null || dir === '' || directory === dir || directory.startsWith(`${dir}/`)
 
-// Every finding of a `run` script (workflow.js runOf); `context`'s
-// `locked(name, dir)` whether a lockfile there locks it (`dev` where
-// devDependencies alone need it), `installed(dev, dir)` whether an install
-// ran before that installs such a package there, `dir` a path from the
-// step's directory, as a `cd` moves to.
+// Every finding of a `run` script (workflow.js runOf). `context.locked(name, dir)`
+// tells whether a lockfile there locks it (`dev` for devDependencies alone), and
+// `installed(dev, dir)` whether an earlier install puts such a package there.
 export function scriptFindings(run, context) {
   const findings = []
   // An install earlier in the script counts as one in a step before.

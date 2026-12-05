@@ -1,44 +1,7 @@
-// Agents by their own GitHub accounts, where a repository's activity names
-// them: each its name, and how the app draws it, by its mark, as the Agents
-// tab does (ui/view/provider-icons.js), or by its avatar, which
-// /api/avatar/<avatar> serves; its accounts, each by the logins GitHub's REST and GraphQL APIs
-// name it by and its numeric id where known, which GitHub never gives
-// another; and the names its commits carry where GitHub names no account for
-// them. Claude Code's commits are authored as Claude <noreply@anthropic.com>,
-// which GitHub names `claude`; the Claude GitHub App's as `claude[bot]`.
-// Codex's GitHub connector's are its own; Codex otherwise commits as whoever
-// ran it, and those commits are theirs, with a
-// `Co-authored-by: Codex <codex@openai.com>` trailer, an address GitHub
-// names someone else's account for, so Codex is known by the address, not
-// that account. Copilot's coding agent authors its commits as its account,
-// Copilot; Copilot's code review reviews as another, its bot, which GitHub
-// names Copilot as well where it is asked to review and in its threads, and
-// `copilot-pull-request-reviewer` (`[bot]` to GitHub's REST API) on its
-// reviews, the accounts' ids telling the two apart: a login may so be more
-// than one account's. Dependabot, its GitHub App, as its bot,
-// `dependabot` to GitHub's GraphQL API, `dependabot[bot]` to its REST API and
-// in its address. GitHub's Agentic Workflows (gh-aw) post, and approve or
-// review pull requests, as GitHub Actions' bot, `github-actions` (41898282,
-// `[bot]` to the REST API), its mark the GitHub Actions App's avatar; other
-// workflows the bot runs are as much its own, and the commits workflows make
-// as the names they are commonly given, `github-actions` and `GitHub Action`,
-// GitHub naming no account for their addresses. Neo, its GitHub App (3115942),
-// as its account (274065190) and its App's bot (268952163), each known by
-// its id alone, whatever GitHub names it, and drawn by its App's avatar,
-// wherever either or its fingerprint names it. Cursor's agents commit as whoever ran them, with a
-// `Co-authored-by: Cursor Agent <cursoragent@cursor.com>` trailer; the app
-// has no mark of Cursor's, and draws it by its name's letter. Each by the
-// addresses (`emails`) its commits name it by, as author or co-author.
-//
-// Those the Agents tab tells beside Claude and Codex (whose sessions and
-// tasks it tells them by, common/managed/agent-tasks.ts), the server's app
-// agents (server-managed/app-agents.ts APP_AGENTS), by their branches'
-// prefix (`prefix`), the accounts their work is authored by, and the
-// fingerprint (`fingerprint`) they leave as a line of their pull
-// requests' bodies and their commits' messages, where they leave one:
-// Neo's, on `neo/` branches; Copilot's coding agent's, on `copilot/`;
-// Dependabot's, on `dependabot/<ecosystem>/…`. Their work may carry
-// Claude's or Codex's marks too, those its tools.
+// Agents by their GitHub accounts (ids where known: a login can be several
+// accounts', as Copilot's is), the names their commits carry where GitHub names
+// no account, and the addresses they co-author by (Codex and Cursor commit as their user).
+// `prefix` and `fingerprint` tell an app agent's branches and pull requests.
 export interface GithubAgentAccount { id?: number; logins: readonly string[] }
 export interface GithubAgent { name: string; mark?: 'anthropic' | 'openai' | 'github-copilot'; avatar?: string; accounts: readonly GithubAgentAccount[]; names: readonly string[]
   emails?: readonly string[]; prefix?: string; fingerprint?: string }
@@ -77,13 +40,9 @@ const byEmail = new Map(agents.flatMap(([agent, { emails = [] }]) => emails.map(
 // case; null for anyone else's.
 export const emailAgent = (email: unknown): GithubAgentId | null => typeof email === 'string' ? byEmail.get(email.trim().toLowerCase()) ?? null : null
 
-// The agent an author is: by their login, GitHub matching logins regardless
-// of case, their account's id the agent's where both are known, so another
-// account GitHub names by the same login (a user's, the bot's GraphQL login
-// may be) is not; an account known by its id alone, by that, whatever its
-// login; for an author GitHub names no account for, by the name they carry.
-// Null for anyone else: a human's account is theirs, whatever their commits
-// name them.
+// The agent an author is: by login (case aside), its id the agent's where both
+// are known, as another account can share the login; by id alone where that is
+// how it is known; else by the name their commits carry. Null for anyone else.
 export function githubAgent(login: string | null, account: number | null = null, name: string | null = null): GithubAgentId | null {
   if (typeof login !== 'string') return typeof name === 'string' ? byName.get(name.trim().toLowerCase()) ?? null : null
   const known = byLogin.get(login.toLowerCase())
@@ -99,16 +58,10 @@ export function oneAgent(login: string, ids: Iterable<number>): boolean {
   return theirs.size === 1 && !theirs.has(null)
 }
 
-// The accounts agents work as, a person's to GitHub, as the app is told of
-// them, each by its id and logins: the pull requests they open and the
-// commits they push to a branch directly are agents' (the Pulse's,
-// server-managed/repository-pulls.ts readPulls, repository-pulse.ts
-// commitStats), whatever their branches and labels, the rest of what they do
-// theirs. Christopher Turing's.
+// Persons' accounts agents work as: the pull requests they open and commits they
+// push directly count as agents', the rest of what they do as theirs.
 export const AGENT_OPERATED = [{ id: 188797125, logins: ['ChristopherTuring'] }] as const satisfies readonly GithubAgentAccount[]
 
-// Whether an author is an account agents work as (AGENT_OPERATED): by its id
-// where GitHub gives it, whatever it is renamed to, else by its login,
-// regardless of case.
+// By id where GitHub gives it, whatever it is renamed to, else by login.
 export const agentOperated = (login: string | null, id: number | null = null): boolean => AGENT_OPERATED.some(account => id === null
   ? typeof login === 'string' && account.logins.some(name => name.toLowerCase() === login.toLowerCase()) : account.id === id)
