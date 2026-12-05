@@ -1,8 +1,6 @@
-/* A team's organization avatar (ui/view/team-icon.js) over its default icon,
-   which shows only where the avatar fails to load. The frame takes the
-   default icon's size; a surface may let the avatar bleed past it
-   (--team-avatar-bleed) and round it (--team-avatar-radius). Global for the
-   landing's light DOM, and inlined by the sidebar and Manage → Teams. */
+/* A team's organization avatar over its default icon, which shows only where
+   the avatar fails to load. A surface may let the avatar bleed past the frame
+   (--team-avatar-bleed) and round it (--team-avatar-radius). */
 .team-avatar-frame {
   --bleed: var(--team-avatar-bleed, 0%);
 

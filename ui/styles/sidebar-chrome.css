@@ -1,6 +1,5 @@
-/* The shared light-DOM tooltip (view/tooltip.js), appended to <body> so it
-   escapes `overflow: hidden`; `[data-tooltip]` drives the text. An instant
-   in-app stand-in for `title=`. */
+/* The shared tooltip (view/tooltip.js), appended to <body> so it escapes
+   `overflow: hidden`. */
 #styled-tooltip {
   position: fixed;
   /* A popover: undo the UA's centering so the inline top / left apply. */
@@ -30,7 +29,6 @@
   &.visible { opacity: 1; }
 }
 
-/* Compact detail tooltips retain the muted reference style of issue/PR previews. */
 #styled-tooltip:has(.tooltip-repo, .tooltip-bundle, .tooltip-package, .tooltip-commit-details) {
   padding: 7px;
   line-height: 1.4;
@@ -54,7 +52,6 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
-/* Text led by a built-in icon (`data-tooltip-icon`), as a commit link's hash. */
 #styled-tooltip .tooltip-text {
   display: inline-flex;
   align-items: baseline;
@@ -103,9 +100,6 @@
   font: 12px/1.4 system-ui, sans-serif;
   white-space: normal;
 }
-/* Counts told apart (`tooltipContent`): a line each, its count aligned to
-   the right before what it counts, the slash of one of a total a little
-   apart; and notes beneath. */
 #styled-tooltip .tooltip-counts { display: grid; grid-template-columns: max-content max-content; gap: .1rem .5em; }
 #styled-tooltip .tooltip-count { font-variant-numeric: tabular-nums; text-align: right; }
 #styled-tooltip .tooltip-count-of, #styled-tooltip .tooltip-counts-note { color: var(--muted); }
@@ -134,13 +128,11 @@
 body.theme-light #styled-tooltip { background: rgb(246 248 250 / .96); }
 body.theme-paper #styled-tooltip { background: var(--surface); }
 
-/* W95 — Windows 95's tooltip: pale yellow, a black hairline, no shadow. */
 body.theme-w95 #styled-tooltip {
   background: var(--w95-tooltip);
   border-color: #000;
   box-shadow: none;
 }
 
-/* Pink fills from its surface palette, at .96 alpha as light does, legible
-   over any backdrop. */
+/* At .96 alpha as light's, legible over any backdrop. */
 body.theme-pink #styled-tooltip { background: rgb(255 224 240 / .96); }

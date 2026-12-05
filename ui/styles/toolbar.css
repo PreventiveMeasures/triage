@@ -1,5 +1,3 @@
-/* The toolbar's standalone 30px controls: the analyzer picker, the
-   confidence filter, the export button. */
 .toolbar .analyzer-btn,
 .toolbar conf-filter,
 .toolbar-export-btn {
@@ -24,9 +22,8 @@
     &:focus { border-color: var(--accent); outline: none; }
   }
 
-  /* The sort select reads as a button: its value is the label. Native select
-     arrows differ wildly across browsers, so the chrome is stripped and the
-     host draws a chevron (below); `min-width` keeps a longer value from
+  /* Native select arrows differ wildly across browsers, so the chrome is stripped
+     and the host draws a chevron (below); `min-width` keeps a longer value from
      shifting its neighbor. */
   & select.sort-select {
     padding: .3rem 1.7rem .3rem .55rem;
@@ -57,8 +54,6 @@
 
   & repo-filter { display: inline-block; min-width: 0; max-width: 100%; }
 
-  /* Analyzer / model filter: a trigger pill with a popover panel
-     (view/analyzer-select.js), chrome as the sort select's. */
   & analyzer-select {
     position: relative;
     display: inline-block;
@@ -72,7 +67,6 @@
 
     &:hover { border-color: var(--accent); }
     &:focus-visible { border-color: var(--accent); outline: none; }
-    /* Accent when any analyzer / model filter applies. */
     &.active { color: var(--accent); }
 
     & .analyzer-btn-label {
@@ -100,8 +94,6 @@
     & .dash { color: var(--muted); margin: 0 .15rem; }
   }
 
-  /* Confidence filter: a bordered shell around the label, the dual-thumb
-     slider and the `low – high` read-out; the host is the layout container. */
   & conf-filter {
     position: relative;
     padding: 0 .55rem;
@@ -182,8 +174,6 @@
         white-space: nowrap;
         cursor: default;
 
-        /* Every mode wears the chip, the default included: green in, red out,
-           yellow for the narrowed rows alone (the partial stamp's yellow). */
         --chip: var(--muted);
         color: var(--chip);
         border: 1px solid rgb(from var(--chip) r g b / .45);
@@ -208,9 +198,8 @@
   & .result-count { color: var(--muted); margin-left: auto; }
 }
 
-/* Analyzer / model panel: a native popover (top layer, unclipped), a column
-   per dimension. `inset: auto; margin: 0` undo the UA's centering so the
-   component's fixed coordinates apply (as `.triage-menu`, finding-row.css). */
+/* A native popover: `inset: auto; margin: 0` undo the UA's centering so the
+   component's fixed coordinates apply. */
 .analyzer-menu[popover] {
   position: fixed;
   inset: auto;
@@ -231,8 +220,6 @@
 .analyzer-menu[popover]:not(:popover-open) { display: none; }
 .analyzer-menu[popover]:popover-open { display: flex; }
 .analyzer-menu-sep { border-left: 1px solid var(--border); }
-/* Up to three columns: on a narrow screen they share the width, labels
-   ellipsized. */
 @media (width <= 36rem) {
   .analyzer-menu-col { min-width: 0; flex: 1 1 0; }
 }
@@ -281,9 +268,8 @@
   }
 }
 
-/* Export button at the end of the first row. The host is `display:
-   contents` so the button is the flex item: where it renders nothing (graph,
-   kanban) no gap is left behind. */
+/* The host is `display: contents` so the button is the flex item: where it
+   renders nothing (graph, kanban) no gap is left behind. */
 download-button { display: contents; }
 .toolbar-export-btn {
   justify-content: center;
@@ -298,8 +284,6 @@ download-button { display: contents; }
   & svg { display: block; }
 }
 
-/* Bordered pill shells of the segmented controls, on the host elements.
-   `slide-triage-tabs` (slide headers) is positioned in report.css. */
 triage-selector,
 slide-triage-tabs,
 revalidation-switch,
@@ -315,8 +299,6 @@ severity-chips {
 }
 .toolbar triage-selector { margin-left: auto; }
 
-/* Export, row filters and App mode sit together at the right. Each control
-   keeps its own border, separated by the normal toolbar gap. */
 .toolbar-end {
   display: flex; align-items: center; gap: .75rem;
   margin-left: auto;
@@ -324,9 +306,6 @@ severity-chips {
   &:not(:has(.toolbar-export-btn, annotation-filter, revalidation-switch)) { display: none; }
 }
 
-/* One pill for the App switch and its detail / upstream icons, divided as
-   `source-filter`'s chips: one decision in two parts. Conflicts replace
-   both halves with a button in the same shell. */
 revalidation-switch { align-items: center; }
 .revalidation-toggle {
   height: 100%;
@@ -344,9 +323,8 @@ revalidation-switch { align-items: center; }
 
   &:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 }
-/* The detail icon (revalidation-switch.js): lit while the app view shows
-   the rows the pass re-rated. Disabled rather than removed while the layer
-   is off, so the row's width doesn't change under the click. */
+/* Disabled rather than removed while the layer is off, so the row's width
+   doesn't change under the click. */
 .revalidation-detail,
 .revalidation-upstream {
   display: inline-flex; align-items: center; justify-content: center;
@@ -363,12 +341,9 @@ revalidation-switch { align-items: center; }
   &:disabled { opacity: .4; }
   &:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 }
-/* The upstream icon: lit while the list is the dependencies' own code;
-   disabled in explicit code mode, whose dependency filter covers it. */
 .revalidation-upstream {
   transition: background .12s, color .12s;
 
-  /* Divided from a half before it, if any. */
   &:not(:first-child) { border-left: 1px solid var(--border); }
 }
 /* No buckets: the component renders nothing and tags itself `is-empty`. */
@@ -395,7 +370,6 @@ triage-selector.is-empty { display: none; }
    direct flex child of the page toolbar. */
 entity-search { display: contents; }
 
-/* The segmented controls' chips: flush buttons, a rule between them. */
 view-mode-buttons .view-mode-btn,
 source-filter .source-chip,
 severity-mode-switch .severity-mode-chip,
@@ -437,8 +411,6 @@ view-mode-buttons {
   pointer-events: none;
 }
 
-/* Source filter: "Sources" / "Dependencies", single-select with toggle-off
-   (filters.js gates on `size === 1`). */
 source-filter {
   & .source-chip {
     padding: 0 .55rem;
@@ -448,8 +420,6 @@ source-filter {
   }
 }
 
-/* Corrected / Original severity lens: a label and a 2-chip pill, one always
-   active. Governs what the severity chips to its right count. */
 severity-mode-switch {
   display: inline-flex; align-items: center; gap: .4rem;
   height: 30px; box-sizing: border-box;
@@ -465,7 +435,6 @@ severity-mode-switch {
   }
 }
 
-/* Annotation filters and the row filters beside App mode. */
 annotation-filter {
   & .annotation-chip {
     position: relative;
@@ -497,10 +466,8 @@ annotation-filter {
   flex: 1 1 14rem; min-width: 12rem;
 }
 
-/* The `<toolbar-search>` host and the `.toolbar-search` class (the graph's
-   path filter, which isn't the component but wants its look; graph-layout.js
-   inlines this file into its shadow DOM). A sunken pill with a borderless
-   input. */
+/* `.toolbar-search`: the graph's path filter, not the component but with its
+   look (graph-layout.js inlines this file into its shadow DOM). */
 toolbar-search,
 .toolbar-search {
   display: inline-flex; align-items: center; gap: .5rem;
@@ -534,8 +501,6 @@ toolbar-search,
   }
 }
 
-/* Negate toggle at the field's end, shown with a query; as
-   `.sidebar-view-btn` and `.bundle-code-search-mode`. */
 .search-negate-btn {
   flex-shrink: 0;
   width: 20px; height: 20px;
@@ -554,13 +519,10 @@ toolbar-search,
   }
 }
 
-/* Below 1200px the search pair takes a full row, wrapping as a unit. */
 @media (width <= 1200px) {
   .toolbar-row.sev-row .search-row { flex-basis: 100%; }
 }
 
-/* Severity chips: a swatch, the tier and its count; the active chip takes a
-   tint of its severity. */
 severity-chips > .sev-chip {
   gap: .35rem;
   padding: 0 .4rem;
@@ -573,9 +535,8 @@ severity-chips > .sev-chip {
   }
 }
 
-/* Count bubbles: the mark-color filter's at its buttons' corners; the
-   severity and triage filters' and a team's tabs' in flow, so a chip's
-   width follows its digits, lifted to the chip's top edge. */
+/* Count bubbles: in flow, so a chip's width follows its digits, lifted to its
+   top edge; the mark-color filter's at its buttons' corners. */
 :is(.sev-chip, .triage-state-btn, .team-slide-tab) .n,
 triage-filter .count {
   color: var(--muted);
@@ -621,9 +582,7 @@ severity-chips > button.sev-chip {
   &.informational.active { background: rgb(from var(--info)     r g b / .25); }
 }
 
-/* Mark-color filter: none / red / blue / green / gray circles toggling
-   state.filterColors, in the `<color-marker>` palette. Active fills the
-   circle; "none" has a dashed ring; counts sit at the corner. */
+/* Circles in the `<color-marker>` palette (theme.css --marker-*). */
 triage-filter {
   display: inline-flex; align-items: center;
   background: var(--surface);

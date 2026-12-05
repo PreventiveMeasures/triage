@@ -1,6 +1,5 @@
 @import './prose.css';
 
-/* Scan forms fill the available area and let their content set the page height. */
 #scan-slot {
   display: flex;
   flex-direction: column;
@@ -23,17 +22,15 @@
   --report-padding-block: 1rem;
   display: none; padding: var(--report-padding-block) 1.5rem; width: 100%;
 
-  /* Flex column so the graph view's `flex: 1` chain (.findings-content.with-graph
-     → .graph2-layout) fills the height below the header. `flex-shrink: 0` keeps
-     overflowing findings from squishing #report to 100vh (clipping them and
-     losing padding-bottom). */
+  /* Flex column so the graph view's `flex: 1` chain fills the height below the
+     header. `flex-shrink: 0` keeps overflowing findings from squishing #report
+     to 100vh (clipping them and losing padding-bottom). */
   &.active {
     display: flex; flex-direction: column; min-height: 100%; flex-shrink: 0;
 
-    /* Views that scroll internally (bundles / packages / links lists, findings
-       body, kanban, terminal, code viewer) need #report to track #main-content's
-       height, or their `overflow: auto` pane grows to its content and the wheel
-       scrolls the page instead. */
+    /* Views that scroll internally need #report to track #main-content's height,
+       or their `overflow: auto` pane grows to its content and the wheel scrolls
+       the page instead. */
     &:has(
       .bundles-view, .packages-view, .links-view,
       .findings-content, team-dependencies, pull-dependency-review, .team-risk, .bundle-code-view.is-single-file
@@ -46,7 +43,7 @@
     display: flex; align-items: flex-start; justify-content: space-between;
     gap: 1rem;
     width: 100%;
-    /* Full-width chrome, with room for the fixed theme button. */
+    /* Room for the fixed theme button. */
     padding-right: 56px;
     margin-bottom: 1.125rem;
 
@@ -60,8 +57,7 @@
       display: flex; align-items: center; gap: .625rem var(--header-column-gap, .625rem); flex-wrap: wrap;
     }
 
-    /* The title row's pills; min-height matches the repo-chip so all share
-       one height. */
+    /* min-height matches the repo-chip so the title row's pills share one height. */
     & :is(.file-chip, .files-toggle-btn, .report-sync-badge) {
       display: inline-flex; align-items: center; gap: .375rem;
       min-height: 24px;
@@ -71,7 +67,6 @@
       font-family: inherit;
       font-weight: 500;
     }
-    /* Pill naming the active report file beside its brand sticker. */
     & .file-chip, & .files-toggle-btn {
       padding: .125rem .5rem;
       border-radius: var(--ui-radius, 999px);
@@ -91,7 +86,6 @@
         background: var(--surface-active);
       }
     }
-    /* Position the copy feedback over the report button without resizing it. */
     & .file-chip { user-select: none; position: relative; }
     & .file-chip svg { flex-shrink: 0; }
     /* Click-to-copy (data-copy-report): a frosted "Copied" overlay, out of flow
@@ -111,7 +105,6 @@
       pointer-events: none;
     }
 
-    /* Count + tags + analyzer, wrapping on narrow viewports. */
     & .meta-row {
       color: var(--muted); font-size: .75rem;
       display: flex; gap: .625rem; align-items: center; flex-wrap: wrap;
@@ -134,7 +127,6 @@
       white-space: nowrap;
     }
 
-    /* The title becomes a navigation button only outside findings. */
     & .workspace-title-link {
       border: 0;
       padding: 0;
@@ -148,9 +140,6 @@
       &:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
     }
 
-    /* Per-report sync badge in the title h1; `margin-left: auto` pushes it to
-       the header's right edge. `data-status`: local (not uploaded; opens the
-       upload dialog), cloud, differ. */
     & .report-sync-badge {
       margin-left: auto;
       padding: .125rem .5rem .125rem .4rem;
@@ -164,14 +153,10 @@
         border-color: var(--accent);
         color: var(--accent);
       }
-      /* Single-file view of a report whose local and cloud copies
-         differ — same amber as the workspace badge's "differ" chunk. */
       &[data-status='differ'] {
         border-color: var(--warning);
         color: var(--warning);
       }
-      /* Workspace aggregate: "N cloud / M local" chunks with a divider; either
-         can be clickable. */
       & .sync-badge-chunk {
         display: inline-flex; align-items: center; gap: .25rem;
         background: transparent; border: 0; padding: 0; margin: 0;
@@ -179,8 +164,6 @@
       }
       & .sync-badge-chunk.cloud { color: var(--accent); }
       & .sync-badge-chunk.local { color: var(--muted); }
-      /* Needs the user: local and cloud copies differ with no way for
-         sync to tell which is newer. */
       & .sync-badge-chunk.differ { color: var(--warning); }
       & .sync-badge-divider {
         width: 1px; height: 14px; margin: 0 .125rem;
@@ -194,8 +177,7 @@
   }
 }
 
-/* Severity bar: each segment's flex-grow is its severity's count. In the
-   header meta-row and a team's header bar. */
+/* Severity bar: each segment's flex-grow is its severity's count. */
 .status-bar {
   display: inline-flex;
   width: 200px; height: 8px;
@@ -223,8 +205,6 @@
    reaches the view inside; otherwise its `flex: 1` list grows past the
    viewport instead of scrolling. */
 #bundles-slot, #packages-slot, #repositories-slot, #links-slot, #dropped-lockfile-slot, #repository-pull-slot { display: contents; }
-/* Report triage loading (render.js renderTriageLoading): centered on the
-   page, under a team's header where one shows. */
 #triage-loading-slot {
   flex: 1;
   display: flex; flex-direction: column;
@@ -238,9 +218,7 @@
   pointer-events: none;
 }
 
-/* Bundle slide: header bar over the active sub-tab's edge-to-edge content.
-   Two classes to beat `.bundles-view`'s 1200px cap; the packages slide
-   shares the chrome. */
+/* Two classes to beat `.bundles-view`'s 1200px cap. */
 .bundles-view.bundles-slide-view,
 .packages-view.packages-slide-view {
   max-width: none;
@@ -379,8 +357,6 @@
   flex-shrink: 0;
 }
 
-/* A team's header (workspace-content.js teamHeaderTemplate): title, severity
-   bar, then tabs at the right, wrapping under them where they don't fit. */
 .team-slide-name {
   flex: 0 1 auto; min-width: 0;
   margin: 0;
@@ -392,10 +368,9 @@
   & > .status-bar { flex: 0 1 auto; min-width: 3rem; margin-left: 2.5rem; }
   & > .bundles-slide-tabs { margin-left: auto; }
 }
-/* A team's tab, its icon before its name: its name .75rem, not a tab's
-   .72rem, its line (at 1.5) .03rem × 1.5 taller, which its padding gives
-   back, half above and half below, so its bar is no taller. As a tab
-   (.bundles-tab), past that rule, which follows. */
+/* Its name .75rem, not a tab's .72rem: the padding gives back the .03rem × 1.5
+   taller line, half above and half below, so the bar is no taller. Two classes
+   to beat `.bundles-tab`, which follows. */
 .bundles-tab.team-slide-tab {
   --tab-padding-block: calc(.35rem - .03rem * 1.5 / 2);
 
@@ -406,12 +381,9 @@
   & svg { width: 13px; height: 13px; flex-shrink: 0; }
 }
 
-/* Too narrow for its tabs and their icons beside its name, a team's bar
-   shows the tabs by name alone, about as wide as they were before they had
-   icons, rather than setting them under its name sooner: below 50rem, or
-   64rem beside its findings' 200px bar (.status-bar, and its 2.5rem). A
-   size container for that, but in WCO, where the bar takes its width from
-   what it holds. */
+/* Too narrow for its tabs' icons, a team's bar drops them: below 50rem, or 64rem
+   beside the 200px .status-bar. No size container in WCO, where the bar takes
+   its width from what it holds. */
 /* stylelint-disable-next-line media-feature-name-value-no-unknown */
 @media not all and (display-mode: window-controls-overlay) {
   .team-slide-bar { container: team-bar / inline-size; }
@@ -439,8 +411,7 @@
   overflow: hidden;
 }
 
-/* Placeholder for the non-Overview tabs while parsing or after a parse error.
-   Scrolls because the error text is unbounded; `safe center` aligns tall
+/* Scrolls because the error text is unbounded; `safe center` aligns tall
    content to the start instead of clipping its top. */
 .bundles-slide-placeholder {
   flex: 1;
@@ -452,8 +423,6 @@
 }
 .bundles-slide-placeholder.is-error { color: var(--critical); }
 
-/* Overview tab: metadata on top, independently scrolling Packages / Files /
-   Reports columns below. */
 .bundles-slide-body-overview {
   display: flex;
   flex-direction: column;
@@ -470,12 +439,10 @@
   padding: .75rem .75rem 0;
   flex-shrink: 0;
 }
-/* Exports column beside the meta blocks; a size container so its button row
-   reacts to the column's width. */
+/* A size container so its button row reacts to the column's width. */
 .bundles-overview-exports {
   container-type: inline-size;
 }
-/* Label-free language bar; each segment's tooltip has language, share, LOC. */
 .bundles-languages-bar {
   display: flex;
   width: 100%;
@@ -490,8 +457,6 @@
   min-width: 1px;
   height: 100%;
 }
-/* The buttons keep their width and wrap: stacked and right-aligned while
-   the column is narrow, a left-aligned row once it widens (below). */
 .bundles-overview-exports-row {
   display: flex;
   flex-wrap: wrap;
@@ -504,7 +469,6 @@
 @container (width >= 240px) {
   .bundles-overview-exports-row { place-content: flex-start; }
 }
-/* Export button: a quiet bordered chip, accent on hover. */
 .bundles-download-btn {
   display: inline-flex; align-items: center; gap: .4rem;
   padding: .3rem .6rem;
@@ -518,9 +482,8 @@
   & > svg { display: block; flex-shrink: 0; }
   &:hover { border-color: var(--accent); color: var(--accent); }
 }
-/* SBOM pair (CycloneDX | SPDX) fused into one button: inner corners square,
-   the second overlapping the first's border by 1px, the hovered one raised
-   so its accent border wins at the seam. */
+/* SBOM pair fused into one button: the second overlaps the first's border by
+   1px, and the hovered one is raised so its accent border wins at the seam. */
 .bundles-export-pair {
   display: inline-flex;
 }
@@ -541,7 +504,6 @@
   z-index: 1;
 }
 .bundles-overview-columns {
-  /* Equal-width columns whatever their count (2 or 3). */
   display: flex;
   gap: .75rem;
   padding: .75rem;
@@ -558,12 +520,9 @@
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
   .bundles-overview-col { flex: initial; }
-  /* Packages — left column, both rows. */
   .bundles-overview-col:nth-child(1) { grid-column: 1; grid-row: 1 / 3; }
-  /* Files — right column, both rows unless Reports follows. */
   .bundles-overview-col:nth-child(2) { grid-column: 2; grid-row: 1 / 3; }
   .bundles-overview-col:nth-child(2):has(~ .bundles-overview-col) { grid-row: 2; }
-  /* Reports — right column, row 1. */
   .bundles-overview-col:nth-child(3) { grid-column: 2; grid-row: 1; }
 }
 .bundles-overview-col {
@@ -619,8 +578,7 @@
   flex: 1;
   min-height: 0;
 }
-/* Files / Reports: the rows carry half the horizontal inset so their hover
-   tint is framed evenly. */
+/* The rows carry half the horizontal inset so their hover tint is framed evenly. */
 .bundles-overview-col-body--list { padding: .25rem .175rem; }
 .bundles-overview-col-empty {
   margin: 0;
@@ -650,7 +608,6 @@
   margin-bottom: 0;
   background: transparent;
 }
-/* The Issues list inside the slide: a padded scroll container. */
 .bundles-slide-body > .bundle-issues {
   padding: .75rem;
   overflow-y: auto;
@@ -659,8 +616,6 @@
   scrollbar-gutter: stable;
 }
 
-/* Code slide: file tree left (320px, resizable), source viewer right, each
-   scrolling on its own. */
 .bundles-slide-body > .bundle-code-view {
   display: flex;
   flex: 1;
@@ -711,8 +666,7 @@
 .bundle-code-close:hover { color: var(--text); background: var(--surface-active); }
 .bundle-code-rail-action:disabled { opacity: .35; }
 .bundle-code-rail-action[aria-pressed=true] { color: var(--accent); }
-/* Review's whole-diff copy, its glyph as large as its neighbours'; green a
-   moment once copied, the pointer still on it. */
+/* Its glyph as large as its neighbours'; green a moment once copied, even hovered. */
 .bundle-code-copy-diff svg { width: 13px; height: 13px; }
 .bundle-code-copy-diff.copied,
 .bundle-code-copy-diff.copied:hover:not(:disabled) { color: var(--green); }
@@ -727,7 +681,6 @@
 .bundle-code-rail-body {
   flex: 1; min-height: 0;
   overflow: auto;
-  /* No scroll chaining into the page; stable gutter so the tree doesn't reflow. */
   overscroll-behavior: none;
   scrollbar-gutter: stable;
   -webkit-app-region: no-drag; app-region: no-drag;
@@ -758,12 +711,9 @@ bundle-code-terminal-splitter {
   height: 7px; margin-block: -3px;
   &::before { inset: 3px 0; }
 }
-/* While either handle is dragged (view/bundle-code-splitter.js). */
 .bundle-code-view.splitting {
   &, & * { cursor: default; user-select: none; }
 }
-/* Code rail search: lens, query, and Files / Code / Issues mode toggles
-   sharing one query. The host element is the flex shell. */
 bundle-code-search {
   margin: .35rem .5rem;
   padding: 0 .2rem 0 .45rem;
@@ -851,15 +801,12 @@ bundle-code-search {
   letter-spacing: .05em;
 }
 .bundle-code-search-results { padding: 0 .25rem; }
-/* Code-mode result blocks — file path + indented matching lines.
-   Each line is a button so clicking jumps to the file. */
 .bundle-code-search-file {
   margin-bottom: .35rem;
   border-bottom: 1px solid var(--border);
   padding-bottom: .25rem;
 }
 .bundle-code-search-file:last-child { border-bottom: none; }
-/* The rail's result rows: full-width buttons, tinted on hover. */
 .bundle-code-search-file-name,
 .bundle-code-largest-file,
 .bundle-code-search-hit-link,
@@ -880,7 +827,6 @@ bundle-code-search {
   font-size: .72rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* Largest-mode rows — one file each: its path, then its size. */
 .bundle-code-largest { list-style: none; margin: 0; padding: 0; }
 .bundle-code-largest-file {
   display: flex; align-items: baseline; gap: .5rem;
@@ -925,7 +871,6 @@ bundle-code-search {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text);
 }
-/* Issues-mode result list — severity badge + path/line + desc. */
 .bundle-code-search-issues {
   list-style: none; margin: 0; padding: 0;
 }
@@ -942,8 +887,6 @@ bundle-code-search {
   border-bottom: 1px solid var(--border);
 }
 .bundle-code-search-issue:last-child .bundle-code-search-issue-link { border-bottom: none; }
-/* Top row — severity chip + (stripped) file path on one line.
-   Path takes the remaining width and ellipsis-clips on overflow. */
 .bundle-code-search-issue-row {
   display: flex; align-items: center; gap: .4rem;
   min-width: 0;
@@ -965,7 +908,6 @@ bundle-code-search {
   color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* Description sits full-width below the severity+path row. */
 .bundle-code-search-issue-desc {
   font-size: .7rem;
   color: var(--muted);
@@ -975,8 +917,7 @@ bundle-code-search {
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
-/* Matching row geometry keeps folder chevrons and file marks in one column.
-   Short directory chains share a row; nested groups retain a quiet guide. */
+/* Matching row geometry keeps folder chevrons and file marks in one column. */
 .bundle-code-tree {
   list-style: none;
   /* Move the guide right while preserving each nested row's total inset. */
@@ -1043,8 +984,6 @@ bundle-code-search {
   background: color-mix(in oklch, var(--accent) 18%, var(--bg));
   color: var(--text);
 }
-/* Per-file issue count chip — small severity-tinted pill on the row's right
-   edge. Pale themes use white text on their darker severity fills. */
 .bundle-code-tree-count {
   flex-shrink: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1075,16 +1014,12 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   &:is(.sev-critical, .sev-high, .sev-high_bug, .sev-bug) { color: #fff; }
 }
 
-/* Right column: path bar over the source and optional finding panel (the
-   modal's `.bundle-source-*` chrome). */
 .bundle-code-main {
   flex: 1; min-width: 0;
   display: flex; flex-direction: column;
   min-height: 0;
   container: bundle-code / inline-size;
 }
-/* Path and copy left, stats and issue stepper right; the path ellipsizes
-   first. */
 .bundle-code-main-bar {
   display: flex; align-items: center; gap: .5rem;
   padding: .4rem .75rem;
@@ -1120,9 +1055,8 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
 .bundle-source-lockfile-toggle:hover,
 .bundle-source-wrap-toggle:hover { background: var(--bg); color: var(--text); }
 .bundle-code-copy-path.copied { color: var(--green); }
-/* Imported by (bundle-code-importers.js): its count beside its icon, and the
-   files importing the open one in a menu under it, in the top layer; fixed
-   coordinates from its beforetoggle, so inset and margin are zeroed. */
+/* The importers menu is a popover at fixed coordinates set on its
+   beforetoggle, so inset and margin are zeroed. */
 .bundle-code-importers-toggle {
   width: auto; min-width: 1.35rem;
   gap: .2rem; padding: 0 .25rem;
@@ -1168,8 +1102,6 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
 .bundle-source-wrap-toggle[aria-pressed=true] { color: var(--accent); }
 /* JSON's third state, folded: its braces drawn closer together. */
 .bundle-source-pretty-toggle.is-folded > svg { transform: scaleX(.7); }
-/* Busy while its copy is asked for, or its lockfile read; red where that
-   failed. */
 .bundle-source-pretty-toggle.is-loading,
 .bundle-source-lockfile-toggle.is-loading { opacity: .55; cursor: default; }
 .bundle-source-pretty-toggle.is-error,
@@ -1177,9 +1109,8 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
 .bundle-source-lockfile-toggle svg { width: 13px; height: 13px; }
 .bundle-source-wrap-toggle[hidden] { display: none; }
 .bundle-code-main-spacer { flex: 1; }
-/* A grid of one cell, the stats over the room kept for them where the file
-   can be pretty-printed (renderBundleCodeMain): its own stats, unseen, three
-   characters wider, the shown ones right-aligned in it. */
+/* One grid cell: the stats over the room kept for them where the file can be
+   pretty-printed (a hidden copy, three characters wider), right-aligned in it. */
 .bundle-code-main-stats {
   flex-shrink: 0;
   display: inline-grid;
@@ -1195,8 +1126,6 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
 @container bundle-code (max-width: 380px) {
   .bundle-code-main-stats { display: none; }
 }
-/* Issue stepper: count pill + ‹ › buttons cycling the side panel through the
-   file's findings. */
 .bundle-code-main-issues {
   flex-shrink: 0;
   display: inline-flex; align-items: center; gap: .3rem;
@@ -1222,8 +1151,7 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   overflow: auto;
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-/* Terminal pane under the code panel; the splitter above it
-   (bundle-code-splitter.js) sets its height, 40% until dragged. */
+/* The splitter (bundle-code-splitter.js) sets its height; 40% until dragged. */
 .bundle-code-terminal {
   flex: 0 0 var(--bundle-code-terminal-height, 40%);
   min-height: 0;
@@ -1242,13 +1170,10 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   flex: 1; min-height: 0;
   display: flex; flex-direction: column;
 }
-/* A lockfile's packages, in place of its text (renderBundleCodeMain). */
 .bundle-code-main-body > lockfile-graph {
   flex: 1; min-width: 0;
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-/* A dropped lockfile's editor (renderDroppedLockfile): the Code pane alone,
-   framed as a slide body. */
 .bundle-code-view.is-single-file {
   display: flex;
   flex: 1;
@@ -1269,8 +1194,6 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   padding: 2rem;
 }
 
-/* Search tab: code search over the whole bundle — a bar on top, per-file
-   result cards with context snippets below. */
 .bundles-slide-body > .bundle-search-view {
   display: flex; flex-direction: column;
   flex: 1; min-height: 0;
@@ -1284,13 +1207,11 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-/* Results left; an opened result's source docks on the right. */
 .bundle-search-main {
   flex: 1; min-height: 0;
   display: flex;
 }
-/* The host is the flex shell, as `bundle-code-search`; capped at 720px so the
-   Context pill keeps its place. */
+/* Capped at 720px so the Context pill keeps its place. */
 bundle-search {
   flex: 0 1 720px; min-width: 0;
   display: flex; align-items: center;
@@ -1325,7 +1246,6 @@ bundle-search {
   display: inline-flex; align-items: center;
   margin-left: .25rem;
 }
-/* Case / regex toggles: borderless icon buttons, accent when active. */
 .bundle-search-mod {
   flex-shrink: 0;
   height: 22px; min-width: 26px;
@@ -1352,7 +1272,6 @@ bundle-search {
   -webkit-app-region: no-drag; app-region: no-drag;
   padding: .6rem .75rem 1.5rem;
 }
-/* Right sidebar: the open result's source, never narrower than 400px. */
 .bundle-search-side {
   flex: 0 0 clamp(400px, 48%, 820px);
   min-width: 0;
@@ -1406,14 +1325,12 @@ bundle-search {
   text-transform: none; letter-spacing: 0;
 }
 
-/* File card: clickable header (path + match count) over its snippets. */
 .bundle-search-file {
   margin-bottom: .85rem;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
   background: var(--surface);
   overflow: hidden;
 }
-/* The file whose source is open in the right sidebar. */
 .bundle-search-file.current { border-color: var(--accent); }
 .bundle-search-file-head {
   display: flex; align-items: center; gap: .5rem;
@@ -1444,7 +1361,6 @@ bundle-search {
   font-variant-numeric: tabular-nums;
 }
 .bundle-search-snippets { display: flex; flex-direction: column; }
-/* Each snippet is a button opening the source at its anchor line. */
 .bundle-search-snippet {
   display: block; width: 100%;
   padding: .3rem 0;
@@ -1455,7 +1371,6 @@ bundle-search {
   &:hover { background: rgb(from var(--text) r g b / .03); }
   &:hover .bundle-search-lineno { color: var(--text); }
 }
-/* Dashed rule between non-contiguous snippets. */
 .bundle-search-gap {
   height: 0;
   margin: .1rem .6rem;
@@ -1468,8 +1383,6 @@ bundle-search {
   font-size: .74rem;
   line-height: 1.55;
 }
-/* Matched line — faint accent wash so it stands out from the muted
-   context lines around it. */
 .bundle-search-line.is-match {
   background: color-mix(in oklch, var(--accent) 10%, transparent);
 }
@@ -1490,19 +1403,17 @@ bundle-search {
 }
 .bundle-search-line.is-match .bundle-search-code { color: var(--text); }
 .bundle-search-clip { margin-right: .15rem; color: var(--muted); }
-/* Matched substring: black on `--medium`, its documented pairing (theme.css). */
+/* Black on `--medium`, its documented pairing (theme.css). */
 .bundle-search-mark {
   border-radius: 2px;
   background: var(--medium); color: #000;
 }
 
-/* Per-file grouped issue list, shared by the bundle and package Issues tabs. */
 .bundle-issues-summary {
   color: var(--muted);
   font-size: .72rem;
   margin-bottom: .5rem;
 }
-/* Issues empty state, centered in the slide body. */
 .bundle-issues-empty {
   flex: 1;
   display: flex;
@@ -1528,8 +1439,6 @@ bundle-search {
   line-height: 1.5;
   max-width: 34rem;
 }
-/* Grouped by file: a header (path + count) per file, then its findings. The
-   path opens the source at the file; a finding opens it at its line. */
 .bundle-issues-list {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column;
@@ -1556,7 +1465,6 @@ bundle-search {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .bundle-issues-file-name:hover { color: var(--accent); }
-/* Repo Issues variant: the header links to the file upstream. */
 .bundle-issues-file-name-link {
   text-decoration: none;
   display: block;
@@ -1588,7 +1496,6 @@ bundle-search {
 .bundle-issues-findings .bundle-issues-finding:last-child .bundle-issues-finding-link {
   border-bottom: 0;
 }
-/* Severity, line, triage badge, then the report chips pushed right. */
 .bundle-issues-finding-head {
   display: flex; align-items: center; gap: .4rem;
   flex-wrap: wrap;
@@ -1619,7 +1526,6 @@ bundle-search {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-/* The severity and triage pills of an issue row and the source panel. */
 .bundle-issue-sev,
 .bundle-source-panel-sev,
 .bundle-source-panel-triage {
@@ -1632,8 +1538,6 @@ bundle-search {
   white-space: nowrap;
 }
 .bundle-issue-sev { color: #000; flex-shrink: 0; }
-/* Report chips under each issue, as the workspace `.report-chip`; buttons so
-   they're focusable ([data-bundle-issue-report] in events.js). */
 .bundle-issue-reports {
   display: flex; align-items: center; flex-wrap: wrap;
   gap: .25rem .35rem;
@@ -1695,7 +1599,7 @@ bundle-search {
 }
 
 .workspace-content-icon { flex-shrink: 0; color: var(--muted); }
-/* A repository's (icons.js REPO_ICON_SVG), as large as a report's or a bundle's. */
+/* A repository's icon, as large as a report's or a bundle's. */
 span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 .workspace-content-label { display: flex; flex-direction: column; gap: .125rem; min-width: 0; }
 .workspace-content-name { font-size: .875rem; font-weight: 500; overflow-wrap: anywhere; }
@@ -1712,15 +1616,8 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 .workspace-content-arrow { color: var(--muted); }
 .workspace-content-empty { color: var(--muted); padding: 1rem 0; }
 
-/* A team's or workspace's reports and bundles (workspace-content.js
-   contentRowTemplate), in columns lined up row to row, each row a subgrid:
-   its mark; its name, and under it the repository it is of and its commit,
-   the two lines in a row no taller than one line of a page's was; then a
-   report's findings and, set apart, its producer, or a bundle's size and,
-   set apart, its files and lines (numbers to the right): over each other,
-   or with room for them (a size container, below), side by side, each a
-   column of its own; its arrow. Spaced by its cells' margins, so a column
-   a list leaves empty takes no room. */
+/* Columns lined up row to row, each row a subgrid. Spaced by its cells' margins,
+   so a column a list leaves empty takes no room. */
 .workspace-content-list:is(.is-reports, .is-bundles) {
   container: content-list / inline-size;
   display: grid;
@@ -1746,8 +1643,7 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
     .workspace-content-counts, .workspace-content-stats) {
     color: var(--muted); font-size: .7rem; line-height: 1.25; white-space: nowrap;
   }
-  /* Under its name: its repository, the first to give way, cut short, then
-     its commit's hash, tag and date. */
+  /* Under its name, the repository is the first to give way, cut short. */
   & .workspace-content-meta { display: flex; align-items: center; gap: .75rem; min-width: 0; overflow: hidden; }
   & :is(.workspace-content-repo, .workspace-content-commit, .workspace-content-tag) {
     display: flex; flex-shrink: 0; align-items: center; gap: .3rem;
@@ -1785,9 +1681,6 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   }
 }
 
-/* A team's dependencies to review (team-dependencies.js): sub-tabs drawn as
-   a dialog's (dialog-tabs.css), the open one scrolling under the team's
-   header; versions in as many columns as fit. */
 #workspace-content-slot:has(team-dependencies, pull-dependency-review),
 .workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)),
 team-dependencies,
@@ -1797,17 +1690,13 @@ team-dependencies,
 .workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)) > :not(team-dependencies, pull-dependency-review) {
   flex: none;
 }
-/* A team's risk (ui/managed/repository-risk.js), as Manage's Risk scans a
-   team's, under the team's header: its results scrolling beneath it, at the
-   team page's own width and padding, not Manage's. */
+/* A team's risk scrolls under the team's header, at the team page's own width
+   and padding, not Manage's. */
 #workspace-content-slot:has(> .workspace-content-view > .team-risk), .workspace-content-view:has(> .team-risk) {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
 .workspace-content-view:has(> .team-risk) > :not(.team-risk) { flex: none; }
 .workspace-content-view > .team-risk { flex: 1; min-height: 0; padding: 0; }
-/* A repository's risk (render-bundle.js), as Manage's Risk scans one
-   repository, in the body of its tab: filling it, its results scrolling
-   within it, a little in from the body's edges. */
 .bundles-slide-body > .repository-risk { flex: 1; min-height: 0; padding: .85rem 1rem 0; }
 .team-deps > .dlg-tabs { flex: none; }
 .team-deps-tab-n {
@@ -1824,14 +1713,12 @@ team-dependencies,
   & > h2 { margin: 0 0 .25rem; font-size: .875rem; font-weight: 500; color: var(--text); }
   & > .team-deps-quiet:first-child, & > h2 + .team-deps-quiet { margin: 0 0 .25rem; }
 }
-/* Status line over the lists (ellipsized, whole in its tooltip) with the
-   pull requests' order at its end. Its height is kept so nothing moves. */
+/* The status line's height is kept so nothing moves. */
 .team-deps-bar {
   display: flex; align-items: center; gap: .75rem; flex: none; min-height: 1.375rem; margin-bottom: -.25rem;
 
   & > .team-deps-quiet { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   & > .bundles-overview-sort { margin-left: auto; flex: none; height: 1.3rem; }
-  /* Base-branch and draft switches, before the order, sized as its buttons. */
   & > .team-deps-switches {
     display: inline-flex; gap: .375rem; margin-left: auto; flex: none;
     & > mode-switch { --switch-track-width: 20px; --switch-track-height: 11px; }
@@ -1841,8 +1728,8 @@ team-dependencies,
   /* What the red rows are, in their color. */
   & > .team-deps-key { color: var(--critical); }
 }
-/* Pull request cards in auto-fill columns ≥ 26rem; once measured, packed as
-   masonry (masonrySpan): 4px rows, each card spanning what it needs. */
+/* Once measured, packed as masonry (masonrySpan): 4px rows, each card spanning
+   what it needs. */
 .team-deps-pulls {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
   align-items: start; gap: .5rem .625rem; margin: 0; padding: 0; list-style: none;
@@ -1852,14 +1739,13 @@ team-dependencies,
   min-width: 0; padding: .4375rem .75rem .3125rem;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 10px); background: var(--surface);
 }
-/* Its head, the reader's reviews of its versions to copy at its end: no
-   taller than its line, its icon's edge on that of the rows under it. */
+/* The copy button no taller than the line, its icon's edge on that of the rows
+   under it. */
 .team-deps-pull-top {
   display: flex; align-items: center; gap: .5rem; min-width: 0;
   & > dependency-review-copy { display: inline-flex; flex: none; }
   & > dependency-review-copy .bundle-code-copy-path { width: 1.25rem; height: 1.25rem; margin-right: -.15rem; }
 }
-/* How many versions it wants reviewed, a link to review them together (pull-dependency-review.js). */
 .team-deps-together {
   flex: none; align-self: center; padding: .05rem .45rem; border: 1px solid var(--border); border-radius: 999px;
   color: var(--muted); font-size: .75rem; line-height: 1.4; text-decoration: none;
@@ -1873,12 +1759,10 @@ team-dependencies,
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 }
 .team-deps-pull-name { flex: none; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
-/* A draft, as GitHub tells one. */
 .team-deps-pull-draft {
   flex: none; padding: 0 .35rem; border: 1px solid var(--border); border-radius: 999px;
   color: var(--muted); font-size: .66rem; line-height: 1.4;
 }
-/* The branch one into another than its repository's default is to merge into. */
 .team-deps-pull-base {
   flex: 0 1 auto; min-width: 2rem; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem;
@@ -1892,13 +1776,10 @@ team-dependencies,
   &.is-failed { color: var(--critical); }
   &.is-wanted { color: var(--medium); }
 }
-/* Stasis's mark, after how many of a card's versions it reaches. */
 .team-deps-stasis { width: .75rem; height: .75rem; vertical-align: -.125rem; }
-/* How many Stasis reaches, a space after the count: a margin, as the build's
-   template minifier drops a space at a template's edge beside a tag. */
+/* A margin, not a space: the build's template minifier drops a space at a
+   template's edge beside a tag. */
 .team-deps-reach { margin-left: .3em; }
-/* How far Stasis is with the builds the tab waits for: its mark, a bar and
-   how many of them it has made. */
 .team-deps-building {
   display: flex; align-items: center; gap: .375rem;
 
@@ -1913,8 +1794,7 @@ team-dependencies,
 .team-deps-versions {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); column-gap: 1.5rem;
   margin: .25rem 0 0; padding: 0; list-style: none;
-  /* A pull request's own one column, however wide its card: the cards'
-     columns alone change with the width. */
+  /* Within a pull request's card, one column however wide the card. */
   .team-deps-pull & { grid-template-columns: minmax(0, 1fr); }
 }
 .team-deps-row {
@@ -1923,7 +1803,6 @@ team-dependencies,
   color: var(--text); font-size: .78rem; text-decoration: none;
   &:is(a):hover { background: var(--surface-active); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  /* Its ecosystem's icon, as the Code views' trees draw it. */
   & svg { flex: none; width: 12px; height: 12px; }
 }
 .team-deps-name {
@@ -1931,18 +1810,13 @@ team-dependencies,
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .team-deps-version { color: var(--muted); }
-/* A version's review: what fails it red, in a pill; how many reviews it
-   has of those it needs blue, plain. */
 .team-deps-review {
   flex: none; padding: 0 .35rem; border: 1px solid currentcolor; border-radius: 999px;
   font-size: .66rem; line-height: 1.4; font-variant-numeric: tabular-nums;
   &.is-failed { color: var(--critical); }
   &.is-wanted { padding: 0; border: 0; color: var(--accent); font-size: .7rem; }
-  /* Passed by its pull request's comments alone, not yet taken in by the host. */
   &.is-commented { padding: 0; border: 0; color: var(--green); font-size: .7rem; }
 }
-/* Reviewed elsewhere (blue), the listing pull request (muted), and pull
-   requests lacking reviews (red). */
 .team-deps-elsewhere, .team-deps-under, .team-deps-lacks {
   flex: none; padding: 0 .4rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent); font-size: .66rem; line-height: 1.5; white-space: nowrap;
@@ -1957,25 +1831,18 @@ team-dependencies,
   & .team-deps-version { color: color-mix(in srgb, var(--critical) 70%, var(--muted)); }
 }
 .team-deps-also { flex: none; color: var(--muted); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* The reader's own review of a version, at its row's end: its verdict's
-   icon, as Reviews lists them. */
 .team-deps-yours { display: inline-flex; flex: none; }
-/* A version pnpm patches, reviewed as patched. */
 .team-deps-patched { flex: none; color: var(--muted); font-size: .66rem; line-height: 1.5; white-space: nowrap; }
-/* One its package manager alone asks for, the stasis.config.json beside its
-   lockfile reaching it not: an exclamation mark, in a disc. */
 .team-deps-unreached {
   flex: none; width: .95rem; height: .95rem; border-radius: 50%; background: color-mix(in srgb, var(--yellow) 22%, transparent);
   color: var(--yellow); font-size: .66rem; font-weight: 700; line-height: .95rem; text-align: center;
 }
-/* A version's details, its row's tooltip: its name and version whole, the
-   pull request it is listed under marked among those adding it. */
 .team-deps-tip-name {
   display: flex; align-items: center; gap: .35em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   & > span { min-width: 0; overflow-wrap: anywhere; }
   & > svg { flex: none; }
 }
-/* A patched one's tag, as Review's version selector tags it (searchable-selector.js .detail.is-noted). */
+/* Styled as searchable-selector.js's `.detail.is-noted`. */
 .team-deps-tip-patched {
   flex: none; padding: 0 .35rem; border-radius: 3px; color: var(--accent); background: rgb(from var(--accent) r g b / .13);
   font-family: system-ui; font-size: .66rem; font-weight: 600;
@@ -1983,14 +1850,10 @@ team-dependencies,
 .team-deps-tip-hash { font-size: .7rem; overflow-wrap: anywhere; }
 .team-deps-tip-here { font-weight: 600; }
 .team-deps-tip-pull { display: inline-flex; align-items: center; gap: .3em; & svg { flex: none; } }
-/* The versions another pull request lists, each naming that one: dimmed,
-   but for the one hovered or focused. */
 .team-deps-versions.is-same > li {
   opacity: .5; transition: opacity .12s;
   &:hover, &:focus-within { opacity: 1; }
 }
-/* Pull requests adding only versions others list: collapsed under their
-   count, each a muted one-line head until opened. */
 .team-deps-covered {
   display: flex; flex-direction: column; align-items: flex-start; gap: .375rem;
   & > .team-deps-more { margin-top: 0; }
@@ -2020,8 +1883,6 @@ team-dependencies,
   &[aria-expanded='true'] svg { transform: rotate(90deg); }
 }
 .team-deps-quiet { margin: .25rem 0 0; color: var(--muted); font-size: .75rem; }
-/* A list's toggle: rows past those shown, or a list apart, its chevron
-   turned while it is open. */
 .team-deps-more {
   display: inline-flex; align-items: center; gap: .3rem;
   margin: .25rem 0 0 -.375rem; padding: .125rem .375rem; border: 0; border-radius: 6px;
@@ -2034,10 +1895,8 @@ team-dependencies,
   &.is-list[aria-expanded='true'] svg { transform: rotate(-90deg); }
 }
 .team-deps-disclosed { display: flex; flex-direction: column; align-items: flex-start; & > .team-deps-versions { align-self: stretch; } }
-/* Lines a version changes (npm-delta.js): added green, removed red, as published
-   muted; a margin, not a space, as the minifier drops edge spaces
-   (build-lit-minify.js). The element is a box even while empty, since its
-   viewport observer sees nothing of one without. */
+/* A box even while empty: its viewport observer sees nothing of one without.
+   A margin, not a space, as the minifier drops edge spaces (build-lit-minify.js). */
 npm-delta { display: inline-block; flex: none; min-width: 1px; min-height: 1em; }
 /* Its lines in its row's tooltip, their parts the tooltip's own (npmDeltaTip). */
 npm-delta-tip { display: contents; }
@@ -2058,15 +1917,13 @@ npm-delta-tip { display: contents; }
   flex: 1;
   min-height: 0;
 
-  /* Issue summary chips above the Overview columns, as in the tree view. */
   & .bundles-issue-summary {
     display: flex;
     flex-wrap: wrap;
     gap: .25rem;
     margin: 0 0 .5rem;
   }
-  /* Metadata: labels left, values right; mono values smaller so the integrity
-     hash doesn't dominate. */
+  /* Mono values smaller so the integrity hash doesn't dominate. */
   & .bundles-detail-meta {
     display: grid;
     grid-template-columns: max-content 1fr;
@@ -2102,9 +1959,8 @@ npm-delta-tip { display: contents; }
       color: inherit; font: inherit; text-align: left;
     }
   }
-  /* Meta blocks and exports as a wrapping row; each column's floor (700 / 500
-     / 160px) makes the narrow ones wrap first, min(…, 100%) keeps floors
-     inside narrow panels. */
+  /* Each column's floor makes the narrow ones wrap first; min(…, 100%) keeps
+     floors inside narrow panels. */
   & .bundles-detail-meta-row {
     display: flex;
     flex-wrap: wrap;
@@ -2115,10 +1971,9 @@ npm-delta-tip { display: contents; }
     align-items: start;
 
     & .bundles-detail-meta { margin: 0; }
-    /* Meta blocks by position (parse-details is absent while loading or
-       failed), exports by class. The meta blocks' large grow holds exports near
-       its 160px floor, under the container-query threshold, while they share a
-       line. */
+    /* Meta blocks by position (parse-details is absent while loading or failed).
+       Their large grow holds exports near its 160px floor, under the
+       container-query threshold, while they share a line. */
     & > .bundles-detail-meta:nth-child(1) { flex: 99 1 700px; min-width: min(700px, 100%); }
     & > .bundles-detail-meta:nth-child(2) { flex: 99 1 500px; min-width: min(500px, 100%); }
     & > .bundles-overview-exports { flex: 1 1 160px; min-width: min(160px, 100%); }
@@ -2134,8 +1989,6 @@ npm-delta-tip { display: contents; }
   }
   & .bundles-overview-placeholder.is-error { color: var(--critical); }
 
-  /* Per-package size chart: a stacked bar, then a row per package (dot, name,
-     bar, bytes, percent), as in graph2's panel. */
   & .bundles-dist {
     margin: .5rem 0 .75rem;
   }
@@ -2198,8 +2051,6 @@ npm-delta-tip { display: contents; }
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
-  /* The Files and Reports columns' rows: whole-row buttons, a hover tint, no
-     borders. */
   & :is(.bundles-sources-list .bundles-source-row, .bundles-reports-list .bundles-report-chip) {
     display: flex; align-items: center;
     width: 100%;
@@ -2215,11 +2066,9 @@ npm-delta-tip { display: contents; }
 
     &:hover { background: var(--surface); }
   }
-  /* Sources (.map sourcesContent): path left, size right. */
   & .bundles-sources-list {
     list-style: none; margin: 0; padding: 0;
 
-    /* Whole-row button opening the source viewer. */
     & .bundles-source-row { gap: .5rem; }
     /* A resource row (image, font) opens nothing, so it takes no
        hover tint to say it would. */
@@ -2236,7 +2085,6 @@ npm-delta-tip { display: contents; }
       flex-shrink: 0;
     }
   }
-  /* Reports tab: a full-width brand-sticker chip per row. */
   & .bundles-reports-list {
     list-style: none; margin: 0; padding: 0;
 
@@ -2255,7 +2103,6 @@ npm-delta-tip { display: contents; }
     & .bundles-report-chip .file-icon { flex-shrink: 0; }
   }
 
-  /* No bundle selected: the sidebar holds the list. */
   &.bundles-view-empty { justify-content: center; }
   & .bundles-empty-hint {
     color: var(--muted);
@@ -2271,9 +2118,8 @@ npm-delta-tip { display: contents; }
 .findings-content > #findings-body-slot,
 .findings-content > #empty-state-slot { max-width: 1200px; }
 .findings-content.with-details > #findings-body-slot { max-width: 2000px; }
-/* Findings-tab graph: host and ancestor rules (graph2.css has the shadow
-   ones). The slot is `display: contents` so graph-layout is a direct flex
-   child; the host takes the toolbar's glass look, not the standalone card. */
+/* The slot is `display: contents` so graph-layout is a direct flex child;
+   graph2.css has the shadow-side rules. */
 .findings-content.with-graph > #findings-body-slot { max-width: none; }
 .findings-content.with-graph {
   max-width: none;
@@ -2293,8 +2139,8 @@ npm-delta-tip { display: contents; }
   background: transparent;
   margin-bottom: 0;
 }
-/* Kanban: no readability cap; the flex chain fills the height under the
-   toolbar so only the column bodies scroll. */
+/* Kanban: the flex chain fills the height under the toolbar so only the column
+   bodies scroll. */
 .findings-content.with-kanban {
   display: flex; flex-direction: column;
   flex: 1; min-height: 0;
@@ -2335,16 +2181,13 @@ npm-delta-tip { display: contents; }
   }
 }
 
-/* Focus: no cap; the body slot is a flex column so `.focus-view`'s `flex: 1`
-   resolves; trimmed toolbar margin as in kanban. */
+/* The body slot is a flex column so `.focus-view`'s `flex: 1` resolves. */
 .findings-content.with-focus > #findings-body-slot { max-width: none; }
 .findings-content.with-focus #findings-body-slot {
   display: flex; flex-direction: column;
 }
 .findings-content.with-focus .toolbar { margin-bottom: .5rem; }
 
-/* Fullscreen (`body.report-fullscreen`, the graph's ⛶): chrome hidden; the
-   flex chain grows the panel into the viewport. */
 body.report-fullscreen {
   --graph-fullscreen-inset: max(56px, var(--wco-right-toolbar, 0px));
 
@@ -2353,8 +2196,8 @@ body.report-fullscreen {
   & .bundles-slide-bar { display: none; }
   & #report { max-width: none; padding: .5rem; }
 
-  /* The Code tab's, from the lockfile viewer: the file panel alone (the
-     terminal keeps running); its header clears the corner controls. */
+  /* The Code tab's shows the file panel alone (the terminal keeps running); its
+     header clears the corner controls. */
   & .bundle-code-view {
     & > .bundle-code-rail,
     & > bundle-code-splitter,
@@ -2365,8 +2208,6 @@ body.report-fullscreen {
   }
 }
 
-/* Bundle source viewer modal. Backdrop clicks close it (events.js); the
-   modal stops propagation. */
 .bundle-source-overlay {
   position: fixed; inset: 0;
   /* Above the finding popup (findings.css `.kanban-detail-backdrop`,
@@ -2413,8 +2254,6 @@ body.report-fullscreen {
   border-color: var(--accent);
   color: var(--text);
 }
-/* The popup's Code button (events.js): its file in its bundle's Code tab,
-   bordered as Close beside it is. */
 .bundle-source-open-code {
   flex-shrink: 0;
   display: inline-flex; align-items: center; gap: .3rem;
@@ -2442,7 +2281,7 @@ body.report-fullscreen {
   overflow: auto;
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-/* Finding panel: fixed width so the code reflows predictably. */
+/* Fixed width so the code reflows predictably. */
 .bundle-source-panel {
   flex-shrink: 0;
   width: 320px;
@@ -2456,7 +2295,6 @@ body.report-fullscreen {
   border-bottom: 1px solid var(--border);
 }
 .bundle-source-panel-sev { color: #000; flex: 1; }
-/* `Line N` left, the run meta (analyzer · model · …) filling the right. */
 .bundle-source-panel-line-row {
   display: flex; align-items: baseline; gap: .5rem;
   margin-bottom: .35rem;
@@ -2468,8 +2306,7 @@ body.report-fullscreen {
   text-align: right;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* Triage badge as an outline chip, a status rather than a tier; colors match
-   the toolbar's selector. */
+/* Colors match the toolbar's triage selector. */
 .bundle-source-panel-triage {
   border: 1px solid currentcolor;
   background: transparent;
@@ -2544,8 +2381,7 @@ body.report-fullscreen {
   padding: 1rem; color: var(--muted);
   font-size: .82rem;
 }
-/* Line-numbered viewer: a sticky gutter <pre> beside the code <pre>, sharing
-   font and line height so their rows align. */
+/* The gutter and code share font and line height so their rows align. */
 .bundle-source-lines {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: .78rem;
@@ -2601,7 +2437,6 @@ body.report-fullscreen {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Search-matched line: tinted row, accented number. */
 .bundle-source-lineno-row.is-match {
   background: color-mix(in oklch, var(--accent) 16%, transparent);
 }
@@ -2611,10 +2446,9 @@ body.report-fullscreen {
 }
 /* Managed Code's line numbers mark lines for a link to them. */
 .bundle-source-lineno-num[data-bundle-source-line]:hover { color: var(--text); }
-/* Target line(s): a band across gutter and code. The code is one <pre>, so
-   the band is the gutter row's border-image outset rightward — ink overflow,
-   no layout shift or scroll growth. Translucent: the sticky gutter paints
-   over the code. */
+/* The code is one <pre>, so the target band is the gutter row's border-image
+   outset rightward: ink overflow, no layout shift or scroll growth. Translucent:
+   the sticky gutter paints over the code. */
 .bundle-source-lineno-row.is-target {
   border-image: linear-gradient(color-mix(in oklch, var(--accent) 18%, transparent) 0 0) fill 0 / 0 / 0 100vw 0 0;
 }
@@ -2622,8 +2456,6 @@ body.report-fullscreen {
   color: var(--accent);
   font-weight: 600;
 }
-/* Issue dot by severity, a button (events.js); the placeholder keeps
-   dot-less rows aligned. */
 .bundle-source-dot {
   flex-shrink: 0;
   width: .65rem; height: .65rem;
@@ -2666,9 +2498,8 @@ body.report-fullscreen {
 }
 .bundle-source-link:hover { background: var(--surface-active); text-decoration-style: solid; }
 .bundle-source-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-/* Node.js docs link after a line importing a built-in module. Zero width,
-   its contents overflowing, so the line still ends at the code (where a
-   selection paints the newline); generated label, out of the source text;
+/* Zero width, its contents overflowing, so the line still ends at the code (where a
+   selection paints the newline). Its label is generated, out of the source text;
    not positioned, so the sticky gutter paints over it. */
 .source-node-doc {
   display: inline-block;
@@ -2687,8 +2518,6 @@ body.report-fullscreen {
 .source-node-doc:focus-visible { outline: none; }
 .source-node-doc:focus-visible::after { text-decoration: underline; text-underline-offset: 3px; }
 
-/* Details-panel tab strip (bundles, packages), unscoped so any details panel
-   can use it. The spacer pushes drill-in actions right. */
 .bundles-tabs {
   display: flex; gap: .25rem;
   padding: 0 .25rem;
@@ -2716,7 +2545,6 @@ body.report-fullscreen {
   }
 }
 
-/* Packages view: list left, details right, as the bundles view. */
 .packages-view {
   max-width: 1200px;
   display: flex; flex-direction: column;
@@ -2796,14 +2624,11 @@ body.report-fullscreen {
   align-self: flex-start;
 }
 
-/* [Invalid | Deleted] tabs at the right of the package Issues slide bar;
-   chip chrome from `.triage-state-btn` (toolbar.css). */
 .packages-slide-view slide-triage-tabs {
   display: flex; gap: .25rem;
   flex-shrink: 0;
   align-self: center;
 }
-/* Page-header toolbar: search, sort and triage selector on one wrapping row. */
 .packages-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2844,7 +2669,6 @@ body.report-fullscreen {
     pointer-events: none;
   }
 }
-/* Same row chrome as `.bundles-list`. */
 .packages-view .packages-list {
   list-style: none; margin: 0; padding: 0;
   border: 1px solid var(--border);
@@ -2883,7 +2707,6 @@ body.report-fullscreen {
     flex: 1; min-width: 0;
     display: flex; flex-direction: column;
   }
-  /* Name + expand chevron on one line, the chevron right after the name. */
   & .packages-name-line {
     display: flex; align-items: center; gap: .4rem;
     min-width: 0;
@@ -2895,7 +2718,6 @@ body.report-fullscreen {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     min-width: 0;
   }
-  /* `@1.2.3` after the name (pnpm-shaped paths only). */
   & .packages-version {
     color: var(--muted);
     font-weight: 500;
@@ -2912,8 +2734,6 @@ body.report-fullscreen {
     gap: .2rem;
     justify-content: flex-end;
   }
-  /* The row's pill buttons: the expand chevron for multi-version packages
-     (state.expandedPackages) and [Issues →]. */
   & :is(.packages-row-expand, .packages-row-issues) {
     flex-shrink: 0;
     margin-left: .25rem;
@@ -2940,26 +2760,20 @@ body.report-fullscreen {
       transform: translateY(2px) rotate(-135deg);
     }
   }
-  /* Older-version sub-row: indented and de-emphasized, still selectable. */
   & .packages-row-other {
     padding-left: 1.75rem;
     background: rgb(from var(--text) r g b / .015);
     & .packages-name { font-weight: 500; }
   }
-  /* events.js checks `[data-{package,repository}-row-issues]` before the
-     row's `data-select-*`, so [Issues →] opens Issues without selecting. */
   & .packages-row-issues { padding: .15rem .55rem; }
 }
-/* Off-screen rows skip layout and paint, as findings do (finding-table.css):
-   a library lists thousands. Not in print. */
+/* Off-screen rows skip layout and paint: a library lists thousands. Not in print. */
 @media not print {
   .packages-view .packages-list > li {
     content-visibility: auto;
     contain-intrinsic-size: auto 2.9rem;
   }
 }
-/* Details panel content — meta dl, severity chip strip, file list,
-   reports list. Same visual rhythm as `.bundles-detail-meta`. */
 .packages-detail-meta {
   margin: 0 0 .5rem;
   display: grid;
@@ -3010,7 +2824,6 @@ body.report-fullscreen {
   border-bottom: 1px solid var(--border);
   &:last-child { border-bottom: none; }
 }
-/* Report row: a full-width button. */
 .packages-detail-report {
   display: flex; align-items: center; gap: .4rem;
   width: 100%;
@@ -3034,8 +2847,6 @@ body.report-fullscreen {
    browser's default root snapshot would crossfade the entire page. */
 :root { view-transition-name: none; }
 
-/* Advisories tab: a bulk npm advisory lookup (via /api/npm-advisories), a
-   section per affected package, chips in the report's severity palette. */
 .bundle-advisories-panel {
   display: flex;
   flex-direction: column;
@@ -3045,10 +2856,7 @@ body.report-fullscreen {
   container: bundle-advisories / inline-size;
 }
 .bundle-advisories-recheck:disabled { opacity: .6; }
-/* How fresh its repositories' advisories are, beside the recheck: GitHub's
-   mark, a bar of those fresh from GitHub then those cached, the rest unknown,
-   and how many fresh of all, as Stasis's builds are shown
-   (.team-deps-progress). */
+/* Styled as Stasis's build progress (.team-deps-progress). */
 .bundle-advisories-github {
   display: inline-flex; align-items: center; gap: .375rem;
   color: var(--muted); font-size: .78rem; cursor: default;
@@ -3101,7 +2909,6 @@ body.report-fullscreen {
   -webkit-app-region: no-drag; app-region: no-drag;
   scrollbar-gutter: stable;
 }
-/* First-visit consent card, in place of the body until the user opts in. */
 .bundle-advisories-panel > .bundle-advisories-consent {
   flex: 1;
   display: flex;
@@ -3179,8 +2986,7 @@ body.report-fullscreen {
 .bundle-advisories-empty.is-error {
   color: var(--critical);
 }
-/* Retry after a failed advisories fetch — quiet bordered button so
-   the error line stays the loud part. */
+/* Quiet, so the error line stays the loud part. */
 .bundle-advisories-retry {
   padding: .2rem .7rem;
   border: 1px solid var(--border);
@@ -3248,8 +3054,7 @@ body.report-fullscreen {
   .bundle-advisory-cvss-vector { text-align: left; }
 }
 
-/* npm package Overview (view/npm-package.js): the Dependencies rows share
-   columns (name with flags, kind, range) so kinds and ranges line up; a long
+/* The Dependencies rows share columns so kinds and ranges line up; a long
    range is cut short before a name is. */
 .bundles-sources-list.npm-dependency-list {
   display: grid; grid-template-columns: minmax(min(11rem, 100%), 1fr) auto minmax(0, max-content); column-gap: .5rem;
@@ -3266,21 +3071,14 @@ body.report-fullscreen {
     overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap;
   }
 }
-/* A small tag after a row's name: a dependency's kind, a file's category, and
-   what a file is beyond it (file-readability.js npmFileFlagTags). */
 :is(.npm-dependency-kind, .npm-dependency-flag, .npm-encoding-tag, .npm-flag-tag) {
   flex-shrink: 0; padding: 0 .3rem;
   color: var(--muted); border: 1px solid var(--border); border-radius: var(--ui-radius, 3px);
   font-family: system-ui, sans-serif; font-size: .6rem; line-height: 1.35; white-space: nowrap;
 }
-/* Beside how many dependencies a version has, a chip for each of those. */
 .npm-dependencies-fact { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; }
 .bundles-detail-meta .npm-deprecated { color: var(--critical); }
-/* Published too recently to trust yet (npm-package.js npmRecentRelease), as
-   the version pickers flag its date. */
 .bundles-detail-meta .npm-recent { color: var(--warning); font-weight: 600; }
-/* Each install script on a line of its own: its name, then its command whole,
-   under its name where they don't fit side by side, broken between words. */
 .npm-install-script {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem;
 
@@ -3290,35 +3088,24 @@ body.report-fullscreen {
     white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
   }
 }
-/* An entry point, after its file's icon, on one line, cut short where it
-   doesn't fit. */
 .npm-entry-point {
   display: inline-flex; align-items: center; gap: .35rem; max-width: 100%;
 
   & > .source-file-icon { width: 13px; height: 13px; }
   & > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-/* A fact that opens a file of the package, underlined as a link is. */
 .npm-alert button.bundle-entry-point { padding: 0; color: inherit; background: none; border: 0; font: inherit; }
 :is(.npm-overview .bundles-detail-meta, .npm-alert) button.bundle-entry-point {
   text-decoration: underline dotted color-mix(in srgb, currentcolor 45%, transparent); text-underline-offset: 3px;
 
   &:hover { color: var(--accent); text-decoration-color: currentcolor; }
 }
-/* An npm package's header: its name and the version shown as a picker of
-   its versions (npm-package.js NpmVersionSelect). */
 .bundles-slide-title:has(> npm-version-select) { display: flex; align-items: center; gap: .55rem; }
-/* As wide as the version it shows, with its tags. */
 npm-version-select { display: block; flex: 0 1 auto; min-width: 0; max-width: 16rem; }
-/* A repository directory's header (repository-code.js RepositoryCodeSource):
-   the repository and revision pickers, the directory's path between them and
-   the commit after, as wide as the bar leaves beside its tabs. */
 .bundles-slide-header .bundles-slide-title.bundles-slide-repository,
 .bundles-slide-header:not(.boxed) .bundles-slide-title.bundles-slide-repository {
   width: auto; max-width: none; flex: 1 1 24rem; min-width: min(100%, 24rem);
 }
-/* Where the pickers and the tabs don't fit side by side, the tabs wrap
-   under them, at the right. */
 .bundles-slide-bar:has(> .bundles-slide-repository) {
   flex-wrap: wrap; row-gap: .4rem;
   & > .bundles-slide-tabs { margin-left: auto; }
@@ -3326,13 +3113,10 @@ npm-version-select { display: block; flex: 0 1 auto; min-width: 0; max-width: 16
 repository-code-source {
   display: flex; align-items: center; gap: .55rem; min-width: 0;
   & > .repository-code-repo { flex: 0 1 17rem; min-width: 8rem; max-width: max-content; }
-  /* The revision grows into room left, as wide as a full one it names. */
   & > .repository-code-revision { flex: 1 1 16rem; min-width: 10rem; max-width: max-content; }
 }
-/* A side of a directory's Compare (repository-compare.js): as wide as the
-   revision it names, and before one is picked, as what it asks for, within
-   its row less the hint before it (`cqi`: its row's own width, which it
-   sizes, would be none). */
+/* Before a revision is picked, as wide as its prompt, within the head less the
+   hint before it (`cqi`: its row, which it sizes, has no width of its own). */
 .bundle-compare-head:has(repository-revision-pick) { container-type: inline-size; }
 .bundle-compare-picker repository-revision-pick {
   display: block; flex: 0 1 auto;
@@ -3349,9 +3133,7 @@ repository-code-source {
   }
   & > [aria-current] { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 }
-/* A repository's directory opening (repository-code.js): a bar runs along
-   the header's foot, and a directory shown in its place dims, after a moment,
-   so a quick switch doesn't flicker. */
+/* The pending body dims after a moment, so a quick switch doesn't flicker. */
 .bundles-slide-bar:has(> .bundles-slide-progress) { position: relative; }
 .bundles-slide-progress {
   position: absolute; inset: auto .5rem -1px; height: 2px; overflow: hidden; pointer-events: none;
@@ -3366,7 +3148,6 @@ repository-code-source {
 }
 .bundles-slide-body.is-pending { opacity: .45; transition: opacity .2s .2s; }
 
-/* What a directory that failed to open lists to open instead. */
 .bundles-slide-placeholder.repository-code-failed {
   flex-direction: column;
   & > p { margin: 0; }
@@ -3396,10 +3177,8 @@ repository-code-source {
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--ui-radius, 4px); }
 }
 
-/* A repository's history (repository-history.js): one compact line a commit
-   beside the graph its lanes draw, each lane in its color, in order, as the
-   data-viz reference palette steps them for a dark surface, and, below, for
-   a light one. A commit's own line names it, so no lane needs its color to. */
+/* Lane colors in order, as the data-viz reference palette steps them for a dark
+   surface and, below, a light one. */
 repository-history, repository-replay {
   --lane-0: #3987e5; --lane-1: #d95926; --lane-2: #199e70; --lane-3: #c98500;
   --lane-4: #d55181; --lane-5: #008300; --lane-6: #9085e9; --lane-7: #e66767;
@@ -3428,9 +3207,7 @@ repository-history {
     &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   }
   & > button + button { border-left: 1px solid var(--border); }
-  /* A mode's count: the bubble the severity and triage filters count their
-     chips in (toolbar.css .sev-chip .n), lifted to the button's top edge and
-     pulled tight to its label, in the text's color where pressed. */
+  /* The bubble of toolbar.css's `.sev-chip .n`, lifted to the button's top edge. */
   & .n {
     align-self: flex-start; margin: calc(1px - .2rem) -5px 0;
     color: var(--muted); font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600;
@@ -3439,9 +3216,6 @@ repository-history {
   & > button[aria-pressed=true] .n { color: var(--text); }
 }
 .history-summary { margin-left: auto; font-variant-numeric: tabular-nums; }
-/* How much of the pull requests Agents read (repository-agents.js): a ring
-   filling as their pages read, its percent in it, a check once all are,
-   pulsing while one reads. */
 .read-gauge {
   position: relative; display: inline-grid; flex: none; place-items: center; width: 1.6rem; height: 1.6rem;
   & svg { fill: none; stroke-width: 2; }
@@ -3456,8 +3230,7 @@ repository-history {
 @media (prefers-reduced-motion: reduce) {
   .read-gauge .read-gauge-arc, .read-gauge.is-reading .read-gauge-arc { transition: none; animation: none; }
 }
-/* Activity's view picker, first in each view's bar, as tall as the buttons
-   beside it. */
+/* As tall as the buttons beside it. */
 .activity-views {
   display: inline-flex; flex-shrink: 0; align-self: stretch; min-height: calc(1lh + .4rem + 2px); gap: 2px; padding: 2px;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
@@ -3491,8 +3264,7 @@ repository-history {
   & .lane-7 { color: var(--lane-7); }
 }
 .history-list { margin: 0; padding: 0; list-style: none; }
-/* A commit's line: id, ref chips, subject, author, time. Its button's
-   ::before covers the whole line; the links sit above it. */
+/* Its button's ::before covers the whole line; the links sit above it. */
 .history-row {
   position: relative; display: flex; align-items: center; height: 24px; padding-left: calc(var(--history-graph) + .35rem);
   &:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
@@ -3505,10 +3277,7 @@ repository-history {
   &:focus-visible { outline: none; }
   &:focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
-/* A link the keys reach (keydown), ringed as its line's button is. */
 .history-row a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* The id, a pull request's chip and those the subject names, links only
-   once hovered: no underline, no pointer. */
 .history-sha {
   position: relative; z-index: 1; flex: none; color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; text-decoration: none; cursor: default;
@@ -3563,11 +3332,6 @@ repository-history {
   }
 }
 
-/* A repository's issues and pull requests (repository-issues.js): compact
-   tiles in a grid filling the width, the most recently updated first, each
-   striped and marked in its state's color, GitHub's own: open green, merged
-   and completed purple, closed red, draft and not planned muted; a pull
-   request's changes (repository-pull.css) marked so too. */
 repository-issues, repository-agents, repository-pulse, .repository-pull-view {
   --issue-open: var(--green); --issue-merged: #a371f7; --issue-closed: var(--critical); --issue-quiet: var(--muted);
 }
@@ -3598,10 +3362,8 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   &.is-closed { --state: var(--issue-closed); }
   &.is-draft, &.is-not-planned { --state: var(--issue-quiet); }
 }
-/* A tile: a rail (state icon, a pull request's review and checks, comments)
-   beside one-line rows (a title of up to two lines, meta, labels, branches).
-   Spare row height goes under the title, so the other lines align with the
-   neighbors'. */
+/* Spare row height goes under the title, so a tile's other lines align with
+   its neighbors'. */
 .issue-body {
   display: flex; gap: .3rem; flex: 1; min-width: 0; padding: .3rem .5rem .2rem .3rem;
   color: var(--text); text-decoration: none; border-radius: inherit;
@@ -3657,9 +3419,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   & code:last-of-type { flex: none; max-width: 40%; }
 }
 .issue-diff { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
-/* An open pull request's reviews (pull-reviews.js): each reviewer's mark and
-   name (an agent's mark alone), dimmed when on an older commit; open threads;
-   and "Unreviewed" where no review is on the latest commit. */
 .issue-reviews {
   display: flex; align-items: center; gap: .4rem; min-width: 0; overflow: hidden; white-space: nowrap;
   color: var(--muted); font-size: .72rem;
@@ -3702,9 +3461,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
 .review-unreviewed {
   flex: none; padding: 0 .35rem; border: 1px dashed var(--border); border-radius: 999px; font-size: .66rem; line-height: 1.4;
 }
-/* An open pull request's packages new to its lockfiles, a line as its
-   branches are: a box, in the color of a finding to look at, their names,
-   shortened as the tile's width does, and how many, kept whole. */
 .issue-deps {
   display: flex; align-items: center; gap: .3rem; min-width: 0;
   color: var(--muted); font-size: .72rem; white-space: nowrap;
@@ -3718,9 +3474,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .issue-deps-count { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
-/* Their review, where it is in effect: that it fails in red, how many want
-   reviews in amber, or a check in green where none does, after the count,
-   or in its place, shortened where the tile is narrower still. */
 .issue-deps-review {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
   .issue-deps-names + & { margin-left: auto; }
@@ -3732,13 +3485,9 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
 }
 .is-added { color: var(--green); }
 .is-deleted { color: var(--critical); }
-/* The dot is in the padding and the name clipped to the content box, so a
-   label shrunk to its dot shows only the dot. The ::before inline box comes
-   first so the ellipsis must keep it rather than the name's first letter:
-   the name shrinks to its ellipsis, never a sliver. Its margin gives back
-   the gap when the ellipsis needs it (down to .1rem) and takes all room when
-   even that won't do. (An ellipsis counts as 1em; each term is 0 when the
-   label is sized to its content.) */
+/* The dot sits in the padding and the name is clipped to the content box, so a label shrunk to its dot
+   shows only the dot. The ::before box leads so the ellipsis keeps it, not the name's first letter;
+   its margin gives back the gap as the ellipsis needs it (an ellipsis counts as 1em). */
 .issue-label {
   flex: 0 1 auto; min-width: var(--label-dot); max-width: 9rem; padding: 0 .3rem 0 .75rem;
   border: 1px solid var(--border); border-radius: 999px; overflow: clip; overflow-clip-margin: content-box;
@@ -3751,8 +3500,8 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   }
   &.is-more { flex: none; padding-left: .3rem; background: none; color: var(--muted); &::before { display: none; } }
 }
-/* A pull request's review and checks, as tall as the two are where it has
-   one, that one centered, or none: its comments level with its neighbors'. */
+/* As tall as both marks even with one or none, so its comments level with its
+   neighbors'. */
 .issue-marks {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--rail-gap);
   min-height: calc(2 * 12px + var(--rail-gap));
@@ -3774,8 +3523,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   & svg { stroke-width: 1.4; }
 }
 
-/* A repository's agents (repository-agents.js): a tile per session, as for
-   issues, its agents' marks in the rail. */
 repository-agents { --claude: #d97757; }
 .agent-pick {
   display: inline-flex; align-items: center; gap: .3rem;
@@ -3785,16 +3532,11 @@ repository-agents { --claude: #d97757; }
 .agent-logo svg { flex: none; }
 .agent-mark :is(svg, img) { width: 14px; height: 14px; }
 .agent-avatar { border-radius: 3px; }
-/* Claude's mark filled in its orange, Codex's OpenAI mark and Copilot's in
-   the text's. */
 :is(.agent-pick, .agent-mark):is(.is-claude, .is-codex, .is-copilot) svg { fill: currentcolor; stroke: none; }
 :is(.agent-pick, .agent-mark).is-claude svg { color: var(--claude); }
-/* Codex's and Copilot's in the text's color, unmuted on an unpressed button
-   too, as the other agents' marks are. */
+/* Unmuted on an unpressed button too, as the other agents' marks are. */
 .agent-pick:is(.is-codex, .is-copilot) svg { color: var(--text); }
 .agent-mark:is(.is-codex, .is-copilot) { color: var(--text); }
-/* Per-agent totals at the bar's end: mark, then pull requests, branches and
-   direct commits, each icon + count. */
 .agent-totals {
   display: inline-flex; flex-wrap: wrap; gap: .3rem 1.75rem; margin-left: auto;
   & + .history-summary { margin-left: 1rem; }
@@ -3813,8 +3555,7 @@ repository-agents { --claude: #d97757; }
 }
 .agent-tile .issue-meta > span:not(.issue-author) { flex: none; font-variant-numeric: tabular-nums; }
 .agent-tile .issue-branch code { max-width: none; flex: 0 1 auto; }
-/* A tile's chips, a single task's age and size at their row's end, no
-   taller than the chips. */
+/* The meta at the row's end no taller than the chips. */
 .agent-task-row {
   display: flex; align-items: center; gap: .4rem; min-width: 0;
   & .agent-chips { flex: 1; min-width: 0; }
@@ -3850,11 +3591,9 @@ repository-agents { --claude: #d97757; }
   &.is-issue { border-style: dashed; }
 }
 
-/* A repository's pulse (repository-pulse.js): figure tiles, then panels in
-   1–3 columns by width. Activity bars stack commits with agents (blue) over
-   those without (amber) over releases (magenta), flush; lines added above a
-   baseline, removed below. These hues and the punch card's blue steps stay
-   distinct under every kind of color vision. */
+/* Activity hues: commits with agents blue, without amber, releases magenta.
+   These and the punch card's blue steps stay distinct under every kind of
+   color vision. */
 repository-pulse {
   --pulse-accent: #3987e5; --pulse-without: #c98500; --pulse-release: #c552d4;
   --pulse-added: var(--green); --pulse-removed: var(--critical);
@@ -3872,11 +3611,8 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   transition: opacity .15s;
   &.is-reading { opacity: .5; }
 }
-/* What the period reads still, another period's meanwhile, faded. */
 .pulse-panel.is-reading { opacity: .5; transition: opacity .15s; }
-/* A later year being read while one is shown, at the bar's end. */
 .pulse-updating { margin-left: auto; font-size: .75rem; text-align: right; }
-/* The tiles a row where all fit, else three a row, two where narrower. */
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 @container pulse (width >= 32rem) { .pulse-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container pulse (width >= 72rem) { .pulse-tiles { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); } }
@@ -3884,7 +3620,7 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   min-width: 0; margin: 0; padding: .6rem .75rem .7rem;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px); background: var(--surface);
 }
-/* A tile's figures on one line, those of lines smaller as the tile narrows. */
+/* Line figures shrink as the tile narrows, so all stay on one line. */
 .pulse-tile { display: flex; flex-direction: column; gap: .1rem; container-type: inline-size; }
 .pulse-tile-label, .pulse-tile-note { color: var(--muted); }
 .pulse-tile-value {
@@ -3894,7 +3630,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   & > .is-added { color: var(--pulse-added); }
   & > .is-removed { color: var(--pulse-removed); }
 }
-/* Lines added beside those removed, each as long as its share. */
 .pulse-ratio {
   display: flex; gap: 2px; height: 4px; margin: .2rem 0 .3rem;
   & > span { flex: var(--share) 1 0; min-width: 2px; border-radius: 2px; }
@@ -3911,7 +3646,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   .pulse-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pulse-activity, .pulse-wide { grid-column: span 2; }
 }
-/* From 86rem, nine columns: plots span 6, the others 3, each list 2. */
 @container pulse (width >= 86rem) {
   .pulse-grid.is-lists { grid-template-columns: repeat(9, minmax(0, 1fr)); }
   .pulse-grid.is-lists > * { grid-column: span 3; }
@@ -3937,10 +3671,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 }
 .pulse-plots { position: relative; }
-/* A plot: scale hairlines (zero firmer) labelled in the left gutter, then
-   full-height columns that take hover and click. Bars rise from the
-   baseline (lines: up added, down removed), 66% of a column, ≤ 40px (a
-   week's 56px); a week's figures sit past the bar ends. */
 .pulse-plot {
   position: relative; height: 8.5rem; margin-left: var(--gutter);
   &.is-diverging { height: 6.5rem; }
@@ -3978,9 +3708,7 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   border-radius: 4px 4px 0 0; background: var(--pulse-accent);
   &.is-added { background: var(--pulse-added); }
   &.is-removed { border-radius: 0 0 4px 4px; background: var(--pulse-removed); }
-  /* Commits with agents atop, those without under them, releases at the
-     foot, each its share of the bar, flush: a gap would split even the
-     thinnest share off as a line of its own. */
+  /* Shares flush: a gap would split even the thinnest share off as a line of its own. */
   &.is-split { display: flex; flex-direction: column; overflow: hidden; background: none; }
 }
 .pulse-part {
@@ -4001,9 +3729,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   & > .is-today { color: var(--text); font-weight: 600; }
   & > .is-future { opacity: .5; }
 }
-/* A column's figures, in a card beside it on the side with more room, over
-   the plots' top: its day or week, then its values, each before its name
-   and keyed by its series' stroke, then who made its commits. */
 .pulse-tip {
   position: absolute; top: 0; left: calc(var(--gutter) + var(--x) * (100% - var(--gutter))); z-index: 2;
   display: flex; flex-direction: column; gap: .2rem; min-width: 9rem; max-width: 16rem; padding: .45rem .6rem;
@@ -4035,8 +3760,7 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
 }
 .pulse-tip-note { font-size: .68rem; }
 .pulse-people { display: flex; flex-direction: column; }
-/* The picked column or contributor, an accent chip that clears the pick;
-   negative margins keep the head's height. */
+/* Negative margins keep the head's height. */
 .pulse-picked {
   display: inline-flex; align-items: center; gap: .1rem; margin-block: -.125rem; margin-left: auto; padding: 0 .1rem 0 .5rem;
   border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 999px;
@@ -4047,14 +3771,10 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   &.is-person { margin-left: 0; }
 }
 .pulse-more { align-self: flex-start; margin-top: .5rem; font-size: .72rem; }
-/* How many commits a list of them holds, at its head's end. */
 .pulse-count { flex: none; margin-left: auto; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
-/* What a list is narrowed to, beside its title, cut short before it would
-   wrap the head and shift the list. */
+/* Cut short before it would wrap the head and shift the list. */
 .pulse-narrowed { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Contributors in shared columns (who, commits bar, lines). The name's
-   button stretches over the row, the profile link above it shows on hover;
-   the picked row is tinted, the rest faded. */
+/* The name's button stretches over the row; the profile link sits above it. */
 .pulse-ranks {
   display: grid; grid-template-columns: minmax(4rem, max-content) minmax(0, 1fr) max-content; align-items: center; gap: .45rem .6rem;
   margin: 0; padding: 0; list-style: none;
@@ -4122,7 +3842,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   color: var(--muted); text-align: center;
 }
 .pulse-note { margin: .4rem 0 0; color: var(--muted); font-size: .72rem; }
-/* A list's kinds, a toggle at its title's end, each its count in a bubble. */
 .pulse-list {
   display: flex; flex-direction: column;
   /* As tall as its kinds' switch, where it has none, so every list starts
@@ -4142,8 +3861,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   &.is-merged, &.is-completed { --state: var(--issue-merged); }
   &.is-closed { --state: var(--issue-closed); }
   &.is-draft, &.is-not-planned { --state: var(--issue-quiet); }
-  /* A directly pushed commit: gray, tinged (in Oklab) with its kind's hue as
-     the plots color it; a slightly shorter row. */
   &.is-commit { --state: var(--muted); padding-block: .125rem; }
   &.is-commit.is-agent { --state: color-mix(in oklab, var(--muted), var(--pulse-accent) 30%); }
   &.is-commit.is-without { --state: color-mix(in oklab, var(--muted), var(--pulse-without) 40%); }
@@ -4161,10 +3878,7 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   &:hover { text-decoration: underline; }
 }
 
-/* Commits replayed Gource-style (repository-replay.js): a canvas with the day
-   and commit over it, a key in the corner, and a player below. Files colored
-   as Commits' lanes; beams green added, amber modified, red removed. The
-   canvas reads its colors off the swatches. */
+/* The canvas reads its colors off the hidden swatches (.replay-swatches). */
 repository-replay {
   --replay-added: var(--green); --replay-modified: var(--warning); --replay-removed: var(--critical);
   container: replay / inline-size;
@@ -4191,10 +3905,6 @@ repository-replay {
   & .is-kind-6 { color: var(--lane-6); }
   & .is-kind-7 { color: var(--lane-7); }
 }
-/* The day of the commit last played, large, how many of them under it; the
-   commit itself along the foot, its id, subject and who made it, as Commits
-   shows them (their avatars and marks, all of them named on hover; its id and
-   the pull requests it names opening them on GitHub). */
 .replay-day {
   position: absolute; top: .6rem; left: .75rem; display: flex; flex-direction: column; gap: .1rem; pointer-events: none;
   & time { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -4203,8 +3913,6 @@ repository-replay {
 .replay-commit {
   position: absolute; right: .75rem; bottom: .5rem; left: .75rem; display: flex; align-items: center; gap: .55rem; margin: 0;
   white-space: nowrap; pointer-events: none;
-  /* Its id and the pull requests its subject names, links only once
-     hovered, as Commits' are. */
   & a {
     color: inherit; text-decoration: none; cursor: default; pointer-events: auto;
     &:hover { color: var(--accent); }
@@ -4216,8 +3924,6 @@ repository-replay {
 }
 .replay-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .replay-commit-author { flex: none; max-width: 40%; overflow: hidden; color: var(--muted); text-overflow: ellipsis; pointer-events: auto; }
-/* The kinds of files, a dot each in its color, then the beams', a line
-   each; at the top right, out of the day's way. */
 .replay-key {
   position: absolute; top: .6rem; right: .75rem; display: flex; flex-direction: column; gap: .15rem;
   margin: 0; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
@@ -4245,7 +3951,6 @@ repository-replay {
 @container replay (width < 34rem) {
   .replay-key { display: none; }
 }
-/* What it waits for, in the middle; waiting mid-play, at the top, smaller. */
 .replay-status {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem;
   color: var(--muted); text-align: center;
@@ -4261,13 +3966,11 @@ repository-replay {
     &:hover { border-color: var(--accent); }
   }
 }
-/* What lies under the pointer, just above and right of it. */
 .replay-tip {
   position: absolute; z-index: 1; max-width: min(28rem, 70%); padding: 2px 7px; translate: 10px calc(-100% - 6px);
   border: 1px solid var(--border); border-radius: var(--ui-radius, 5px); background: var(--bg); color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; overflow-wrap: anywhere; pointer-events: none;
 }
-/* The player: play, a track the commits read and played fill, the speed. */
 .replay-controls {
   display: flex; align-items: center; gap: .75rem; padding: .4rem .75rem; border-top: 1px solid var(--border);
 }
@@ -4301,9 +4004,7 @@ repository-replay {
   }
 }
 
-/* npm Overview summary (renderNpmPackageOverview), laid out by its own width:
-   facts, build and download, a figures card at the right, contents under the
-   facts. One label width so values line up. */
+/* One label width so values line up. */
 .npm-overview {
   --npm-label: 6.75rem;
   container: npm-overview / inline-size;
@@ -4339,8 +4040,7 @@ repository-replay {
   & .bundles-overview-exports-row { place-content: flex-start; }
   & .npm-contents { grid-area: contents; }
   & .npm-figures { grid-area: figures; min-width: 0; }
-  /* Labels sit on their values' first line, however many lines a value takes;
-     values wrap between words, and break within one only where it can't fit. */
+  /* Values wrap between words (not `break-all` as elsewhere), breaking within one only where it can't fit. */
   & .bundles-detail-meta :is(dt, dd) { align-self: baseline; }
   & .bundles-detail-meta dd { word-break: normal; overflow-wrap: anywhere; }
   & .bundles-detail-meta .bundle-origin-row { flex-wrap: wrap; gap: .2rem 1rem; }
@@ -4365,46 +4065,33 @@ repository-replay {
     grid-template: 'alerts' 'warning' 'meta' 'build' 'actions' 'contents' 'figures' / minmax(0, 1fr);
   }
 }
-/* Its repository's stars and forks, on the GitHub row of its facts. */
 .bundles-detail-meta .bundle-origin-link.npm-github-figure {
   color: var(--muted); font-variant-numeric: tabular-nums;
 
   &:hover { color: var(--text); }
 }
 .bundles-detail-meta :is(.npm-commit-missing, .npm-publisher) { color: var(--muted); }
-/* What built it and from where, then how, beside it where that fits whole,
-   else on the next line. */
 .npm-provenance { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem 1.4rem; min-width: 0; }
 .npm-provenance-line {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .4rem; min-width: 0;
 
   &.is-how { font-size: .72rem; }
 }
-/* Built on its provider's runners, from the repository the package names. */
 .npm-provenance-builder.is-hosted { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
 .npm-provenance-sep { color: var(--muted); }
-/* What its provenance doesn't vouch for: a version built from another
-   repository than the one its package names, or one npm lists provenance
-   for with no statement naming its tarball. */
 .npm-provenance-warning {
   padding: 0 .35rem;
   color: var(--text);
   background: color-mix(in srgb, var(--high) 18%, var(--bg)); border: 1px solid var(--high); border-radius: var(--ui-radius, 3px);
   font-size: .7rem;
 }
-/* An npm account known to publish one of npm's most downloaded packages,
-   or not (npm-package.js npmAccount). */
 .bundles-detail-meta .npm-account {
   &.is-known { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
   &.is-unknown { color: var(--yellow); }
 }
 .bundles-detail-meta .npm-trusted-publisher { color: var(--muted); }
 .bundles-detail-meta .npm-publisher { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
-/* A managed bundle's dependency review (bundle-dependency-review.js): its
-   state (red fails, amber wanted, green passes) and, opened, its versions as
-   team-deps rows in their own scroll. */
-/* Its label on its line's baseline, whether its details are open or not, so
-   opening them moves it not. */
+/* Baseline-aligned so opening its details doesn't move its label. */
 .bundles-detail-meta :is(dt:has(+ dd.bundle-review), dd.bundle-review) { align-self: baseline; }
 .bundles-detail-meta dd.bundle-review {
   min-width: 0; word-break: normal;
@@ -4423,8 +4110,6 @@ repository-replay {
   & svg { width: 12px; height: 12px; fill: none; stroke: currentcolor; stroke-width: 1.75; }
 }
 .bundle-review-error { color: var(--muted); }
-/* A bundle's validation (bundle-validation.js): a small button, the warning
-   that its own code wasn't checked, and the failing / unverified files. */
 .bundles-detail-meta dd.bundle-validation {
   & .bundle-validate-btn { padding: .1rem .55rem; font-size: .72rem; }
   & .bundle-validation-warning { margin: .25rem 0 0; color: var(--medium); font-size: .75rem; }
@@ -4449,8 +4134,6 @@ repository-replay {
   border: 1px solid var(--medium); border-radius: var(--ui-radius, 3px);
   font-size: .66rem;
 }
-/* What the package's files hold, labelled as the facts above them are: a
-   grid of label and value, the languages' label level with their bar. */
 .npm-contents {
   display: grid; grid-template-columns: var(--npm-label) minmax(0, 1fr); gap: .45rem .65rem; align-items: baseline;
   margin: .15rem 0 0;
@@ -4461,9 +4144,8 @@ repository-replay {
   & :is(dt:has(+ dd > .bundles-languages-bar), dd:has(> .bundles-languages-bar)) { align-self: start; }
   & .bundles-languages-bar { margin: .25rem 0 0; }
 }
-/* Where the summary spans the Overview, the file types share the readable
-   files' line, labelled where they start; else each has its own, values in
-   line under the languages'. */
+/* At this width the file types share the readable files' line, labelled where
+   they start. */
 @container npm-overview (40rem <= width < 66rem) {
   .npm-overview .npm-contents {
     grid-template-columns: var(--npm-label) auto auto minmax(0, 1fr);
@@ -4482,17 +4164,13 @@ repository-replay {
 }
 .bundles-languages-swatch { width: .55rem; height: .55rem; border-radius: 50%; flex-shrink: 0; }
 .bundles-languages-share { color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Read out by screen readers, out of sight. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* Under the figures' card: the version's pages elsewhere, then the
-   tarball's download at the right; under those, what calls for a look at
-   the version (npm-overview.js npmOverviewBadges), as Compare's chips. */
 .npm-figures-actions { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
 .npm-overview-badges {
   margin-top: .9rem; align-items: center;
 
-  /* Each chip centered in its row as Compare's are, Socket's, its gauge
-     first, with no baseline to sit on as the others do. */
+  /* Each chip centered in its row: Socket's, its gauge first, has no baseline to
+     sit on as the others do. */
   & > li { display: flex; }
 }
 .npm-package-links { display: flex; flex-wrap: wrap; align-self: center; gap: .3rem .9rem; margin-right: auto; }
@@ -4503,17 +4181,12 @@ repository-replay {
   &:hover { color: var(--accent); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--ui-radius, 3px); }
 }
-/* Its downloads, in a card (view/npm-downloads-chart.js): its figures, each
-   with its unit, over its downloads for the last year, one series in the
-   accent over a faint wash of it, on hairline gridlines. */
 npm-downloads-chart {
   display: block;
   padding: .65rem .8rem .5rem;
   background: var(--bg);
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
 }
-/* The figures, and at the top right the switch between weeks and months;
-   under it where both don't fit. */
 .npm-downloads-head {
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: .3rem 1rem;
   margin-bottom: .2rem;
@@ -4537,8 +4210,6 @@ npm-downloads-chart {
   & > * { grid-area: 1 / 1; }
   & > .is-held { visibility: hidden; }
 }
-/* Download tier: solid green to the top 200, then tinted green, yellow,
-   orange, red; also on a version's chips (npm-overview.js tierTag). */
 :is(.npm-stat dd, .bundle-compare-row span, .bundle-compare-code-dep span, .npm-extension).npm-downloads-tier {
   color: color-mix(in srgb, var(--tier) 55%, var(--text));
   background: color-mix(in srgb, var(--tier) 10%, var(--bg));
@@ -4555,14 +4226,12 @@ npm-downloads-chart {
   border-radius: var(--ui-radius, 3px);
   font-size: .7rem; font-weight: 500; line-height: 1.5;
 
-  /* Beside a new dependency's name over package.json, as small as the tags
-     beside it. */
+  /* As small as the tags beside it. */
   .bundle-compare-code-dep & { font-size: .6rem; line-height: 1.35; }
 }
-/* Under the switch, the period under the pointer's downloads, on a line
-   kept for them, so the chart doesn't move as they come and go: centered
-   between the switch and the chart's top gridline (the head's margin and
-   the plot's 6px pad below it), running left from the switch's end. */
+/* The readout's line is kept so the chart doesn't move as it comes and goes;
+   it centers between the switch and the chart's top gridline (the head's
+   margin and the plot's 6px pad). */
 .npm-downloads-controls { position: relative; margin-left: auto; padding-bottom: 1.05rem; }
 .npm-downloads-readout {
   position: absolute; right: 0; top: calc(100% - 1.05rem); width: max-content; height: calc(1.05rem + .2rem + 6px);
@@ -4587,9 +4256,6 @@ npm-downloads-chart {
 .npm-downloads-bar.is-at { fill-opacity: 1; }
 .npm-downloads-crosshair { stroke: var(--muted); stroke-width: 1; shape-rendering: crispedges; }
 .npm-downloads-dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
-/* Its advisories across every version (view/npm-overview.js), grouped by how
-   they stand for the version shown, each row as a bundle advisory's: those
-   affecting it boxed and marked, those it fixes struck through. */
 .npm-advisories-col .bundles-overview-col-body { container: npm-advisories / inline-size; }
 .npm-advisories-note { margin: 0 0 .5rem; color: var(--muted); font-size: .72rem; }
 .npm-advisory-group + .npm-advisory-group { margin-top: .9rem; }
@@ -4616,7 +4282,6 @@ npm-downloads-chart {
   & .bundle-advisory-title { color: var(--muted); text-decoration: line-through; }
   & .bundle-advisory-severity { opacity: .55; }
 }
-/* How many affect the version shown, in the column's head: marked where any do. */
 .npm-advisories-active {
   padding: 0 .4rem;
   color: var(--muted);
@@ -4626,14 +4291,12 @@ npm-downloads-chart {
 
   &.is-active { color: #fff; background: var(--critical); border-color: var(--critical); }
 }
-/* The range and CWEs closer, as a row's last line. */
 .npm-advisories-col .bundle-advisory-meta { gap: .1rem .9rem; }
 .npm-advisories-col .bundle-advisory-cwes { margin-left: 0; }
 /* One badge width whichever the severity, so every title starts in line. */
 .npm-advisories-col .bundle-advisory-rail { width: 5rem; align-items: stretch; text-align: center; }
-/* Narrow, the rail runs across the top with the source and GHSA at its end,
-   wrapping under it where they don't fit beside it, and the title and what
-   it covers take the full width below. */
+/* Narrow, the rail runs across the top, the source and GHSA at its end, and
+   the title and meta take the full width below. */
 @container npm-advisories (width < 26rem) {
   .npm-advisories-col {
     & .bundle-advisory-row { flex-wrap: wrap; align-items: center; gap: .2rem .5rem; }
@@ -4644,8 +4307,6 @@ npm-downloads-chart {
     & .bundle-advisory-meta { order: 3; flex-basis: 100%; }
   }
 }
-/* A row of chips in an npm package's summary (view/npm-overview.js): its
-   categories, readable files and file types. */
 .npm-extensions {
   display: flex; flex-wrap: wrap; gap: .3rem;
   margin: 0; padding: 0;
@@ -4659,9 +4320,6 @@ npm-downloads-chart {
   font-size: .7rem; line-height: 1.45;
 }
 .npm-extension-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* Hard-to-review files: `warn` (binary, control characters, unexpected long
-   lines, obfuscator fingerprints), `notice` (minified, source maps, large
-   code). Dependency checks (npm-dependency-checks.js) warn too. */
 :is(.npm-extension, .npm-encoding-tag, .npm-flag-tag).is-warn, .npm-dependency-flag {
   color: var(--text);
   background: color-mix(in srgb, var(--high) 22%, var(--bg));
@@ -4672,7 +4330,6 @@ npm-downloads-chart {
   background: color-mix(in srgb, var(--muted) 14%, var(--bg));
   border-style: dashed;
 }
-/* A category's chip narrows the Files list to its files. */
 button.npm-category {
   font-family: inherit;
 
@@ -4694,8 +4351,6 @@ button.npm-category {
     border-left-color: var(--high);
   }
 }
-/* A file Socket raises an alert on, named in its severity's color beside the
-   file wherever it is listed (the Files list, Compare's heads and tree). */
 .npm-socket-file-alert {
   flex: none; padding: 0 .3rem; border-radius: var(--ui-radius, 3px);
   color: #000; font-size: .62rem; font-weight: 700; line-height: 1.45; white-space: nowrap;
@@ -4723,8 +4378,6 @@ a.npm-socket-score {
   &.is-max .npm-extension-count { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* The risk score (scoreBadge), first among the chips: its ring in its
-   level's color; the chip red / orange as its findings, yellow when moderate. */
 .npm-risk-score {
   align-items: center; gap: .25rem;
   padding: .05rem .35rem .05rem .25rem;
@@ -4741,33 +4394,26 @@ a.npm-socket-score {
   }
   &.is-low { --meter: var(--green); }
 }
-/* Each finding in the score's tooltip, its severity in its color. */
 .npm-risk-finding { color: var(--text); }
 .npm-risk-severity {
   &.sev-critical { color: color-mix(in srgb, var(--critical) 70%, var(--text)); }
   &.sev-high { color: color-mix(in srgb, var(--high) 70%, var(--text)); }
   &.sev-moderate { color: color-mix(in srgb, var(--yellow) 70%, var(--text)); }
 }
-/* A score shown only under its bar (socketBadges): fair tinted yellow too.
-   The row of all five keeps fair to its ring. */
+/* Fair tinted yellow only where a score shows under its bar; the row of all
+   five keeps fair to its ring. */
 :is(.npm-compare-badges, .npm-overview-badges) a.npm-socket-score.is-fair {
   background: color-mix(in srgb, var(--yellow) 14%, var(--bg)); border-color: color-mix(in srgb, var(--yellow) 70%, var(--border));
 
   & .npm-extension-count { color: color-mix(in srgb, var(--yellow) 70%, var(--text)); }
 }
-/* What calls for a look at Compare's two versions, at the end of its picker
-   row (npm-overview.js npmCompareBadges): the advisories affecting them,
-   tinted by the worst still affecting the open one, green where none does;
-   Socket's scores under their bars; and a tier by downloads past the top
-   20,000. */
 .npm-compare-badges {
   margin-left: auto; justify-content: flex-end; align-items: center; gap: .25rem;
 
   & > li { display: flex; }
 }
-/* A publisher that changed, linking to the new one's profile, tinted by the
-   change: grey to an account known to publish, mostly fine; orange between
-   two that aren't; red from one that is to one that isn't. */
+/* Tinted by the change: grey to a known publisher, red from a known one to an
+   unknown one, else orange. */
 a.npm-compare-publisher {
   --tint: var(--high);
   color: var(--text); text-decoration: none;
@@ -4781,10 +4427,8 @@ a.npm-compare-publisher {
   &:hover { border-color: var(--tint); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* Warning-colored text, one color per warning: a chip's value, or all of a
-   chip that names its issue (age, lost provenance, deprecation, file changes,
-   non-registry or unused deps, new hosts). Only a chip's type keeps the
-   text color. Accounts: green known, yellow a maintainer, else orange. */
+/* A chip that names its issue is colored whole; otherwise only its value, its
+   type keeping the text color. */
 :is(.npm-compare-account.is-unknown,
   .npm-extension:is(.npm-compare-published, .npm-compare-registry, .npm-compare-unimported, .npm-compare-hosts),
   :is(.npm-compare-install, .npm-dependency-check, .npm-compare-hosts, .npm-held-file) .npm-extension-count) {
@@ -4796,17 +4440,10 @@ a.npm-compare-publisher {
   .npm-extension.npm-compare-file, .npm-compare-file .npm-extension-count) {
   color: color-mix(in srgb, var(--critical) 55%, var(--text));
 }
-/* Lost provenance, deprecation, and files that call for a look (fileBadges):
-   red, as Socket's poor scores, as is anything else critical. */
 .npm-extension:is(.npm-compare-provenance, .npm-compare-deprecated, .npm-compare-file, .is-critical) {
   background: color-mix(in srgb, var(--critical) 14%, var(--bg)); border-color: color-mix(in srgb, var(--critical) 70%, var(--border));
 }
-/* Malware the open version is told of (npm-overview.js malwareBadge): solid
-   red, first among the chips after the risk score, as no other is. */
 .npm-extension.npm-malware { color: #fff; background: var(--critical); border-color: var(--critical); font-weight: 600; }
-/* The hosts a version's files name (npm-overview.js hostBadges), in their
-   level's color: red as the files above (`is-critical`), orange as a
-   warning (`is-warn`), and yellow where they are usually fine. */
 .npm-extension.is-critical {
   color: color-mix(in srgb, var(--critical) 55%, var(--text));
 
@@ -4818,10 +4455,8 @@ a.npm-compare-publisher {
 
   & .npm-extension-count { color: color-mix(in srgb, var(--yellow) 70%, var(--text)); }
 }
-/* Unused deps risk counts none of (npm-overview.js dependencyBadges): a
-   notice, in the text's own color. */
+/* Unused deps risk counts none of: a notice, in the text's own color. */
 .npm-extension.npm-compare-unimported.is-notice { color: var(--text); }
-/* The advisories' chip is a button, listing them in a dialog. */
 .npm-extension.npm-compare-advisories {
   --sev: var(--muted);
   color: var(--text); font-family: inherit;
@@ -4836,23 +4471,12 @@ a.npm-compare-publisher {
   &:hover { border-color: var(--sev); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* A chip that opens what it names in Compare's Code, as a new host named in
-   one place alone (npm-overview.js hostsBadge): a button, as its tint has it. */
 .npm-extension.is-open {
   font-family: inherit;
 
   &:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--high)); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* Their tooltips, as styled content in the shared one (tooltip.js
-   `tooltipContent`): a head, a row for each version, its number and the
-   advisories' severities or the score's ring, and a note under them. */
-/* An advisory's tooltip (repository-risk-advisory.js): a pale line of what it
-   is named by, its chips at the line's end, what kind it is (Malware) and
-   its severity, each in its level's color, as the Risk page's severities
-   are (repository-risk.css .risk-chip); its title, as text, no wider than
-   reads easily; then its rows beneath a rule, their labels pale, a label
-   beside a list of lines (its ranges, a line each) by its first. */
 .advisory-tip { display: flex; flex-direction: column; gap: .35rem; min-width: 12rem; max-width: 36rem; }
 .advisory-tip-head { display: flex; align-items: baseline; gap: .75rem; }
 .advisory-tip-meta {
@@ -4882,10 +4506,8 @@ a.npm-compare-publisher {
 }
 .advisory-tip-meta > span + span::before { margin-right: .4rem; content: '·'; }
 .advisory-tip-title { color: var(--text); font-size: .8rem; line-height: 1.35; overflow-wrap: break-word; }
-/* A label as wide as it is, but never so wide its value has no room: that
-   keeps 8rem at least, the label wrapping. One too long for that (a deep
-   file's path, repository-risk-finding.js rowOf) takes the row, its value
-   on a line beneath, a little in. */
+/* A label as wide as it is, its value keeping 8rem at least. One too long for
+   that (a deep file's path) takes the row, its value on a line beneath, a little in. */
 .advisory-tip-rows {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(8rem, 1fr);
@@ -4900,22 +4522,13 @@ a.npm-compare-publisher {
 .advisory-tip-label { color: var(--muted); }
 .advisory-tip-rows > :is(.is-wide, .advisory-tip-wide) { grid-column: 1 / -1; }
 .advisory-tip-wide { margin-top: -.1rem; padding-left: .75rem; }
-/* Its source by its icon (npm's, GitHub's, OSV's, Dependabot's), of the
-   text's size, as an advisory's row shows it (.bundle-advisory-source):
-   centered on the text's capitals, as an icon by a word reads, not on its
-   line, which runs lower: set on the text's baseline, then lowered by its
-   half less half a capital's height. The text alone gives the row its
-   baseline, its label's lined up with it. */
+/* The icon is centered on the text's capitals, not its line, which runs lower:
+   set on the baseline, then lowered by its half less half a capital's height. */
 .advisory-tip-source { display: inline-flex; align-items: baseline; gap: .35rem; }
 .advisory-tip-source-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
 .advisory-tip-source-icon :is(svg, img) { display: block; width: 12px; height: 12px; }
 .advisory-tip-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* A place the Risk page names (repository-risk.js placeLine), in a tooltip:
-   by its mark (GitHub's, Dependabot's for an alert), centered on the text's
-   capitals as an advisory's source is, its repository, then, a slash
-   apart, its path as code, wrapping beside its mark. A Used in cell's whole
-   (placeTip), what is said of it beneath, or, by a mark of its own (an
-   alert's), a line alike. */
+/* Its mark centered on the text's capitals as an advisory's source is. */
 .risk-place { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
 .risk-place > :last-child { min-width: 0; }
 .risk-place-icon { position: relative; top: calc(6px - .5cap); display: inline-flex; flex: none; }
@@ -4923,31 +4536,20 @@ a.npm-compare-publisher {
 .risk-place code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
 .risk-place-tip { display: flex; flex-direction: column; gap: .15rem; max-width: 28rem; }
 .risk-place-said { padding-left: calc(12px + .35rem); }
-/* A Dependabot alert in a place's tooltip (repository-risk.js alertTip): its
-   number; its dismissal on a line of its own, pale, who dismissed it by
-   their avatar and name where the app knows them; what they said, quoted. */
 .risk-alert { display: flex; flex-direction: column; gap: .15rem; }
 .risk-alert-dismissed { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; color: var(--muted); }
 .risk-alert-dismissed > * + *::before { margin-right: .4rem; color: var(--muted); content: '·'; }
 .risk-alert-by { display: inline-flex; align-items: center; color: var(--text); }
 .risk-alert-comment { color: var(--muted); font-style: italic; }
-/* What the Risk page couldn't have, in a note's tooltip (repository-risk.js
-   failedTip): its head as an advisory's, then by why, its detail pale, the
-   places beneath (.risk-place); how many more after them, pale. */
 .risk-failed-tip { display: flex; flex-direction: column; gap: .55rem; min-width: 12rem; max-width: 28rem; }
 .risk-failed { display: flex; flex-direction: column; gap: .2rem; }
 .risk-failed-why { font-size: .75rem; }
 .risk-failed-detail { color: var(--muted); }
 .risk-failed-list { display: flex; flex-direction: column; gap: .1rem; margin: 0; padding: 0; list-style: none; }
 .risk-failed-more { padding-left: calc(12px + .35rem); color: var(--muted); }
-/* A finding's tooltip (repository-risk-finding.js), laid out as an
-   advisory's: its code, in what it is and in its rows, monospace, and in
-   what it is tinted apart from the words around it; a note under its rows,
-   pale. */
 .advisory-tip code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; overflow-wrap: anywhere; }
 .advisory-tip-title code { padding: 0 .25em; border-radius: 3px; background: color-mix(in srgb, var(--text) 10%, transparent); }
-/* A row labeled by what it is of (a file's path, a script's name), its label
-   of the text's color, as what the row tells is. */
+/* A label that is code (a path, a script's name) takes the text's color. */
 .advisory-tip-label code { color: var(--text); }
 .advisory-tip-note { color: var(--muted); font-size: .7rem; }
 .compare-tip { display: flex; flex-direction: column; gap: .4rem; min-width: 12rem; }
@@ -4958,14 +4560,11 @@ a.npm-compare-publisher {
 .compare-tip-said { display: flex; align-items: center; gap: .45rem; }
 .compare-tip-count { min-width: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .compare-tip-none { color: var(--muted); }
-/* A file chip's rows: path, then what's said of it, which wraps rather than
-   squeezing the path to a letter a line. */
+/* What's said wraps rather than squeezing the path to a letter a line. */
 .compare-tip-rows.is-files { grid-template-columns: minmax(0, max-content) minmax(0, max-content); }
 .compare-tip-path { overflow-wrap: anywhere; }
 /* One said in several lines (a new host's every file) reads from the top. */
 .compare-tip-path:has(+ .compare-tip-said > .compare-tip-lines), .compare-tip-said:has(> .compare-tip-lines) { align-self: start; }
-/* A version's install scripts, or dependencies' specs, one a line, those
-   added or changed bold. */
 .compare-tip-lines {
   display: flex; flex-direction: column; gap: .15rem;
 
@@ -4993,10 +4592,8 @@ a.npm-compare-publisher {
   &.is-max { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
 }
 .compare-tip-note { font-size: .7rem; }
-/* What a tooltip tells as new, under its rows: plain, not muted as a note. */
 .compare-tip-notice { font-size: .7rem; font-weight: 600; }
-/* Its gauge: a hairline ring, filled clockwise from the top to the score in
-   its tint, blended with the muted ink so it reads as a hint. */
+/* Rotated so the ring fills clockwise from the top. */
 .npm-socket-gauge {
   flex-shrink: 0; width: .85rem; height: .85rem;
   transform: rotate(-90deg);
@@ -5004,7 +4601,6 @@ a.npm-compare-publisher {
   & circle { fill: none; stroke: color-mix(in srgb, var(--muted) 30%, transparent); stroke-width: 2.5; }
   & .npm-socket-gauge-fill { stroke: color-mix(in srgb, var(--meter) 70%, var(--muted)); }
 }
-/* What npm or Socket says is wrong with the version, over the summary. */
 .npm-alert {
   margin: 0; padding: .5rem .7rem;
   background: color-mix(in srgb, var(--critical) 9%, var(--bg));
@@ -5020,8 +4616,6 @@ a.npm-compare-publisher {
   & .npm-socket-alert-note { flex-basis: 100%; margin: 0; color: var(--muted); line-height: 1.5; }
 }
 .npm-socket-alerts-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .9rem; }
-/* How big the package is by each measure its facts give (npm-size-class.js),
-   from tiny to gigantic, by its value's colour. */
 .npm-sized {
   color: color-mix(in srgb, var(--size) 35%, var(--text));
 
@@ -5031,7 +4625,6 @@ a.npm-compare-publisher {
   &.is-large { --size: var(--high); }
   &.is-gigantic { --size: var(--critical); }
 }
-/* The Files column narrowed to a category: named in its head, with a way back. */
 .bundles-overview-filter {
   display: inline-flex; align-items: center; gap: .3rem;
   padding: 0 .35rem;
@@ -5042,13 +4635,9 @@ a.npm-compare-publisher {
   &:hover { color: var(--accent); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
-/* In the Files list, sizes keep one width, so they line up down the list
-   whatever a row's size; tags, as wide as their text, sit against them. */
+/* Sizes keep one width so they line up down the list; tags sit against them. */
 .bundles-source-row:has(> .npm-encoding-tag) > .bundles-source-size { width: 4.6rem; text-align: right; }
 .npm-extension-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-/* An npm package's columns — Dependencies, Advisories, Files, and Binary
-   files where it has any — share the row while it is wide, and below
-   1200px fill a two-column grid in order, a last odd one spanning it. */
 @media (width < 1200px) {
   .npm-overview > .bundles-overview-columns {
     grid-template-rows: none;
@@ -5059,7 +4648,6 @@ a.npm-compare-publisher {
   }
 }
 
-/* The npm viewer's lookup page. */
 .npm-lookup {
   max-width: 40rem;
   margin: 3rem auto;
@@ -5095,8 +4683,7 @@ a.npm-compare-publisher {
     font: inherit; font-size: .85rem; font-weight: 600; cursor: default;
   }
 }
-/* Why the last package didn't open: a line kept for it, so the recent
-   searches under it stay put. */
+/* A line kept for the error, so the recent searches under it stay put. */
 .npm-lookup-message {
   min-height: 1.5em; margin-top: .75rem;
   font-size: .85rem; line-height: 1.5;
@@ -5104,7 +4691,6 @@ a.npm-compare-publisher {
   & p { margin: 0; }
 }
 .npm-lookup-error { color: var(--critical); }
-/* Recent searches, under the search: each opens again, or is removed. */
 .npm-lookup-recent {
   margin-top: 1rem;
 
@@ -5122,5 +4708,4 @@ a.npm-compare-publisher {
   & .npm-lookup-recent-remove:hover { color: var(--critical); }
   & button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--ui-radius, 6px); }
 }
-/* A file's type icon, before its path in the npm Overview's lists. */
 .bundles-source-row > .source-file-icon { margin-right: -.15rem; }

@@ -1,12 +1,5 @@
-/* W95 — easter-egg theme: Windows 95 on its teal desktop (view/theme.js
-   unlocks it after pink; always there for `DeepView.setTheme('w95')`).
-   The app is one Explorer-like window: a navy title bar, a sunken white tree
-   pane (the sidebar), the page, a status bar — the title and status bars are
-   the sidebar's header and actions (view/sidebar.css); dialogs in
-   view/dialogs/dialog-base.css. Silver chrome, white wells, navy selection,
-   MS Sans Serif at 8pt, no tracking or all-caps, square corners, the bevel
-   for depth (lit top-left). Toggle groups split into raised buttons, a
-   pressed one sunk over a dither. Text on silver takes darker hues.
+/* W95: an easter-egg theme, Windows 95 on its teal desktop (view/theme.js). The app
+   is one Explorer-like window, its title and status bars the sidebar's (view/sidebar.css).
    Screen only: print keeps the default theme's pinned palette (print.css). */
 
 @media screen {
@@ -24,7 +17,6 @@
     --w95-light: #dfdfdf;
     --w95-shadow: #808080;
     --w95-title: #000080;
-    /* A tooltip's pale yellow, behind any note that pops up over the page. */
     --w95-tooltip: #ffffe1;
     /* The bevels as Windows draws them: button, window, pressed, default button
        (black ring inside), field, status field, tab (no foot), etched groove. */
@@ -38,7 +30,6 @@
     --w95-status: inset -1px -1px var(--w95-light), inset 1px 1px var(--w95-shadow);
     --w95-tab: inset -1px 0 #000, inset 1px 1px var(--w95-light), inset -2px 0 var(--w95-shadow), inset 2px 2px #fff;
     --w95-etched: inset 1px 1px var(--w95-shadow), inset -1px -1px #fff, inset 2px 2px #fff, inset -2px -2px var(--w95-shadow);
-    /* Behind a toggle held down, and in a scrollbar's track. */
     --w95-dither: repeating-conic-gradient(#fff 0 25%, var(--w95-face) 0 50%) 0 0 / 2px 2px;
     /* A scrollbar button's arrows, pixel by pixel for a 16px button: a
        base of 7, and 4 to the point. */
@@ -220,19 +211,15 @@
 
     & ::selection { background: var(--w95-title); color: #fff; }
 
-    /* Type: no tracking and no all-caps anywhere, headings at the
-       interface's own size. */
     & *, & *::before, & *::after { letter-spacing: 0 !important; text-transform: none !important; }
-    /* And nothing is rounded but a radio button and a tab's top corners. */
     & :not(input[type='radio'], .bundles-tab), & ::before, & ::after { border-radius: 0 !important; }
     & :is(h1, h2, h3, h4) { font-size: 1em; font-weight: 700; line-height: 1.35; }
     & #report header.page-head .page-title h1 { font-size: 13px; }
     & :is(.kanban-column-header, .drop-supported-section h2) { font-size: 11px; }
     & :focus-visible { outline: 1px dotted #000 !important; outline-offset: -4px !important; }
 
-    /* Windows 95 scrollbars: 16px, a raised thumb on the dither, arrow buttons
-       (below). Other sizes give way (`auto`, so these pseudo-elements apply), and
-       nothing overscrolls. Shadow roots do the same in their own sheets. */
+    /* `scrollbar-*: auto`, so these ::-webkit-scrollbar pseudo-elements apply.
+       Shadow roots do the same in their own sheets. */
     & *, & { scrollbar-color: auto; scrollbar-width: auto; overscroll-behavior: none; }
     & ::-webkit-scrollbar { width: 16px; height: 16px; background: var(--w95-dither); }
     & ::-webkit-scrollbar-track { background: var(--w95-dither); }
@@ -272,7 +259,6 @@
     & .managed-team-card:active:has(:is(.managed-team-link, .managed-team-repositories):active):not(:disabled) {
       box-shadow: var(--w95-raised);
     }
-    /* A meter is a progress bar sunk into its panel, its share done blue. */
     & .managed-progress-meter {
       --fill: var(--w95-title);
 
@@ -298,8 +284,6 @@
     & triage-filter .count { position: static; font-size: 11px; }
     & severity-chips > .sev-chip .sd { box-shadow: inset 0 0 0 1px #000; }
 
-    /* Fields are white and sunk into their panel; a select is a combo
-       box, its arrow a button at its end. */
     & :is(toolbar-search, .toolbar-search, .issues-filter, .toolbar input[type='text']:not(:is(toolbar-search, .toolbar-search) *),
       npm-review textarea) {
       border: 0;
@@ -335,11 +319,9 @@
 
     & .toolbar :is(revalidate-filter, findings-sort)::after { display: none; }
     & .revalidation-toggle { border-right: 0; }
-    /* The confidence range is a labelled trackbar, not a framed box. */
     & .toolbar conf-filter { border: 0; padding: 0 4px; }
     & .toolbar conf-filter .conf-range-label { color: #000; font-size: 11px; font-weight: 400; }
 
-    /* Check boxes: a sunken white square, its mark drawn pixel by pixel. */
     & input[type='checkbox'] {
       appearance: none;
       flex: none; width: 13px; height: 13px; margin: 0;
@@ -378,8 +360,6 @@
       &.active { padding-top: calc(3px - var(--tab-trim)); padding-bottom: calc(5px - var(--tab-trim)); }
     }
 
-    /* Panels: the toolbar and a slide's bar stand raised; the page's
-       chips are buttons, and its tags status fields. */
     & :is(.toolbar, .bundles-slide-bar) { border: 0; }
     & #report header.page-head .meta-row .tag {
       border: 0; background: #fff; box-shadow: var(--w95-status);
@@ -387,8 +367,6 @@
     }
     & #report header.page-head .meta-row .sep { opacity: 1; }
 
-    /* A kanban column is a list view: a white well under its raised
-       column header. */
     & .kanban-column { padding: 2px; border-color: transparent; box-shadow: var(--w95-sunken); }
     & .kanban-column-header {
       border-bottom: 0;
@@ -406,8 +384,6 @@
       --text: #fff; --muted: var(--w95-light); --accent: #fff;
     }
 
-    /* The finding popup is a window: a navy title bar, its history / expand /
-       close the caption buttons, no dim. Its rail is a list view. */
     & .kanban-detail-dim { background: none; }
     /* The windows' navy title bars. */
     & :is(.kanban-detail-modal, .bundle-source-modal, .drop-prompt)::before {
@@ -424,8 +400,8 @@
 
       &::before { content: 'Finding'; }
     }
-    /* Caption buttons wherever the popup is, fullscreen included (where they'd
-       otherwise ride the finding's pane): Maximize / Restore, then Close. */
+    /* Pinned as caption buttons, fullscreen included, where they'd otherwise ride
+       the finding's pane. */
     & .kanban-detail-modal .kanban-detail-actions,
     & .kanban-detail-modal.fullscreen .kanban-detail-body .kanban-detail-actions {
       position: absolute; z-index: 2; top: 5px; right: 5px;
@@ -451,8 +427,6 @@
     & .kanban-detail-actions .kanban-detail-expand[aria-pressed='true'] { background: var(--w95-glyph-restore), var(--w95-face); }
     & .kanban-detail-actions .kanban-detail-close { margin-left: 2px; background: var(--w95-glyph-close), var(--w95-face); }
 
-    /* The code popup is a window too: title bar, Close as caption button,
-       toolbar-button tools, the source in a white well. */
     & .bundle-source-overlay { background: none; }
     & .bundle-source-modal {
       position: relative;
@@ -488,7 +462,6 @@
     }
     /* Its count beside its icon. */
     & .bundle-code-importers-toggle { width: auto; min-width: 23px; }
-    /* The popup's Code button: a labelled toolbar button. */
     & .bundle-source-open-code {
       height: 22px;
       border: 0; border-radius: 0;
@@ -500,9 +473,8 @@
       &:active { box-shadow: var(--w95-pressed); }
     }
 
-    /* The finding's column is the window's side panel, like a wizard's picture:
-       the window widens under its title bar to take it, sharing one grid cell
-       (the panel stretches to the window's height). Fullscreen takes it along. */
+    /* The finding's column is the window's side panel: the window widens under its
+       title bar to take it, sharing one grid cell. */
     @media (width >= 1400px) {
       & .kanban-detail-backdrop:has(> .kanban-detail-side) {
         grid-template-columns: min(calc(1100px + var(--kanban-side-w) + 12px), 100%);
@@ -532,7 +504,6 @@
       contain: size;
     }
 
-    /* A side panel's head on the window face over a white well list. */
     & :is(.kanban-detail-side-header, .focus-sidebar-header) {
       min-height: 0; gap: 4px;
       padding: 0 0 4px;
@@ -554,8 +525,6 @@
       background: #fff;
       box-shadow: var(--w95-sunken);
     }
-    /* The arrows are toolbar buttons with scrollbar glyphs, nudged while
-       pressed, etched grey when disabled. */
     & .focus-nav-btn {
       width: 22px; height: 21px;
       border: 0;
@@ -573,8 +542,6 @@
       &:disabled::before { filter: invert(50%) drop-shadow(1px 1px #fff); }
     }
 
-    /* The landing is the Welcome dialog: a window, its heading set large, the
-       drop box a white well, the formats in group boxes. */
     & .drop-prompt {
       position: relative;
       padding: 28px 16px 14px;
@@ -633,7 +600,6 @@
       &:hover { color: #000; }
     }
 
-    /* Pulse's tiles and panels are group boxes. */
     & :is(.pulse-tile, .pulse-panel) { border: 0; background: var(--w95-face); box-shadow: var(--w95-etched); }
 
     /* The graph's fullscreen maximizes the window; zeros keep their unit for
