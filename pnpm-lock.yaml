@@ -183,14 +183,14 @@ importers:
   .:
     dependencies:
       '@exodus/stasis':
-        specifier: 1.0.0-rc.14
-        version: 1.0.0-rc.14(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)
+        specifier: 1.0.0-rc.16
+        version: 1.0.0-rc.16(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)
       '@exodus/stasis-core':
-        specifier: 1.0.0-rc.14
-        version: 1.0.0-rc.14
+        specifier: 1.0.0-rc.16
+        version: 1.0.0-rc.16
       '@preventive/archive':
-        specifier: ^1.5.0
-        version: 1.5.0
+        specifier: ^1.6.0
+        version: 1.6.0
       '@preventive/compare':
         specifier: ^1.5.1
         version: 1.5.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
@@ -521,17 +521,17 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@exodus/stasis-core@1.0.0-rc.14':
-    resolution: {integrity: sha512-wwd3hYmfySn/fsbMftnKlKx8a/9HED6AJeVjhbnJ7gEBfTk4QiGkWCyJYUcgdXLw5qoxbTzAu5E2SD6shnPqCg==, tarball: https://registry.npmjs.org/@exodus/stasis-core/-/stasis-core-1.0.0-rc.14.tgz}
+  '@exodus/stasis-core@1.0.0-rc.16':
+    resolution: {integrity: sha512-kIj1+58Yyh55tThYSWfO2MYhUQFM3+MrQoR9g9c259pRTCcoj8vD2LhNLmqZqfyXarYPpkk6tJGFe1DZvtucig==, tarball: https://registry.npmjs.org/@exodus/stasis-core/-/stasis-core-1.0.0-rc.16.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
 
-  '@exodus/stasis-plugins@1.0.0-rc.14':
-    resolution: {integrity: sha512-iv7cbgYczyZYGv7Td2K2/INWb8kNfndogxIEG0F1sEjV3T1vnRAdiazeVEz6zUIpJGhAPvjDPCMQlYRfXvkrfA==, tarball: https://registry.npmjs.org/@exodus/stasis-plugins/-/stasis-plugins-1.0.0-rc.14.tgz}
+  '@exodus/stasis-plugins@1.0.0-rc.16':
+    resolution: {integrity: sha512-8u4WBpbPaWnP0Atqx7luUxW1V8JTfPhR/K707VKwXnzf+QFYF2uiJR4E5BqEPJdCkWffEiU39NClNS5LsrUfmw==, tarball: https://registry.npmjs.org/@exodus/stasis-plugins/-/stasis-plugins-1.0.0-rc.16.tgz}
     engines: {node: '>=24.14.0'}
 
-  '@exodus/stasis@1.0.0-rc.14':
-    resolution: {integrity: sha512-kkg2oBzRxmRQEVFMi1GP+yKh2rw/rlzqIKq5Pe63QHgn1v2QBtRO4ZvoBSymaq+hFXC13DWZVvh3rObp9tjj3g==, tarball: https://registry.npmjs.org/@exodus/stasis/-/stasis-1.0.0-rc.14.tgz}
+  '@exodus/stasis@1.0.0-rc.16':
+    resolution: {integrity: sha512-PEDG7qX51rRUovUiKDWtCMYU6GMEdwoFjNB4G81btfSApbgFbcz2GMGnUQ4BURHZoLqV6q2sDLcZnc1AJo627A==, tarball: https://registry.npmjs.org/@exodus/stasis/-/stasis-1.0.0-rc.16.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
     peerDependencies:
@@ -1061,8 +1061,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@preventive/archive@1.5.0':
-    resolution: {integrity: sha512-19Ywg5vx/iUcL/CHt+/xk9WRnVzoIhoS6yK+T+0AyLPK/WmzjYCbF9aQcMCQBYr5ZO/D3+U9wqhvoPJwCmcfoQ==, tarball: https://registry.npmjs.org/@preventive/archive/-/archive-1.5.0.tgz}
+  '@preventive/archive@1.6.0':
+    resolution: {integrity: sha512-zycw/Tr296wUdI/s6ww0Js8GTXP3nkPScyfWo7cMscxTyPhCMN9ljGoNbmXcdfJFjWQyGdhat334dYb5Nds7qg==, tarball: https://registry.npmjs.org/@preventive/archive/-/archive-1.6.0.tgz}
     engines: {node: '>=24.14.0'}
 
   '@preventive/compare@1.5.1':
@@ -1083,8 +1083,8 @@ packages:
       oxfmt:
         optional: true
 
-  '@preventive/deptree@1.6.0':
-    resolution: {integrity: sha512-4dFnyvQuEq6xEYY4K6+6+iwG6on7csT+VN9BgIC1ljh9UgE44cf7MQMFBn9GEX2qGgrwYs3ShfVSCU+rG1SrNg==, tarball: https://registry.npmjs.org/@preventive/deptree/-/deptree-1.6.0.tgz}
+  '@preventive/deptree@1.6.1':
+    resolution: {integrity: sha512-gM55O5c9Lm7wnOrozrnU/F7JE/cVCLQHqXrhid2WzrscLqOotGoXJij2x7gX7TIedn8oB3rLc3k4AYjdANp4pg==, tarball: https://registry.npmjs.org/@preventive/deptree/-/deptree-1.6.1.tgz}
     engines: {node: '>=24.14.0'}
     hasBin: true
 
@@ -1848,20 +1848,20 @@ snapshots:
 
   '@exodus/bytes@1.16.0': {}
 
-  '@exodus/stasis-core@1.0.0-rc.14': {}
+  '@exodus/stasis-core@1.0.0-rc.16': {}
 
-  '@exodus/stasis-plugins@1.0.0-rc.14':
+  '@exodus/stasis-plugins@1.0.0-rc.16':
     dependencies:
-      '@exodus/stasis-core': 1.0.0-rc.14
+      '@exodus/stasis-core': 1.0.0-rc.16
 
-  '@exodus/stasis@1.0.0-rc.14(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)':
+  '@exodus/stasis@1.0.0-rc.16(css-tree@3.2.1)(esbuild@0.28.2)(oxc-minify@0.159.0)(oxfmt@0.79.0)(semver@7.8.6)':
     dependencies:
       '@babel/generator': 7.29.13
       '@exodus/bytes': 1.16.0
-      '@exodus/stasis-core': 1.0.0-rc.14
-      '@exodus/stasis-plugins': 1.0.0-rc.14
-      '@preventive/archive': 1.5.0
-      '@preventive/deptree': 1.6.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)
+      '@exodus/stasis-core': 1.0.0-rc.16
+      '@exodus/stasis-plugins': 1.0.0-rc.16
+      '@preventive/archive': 1.6.0
+      '@preventive/deptree': 1.6.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)
       '@preventive/lockfile': 1.5.0
       '@preventive/rn': 1.0.0-alpha.8(esbuild@0.28.2)(flow-remove-types@2.338.0)(oxc-parser@0.152.0)
       '@preventive/upstream': 1.13.1(semver@7.8.6)
@@ -2134,7 +2134,7 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.94.0':
     optional: true
 
-  '@preventive/archive@1.5.0':
+  '@preventive/archive@1.6.0':
     dependencies:
       '@exodus/bytes': 1.16.0
     transitivePeerDependencies:
@@ -2152,11 +2152,11 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  '@preventive/deptree@1.6.0(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)':
+  '@preventive/deptree@1.6.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)(semver@7.8.6)':
     dependencies:
       '@chalker/queue': 1.0.1
       '@exodus/bytes': 1.16.0
-      '@preventive/archive': 1.5.0
+      '@preventive/archive': 1.6.0
       '@preventive/compare': 1.5.1(css-tree@3.2.1)(oxc-minify@0.159.0)(oxc-parser@0.152.0)(oxfmt@0.79.0)
       '@preventive/diff': 1.1.1
       '@preventive/lockfile': 1.5.0
@@ -2195,7 +2195,7 @@ snapshots:
   '@preventive/terminal@2.0.0-beta.3':
     dependencies:
       '@exodus/bytes': 1.16.0
-      '@preventive/archive': 1.5.0
+      '@preventive/archive': 1.6.0
       '@preventive/diff': 1.1.1
       '@preventive/vfs': 1.1.0
     transitivePeerDependencies:
@@ -2203,7 +2203,7 @@ snapshots:
 
   '@preventive/upstream@1.13.1(semver@7.8.6)':
     dependencies:
-      '@preventive/archive': 1.5.0
+      '@preventive/archive': 1.6.0
       '@preventive/lockfile': 1.5.0
     optionalDependencies:
       semver: 7.8.6
