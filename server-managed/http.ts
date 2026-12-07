@@ -3145,9 +3145,9 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
   if (read.status !== 'pending') return read
   if (!token) return { status: 'failed', error: 'github-token-required', transient: false }
   reader.build([{ repo: { repoId: repo.repoId, fullName: repo.fullName }, token, commit, config, ...branch ? { branch } : {}, ...head ? { headAt } : {}, priority: 0 }])
-  // Meanwhile, the last build at the branch's head.
+  // Meanwhile, the last build at the branch's head: of this commit too, where only an older read built it.
   const last = branch ? await reader.last(repo.repoId, branch, config) : null
-  return last && last.commit !== commit ? { status: 'pending', last } : read
+  return last ? { status: 'pending', last } : read
 }
 
 // The page polls while builds are pending; each poll asks for the build

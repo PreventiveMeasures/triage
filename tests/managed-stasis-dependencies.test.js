@@ -115,6 +115,32 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(await lastOf(), between, 'read as the head again since')
 })
 
+test('the last built at a branch\'s head is told with its versions, though its commit\'s own lapsed or an older read built it: one kept before as a commit alone too, the latest read\'s still built', async () => {
+  const built = [dep('ms', '2.1.3', { reason: { bundle: 1 } })], one = reader()
+  one.build([want(head, { branch: 'main', headAt: 1 })])
+  await tick()
+  one.builds.shift().resolve(built)
+  await one.settled()
+  one.store.kept.delete(key(head))
+  const cold = reader({ store: one.store })
+  assert.deepEqual(await cold.read(1, head, config), pending, 'its own lapsed: to be built again')
+  assert.deepEqual(await cold.last(1, 'main', config), { commit: head, dependencies: built }, 'told meanwhile, of that very commit')
+  // As kept before: a commit alone, by read, its versions apart.
+  const older = reader()
+  const kept = (read, commit, value) => {
+    older.store.kept.set(`1\0${read}\0last\0main\0${config}`, { at: 1, value: commit })
+    if (value) older.store.kept.set(`1\0${read}\0${commit}\0${config}`, { at: 1, value })
+  }
+  kept(STASIS_DEPENDENCIES_READ - 1, base, [dep('ms', '2.1.0')])
+  assert.deepEqual(await older.last(1, 'main', config), { commit: base, dependencies: [dep('ms', '2.1.0')] }, 'an older read\'s, whose versions tell no reason')
+  kept(STASIS_DEPENDENCIES_READ, head, null)
+  assert.equal((await older.last(1, 'main', config)).commit, base, 'not a later read\'s whose versions lapsed')
+  kept(STASIS_DEPENDENCIES_READ, head, [dep('ms', '2.1.1')])
+  assert.deepEqual(await older.last(1, 'main', config), { commit: head, dependencies: [dep('ms', '2.1.1')] }, 'the latest read\'s')
+  older.store.kept.set(`1\0last\0main\0${config}`, { at: 1, value: { commit: base, dependencies: [{ name: 'ms' }] } })
+  assert.equal((await older.last(1, 'main', config)).commit, head, 'one kept malformed, not')
+})
+
 test('those asked for while one is built wait, and follow it at once: the one of highest priority first, then the one asked for last, each with its latest asker\'s token and branch', async () => {
   const one = reader()
   one.build([want('1'.repeat(40))])
