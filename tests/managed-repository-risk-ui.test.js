@@ -1202,6 +1202,16 @@ test('Stasis is split where some versions only its builds\' own steps reach and 
   assert.deepEqual(toggled(page, 'Which advisories').slice(1, 3), ['Runtime 1', '*Build 1'], '`build` a build\'s; one told no reason, not')
   page._apply(reached({ build: 1 }, { 'bundle:next:build': 1 }))
   assert.deepEqual(toggled(page, 'Which advisories').slice(1, 3), ['*Stasis 2', 'Prod 1'], 'joined again where build steps alone reach all')
+  // Tools' consumers alike, their tab between Runtime's and Build's where some version is reached at no run time by one.
+  const stasisTabs = () => toggled(page, 'Which advisories').map(label => label.replace(/^\*/u, '')).filter(label => !/^(?:All|Prod|Dev|Actions) /u.test(label))
+  page._apply(reached({ 'bundle': 1, 'lint:tool': 1 }, { 'bundle:metro:build': 2 }))
+  assert.deepEqual(stasisTabs(), ['Runtime 1', 'Build 1'], 'none where tools reach only what a run does too')
+  page._apply(reached({ bundle: 1 }, { 'lint:tool': 1 }))
+  assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 1'], 'nor Build\'s where no build step reaches one')
+  page._apply(reached({ 'bundle': 1, 'tool': 1 }, { 'lint:tool': 1, 'bundle:metro:build': 1 }))
+  assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 2', 'Build 1'], 'one reached by both, of each')
+  page._apply(reached({ tool: 1 }, { 'bundle:next:build': 1 }))
+  assert.deepEqual(stasisTabs(), ['Tool 1', 'Build 1'], 'and no Runtime\'s where no run reaches one')
 })
 
 test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {

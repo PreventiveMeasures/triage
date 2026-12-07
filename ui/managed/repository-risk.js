@@ -130,13 +130,14 @@ const builtFrom = (locking, version, at) => {
   const built = [...locking].filter(usedIn => at.get(usedIn)?.has(version))
   return built.length > 0 ? built : [...locking]
 }
-// Stasis's tab, split where a config reaches some version by builds' own consumers (isBuild)
-// alone and some not: Runtime's all but those, one no consumer is told of too; Build's all
-// builds reach. Each config's alike, as its lockfiles tell (builtFrom).
-const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-build': 'Build' }
+// Stasis's tab, split by its consumers' stages (stageOf) where a config reaches versions of
+// more than one, Tool's and Build's those reached at no run time: Runtime's all a run reaches,
+// one no consumer is told of too; Tool's and Build's all theirs reach. By each config's lockfiles.
+const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-tool': 'Tool', 'stasis-build': 'Build' }
 const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
-// As `stasis audit --reason=build` takes a build's consumers: `build` and `bundle:metro:build`.
-const isBuild = consumer => consumer === 'build' || consumer.endsWith(':build')
+// A consumer's stage: tools' (`tool`, `*:tool`), builds' (`build`, `bundle:metro:build`, as
+// `stasis audit --reason=build` takes them), else run time's.
+const stageOf = consumer => ['tool', 'build'].find(stage => consumer === stage || consumer.endsWith(`:${stage}`)) ?? 'runtime'
 // Of `kind` (KINDS): Stasis's where its builds install its version, whichever
 // lockfile it is told of; development where only devDependencies need it.
 const ofKind = (row, kind, reach) => kind === 'all' || regardless(row)
@@ -913,7 +914,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return isStasisKind(kind) && stasis.length > 0 ? stasis[0] : fallback
   }
   // Stasis's kinds shown: none where no scan told of it (_hasStasis).
-  _stasisKinds() { return this._hasStasis() ? this._stasisReach().split ? ['stasis-runtime', 'stasis-build'] : ['stasis'] : [] }
+  _stasisKinds() { return this._hasStasis() ? this._stasisReach().split ?? ['stasis'] : [] }
   _packageKindShown() { return this._shownKind(KINDS, 'all') }
   _kindShown() { return this._shownKind(ADVISORY_KINDS, 'production') }
 
@@ -926,9 +927,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _stasisReach() { return this._derived('reach', () => this._reachOfStasis(), true) }
   _reachOfStasis() {
     // Of each Stasis kind, the versions of it, which alone say a row is, and by
-    // lockfile (`at`), which only tell where; `alone`, whether a config reaches
-    // some version by build consumers alone, and whether some not.
-    const alone = new Set(), kinds = Object.fromEntries(Object.keys(STASIS_KINDS).map(kind => [kind, { versions: new Set(), at: new Map() }]))
+    // lockfile (`at`), which only tell where; `told`, the kinds some config
+    // reaches a version of, Tool's and Build's where at no run time.
+    const kinds = Object.fromEntries(Object.keys(STASIS_KINDS).map(kind => [kind, { versions: new Set(), at: new Map() }])), told = new Set()
     for (const { repo, config } of this._stasisConfigs()) {
       const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
       const dir = dirOf(config.path)
@@ -937,16 +938,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       const lockfiles = (config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)).map(path => `${repo.fullName}/${path}`)
       for (const dependency of config.dependencies ?? []) {
         const consumers = Object.keys(dependency.reason ?? {}), key = versionKey(dependency)
-        const built = consumers.length > 0 && consumers.every(isBuild)
-        alone.add(built)
-        for (const kind of ['stasis', ...consumers.some(isBuild) ? ['stasis-build'] : [], ...built ? [] : ['stasis-runtime']]) {
+        const stages = [...new Set(consumers.length > 0 ? consumers.map(stageOf) : ['runtime'])].map(stage => `stasis-${stage}`)
+        for (const kind of stages.includes('stasis-runtime') ? ['stasis-runtime'] : stages) told.add(kind)
+        for (const kind of ['stasis', ...stages]) {
           const { versions, at } = kinds[kind]
           versions.add(key)
           for (const usedIn of lockfiles) (at.get(usedIn) ?? at.set(usedIn, new Set()).get(usedIn)).add(key)
         }
       }
     }
-    return { kinds, split: alone.size === 2 }
+    const split = Object.keys(STASIS_KINDS).filter(kind => told.has(kind))
+    return { kinds, split: split.length > 1 ? split : null }
   }
 
   // How many configs: in all, built, still to be built (`meanwhile` those
@@ -1487,8 +1489,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown()
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
-      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps',
-      'stasis-build': 'the versions Stasis builds’ build steps install' }[kind]
+      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps and tools',
+      'stasis-tool': 'the versions Stasis builds’ tools install', 'stasis-build': 'the versions Stasis builds’ build steps install' }[kind]
     const none = kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
       : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
