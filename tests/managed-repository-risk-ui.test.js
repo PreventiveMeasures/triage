@@ -1212,6 +1212,11 @@ test('Stasis is split where some versions only its builds\' own steps reach and 
   assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 2', 'Build 1'], 'one reached by both, of each')
   page._apply(reached({ tool: 1 }, { 'bundle:next:build': 1 }))
   assert.deepEqual(stasisTabs(), ['Tool 1', 'Build 1'], 'and no Runtime\'s where no run reaches one')
+  // Tests' alike, after Build's.
+  page._apply(reached({ 'bundle': 1, 'jest:test': 1 }, { 'bundle:metro:build': 1 }))
+  assert.deepEqual(stasisTabs(), ['Runtime 1', 'Build 1'], 'none where tests reach only what a run does too')
+  page._apply(reached({ 'bundle': 1, 'test': 1 }, { 'jest:test': 1, 'lint:tool': 1 }))
+  assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 1', 'Test 2'])
 })
 
 test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {
