@@ -468,8 +468,8 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@exodus/stasis": "1.0.0-rc.17",
-    "@exodus/stasis-core": "1.0.0-rc.17",
+    "@exodus/stasis": "1.0.0-rc.18",
+    "@exodus/stasis-core": "1.0.0-rc.18",
     "@preventive/archive": "^1.6.0",
     "@preventive/compare": "^1.5.1",
     "@preventive/diff": "^1.1.1",
