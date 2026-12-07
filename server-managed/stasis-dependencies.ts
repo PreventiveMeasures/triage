@@ -59,11 +59,13 @@ interface ReaderOptions {
 type Head = { branch: string; at: number }
 type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
 const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
-const keyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${config}`
+const keyOf = (repoId: number, commit: string, config: string, read = STASIS_DEPENDENCIES_READ) => `${repoId}\0${read}\0${commit}\0${config}`
 // The files each version reaches (StasisReached), kept apart in the database
 // alone, as no read of the versions needs them.
 export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
-const lastKeyOf = (repoId: number, branch: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0last\0${branch}\0${config}`
+// The last built at a branch's head with its versions, of any read: told while another is
+// built there, though its commit's own lapsed. Kept before as a commit alone, by read (`read`).
+const lastKeyOf = (repoId: number, branch: string, config: string, read?: number) => `${repoId}\0${read === undefined ? '' : `${read}\0`}last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
 const counts = (value: unknown) => value === undefined || (plainObject(value) && Object.values(value).every(Number.isSafeInteger))
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
@@ -105,7 +107,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       await store.write(filesKeyOf(job.input.repoId, job.input.commit, job.input.config), reached, at)
       await store.write(job.key, dependencies, at)
       hold(job.key, { status: 'ready', dependencies })
-      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at)
+      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at, dependencies)
     } catch (err) {
       if (stop.signal.aborted) return
       const refused = err instanceof BundleBuildError
@@ -168,14 +170,25 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 // replaces one read later, whichever instance kept it.
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
   return {
-    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number) {
-      if (branch) await store.write(lastKeyOf(repoId, branch, config), commit, headAt)
+    // `dependencies`, else those built of `commit`.
+    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number, dependencies?: StasisDependency[]) {
+      if (!branch) return
+      const built = dependencies ?? await read(repoId, commit, config).then(one => one.status === 'ready' ? one.dependencies : null)
+      if (built) await store.write(lastKeyOf(repoId, branch, config), { commit, dependencies: built }, headAt)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
-      const commit = (await store.read(lastKeyOf(repoId, branch, config)))?.value
-      if (typeof commit !== 'string') return null
-      const built = await read(repoId, commit, config)
-      return built.status === 'ready' ? { commit, dependencies: built.dependencies } : null
+      const kept = (await store.read(lastKeyOf(repoId, branch, config)))?.value
+      if (plainObject(kept) && typeof kept['commit'] === 'string') {
+        const dependencies = dependenciesOf(kept['dependencies'])
+        if (dependencies) return { commit: kept['commit'], dependencies }
+      }
+      // As kept before, till those lapse: the latest read's still built.
+      for (let at = STASIS_DEPENDENCIES_READ; at > 0; at--) {
+        const commit = (await store.read(lastKeyOf(repoId, branch, config, at)))?.value
+        const versions = typeof commit === 'string' ? dependenciesOf((await store.read(keyOf(repoId, commit, config, at)))?.value) : null
+        if (versions) return { commit: commit as string, dependencies: versions }
+      }
+      return null
     },
   }
 }
