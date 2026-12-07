@@ -131,13 +131,13 @@ const builtFrom = (locking, version, at) => {
   return built.length > 0 ? built : [...locking]
 }
 // Stasis's tab, split by its consumers' stages (stageOf) where a config reaches versions of
-// more than one, Tool's and Build's those reached at no run time: Runtime's all a run reaches,
-// one no consumer is told of too; Tool's and Build's all theirs reach. By each config's lockfiles.
-const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-tool': 'Tool', 'stasis-build': 'Build' }
+// more than one, Tool's, Build's and Test's those reached at no run time: Runtime's all a run
+// reaches, one no consumer is told of too; the others all theirs reach. By each config's lockfiles.
+const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-tool': 'Tool', 'stasis-build': 'Build', 'stasis-test': 'Test' }
 const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
 // A consumer's stage: tools' (`tool`, `*:tool`), builds' (`build`, `bundle:metro:build`, as
-// `stasis audit --reason=build` takes them), else run time's.
-const stageOf = consumer => ['tool', 'build'].find(stage => consumer === stage || consumer.endsWith(`:${stage}`)) ?? 'runtime'
+// `stasis audit --reason=build` takes them), tests' (`test`, `*:test`), else run time's.
+const stageOf = consumer => ['tool', 'build', 'test'].find(stage => consumer === stage || consumer.endsWith(`:${stage}`)) ?? 'runtime'
 // Of `kind` (KINDS): Stasis's where its builds install its version, whichever
 // lockfile it is told of; development where only devDependencies need it.
 const ofKind = (row, kind, reach) => kind === 'all' || regardless(row)
@@ -1489,8 +1489,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown()
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
-      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps and tools',
-      'stasis-tool': 'the versions Stasis builds’ tools install', 'stasis-build': 'the versions Stasis builds’ build steps install' }[kind]
+      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps, tools and tests',
+      'stasis-tool': 'the versions Stasis builds’ tools install', 'stasis-build': 'the versions Stasis builds’ build steps install',
+      'stasis-test': 'the versions Stasis builds’ tests install' }[kind]
     const none = kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
       : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
