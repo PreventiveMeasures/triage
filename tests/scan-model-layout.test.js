@@ -170,10 +170,11 @@ describe('default scan models', () => {
       assert.deepEqual(filtered.models, expected)
       assert.equal(filtered.defaultModel, expected[0].id)
     }
-    assert.equal(defaultScanModels('openai').defaultModel, 'openai/gpt-6.2-astra')
+    assert.equal(defaultScanModels('openai').defaultModel, 'openai/gpt-6.3-astra')
     assert.equal(defaultScanModels('moonshot').defaultModel, 'moonshotai/kimi-k3.1-pro')
     assert.deepEqual(defaultScanModels('moonshot').models.map(model => model.id), ['moonshotai/kimi-k3.1-pro', 'moonshotai/kimi-k3'])
     assert.deepEqual(modelRows(defaultScanModels('openai').models).map(model => [model.id, model.pro?.id]), [
+      ['openai/gpt-6.3-astra', undefined],
       ['openai/gpt-6.2-astra', 'openai/gpt-6.2-astra-pro'],
       ['openai/gpt-6.2-sol', 'openai/gpt-6.2-sol-pro'],
       ['openai/gpt-6.1-terra', 'openai/gpt-6.1-terra-pro'],
