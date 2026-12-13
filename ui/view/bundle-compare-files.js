@@ -1,7 +1,10 @@
 import { bundleFileByteLength, bundleFilesAsMap } from '../../common/bundle-sources.js'
 
-// Every differing file, including its original path, rename and metadata
-// changes. `modified: false` distinguishes a pure rename or metadata change.
+// The base path a changed file, or its entry, was renamed or copied from, if any.
+export const pairedFrom = row => row.renamedFrom ?? row.copiedFrom
+
+// Every differing file, including its original path, rename, copy and metadata
+// changes. `modified: false` distinguishes a pure rename, copy or metadata change.
 export function fileEntries(files) {
   const entries = new Map()
   if (!files) return entries
@@ -9,9 +12,11 @@ export function fileEntries(files) {
   for (const row of files.onlyOther) entries.set(row.path, { kind: 'added', baseBytes: null, otherBytes: row.bytes })
   for (const row of files.changed) {
     const recorded = { ...row.meta ? { meta: row.meta } : {} }
-    entries.set(row.path, row.renamedFrom == null
-      ? { kind: 'changed', basePath: row.basePath, baseBytes: row.baseBytes, otherBytes: row.otherBytes, ...row.modified === false ? { modified: false } : {}, ...recorded }
-      : { kind: 'renamed', basePath: row.basePath, renamedFrom: row.renamedFrom, modified: row.modified, baseBytes: row.baseBytes, otherBytes: row.otherBytes, ...recorded })
+    const sizes = { baseBytes: row.baseBytes, otherBytes: row.otherBytes }
+    const from = row.renamedFrom == null ? row.copiedFrom == null ? null : { kind: 'copied', copiedFrom: row.copiedFrom } : { kind: 'renamed', renamedFrom: row.renamedFrom }
+    entries.set(row.path, from === null
+      ? { kind: 'changed', basePath: row.basePath, ...sizes, ...row.modified === false ? { modified: false } : {}, ...recorded }
+      : { ...from, basePath: row.basePath, modified: row.modified, ...sizes, ...recorded })
   }
   return entries
 }

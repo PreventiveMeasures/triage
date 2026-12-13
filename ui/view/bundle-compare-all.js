@@ -4,7 +4,7 @@
 import { html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { diffRows, lineDiff } from './bundle-compare-code-model.js'
-import { fileContents, fileEntries } from './bundle-compare-files.js'
+import { fileContents, fileEntries, pairedFrom } from './bundle-compare-files.js'
 import { BundleCompareCode, diffCounts, importerText, isLargeDiff, modelKey, prettyToggle } from './bundle-compare-code.js'
 import { emit } from './emit.js'
 
@@ -154,7 +154,7 @@ export class BundleCompareAll extends BundleCompareCode {
   // are its only change; over package.json, its dependency changes.
   _fileBody(path, entry, file) {
     const repointed = entry.repointed ? this._renderRepointed(path, entry.repointed, importerText(file), false) : nothing
-    const sourceOnly = entry.kind === 'repointed' || (entry.kind === 'renamed' && !entry.modified && !!entry.repointed && !entry.meta && !(file.model?.blocks.length > 0))
+    const sourceOnly = entry.kind === 'repointed' || (pairedFrom(entry) != null && !entry.modified && !!entry.repointed && !entry.meta && !(file.model?.blocks.length > 0))
     return html`${this._dependencyChanges(path)}${repointed}${sourceOnly ? nothing : this._fileMessage(path, entry, file) ?? this._renderDiff(path, entry, file)}`
   }
 

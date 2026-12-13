@@ -1259,6 +1259,25 @@ test('a tarball read as npm installs it, and two versions\' files paired as Comp
   const text = 'module.exports = function long() { return 42 }\n'.repeat(20)
   assert.deepEqual(npmFilesDiff(side({ 'old.js': text, 'same.js': 'x', 'edit.js': '1' }), side({ 'new.js': text, 'same.js': 'x', 'edit.js': '2', 'add.js': 'y' })),
     { onlyOther: [{ path: 'add.js' }], changed: [{ path: 'edit.js', modified: true }, { path: 'new.js', renamedFrom: 'old.js', modified: false }] })
+  assert.deepEqual(npmFilesDiff(side({ 'curve.js': text, 'same.js': 'x' }), side({ 'curve.js': "module.exports = require('./curve.native.js')\n", 'curve.native.js': text, 'same.js': 'x' })),
+    { onlyOther: [{ path: 'curve.js' }], changed: [{ path: 'curve.native.js', renamedFrom: 'curve.js', modified: false }] },
+    'one moved and replaced by an alias at its path, which is added anew')
+  const fns = from => Array.from({ length: 12 }, (_, i) => `exports.f${from + i} = function f${from + i}() { return ${from + i} }\n`).join('')
+  assert.deepEqual(npmFilesDiff(side({ 'lib.js': fns(0) + fns(12) }), side({ 'lib.js': fns(12), 'part.js': fns(0) })),
+    { onlyOther: [], changed: [{ path: 'lib.js', modified: true }, { path: 'part.js', copiedFrom: 'lib.js', modified: true }] }, 'one holding a part of one that keeps the rest')
+})
+
+test('code a file copies from one that held it is not new to it', async t => {
+  const meta = { dependencies: {}, scripts: {} }
+  const fns = from => Array.from({ length: 12 }, (_, i) => `exports.f${from + i} = function f${from + i}() { return ${from + i} }\n`).join('')
+  const run = "exports.run = cmd => require('child_process').exec(cmd)\n"
+  const before = version('split', '1.0.0', { 'package.json': '{}', 'lib.js': run + fns(0) + fns(12) }, meta, ago(60))
+  const after = version('split', '1.1.0', { 'package.json': '{}', 'lib.js': fns(12), 'run.js': run + fns(0) }, meta, ago(40))
+  npm(t, [{ name: 'split', versions: [before, after] }])
+  const { findings } = await assessNpm('split', '1.1.0', { oldVersion: '1.0.0', now: NOW, downloads: false })
+  assert.deepEqual(findings.filter(({ id }) => id.endsWith('runs-code')), [
+    { id: 'held-runs-code', severity: 'high', files: [{ path: 'run.js', found: { 'child-process': [1] } }] },
+  ], 'kept, orange, as the file it was in had it')
 })
 
 test('a build\'s content-hashed file paired with the one it replaces by its name, its content changed past pairing', () => {

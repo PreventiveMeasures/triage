@@ -4805,7 +4805,7 @@ type PreparedChange = { privates: string[]; commit(sessionId: string, current: N
 // worked out once for all reviews of the pair and kept by both sides' integrities, shasums and
 // patch hashes (reviewChangesStore). Bump CHANGES_COUNTED when what counts as a change does.
 type ChangedFile = { path: string; text: boolean }
-const CHANGES_COUNTED = 1
+const CHANGES_COUNTED = 2
 const changesKey = (doc: NpmVersionDocument, base: NpmVersionDocument | null, { patchHash, basePatchHash }: ReviewContext) =>
   JSON.stringify([CHANGES_COUNTED, doc.dist.integrity, doc.dist.shasum, patchHash, base?.dist.integrity ?? null, base?.dist.shasum ?? null, basePatchHash])
 const changedFilesOf = (kept: unknown) => Array.isArray(kept) && kept.every(file => plainObject(file) && typeof file['path'] === 'string' && typeof file['text'] === 'boolean')
@@ -4847,8 +4847,9 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
         const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
         const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
-        const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
-        return changed.map(file => ({ path: file.path, text: isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path)) }))
+        // An added path may have been the base's too, its contents renamed away: none of them is its.
+        const changed: { path: string; basePath?: string; added?: true }[] = [...files.onlyBase, ...files.onlyOther.map(file => ({ ...file, added: true as const })), ...files.changed]
+        return changed.map(file => ({ path: file.path, text: isReviewableFile(file.added ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
       } finally { loads.forEach(load => load.release()) }
     }
     // Kept, they take none of the server's loads.

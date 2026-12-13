@@ -181,3 +181,15 @@ test('reads an importer the bundles did not capture through the root, in a scope
       [['src/app.js', 'src/a.js', 'src/b.js']], scope || 'no scope')
   }
 })
+
+test('an import still resolving to a file moved and replaced by an alias at its path is not repointed, the moved file\'s paired under its new path', () => {
+  const code = Array.from({ length: 12 }, (_, i) => `export function curve${i}(input) {\n  return run${i}(input, 'curve-${i}')\n}\n`).join('')
+  const side = moved => details([['node, import', [
+    ['app.js', [['./curve.js', 'curve.js']]],
+    ...moved ? [['curve.js', [['./curve.native.js', 'curve.native.js']]], ['curve.native.js', [['dep', 'a.js']]]] : [['curve.js', [['dep', 'a.js']]]],
+  ]]], { files: { 'app.js': 'import "./curve.js"', 'a.js': 'a', ...moved ? { 'curve.js': 'export * from "./curve.native.js"\n', 'curve.native.js': code } : { 'curve.js': code } } })
+  const { files, resolutions } = prepareComparison(side(false), side(true))
+  assert.deepEqual(files.changed.map(row => [row.renamedFrom, row.path, row.modified]), [['curve.js', 'curve.native.js', false]])
+  assert.deepEqual(files.onlyOther.map(row => row.path), ['curve.js'])
+  assert.deepEqual([resolutions.changed, resolutions.onlyBase, resolutions.onlyOther], [[], [], []])
+})

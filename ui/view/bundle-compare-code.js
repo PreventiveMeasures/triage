@@ -9,7 +9,7 @@ import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { hidesMixedWhitespace, layoutDir, renameParts, rootLabel } from '@preventive/compare/view.js'
-import { comparisonEntries, fileContents, resolutionChange } from './bundle-compare-files.js'
+import { comparisonEntries, fileContents, pairedFrom, resolutionChange } from './bundle-compare-files.js'
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
 import { bundleFileByteLength, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
@@ -49,6 +49,8 @@ const KINDS = [
   { kind: 'changed', label: 'Modified', letter: 'M' },
   // Moved or re-extensioned; one whose contents changed too shows under Modified as well.
   { kind: 'renamed', label: 'Renamed', letter: '→' },
+  // Added holding part of a file removed or changed; as a rename, under Modified too.
+  { kind: 'copied', label: 'Copied', letter: 'C' },
   { kind: 'added', label: 'Added', letter: 'A' },
   { kind: 'removed', label: 'Removed', letter: 'D' },
   // Same contents, but some of its imports resolve elsewhere, or on one side alone.
@@ -246,8 +248,11 @@ function importsNote(rows) {
 }
 
 // Whether a file reads as its source in place of a diff: its only change a
-// repointed import, renamed there or not, its record the same.
-const readsAsSource = entry => entry.kind === 'repointed' || (entry.kind === 'renamed' && !entry.modified && !!entry.repointed && !entry.meta)
+// repointed import, renamed or copied there or not, its record the same.
+const readsAsSource = entry => entry.kind === 'repointed' || (pairedFrom(entry) != null && !entry.modified && !!entry.repointed && !entry.meta)
+
+// How a file renamed or copied came to be, as its letter and pill tell it.
+const pairing = ({ kind, modified }) => `${KIND[kind].label}${modified ? ' and modified' : ''}`
 
 // Whether a Lit value draws anything: not `nothing`, null, false or '', nor
 // an array or a template holding only those.
@@ -442,11 +447,11 @@ export class BundleCompareCode extends LitElement {
     return paths ? dirsOf(paths, paths.values()) : bundleDirs(this.base)
   }
 
-  // The format a file's icon reads: one either side marks as not text, each
+  // The format a file's icon reads: one either side it is on marks as not text, each
   // side under its own path (as npm-overview.js npmCompareFiles), else the shown side's.
   _format(path) {
     const entry = this._entries.get(path)
-    const base = fileIconFormat(this.base, entry?.basePath ?? path), other = fileIconFormat(this.other, path)
+    const base = entry?.kind === 'added' ? undefined : fileIconFormat(this.base, entry?.basePath ?? path), other = fileIconFormat(this.other, path)
     return [base, other].find(isNotTextFormat) ?? (entry?.kind === 'removed' ? base : other)
   }
 
@@ -874,19 +879,19 @@ export class BundleCompareCode extends LitElement {
     })
     const leaves = files.flatMap(([name, full]) => {
       if (!this._takeTreeRow(full === current)) return []
-      const entry = this._entries.get(full), { kind, repointed, renamedFrom, modified } = entry
+      const entry = this._entries.get(full), { kind, repointed, modified } = entry, from = pairedFrom(entry)
       const imports = repointed ? importsNote(repointed).note : ''
       const content = html`<li class="bundle-code-tree-file">
         <button type="button" class=${classMap({ 'bundle-code-tree-link': true, current: full === current })}
           aria-label=${this.extensions?.fileLabel?.(full) ?? nothing} aria-current=${full === current ? 'true' : nothing} @click=${() => this._select(full)}>
           ${this.extensions?.filePrefix?.(full) ?? nothing}${sourceFileIcon(full, this._format(full))}<span class=${`bundle-code-tree-name bundle-compare-code-name ${kind}`} data-tooltip-truncated data-tooltip=${full}>${name}</span>
           ${this.extensions?.fileSuffix?.(full) ?? nothing}
-          ${renamedFrom ? html`<span class="bundle-compare-code-oldname" data-tooltip-truncated data-tooltip=${`Renamed from ${renamedFrom}`}>← ${renameParts(renamedFrom, full, { extension: false }).from}</span>` : nothing}
+          ${from ? html`<span class="bundle-compare-code-oldname" data-tooltip-truncated data-tooltip=${`${KIND[kind].label} from ${from}`}>← ${renameParts(from, full, { extension: false }).from}</span>` : nothing}
           ${this._fileTags(full, entry, true)}
           ${this._treeCounts(full, entry)}
           ${repointed && kind !== 'repointed' ? html`<span class="bundle-compare-code-letter repointed" data-tooltip=${imports}>R</span>` : nothing}
-          <span class=${classMap({ 'bundle-compare-code-letter': true, [kind]: true, pure: kind === 'renamed' && !modified })}
-            data-tooltip=${kind === 'repointed' ? imports : renamedFrom ? `Renamed${modified ? ' and modified' : ''} from ${renamedFrom}` : KIND[kind].label}>${KIND[kind].letter}</span>
+          <span class=${classMap({ 'bundle-compare-code-letter': true, [kind]: true, pure: !!from && !modified })}
+            data-tooltip=${kind === 'repointed' ? imports : from ? `${pairing(entry)} from ${from}` : KIND[kind].label}>${KIND[kind].letter}</span>
         </button>
       </li>`
       return [{ key: full, content }]
@@ -909,7 +914,7 @@ export class BundleCompareCode extends LitElement {
     if (!(published || shown) || shown === undefined) return nothing
     const { additions, deletions } = shown ?? published
     // Its counts as published unknown, its sides differ: two the same are counted at once (fileLineCounts).
-    const changed = !published || published.additions > 0 || published.deletions > 0, renamed = entry.kind === 'renamed'
+    const changed = !published || published.additions > 0 || published.deletions > 0, renamed = pairedFrom(entry) != null
     const marked = shown?.renamed > 0 ? `\n≈${shown.renamed.toLocaleString()} lines differing in renamed names alone, marked` : ''
     const asPublished = published ? `\nAs published: +${published.additions.toLocaleString()} −${published.deletions.toLocaleString()}` : ''
     const aside = shown ? `${shown.aside.join(', ')}${marked}${asPublished}` : null
@@ -1181,7 +1186,7 @@ export class BundleCompareCode extends LitElement {
   _fileMessage(path, { kind, modified, meta, basePath = path }, { before, after, textual, large, model, pretty, hiding, warned = [], changes, whitespace, typesHidden = false, typesFolded = false }) {
     const recorded = metaSentences(meta)
     const withRecorded = text => `${text}${recorded ? ` ${recorded}` : ''}`
-    const same = withRecorded(kind === 'renamed' ? (recorded ? 'Renamed, its contents the same.' : 'Renamed without changes.') : 'The contents are the same.')
+    const same = withRecorded(kind === 'renamed' || kind === 'copied' ? `${KIND[kind].label}${recorded ? ', its contents the same.' : ' without changes.'}` : 'The contents are the same.')
     // Its bytes the same (bundle-compare-diff.js): no diff to compute, however large.
     if (textual && modified === false) return message('same', same)
     if (!textual && [before, after].some(side => linkOf(side) !== undefined)) {
@@ -1230,9 +1235,10 @@ export class BundleCompareCode extends LitElement {
   // and its GitHub link, and how it reads.
   _fileName(path, entry, prefix, copy = nothing) {
     const strip = file => withoutPrefix(file, prefix)
-    return html`<span class=${classMap({ 'bundle-compare-code-pill': true, [entry.kind]: true, pure: entry.kind === 'renamed' && !entry.modified })}>${KIND[entry.kind].label}</span>
+    const from = pairedFrom(entry)
+    return html`<span class=${classMap({ 'bundle-compare-code-pill': true, [entry.kind]: true, pure: !!from && !entry.modified })}>${KIND[entry.kind].label}</span>
       ${sourceFileIcon(path, this._format(path))}
-      <span class="bundle-code-main-path mono" data-tooltip-truncated data-tooltip=${entry.renamedFrom ? `${entry.renamedFrom} → ${path}` : path}>${entry.renamedFrom ? renameTemplate(strip(entry.renamedFrom), strip(path)) : strip(path)}</span>
+      <span class="bundle-code-main-path mono" data-tooltip-truncated data-tooltip=${from ? `${from} → ${path}` : path}>${from ? renameTemplate(strip(from), strip(path)) : strip(path)}</span>
       ${copy}${this._githubLink(path, entry)}${this._fileTags(path, entry)}`
   }
 
