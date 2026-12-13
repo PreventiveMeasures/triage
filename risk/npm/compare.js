@@ -15,7 +15,6 @@ import { npmFilesDiff } from './diff.js'
 import { npmInstallScripts } from './install-scripts.js'
 import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange } from './release.js'
 
-// The path a `changed` row had in the base: renamed or copied from, or its own.
 const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
 
 // Files `base` held but didn't run that `other` now runs (renamed to `.js`, or

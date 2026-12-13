@@ -6,6 +6,8 @@ import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 // git's diff.renameLimit: past it, only identical content pairs files.
 const RENAME_LIMIT = 250
 
+const PAIRED = { renamed: 'renamedFrom', copied: 'copiedFrom' }
+
 // As bundle-compare-diff.js sameContent: a non-text file by its digest.
 const same = (a, b) => a === b || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest)
 
@@ -25,10 +27,8 @@ function hashedKey(path) {
   return `${path.slice(0, at)}${stem}\0${extension}`
 }
 
-// `onlyOther`: files `other` adds, `{ path }`; `changed`: files it changes,
-// `{ path, modified }`, moves, `{ path, renamedFrom, modified }`, or adds holding
-// most of one it removed or changed, `{ path, copiedFrom, modified }`. A file
-// moved from a path it was rewritten at (an alias left there) leaves that path added.
+// `onlyOther`: files `other` adds, `{ path }`; `changed`: files it changes, `{ path, modified }`,
+// moves or copies, `{ path, renamedFrom | copiedFrom, modified }`. A path moved away from but still there is added.
 export function npmFilesDiff(base, other) {
   const after = bundleFilesAsMap(other), before = bundleFilesAsMap(base)
   const changed = [], onlyBase = [], onlyOther = []
@@ -53,13 +53,13 @@ export function npmFilesDiff(base, other) {
   const pairs = compareTrees(entries([...onlyBase, ...edited], before, 'a'), entries([...onlyOther.filter(path => !moved.has(path)), ...edited], after, 'b'),
     { paths: 'keys', renameLimit: RENAME_LIMIT, renamesFromRewrites: true, copies: true, lines: false })
   const rewritten = new Set()
-  for (const change of pairs) {
-    if (change.status !== 'renamed' && change.status !== 'copied') continue
-    const from = change.old.path
-    changed.push({ path: change.new.path, ...change.status === 'renamed' ? { renamedFrom: from } : { copiedFrom: from }, modified: change.similarity !== 100 })
-    moved.add(change.new.path)
-    if (change.status === 'renamed' && after.has(from)) rewritten.add(from)
+  for (const { status, old, new: fresh, similarity } of pairs) {
+    const key = PAIRED[status]
+    if (!key) continue
+    changed.push({ path: fresh.path, [key]: old.path, modified: similarity !== 100 })
+    moved.add(fresh.path)
+    if (status === 'renamed' && after.has(old.path)) rewritten.add(old.path)
   }
   return { onlyOther: [...onlyOther.filter(path => !moved.has(path)), ...rewritten].map(path => ({ path })),
-    changed: changed.filter(row => row.renamedFrom != null || !rewritten.has(row.path)) }
+    changed: changed.filter(row => !rewritten.has(row.path)) }
 }

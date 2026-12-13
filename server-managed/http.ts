@@ -4847,9 +4847,10 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
         const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
         const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
-        // An added path may have been the base's too, its contents renamed away: none of them is its.
-        const changed: { path: string; basePath?: string; added?: true }[] = [...files.onlyBase, ...files.onlyOther.map(file => ({ ...file, added: true as const })), ...files.changed]
-        return changed.map(file => ({ path: file.path, text: isReviewableFile(file.added ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
+        // An added path may be the base's too, its contents renamed away: it has no base side.
+        const added = new Set<object>(files.onlyOther)
+        const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
+        return changed.map(file => ({ path: file.path, text: isReviewableFile(added.has(file) ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
       } finally { loads.forEach(load => load.release()) }
     }
     // Kept, they take none of the server's loads.

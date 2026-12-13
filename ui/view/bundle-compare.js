@@ -343,14 +343,17 @@ class BundleCompare extends LitElement {
     const weight = r => kind === 'changed' ? Math.abs(r.delta) : r.bytes
     const sorted = sort === 'flags' ? byFlags(rows, flagsOf, r => r.path)
       : rows.toSorted((a, b) => (sort === 'size' ? weight(b) - weight(a) : 0) || a.path.localeCompare(b.path))
-    // A file's type icon from each side it is on, under its own path there (an added path may
-    // have been the other's too, its contents renamed away), and its tags where the open one has it.
-    const sides = r => [...kind === 'added' ? [] : [[this._otherDetails, r.basePath ?? r.path]], [this.details, r.path]]
-    const row = r => html`<li><button type="button" class="bundle-compare-row bundle-compare-row-link" @click=${() => this._openFile(r.path)}>
+    // A file's type icon from each side it is on (an added path may be the other's too, its
+    // contents renamed away), and its tags where the open one has it.
+    const sides = r => [...kind === 'added' ? [] : [[base(r).details, base(r).path]], [this.details, r.path]]
+    const row = r => {
+      const from = pairedFrom(r)
+      return html`<li><button type="button" class="bundle-compare-row bundle-compare-row-link" @click=${() => this._openFile(r.path)}>
       ${files ? files.icon(r.path, sides(r)) : nothing}<span class="bundle-compare-row-path mono" data-tooltip-truncated
-        data-tooltip=${pairedFrom(r) == null ? r.path : `${pairedFrom(r)} → ${r.path}${r.copiedFrom == null ? '' : ' (copied)'}`}>${pairedFrom(r) == null ? displayOf(r.path)
-        : renameTemplate(displayOf(pairedFrom(r)), displayOf(r.path))}</span>${tagged ? files?.tag?.(this.details, r.path, base(r)) ?? nothing : nothing}${fileMetaTags(r.meta)}${this._sizeCells(r)}
+        data-tooltip=${from == null ? r.path : `${from} → ${r.path}${r.copiedFrom == null ? '' : ' (copied)'}`}>${from == null ? displayOf(r.path)
+        : renameTemplate(displayOf(from), displayOf(r.path))}</span>${tagged ? files?.tag?.(this.details, r.path, base(r)) ?? nothing : nothing}${fileMetaTags(r.meta)}${this._sizeCells(r)}
     </button></li>`
+    }
     return this._group(title, sorted, kind, r => r.path, row, this._sortActions('_fileSort', kind, 'file', flagged, sort), { lanes })
   }
 

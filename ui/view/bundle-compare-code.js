@@ -249,10 +249,7 @@ function importsNote(rows) {
 
 // Whether a file reads as its source in place of a diff: its only change a
 // repointed import, renamed or copied there or not, its record the same.
-const readsAsSource = entry => entry.kind === 'repointed' || (pairedFrom(entry) != null && !entry.modified && !!entry.repointed && !entry.meta)
-
-// How a file renamed or copied came to be, as its letter and pill tell it.
-const pairing = ({ kind, modified }) => `${KIND[kind].label}${modified ? ' and modified' : ''}`
+export const readsAsSource = entry => entry.kind === 'repointed' || (pairedFrom(entry) != null && !entry.modified && !!entry.repointed && !entry.meta)
 
 // Whether a Lit value draws anything: not `nothing`, null, false or '', nor
 // an array or a template holding only those.
@@ -891,7 +888,7 @@ export class BundleCompareCode extends LitElement {
           ${this._treeCounts(full, entry)}
           ${repointed && kind !== 'repointed' ? html`<span class="bundle-compare-code-letter repointed" data-tooltip=${imports}>R</span>` : nothing}
           <span class=${classMap({ 'bundle-compare-code-letter': true, [kind]: true, pure: !!from && !modified })}
-            data-tooltip=${kind === 'repointed' ? imports : from ? `${pairing(entry)} from ${from}` : KIND[kind].label}>${KIND[kind].letter}</span>
+            data-tooltip=${kind === 'repointed' ? imports : from ? `${KIND[kind].label}${modified ? ' and modified' : ''} from ${from}` : KIND[kind].label}>${KIND[kind].letter}</span>
         </button>
       </li>`
       return [{ key: full, content }]

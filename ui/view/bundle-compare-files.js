@@ -1,6 +1,6 @@
 import { bundleFileByteLength, bundleFilesAsMap } from '../../common/bundle-sources.js'
 
-// The base path a changed file, or its entry, was renamed or copied from, if any.
+// The base path a changed file, or its entry, was renamed or copied from.
 export const pairedFrom = row => row.renamedFrom ?? row.copiedFrom
 
 // Every differing file, including its original path, rename, copy and metadata
@@ -13,10 +13,10 @@ export function fileEntries(files) {
   for (const row of files.changed) {
     const recorded = { ...row.meta ? { meta: row.meta } : {} }
     const sizes = { baseBytes: row.baseBytes, otherBytes: row.otherBytes }
-    const from = row.renamedFrom == null ? row.copiedFrom == null ? null : { kind: 'copied', copiedFrom: row.copiedFrom } : { kind: 'renamed', renamedFrom: row.renamedFrom }
-    entries.set(row.path, from === null
+    const from = pairedFrom(row)
+    entries.set(row.path, from == null
       ? { kind: 'changed', basePath: row.basePath, ...sizes, ...row.modified === false ? { modified: false } : {}, ...recorded }
-      : { ...from, basePath: row.basePath, modified: row.modified, ...sizes, ...recorded })
+      : { ...row.copiedFrom == null ? { kind: 'renamed', renamedFrom: from } : { kind: 'copied', copiedFrom: from }, basePath: row.basePath, modified: row.modified, ...sizes, ...recorded })
   }
   return entries
 }

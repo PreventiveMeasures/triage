@@ -518,8 +518,11 @@ describe('renames', () => {
     assert.equal(pure.totals.identical, false, 'a rename alone is a change')
   })
 
+  // Twelve functions from the `from`th, over 400 bytes.
+  const functions = from => Array.from({ length: 12 }, (_, i) => `export function curve${from + i}(input) {\n  return run${from + i}(input, 'curve-${from + i}')\n}\n`).join('')
+
   it('renames a file moved and replaced at its path by an alias, which is added there anew', () => {
-    const code = Array.from({ length: 12 }, (_, i) => `export function curve${i}(input) {\n  return run${i}(input, 'curve-${i}')\n}\n`).join('')
+    const code = functions(0)
     const alias = "export * from './curve.native.mjs'\n"
     const base = m({ 'own/curve.mjs': code, 'own/keep.mjs': 'k' })
     const other = m({ 'own/curve.mjs': alias, 'own/curve.native.mjs': code.replace("'curve-3'", "'curve-three'"), 'own/keep.mjs': 'k' })
@@ -539,9 +542,7 @@ describe('renames', () => {
   })
 
   it('copies a part of a file into another, which leaves the rest, each changed from it', () => {
-    const fn = i => `export function curve${i}(input) {\n  return run${i}(input, 'curve-${i}')\n}\n`
-    const half = from => Array.from({ length: 12 }, (_, i) => fn(from + i)).join('')
-    const [first, second] = [half(0), half(12)], code = first + second
+    const [first, second] = [functions(0), functions(12)], code = first + second
     const diff = (old, now) => computeBundleDiff(m(old), m(now), firstSeg)
     const kept = diff({ 'own/curve.mjs': code }, { 'own/curve.mjs': second, 'own/curve.native.mjs': first })
     assert.deepEqual(kept.files.changed, [
@@ -552,7 +553,7 @@ describe('renames', () => {
     assert.deepEqual([kept.totals.changedFiles, kept.totals.renamedFiles, kept.totals.copiedFiles, kept.totals.onlyOtherFiles, kept.totals.onlyOtherBytes],
       [2, 0, 1, 0, 0])
     assert.deepEqual(kept.packages.changed.map(row => row.pkg), ['own'])
-    // Removed, or left an alias, and split in two: the larger half renamed, as git diff -C has it.
+    // Removed, or left an alias, and split in two: one half renamed, the other copied, as git diff -C has it.
     const split = diff({ 'own/curve.mjs': code }, { 'own/a.mjs': first, 'own/b.mjs': second })
     assert.deepEqual(split.files.changed.map(row => [row.path, row.renamedFrom ?? null, row.copiedFrom ?? null]).toSorted(),
       [['own/a.mjs', 'own/curve.mjs', null], ['own/b.mjs', null, 'own/curve.mjs']])
@@ -562,7 +563,7 @@ describe('renames', () => {
     assert.deepEqual(aliased.files.changed.map(row => [row.path, row.renamedFrom ?? null, row.copiedFrom ?? null]).toSorted(),
       [['own/a.mjs', 'own/curve.mjs', null], ['own/b.mjs', null, 'own/curve.mjs']])
     assert.deepEqual(aliased.files.onlyOther, [{ path: 'own/curve.mjs', bytes: alias.length }])
-    const third = half(24)
+    const third = functions(24)
     assert.deepEqual(diff({ 'own/curve.mjs': code, 'own/keep.mjs': third }, { 'own/curve.mjs': second, 'own/keep.mjs': third, 'own/new.mjs': third }).files.onlyOther,
       [{ path: 'own/new.mjs', bytes: third.length }], 'nor from a file unchanged, as git diff -C has it')
   })
