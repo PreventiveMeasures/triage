@@ -15,6 +15,8 @@ import { npmFilesDiff } from './diff.js'
 import { npmInstallScripts } from './install-scripts.js'
 import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange } from './release.js'
 
+const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
+
 // Files `base` held but didn't run that `other` now runs (renamed to `.js`, or
 // newly loaded), as `changed` rows: what node runs of them is new.
 function npmWokenFiles(base, other, files) {
@@ -23,7 +25,7 @@ function npmWokenFiles(base, other, files) {
   // A file that isn't text by its name alone (`payload.js`).
   const ran = path => loadedBefore.has(path) || (before.has(path) && npmIsScript(path, typeof before.get(path) === 'string' ? before.get(path) : ''))
   return [...npmLoadedScripts(other)].filter(path => !added.has(path)).map(path => rows.get(path) ?? { path })
-    .filter(row => !ran(row.renamedFrom ?? row.path))
+    .filter(row => !ran(basePathOf(row)))
 }
 
 // Findings on what added, changed or woken files gain against their old paths.
@@ -32,8 +34,8 @@ function npmWokenFiles(base, other, files) {
 function npmFileFindings(base, other, files, major) {
   const added = new Set(files.onlyOther)
   const after = row => npmVersionFileRisk(other, row.path)
-  const before = row => added.has(row) ? null : npmVersionFileRisk(base, row.renamedFrom ?? row.path)
-  const changed = files.changed.filter(row => row.renamedFrom == null || row.modified)
+  const before = row => added.has(row) ? null : npmVersionFileRisk(base, basePathOf(row))
+  const changed = files.changed.filter(row => basePathOf(row) === row.path || row.modified)
   const woken = npmWokenFiles(base, other, files)
   const touched = [...new Set([...files.onlyOther, ...changed, ...woken])]
   const loaded = npmLoadedScripts(other), sizes = bundleFileSizes(other)
@@ -53,13 +55,13 @@ function npmFileFindings(base, other, files, major) {
     { id: 'large-code', severity: 'critical', files: [...files.onlyOther, ...woken].filter(row => npmLargeCode(row.path, sizes.get(row.path), loaded.has(row.path)))
       .map(row => ({ path: row.path, bytes: sizes.get(row.path) })) },
     { id: 'now-unreadable', ...unreadableFinding(major, [...new Set([...changed.filter(row => npmBecameUnreadable(row.path, before(row)?.readability, after(row).readability, loaded.has(row.path))),
-      ...woken.filter(row => npmUnreadable(row.path, after(row).readability, true) && !npmUnreadable(row.renamedFrom ?? row.path, before(row).readability))])]
+      ...woken.filter(row => npmUnreadable(row.path, after(row).readability, true) && !npmUnreadable(basePathOf(row), before(row).readability))])]
       .map(row => ({ path: row.path, was: before(row).readability.longest, now: after(row).readability.longest,
-        ...rebuiltWithMap(base, other, row.path, row.renamedFrom ?? row.path) ? { rebuilt: true } : {} }))) },
+        ...rebuiltWithMap(base, other, row.path, basePathOf(row)) ? { rebuilt: true } : {} }))) },
     { id: 'obfuscated', severity: 'critical', files: touched.filter(row => after(row).readability.obfuscation && !before(row)?.readability.obfuscation)
       .map(row => ({ path: row.path, obfuscation: after(row).readability.obfuscation })) },
     { id: 'binary-code', severity: 'critical', files: touched.filter(row => binaryCode(other, row.path, after(row).readability)
-      && !binaryCode(base, row.renamedFrom ?? row.path, before(row)?.readability))
+      && !binaryCode(base, basePathOf(row), before(row)?.readability))
       .map(row => ({ path: row.path, bytes: sizes.get(row.path) })) },
     { id: 'kept-runs-code', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeWithout) },
     { id: 'kept-credentials', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeTagged) },

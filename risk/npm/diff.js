@@ -6,6 +6,8 @@ import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 // git's diff.renameLimit: past it, only identical content pairs files.
 const RENAME_LIMIT = 250
 
+const PAIRED = { renamed: 'renamedFrom', copied: 'copiedFrom' }
+
 // As bundle-compare-diff.js sameContent: a non-text file by its digest.
 const same = (a, b) => a === b || (a?.format === 'digest' && b?.format === 'digest' && a.digest === b.digest)
 
@@ -25,8 +27,8 @@ function hashedKey(path) {
   return `${path.slice(0, at)}${stem}\0${extension}`
 }
 
-// `onlyOther`: files `other` adds, `{ path }`; `changed`: files it changes,
-// `{ path, modified }`, or moves, `{ path, renamedFrom, modified }`.
+// `onlyOther`: files `other` adds, `{ path }`; `changed`: files it changes, `{ path, modified }`,
+// moves or copies, `{ path, renamedFrom | copiedFrom, modified }`. A path moved away from but still there is added.
 export function npmFilesDiff(base, other) {
   const after = bundleFilesAsMap(other), before = bundleFilesAsMap(base)
   const changed = [], onlyBase = [], onlyOther = []
@@ -35,6 +37,7 @@ export function npmFilesDiff(base, other) {
     else if (!same(before.get(path), text)) changed.push({ path, modified: true })
   }
   for (const path of before.keys()) if (!after.has(path)) onlyBase.push(path)
+  const edited = changed.map(row => row.path)
   // A hashed file replacing exactly one of the same key is that file changed.
   const hashed = paths => Map.groupBy(paths.filter(hashedKey), hashedKey)
   const moved = new Set(), removed = hashed(onlyBase)
@@ -45,13 +48,18 @@ export function npmFilesDiff(base, other) {
     moved.add(paths[0])
   }
   // The rest by content, against every file removed, including those paired
-  // by name: a build may copy one elsewhere.
+  // by name: a build may copy one elsewhere; and every one rewritten in place.
   const entries = (paths, files, side) => paths.filter(path => path.isWellFormed()).map((path, at) => ({ name: path, data: treeData(files.get(path), `${side}${at}`) }))
-  const renames = compareTrees(entries(onlyBase, before, 'a'), entries(onlyOther.filter(path => !moved.has(path)), after, 'b'), { paths: 'keys', renameLimit: RENAME_LIMIT, lines: false })
-    .filter(change => change.status === 'renamed')
-  for (const change of renames) {
-    changed.push({ path: change.new.path, renamedFrom: change.old.path, modified: change.similarity !== 100 })
-    moved.add(change.new.path)
+  const pairs = compareTrees(entries([...onlyBase, ...edited], before, 'a'), entries([...onlyOther.filter(path => !moved.has(path)), ...edited], after, 'b'),
+    { paths: 'keys', renameLimit: RENAME_LIMIT, renamesFromRewrites: true, copies: true, lines: false })
+  const rewritten = new Set()
+  for (const { status, old, new: fresh, similarity } of pairs) {
+    const key = PAIRED[status]
+    if (!key) continue
+    changed.push({ path: fresh.path, [key]: old.path, modified: similarity !== 100 })
+    moved.add(fresh.path)
+    if (status === 'renamed' && after.has(old.path)) rewritten.add(old.path)
   }
-  return { onlyOther: onlyOther.filter(path => !moved.has(path)).map(path => ({ path })), changed }
+  return { onlyOther: [...onlyOther.filter(path => !moved.has(path)), ...rewritten].map(path => ({ path })),
+    changed: changed.filter(row => !rewritten.has(row.path)) }
 }

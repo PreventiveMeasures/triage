@@ -2461,6 +2461,28 @@ test('a renamed file modified too shows under Modified as well as Renamed; a pur
   assert.deepEqual(shown('changed', 'renamed'), [])
 })
 
+test('a file holding part of one that keeps the rest lists as copied from it, diffed against it, and under Modified too', () => {
+  const fns = from => Array.from({ length: 12 }, (_, i) => `export function f${from + i}() {\n  return ${from + i}\n}\n`).join('')
+  const copied = [{ 'src/all.js': fns(0) + fns(12) }, { 'src/all.js': fns(12), 'src/part.js': fns(0) }]
+  const markup = renderText(view(null, copied).render())
+  const marks = fileMarks(markup)
+  assert.deepEqual([marks['src/part.js'], marks['src/all.js']], [['copied'], ['changed']])
+  assert.match(markup, /class=bundle-compare-code-letter copied\s+data-tooltip=Copied and modified from src\/all\.js>C</u)
+  assert.match(markup, />part\.js<\/span>\s*<span class="bundle-compare-code-oldname"[^>]*data-tooltip=Copied from src\/all\.js>← all\.js</u)
+  const diff = renderText(view('src/part.js', copied).render())
+  assert.match(diff, /bundle-compare-code-pill copied>Copied/u)
+  assert.match(diff, /class="add">\+0<\/span><span class="del">−36/u, 'the rest of what it came from removed')
+  const shown = (...hidden) => {
+    const element = view(null, copied)
+    for (const kind of hidden) element._toggleKind(kind)
+    return Object.keys(fileMarks(renderText(element.render()))).filter(path => path === 'src/all.js' || path === 'src/part.js')
+  }
+  assert.deepEqual([shown('copied'), shown('changed'), shown('changed', 'copied')], [['src/all.js', 'src/part.js'], ['src/part.js'], []])
+  const pure = renderText(view('src/two.js', [{ 'src/one.js': fns(0) + fns(12) }, { 'src/one.js': fns(12), 'src/two.js': fns(0) + fns(12) }]).render())
+  assert.match(pure, /Copied without changes\./u)
+  assert.match(pure, /class=bundle-compare-code-pill copied pure>Copied/u)
+})
+
 test('a renamed file whose contents are the same but whose import was repointed reads as its source, its import marked', () => {
   const source = "import pick from 'lodash/pick'\nexport const start = () => pick\n"
   const side = (integrity, parent, target) => ({ integrity, kind: 'stasis', bundle: new Bundle({

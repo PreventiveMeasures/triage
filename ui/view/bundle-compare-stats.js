@@ -20,6 +20,12 @@ function resolutionChips({ onlyBase, onlyOther, changed }) {
     .map(([kind, sign, rows]) => html`<span class=${`bundle-compare-chip ${kind === 'repointed' ? 'changed' : kind}`}>${sign}${rows.length.toLocaleString()} ${kind} ${rows.length === 1 ? 'resolution' : 'resolutions'}</span>`)
 }
 
+// Of the changed files, those renamed and copied, `(3 renamed, 1 copied)`, if any.
+function paired({ renamedFiles = 0, copiedFiles = 0 }) {
+  const counts = [[renamedFiles, 'renamed'], [copiedFiles, 'copied']].filter(([n]) => n > 0).map(([n, what]) => `${count(n)} ${what}`)
+  return counts.length > 0 ? ` (${counts.join(', ')})` : ''
+}
+
 // Percent change of a byte delta against the base total; empty where the base is zero.
 const formatPct = (delta, baseBytes) => baseBytes ? signed((delta / baseBytes) * 100, pct => `${pct.toFixed(1)}%`) : ''
 
@@ -45,7 +51,7 @@ export function renderCompareStats(diff) {
       <div class="bundle-compare-chips">
         ${totals.onlyBaseFiles > 0 ? html`<span class="bundle-compare-chip removed">−${totals.onlyBaseFiles.toLocaleString()} removed</span>` : nothing}
         ${totals.onlyOtherFiles > 0 ? html`<span class="bundle-compare-chip added">+${totals.onlyOtherFiles.toLocaleString()} added</span>` : nothing}
-        ${totals.changedFiles > 0 ? html`<span class="bundle-compare-chip changed">${totals.changedFiles.toLocaleString()} changed${totals.renamedFiles > 0 ? ` (${totals.renamedFiles.toLocaleString()} renamed)` : ''}</span>` : nothing}
+        ${totals.changedFiles > 0 ? html`<span class="bundle-compare-chip changed">${totals.changedFiles.toLocaleString()} changed${paired(totals)}</span>` : nothing}
         <span class="bundle-compare-chip unchanged">${totals.unchangedFiles.toLocaleString()} unchanged</span>
         ${diff.resolutions ? resolutionChips(diff.resolutions) : nothing}
       </div>

@@ -517,6 +517,56 @@ describe('renames', () => {
     assert.deepEqual(pure.files.changed, [{ path: 'own/lib/a.js', renamedFrom: 'own/src/a.js', basePath: 'own/src/a.js', baseBytes: 1, otherBytes: 1, delta: 0, modified: false }])
     assert.equal(pure.totals.identical, false, 'a rename alone is a change')
   })
+
+  // Twelve functions from the `from`th, over 400 bytes.
+  const functions = from => Array.from({ length: 12 }, (_, i) => `export function curve${from + i}(input) {\n  return run${from + i}(input, 'curve-${from + i}')\n}\n`).join('')
+
+  it('renames a file moved and replaced at its path by an alias, which is added there anew', () => {
+    const code = functions(0)
+    const alias = "export * from './curve.native.mjs'\n"
+    const base = m({ 'own/curve.mjs': code, 'own/keep.mjs': 'k' })
+    const other = m({ 'own/curve.mjs': alias, 'own/curve.native.mjs': code.replace("'curve-3'", "'curve-three'"), 'own/keep.mjs': 'k' })
+    const { totals, files, packages } = computeBundleDiff(base, other, firstSeg)
+    assert.deepEqual(files.changed, [{ path: 'own/curve.native.mjs', renamedFrom: 'own/curve.mjs', basePath: 'own/curve.mjs', baseBytes: code.length,
+      otherBytes: code.length + 4, delta: 4, modified: true }])
+    assert.deepEqual(files.onlyOther, [{ path: 'own/curve.mjs', bytes: alias.length }])
+    assert.deepEqual(files.onlyBase, [])
+    assert.deepEqual([totals.changedFiles, totals.renamedFiles, totals.onlyOtherFiles, totals.onlyOtherBytes, totals.changedDelta, totals.byteDelta],
+      [1, 1, 1, alias.length, 4, alias.length + 4])
+    assert.deepEqual(packages.changed, [{ pkg: 'own', baseBytes: code.length + 1, otherBytes: code.length + 5 + alias.length, delta: alias.length + 4 }])
+    const moved = (old, now) => computeBundleDiff(m(old), m(now), firstSeg).files
+    assert.deepEqual(moved({ 'own/curve.mjs': code }, { 'own/curve.mjs': alias, 'own/other.mjs': code.replaceAll('curve', 'other') }).changed,
+      [{ path: 'own/curve.mjs', baseBytes: code.length, otherBytes: alias.length, delta: alias.length - code.length }], 'changed where its old contents went nowhere')
+    assert.deepEqual(moved({ 'own/curve.mjs': code }, { 'own/curve.mjs': alias, 'else/curve.native.mjs': code }).changed.map(row => row.path), ['own/curve.mjs'],
+      'nor into another package')
+  })
+
+  it('copies a part of a file into another, which leaves the rest, each changed from it', () => {
+    const [first, second] = [functions(0), functions(12)], code = first + second
+    const diff = (old, now) => computeBundleDiff(m(old), m(now), firstSeg)
+    const kept = diff({ 'own/curve.mjs': code }, { 'own/curve.mjs': second, 'own/curve.native.mjs': first })
+    assert.deepEqual(kept.files.changed, [
+      { path: 'own/curve.native.mjs', copiedFrom: 'own/curve.mjs', basePath: 'own/curve.mjs', baseBytes: code.length, otherBytes: first.length, delta: first.length - code.length, modified: true },
+      { path: 'own/curve.mjs', baseBytes: code.length, otherBytes: second.length, delta: second.length - code.length },
+    ], 'the largest change first')
+    assert.deepEqual([kept.files.onlyOther, kept.files.onlyBase], [[], []])
+    assert.deepEqual([kept.totals.changedFiles, kept.totals.renamedFiles, kept.totals.copiedFiles, kept.totals.onlyOtherFiles, kept.totals.onlyOtherBytes],
+      [2, 0, 1, 0, 0])
+    assert.deepEqual(kept.packages.changed.map(row => row.pkg), ['own'])
+    // Removed, or left an alias, and split in two: one half renamed, the other copied, as git diff -C has it.
+    const split = diff({ 'own/curve.mjs': code }, { 'own/a.mjs': first, 'own/b.mjs': second })
+    assert.deepEqual(split.files.changed.map(row => [row.path, row.renamedFrom ?? null, row.copiedFrom ?? null]).toSorted(),
+      [['own/a.mjs', 'own/curve.mjs', null], ['own/b.mjs', null, 'own/curve.mjs']])
+    assert.deepEqual([split.files.onlyBase, split.files.onlyOther, split.totals.renamedFiles, split.totals.copiedFiles], [[], [], 1, 1])
+    const alias = "export * from './a.mjs'\nexport * from './b.mjs'\n"
+    const aliased = diff({ 'own/curve.mjs': code }, { 'own/curve.mjs': alias, 'own/a.mjs': first, 'own/b.mjs': second })
+    assert.deepEqual(aliased.files.changed.map(row => [row.path, row.renamedFrom ?? null, row.copiedFrom ?? null]).toSorted(),
+      [['own/a.mjs', 'own/curve.mjs', null], ['own/b.mjs', null, 'own/curve.mjs']])
+    assert.deepEqual(aliased.files.onlyOther, [{ path: 'own/curve.mjs', bytes: alias.length }])
+    const third = functions(24)
+    assert.deepEqual(diff({ 'own/curve.mjs': code, 'own/keep.mjs': third }, { 'own/curve.mjs': second, 'own/keep.mjs': third, 'own/new.mjs': third }).files.onlyOther,
+      [{ path: 'own/new.mjs', bytes: third.length }], 'nor from a file unchanged, as git diff -C has it')
+  })
 })
 
 describe('bundles taken from different roots', () => {
