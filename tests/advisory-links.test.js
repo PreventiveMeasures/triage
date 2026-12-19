@@ -35,7 +35,7 @@ test('findings on one advisory are linked across reports and shapes, by the repo
     { data: { findings: [[deepview('b', { ghsa: GHSA.toUpperCase() }), { id: 'sibling' }]] }, repo: { github: 'https://github.com/Acme/App.git', directory: './' } },
     { data: { findings: [{ ...deepview('c'), repo: { github: 'lodash/lodash' } }] }, repo: app },
   ])
-  assert.deepEqual(links, [['a', 'b', 'c']])
+  assert.deepEqual(links, [['a', 'b', 'c']], 'deepview\'s own shape is of npm\'s packages')
   assert.deepEqual(advisoryLinks([{ data: { findings: [upstream('one'), upstream('again')] }, repo: app }]), [['one', 'again']], 'one report\'s duplicates too')
   assert.deepEqual(advisoryLinks([{ data: { findings: [upstream('web')] }, repo: { github: 'acme/app', directory: 'web/' } },
     { data: { groups: [[deepview('web-too')]] }, repo: { github: 'acme/app', directory: './web' } }]), [['web', 'web-too']])
@@ -47,6 +47,8 @@ test('findings of another repository, directory or package, or of a report on no
     { data: { findings: [upstream('other-repo')] }, repo: { github: 'acme/other', directory: '' } },
     { data: { findings: [upstream('other-directory')] }, repo: { github: 'acme/app', directory: 'web' } },
     { data: { findings: [upstream('other-package', { name: 'lodash-es' }), deepview('other-package-too', { package: 'lodash.get' })] }, repo: app },
+    // A package of the same name in another ecosystem is another package.
+    { data: { findings: [upstream('other-ecosystem', { ecosystem: 'cargo' })] }, repo: app },
     { data: { findings: [upstream('other-advisory', { id: 'GHSA-29mw-wpgm-hmr9', ghsa: 'GHSA-29mw-wpgm-hmr9' })] }, repo: app },
     { data: { findings: [upstream('unassigned')] }, repo: { github: null, directory: '' } },
     { data: { findings: [upstream('unnamed')] }, repo: undefined },

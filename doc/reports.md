@@ -119,7 +119,7 @@ Links files (`*.link.json`) group finding IDs that are the same issue.
 Only admins import them, in **Manage → Deduplication** or through the report upload endpoint.
 They are installation-wide, with no repository or team, and are enabled or disabled instead of published.
 They need `MANAGED_STORAGE_ENCRYPTION_KEY`; see [deduplication reports](../server-managed/STORAGE-ENCRYPTION.md#deduplication-reports).
-Findings on one advisory, in reports on one repository and directory, are linked so too, without a links file: two advisories are one where they share a GHSA or an `id`, of the same package, in either shape a finding gives one (`{ ghsa, url, package, … }`, or @preventive/upstream's `{ ecosystem, name, id, ghsa, … }`).
+Findings on one advisory, in reports on one repository and directory, are linked so too, without a links file: two advisories are one where they share a GHSA or an `id`, of the same package of the same ecosystem, in either shape a finding gives one (`{ ghsa, url, package, … }`, an npm package's, or @preventive/upstream's `{ ecosystem, name, id, ghsa, … }`).
 The repository and directory are the report's, never a finding's own `repo`, which names a dependency's.
 A security classification spreads across whole rows and enabled links before dependency filtering.
 Responses list only groups of at least two findings the reader can see.

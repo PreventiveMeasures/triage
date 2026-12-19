@@ -10,13 +10,14 @@ export function advisoryIds(advisory) {
   return [...new Set(ids)]
 }
 
-// Findings on one advisory of one package, in reports on one repository and
-// directory, are one issue found again: linked as a links document links
-// duplicates (server-managed/link-reports.ts), each group by what they share,
-// so that two sharing only an id with a third are linked through it. The
-// repository is the report's (`repo`), never a finding's own, which names the
-// upstream of a dependency's file; a report on none links none. Reports are
-// `add`ed one at a time, read as they come, and `links()` their groups.
+// Findings on one advisory of one package (of one ecosystem, the legacy
+// shape's npm's), in reports on one repository and directory, are one issue
+// found again: linked as a links document links duplicates
+// (server-managed/link-reports.ts), each group by what they share, so that two
+// sharing only an id with a third are linked through it. The repository is
+// the report's (`repo`), never a finding's own, which names the upstream of a
+// dependency's file; a report on none links none. Reports are `add`ed one at a
+// time, read as they come, and `links()` their groups.
 export function advisoryLinker() {
   const groups = new Map()
   return {
@@ -27,9 +28,10 @@ export function advisoryLinker() {
       for (const finding of (reportEntries(data) ?? []).flat()) {
         const id = finding?.id
         if (typeof id !== 'string' || id === '') continue
-        const name = advisedPackage(finding)?.name ?? ''
+        // A package by its ecosystem too: npm's `log` is not cargo's.
+        const advised = advisedPackage(finding), pkg = advised ? `${advised.ecosystem}\0${advised.name}` : '\0'
         for (const advisory of advisoryIds(finding.advisory)) {
-          const key = `${where}\0${name}\0${advisory}`
+          const key = `${where}\0${pkg}\0${advisory}`
           const ids = groups.get(key) ?? groups.set(key, new Set()).get(key)
           ids.add(id)
         }
