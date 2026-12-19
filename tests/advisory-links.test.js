@@ -89,8 +89,6 @@ test('findings of another repository, directory or package, or of a report on no
   assert.deepEqual(links, [])
 })
 
-// A dependencies row naming a finding (`finding`) says the advisory is
-// reached by it: the finding is on the row's advisory, where the row is.
 test('a finding a dependencies row names is on the row\'s advisory, where the row is, as one on it of its own is', () => {
   const row = (finding, more = {}) => ({ advisory: { ecosystem: 'npm', name: 'lodash', id: GHSA }, finding, reachable: true, triggerable: true, significant: true, ...more })
   const plain = id => ({ id, file: 'src/app.js' })

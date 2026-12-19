@@ -985,7 +985,7 @@ const PAINTED_VIEWS = {
   // it is up; it is a workspace member like any other, hence the sync badge.
   links: ({ currentLinks }) => currentLinks && ['links-slot', () => {
     const preview = getLinksPreview()
-    return html`${renderLinksView(syncBadgeTemplate())}${preview && !preview.host ? kanbanDetailTemplate(preview.group, null, null, preview) : nothing}`
+    return html`${renderLinksView(syncBadgeTemplate())}${preview ? kanbanDetailTemplate(preview.group, null, null, preview) : nothing}`
   }, `Triage — ${currentLinks.name}`],
 }
 

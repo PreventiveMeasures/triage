@@ -11,8 +11,7 @@ import { templateText } from './_lit.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
 
-// The report catalog a scan reads as it lists repositories, none listed
-// (ui/managed/repository-risk-reports.js); its asks counted in `read`.
+// An empty report catalog for the scan to read, its asks counted in `read`.
 const NO_REPORTS = '/api/admin/reports'
 const noReports = (url, read = []) => new URL(String(url), 'https://triage.test').pathname === NO_REPORTS ? (read.push(url), Promise.resolve(Response.json({ reports: [] }))) : null
 

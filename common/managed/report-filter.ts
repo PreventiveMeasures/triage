@@ -79,7 +79,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   const report = object(data)
   if (!report) return data
   const key = Array.isArray(report['findings']) ? 'findings' : Array.isArray(report['groups']) ? 'groups' : null
-  if (!key) return dependencyRows(report, perms, null)
+  if (!key) return dependencyRows(report, perms)
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.
   const assigned = repo === undefined ? report['repo'] : repo
@@ -116,17 +116,12 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
       if (visible.length > 0) kept.push(Array.isArray(entry) ? visible.map(({ original }) => original) : visible[0]!.original)
     }
   }
-  if (!changed) return dependencyRows(report, perms, null)
-  const keptIds = new Set(kept.flatMap(entry => (Array.isArray(entry) ? entry : [entry]).map(finding => object(finding)?.['id'])))
-  return dependencyRows({ ...report, [key]: kept }, perms, keptIds)
+  return changed ? dependencyRows({ ...report, [key]: kept }, perms, kept) : dependencyRows(report, perms)
 }
 
-// A report's `dependencies` rows tell whether its dependencies' advisories
-// are reached, each perhaps by a finding (`finding`, its id): of its
-// dependencies, so left out for a reader without dependency access. For
-// another, a row names a finding only where it is kept (`kept`, where some
-// were left out): a hidden one's id is never told.
-function dependencyRows(report: Finding, perms: ViewerPermissions, kept: Set<unknown> | null): Finding {
+// `dependencies` rows are dependency data, dropped without dependency access; otherwise, where some
+// findings were left out (`kept` the rest), a row naming a hidden one loses its `finding`.
+function dependencyRows(report: Finding, perms: ViewerPermissions, kept?: unknown[]): Finding {
   const rows = report['dependencies']
   if (rows === undefined) return report
   if (!perms.dependencies) {
@@ -134,10 +129,11 @@ function dependencyRows(report: Finding, perms: ViewerPermissions, kept: Set<unk
     return rest
   }
   if (!kept || !Array.isArray(rows)) return report
+  const ids = new Set(kept.flat().map(finding => object(finding)?.['id']))
   let changed = false
   const shown = rows.map(row => {
     const told = object(row)
-    if (!told || !('finding' in told) || kept.has(told['finding'])) return row
+    if (!told || !('finding' in told) || ids.has(told['finding'])) return row
     changed = true
     const { finding: _hidden, ...rest } = told
     return rest

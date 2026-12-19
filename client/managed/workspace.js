@@ -46,13 +46,12 @@ export function setManagedWorkspace(teamId, reports) {
       continue
     }
     for (const row of managedReportRows(report)) {
-      const { members } = row
       rows.push(row)
-      for (const f of members) {
+      for (const f of row.members) {
         if (!byId.has(f.id)) byId.set(f.id, [])
         byId.get(f.id).push(row)
       }
-      for (const id of revalidationLinks(members).flatMap(([, ...inputs]) => inputs)) {
+      for (const id of revalidationLinks(row.members).flatMap(([, ...inputs]) => inputs)) {
         if (!citedBy.has(id)) citedBy.set(id, new Set())
         citedBy.get(id).add(row)
       }

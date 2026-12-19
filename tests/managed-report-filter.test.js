@@ -149,9 +149,6 @@ test('a repository naming the advised package vouches for no organization', () =
   assert.deepEqual(ids(filterReportData(trusted, perms(false, true))), ['advised', 'dependency'], 'a repository by another name stays its own')
 })
 
-
-// A report's `dependencies` rows tell whether its dependencies' advisories
-// are reached, perhaps by a finding: of its dependencies alike.
 test('a report\'s dependencies rows are left out without dependency access, and name a finding only where it is kept', () => {
   const rows = [{ advisory: { ecosystem: 'npm', name: 'qs', id: 'GHSA-6rw7-vpxm-498p' }, finding: 'reached', reachable: true },
     { advisory: { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, finding: 'secret', reachable: true },

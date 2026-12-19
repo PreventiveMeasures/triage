@@ -1155,48 +1155,51 @@ function navigateKanban(direction) {
   }
 }
 
+// Weak, as a closed preview's page may be gone.
 let linksPreviewTrigger = null
 
 function dismissLinksPreview() {
   closeLinksPreview()
   resetFocusCode()
   render()
-  if (linksPreviewTrigger?.isConnected) linksPreviewTrigger.focus({ preventScroll: true })
+  const trigger = linksPreviewTrigger?.deref()
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   linksPreviewTrigger = null
+}
+
+const focusPreviewClose = () => report.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
+
+function previewDrawn() {
+  render()
+  revealFocusCodeLines()
+  // Only the saved hash index; unopened bundle bodies stay unloaded.
+  const hashes = getLinksPreview()?.group?.[0]._bundleHashes
+  if (Array.isArray(hashes)) {
+    for (const integrity of hashes) prefetchBundleHashes(integrity).catch(() => {})
+  }
 }
 
 const KANBAN_CLICKS = [
   [deep('[data-links-preview]'), (el, e) => {
     e.preventDefault()
-    linksPreviewTrigger = el
+    linksPreviewTrigger = new WeakRef(el)
     const rowIndex = el.dataset.previewRow
     const loading = openLinksPreview(el.dataset.linksPreview, el.dataset.previewReport,
       rowIndex === undefined ? undefined : Number(rowIndex), el.dataset.previewManagedReport)
     render()
-    report.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
+    focusPreviewClose()
     void loading.then(() => {
-      render()
-      revealFocusCodeLines()
-      // Only the saved hash index; unopened bundle bodies stay unloaded.
-      const hashes = getLinksPreview()?.group?.[0]._bundleHashes
-      if (Array.isArray(hashes)) {
-        for (const integrity of hashes) prefetchBundleHashes(integrity).catch(() => {})
-      }
+      previewDrawn()
       return null
     })
   }],
-  // Another page's finding (repository risk's): the element hands its
-  // report and id (`findingPreview()`, `{ host, report, id }`), shown in place
-  // on `host`.
+  // A finding chip on another page (repository risk's): `{ report, id }`, opened in place on that page.
   [deep('[data-finding-preview]'), (el, e) => {
     e.preventDefault()
-    const shown = el.findingPreview?.()
-    if (!shown?.host?.isConnected || !openFindingPreview(shown.host, shown.report, shown.id)) return
-    linksPreviewTrigger = el
-    render()
-    shown.host.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
-    revealFocusCodeLines()
-    for (const integrity of getLinksPreview()?.group?.[0]._bundleHashes ?? []) prefetchBundleHashes(integrity).catch(() => {})
+    if (!el.findingPreview || !openFindingPreview(el.getRootNode().host, el.findingPreview)) return
+    linksPreviewTrigger = new WeakRef(el)
+    previewDrawn()
+    focusPreviewClose()
   }],
   [near('.kanban-detail-close'), () => {
     if (getLinksPreview()) dismissLinksPreview()

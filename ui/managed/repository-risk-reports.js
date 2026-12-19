@@ -1,16 +1,10 @@
-// What the reports of the repositories a risk scan lists tell of their
-// advisories (doc/bundles.md): a finding on one proves its code reached,
-// wherever it is shown; a `dependencies` row's verdict may prove it isn't
-// (unreachable, untriggerable or insignificant), of what Stasis builds alone,
-// as only their bundles are analyzed.
-import { findingTitle } from '@preventive/report'
-import { advisedFindings, advisoryIds } from '../../common/advisory-links.js'
-import { advisedPackage, stampedRepo } from '../../common/finding-repo.js'
-import { fetchReports } from '../../client/managed/session.js'
-import { request } from './bundle-data.js'
+// What reports tell of a risk scan's advisories (doc/bundles.md): findings prove one reached;
+// `dependencies` verdicts may prove it isn't, for Stasis builds alone, as only their bundles are analyzed.
+import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
+import { fetchReports as fetchCatalog } from './admin-api.js'
+import { fetchReports } from './report-data.js'
 
-// Reports asked for at once, and their stored bytes at most, a batch over
-// the bytes alone where one report is.
+// Per request; a report over BATCH_BYTES goes alone.
 const BATCH_REPORTS = 50
 const BATCH_BYTES = 64 * 1024 * 1024
 
@@ -18,25 +12,22 @@ const BATCH_BYTES = 64 * 1024 * 1024
 // as a hidden one vouches for nothing yet, links files aside; each as the
 // reader may see it.
 export async function fetchRiskReports(repoIds, signal) {
-  const catalog = await request('/api/admin/reports', {}, response => response.json(), signal)
+  const catalog = await fetchCatalog(signal)
   const listed = (catalog.reports ?? []).filter(report => report.visible && repoIds.has(report.repoId) && report.analyzer !== 'links')
   const batches = []
   for (const report of listed) {
     const last = batches.at(-1)
-    if (last && last.length < BATCH_REPORTS && last.bytes + report.byteSize <= BATCH_BYTES) {
-      last.push(report)
+    if (last && last.reports.length < BATCH_REPORTS && last.bytes + report.byteSize <= BATCH_BYTES) {
+      last.reports.push(report)
       last.bytes += report.byteSize
-    } else batches.push(Object.assign([report], { bytes: report.byteSize }))
+    } else batches.push({ reports: [report], bytes: report.byteSize })
   }
   const reports = []
   for (const batch of batches) {
-    const loaded = await fetchReports(batch.map(report => report.id), { signal })
     signal?.throwIfAborted()
+    const loaded = await fetchReports(batch.reports.map(report => report.id))
     if (!loaded) throw new Error('The reports couldn’t be had.')
-    for (const [at, { data, repo }] of loaded.entries()) {
-      const { id, filename, analyzer, uploadedAt } = batch[at]
-      reports.push({ id, filename, analyzer: analyzer ?? null, uploadedAt, data, repo })
-    }
+    reports.push(...loaded.map(({ data, repo }, at) => ({ ...batch.reports[at], data, repo })))
   }
   return reports
 }
@@ -49,27 +40,24 @@ const provenNot = row => row.reachable === false ? 'unreachable' : row.triggerab
 // The npm package a finding or row is on: its advisory's, else the finding's
 // own npm package's; null where neither says (any), false where its advisory
 // is of another ecosystem.
-function npmName(advised, finding) {
+function npmName(advised, finding = null) {
   if (advised) return advised.ecosystem === 'npm' && advised.name
   const name = finding?.package?.npm?.name
   return typeof name === 'string' && name !== '' ? name : null
 }
 
-// Of `reports` (`{ id, filename, analyzer, uploadedAt, repo, data }`), each finding on
-// an advisory (advisedFindings) and each `dependencies` row, where it is
-// (stampedRepo), with its advisory's ids and its npm package.
+// Each finding on an advisory and each `dependencies` row, with its advisory's
+// ids, npm package and place; verdicts in report upload order (`order`).
 export function reportProofs(reports) {
   const findings = [], verdicts = []
-  for (const report of reports) {
+  for (const report of reports.toSorted((a, b) => a.uploadedAt - b.uploadedAt)) {
     for (const { finding, ids, advised, github, directory } of advisedFindings(report.data, report.repo)) {
       const name = npmName(advised, finding)
       if (github && name !== false) findings.push({ report, finding, ids, name, github, directory })
     }
-    for (const [at, row] of (Array.isArray(report.data?.dependencies) ? report.data.dependencies : []).entries()) {
-      const ids = advisoryIds(row?.advisory)
-      if (ids.length === 0) continue
-      const name = npmName(advisedPackage(row), null), { github, directory } = stampedRepo(row, report.repo)
-      if (github && name !== false) verdicts.push({ report, at, row, proven: provenNot(row), ids, name, github, directory })
+    for (const { row, ids, advised, github, directory } of advisedRows(report.data, report.repo)) {
+      const name = npmName(advised)
+      if (github && name !== false) verdicts.push({ report, order: verdicts.length, row, proven: provenNot(row), ids, name, github, directory })
     }
   }
   return { findings, verdicts }
@@ -89,7 +77,7 @@ export function lockfilesAt(repo, directory) {
   return [...new Set(at)].map(path => `${repo.fullName}/${path}`)
 }
 
-// The proofs by where (`usedIn`) and advisory id, of the repositories
+// The proofs by advisory id, then where (`usedIn`), of the repositories
 // scanned (`repos`, as _repos holds them).
 export function proofsByPlace({ findings, verdicts }, repos) {
   const byName = new Map([...repos].map(repo => [repo.fullName.toLowerCase(), repo]))
@@ -99,9 +87,10 @@ export function proofsByPlace({ findings, verdicts }, repos) {
     if (!repo) return
     const key = `${repo.id}\0${proof.directory}`
     const at = places.get(key) ?? places.set(key, lockfilesAt(repo, proof.directory)).get(key)
-    for (const usedIn of at) {
-      for (const id of proof.ids) {
-        const told = index.get(`${usedIn}\0${id}`) ?? index.set(`${usedIn}\0${id}`, { findings: [], verdicts: [] }).get(`${usedIn}\0${id}`)
+    for (const id of proof.ids) {
+      const byPlace = index.get(id) ?? index.set(id, new Map()).get(id)
+      for (const usedIn of at) {
+        const told = byPlace.get(usedIn) ?? byPlace.set(usedIn, { findings: [], verdicts: [] }).get(usedIn)
         told[kind].push(proof)
       }
     }
@@ -111,26 +100,21 @@ export function proofsByPlace({ findings, verdicts }, repos) {
   return index
 }
 
-// The ids an advisory row of the page is known by: its own, its GHSA and
-// its aliases, as advisoryIds writes them.
-const rowIds = row => [...new Set([row.id, row.ghsa, ...row.aliases ?? []].flatMap(id => advisoryIds({ id })))]
-
-// What `index` tells of an npm advisory `row` at `usedIn`: the findings on
-// it there, each once, and the latest report's verdict (the last row of it
-// there), which `verdicts` asks for alone, and which a finding overrules;
-// null where neither is told.
-export function proofAt(index, row, usedIn, verdicts = false) {
-  const findings = new Map(), told = []
-  for (const id of rowIds(row)) {
-    const at = index.get(`${usedIn}\0${id}`)
-    for (const proof of at?.findings ?? []) if (proof.name === null || proof.name === row.name) findings.set(`${proof.report.id}\0${proof.finding.id}`, proof)
-    if (verdicts) for (const proof of at?.verdicts ?? []) if (proof.name === null || proof.name === row.name) told.push(proof)
+// What `index` tells of an npm advisory `row`, by where (`usedIn`): the findings
+// on it there, each once, and, with `verdicts`, the latest report's verdict unless
+// a finding overrules it; null where it tells nothing of the row anywhere.
+export function proofsOf(index, row, verdicts) {
+  const told = [...new Set([row.id, row.ghsa, ...row.aliases ?? []].flatMap(id => advisoryIds({ id })))].flatMap(id => index.get(id) ?? [])
+  if (told.length === 0) return null
+  const onPackage = proof => proof.name === null || proof.name === row.name
+  return usedIn => {
+    const findings = new Map()
+    let latest = null
+    for (const at of told.map(byPlace => byPlace.get(usedIn)).filter(Boolean)) {
+      for (const proof of at.findings) if (onPackage(proof)) findings.set(`${proof.report.id}\0${proof.finding.id}`, proof)
+      if (verdicts) for (const proof of at.verdicts) if (onPackage(proof) && (!latest || proof.order > latest.order)) latest = proof
+    }
+    const verdict = findings.size === 0 && latest?.proven ? latest : null
+    return findings.size === 0 && !verdict ? null : { findings: [...findings.values()], verdict }
   }
-  const latest = told.reduce((last, proof) => !last || proof.report.uploadedAt > last.report.uploadedAt
-    || (proof.report.uploadedAt === last.report.uploadedAt && proof.report.id === last.report.id && proof.at > last.at) ? proof : last, null)
-  const verdict = findings.size === 0 && latest?.proven ? latest : null
-  return findings.size === 0 && !verdict ? null : { findings: [...findings.values()], verdict }
 }
-
-// A finding's title, for its chip's tooltip.
-export const proofTitle = proof => findingTitle(proof.finding) || proof.finding.id

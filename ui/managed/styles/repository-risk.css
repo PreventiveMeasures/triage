@@ -172,13 +172,12 @@ a:hover { text-decoration: underline; }
 .risk-used-external { display: inline-flex; flex: none; color: var(--muted); }
 .risk-used .external-link-icon { flex: none; opacity: .6; }
 .risk-used-external:hover .external-link-icon, a.risk-used:hover .external-link-icon { color: var(--accent); opacity: 1; }
-/* Where its Dependabot alert was dismissed: muted and struck through. */
+/* Dismissed, or ruled out by a report's verdict: muted and struck through. */
 .risk-used.is-dismissed, .risk-used.is-dismissed:visited { color: var(--muted); }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
 .risk-name:hover .risk-icon { color: inherit; }
-/* A report's findings on the advisory there, after its place, each opening
-   the finding in place (ui/view/events.js). */
+/* A report's findings on the advisory there, after its place. */
 .risk-proofs { display: inline-flex; gap: .15rem; margin-left: .35rem; vertical-align: middle; }
 .risk-proof {
   display: inline-flex;

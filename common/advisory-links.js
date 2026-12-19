@@ -10,32 +10,38 @@ export function advisoryIds(advisory) {
   return [...new Set(ids)]
 }
 
-// What a report tells is on an advisory: its findings on one (`advisory`),
-// and those its `dependencies` rows say reach one (a row's `finding`, an id
-// of one of them), each with the advisory's ids, its package (advisedPackage)
-// and where it is: by its own `repo` stamp, else its report's (stampedRepo),
-// a row's by the row's.
+// An entry's advisory ids, package and place (stampedRepo); null on no advisory.
+function onAdvisory(entry, repo) {
+  const ids = advisoryIds(entry?.advisory)
+  return ids.length > 0 ? { ids, advised: advisedPackage(entry), ...stampedRepo(entry, repo) } : null
+}
+
+// A report's `dependencies` rows on an advisory.
+export function advisedRows(data, repo) {
+  return (Array.isArray(data?.dependencies) ? data.dependencies : []).flatMap(row => {
+    const on = onAdvisory(row, repo)
+    return on ? [{ row, ...on }] : []
+  })
+}
+
+// Findings on an advisory, by their own `advisory` or a `dependencies` row
+// naming them (`finding`), at the row's place.
 export function advisedFindings(data, repo) {
   const all = (reportEntries(data) ?? []).flat().filter(f => typeof f?.id === 'string' && f.id !== '')
-  const findings = new Map(all.map(f => [f.id, f])), told = []
-  const tell = (entry, finding) => {
-    const ids = advisoryIds(entry?.advisory)
-    if (ids.length > 0) told.push({ finding, ids, advised: advisedPackage(entry), ...stampedRepo(entry, repo) })
-  }
-  for (const finding of all) tell(finding, finding)
-  for (const row of Array.isArray(data?.dependencies) ? data.dependencies : []) {
-    if (findings.has(row?.finding)) tell(row, findings.get(row.finding))
-  }
+  const told = all.flatMap(finding => {
+    const on = onAdvisory(finding, repo)
+    return on ? [{ finding, ...on }] : []
+  })
+  const naming = advisedRows(data, repo).filter(({ row }) => typeof row?.finding === 'string')
+  if (naming.length === 0) return told
+  const byId = new Map(all.map(f => [f.id, f]))
+  for (const { row, ...on } of naming) if (byId.has(row.finding)) told.push({ finding: byId.get(row.finding), ...on })
   return told
 }
 
-// Findings on one advisory of one package (of one ecosystem, the legacy
-// shape's npm's), on one repository and directory, are one issue found again:
-// linked as a links document links duplicates (server-managed/link-reports.ts),
-// each group by what they share, so that two sharing only an id with a third
-// are linked through it. Each is where advisedFindings says; one on no
-// repository links none. Reports are `add`ed one at a time, read as they
-// come, and `links()` their groups.
+// Findings on one advisory of one package, repository and directory are one
+// issue found again, grouped by what they share so two sharing only an id with
+// a third link through it (as server-managed/link-reports.ts links duplicates).
 export function advisoryLinker() {
   const groups = new Map()
   return {

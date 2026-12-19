@@ -162,10 +162,8 @@ const reportFixtures = [
   },
 ]
 
-// A deepview dependencies report on the risk scan's first repository
-// (serveRiskFixture): a finding proving path-to-regexp's advisory reached,
-// and verdicts on event-stream's and minimist's, which Stasis builds
-// install (ui/managed/repository-risk-reports.js).
+// A dependencies report on serveRiskFixture's first repository: a finding reaching
+// path-to-regexp's advisory, verdicts on minimist's and event-stream's.
 const PATH_TO_REGEXP = { ecosystem: 'npm', name: 'path-to-regexp', source: 'osv', id: 'GHSA-37ch-88jc-xwx2', ghsa: 'GHSA-37ch-88jc-xwx2',
   url: 'https://github.com/advisories/GHSA-37ch-88jc-xwx2', aliases: ['CVE-2026-4867'] }
 reportFixtures.push({

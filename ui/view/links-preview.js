@@ -23,16 +23,13 @@ export function closeLinksPreview() {
   preview = null
 }
 
-// A managed report's finding (`report`: `{ id, filename, repo, data }`), in
-// its row as the board holds rows (managedReportRows), its tab shown, in
-// place on the page it was opened from (`host`, an element of #report), which
-// renders it in its `finding-preview` slot (render.js mountFindingPreview),
-// till closed or the page is left. False where the report doesn't hold it.
-export function openFindingPreview(host, report, id) {
+// A managed report's finding in its row, on `host`, which renders it in its `finding-preview` slot
+// (render.js mountFindingPreview) till closed or left. False where the report lacks it.
+export function openFindingPreview(host, { report, id }) {
   const row = managedReportRows(report).find(each => each.members.some(f => f.id === id))
   if (!row) return false
   generation++
-  preview = { owner: null, host, id, reportName: report.filename, group: row.members, error: '' }
+  preview = { host, group: row.members }
   state.focusCodeStack = []
   state.focusCodeAt = 0
   state.activeTabByGroup.set(row.members[0].id, id)

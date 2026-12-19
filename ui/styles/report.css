@@ -4541,14 +4541,8 @@ a.npm-compare-publisher {
 .risk-alert-dismissed > * + *::before { margin-right: .4rem; color: var(--muted); content: '·'; }
 .risk-alert-by { display: inline-flex; align-items: center; color: var(--text); }
 .risk-alert-comment { color: var(--muted); font-style: italic; }
-/* A report's verdict there: what it proves and by which report, then its title, description and reasoning. */
 .risk-verdict { margin-top: .2rem; }
-.risk-verdict-said { display: flex; flex-direction: column; gap: .15rem; }
-.risk-verdict-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .4rem; color: var(--muted); }
-.risk-verdict-head > strong { color: var(--text); }
-.risk-verdict-head > * + *::before { margin-right: .4rem; content: '·'; }
-.risk-verdict-title { font-weight: 600; }
-.risk-verdict-why { color: var(--muted); font-style: italic; }
+.risk-verdict .risk-alert-dismissed > strong { color: var(--text); }
 .risk-failed-tip { display: flex; flex-direction: column; gap: .55rem; min-width: 12rem; max-width: 28rem; }
 .risk-failed { display: flex; flex-direction: column; gap: .2rem; }
 .risk-failed-why { font-size: .75rem; }
