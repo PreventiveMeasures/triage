@@ -2,7 +2,8 @@ import { isHttpUrl } from '@preventive/report'
 
 // The link of the advisory a finding's issue is on, which the issue opens on
 // in place of the finding's source (`Advisory: <url>`, ui/view/issue-draft.js);
-// null for a finding on none.
+// null for a finding on none. Both shapes of `advisory` (common/finding-repo.js)
+// give it as `url`, though @preventive/upstream's `npm:<id>` ones have none.
 export function issueAdvisoryUrl(finding) {
   const url = finding?.advisory?.url
   return isHttpUrl(url) ? url : null

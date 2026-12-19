@@ -1,7 +1,8 @@
 // A finding on an advisory on its own npm package (`package.npm.name` is
-// `advisory.package`) keeps its `repo` only when that repository is ours
-// (common/finding-repo.js isStrayRepo): the managed server removes any other
-// before a report leaves it, for every viewer, so the client never sees it.
+// `advisory.package`, or an npm advisory's `name`) keeps its `repo` only when
+// that repository is ours (common/finding-repo.js isStrayRepo): the managed
+// server removes any other before a report leaves it, for every viewer, so
+// the client never sees it.
 // Ours is the team's repositories on a team's board, the instance's in a
 // manager's preview, and the report's own in both.
 import assert from 'node:assert/strict'
@@ -36,6 +37,18 @@ test('a stray repository is told by the advisory\'s package and our repositories
   assert.equal(withoutStrayRepos({ findings: [advised('kept', 'org/repo1')] }, ours).findings[0].repo.github, 'org/repo1')
   const unchanged = { findings: [advised('kept', 'org/repo1')] }
   assert.equal(withoutStrayRepos(unchanged, ours), unchanged)
+})
+
+test('an advisory as @preventive/upstream gives one names its package by `name`, on npm only', () => {
+  const ours = ourRepoSlugs(['org/repo1'])
+  const upstream = (github, ecosystem, npm) => ({ ...advised('u', github, npm),
+    advisory: { ecosystem, name: 'body-parser', source: 'registry', id: 'GHSA-aaaa-bbbb-cccc', ghsa: 'GHSA-aaaa-bbbb-cccc', aliases: [] } })
+  assert.equal(isStrayRepo(upstream('pillarjs/other', 'npm'), ours), true)
+  for (const finding of [upstream('org/repo1', 'npm'), upstream('pillarjs/other', 'npm', 'express'), upstream('pillarjs/other', 'cargo'),
+    { ...upstream('pillarjs/other', 'npm'), advisory: { name: 'body-parser' } }]) {
+    assert.equal(isStrayRepo(finding, ours), false, JSON.stringify(finding))
+  }
+  assert.equal(withoutStrayRepos({ findings: [upstream('pillarjs/other', 'npm')] }, ours).findings[0].repo, undefined)
 })
 
 // The permission filter reads a finding's repository for the organizations a
