@@ -89,6 +89,23 @@ test('findings of another repository, directory or package, or of a report on no
   assert.deepEqual(links, [])
 })
 
+test('a finding a dependencies row names is on the row\'s advisory, where the row is, as one on it of its own is', () => {
+  const row = (finding, more = {}) => ({ advisory: { ecosystem: 'npm', name: 'lodash', id: GHSA }, finding, reachable: true, triggerable: true, significant: true, ...more })
+  const plain = id => ({ id, file: 'src/app.js' })
+  assert.deepEqual(advisoryLinks([
+    { data: { findings: [upstream('own')] }, repo: app },
+    { data: { findings: [plain('named'), plain('named-again')], dependencies: [row('named'), row('named-again', { advisory: { ghsa: GHSA.toLowerCase(), package: 'lodash' } })] }, repo: app },
+  ]), [['own', 'named', 'named-again']])
+  assert.deepEqual(advisoryLinks([
+    { data: { findings: [{ ...upstream('web'), repo: { directory: 'web' } }] }, repo: app },
+    { data: { findings: [plain('stamped')], dependencies: [row('stamped', { repo: { github: 'acme/app', directory: 'web' } })] }, repo: app },
+  ]), [['web', 'stamped']], 'by the row\'s own stamp')
+  assert.deepEqual(advisoryLinks([
+    { data: { findings: [upstream('own')] }, repo: app },
+    { data: { findings: [plain('absent')], dependencies: [row('gone'), row(undefined), row('absent', { advisory: { ecosystem: 'npm', name: 'lodash' } }), 'not a row'] }, repo: app },
+  ]), [], 'none naming a finding the report doesn\'t hold, nor on no advisory')
+})
+
 test('advisories sharing any id are one, through a third, once groups are merged', () => {
   const links = advisoryLinks([{ data: { findings: [
     upstream('by-ghsa', { ghsa: undefined }),

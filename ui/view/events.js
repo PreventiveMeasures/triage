@@ -25,7 +25,7 @@ import { grantAdvisoriesProxyConsent, retryBundleAdvisories } from './render-bun
 import { openCommentDialog, openDownloadBundleDialog, openExportConfirmDialog, openExportViewDialog, openFindingSourceDialog, openFixLinkDialog, openManagedCommentsDialog, openRevalidationConflictsDialog } from './lazy-dialogs.js'
 import { findingLinkFor } from './finding-link.js'
 import { revealFindingInReport } from './finding-link-nav.js'
-import { closeLinksPreview, getLinksPreview, openLinksPreview } from './links-preview.js'
+import { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } from './links-preview.js'
 import { findingsEscapeLayer, focusNavBlocked, nativeLayerOpen } from './key-layers.js'
 import { FOCUS_SPLIT_STEP, nudgeFocusSplit, resetFocusSplit, startFocusSplitDrag } from './focus-splitter.js'
 import { keyClickTarget } from './key-click.js'
@@ -1155,35 +1155,51 @@ function navigateKanban(direction) {
   }
 }
 
+// Weak, as a closed preview's page may be gone.
 let linksPreviewTrigger = null
 
 function dismissLinksPreview() {
   closeLinksPreview()
   resetFocusCode()
   render()
-  if (linksPreviewTrigger?.isConnected) linksPreviewTrigger.focus({ preventScroll: true })
+  const trigger = linksPreviewTrigger?.deref()
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   linksPreviewTrigger = null
+}
+
+const focusPreviewClose = () => report.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
+
+function previewDrawn() {
+  render()
+  revealFocusCodeLines()
+  // Only the saved hash index; unopened bundle bodies stay unloaded.
+  const hashes = getLinksPreview()?.group?.[0]._bundleHashes
+  if (Array.isArray(hashes)) {
+    for (const integrity of hashes) prefetchBundleHashes(integrity).catch(() => {})
+  }
 }
 
 const KANBAN_CLICKS = [
   [deep('[data-links-preview]'), (el, e) => {
     e.preventDefault()
-    linksPreviewTrigger = el
+    linksPreviewTrigger = new WeakRef(el)
     const rowIndex = el.dataset.previewRow
     const loading = openLinksPreview(el.dataset.linksPreview, el.dataset.previewReport,
       rowIndex === undefined ? undefined : Number(rowIndex), el.dataset.previewManagedReport)
     render()
-    report.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
+    focusPreviewClose()
     void loading.then(() => {
-      render()
-      revealFocusCodeLines()
-      // Only the saved hash index; unopened bundle bodies stay unloaded.
-      const hashes = getLinksPreview()?.group?.[0]._bundleHashes
-      if (Array.isArray(hashes)) {
-        for (const integrity of hashes) prefetchBundleHashes(integrity).catch(() => {})
-      }
+      previewDrawn()
       return null
     })
+  }],
+  // A finding chip on another page (repository risk's): `{ report, id }`, opened in place on that page.
+  [deep('[data-finding-preview]'), (el, e) => {
+    e.preventDefault()
+    if (!el.findingPreview || !openFindingPreview(el.getRootNode().host, el.findingPreview)) return
+    linksPreviewTrigger = new WeakRef(el)
+    previewDrawn()
+    focusPreviewClose()
   }],
   [near('.kanban-detail-close'), () => {
     if (getLinksPreview()) dismissLinksPreview()

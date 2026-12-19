@@ -10,26 +10,47 @@ export function advisoryIds(advisory) {
   return [...new Set(ids)]
 }
 
-// Findings on one advisory of one package (of one ecosystem, the legacy
-// shape's npm's), on one repository and directory, are one issue found again:
-// linked as a links document links duplicates (server-managed/link-reports.ts),
-// each group by what they share, so that two sharing only an id with a third
-// are linked through it. Each is where its own `repo` stamp says, else where
-// its report's `repo` is (stampedRepo); one on no repository links none.
-// Reports are `add`ed one at a time, read as they come, and `links()` their
-// groups.
+// An entry's advisory ids, package and place (stampedRepo); null on no advisory.
+function onAdvisory(entry, repo) {
+  const ids = advisoryIds(entry?.advisory)
+  return ids.length > 0 ? { ids, advised: advisedPackage(entry), ...stampedRepo(entry, repo) } : null
+}
+
+// A report's `dependencies` rows on an advisory.
+export function advisedRows(data, repo) {
+  return (Array.isArray(data?.dependencies) ? data.dependencies : []).flatMap(row => {
+    const on = onAdvisory(row, repo)
+    return on ? [{ row, ...on }] : []
+  })
+}
+
+// Findings on an advisory, by their own `advisory` or a `dependencies` row
+// naming them (`finding`), at the row's place.
+export function advisedFindings(data, repo) {
+  const all = (reportEntries(data) ?? []).flat().filter(f => typeof f?.id === 'string' && f.id !== '')
+  const told = all.flatMap(finding => {
+    const on = onAdvisory(finding, repo)
+    return on ? [{ finding, ...on }] : []
+  })
+  const naming = advisedRows(data, repo).filter(({ row }) => typeof row?.finding === 'string')
+  if (naming.length === 0) return told
+  const byId = new Map(all.map(f => [f.id, f]))
+  for (const { row, ...on } of naming) if (byId.has(row.finding)) told.push({ finding: byId.get(row.finding), ...on })
+  return told
+}
+
+// Findings on one advisory of one package, repository and directory are one
+// issue found again, grouped by what they share so two sharing only an id with
+// a third link through it (as server-managed/link-reports.ts links duplicates).
 export function advisoryLinker() {
   const groups = new Map()
   return {
     add(data, repo) {
-      for (const finding of (reportEntries(data) ?? []).flat()) {
-        const advisories = advisoryIds(finding?.advisory), id = finding?.id
-        if (typeof id !== 'string' || id === '' || advisories.length === 0) continue
-        const { github, directory } = stampedRepo(finding, repo)
+      for (const { finding: { id }, ids: advisories, advised, github, directory } of advisedFindings(data, repo)) {
         if (!github) continue
         const where = `${github.toLowerCase()}\0${directory}`
         // A package by its ecosystem too: npm's `log` is not cargo's.
-        const advised = advisedPackage(finding), pkg = advised ? `${advised.ecosystem}\0${advised.name}` : '\0'
+        const pkg = advised ? `${advised.ecosystem}\0${advised.name}` : '\0'
         for (const advisory of advisories) {
           const key = `${where}\0${pkg}\0${advisory}`
           const ids = groups.get(key) ?? groups.set(key, new Set()).get(key)

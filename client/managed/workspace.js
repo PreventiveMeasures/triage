@@ -14,6 +14,27 @@ export function managedWorkspace() {
   return isManagedUiMode() && workspace?.teamId === state.currentManagedTeam
     && workspace?.userId === state.managedSession?.id && workspace?.role === state.managedSession?.role ? workspace : null
 }
+// A report's rows as the board holds them (`{ report, managedReportId,
+// index, members }`), each finding with what it is shown by.
+export function managedReportRows(report) {
+  const data = report.data
+  const entries = reportEntries(data) ?? []
+  const commit = reportCommit(data, report.repo.github)
+  const directory = dependencyDirectory([{ groups: [entries.flat().filter(f => f && typeof f === 'object')], tree: data.tree, treeDependencies: data.treeDependencies }])
+  return entries.map((entry, index) => {
+    const members = (Array.isArray(entry) ? entry : [entry]).filter(f => f && typeof f === 'object').map(f => {
+      const finding = { ...dropForeignRepo(f, report.repo.github), _managedReportId: report.id, _reportName: report.filename,
+        _repoFallback: report.repo.github, _repoDirectory: report.repo.directory, _repoCommit: commit,
+        _source: f.source ?? data.source ?? null, _bundleHashes: data.bundleHashes ?? [], _depsDirectory: directory }
+      inheritReportMeta(finding, data)
+      finding._analyzer = finding._source ?? finding.type ?? null
+      if (!('isApp' in finding)) finding.isApp = isAppFinding(finding, finding._source)
+      return finding
+    })
+    return { report: report.filename, managedReportId: report.id, index, members }
+  })
+}
+
 export function setManagedWorkspace(teamId, reports) {
   const byId = new Map(), citedBy = new Map(), duplicates = new Map(), links = [], rows = []
   collectDuplicates(reports.links ?? [], duplicates)
@@ -24,26 +45,13 @@ export function setManagedWorkspace(teamId, reports) {
       collectDuplicates(data.links, duplicates)
       continue
     }
-    const entries = reportEntries(data) ?? []
-    const commit = reportCommit(data, report.repo.github)
-    const directory = dependencyDirectory([{ groups: [entries.flat().filter(f => f && typeof f === 'object')], tree: data.tree, treeDependencies: data.treeDependencies }])
-    for (const [index, entry] of entries.entries()) {
-      const members = (Array.isArray(entry) ? entry : [entry]).filter(f => f && typeof f === 'object').map(f => {
-        const finding = { ...dropForeignRepo(f, report.repo.github), _managedReportId: report.id, _reportName: report.filename,
-          _repoFallback: report.repo.github, _repoDirectory: report.repo.directory, _repoCommit: commit,
-          _source: f.source ?? data.source ?? null, _bundleHashes: data.bundleHashes ?? [], _depsDirectory: directory }
-        inheritReportMeta(finding, data)
-        finding._analyzer = finding._source ?? finding.type ?? null
-        if (!('isApp' in finding)) finding.isApp = isAppFinding(finding, finding._source)
-        return finding
-      })
-      const row = { report: report.filename, managedReportId: report.id, index, members }
+    for (const row of managedReportRows(report)) {
       rows.push(row)
-      for (const f of members) {
+      for (const f of row.members) {
         if (!byId.has(f.id)) byId.set(f.id, [])
         byId.get(f.id).push(row)
       }
-      for (const id of revalidationLinks(members).flatMap(([, ...inputs]) => inputs)) {
+      for (const id of revalidationLinks(row.members).flatMap(([, ...inputs]) => inputs)) {
         if (!citedBy.has(id)) citedBy.set(id, new Set())
         citedBy.get(id).add(row)
       }

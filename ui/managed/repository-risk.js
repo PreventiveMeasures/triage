@@ -5,7 +5,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
-import { isHttpUrl } from '@preventive/report'
+import { findingTitle, isHttpUrl } from '@preventive/report'
 import { store } from '@rray/frontend/state-management'
 import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
@@ -13,11 +13,13 @@ import { ManagedPage } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
-import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
+import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
 import { findingTip } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
+import { VERDICTS, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
+import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
@@ -316,12 +318,13 @@ export function ownerOf(repos) {
   return owners.size === 1 ? [...owners][0] : null
 }
 
-// A place as a cell shows it (`shown`), its tooltip the `full` place by its
-// `mark` and what is `said` of it; the tooltip shows always where `shown`
-// leaves something out or something is said, else only while it is truncated.
-function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null, saidTip = said) {
-  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, saidTip, saidMark)
-  return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+// A place as a cell shows it (`shown`), its tooltip the `full` place by its `mark`, then what is `said` of it
+// (`{ text, tip }` each); the tooltip shows always where `shown` leaves something out or something is said,
+// else only while it is truncated.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = []) {
+  const text = [full, ...said.map(each => each.text)].join('\n')
+  const tip = html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said.map(each => each.tip)}</div>`
+  return shown === full && said.length === 0 ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
     : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
 }
 const placeLine = (full, mark = GITHUB_ICON_SVG) => {
@@ -330,45 +333,75 @@ const placeLine = (full, mark = GITHUB_ICON_SVG) => {
 }
 const saidLine = (said, saidMark) => saidMark ? html`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">${appMarkup(saidMark)}</span><span>${said}</span></div>`
   : html`<div class="risk-place-said">${said}</div>`
-const placeTip = (full, mark, said, saidMark) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? saidLine(said, saidMark) : nothing}</div>`
 
-// A lockfile's link on GitHub, or its Dependabot alert's. An npm, pnpm or Yarn
-// lockfile opens what depends on `chains(used)` (`[name, versions]`), its link
-// beside it. `via`: a reference used through another (the Actions tab's).
-function lockfileLink(used, links, alerts, chains, owner) {
+// A report's verdict on an advisory at a place, as a dismissed alert is said.
+const saidText = value => typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+function verdictSaid({ proven, row, report }) {
+  const [title, severity, description, why] = [row.title, row.severity, row.description, row.verdict].map(saidText)
+  return {
+    text: [`${VERDICTS[proven]}, as ${report.filename} tells`, title, severity && `Severity: ${severity}`, description, why].filter(Boolean).join('\n'),
+    tip: html`<div class="risk-place risk-verdict"><span class="risk-place-icon" aria-hidden="true">${appMarkup(REPORT_ICON_SVG)}</span><span class="risk-alert">
+      <span class="risk-alert-dismissed"><strong>${VERDICTS[proven]}</strong><span>${report.filename}</span>${severity ? html`<span>Severity: ${severity}</span>` : nothing}</span>
+      ${title ? html`<strong>${title}</strong>` : nothing}${description ? html`<span>${description}</span>` : nothing}${why ? html`<span class="risk-alert-comment">${why}</span>` : nothing}</span></div>`,
+  }
+}
+
+// Chips for the findings proving an advisory reached at a place, by their report's mark as the sidebar
+// shows it; each opens in place (ui/view/events.js `[data-finding-preview]`).
+const producerMark = ({ analyzer }) => REPORT_FILE_ICONS[Object.hasOwn(REPORT_FILE_ICONS, analyzer) ? analyzer : 'default']
+const findingRefs = findings => html`<span class="risk-proofs">${findings.map(({ report, finding }) => {
+  const title = findingTitle(finding) || finding.id
+  return html`<button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=${`Finding: ${title}, in ${report.filename}`}
+    data-tooltip=${`${title}\n${report.filename} · ${finding.id}`} .findingPreview=${{ report, id: finding.id }}>${icon(producerMark(report))}</button>`
+})}</span>`
+
+// A lockfile's link on GitHub, or its Dependabot alert's; an npm, pnpm or Yarn one opens what depends on
+// `chains(used)` (`[name, versions]`), its link beside it. `via`: used through another (the Actions tab's).
+// `proof` (proofsOf): its findings follow it; its verdict crosses it out as a dismissal does.
+function lockfileLink(used, links, alerts, chains, owner, proof) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used), alerted = alert && isHttpUrl(alert.url) ? alert : null
   const link = links.get(used)
-  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
-  const dismissed = alerted?.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing
-  if (alerted && !chainable) {
-    return html`<a class=${alerted.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
-      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted), null, alertTip(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
-  }
   if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
+  const ruled = proof?.verdict
+  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
+  const said = [alerted && { text: alertSaid(alerted), tip: saidLine(alertTip(alerted), chainable ? DEPENDABOT_ICON_SVG : null) }, ruled && verdictSaid(ruled)].filter(Boolean)
+  const place = placeIn(shown, used, alerted && !chainable ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG, said)
+  const why = [alerted?.dismissed && 'dismissed', ruled && VERDICTS[ruled.proven].toLowerCase()].filter(Boolean)
+  const crossed = why.length > 0 ? ' is-dismissed' : ''
+  const dismissed = why.length > 0 ? html`<span class="sr-only"> (${why.join(', ')})</span>` : nothing
+  const refs = proof?.findings.length ? findingRefs(proof.findings) : nothing
+  if (alerted && !chainable) {
+    return html`<a class=${`risk-name risk-used${crossed}`} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>${refs}`
+  }
   const href = link?.href
   if (chainable) {
     const [name, versions] = chains(used)
-    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG, alertTip(alerted)) : placeIn(shown, used)
-    return html`<span class="risk-used${alerted?.dismissed ? ' is-dismissed' : ''}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
-      @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${path}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
-      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+    return html`<span class="risk-used${crossed}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${place}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>${refs}`
   }
-  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
+  if (href) return html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>${refs}`
+  return html`${crossed ? html`<span class="risk-used${crossed}">${place}${dismissed}</span>` : place}${refs}`
 }
 
 // A collapsed cell's lines are drawn only while open (`folds`, by the row's
 // `key`): a popular package's are a lockfile per repository, in a table
 // thousands of rows long, drawn again as lines come.
-function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key) {
+function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key, proofs = null) {
   const used = [...lockfiles]
-  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains, owner)
-  const lines = () => used.map(each => html`<li>${lockfileLink(each, links, alerts, chains, owner)}</li>`)
+  const told = new Map(proofs ? used.map(each => [each, proofs(each)]) : [])
+  const line = each => lockfileLink(each, links, alerts, chains, owner, told.get(each))
+  if (used.length === 1) return line(used[0])
+  const lines = () => used.map(each => html`<li>${line(each)}</li>`)
   // Two a line each; more collapsed, how many said.
   if (used.length === 2) return html`<ul class="risk-used-lines">${lines()}</ul>`
-  const dismissed = used.filter(each => alerts?.get(each)?.dismissed).length, open = folds.opened.has(key)
-  return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${
-    dismissed > 0 ? `, ${formatCount.format(dismissed)} dismissed` : ''}</summary>${open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
+  const proven = [...told.values()].filter(Boolean)
+  const said = [[used.filter(each => alerts?.get(each)?.dismissed).length, 'dismissed'], [proven.filter(proof => proof.verdict).length, 'ruled out'],
+    [proven.filter(proof => proof.findings.length > 0).length, 'with findings']].filter(([n]) => n > 0).map(([n, what]) => `, ${formatCount.format(n)} ${what}`).join('')
+  const open = folds.opened.has(key)
+  return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${said}</summary>${
+    open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
 }
 
 // A scan's lines (repository-risk.ts RepositoryRiskLine) as they come.
@@ -567,19 +600,54 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // (versionKey), a set each, as advisories name versions.
     this._versions = new Map()
     this._actions = new ActionsState()
+    this._forgetReports()
     // The asking again for Stasis's builds still to be made, given up.
     this._stopAsking()
     this._changed()
   }
 
+  // Reads the listed repositories' reports, again as the list changes: `{ key, controller, proofs, error }`.
+  _readReports() {
+    const ids = [...this._repos.keys()].toSorted((a, b) => a - b), key = ids.join(',')
+    if (ids.length === 0 || this._reports?.key === key) return
+    this._forgetReports()
+    const controller = new AbortController(), reading = { key, controller, proofs: null, error: null }
+    this._reports = reading
+    void fetchRiskReports(new Set(ids), controller.signal).then(list => (reading.proofs = reportProofs(list)), err => { reading.error = err?.message ?? String(err) })
+      .finally(() => {
+        if (this._reports !== reading) return
+        this._steady.delete('proofs')
+        this._draw(true)
+      })
+  }
+
+  _forgetReports() {
+    this._reports?.controller.abort()
+    this._reports = null
+  }
+
+  // By advisory id and place (proofsByPlace), of the lockfiles and Stasis configs as told; null till read.
+  _proofs() {
+    return this._derived('proofs', () => this._reports?.proofs ? proofsByPlace(this._reports.proofs, this._repos.values()) : null, true)
+  }
+
+  _reportsNote() {
+    const reports = this._reports
+    if (!reports || reports.proofs) return nothing
+    return html`<p class="risk-reports" role="status">${icon(REPORT_ICON_SVG)}${reports.error
+      ? html`<span class="risk-dependabot-failed" data-tooltip=${reports.error}>Reports couldn’t be read</span>` : html`<span class="risk-pending">Reading reports…</span>`}</p>`
+  }
+
   connectedCallback() {
     super.connectedCallback()
     Object.assign(showing, { page: this, shown: this._shown = Symbol('shown') })
+    if (this.hasUpdated) this._readReports()
   }
 
   disconnectedCallback() {
     this.stop()
     this._stopAsking()
+    if (!this._reports?.proofs) this._forgetReports()
     if (showing.shown === this._shown) Object.assign(showing, { page: null, shown: null })
     super.disconnectedCallback()
   }
@@ -608,6 +676,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         await streamRisk(params, scan.signal, line => {
           if (line.type === 'done' || line.type === 'continue') ended = line.type
           this._apply(line)
+          if (line.type === 'repos') this._readReports()
           this._draw()
         }, this.team ? TEAM_START_ERRORS : this.repo ? REPO_START_ERRORS : START_ERRORS)
         if (ended === null) throw new Error('The scan ended before it finished. Try again.')
@@ -1180,7 +1249,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}
         ${this._packages.size === 0 && this._actions.files.size === 0 ? nothing
           : this._tab === 'advisories' ? this._advisoryTable() : this._tab === 'actions' ? this._actionsTable() : this._packageTable()}</div>`}
-    </div>`
+    </div><slot name="finding-preview"></slot>`
   }
 
   // Advisories first, then packages and the Actions' references, each counted.
@@ -1488,6 +1557,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []].filter(lockfile => lockfile.advisoriesError)
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown()
+    const index = this._proofs(), verdicts = isStasisKind(kind)
     const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
       'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps, tools and tests',
       'stasis-tool': 'the versions Stasis builds’ tools install', 'stasis-build': 'the versions Stasis builds’ build steps install',
@@ -1497,11 +1567,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
-      ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus())}
+      ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
       ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner))}
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner, index && row.kind !== 'action' ? proofsOf(index, row, verdicts) : null))}
     </section>`
   }
 
@@ -1585,8 +1655,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
-  // line, and the workflows' lines using it.
-  _advisoryRow(row, links, owner = null) {
+  // line, and the workflows' lines using it. `proofs` (proofsOf): what reports tell of it by place.
+  _advisoryRow(row, links, owner = null, proofs = null) {
     const action = row.kind === 'action', versions = [...row.versions]
     const severity = row.malware ? 'critical' : row.severity
     // Its title's tooltip its id's, wholly (advisoryTooltip).
@@ -1601,7 +1671,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <td class="mono">${advisoryId(advisory)}</td>
       <td><span class="risk-clip" data-tooltip=${tooltip.text} .tooltipContent=${tooltip.tip}>${row.title ?? ''}</span></td>
       <td>${action ? this._actionUsedIn(row.usedIn, owner, `advisory\0${row.id}\0${row.name}`)
-        : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]], owner, this._folds, `advisory\0${row.id}\0${row.name}`)}</td>
+        : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]], owner, this._folds, `advisory\0${row.id}\0${row.name}`, proofs)}</td>
     </tr>`
   }
 

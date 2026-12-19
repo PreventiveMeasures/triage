@@ -676,7 +676,8 @@ function kanbanDetailTemplate(focusGroup, buckets = null, focusKey = null, previ
   if (!focusGroup && !preview) return nothing
   const groupSt = focusGroup ? groupState(focusGroup) : {}
   const full = state.kanbanDetailFullscreen
-  const waiting = focusGroup ? managedDetailsWaiting() : null
+  // Another page's preview holds its row whole, whatever the board's copy left out.
+  const waiting = focusGroup && !preview?.host ? managedDetailsWaiting() : null
   const gid = focusGroup ? groupKey(focusGroup) : null
   // A triage state no column claims has no rail.
   const column = buckets && KANBAN_COLUMNS.find((c) => c.key === focusKey)
@@ -887,6 +888,27 @@ function mountBundleSourceOverlay() {
   if (state.bundleSourceFile) ensureBundleSources().catch(() => {})
   const slot = document.querySelector('#bundle-source-overlay-slot')
   if (slot) litRender(renderBundleSourceModal(), slot)
+}
+
+// Another page's finding preview (links-preview.js openFindingPreview), in
+// that page's light DOM, its `finding-preview` slot: the view's styles reach
+// it there, and #report's clicks and keys (events.js) hear it.
+let findingPreviewSlot = null
+function mountFindingPreview() {
+  const preview = getLinksPreview()
+  const host = preview?.host ?? null
+  if (findingPreviewSlot && findingPreviewSlot.parentElement !== host) {
+    litRender(nothing, findingPreviewSlot)
+    findingPreviewSlot.remove()
+    findingPreviewSlot = null
+  }
+  if (!host) return
+  if (!findingPreviewSlot) {
+    findingPreviewSlot = document.createElement('div')
+    findingPreviewSlot.slot = 'finding-preview'
+    host.append(findingPreviewSlot)
+  }
+  litRender(kanbanDetailTemplate(preview.group, null, null, preview), findingPreviewSlot)
 }
 
 // Paint synchronously, cancelling any detail animation when the view changes.
@@ -1188,6 +1210,7 @@ function renderBundleGraph(details) {
 function renderImpl() {
   if (!getLinksPreview()) closeLinksPreview()
   mountBundleSourceOverlay()
+  mountFindingPreview()
   // The deps dir before any helper consults it (isModule / packageOf / …).
   configureDepsDir(state.reports)
   configureDependencyRepos(state.reports)

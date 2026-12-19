@@ -4541,6 +4541,8 @@ a.npm-compare-publisher {
 .risk-alert-dismissed > * + *::before { margin-right: .4rem; color: var(--muted); content: '·'; }
 .risk-alert-by { display: inline-flex; align-items: center; color: var(--text); }
 .risk-alert-comment { color: var(--muted); font-style: italic; }
+.risk-verdict { margin-top: .2rem; }
+.risk-verdict .risk-alert-dismissed > strong { color: var(--text); }
 .risk-failed-tip { display: flex; flex-direction: column; gap: .55rem; min-width: 12rem; max-width: 28rem; }
 .risk-failed { display: flex; flex-direction: column; gap: .2rem; }
 .risk-failed-why { font-size: .75rem; }

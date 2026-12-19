@@ -162,6 +162,37 @@ const reportFixtures = [
   },
 ]
 
+// A dependencies report on serveRiskFixture's first repository: a finding reaching
+// path-to-regexp's advisory, verdicts on minimist's and event-stream's.
+const PATH_TO_REGEXP = { ecosystem: 'npm', name: 'path-to-regexp', source: 'osv', id: 'GHSA-37ch-88jc-xwx2', ghsa: 'GHSA-37ch-88jc-xwx2',
+  url: 'https://github.com/advisories/GHSA-37ch-88jc-xwx2', aliases: ['CVE-2026-4867'] }
+reportFixtures.push({
+  id: 'fixture-report-deps', slug: 'fixture-report-deps', filename: 'deepview-dependencies.json', repoId: 101,
+  repoDirectory: '', repoEmbedded: true, analyzer: 'deepview', visible: true,
+  uploadedByLogin: 'alex-security', byteSize: 1890, bundleFilename: 'managed-fixtures.stasis',
+  bundleIntegrity: 'sha512-fixture-managed-1',
+  content: JSON.stringify({
+    source: 'deepview', type: 'dependencies',
+    repo: { github: 'example/managed-fixtures', directory: '' }, bundleHashes: ['sha512-fixture-managed-1'],
+    dependencies: [
+      { advisory: PATH_TO_REGEXP, finding: 'managed-fixture-deps-1', reachable: true, triggerable: true, significant: true,
+        verdict: 'The router compiles each caller-supplied route.' },
+      { advisory: { ecosystem: 'npm', name: 'minimist', source: 'osv', id: 'GHSA-xvch-5gv4-984h' }, reachable: true, triggerable: true, significant: false,
+        severity: 'none', title: 'Prototype pollution with nothing to pollute', description: 'Only the build step parses arguments, and only its own.',
+        verdict: 'The bundle never reads process.argv.' },
+      { advisory: { ecosystem: 'npm', name: 'event-stream', source: 'osv', id: 'GHSA-mh6f-8j2x-4483' }, reachable: false, triggerable: false, significant: false,
+        verdict: 'Nothing the app runs imports it.' },
+    ],
+    findings: [{
+      id: 'managed-fixture-deps-1', severity: 'high', confidence: 8, file: 'node_modules/path-to-regexp/index.js', line: 33,
+      package: { npm: { name: 'path-to-regexp', version: '0.1.12' } }, advisory: PATH_TO_REGEXP,
+      title: 'Caller-supplied routes compile into a backtracking expression',
+      description: 'The router hands each request\'s route to pathToRegexp, whose output backtracks on many parameters.',
+      impact: 'A crafted path stalls the event loop.', recommendation: 'Upgrade path-to-regexp to 0.1.13.',
+    }],
+  }),
+})
+
 reportFixtures.push({ ...reportFixtures[0]!, id: 'fixture-links', slug: 'fixture-links', filename: 'managed-links.json',
   repoId: 101, analyzer: 'links', repoEmbedded: false, visible: true, bundleFilename: null, bundleIntegrity: '',
   content: JSON.stringify([[{ id: 'managed-fixture-1' }, { id: 'managed-fixture-3' }]]),
