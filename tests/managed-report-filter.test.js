@@ -149,3 +149,23 @@ test('a repository naming the advised package vouches for no organization', () =
   assert.deepEqual(ids(filterReportData(trusted, perms(false, true))), ['advised', 'dependency'], 'a repository by another name stays its own')
 })
 
+
+// A report's `dependencies` rows tell whether its dependencies' advisories
+// are reached, perhaps by a finding: of its dependencies alike.
+test('a report\'s dependencies rows are left out without dependency access, and name a finding only where it is kept', () => {
+  const rows = [{ advisory: { ecosystem: 'npm', name: 'qs', id: 'GHSA-6rw7-vpxm-498p' }, finding: 'reached', reachable: true },
+    { advisory: { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, finding: 'secret', reachable: true },
+    { advisory: { ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, reachable: false }]
+  const report = { type: 'dependencies', findings: [{ id: 'reached', file: 'src/app.js', type: 'correctness' }, { id: 'secret', file: 'src/auth.js', type: 'security' }], dependencies: rows }
+  const kept = filterReportData(report, perms(true))
+  assert.deepEqual(ids(kept), ['reached'])
+  assert.deepEqual(kept.dependencies, [rows[0], { advisory: rows[1].advisory, reachable: true }, rows[2]], 'a hidden finding\'s id never told')
+  assert.equal(kept.dependencies[0], rows[0], 'the rest as they were')
+  const none = filterReportData(report, perms(false, true))
+  assert.equal('dependencies' in none, false)
+  assert.deepEqual(ids(none), ['reached', 'secret'])
+  assert.equal('dependencies' in filterReportData({ dependencies: rows }, perms(false, true)), false, 'of a report of no findings too')
+  const whole = { type: 'correctness', findings: [{ id: 'reached', file: 'src/app.js' }], dependencies: rows }
+  assert.equal(filterReportData(whole, perms(true)), whole, 'none left out: the same report')
+  assert.equal(filterReportData(whole, perms(true, true)), whole)
+})

@@ -11,6 +11,11 @@ import { templateText } from './_lit.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
 
+// The report catalog a scan reads as it lists repositories, none listed
+// (ui/managed/repository-risk-reports.js); its asks counted in `read`.
+const NO_REPORTS = '/api/admin/reports'
+const noReports = (url, read = []) => new URL(String(url), 'https://triage.test').pathname === NO_REPORTS ? (read.push(url), Promise.resolve(Response.json({ reports: [] }))) : null
+
 test('a package’s malware is told from npm’s registry or a mirror alike, but where its integrity differs from npm’s', () => {
   const malware = new Set(['GHSA-2v46-p5h4-248w'])
   const row = (source, risk) => ({ name: 'chalk', version: '5.6.1', source, risk, malware })
@@ -318,6 +323,8 @@ test('a scan the server answers in parts is asked again from where it stopped, w
   ]
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url)
+    if (catalog) return catalog
     asked.push(String(url))
     return Promise.resolve(new Response(parts[asked.length - 1].map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
   })
@@ -371,6 +378,8 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
 
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'http://localhost'))
     const part = asked.length === 1 ? [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...keptLines.map(line => ({ ...line, kept: at })), ...keptLines, { type: 'continue' }]
       : [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: null, score: 0, findings: [] }, { type: 'done' }]
@@ -1363,9 +1372,11 @@ test('a repository\'s Risk tab is an admin\'s alone, as the server scans one rep
 })
 
 test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; saying so where it may not', async t => {
-  const asked = []
+  const asked = [], read = []
   let status = 200
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url, read)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'https://triage.test'))
     if (status !== 200) return Promise.resolve(Response.json({ error: 'forbidden' }, { status }))
     return Promise.resolve(new Response([{ type: 'repos', repos: [{ id: 7, fullName: 'org/one' }] }, { type: 'done' }].map(line => JSON.stringify(line)).join('\n') + '\n',
@@ -1386,6 +1397,7 @@ test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s na
   while (page._state === 'running') await new Promise(resolve => { setTimeout(resolve, 1) })
   assert.equal(page._state, 'done')
   assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('repo'), url.searchParams.has('team')]), [['/api/admin/repositories/risk', '7', false]], 'its own, its teams never read')
+  assert.equal(read.length, 1, 'the reports of what it lists read once')
   // Another repository: scanned afresh; one it may not scan, said so.
   status = 403
   page.repo = 8
@@ -1397,8 +1409,10 @@ test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s na
 })
 
 test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; another team stops the scan and scans afresh', async t => {
-  const asked = []
+  const asked = [], read = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url, read)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'https://triage.test'))
     if (!String(url).includes('/api/admin/repositories/risk?')) return Promise.resolve(Response.json(stasisLines[3]))
     return Promise.resolve(new Response([...stasisLines, { type: 'done' }].map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
@@ -1431,6 +1445,7 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page._stopAsking()
   assert.equal(page._state, 'done')
   assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('team'), url.searchParams.has('repo')]), [['/api/admin/repositories/risk', 't1', false]], 'its team\'s, its teams never read')
+  assert.equal(read.length, 1, 'the reports of its repositories read once')
   page.updated(new Map())
   await Promise.resolve()
   assert.equal(asked.length, 1, 'not again once done')

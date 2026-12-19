@@ -121,7 +121,7 @@ test('managed preview triage persists in memory and stays scoped to the requeste
   const impactUrl = new URL('/api/admin/repositories/impact?repoId=101', base)
   const impact = await (await fetch(impactUrl)).json()
   assert.equal(impact.repoId, 101)
-  assert.equal(impact.reports.length, 4)
+  assert.equal(impact.reports.length, 5)
   assert.equal(impact.bundles.length, 2)
   assert.equal(impact.triageCount, 1, 'the unattributed fixture comment is part of repository annotations')
   assert.equal((await fetch(new URL('/api/admin/repositories/impact?repoId=999', base))).status, 404)

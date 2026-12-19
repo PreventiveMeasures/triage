@@ -79,7 +79,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   const report = object(data)
   if (!report) return data
   const key = Array.isArray(report['findings']) ? 'findings' : Array.isArray(report['groups']) ? 'groups' : null
-  if (!key) return data
+  if (!key) return dependencyRows(report, perms, null)
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.
   const assigned = repo === undefined ? report['repo'] : repo
@@ -116,5 +116,31 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
       if (visible.length > 0) kept.push(Array.isArray(entry) ? visible.map(({ original }) => original) : visible[0]!.original)
     }
   }
-  return changed ? { ...report, [key]: kept } : data
+  if (!changed) return dependencyRows(report, perms, null)
+  const keptIds = new Set(kept.flatMap(entry => (Array.isArray(entry) ? entry : [entry]).map(finding => object(finding)?.['id'])))
+  return dependencyRows({ ...report, [key]: kept }, perms, keptIds)
+}
+
+// A report's `dependencies` rows tell whether its dependencies' advisories
+// are reached, each perhaps by a finding (`finding`, its id): of its
+// dependencies, so left out for a reader without dependency access. For
+// another, a row names a finding only where it is kept (`kept`, where some
+// were left out): a hidden one's id is never told.
+function dependencyRows(report: Finding, perms: ViewerPermissions, kept: Set<unknown> | null): Finding {
+  const rows = report['dependencies']
+  if (rows === undefined) return report
+  if (!perms.dependencies) {
+    const { dependencies: _rows, ...rest } = report
+    return rest
+  }
+  if (!kept || !Array.isArray(rows)) return report
+  let changed = false
+  const shown = rows.map(row => {
+    const told = object(row)
+    if (!told || !('finding' in told) || kept.has(told['finding'])) return row
+    changed = true
+    const { finding: _hidden, ...rest } = told
+    return rest
+  })
+  return changed ? { ...report, dependencies: shown } : report
 }

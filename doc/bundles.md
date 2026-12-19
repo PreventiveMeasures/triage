@@ -345,6 +345,24 @@ The packages and advisories then have a **Stasis** kind before Prod and Dev: the
 The kind picked on Advisories or Packages is kept when switching between them, except where the other has no such kind (Actions on Packages); until one is picked, Advisories shows Prod and Packages All.
 Malware and a mirror's copy that differs from npm's show in it too, as in every kind.
 
+### Reports
+
+The scan reads the reports of the repositories it lists, those visible to teams but links files, each as the reader may see it, as soon as it lists them, and says so above the advisories while it does, or why it couldn't.
+On the Advisories tab, they tell what they found of an advisory where it is used:
+
+- A report is on its repository and directory; a finding or a `dependencies` row is where its own `repo` stamp says, as for [findings linked on one advisory](./reports.md#deduplication-reports).
+  A directory's lockfiles are those a `stasis.config.json` there names, else the nearest at or above it, else those under it.
+- An advisory is the one of its GHSA, its `id` or one of its aliases, in any case, of its npm package where the report names one.
+- A finding on the advisory (its own `advisory`), or the finding a `dependencies` row on it names (`finding`), proves it reached there, on every kind: its report's mark after the place, the one the sidebar shows by the report, opens the finding in place, as the board's kanban view opens a card.
+- On Stasis's kinds alone, a row that says it isn't reached (`reachable: false`), triggered (`triggerable: false`) or of consequence (`significant: false`) crosses the place out, as a dismissed Dependabot alert does.
+  Its tooltip says which, the report, and the row's `title`, `severity`, `description` and `verdict`.
+  Only Stasis builds' bundles are analyzed, not the repository's code, so other kinds leave verdicts out.
+- A finding there overrules any verdict; otherwise the latest report's row decides, so a later one telling the advisory reached clears an earlier one's verdict.
+- A cell of several places counts those ruled out and those with findings after those dismissed.
+
+A report's `dependencies` rows are `{ advisory, finding?, reachable, triggerable, significant, verdict, severity?, title?, description?, repo? }`, `advisory` in either shape a finding gives one.
+A reader without dependency access is sent none, and a row names a finding only where the reader is sent that finding.
+
 ### What it sends upstream
 
 - npm's registry: each lockfile's npm and mirror packages in one advisories request, version documents, and the downloads API.

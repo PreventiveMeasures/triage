@@ -4,19 +4,39 @@ import { computeLinkHint, ensureTriageLoaded, isManagedUiMode, loadRepoUrlFor, r
 import { securityStampOptions } from './security-stamp.js'
 import { reportCommit } from '../../common/repo-commit.js'
 import { dropForeignRepo } from '../../common/finding-repo.js'
+import { managedReportRows } from '../../client/managed/workspace.js'
 import { store } from '@rray/frontend/state-management'
 import { inheritReportMeta, isAppFinding, loadFindings, repoDirectory, reportEntries, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
 
 let preview = null
 let generation = 0
 
+// The Links view's preview, or another page's (`host`, openFindingPreview)
+// while that page is shown.
 export function getLinksPreview() {
+  if (preview?.host) return preview.host.isConnected ? preview : null
   return state.currentView === 'links' && preview?.owner === state.currentLinks ? preview : null
 }
 
 export function closeLinksPreview() {
   generation++
   preview = null
+}
+
+// A managed report's finding (`report`: `{ id, filename, repo, data }`), in
+// its row as the board holds rows (managedReportRows), its tab shown, in
+// place on the page it was opened from (`host`, an element of #report), which
+// renders it in its `finding-preview` slot (render.js mountFindingPreview),
+// till closed or the page is left. False where the report doesn't hold it.
+export function openFindingPreview(host, report, id) {
+  const row = managedReportRows(report).find(each => each.members.some(f => f.id === id))
+  if (!row) return false
+  generation++
+  preview = { owner: null, host, id, reportName: report.filename, group: row.members, error: '' }
+  state.focusCodeStack = []
+  state.focusCodeAt = 0
+  state.activeTabByGroup.set(row.members[0].id, id)
+  return true
 }
 
 export async function openLinksPreview(id, reportName, rowIndex, managedReportId) {

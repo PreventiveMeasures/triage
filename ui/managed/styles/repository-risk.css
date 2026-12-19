@@ -177,6 +177,18 @@ a:hover { text-decoration: underline; }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
 .risk-name:hover .risk-icon { color: inherit; }
+/* A report's findings on the advisory there, after its place, each opening
+   the finding in place (ui/view/events.js). */
+.risk-proofs { display: inline-flex; gap: .15rem; margin-left: .35rem; vertical-align: middle; }
+.risk-proof {
+  display: inline-flex;
+  align-items: center;
+  padding: .15rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+}
+.risk-proof:hover, .risk-proof:focus-visible { border-color: var(--accent); }
 /* Several lockfiles: a count opening into a link to each, a line each. */
 .risk-used-all summary { list-style: none; }
 .risk-used-all summary::-webkit-details-marker { display: none; }
@@ -239,7 +251,7 @@ td.risk-used-half { max-width: 0; }
 /* Rows are read, not selected: the arrow over them, their code (.mono, which
    common.css gives the text cursor) included. */
 table, table :is(.mono, code) { cursor: default; }
-.risk-dependabot, .risk-stasis {
+.risk-dependabot, .risk-stasis, .risk-reports {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -249,7 +261,7 @@ table, table :is(.mono, code) { cursor: default; }
   font-size: .75rem;
 }
 .risk-notes { display: flex; align-items: flex-start; gap: 1.5rem; margin: .25rem 0 .5rem; }
-.risk-notes > :is(.risk-dependabot, .risk-stasis) { margin: 0; }
+.risk-notes > :is(.risk-dependabot, .risk-stasis, .risk-reports) { margin: 0; }
 .risk-notes > .risk-stasis { flex: none; }
 .risk-notes > .risk-dependabot { flex: 0 1 auto; min-width: 0; }
 /* Alerts or builds that couldn't be had (the tooltip says why): a note, not

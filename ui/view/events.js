@@ -25,7 +25,7 @@ import { grantAdvisoriesProxyConsent, retryBundleAdvisories } from './render-bun
 import { openCommentDialog, openDownloadBundleDialog, openExportConfirmDialog, openExportViewDialog, openFindingSourceDialog, openFixLinkDialog, openManagedCommentsDialog, openRevalidationConflictsDialog } from './lazy-dialogs.js'
 import { findingLinkFor } from './finding-link.js'
 import { revealFindingInReport } from './finding-link-nav.js'
-import { closeLinksPreview, getLinksPreview, openLinksPreview } from './links-preview.js'
+import { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } from './links-preview.js'
 import { findingsEscapeLayer, focusNavBlocked, nativeLayerOpen } from './key-layers.js'
 import { FOCUS_SPLIT_STEP, nudgeFocusSplit, resetFocusSplit, startFocusSplitDrag } from './focus-splitter.js'
 import { keyClickTarget } from './key-click.js'
@@ -1184,6 +1184,19 @@ const KANBAN_CLICKS = [
       }
       return null
     })
+  }],
+  // Another page's finding (repository risk's): the element hands its
+  // report and id (`findingPreview()`, `{ host, report, id }`), shown in place
+  // on `host`.
+  [deep('[data-finding-preview]'), (el, e) => {
+    e.preventDefault()
+    const shown = el.findingPreview?.()
+    if (!shown?.host?.isConnected || !openFindingPreview(shown.host, shown.report, shown.id)) return
+    linksPreviewTrigger = el
+    render()
+    shown.host.querySelector('.kanban-detail-close')?.focus({ preventScroll: true })
+    revealFocusCodeLines()
+    for (const integrity of getLinksPreview()?.group?.[0]._bundleHashes ?? []) prefetchBundleHashes(integrity).catch(() => {})
   }],
   [near('.kanban-detail-close'), () => {
     if (getLinksPreview()) dismissLinksPreview()
