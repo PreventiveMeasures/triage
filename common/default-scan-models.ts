@@ -18,7 +18,8 @@ export function defaultScanModels(provider: string | null = null) {
     'moonshotai/kimi-k3.1-pro',
     'moonshotai/kimi-k3',
     'google/gemini-4-carbon',
-    'google/gemini-4-hydrogen',
+    'google/gemini-4-neon',
+    'google/gemini-helium',
     'google/gemma-4-31b-it',
     'x-ai/grok-4.7',
     'z-ai/glm-5.4',
@@ -27,7 +28,8 @@ export function defaultScanModels(provider: string | null = null) {
     'qwen/qwen4-35b-a3b',
     'deepseek/deepseek-v4.1-flash',
     'deepseek/deepseek-v4-pro',
-    'mistralai/mistral-large-4-0',
+    'mistralai/mistral-5-flash',
+    'mistralai/mistral-5-nano',
   ]
   // OpenRouter routes all listed providers. Direct-provider credentials only
   // expose that provider's models; no selection leaves the catalogue intact.

@@ -157,9 +157,15 @@ describe('default scan models', () => {
     assert.ok(!ids.includes('google/gemini-4-argon'))
     assert.ok(defaults.models.some(model => model.id === 'z-ai/glm-5.4'))
     assert.ok(defaults.models.some(model => model.id === 'deepseek/deepseek-v4-pro'))
-    assert.ok(defaults.models.some(model => model.id === 'mistralai/mistral-large-4-0'))
+    assert.deepEqual(ids.filter(id => id.startsWith('mistralai/')), ['mistralai/mistral-5-flash', 'mistralai/mistral-5-nano'])
+    assert.equal(modelName('mistralai/mistral-5-flash'), 'Mistral 5 Flash')
+    assert.equal(modelName('mistralai/mistral-5-nano'), 'Mistral 5 Nano')
     assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-carbon'))
-    assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-hydrogen'))
+    assert.equal(ids.indexOf('google/gemini-4-neon'), ids.indexOf('google/gemini-4-carbon') + 1)
+    assert.equal(ids.indexOf('google/gemini-helium'), ids.indexOf('google/gemini-4-neon') + 1)
+    assert.equal(modelName('google/gemini-4-neon'), 'Gemini 4 Neon')
+    assert.ok(!ids.includes('google/gemini-4-hydrogen'))
+    assert.equal(modelName('google/gemini-helium'), 'Gemini Helium')
   })
 
   test('direct-provider defaults contain only their own models and keep GPT Pro pairs', () => {
