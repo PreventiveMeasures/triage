@@ -160,6 +160,8 @@ describe('default scan models', () => {
     assert.ok(defaults.models.some(model => model.id === 'mistralai/mistral-large-4-0'))
     assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-carbon'))
     assert.ok(defaults.models.some(model => model.id === 'google/gemini-4-hydrogen'))
+    assert.equal(ids.indexOf('google/gemini-helium'), ids.indexOf('google/gemini-4-hydrogen') - 1)
+    assert.equal(modelName('google/gemini-helium'), 'Gemini Helium')
   })
 
   test('direct-provider defaults contain only their own models and keep GPT Pro pairs', () => {
