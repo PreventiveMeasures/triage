@@ -172,6 +172,24 @@ describe('readLockfile', () => {
       'apart from the project\'s copy of one key')
   })
 
+  it('tells, where asked, what only devDependencies need: an importer\'s dependencies only they ask for, and the packages only they reach', async () => {
+    const dev = ({ packages }) => Object.entries(packages).filter(([, pkg]) => pkg.dev).map(([key]) => key)
+    for (const [what, format, text, ms] of [['npm', 'npm', npmLockfile, 'node_modules/ms'], ['pnpm', 'pnpm', pnpmLockfile, 'ms@2.0.0'], ['Yarn 1', 'yarn', yarnLockfile, 'ms@2.0.0'],
+      ['npm 6', 'npm', npm6Lockfile, 'node_modules/ms']]) {
+      const read = await readLockfile(format, text, { manifest, dev: true })
+      assert.deepEqual([read.importers['.'].devDependencies, dev(read)], [[ms], [ms]], what)
+      const unasked = await readLockfile(format, text, { manifest })
+      assert.deepEqual([Object.hasOwn(unasked.importers['.'], 'devDependencies'), dev(unasked)], [false, []], `${what}, unasked`)
+    }
+    const legacy = await readLockfile('npm', npm6Lockfile, { dev: true })
+    assert.deepEqual([legacy.importers['.'].devDependencies, dev(legacy)], [undefined, ['node_modules/ms']], 'npm 6\'s packages, without its package.json')
+    assert.deepEqual(dev(await readLockfile('yarn', yarnLockfile, { dev: true })), [], 'Yarn 1\'s none, without its package.json')
+    // Yarn 4's of the project, whose package.json alone is had.
+    const { importers } = await readLockfile('yarn', yarn4Lockfile, { manifest: JSON.stringify(yarn4Manifests['.']), dev: true })
+    assert.deepEqual([importers['.'].devDependencies, importers['packages/web'].devDependencies],
+      [['ms@npm:2.1.3', 'typescript@patch:typescript@npm%3A5.4.5#optional!builtin<compat/typescript>'], undefined])
+  })
+
   it('keeps npm\'s copies at their locations, and tells a project\'s version where its lockfile has it', async () => {
     const { importers, packages } = await readLockfile('npm', npmLockfile)
     assert.deepEqual(importers['.'], { version: '1.0.0', dependencies: ['node_modules/debug', 'node_modules/ms'] })

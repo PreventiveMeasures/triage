@@ -7,6 +7,16 @@ const targets = (...lists) => lists.flatMap(list => Object.values(list))
 const unique = list => [...new Set(list)]
 const edgeTargets = edges => Object.values(edges).map(edge => edge.target).filter(target => target !== undefined)
 
+// With `dev` (a risk scan's page, lockfile-why.js): an importer's dependencies
+// only its devDependencies ask for, `devDependencies` where any, `other` those
+// asked for otherwise; and a package only they reach, `dev`, as its reader tells.
+function devOnly(withDev, dev, other) {
+  if (!withDev) return {}
+  const asked = new Set(other), only = unique(dev.filter(target => !asked.has(target)))
+  return only.length > 0 ? { devDependencies: only } : {}
+}
+const devPackage = (withDev, pkg) => withDev && pkg.dev === true ? { dev: true } : {}
+
 // A manifest's JSON object; null where it isn't one.
 function manifestObject(manifest) {
   if (typeof manifest !== 'string') return null
@@ -93,11 +103,11 @@ function yarnProject(manifest) {
   return project?.workspaces === undefined ? project : null
 }
 
-// What npm 6's project asks for, by its package.json; null without one that parses.
-function npmLegacyProject(manifest, packages, links) {
+// What npm 6's project asks for in `fields`, by its package.json; null without one that parses.
+function npmLegacyProject(manifest, packages, links, fields = ['dependencies', 'devDependencies', 'optionalDependencies']) {
   const project = manifestObject(manifest)
   if (!project) return null
-  const names = ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap(field => project[field] && typeof project[field] === 'object' ? Object.keys(project[field]) : [])
+  const names = fields.flatMap(field => project[field] && typeof project[field] === 'object' ? Object.keys(project[field]) : [])
   return unique(names.map(name => `node_modules/${name}`).flatMap(at => {
     if (Object.hasOwn(packages, at)) return [at]
     return Object.hasOwn(links, at) ? [`link:${links[at]}`] : []
@@ -105,8 +115,9 @@ function npmLegacyProject(manifest, packages, links) {
 }
 
 // Each workspace an importer by its directory, each entry a package keyed by
-// its first descriptor.
-async function yarn4(text, manifest, yarnrc) {
+// its first descriptor. Only the project's package.json is had, so only its
+// devDependencies are told (devOnly), as locked-packages.ts yarn4Dev tells them.
+async function yarn4(text, manifest, yarnrc, withDev) {
   const [{ parseYarn4Lockfile }, { parseYaml }] = await Promise.all([import('@preventive/lockfile/yarn4.js'), import('@preventive/lockfile/yaml.js')])
   const parsed = what => { try { return what() } catch { return null } }
   const config = typeof yarnrc === 'string' ? parsed(() => parseYaml(yarnrc)) : null, root = manifestObject(manifest)
@@ -118,9 +129,17 @@ async function yarn4(text, manifest, yarnrc) {
   for (const [key, pkg] of Object.entries(packages)) if (!keys.has(pkg)) keys.set(pkg, key)
   const nodeOf = target => dirs.has(packages[target]) ? `link:${dirs.get(packages[target])}` : keys.get(packages[target])
   const dependencies = pkg => Object.values(pkg.dependencies).map(nodeOf)
+  const names = field => root?.[field] && typeof root[field] === 'object' ? Object.keys(root[field]) : []
+  const devs = new Set(names('devDependencies')), needed = new Set([...names('dependencies'), ...names('optionalDependencies')])
+  const projectDev = pkg => {
+    const entries = Object.entries(pkg.dependencies), isDev = name => devs.has(name) && !needed.has(name)
+    return devOnly(withDev, entries.filter(([name]) => isDev(name)).map(([, target]) => nodeOf(target)),
+      entries.filter(([name]) => !isDev(name)).map(([, target]) => nodeOf(target)))
+  }
   return {
     importers: Object.fromEntries(Object.entries(workspaces).map(([dir, key]) => [dir, {
-      ...dir === '.' && typeof root?.version === 'string' && { version: root.version }, dependencies: dependencies(packages[key]) }])),
+      ...dir === '.' && typeof root?.version === 'string' && { version: root.version }, dependencies: dependencies(packages[key]),
+      ...dir === '.' && root && projectDev(packages[key]) }])),
     packages: Object.fromEntries([...keys].filter(([pkg]) => !dirs.has(pkg)).map(([pkg, key]) => [key, { name: pkg.name, version: pkg.version, dependencies: dependencies(pkg) }])),
   }
 }
@@ -145,34 +164,40 @@ const READERS = {
   // A dependency npm finds nowhere, or one a package bundles, has no target.
   // npm 6's names neither what the project asks for (its package.json does)
   // nor a tarball's or repository's package, named by its folder.
-  async npm(text, manifest) {
+  async npm(text, manifest, { dev: withDev = false } = {}) {
     const { parseNpmLockfile } = await import('@preventive/lockfile/npm.js')
     const read = parseNpmLockfile(text, { checkVersions: false })
     if (read.lockfileVersion === 1) {
       const packages = Object.fromEntries(Object.entries(read.packages).map(([at, pkg]) => [at, {
-        name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: edgeTargets(pkg.requires) }]))
+        name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: edgeTargets(pkg.requires),
+        ...devPackage(withDev, pkg) }]))
       const project = npmLegacyProject(manifest, read.packages, read.links) ?? inferredProject(packages)['.'].dependencies
+      const projectDev = devOnly(withDev, npmLegacyProject(manifest, read.packages, read.links, ['devDependencies']) ?? [],
+        npmLegacyProject(manifest, read.packages, read.links, ['dependencies', 'optionalDependencies']) ?? [])
       return { importers: { ...mapValues(read.importers, importer => ({ dependencies: edgeTargets(importer.requires) })),
-        '.': { ...read.version !== undefined && { version: read.version }, dependencies: project } }, packages }
+        '.': { ...read.version !== undefined && { version: read.version }, dependencies: project, ...projectDev } }, packages }
     }
+    const edgesOf = (edges, dev) => edgeTargets(Object.values(edges).filter(edge => (edge.type === 'dev') === dev))
     return {
-      importers: mapValues(read.importers, importer => ({ version: importer.version, dependencies: edgeTargets(importer.edges) })),
-      packages: mapValues(read.packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: edgeTargets(pkg.edges) })),
+      importers: mapValues(read.importers, importer => ({ version: importer.version, dependencies: edgeTargets(importer.edges),
+        ...devOnly(withDev, edgesOf(importer.edges, true), edgesOf(importer.edges, false)) })),
+      packages: mapValues(read.packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: edgeTargets(pkg.edges), ...devPackage(withDev, pkg) })),
     }
   },
 
   // pnpm 11's env document (config dependencies, package manager) is no part
   // of the project's graph; with `env` (a risk scan's page) its packages join
   // the project's, keyed `env:`.
-  async pnpm(text, _manifest, { env: withEnv = false } = {}) {
+  async pnpm(text, _manifest, { env: withEnv = false, dev: withDev = false } = {}) {
     const { parsePnpmLockfile } = await import('@preventive/lockfile/pnpm.js')
     const { lockfile, env } = parsePnpmLockfile(text)
     const read = {
       importers: mapValues(lockfile?.importers ?? {}, importer => ({
         dependencies: targets(importer.dependencies, importer.devDependencies, importer.optionalDependencies),
+        ...devOnly(withDev, targets(importer.devDependencies), targets(importer.dependencies, importer.optionalDependencies)),
       })),
       packages: mapValues(lockfile?.packages ?? {}, pkg => ({
-        name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies, pkg.optionalDependencies),
+        name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies, pkg.optionalDependencies), ...devPackage(withDev, pkg),
       })),
     }
     if (!withEnv || !env) return read
@@ -187,9 +212,9 @@ const READERS = {
 
   // Only the project's package.json says what it asks for; without one, or
   // with workspaces (whose package.json files aren't looked for), there are no importers.
-  async yarn(text, manifest, { yarnrc } = {}) {
+  async yarn(text, manifest, { yarnrc, dev: withDev = false } = {}) {
     // Yarn 2 and later write another format, which only the text tells apart.
-    if (/^__metadata:/mu.test(text)) return await yarn4(text, manifest, yarnrc)
+    if (/^__metadata:/mu.test(text)) return await yarn4(text, manifest, yarnrc, withDev)
     const { parseYarn1Lockfile } = await import('@preventive/lockfile/yarn1.js')
     const project = yarnProject(manifest)
     const { importers, packages } = parseYarn1Lockfile(text, { checkVersions: false, ...project && { manifests: { '.': project } } })
@@ -199,12 +224,14 @@ const READERS = {
     const nodeOf = target => target.startsWith('link:') ? target : keys.get(packages[target])
     return {
       importers: mapValues(importers ?? {}, importer => ({ version: project.version,
-        dependencies: targets(importer.dependencies, importer.devDependencies, importer.optionalDependencies).map(nodeOf) })),
+        dependencies: targets(importer.dependencies, importer.devDependencies, importer.optionalDependencies).map(nodeOf),
+        ...devOnly(withDev, targets(importer.devDependencies).map(nodeOf), targets(importer.dependencies, importer.optionalDependencies).map(nodeOf)) })),
       packages: Object.fromEntries([...keys].map(([pkg, key]) => [key, {
         // Yarn 1 names an alias, `my-q@npm:q@^1.5.1`, by its own name.
         name: /@npm:((?:@[^/@]+\/)?[^/@]+)/u.exec(pkg.patterns[0] ?? '')?.[1] ?? pkg.name,
         version: pkg.version,
         dependencies: targets(pkg.dependencies, pkg.optionalDependencies).map(nodeOf),
+        ...devPackage(withDev, pkg),
       }])),
     }
   },
@@ -340,8 +367,9 @@ const READERS = {
 }
 
 // `manifest` and `yarnrc` are the texts lockfileManifest and lockfileConfig
-// name; `env` adds pnpm's env document's packages.
-export async function readLockfile(format, text, { manifest, yarnrc, env = false } = {}) {
+// name; `env` adds pnpm's env document's packages; `dev` tells what only
+// devDependencies need (devOnly) of npm's, pnpm's and Yarn's.
+export async function readLockfile(format, text, { manifest, yarnrc, env = false, dev = false } = {}) {
   if (!Object.hasOwn(READERS, format)) throw new TypeError(`readLockfile: ${format} lockfiles are not read`)
-  return await READERS[format](text, manifest, { env, yarnrc })
+  return await READERS[format](text, manifest, { env, yarnrc, dev })
 }

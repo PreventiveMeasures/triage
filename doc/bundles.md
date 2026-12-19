@@ -328,6 +328,17 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
 Packages from git, files, or tarballs without an integrity are listed but not assessed.
 A package from another host is assessed as npm's package only when its lockfile integrity is npm's.
 
+An npm, pnpm or Yarn lockfile in a package's or advisory's **Used in** opens what depends on that version there, read at the commit scanned, its link on GitHub an arrow beside it.
+It draws the part of the lockfile its kind is about, named in its caption:
+
+- **Prod**: the chains an install without devDependencies takes, through neither a dependency only a project's or workspace's devDependencies ask for nor a package only they reach.
+  A Yarn 4 lockfile tells only its project's own devDependencies apart, as only that `package.json` is read; a Yarn 1 lockfile of workspaces tells none.
+- A [Stasis](#stasis) kind, such as **Runtime** or **Build**: the chains through the versions that kind's builds install from that lockfile, from the workspaces of their `stasis.config.json` files, else from any.
+  Where those builds install none of the versions from that lockfile, as where their configuration names a lockfile the scan didn't read, the chains are those through any version that kind installs.
+
+Where that part leads to no copy, such as malware only devDependencies need on Prod, all of its chains are drawn, with a note saying why.
+**All** and **Dev** draw all of them.
+
 ### Stasis
 
 Where a repository has `stasis.config.json` files at the commit read, in the team's directories or above them, the scan has each built as its [dependency review](./dependency-review.md) builds one.

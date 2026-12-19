@@ -147,6 +147,73 @@ test('a lockfile\'s chains: what depends on what from its project and workspaces
   assert.match(text(dialog.render()), /<p class="empty">This lockfile locks no such version\.<\/p>/u)
 })
 
+// Each node by what depends on it, as a graph's importedBy tells.
+const dependedOn = graph => [...graph.importedBy].map(([id, from]) => `${id} < ${[...from].toSorted().join(', ')}`).toSorted()
+
+test('a lockfile\'s production chains: none through what only devDependencies need, an importer\'s or a package only they reach; all where none is left', async () => {
+  const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
+  // jest only the project's devDependencies ask for; debug the tool's alone, though the project's dependencies too; old nothing does.
+  const read = { importers: { '.': { dependencies: ['link:packages/tool', 'debug@1.0.0', 'jest@1.0.0'], devDependencies: ['jest@1.0.0'] },
+    'packages/tool': { dependencies: ['debug@1.0.0', 'ms@2.0.0'], devDependencies: ['debug@1.0.0'] } },
+  packages: { 'debug@1.0.0': { name: 'debug', version: '1.0.0', dependencies: ['ms@2.0.0'] }, 'jest@1.0.0': { name: 'jest', version: '1.0.0', dependencies: ['ms@2.0.0'], dev: true },
+    'ms@2.0.0': { name: 'ms', version: '2.0.0' }, 'old@1.0.0': { name: 'old', version: '1.0.0', dependencies: ['ms@2.0.0'] } } }
+  const all = lockfileWhy(read, { name: 'ms', versions: ['2.0.0'] })
+  assert.deepEqual([dependedOn(all), all.partial], [['debug@1.0.0 < link:., link:packages/tool', 'jest@1.0.0 < link:.', 'link:. < ', 'link:packages/tool < link:.',
+    'ms@2.0.0 < debug@1.0.0, jest@1.0.0, link:packages/tool, old@1.0.0', 'old@1.0.0 < '], false], 'all of it, unasked')
+  const production = lockfileWhy(read, { name: 'ms', versions: ['2.0.0'], only: { production: true } })
+  assert.deepEqual([dependedOn(production), production.targets, production.partial], [['debug@1.0.0 < link:.', 'link:. < ', 'link:packages/tool < link:.',
+    'ms@2.0.0 < debug@1.0.0, link:packages/tool'], ['ms@2.0.0'], true])
+  const jest = lockfileWhy(read, { name: 'jest', only: { production: true } })
+  assert.deepEqual([dependedOn(jest), jest.partial], [['jest@1.0.0 < link:.', 'link:. < '], false], 'all of it where only devDependencies need it')
+  // npm 6's project without its package.json: only its packages tell.
+  const inferred = lockfileWhy({ importers: { '.': { dependencies: ['a', 'b'] } }, packages: { a: { name: 'a', version: '1.0.0', dependencies: ['ms'] },
+    b: { name: 'b', version: '1.0.0', dependencies: ['ms'], dev: true }, ms: { name: 'ms', version: '2.0.0' } } }, { name: 'ms', only: { production: true } })
+  assert.deepEqual(dependedOn(inferred), ['a < link:.', 'link:. < ', 'ms < a'])
+})
+
+test('a lockfile\'s chains of what a Stasis build installs: of those versions alone, from its configs\' directories, else any importer; all where they reach no copy', async () => {
+  const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
+  const read = { importers: { '.': { dependencies: ['link:apps/web', 'link:apps/server', 'jest@1.0.0'] }, 'apps/web': { dependencies: ['react@18.0.0'] },
+    'apps/server': { dependencies: ['react@18.0.0', 'express@4.0.0'] } },
+  packages: { 'react@18.0.0': { name: 'react', version: '18.0.0', dependencies: ['loose@1.0.0'] }, 'express@4.0.0': { name: 'express', version: '4.0.0', dependencies: ['loose@1.0.0'] },
+    'jest@1.0.0': { name: 'jest', version: '1.0.0', dependencies: ['loose@1.0.0'] }, 'loose@1.0.0': { name: 'loose', version: '1.0.0' } } }
+  const loose = (installed, from) => lockfileWhy(read, { name: 'loose', only: { installed: new Set(installed), from } })
+  const web = loose(['react@18.0.0', 'loose@1.0.0'], ['apps/web'])
+  assert.deepEqual([dependedOn(web), web.partial], [['link:apps/web < ', 'loose@1.0.0 < react@18.0.0', 'react@18.0.0 < link:apps/web'], true], 'apps/web\'s alone')
+  assert.equal(web.nodes.get('link:apps/web').root, true)
+  for (const from of [[], ['apps/gone']]) {
+    assert.deepEqual(dependedOn(loose(['react@18.0.0', 'loose@1.0.0'], from)), ['link:. < ', 'link:apps/server < link:.', 'link:apps/web < link:.',
+      'loose@1.0.0 < react@18.0.0', 'react@18.0.0 < link:apps/server, link:apps/web'], `from any importer: ${from}`)
+  }
+  assert.deepEqual(dependedOn(loose(['express@4.0.0', 'loose@1.0.0'], ['apps/web'])), ['link:. < ', 'link:apps/server < link:.', 'express@4.0.0 < link:apps/server',
+    'loose@1.0.0 < express@4.0.0'].toSorted(), 'from any importer where its directories\' reach none')
+  const none = loose(['loose@1.0.0'], ['apps/web'])
+  assert.deepEqual([none.partial, none.targets, none.nodes.size], [false, ['loose@1.0.0'], 7], 'all where none of what it installs leads to it')
+  // A yarn.lock of workspaces has no importers: what it installs, wherever from.
+  const yarn = lockfileWhy({ packages: read.packages }, { name: 'loose', only: { installed: new Set(['react@18.0.0', 'loose@1.0.0']), from: ['.'] } })
+  assert.deepEqual([dependedOn(yarn), yarn.partial], [['loose@1.0.0 < react@18.0.0', 'react@18.0.0 < '], true])
+})
+
+test('a lockfile\'s part is told after its installations, and why all is drawn where that part reaches no copy', async () => {
+  const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
+  const read = { importers: { '.': { dependencies: ['debug@1.0.0', 'jest@1.0.0'], devDependencies: ['jest@1.0.0'] } },
+    packages: { 'debug@1.0.0': { name: 'debug', version: '1.0.0', dependencies: ['ms@2.0.0'] }, 'jest@1.0.0': { name: 'jest', version: '1.0.0', dependencies: ['ms@2.1.3'], dev: true },
+      'ms@2.0.0': { name: 'ms', version: '2.0.0' }, 'ms@2.1.3': { name: 'ms', version: '2.1.3' } } }
+  const only = { production: true, label: 'Prod', whole: 'Only devDependencies need it in this lockfile, so all of its chains there are drawn.' }
+  const Dialog = customElements.get('why-dialog'), dialog = new Dialog()
+  const shown = (version, part = only) => {
+    const graph = lockfileWhy(read, { name: 'ms', versions: [version], only: part })
+    Object.assign(dialog, { _current: true, packageKey: 'ms', version, lockfile: 'org/one/package-lock.json', only: part, graph, layout: layoutWhy(graph) })
+    return text(dialog.render())
+  }
+  assert.match(shown('2.0.0'), /3 packages · Prod · org\/one\/package-lock\.json<\/span>/u)
+  assert.doesNotMatch(shown('2.0.0'), /class="note"/u)
+  const whole = shown('2.1.3')
+  assert.match(whole, /3 packages · org\/one\/package-lock\.json<\/span>/u, 'not told Prod\'s')
+  assert.match(whole, /<p class="note">Only devDependencies need it in this lockfile, so all of its chains there are drawn\.<\/p>/u)
+  assert.doesNotMatch(shown('2.1.3', null), /class="note"|Prod/u, 'nor any part unasked')
+})
+
 test('a lockfile read once its dialog closed is kept nowhere, as no observer of it would be let go', async t => {
   const Dialog = customElements.get('why-dialog'), dialog = new Dialog()
   t.mock.method(Object.getPrototypeOf(Dialog.prototype), 'connectedCallback', () => {})
