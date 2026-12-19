@@ -44,8 +44,13 @@ test('an issue on an advisory asks for dependencies, else deps; the prefilled fo
   // A configured name stays a label of its own, asked for once in the form.
   assert.deepEqual(issueLabelChoices(finding, 'deps, Dependencies, dependencies'), [['deepview'], ['security'], ['dependencies', 'deps'], ['deps'], ['Dependencies']])
   assert.deepEqual(newIssueLabels(finding, 'deps, Dependencies'), ['deepview', 'security', 'dependencies', 'deps'])
+  // @preventive/upstream's shape gives its link as `url` too.
+  const upstream = { advisory: { ecosystem: 'npm', name: 'x', source: 'osv', id: 'GHSA-aaaa-bbbb-cccc', ghsa: 'GHSA-aaaa-bbbb-cccc', url: ADVISORY, aliases: [] } }
+  assert.deepEqual(newIssueLabels(upstream, ''), ['deepview', 'dependencies', 'deps'])
+  assert.match(createIssueDraft(upstream).body, new RegExp(`^Advisory: ${ADVISORY}$`, 'mu'))
   // An advisory without a link opens on the source, and is no dependency issue.
-  for (const other of [{ advisory: { package: 'x' } }, { advisory: { url: 'javascript:alert(1)' } }, { file: 'node_modules/x/a.js' }, null]) {
+  for (const other of [{ advisory: { package: 'x' } }, { advisory: { url: 'javascript:alert(1)' } }, { file: 'node_modules/x/a.js' }, null,
+    { advisory: { ecosystem: 'npm', name: 'x', source: 'registry', id: 'npm:1234', aliases: [] } }]) {
     assert.deepEqual(issueLabelChoices(other, ''), [['deepview']])
     assert.deepEqual(newIssueLabels(other, ''), ['deepview'])
   }
