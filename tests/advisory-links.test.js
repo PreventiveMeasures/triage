@@ -1,10 +1,13 @@
-// Findings on one advisory, in reports on one repository and directory, are
-// linked as duplicates (common/advisory-links.js), on a team's board, a
-// report opened alone and a batch of reports, as a links document's are.
+// Findings on one advisory, on one repository and directory, are linked as
+// duplicates (common/advisory-links.js), on a team's board, a report opened
+// alone and a batch of reports, as a links document's are: each where its own
+// `repo` stamp says, else where its report is (common/finding-repo.js
+// stampedRepo).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { advisoryIds, advisoryLinks } from '../common/advisory-links.js'
+import { stampedRepo } from '../common/finding-repo.js'
 import { mergeLinkGroups } from '../server-managed/link-reports.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createSession } from '../server-managed/session.ts'
@@ -27,7 +30,26 @@ test('an advisory is known by its GHSA and its own id, a GHSA or CVE in any case
   for (const advisory of [null, undefined, 'GHSA-x', { id: '', ghsa: 7 }, { id: '  ' }]) assert.deepEqual(advisoryIds(advisory), [], JSON.stringify(advisory))
 })
 
-test('findings on one advisory are linked across reports and shapes, by the report\'s repository and directory', () => {
+test('a finding, or a dependencies row, is where its own stamp says, but where it names the advised package\'s repository', () => {
+  const report = { github: 'https://github.com/Acme/App', directory: './pkg/' }
+  const at = (repo, entry = deepview('f')) => stampedRepo({ ...entry, ...repo === undefined ? {} : { repo } }, report)
+  assert.deepEqual(at(undefined), { github: 'Acme/App', directory: 'pkg' })
+  assert.deepEqual(at({ github: 'acme/web', directory: './apps/site/' }), { github: 'acme/web', directory: 'apps/site' })
+  assert.deepEqual(at({ github: 'acme/web', directory: '' }), { github: 'acme/web', directory: '' })
+  assert.deepEqual(at({ directory: 'web' }), { github: 'Acme/App', directory: 'web' }, 'a directory alone is in the report\'s repository')
+  assert.deepEqual(at({ github: 'acme/app' }), { github: 'acme/app', directory: 'pkg' }, 'the report\'s repository alone, at its directory')
+  assert.deepEqual(at({ github: 'acme/web' }), { github: 'acme/web', directory: '' }, 'another alone, at its root')
+  for (const repo of [{ github: 'lodash/lodash', directory: 'src' }, { github: 'https://github.com/lodash/lodash.git' }]) {
+    assert.deepEqual(at(repo), { github: 'Acme/App', directory: 'pkg' }, `the dependency's own: ${JSON.stringify(repo)}`)
+    assert.deepEqual(at(repo, { advisory: { ecosystem: 'npm', name: 'lodash', id: GHSA }, reachable: false }), { github: 'Acme/App', directory: 'pkg' }, 'a dependencies row\'s too')
+  }
+  assert.deepEqual(at({ github: 'https://gitlab.com/acme/web' }), { github: null, directory: '' }, 'one GitHub doesn\'t read is on none')
+  for (const repo of [null, 'acme/web', [], {}]) assert.deepEqual(at(repo), { github: 'Acme/App', directory: 'pkg' }, JSON.stringify(repo))
+  assert.deepEqual(stampedRepo({ repo: { github: 'acme/web' } }, undefined), { github: 'acme/web', directory: '' }, 'a report on none')
+  assert.deepEqual(stampedRepo({}, { github: null, directory: '' }), { github: null, directory: '' })
+})
+
+test('findings on one advisory are linked across reports and shapes, where each is', () => {
   const links = advisoryLinks([
     { data: { findings: [upstream('a'), { id: 'plain', file: 'src/a.js' }] }, repo: app },
     // The same repository however named, its root however written, a finding's
@@ -39,6 +61,14 @@ test('findings on one advisory are linked across reports and shapes, by the repo
   assert.deepEqual(advisoryLinks([{ data: { findings: [upstream('one'), upstream('again')] }, repo: app }]), [['one', 'again']], 'one report\'s duplicates too')
   assert.deepEqual(advisoryLinks([{ data: { findings: [upstream('web')] }, repo: { github: 'acme/app', directory: 'web/' } },
     { data: { groups: [[deepview('web-too')]] }, repo: { github: 'acme/app', directory: './web' } }]), [['web', 'web-too']])
+  // A finding stamped with another repository or directory is there, and
+  // linked there; one of a report on none, by its stamp alone.
+  assert.deepEqual(advisoryLinks([
+    { data: { findings: [upstream('root'), { ...upstream('site'), repo: { github: 'acme/web', directory: 'apps/site' } }, { ...upstream('dir'), repo: { directory: 'web' } }] }, repo: app },
+    { data: { findings: [upstream('site-too')] }, repo: { github: 'acme/web', directory: 'apps/site' } },
+    { data: { findings: [upstream('dir-too')] }, repo: { github: 'acme/app', directory: 'web' } },
+    { data: { findings: [{ ...deepview('unassigned'), repo: { github: 'acme/app', directory: '' } }] }, repo: { github: null, directory: '' } },
+  ]).map(ids => ids.toSorted()).toSorted(), [['dir', 'dir-too'], ['root', 'unassigned'], ['site', 'site-too']])
 })
 
 test('findings of another repository, directory or package, or of a report on none, are not linked', () => {
@@ -51,6 +81,7 @@ test('findings of another repository, directory or package, or of a report on no
     { data: { findings: [upstream('other-ecosystem', { ecosystem: 'cargo' })] }, repo: app },
     { data: { findings: [upstream('other-advisory', { id: 'GHSA-29mw-wpgm-hmr9', ghsa: 'GHSA-29mw-wpgm-hmr9' })] }, repo: app },
     { data: { findings: [upstream('unassigned')] }, repo: { github: null, directory: '' } },
+    { data: { findings: [{ ...upstream('gitlab'), repo: { github: 'https://gitlab.com/acme/app' } }] }, repo: app },
     { data: { findings: [upstream('unnamed')] }, repo: undefined },
     { data: { findings: [upstream(''), { ...upstream('x'), id: undefined }, { id: 'no-advisory', file: 'node_modules/lodash/index.js' }] }, repo: app },
     { data: { source: 'links', findings: [], links: [['a', 'other-repo']] }, repo: app },
@@ -112,19 +143,25 @@ async function fixture(t) {
 
 test('a team\'s board, a report alone and a batch of reports link findings on one advisory, as each reader sees them', async t => {
   const h = await fixture(t)
-  await h.seed('first', { source: 'deepview', findings: [upstream('a'), upstream('a-again'), { id: 'plain', file: 'src/app.js' }] })
+  // One stamped with another of the team's repositories is linked there; one
+  // stamped with a stray one (common/finding-repo.js isStrayRepo), which no
+  // reader is sent, where its report is.
+  const stray = { ...upstream('stray'), package: { npm: { name: 'lodash', version: '4.17.11' } }, repo: { github: 'pillarjs/other' } }
+  await h.seed('first', { source: 'deepview', findings: [upstream('a'), upstream('a-again'), stray, { ...deepview('stamped'), repo: { github: 'acme/other' } }, { id: 'plain', file: 'src/app.js' }] })
   await h.seed('second', { source: 'deepview', findings: [deepview('b')] })
   await h.seed('elsewhere', { source: 'deepview', findings: [deepview('other-repo')] }, 2)
+  const sorted = links => links?.map(ids => ids.toSorted()).toSorted()
 
-  assert.deepEqual((await h.request('/api/teams/broad/reports', 'triage')).links, [['a', 'a-again', 'b']])
+  assert.deepEqual(sorted((await h.request('/api/teams/broad/reports', 'triage')).links), [['a', 'a-again', 'b', 'stray'], ['other-repo', 'stamped']])
   // Dependency findings are left out for a reader without dependency access,
-  // and so are their links.
+  // and so are their links: one stamped with a repository of ours is shown
+  // (common/managed/report-filter.ts), but not the one it is linked to.
   const noDeps = await h.request('/api/teams/no-deps/reports', 'triage')
-  assert.deepEqual(noDeps.reports.flatMap(report => report.data.findings.map(f => f.id)), ['plain'])
+  assert.deepEqual(noDeps.reports.flatMap(report => report.data.findings.map(f => f.id)), ['stamped', 'plain'])
   assert.equal(Object.hasOwn(noDeps, 'links'), false)
 
-  assert.deepEqual((await h.request('/api/reports/first', 'admin', { accept: 'application/json' })).links, [['a', 'a-again']])
+  assert.deepEqual(sorted((await h.request('/api/reports/first', 'admin', { accept: 'application/json' })).links), [['a', 'a-again', 'stray']])
   assert.equal(Object.hasOwn(await h.request('/api/reports/second', 'admin', { accept: 'application/json' }), 'links'), false)
   const batch = await h.request('/api/reports/query', 'admin', { method: 'POST', body: { ids: ['first', 'second', 'elsewhere'] } })
-  assert.deepEqual(batch.links, [['a', 'a-again', 'b']])
+  assert.deepEqual(sorted(batch.links), [['a', 'a-again', 'b', 'stray'], ['other-repo', 'stamped']])
 })

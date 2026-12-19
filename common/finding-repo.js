@@ -1,4 +1,4 @@
-import { reportRepoGithub } from '@preventive/report'
+import { repoDirectory, reportRepoGithub } from '@preventive/report'
 import { sameRepoSlug } from './repo-commit.js'
 
 // The package a finding's advisory is on, in either shape a report gives it:
@@ -25,6 +25,25 @@ export function ignoresOwnRepo(finding, reportRepo) {
   if (name !== advised.split('/').at(-1).toLowerCase()) return false
   const ours = typeof reportRepo === 'string' && reportRepo !== '' ? reportRepoGithub({ repo: { github: reportRepo } }) ?? reportRepo : ''
   return !sameRepoSlug(slug, ours)
+}
+
+// The repository and directory a finding, or a report's `dependencies` row,
+// is on: its own `repo` stamp over the report's (`reportRepo`, `{ github,
+// directory }`), but one naming the advised package's own repository
+// (ignoresOwnRepo), which is the dependency's. A stamp of a directory alone is
+// in the report's repository; of a repository alone, at the report's directory
+// where it is the report's, else at its root. `github` is null where neither
+// names one GitHub reads, or the stamp names one elsewhere (GitLab's).
+export function stampedRepo(entry, reportRepo) {
+  const report = { github: reportRepoGithub({ repo: { github: reportRepo?.github } }), directory: repoDirectory(reportRepo) }
+  const own = entry?.repo
+  if (!own || typeof own !== 'object' || Array.isArray(own)) return report
+  const named = typeof own.github === 'string' && own.github.trim() !== ''
+  if (named && ignoresOwnRepo(entry, report.github ?? '')) return report
+  const directory = typeof own.directory === 'string' ? repoDirectory(own) : null
+  if (!named) return directory === null ? report : { github: report.github, directory }
+  const github = reportRepoGithub({ repo: { github: own.github } })
+  return { github, directory: directory ?? (github && sameRepoSlug(github, report.github) ? report.directory : '') }
 }
 
 // The finding as the app reads it: without that `repo`, marked `_repoIgnored`.

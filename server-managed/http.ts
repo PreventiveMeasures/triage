@@ -4038,12 +4038,12 @@ async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps:
     const { data } = readManagedReport(bytes.toString('utf8'), access.filename)
     if (data == null) { sendJson(res, 422, { error: 'unreadable-report' }); return }
     // Its findings on one advisory linked too (common/advisory-links.js), once
-    // their IDs are filled in.
+    // their IDs are filled in, each where the reader will see it.
     const advised = advisoryLinker(), ids = await reportIds(data)
-    advised.add(data, access.repo)
+    const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github]), shown = withoutStrayRepos(data, ours)
+    advised.add(shown, access.repo)
     const links = mergeLinkGroups([...snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advised.links()], ids)
-    const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github])
-    envelope = { data: withoutStrayRepos(data, ours), repo: access.repo, ...(links.length > 0 ? { links } : {}) }
+    envelope = { data: shown, repo: access.repo, ...(links.length > 0 ? { links } : {}) }
   }
   // Link decryption and finding-ID backfill can outlast access or link changes.
   const current = await deps.db.getReportAccessSnapshot(s.session.id, Date.now(), [id])
