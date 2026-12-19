@@ -7,6 +7,7 @@ import { backfillFindingIds, reportEntries, stampSecurityGroups } from '@prevent
 import { managedFindingSourcePaths, readManagedReport } from '../common/managed/report-content.ts'
 import { filterReportData, projectFinding } from '../common/managed/report-filter.ts'
 import { revalidationLinks, securityLinks } from '../common/security-links.js'
+import { advisoryLinks } from '../common/advisory-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
@@ -17,7 +18,7 @@ import type { TeamWorkspaceSummary } from './team-app.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
-import { ourRepoSlugs } from '../common/finding-repo.js'
+import { ourRepoSlugs, withoutStrayRepos } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
 // `confirmedDefault` where a manager switched the report to open on Confirmed;
@@ -160,7 +161,14 @@ async function readWorkspaceReports(store: BlobStore, snapshot: TeamReportAccess
 async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<EncodedWorkspace & { visible: Visibility }> {
   if (snapshot.reports.length > MAX_REPORT_QUERY_COUNT || snapshot.reports.reduce((n, r) => n + r.byteSize, 0) > MAX_REPORT_QUERY_BYTES) throw new TeamReportsError(413, 'batch-too-large')
   const reports = await readWorkspaceReports(store, snapshot)
-  const globalLinks = snapshot.linkRevision ? await db.getEnabledLinkGroups(snapshot.linkRevision) : []
+  // A finding's `repo` none of the team's (common/finding-repo.js
+  // isStrayRepo) is removed before anything reads it.
+  const oursOf = (index: number) => ourRepoSlugs([...snapshot.repositories.map(repo => repo.github), snapshot.reports[index]!.repo.github])
+  // Findings on one advisory on one repository and directory are linked as
+  // the deduplication reports link them (common/advisory-links.js), each where
+  // the reader will see it.
+  const globalLinks = [...snapshot.linkRevision ? await db.getEnabledLinkGroups(snapshot.linkRevision) : [],
+    ...advisoryLinks(reports.map((report, index) => ({ data: withoutStrayRepos(report.data, oursOf(index)), repo: report.repo })))]
   const groups = reports.flatMap(report => groupsOf(report.data).map(group => group.map(f => projectFinding(f, report.data as Finding)!)))
   // Unknown IDs can connect known findings. App findings link to the inputs
   // they revalidated in other reports, as the App view counts them.
@@ -171,10 +179,7 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
   const allIds = new Set<string>(), visible: Visibility['reports'] = new Map()
   for (let i = 0; i < reports.length; i++) {
     const access = snapshot.reports[i]!, report = reports[i]!
-    // A finding's `repo` none of the team's (common/finding-repo.js
-    // isStrayRepo) is removed before anything reads it.
-    const ours = ourRepoSlugs([...snapshot.repositories.map(repo => repo.github), access.repo.github])
-    report.data = filterReportData(report.data, access.permissions, access.repo, securityIds, ours)
+    report.data = filterReportData(report.data, access.permissions, access.repo, securityIds, oursOf(i))
     if (report.data && typeof report.data === 'object' && ('think' in report.data || 'reportRepo' in report.data)) {
       const { think: _think, reportRepo: _reportRepo, ...data } = report.data as Finding
       report.data = data
