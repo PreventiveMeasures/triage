@@ -33,11 +33,11 @@ const rowOf = ([name, value]) => {
 }
 
 // A finding's tooltip as text and as markup; `about` has code in backticks, and
-// `rows` are `[label, value]`, a label a value too (a file's path as code).
+// `rows` are `[label, value]`, a label a value too (a file's path as code). No chip without a `severity`.
 export function findingTip({ label, severity, about = null, rows = [], note = null }) {
-  const said = SEVERITY_SAID[severity] ?? severity
-  const text = [`${label} · ${said}`, about?.replaceAll('`', ''), ...rows.map(([name, value]) => `${textOf(name)}: ${textOf(value)}`), note].filter(Boolean).join('\n')
-  const tip = html`<div class="advisory-tip">${tipHead([label], [{ level: CHIP_LEVELS.has(severity) ? severity : 'unrated', said }])}
+  const said = severity ? SEVERITY_SAID[severity] ?? severity : null
+  const text = [said ? `${label} · ${said}` : label, about?.replaceAll('`', ''), ...rows.map(([name, value]) => `${textOf(name)}: ${textOf(value)}`), note].filter(Boolean).join('\n')
+  const tip = html`<div class="advisory-tip">${tipHead([label], said ? [{ level: CHIP_LEVELS.has(severity) ? severity : 'unrated', said }] : [])}
     ${about ? html`<div class="advisory-tip-title">${described(about)}</div>` : nothing}
     ${rows.length > 0 ? html`<div class="advisory-tip-rows">${rows.map(rowOf)}</div>` : nothing}
     ${note ? html`<div class="advisory-tip-note">${note}</div>` : nothing}</div>`

@@ -353,7 +353,7 @@ On the Advisories tab, they tell what they found of an advisory where it is used
 - A report is on its repository and directory; a finding or a `dependencies` row is where its own `repo` stamp says, as for [findings linked on one advisory](./reports.md#deduplication-reports).
   A directory's lockfiles are those a `stasis.config.json` there names, else the nearest at or above it, else those under it.
 - An advisory is the one of its GHSA, its `id` or one of its aliases, in any case, of its npm package where the report names one.
-- A finding on the advisory (its own `advisory`), or the finding a `dependencies` row on it names (`finding`), proves it reached there, on every kind: its report's mark after the place, the one the sidebar shows by the report, opens the finding in place, as the board's kanban view opens a card.
+- A finding on the advisory (its own `advisory`), or the finding a `dependencies` row on it names (`finding`), proves it reached there, on every kind: its report's mark after the place, the one the sidebar shows by the report, opens the finding in place, as the board's kanban view opens a card; its tooltip gives the finding's id, severity, title, report and file.
 - On Stasis's kinds alone, a row that says it isn't reached (`reachable: false`), triggered (`triggerable: false`) or of consequence (`significant: false`) crosses the place out, as a dismissed Dependabot alert does.
   Its tooltip says which, the report, and the row's `title`, `severity`, `description` and `verdict`.
   Only Stasis builds' bundles are analyzed, not the repository's code, so other kinds leave verdicts out.
