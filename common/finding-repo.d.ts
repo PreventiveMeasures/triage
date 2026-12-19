@@ -1,3 +1,4 @@
+export function advisedPackage(finding: unknown): { ecosystem: string; name: string } | null
 export function ignoresOwnRepo(finding: unknown, reportRepo: unknown): boolean
 export function dropForeignRepo<T>(finding: T, reportRepo: unknown): T
 export function isStrayRepo(finding: unknown, ours: ReadonlySet<string>): boolean

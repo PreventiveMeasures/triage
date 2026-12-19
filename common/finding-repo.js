@@ -4,7 +4,7 @@ import { sameRepoSlug } from './repo-commit.js'
 // The package a finding's advisory is on, in either shape a report gives it:
 // `{ ghsa, url, package, ... }`, an npm package's, or @preventive/upstream's
 // `{ ecosystem, name, source, id, ... }`. Null for a finding on none.
-function advisedPackage(finding) {
+export function advisedPackage(finding) {
   const advisory = finding?.advisory
   if (typeof advisory?.package === 'string' && advisory.package !== '') return { ecosystem: 'npm', name: advisory.package }
   if (typeof advisory?.name === 'string' && advisory.name !== '' && typeof advisory.ecosystem === 'string') return { ecosystem: advisory.ecosystem, name: advisory.name }

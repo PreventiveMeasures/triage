@@ -1,6 +1,7 @@
 // HTTP router for the managed auth server. There is no api/sync here: a managed
 // server doesn't speak the e2e sync protocol yet.
 import { mergeLinkGroups } from './link-reports.ts'
+import { advisoryLinker } from '../common/advisory-links.js'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
@@ -4036,7 +4037,11 @@ async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps:
   if (metadata) {
     const { data } = readManagedReport(bytes.toString('utf8'), access.filename)
     if (data == null) { sendJson(res, 422, { error: 'unreadable-report' }); return }
-    const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], await reportIds(data))
+    // Its findings on one advisory linked too (common/advisory-links.js), once
+    // their IDs are filled in.
+    const advised = advisoryLinker(), ids = await reportIds(data)
+    advised.add(data, access.repo)
+    const links = mergeLinkGroups([...snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advised.links()], ids)
     const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github])
     envelope = { data: withoutStrayRepos(data, ours), repo: access.repo, ...(links.length > 0 ? { links } : {}) }
   }
@@ -4085,6 +4090,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   // after processing. Check actual bytes too if storage and metadata disagree.
   const parts = [Buffer.from('{"reports":[')]
   const findingIds = new Set<string>()
+  // Findings on one advisory in reports on one repository and directory, as
+  // each reader sees them (common/advisory-links.js).
+  const advised = advisoryLinker()
   let inputBytes = 0, outputBytes = parts[0]!.length + 2
   let next = 0, stopped = false
   let inFlightBytes = 0
@@ -4116,7 +4124,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
           if (!data) return fail(422, 'unreadable-report')
           for (const findingId of await reportIds(data)) findingIds.add(findingId)
           const ours = ourRepoSlugs([...selected, access.repo.github])
-          const part = Buffer.from(`${index > 0 ? ',' : ''}${JSON.stringify({ id, data: filterReportData(data, access.permissions, access.repo, undefined, ours), repo: access.repo })}`)
+          const filtered = filterReportData(data, access.permissions, access.repo, undefined, ours)
+          advised.add(filtered, access.repo)
+          const part = Buffer.from(`${index > 0 ? ',' : ''}${JSON.stringify({ id, data: filtered, repo: access.repo })}`)
           outputBytes += part.length
           if (outputBytes > MAX_REPORT_QUERY_BYTES) return fail(413, 'batch-too-large')
           // Completion order may differ from the requested report order.
@@ -4140,7 +4150,7 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
     if (result.status === 'rejected') throw result.reason
     if (result.value) { sendJson(res, result.value.status, { error: result.value.error }); return }
   }
-  const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], findingIds)
+  const links = mergeLinkGroups([...snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advised.links()], findingIds)
   // Access to an earlier report may change while a later blob is fetched.
   // Reject the whole answer if any content/access/assignment snapshot changed.
   const current = await deps.db.getReportAccessSnapshot(s.session.id, Date.now(), ids)

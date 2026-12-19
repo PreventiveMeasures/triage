@@ -7,6 +7,7 @@ import { backfillFindingIds, reportEntries, stampSecurityGroups } from '@prevent
 import { managedFindingSourcePaths, readManagedReport } from '../common/managed/report-content.ts'
 import { filterReportData, projectFinding } from '../common/managed/report-filter.ts'
 import { revalidationLinks, securityLinks } from '../common/security-links.js'
+import { advisoryLinks } from '../common/advisory-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
@@ -160,7 +161,9 @@ async function readWorkspaceReports(store: BlobStore, snapshot: TeamReportAccess
 async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<EncodedWorkspace & { visible: Visibility }> {
   if (snapshot.reports.length > MAX_REPORT_QUERY_COUNT || snapshot.reports.reduce((n, r) => n + r.byteSize, 0) > MAX_REPORT_QUERY_BYTES) throw new TeamReportsError(413, 'batch-too-large')
   const reports = await readWorkspaceReports(store, snapshot)
-  const globalLinks = snapshot.linkRevision ? await db.getEnabledLinkGroups(snapshot.linkRevision) : []
+  // Findings on one advisory in reports on one repository and directory are
+  // linked as the deduplication reports link them (common/advisory-links.js).
+  const globalLinks = [...snapshot.linkRevision ? await db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advisoryLinks(reports)]
   const groups = reports.flatMap(report => groupsOf(report.data).map(group => group.map(f => projectFinding(f, report.data as Finding)!)))
   // Unknown IDs can connect known findings. App findings link to the inputs
   // they revalidated in other reports, as the App view counts them.
