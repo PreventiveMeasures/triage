@@ -253,7 +253,7 @@ test('a bundle\'s dependencies held to the lockfile installing it at its commit:
   assert.deepEqual(validation.packages.map(pkg => [pkg.name, pkg.status, pkg.reason ?? null]), [['gone', 'invalid', 'not-locked'], ['left', 'invalid', null],
     ['org/php', 'unverified', 'unsupported'], ['ms', 'valid', null]])
   assert.deepEqual(validation.packages.find(pkg => pkg.name === 'ms').patch, { hash: sha256(MS_PATCH), path: 'patches/ms@2.1.3.patch', from: 'bundle', verified: true, applied: true })
-  assert.ok(asked.includes('registry.npmjs.org/ms/-/ms-2.1.3.tgz') && !asked.includes('registry.npmjs.org/ms/2.1.3'), 'its tarball fetched with the integrity locked')
+  assert.ok(asked.includes('registry.npmjs.org/ms/2.1.3') && asked.includes('registry.npmjs.org/ms/-/ms-2.1.3.tgz'), 'the integrity locked held to the registry\'s, then its tarball fetched with it')
   assert.ok(!asked.some(path => path.startsWith('registry.npmjs.org/gone')), 'gone, locked by none, never fetched')
 })
 
