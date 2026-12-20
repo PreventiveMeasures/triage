@@ -78,6 +78,16 @@ async function sealBody(options, send) {
   return { ...options, headers, body: await sealUpload(options.body, Uint8Array.fromBase64(key, { alphabet: 'base64url' }), options.signal) }
 }
 
+// A request asking to be sealed is never sent unsealed. A key refusal below 500
+// stands; any other failure answers 503 'unavailable', so a caller can tell
+// nothing was written where a lost request would leave it unknown.
+async function sendSealed(url, { seal: _seal, ...options }, send) {
+  const sealed = await sealBody({ ...options, body: new Blob([options.body]) }, send)
+    .catch(error => { if (error?.name === 'AbortError') throw error })
+  if (sealed && !(sealed instanceof Response)) return await send(url, sealed)
+  return sealed?.status < 500 ? sealed : Response.json({ error: 'unavailable' }, { status: 503 })
+}
+
 // Large files are checked against the advertised limit before sealing. Each
 // request is small enough for a function ingress; capability negotiation keeps
 // local servers and older deployments on their existing raw upload API.
@@ -177,6 +187,7 @@ export async function managedFetch(url, options) {
     return response
   }
   if (options?.method === 'POST' && UPLOAD_PATHS.has(url) && options.body instanceof Blob) return await uploadFile(url, options, send)
+  if (options?.seal) return await sendSealed(url, options, send)
   return await send(url, options)
 }
 

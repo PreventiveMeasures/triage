@@ -37,7 +37,8 @@ The private key stays on the server, so the proxy sees only public keys and ciph
 The server rejects altered bodies, bodies sealed for another session, and content over the upload limit once decompressed.
 Unsealed uploads are still accepted, so scripts keep working.
 This protects against a proxy that observes traffic, not one that alters the page's JavaScript or swaps the public key.
-Downloads and JSON requests, such as triage and comments, are not sealed.
+GitHub issue drafts are sealed the same way: they often quote code and reproductions, which a web application firewall in front of the server, such as Cloudflare's, can take for an attack and block.
+Downloads and other JSON requests, such as triage and comments, are not sealed.
 
 ## Repositories and aliases
 

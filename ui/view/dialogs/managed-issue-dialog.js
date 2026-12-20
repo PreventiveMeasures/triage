@@ -10,6 +10,7 @@ const ERRORS = {
   'github-issue-forbidden': 'GitHub did not permit issue creation. Check your repository access and authorization.',
   'github-create-uncertain': 'GitHub may have created this issue. Check the repository before trying again.',
   'github-create-failed': 'GitHub could not create the issue. Check the title and description before trying again.',
+  'unavailable': 'The server is unavailable. Try again shortly.',
   'unauthenticated': 'Your session expired. Sign in again before creating an issue.',
   'workspace-changed': 'Your workspace access changed. Reopen the finding before creating an issue.',
   'bad-issue-repository': 'The finding’s repository changed. Reopen the finding before creating an issue.',
