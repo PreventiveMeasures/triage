@@ -1,6 +1,7 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import '../ui/managed/repository-risk.js'
 import { fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, reportProofs } from '../ui/managed/repository-risk-reports.js'
 import { managedReportRows } from '../client/managed/workspace.js'
@@ -131,7 +132,7 @@ test('the reports\' findings are told where an advisory is used, on every kind, 
   assert.match(templateText(page.render()), /<p class="risk-reports" role="status">[^]*?<span class="risk-pending">Reading reports…<\/span><\/p>/u, 'said while being read')
   page._reports.proofs = reportProofs([deps])
   page._changed()
-  const rowOf = (text, name) => text.split('<tr>').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
+  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
   page._kind = 'production'
   let text = templateText(page.render())
   assert.doesNotMatch(text, /risk-reports/u, 'nothing said once read')
@@ -182,4 +183,30 @@ test('of several places, how many a verdict rules out and a report found it in a
   ]) }
   page._changed()
   assert.match(templateText(page.render()), /<summary>3 lockfiles, 2 ruled out, 1 with findings<\/summary>/u)
+})
+
+test('an advisory its verdicts cross out wherever it is used is muted once the reports are read, and hidden while asked', async t => {
+  t.mock.method(globalThis, 'fetch', (url, init) => Promise.resolve(Response.json(String(url) === '/api/admin/reports'
+    ? { reports: [{ id: 'muting', filename: 'deps.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 3 }] }
+    : { reports: JSON.parse(init.body).ids.map(id => ({ id, data: deps.data, repo: ONE })) })))
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis' })
+  for (const line of scan) page._apply(line)
+  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
+  page._readReports()
+  assert.doesNotMatch(templateText(page.render()), /is-muted|risk-switch/u, 'none till the reports are read')
+  while (!page._reports.proofs) await setImmediate()
+  let text = templateText(page.render())
+  assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
+  assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: not muted')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Hide crossed out<span class="n">1<\/span><\/label>/u)
+  page._hideCrossed = true
+  text = templateText(page.render())
+  assert.equal(rowOf(text, 'lodash'), '')
+  assert.match(rowOf(text, 'qs'), /^class=>/u)
+  assert.match(text, /<span class="result-count">1 of 2 advisories<\/span>/u)
+  page._kind = 'production'
+  text = templateText(page.render())
+  assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?<span class="n">0<\/span>/u, 'kept while on')
 })

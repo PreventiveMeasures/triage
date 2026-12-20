@@ -149,6 +149,48 @@
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
 .risk-results-head .risk-tabs { margin-bottom: 0; }
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
+/* As scan's .switch: a track, a check box where a theme shows those (--switch-*). */
+.risk-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--muted);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+.risk-switch input {
+  position: var(--switch-input-position, absolute);
+  width: var(--switch-input-size, 1px);
+  height: var(--switch-input-size, 1px);
+  margin: 0;
+  opacity: var(--switch-input-opacity, 0);
+  accent-color: var(--accent);
+}
+.risk-switch-track {
+  display: var(--switch-track-display, block);
+  position: relative;
+  width: 2rem;
+  height: 1.1rem;
+  border-radius: var(--ui-radius, 999px);
+  background: var(--surface-active);
+  transition: background .12s;
+}
+.risk-switch-track::after {
+  content: '';
+  position: absolute;
+  top: .15rem;
+  left: .15rem;
+  width: .8rem;
+  height: .8rem;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform .12s, background .12s;
+}
+.risk-switch input:checked + .risk-switch-track { background: rgb(from var(--accent) r g b / .4); }
+.risk-switch input:checked + .risk-switch-track::after { transform: translateX(.9rem); background: var(--accent); }
+.risk-switch input:focus-visible + .risk-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.risk-switch .n { align-self: flex-start; margin: -1px 0 0 -.3rem; font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600; }
 /* The shadow root has no link colors of its own: links take the accent, a
    package's name the text's, never the browser's visited color. */
 a { color: var(--accent); text-decoration: none; }
@@ -176,6 +218,8 @@ a:hover { text-decoration: underline; }
 .risk-used.is-dismissed, .risk-used.is-dismissed:visited { color: var(--muted); }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
+/* An advisory crossed out everywhere it's used. */
+.risk-advisories tr.is-muted > td { opacity: .55; }
 .risk-name:hover .risk-icon { color: inherit; }
 /* A report's findings on the advisory there, after its place, centered on its line. */
 .risk-used-line { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; }

@@ -385,6 +385,11 @@ const findingRefs = findings => html`<span class="risk-proofs">${findings.map(({
     data-tooltip=${text} .tooltipContent=${tip} .findingPreview=${{ report, id: finding.id }}>${icon(mark)}</button>`
 })}</span>`
 
+// Why a place is crossed out: its alert dismissed, a report's verdict ruling the advisory out there.
+const crossedWhy = (alert, proof) => [alert?.dismissed && 'dismissed', proof?.verdict && VERDICTS[proof.verdict.proven].toLowerCase()].filter(Boolean)
+// An npm advisory row each of whose places is crossed out (an action's never is).
+const crossedOut = (row, proofs) => row.usedIn.size > 0 && [...row.usedIn].every(used => crossedWhy(row.alerts?.get(used), proofs?.(used)).length > 0)
+
 // A lockfile's link on GitHub, or its Dependabot alert's; an npm, pnpm or Yarn one opens what depends on
 // `chains(used)` (`[name, versions, only]`, only's chainsOnly), its link beside it. `via`: used through another (the Actions tab's).
 // `proof` (proofsOf): its findings follow it; its verdict crosses it out as a dismissal does.
@@ -397,7 +402,7 @@ function lockfileLink(used, links, alerts, chains, owner, proof) {
   const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
   const said = [alerted && { text: alertSaid(alerted), tip: saidLine(alertTip(alerted), chainable ? DEPENDABOT_ICON_SVG : null) }, ruled && verdictSaid(ruled)].filter(Boolean)
   const place = placeIn(shown, used, alerted && !chainable ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG, said)
-  const why = [alerted?.dismissed && 'dismissed', ruled && VERDICTS[ruled.proven].toLowerCase()].filter(Boolean)
+  const why = crossedWhy(alerted, proof)
   const crossed = why.length > 0 ? ' is-dismissed' : ''
   const dismissed = why.length > 0 ? html`<span class="sr-only"> (${why.join(', ')})</span>` : nothing
   // Its findings' chips on one line with it, centered alike.
@@ -485,7 +490,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
-    _filesOpen: { state: true }, _filesShown: { state: true } }
+    _filesOpen: { state: true }, _filesShown: { state: true }, _hideCrossed: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
 
   constructor() {
@@ -494,7 +499,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
     // wires the tooltips (`installTooltips`), which this bundle can't.
     Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
-      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
+      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _hideCrossed: false })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -647,7 +652,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     void fetchRiskReports(new Set(ids), controller.signal).then(list => (reading.proofs = reportProofs(list)), err => { reading.error = err?.message ?? String(err) })
       .finally(() => {
         if (this._reports !== reading) return
+        // And the rows they cross out (_crossedRows).
         this._steady.delete('proofs')
+        this._changed(true)
         this._draw(true)
       })
   }
@@ -1245,6 +1252,18 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), true)
   }
 
+  // What reports tell of an npm advisory row by place (proofsOf), verdicts on Stasis's kinds alone.
+  _rowProofs(row, kind) {
+    const index = this._proofs()
+    return index && row.kind !== 'action' ? proofsOf(index, row, isStasisKind(kind)) : null
+  }
+
+  // The shown kind's rows crossed out wholly (crossedOut).
+  _crossedRows() {
+    const kind = this._kindShown()
+    return this._derived(`crossed\0${kind}`, () => new Set(this._advisoryKinds()[kind].filter(row => crossedOut(row, this._rowProofs(row, kind)))))
+  }
+
   // Buttons of `kinds` ({ kind: label }), each counted, `value` pressed.
   _kindToggle(name, kinds, counts, value, choose) {
     return html`<div class="risk-scope" role="group" aria-label=${name}>${Object.entries(kinds).map(([kind, label]) => html`<button type="button"
@@ -1591,23 +1610,27 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advisoryTable() {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
-    const rows = this._advisoryRows()
+    const crossed = this._crossedRows(), listed = this._advisoryRows()
+    const rows = this._hideCrossed ? listed.filter(row => !crossed.has(row)) : listed
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []].filter(lockfile => lockfile.advisoriesError)
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown(), reach = this._stasisReach()
-    const index = this._proofs(), verdicts = isStasisKind(kind)
     const versions = isStasisKind(kind) ? `the versions ${STASIS_INSTALLS[kind]}`
       : { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need' }[kind]
     const none = kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
       : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
+        crossed.size > 0 || this._hideCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._hideCrossed}
+          @change=${event => { this._hideCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Hide crossed out<span class="n">${
+          formatCount.format(crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
-      ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner, index && row.kind !== 'action' ? proofsOf(index, row, verdicts) : null, kind, reach))}
+      ${this._table(rows, this._state === 'running' ? 'None yet.' : listed.length > 0 ? 'Each is crossed out.' : none,
+        html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach, crossed.has(row)))}
     </section>`
   }
 
@@ -1692,8 +1715,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
   // line, and the workflows' lines using it. `proofs` (proofsOf): what reports tell of it by place.
-  // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly).
-  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null) {
+  // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly). `muted`: crossed out wholly.
+  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, muted = false) {
     const action = row.kind === 'action', versions = [...row.versions]
     const chains = used => {
       const versionsIn = [...row.versionsIn?.get(used) ?? row.versions]
@@ -1702,7 +1725,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const severity = row.malware ? 'critical' : row.severity
     // Its title's tooltip its id's, wholly (advisoryTooltip).
     const advisory = { ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source }, tooltip = advisoryTooltip(advisory)
-    return html`<tr>
+    return html`<tr class=${muted ? 'is-muted' : nothing}>
       <td>${action ? html`<span class="risk-package">${icon(GITHUB_ICON_SVG)}<a class="risk-name mono" href=${`https://github.com/${row.name}`} target="_blank"
         rel="noopener noreferrer">${row.name}</a></span>`
         : packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
