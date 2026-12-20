@@ -186,9 +186,10 @@ test('sealed uploads need the key of the session that sends them and reject alte
 
   const other = await createSession({ sessionCookieName: 'sid', sessionTtlMs: 3_600_000, cookieSecure: false }, db,
     { githubUserId: 2, login: 'other', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(other.userId, 'triage')
+  await db.setUserRole(other.userId, 'none')
   assert.deepEqual(await send('', undefined, '/api/admin/uploads/key', {}, 'GET', other.setCookie), { status: 403, error: 'forbidden' })
-  await db.setUserRole(other.userId, 'manage')
+  // Any workspace user seals issue drafts; uploads still check their own role.
+  await db.setUserRole(other.userId, 'view')
   const otherKey = await keyOf(other.setCookie)
   assert.notDeepEqual(otherKey, key)
 

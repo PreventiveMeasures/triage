@@ -296,7 +296,7 @@ async function handleWorkspaceIssue(req: IncomingMessage, res: ServerResponse, d
   if (!roleAtLeast(s.user.role, 'view')) { sendJson(res, 403, { error: 'forbidden' }); return }
   let body: unknown = Object.fromEntries(query)
   if (req.method === 'POST') {
-    try { body = await readJsonBody(req, MAX_ISSUE_BODY_BYTES) }
+    try { body = await readSealableJsonBody(req, s.session, MAX_ISSUE_BODY_BYTES) }
     catch { sendJson(res, 400, { error: 'bad-body' }); return }
   }
   const context = parseIssueContext(body)
@@ -486,10 +486,19 @@ async function readUploadBody(req: IncomingMessage, res: ServerResponse, deps: M
   }
 }
 
-// Created on first use. Only this session's server-side private key opens what is sealed to it.
+// A JSON body sealed as uploads are (issue drafts); unsealed ones are still accepted.
+async function readSealableJsonBody(req: IncomingMessage, session: ManagedSession, maxBytes: number): Promise<unknown> {
+  const sealed = req.headers[UPLOAD_SEAL_HEADER] !== undefined
+  const bytes = await readBodyBytes(req, sealed ? maxSealedBytes(maxBytes) : maxBytes)
+  return JSON.parse((sealed ? await openSessionUpload(session.uploadKey, bytes, maxBytes) : bytes).toString('utf8') || 'null')
+}
+
+// Created on first use. Only this session's server-side private key opens what
+// is sealed to it. Any workspace user's: issue drafts, which need only view,
+// are sealed too, while each upload route still checks its own role.
 async function handleUploadKey(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if (req.method !== 'GET') { send405(res, 'GET'); return }
-  const s = await readManageSession(res, deps, cookie, { handed: true })
+  const s = await readWorkspaceSession(res, deps, cookie, { handed: true })
   if (!s) return
   const key = s.session.uploadKey ?? await deps.db.ensureSessionUploadKey(s.session.id, newUploadKey())
   if (!key) { sendJson(res, 401, { error: 'unauthenticated' }); return }

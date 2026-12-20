@@ -12,7 +12,9 @@ export async function requestGithubIssue(teamId, context, csrfToken, draft = nul
     response = await managedFetch(draft ? path : `${path}?${new URLSearchParams(context)}`, {
       method: draft ? 'POST' : 'GET', credentials: 'same-origin',
       headers: { accept: 'application/json', ...(draft ? { 'content-type': 'application/json', 'x-csrf-token': csrfToken } : {}) },
-      ...(draft ? { body: JSON.stringify({ ...context, ...draft }) } : {}),
+      // Drafts quote code and reproductions, which a WAF in front of the server
+      // can take for an attack and refuse: sealed, they pass as opaque bytes.
+      ...(draft ? { body: JSON.stringify({ ...context, ...draft }), seal: true } : {}),
     })
     result = await response.json()
   } catch {
