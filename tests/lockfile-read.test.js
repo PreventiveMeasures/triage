@@ -182,12 +182,27 @@ describe('readLockfile', () => {
       assert.deepEqual([Object.hasOwn(unasked.importers['.'], 'devDependencies'), dev(unasked)], [false, []], `${what}, unasked`)
     }
     const legacy = await readLockfile('npm', npm6Lockfile, { dev: true })
-    assert.deepEqual([legacy.importers['.'].devDependencies, dev(legacy)], [undefined, ['node_modules/ms']], 'npm 6\'s packages, without its package.json')
+    assert.deepEqual([legacy.importers['.'], dev(legacy)], [{ version: '1.0.0', dependencies: ['node_modules/debug', 'node_modules/ms'], devDependencies: ['node_modules/ms'] },
+      ['node_modules/ms']], 'npm 6\'s by its packages, without its package.json')
     assert.deepEqual(dev(await readLockfile('yarn', yarnLockfile, { dev: true })), [], 'Yarn 1\'s none, without its package.json')
     // Yarn 4's of the project, whose package.json alone is had.
     const { importers } = await readLockfile('yarn', yarn4Lockfile, { manifest: JSON.stringify(yarn4Manifests['.']), dev: true })
     assert.deepEqual([importers['.'].devDependencies, importers['packages/web'].devDependencies],
       [['ms@npm:2.1.3', 'typescript@patch:typescript@npm%3A5.4.5#optional!builtin<compat/typescript>'], undefined])
+  })
+
+  it('takes npm 6\'s project, without its package.json, to ask beyond devDependencies for what npm needs so that nothing so needed asks for', async () => {
+    const { lockfileWhy } = await import('../ui/view/lockfile-why.js')
+    // The project's ms, which its devDependency jest asks for too: nothing asks for jest alone.
+    const text = `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 1, requires: true, dependencies: {
+      jest: { version: '1.0.0', resolved: 'https://registry.npmjs.org/jest/-/jest-1.0.0.tgz', integrity: integrity.debug, dev: true, requires: { ms: '2.0.0' } },
+      ms: { version: '2.0.0', resolved: 'https://registry.npmjs.org/ms/-/ms-2.0.0.tgz', integrity: integrity.ms200 },
+    } }, null, 2)}\n`
+    assert.deepEqual((await readLockfile('npm', text)).importers['.'].dependencies, ['node_modules/jest'], 'what nothing asks for, unasked')
+    const read = await readLockfile('npm', text, { dev: true })
+    assert.deepEqual(read.importers['.'], { version: '1.0.0', dependencies: ['node_modules/jest', 'node_modules/ms'], devDependencies: ['node_modules/jest'] })
+    const production = lockfileWhy(read, { name: 'ms', versions: ['2.0.0'], only: { production: true } })
+    assert.deepEqual([production.partial, [...production.nodes.keys()]], [true, ['link:.', 'node_modules/ms']], 'its Prod chain the project\'s own')
   })
 
   it('keeps npm\'s copies at their locations, and tells a project\'s version where its lockfile has it', async () => {

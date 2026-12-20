@@ -114,6 +114,17 @@ function npmLegacyProject(manifest, packages, links, fields = ['dependencies', '
   }))
 }
 
+// What npm 6's project asks for without its package.json (inferredProject).
+// With `dev`, also what npm holds needed beyond devDependencies (`isDev` not)
+// that nothing so needed asks for: only the project can, beyond its
+// devDependencies; and what it asks for that only devDependencies need, they ask for (devOnly).
+function npmLegacyInferred(packages, isDev, withDev) {
+  const asked = inferredProject(packages)['.'].dependencies
+  if (!withDev) return { dependencies: asked }
+  const needed = inferredProject(Object.fromEntries(Object.entries(packages).filter(([at]) => !isDev(at))))['.'].dependencies
+  return { dependencies: unique([...asked, ...needed]), ...devOnly(true, asked.filter(isDev), needed) }
+}
+
 // Each workspace an importer by its directory, each entry a package keyed by
 // its first descriptor. Only the project's package.json is had, so only its
 // devDependencies are told (devOnly), as locked-packages.ts yarn4Dev tells them.
@@ -171,11 +182,12 @@ const READERS = {
       const packages = Object.fromEntries(Object.entries(read.packages).map(([at, pkg]) => [at, {
         name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: edgeTargets(pkg.requires),
         ...devPackage(withDev, pkg) }]))
-      const project = npmLegacyProject(manifest, read.packages, read.links) ?? inferredProject(packages)['.'].dependencies
-      const projectDev = devOnly(withDev, npmLegacyProject(manifest, read.packages, read.links, ['devDependencies']) ?? [],
-        npmLegacyProject(manifest, read.packages, read.links, ['dependencies', 'optionalDependencies']) ?? [])
+      const named = fields => npmLegacyProject(manifest, read.packages, read.links, fields)
+      const listed = named()
+      const project = listed ? { dependencies: listed, ...devOnly(withDev, named(['devDependencies']), named(['dependencies', 'optionalDependencies'])) }
+        : npmLegacyInferred(packages, at => read.packages[at].dev, withDev)
       return { importers: { ...mapValues(read.importers, importer => ({ dependencies: edgeTargets(importer.requires) })),
-        '.': { ...read.version !== undefined && { version: read.version }, dependencies: project, ...projectDev } }, packages }
+        '.': { ...read.version !== undefined && { version: read.version }, ...project } }, packages }
     }
     const edgesOf = (edges, dev) => edgeTargets(Object.values(edges).filter(edge => (edge.type === 'dev') === dev))
     return {
