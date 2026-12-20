@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import '../ui/managed/repository-risk.js'
 import { fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, reportProofs } from '../ui/managed/repository-risk-reports.js'
 import { managedReportRows } from '../client/managed/workspace.js'
+import { findingTip } from '../ui/managed/repository-risk-finding.js'
 import { templateText } from './_lit.js'
 
 const repoOf = (id, fullName, paths, configs = []) => ({ id, fullName, lockfiles: new Map(paths.map(path => [path, { path }])),
@@ -134,8 +135,8 @@ test('the reports\' findings are told where an advisory is used, on every kind, 
   page._kind = 'production'
   let text = templateText(page.render())
   assert.doesNotMatch(text, /risk-reports/u, 'nothing said once read')
-  assert.match(rowOf(text, 'qs'), /<\/a><\/span><span class="risk-proofs"><button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=Finding: Finding 32c09665, in deps\.json\s+data-tooltip=Finding 32c09665\ndeps\.json · 32c09665 \.findingPreview=[^]*?<span class="risk-icon" aria-hidden="true">\[object Object\]<\/span><\/button><\/span>/u,
-    'its finding after its place')
+  assert.match(rowOf(text, 'qs'), /<span class="risk-used-line"><span class="risk-used">[^]*?<\/a><\/span><span class="risk-proofs"><button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=Finding: Finding 32c09665, in deps\.json\s+data-tooltip=32c09665 · High\nFinding 32c09665\nReport: deps\.json\nFile: node_modules\/qs\/lib\/parse\.js \.tooltipContent=[^]*?<span class=advisory-tip-chip is-high>High<\/span>[^]*?<span class="advisory-tip-source-icon" aria-hidden="true">[^]*?<\/span>deps\.json<\/span>[^]*?<code>node_modules\/qs\/lib\/parse\.js<\/code>[^]*? \.findingPreview=[^]*?<span class="risk-icon" aria-hidden="true">\[object Object\]<\/span><\/button><\/span><\/span>/u,
+    'its finding after its place, on one line with it, its id, severity, title, report and file in its tooltip')
   assert.doesNotMatch(text, /is-dismissed/u, 'no verdict but on Stasis\'s kinds')
   page._kind = 'stasis'
   text = templateText(page.render())
@@ -159,6 +160,12 @@ test('the reports\' findings are told where an advisory is used, on every kind, 
   page._reports.proofs = null
   page._changed()
   assert.match(templateText(page.render()), /<span class="risk-dependabot-failed" data-tooltip=The reports couldn’t be had\.>Reports couldn’t be read<\/span>/u)
+})
+
+test('a finding told of no severity has no chip', () => {
+  const { text, tip } = findingTip({ label: 'f1', about: 'Its title' })
+  assert.equal(text, 'f1\nIts title')
+  assert.doesNotMatch(templateText(tip), /advisory-tip-chip /u)
 })
 
 test('of several places, how many a verdict rules out and a report found it in are said with those dismissed', () => {

@@ -177,8 +177,10 @@ a:hover { text-decoration: underline; }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
 .risk-name:hover .risk-icon { color: inherit; }
-/* A report's findings on the advisory there, after its place. */
-.risk-proofs { display: inline-flex; gap: .15rem; margin-left: .35rem; vertical-align: middle; }
+/* A report's findings on the advisory there, after its place, centered on its line. */
+.risk-used-line { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; }
+.risk-used-line > :first-child { min-width: 0; }
+.risk-proofs { display: inline-flex; flex: none; gap: .15rem; }
 .risk-proof {
   display: inline-flex;
   align-items: center;

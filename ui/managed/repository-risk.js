@@ -16,7 +16,7 @@ import { fetchTeams } from './admin-api.js'
 import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
-import { findingTip } from './repository-risk-finding.js'
+import { code as codeValue, findingTip, styled } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
 import { VERDICTS, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
@@ -349,10 +349,14 @@ function verdictSaid({ proven, row, report }) {
 // Chips for the findings proving an advisory reached at a place, by their report's mark as the sidebar
 // shows it; each opens in place (ui/view/events.js `[data-finding-preview]`).
 const producerMark = ({ analyzer }) => REPORT_FILE_ICONS[Object.hasOwn(REPORT_FILE_ICONS, analyzer) ? analyzer : 'default']
+const fileAt = ({ file, line }) => typeof file === 'string' && file !== '' ? `${file}${line != null && line !== '' ? `:${line}` : ''}` : null
 const findingRefs = findings => html`<span class="risk-proofs">${findings.map(({ report, finding }) => {
-  const title = findingTitle(finding) || finding.id
+  const at = fileAt(finding), mark = producerMark(report), title = findingTitle(finding) || finding.id
+  const { text, tip } = findingTip({ label: finding.id, severity: finding.severity, about: title, rows: [
+    ['Report', styled(html`<span class="advisory-tip-source"><span class="advisory-tip-source-icon" aria-hidden="true">${appMarkup(mark)}</span>${report.filename}</span>`, report.filename)],
+    ...at ? [['File', codeValue(at)]] : []] })
   return html`<button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=${`Finding: ${title}, in ${report.filename}`}
-    data-tooltip=${`${title}\n${report.filename} · ${finding.id}`} .findingPreview=${{ report, id: finding.id }}>${icon(producerMark(report))}</button>`
+    data-tooltip=${text} .tooltipContent=${tip} .findingPreview=${{ report, id: finding.id }}>${icon(mark)}</button>`
 })}</span>`
 
 // A lockfile's link on GitHub, or its Dependabot alert's; an npm, pnpm or Yarn one opens what depends on
@@ -370,19 +374,20 @@ function lockfileLink(used, links, alerts, chains, owner, proof) {
   const why = [alerted?.dismissed && 'dismissed', ruled && VERDICTS[ruled.proven].toLowerCase()].filter(Boolean)
   const crossed = why.length > 0 ? ' is-dismissed' : ''
   const dismissed = why.length > 0 ? html`<span class="sr-only"> (${why.join(', ')})</span>` : nothing
-  const refs = proof?.findings.length ? findingRefs(proof.findings) : nothing
+  // Its findings' chips on one line with it, centered alike.
+  const withRefs = placed => proof?.findings.length ? html`<span class="risk-used-line">${placed}${findingRefs(proof.findings)}</span>` : placed
   if (alerted && !chainable) {
-    return html`<a class=${`risk-name risk-used${crossed}`} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>${refs}`
+    return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
   }
   const href = link?.href
   if (chainable) {
     const [name, versions] = chains(used)
-    return html`<span class="risk-used${crossed}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+    return withRefs(html`<span class="risk-used${crossed}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
       @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${place}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
-      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>${refs}`
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`)
   }
-  if (href) return html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>${refs}`
-  return html`${crossed ? html`<span class="risk-used${crossed}">${place}${dismissed}</span>` : place}${refs}`
+  if (href) return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
+  return withRefs(crossed ? html`<span class="risk-used${crossed}">${place}${dismissed}</span>` : place)
 }
 
 // A collapsed cell's lines are drawn only while open (`folds`, by the row's
