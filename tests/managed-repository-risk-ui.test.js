@@ -1256,6 +1256,32 @@ test('Stasis is split where some versions only its builds\' own steps reach and 
   assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 1', 'Test 2'])
 })
 
+test('a Stasis kind tells a version used where its builds install it from, though that lockfile\'s advisories failed or it locks another now, never where none does', () => {
+  // org/one's build installs left-pad 1.3.0 from its lockfiles, its own locking `own`, its advisories failed; org/two and org/three lock 1.3.0, building nothing.
+  const scanned = own => {
+    const page = new (customElements.get('managed-admin-repo-risk'))()
+    Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis', _filter: 'all' })
+    const others = [2, 3].flatMap(repo => [...lockfileOf(repo, 'package-lock.json', [locked('left-pad', '1.3.0')]),
+      { type: 'advisories', repo, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0'])] }])
+    for (const line of [{ type: 'repos', repos: ['one', 'two', 'three'].map((name, at) => ({ id: at + 1, fullName: `org/${name}` })) },
+      ...lockfileOf(1, 'package-lock.json', [locked('left-pad', own)]), advised('package-lock.json', 'audit-failed'), ...others,
+      { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', lockfiles: ['package-lock.json', 'tools/package-lock.json'], dependencies: [{ name: 'left-pad', version: '1.3.0' }] }] },
+    ]) page._apply(line)
+    return page
+  }
+  const usedIn = page => page._advisoryRows().map(row => [row.name, [...row.usedIn]])
+  let page = scanned('1.3.0')
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/one/package-lock.json']]], 'the one of its lockfiles locking it')
+  page._kind = 'all'
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/two/package-lock.json', 'org/three/package-lock.json']]], 'as npm tells it')
+  page = scanned('1.2.0')
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/one/package-lock.json', 'org/one/tools/package-lock.json']]], 'as its build, the last made, installed it')
+  page._tab = 'packages'
+  const row = templateText(page.render()).split('<tr').find(each => each.includes('>left-pad<') && each.includes('1.3.0'))
+  assert.deepEqual([...row.matchAll(/class="risk-clip risk-used-in" data-tooltip=([^\s]+)/gu)].map(([, at]) => at), ['org/one/package-lock.json', 'org/one/tools/package-lock.json'],
+    'a package alike')
+})
+
 test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
@@ -1375,13 +1401,12 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   // One naming its lockfiles: those, though another is beside it.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
   assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'the lockfile it names')
-  // Told of a lockfile locking none of it: Stasis's all the same, the lockfile but a note of where.
+  // Told of a lockfile locking none of it: Stasis's all the same, where it builds from, never another repository's.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['nope/package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
-  assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/package-lock.json', 'org/two/package-lock.json']]],
-    'never missed: each lockfile locking it')
+  assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/nope/package-lock.json']]])
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
-  assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/docs/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
-    'a package alike')
+  assert.deepEqual(usedIn(), [], 'a package alike')
+  assert.match(templateText(page.render()), /data-tooltip=org\/one\/nope\/package-lock\.json/u)
   // Runtime's and Build's each by its own configs': ms at run time in org/one, by a build step alone in org/two.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { bundle: 1 } }] }] })
   page._apply({ type: 'stasis', repo: 2, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { 'bundle:metro:build': 1 } }] }] })
