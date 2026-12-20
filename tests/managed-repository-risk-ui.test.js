@@ -941,7 +941,7 @@ test('an advisory whose alerts are dismissed wherever it is used is muted, hidde
   let text = templateText(page.render())
   assert.match(rowOf(text, 'minimist'), /^class=is-muted>/u)
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'its alert in org/b open')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false[^]*?Hide crossed out<span class="n">1<\/span><\/label>/u)
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false[^]*?Significant<span class="n">1<\/span><\/label>/u, 'lodash alone')
   page._hideCrossed = true
   text = templateText(page.render())
   assert.equal(rowOf(text, 'minimist'), '')

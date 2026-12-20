@@ -199,7 +199,7 @@ test('an advisory its verdicts cross out wherever it is used is muted once the r
   let text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
   assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: not muted')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Hide crossed out<span class="n">1<\/span><\/label>/u)
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Significant<span class="n">1<\/span><\/label>/u, 'qs alone')
   page._hideCrossed = true
   text = templateText(page.render())
   assert.equal(rowOf(text, 'lodash'), '')
@@ -208,5 +208,5 @@ test('an advisory its verdicts cross out wherever it is used is muted once the r
   page._kind = 'production'
   text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?<span class="n">0<\/span>/u, 'kept while on')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Significant<span class="n">3<\/span>/u, 'kept while on, none crossed out')
 })

@@ -1623,8 +1623,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
         crossed.size > 0 || this._hideCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._hideCrossed}
-          @change=${event => { this._hideCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Hide crossed out<span class="n">${
-          formatCount.format(crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+          @change=${event => { this._hideCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Significant<span class="n">${
+          formatCount.format(kinds[kind].length - crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
