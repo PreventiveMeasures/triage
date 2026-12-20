@@ -874,6 +874,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
   page._tab = 'advisories'
+  page._showCrossed = true
   const minimist = { ...lodashAlert('org/a', 2, 'package-lock.json', ['1.2.5']), name: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h', aliases: [], dismissed: { auto: true } }
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }, { id: 2, fullName: 'org/b' }] },
@@ -925,7 +926,7 @@ test('a dismissed alert of an advisory npm tells none of lists none of its own, 
     'listed by the open one, the dismissed one with it; debug\'s still none')
 })
 
-test('an advisory whose alerts are dismissed wherever it is used is muted, hidden while asked, saying so where none are left', () => {
+test('an advisory whose alerts are dismissed wherever it is used is hidden, and muted while shown, saying so where none are left', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
   const minimist = { ...lodashAlert('org/a', 2, 'package-lock.json', ['1.2.5']), name: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h', aliases: [], dismissed: tolerable }
@@ -939,17 +940,18 @@ test('an advisory whose alerts are dismissed wherever it is used is muted, hidde
   ]) page._apply(line)
   const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
   let text = templateText(page.render())
-  assert.match(rowOf(text, 'minimist'), /^class=is-muted>/u)
-  assert.match(rowOf(text, 'lodash'), /^class=>/u, 'its alert in org/b open')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false[^]*?Significant<span class="n">1<\/span><\/label>/u, 'lodash alone')
-  page._hideCrossed = true
-  text = templateText(page.render())
   assert.equal(rowOf(text, 'minimist'), '')
+  assert.match(rowOf(text, 'lodash'), /^class=>/u, 'its alert in org/b open')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false[^]*?Dismissed<span class="n">1<\/span><\/label>/u)
+  page._showCrossed = true
+  text = templateText(page.render())
+  assert.match(rowOf(text, 'minimist'), /^class=is-muted>/u)
   assert.match(rowOf(text, 'lodash'), /^class=>/u)
+  page._showCrossed = false
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 5, 'package-lock.json', ['4.17.20'], { dismissed: tolerable })] })
   text = templateText(page.render())
   assert.doesNotMatch(text, /<tr /u)
-  assert.match(text, /<p class="msg">Each is crossed out\.<\/p>/u)
+  assert.match(text, /<p class="msg">Each is dismissed\.<\/p>/u)
 })
 
 // Risk's choices: two teams by slug, one repository.

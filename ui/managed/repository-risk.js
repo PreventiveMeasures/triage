@@ -490,7 +490,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
-    _filesOpen: { state: true }, _filesShown: { state: true }, _hideCrossed: { state: true } }
+    _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
 
   constructor() {
@@ -499,7 +499,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
     // wires the tooltips (`installTooltips`), which this bundle can't.
     Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
-      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _hideCrossed: false })
+      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -1611,7 +1611,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
     const crossed = this._crossedRows(), listed = this._advisoryRows()
-    const rows = this._hideCrossed ? listed.filter(row => !crossed.has(row)) : listed
+    const rows = this._showCrossed ? listed : listed.filter(row => !crossed.has(row))
     const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []].filter(lockfile => lockfile.advisoriesError)
       .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
     const kind = this._kindShown(), reach = this._stasisReach()
@@ -1622,15 +1622,15 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
-        crossed.size > 0 || this._hideCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._hideCrossed}
-          @change=${event => { this._hideCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Significant<span class="n">${
-          formatCount.format(kinds[kind].length - crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+        crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
+          @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
+          formatCount.format(crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
-      ${this._table(rows, this._state === 'running' ? 'None yet.' : listed.length > 0 ? 'Each is crossed out.' : none,
+      ${this._table(rows, listed.length > 0 ? 'Each is dismissed.' : this._state === 'running' ? 'None yet.' : none,
         html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach, crossed.has(row)))}
+        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach, { muted: crossed.has(row), open: !this._showCrossed }))}
     </section>`
   }
 
@@ -1715,8 +1715,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
   // line, and the workflows' lines using it. `proofs` (proofsOf): what reports tell of it by place.
-  // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly). `muted`: crossed out wholly.
-  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, muted = false) {
+  // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly).
+  // `muted`: crossed out wholly; `open`: those of its places crossed out left out.
+  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, { muted = false, open = false } = {}) {
     const action = row.kind === 'action', versions = [...row.versions]
     const chains = used => {
       const versionsIn = [...row.versionsIn?.get(used) ?? row.versions]
@@ -1735,7 +1736,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       <td class="mono">${advisoryId(advisory)}</td>
       <td><span class="risk-clip" data-tooltip=${tooltip.text} .tooltipContent=${tooltip.tip}>${row.title ?? ''}</span></td>
       <td>${action ? this._actionUsedIn(row.usedIn, owner, `advisory\0${row.id}\0${row.name}`)
-        : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', chains, owner, this._folds, `advisory\0${row.id}\0${row.name}`, proofs)}</td>
+        : usedInCell(open ? [...row.usedIn].filter(used => crossedWhy(row.alerts?.get(used), proofs?.(used)).length === 0) : row.usedIn,
+          links, row.alerts, 'lockfiles', chains, owner, this._folds, `advisory\0${row.id}\0${row.name}`, proofs)}</td>
     </tr>`
   }
 

@@ -126,7 +126,7 @@ function bound(value, name) {
 
 test('the reports\' findings are told where an advisory is used, on every kind, opening in place; their verdicts cross out where it is on Stasis\'s alone', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories' })
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _showCrossed: true })
   for (const line of scan) page._apply(line)
   page._reports = { key: '1', controller: new AbortController(), proofs: null, error: null }
   assert.match(templateText(page.render()), /<p class="risk-reports" role="status">[^]*?<span class="risk-pending">Reading reports…<\/span><\/p>/u, 'said while being read')
@@ -169,7 +169,7 @@ test('a finding told of no severity has no chip', () => {
   assert.doesNotMatch(templateText(tip), /advisory-tip-chip /u)
 })
 
-test('of several places, how many a verdict rules out and a report found it in are said with those dismissed', () => {
+test('of several places, those a verdict rules out are left out while dismissed ones are hidden, else said with how many a report found it in', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis' })
   const paths = ['package-lock.json', 'a/package-lock.json', 'b/package-lock.json']
@@ -182,10 +182,14 @@ test('of several places, how many a verdict rules out and a report found it in a
     report('b', 1, { findings: [finding('in-b', { advisory: { package: 'lodash', ghsa: 'GHSA-35jh-r3h4-6jhm' } })] }, { github: 'org/one', directory: 'b' }),
   ]) }
   page._changed()
-  assert.match(templateText(page.render()), /<summary>3 lockfiles, 2 ruled out, 1 with findings<\/summary>/u)
+  const lodash = () => templateText(page.render()).split('<tr ').find(each => each.includes('>lodash</a></span></td>'))
+  assert.doesNotMatch(lodash(), /<summary>|is-dismissed|>\/one\/package-lock\.json<|\/a\/package-lock\.json/u)
+  assert.match(lodash(), /<span class="risk-used-line"><span class="risk-used"><button [^]*?\/b\/package-lock\.json[^]*?<span class="risk-proofs">/u, 'b\'s alone, its finding with it')
+  page._showCrossed = true
+  assert.match(lodash(), /<summary>3 lockfiles, 2 ruled out, 1 with findings<\/summary>/u)
 })
 
-test('an advisory its verdicts cross out wherever it is used is muted once the reports are read, and hidden while asked', async t => {
+test('an advisory its verdicts cross out wherever it is used is hidden once the reports are read, and muted while shown', async t => {
   t.mock.method(globalThis, 'fetch', (url, init) => Promise.resolve(Response.json(String(url) === '/api/admin/reports'
     ? { reports: [{ id: 'muting', filename: 'deps.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 3 }] }
     : { reports: JSON.parse(init.body).ids.map(id => ({ id, data: deps.data, repo: ONE })) })))
@@ -194,19 +198,21 @@ test('an advisory its verdicts cross out wherever it is used is muted once the r
   for (const line of scan) page._apply(line)
   const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
   page._readReports()
-  assert.doesNotMatch(templateText(page.render()), /is-muted|risk-switch/u, 'none till the reports are read')
-  while (!page._reports.proofs) await setImmediate()
   let text = templateText(page.render())
-  assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
-  assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: not muted')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Significant<span class="n">1<\/span><\/label>/u, 'qs alone')
-  page._hideCrossed = true
+  assert.match(rowOf(text, 'lodash'), /^class=>/u, 'shown till the reports are read')
+  assert.doesNotMatch(text, /risk-switch/u)
+  while (!page._reports.proofs) await setImmediate()
   text = templateText(page.render())
   assert.equal(rowOf(text, 'lodash'), '')
-  assert.match(rowOf(text, 'qs'), /^class=>/u)
+  assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: shown')
   assert.match(text, /<span class="result-count">1 of 2 advisories<\/span>/u)
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Dismissed<span class="n">1<\/span><\/label>/u)
+  page._showCrossed = true
+  text = templateText(page.render())
+  assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
+  assert.match(rowOf(text, 'qs'), /^class=>/u)
   page._kind = 'production'
   text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Significant<span class="n">3<\/span>/u, 'kept while on, none crossed out')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
 })
