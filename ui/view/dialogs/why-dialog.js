@@ -149,18 +149,22 @@ class WhyDialog extends AppDialog {
     </div>`
   }
 
+  // A lockfile's part (`only`, lockfile-why.js), its `label` told after the
+  // installations; where it reaches no copy, all chains are drawn, `whole` saying why.
   render() {
     if (!this._current) return nothing
     const name = this.packageGroup === undefined ? this.packageKey : pkgLabel(this.packageGroup), what = this.version === undefined ? 'package' : 'version'
+    const part = this.only && this.graph?.partial ? ` · ${this.only.label}` : '', whole = this.only && this.graph && !this.graph.partial && this.graph.targets.length > 0
     // One <dialog> whatever it holds, the one firstUpdated opened.
     return html`<dialog aria-labelledby="why-title" style=${styleMap({ '--graph-dialog-width': `${Math.max(480, (this.layout?.width ?? 0) + WHY_DIALOG_GUTTER)}px` })} @close=${this._onClose} @click=${this._onBackdrop}>
       <header><h3 id="why-title">${name}${this.version === undefined ? nothing : html`<span class="heading-version">${this.version}</span>`}</h3>
         <button type="button" aria-label="Close dependency chains" @click=${this._onClose}>×</button>
       </header>
       ${this.graph ? html`<div class="graph-caption">
-        <span>${this.graph.nodes.size} ${this.graph.nodes.size === 1 ? 'package' : 'packages'}${this.graph.targets.length > 1 ? ` · ${this.graph.targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}${this.lockfile ? ` · ${this.lockfile}` : ''}</span>
+        <span>${this.graph.nodes.size} ${this.graph.nodes.size === 1 ? 'package' : 'packages'}${this.graph.targets.length > 1 ? ` · ${this.graph.targets.length} installations${this.version === undefined ? '' : ' of this version'}` : ''}${part}${this.scope ? ` · Scope: ${scopeLabel(this.scope)}` : ''}${this.lockfile ? ` · ${this.lockfile}` : ''}</span>
         <span>${this.lockfile ? '↓ depends on' : '↓ imports'}</span>
       </div>
+      ${whole ? html`<p class="note">${this.only.whole}</p>` : nothing}
       ${this.graph.targets.length > 0 ? this.renderGraph() : html`<p class="empty">${this.lockfile ? `This lockfile locks no such ${what}.` : `Dependency metadata for this ${what} is not available in this bundle scope.`}</p>`}`
       : html`<p class="empty">${this._error ? `${this.lockfile} couldn’t be read: ${this._error}` : `Reading ${this.lockfile}…`}</p>`}
     </dialog>`
