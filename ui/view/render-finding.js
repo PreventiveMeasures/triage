@@ -17,6 +17,7 @@ import { findingLinkFor } from './finding-link.js'
 import { managedCommentsFor } from './managed-comments.js'
 import { automaticFixFor, managedIssueFor } from './managed-issues.js'
 import { createIssueDraft } from './issue-draft.js'
+import { findingAdvisorySection } from './advisory-parts.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
 import { managedCommentTemplate } from './managed-comment.js'
 import { renderCommentText } from './comment-text.js'
@@ -809,6 +810,7 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
       ${labelled.map((s) => (s.label === null
         ? html`<div class="desc">${renderHighlighted(flowText(s.body))}</div>`
         : sectionTemplate(s.label, s.body)))}
+      ${findingAdvisorySection(f)}
       ${f.impact ? sectionTemplate('Impact', stripExportMarker(f.impact, f)) : nothing}
       ${f.reproduction ? sectionTemplate('Reproduction', stripExportMarker(f.reproduction, f), 'section', { collapsible: true }) : nothing}
       ${f.recommendation ? sectionTemplate('Recommendation', stripExportMarker(f.recommendation, f), 'recommendation', { collapsible: true }) : nothing}
