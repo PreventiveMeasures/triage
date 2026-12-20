@@ -126,11 +126,12 @@ const hasMalware = row => findingsOf(row).some(({ id }) => id === 'malware')
 const regardless = row => differs(row) || hasMalware(row)
 // A version as Stasis tells those it reaches (stasisReach).
 const versionKey = ({ name, version }) => `${name}@${version}`
-// The lockfiles of `locking` a Stasis build installs `name@version` from
-// (`at`, a Stasis kind's of _stasisReach), else all of them: which is told, never whether.
+// The lockfiles a Stasis build installs `name@version` from (`at`, a Stasis kind's of _stasisReach):
+// those of them `locking` it where any are, else all, as where their advisories failed or a last build is shown.
 const builtFrom = (locking, version, at) => {
-  const built = [...locking].filter(usedIn => at.get(usedIn)?.has(version))
-  return built.length > 0 ? built : [...locking]
+  const built = [...at].flatMap(([usedIn, versions]) => versions.has(version) ? [usedIn] : []), locks = new Set(locking)
+  const locked = built.filter(usedIn => locks.has(usedIn))
+  return locked.length > 0 ? locked : built
 }
 // Stasis's tab, split by its consumers' stages (stageOf) where a config reaches versions of
 // more than one, Tool's, Build's and Test's those reached at no run time: Runtime's all a run
@@ -308,7 +309,7 @@ function openChains(used, { repoId, commit, path, format }, name, versions, only
 // by and why it draws all where that part reaches no copy (`whole`): Prod's what
 // an install without devDependencies takes; a Stasis kind's the versions its
 // builds install from it, from their stasis.config.json files' directories, or
-// any it installs where it installs none of `versions` from it (builtFrom);
+// any it installs where it installs none of `versions` from it (a row shown whatever its kind);
 // none of All's and Dev's.
 function chainsOnly(kind, reach, used, name, versions) {
   const all = 'so all of its chains there are drawn.'
@@ -1207,10 +1208,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         if (built.length === 0) continue
         const stasis = new Map()
         for (const version of built) {
-          const locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
-          for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), at)) tell(stasis, usedIn, version)
+          // As npm or Dependabot tells it, or its package rows where a lockfile's advisories failed.
+          const key = versionKey({ name: row.name, version }), locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
+          for (const usedIn of builtFrom([...locking, ...[...this._versions.get(key) ?? []].flatMap(each => [...each.usedIn])], key, at)) tell(stasis, usedIn, version)
         }
-        kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built) })
+        kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built), usedIn: new Set(stasis.keys()) })
       }
     }
     kinds.actions = this._actionAdvisories()
