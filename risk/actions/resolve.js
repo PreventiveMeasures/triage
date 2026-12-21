@@ -220,10 +220,10 @@ async function advisoryFindings(source, info, versions) {
   if (source.advisories === undefined) return []
   try {
     return (await source.advisories(info.fullName, versions, info.private ?? true)).map(({ id, title, url, severity, malware, versions: affected, source: from,
-      aliases, cvss, cwe, range, informational }) => ({
+      aliases, cvss, cwe, range, informational, dosOnly }) => ({
       id: 'advisory', severity: malware ? 'critical' : RATED.has(severity) ? severity : 'moderate', advisory: id, ...title && { title }, ...url && { url },
       ...malware && { malware: true }, ...!malware && !RATED.has(severity) && { unrated: true }, versions: affected, ...from && { source: from }, ...aliases?.length && { aliases }, ...Number.isFinite(cvss) && { cvss },
-      ...cwe?.length && { cwe }, ...range && { range }, ...informational && { informational } }))
+      ...cwe?.length && { cwe }, ...range && { range }, ...informational && { informational }, ...typeof dosOnly === 'boolean' && { dosOnly } }))
   } catch { return [{ id: 'advisories-unavailable', severity: 'notice' }] }
 }
 

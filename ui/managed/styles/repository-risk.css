@@ -340,9 +340,10 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-score.risk-low { color: var(--muted); background: none; font-weight: 400; }
 /* A kept risk gone stale (rescanned after those with none kept) is dimmed and
    tagged, as is a devDependencies-only package, and another ecosystem's
-   package by where it is had; tags take the arrow cursor. */
+   package by where it is had, and an advisory of denial of service alone;
+   tags take the arrow cursor. */
 .is-stale .risk-score, .is-stale .risk-findings { opacity: .55; }
-.risk-stale, .risk-dev, .risk-ecosystem {
+.risk-stale, .risk-dev, .risk-ecosystem, .risk-dos {
   margin-left: .35rem;
   padding: 0 .35rem;
   border: 1px solid var(--border);
