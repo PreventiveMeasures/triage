@@ -188,8 +188,8 @@ const FILTERS = {
 const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long the version has been out among how many download its package. Malware is 100.'
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
-// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf).
-const DOS_SAID = 'Advisories whose only impact is denial of service, as a report on them or the advisory itself says'
+// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf): reports on Stasis's kinds alone (_dosOnly).
+const dosSaid = kind => `Advisories whose only impact is denial of service, as ${isStasisKind(kind) ? 'a report on them or ' : ''}the advisory itself says`
 const DOS_BY = { report: 'Its only impact is denial of service, as a report on it says', advisory: 'Its only impact is denial of service, as the advisory says' }
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
@@ -1340,13 +1340,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return index && row.kind !== 'action' && !isOther(row) ? proofsOf(index, row, isStasisKind(kind)) : null
   }
 
-  // Whether a row is of denial of service alone (dosOnlyOf): reports tell of npm's advisories alone.
-  _dosOnly(row) { return dosOnlyOf(row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row) }
+  // Whether a row is of denial of service alone (dosOnlyOf): on Stasis's kinds as reports on npm's
+  // advisories say, as only their builds' bundles are analyzed; on the others as the advisory says alone.
+  _dosOnly(row, kind) { return dosOnlyOf(isStasisKind(kind) && row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row) }
   // The shown kind's rows of denial of service alone, each with who says so.
   _dosRows() {
     const kind = this._kindShown()
     return this._derived(`dos\0${kind}`, () => new Map(this._advisoryKinds()[kind].flatMap(row => {
-      const dos = this._dosOnly(row)
+      const dos = this._dosOnly(row, kind)
       return dos?.dosOnly ? [[row, dos]] : []
     })))
   }
@@ -1727,7 +1728,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
         crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
           @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
-          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch" data-tooltip=${DOS_SAID}><input type="checkbox"
+          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch" data-tooltip=${dosSaid(kind)}><input type="checkbox"
           role="switch" .checked=${this._showDos} @change=${event => { this._showDos = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
           class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}

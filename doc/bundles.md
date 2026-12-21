@@ -324,7 +324,7 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
   Their repositories' listings are read as last known too: where some weren't fresh, a build's are checked again, waiting on GitHub, up to twice, and update where they changed, carried to a scan's next part as a lockfile's are.
 - An advisory whose only impact is denial of service is tagged **DoS**, its tooltip saying whether a report or the advisory itself says so.
   A **DoS** switch beside **Dismissed**, on by default, hides them while off; it shows, with how many, only where it would hide some of the kind shown that **Dismissed** isn't hiding already.
-  Whether one is: as the [reports](#reports) on it say, else as its advisory's `dosOnly` says, as upstream gives it, of npm's, other ecosystems' and actions' advisories alike.
+  Whether one is: as its advisory's `dosOnly` says, as upstream gives it, of npm's, other ecosystems' and actions' advisories alike; on Stasis's kinds, the [reports](#reports) on it say first, as only Stasis builds' bundles are analyzed.
 - A lockfile whose npm advisories couldn't be had within 30 seconds, or that npm's registry or OSV refused, is named above the advisories, with why in its tooltip: timed out, which service answered which HTTP status, a lost connection, or what was wrong with an answer, never the answer's text.
   A `stasis.config.json` whose build's advisories of other ecosystems couldn't be had is named alike.
   The failure is kept for 10 minutes, so scans in that time show it again without asking.
@@ -385,7 +385,7 @@ On the Advisories tab, they tell what they found of an advisory where it is used
   Only Stasis builds' bundles are analyzed, not the repository's code, so other kinds leave verdicts out.
 - A finding there overrules any verdict; otherwise the latest report's row decides, so a later one telling the advisory reached clears an earlier one's verdict.
 - A cell of several places counts those ruled out and those with findings after those dismissed.
-- A finding or `dependencies` row on an advisory where it is used may say it is of denial of service alone (`dosOnly`), on every kind: one saying `dosOnly: false` decides, else one saying `true`; where none says, the advisory's own `dosOnly` does.
+- On Stasis's kinds alone, a finding or `dependencies` row on an advisory where it is used may say it is of denial of service alone (`dosOnly`): one saying `dosOnly: false` decides, else one saying `true`; where none says, the advisory's own `dosOnly` does, as it alone does on other kinds.
 
 A report's `dependencies` rows are `{ advisory, finding?, reachable, triggerable, significant, verdict, dosOnly?, severity?, title?, description?, repo? }`, `advisory` in either shape a finding gives one; a finding's own `dosOnly` is read alike.
 A reader without dependency access is sent none, and a row names a finding only where the reader is sent that finding.

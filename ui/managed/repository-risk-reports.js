@@ -1,6 +1,6 @@
 // What reports tell of a risk scan's advisories (doc/bundles.md): findings prove one reached;
 // `dependencies` verdicts may prove it isn't, for Stasis builds alone, as only their bundles are analyzed.
-// Either may stamp it of denial of service alone (`dosOnly`), on every kind.
+// Either may stamp it of denial of service alone (`dosOnly`), for Stasis builds alone too.
 import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
 import { fetchReports as fetchCatalog } from './admin-api.js'
 import { fetchReports } from './report-data.js'

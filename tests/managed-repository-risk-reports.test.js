@@ -238,7 +238,7 @@ test('an advisory is of denial of service alone where a finding or dependencies 
     'its advisory\'s, with no reports read')
 })
 
-test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so; off, hides them; it shows only where it shows or hides some', () => {
+test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so, reports on Stasis\'s kinds alone; off, hides them; it shows only where it shows or hides some', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'production' })
   const lines = structuredClone(scan)
@@ -250,26 +250,33 @@ test('the DoS switch, on, shows advisories of denial of service alone, tagged by
     dependencies: deps.data.dependencies.map(each => (each.advisory.name === 'qs' ? { ...each, dosOnly: false } : each.advisory.name === 'lodash' ? { ...each, dosOnly: true } : each)) } }]) }
   page._changed()
   const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
-  let text = templateText(page.render())
-  assert.match(text, /<label class="risk-switch" data-tooltip=Advisories whose only impact is denial of service, as a report on them or the advisory itself says><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">2<\/span><\/label>/u)
-  assert.match(rowOf(text, 'lodash'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as a report on it says>DoS<\/span><\/td>/u)
-  assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u)
-  assert.doesNotMatch(rowOf(text, 'qs'), /risk-dos/u, 'a row saying not overrules its finding')
+  // Off Stasis's kinds, as the advisory says alone: reports analyze Stasis builds' bundles alone.
+  for (const kind of ['production', 'all']) {
+    page._kind = kind
+    const text = templateText(page.render())
+    assert.match(text, /<label class="risk-switch" data-tooltip=Advisories whose only impact is denial of service, as the advisory itself says><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">1<\/span><\/label>/u, kind)
+    assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u, kind)
+    assert.deepEqual(['qs', 'lodash'].map(name => /risk-dos/u.test(rowOf(text, name))), [false, false], `${kind}: what reports say left out`)
+  }
+  page._kind = 'production'
   page._showDos = false
-  text = templateText(page.render())
-  assert.deepEqual(['qs', 'lodash', 'debug'].map(name => rowOf(text, name) !== ''), [true, false, false])
-  assert.match(text, /<span class="result-count">1 of 3 advisories<\/span>/u)
-  page._query = 'lodash'
+  let text = templateText(page.render())
+  assert.deepEqual(['qs', 'lodash', 'debug'].map(name => rowOf(text, name) !== ''), [true, true, false])
+  assert.match(text, /<span class="result-count">2 of 3 advisories<\/span>/u)
+  page._query = 'debug'
   assert.match(templateText(page.render()), /<p class="msg">Each is of denial of service alone\.<\/p>/u)
   page._query = ''
-  // On Stasis's kind, lodash is crossed out: hidden as dismissed, the switch has nothing to do.
+  // On Stasis's kind, as reports say first: lodash is, but crossed out, hidden as dismissed, so the switch has nothing to do.
   page._kind = 'stasis'
   assert.doesNotMatch(templateText(page.render()), />DoS</u, 'what it would hide already hidden')
   page._showCrossed = true
   text = templateText(page.render())
-  assert.match(text, /<\/span>DoS<span\s+class="n">1<\/span><\/label>/u, 'dismissed ones shown: it hides lodash')
+  assert.match(text, /<label class="risk-switch" data-tooltip=Advisories whose only impact is denial of service, as a report on them or the advisory itself says>[^]*?<\/span>DoS<span\s+class="n">1<\/span><\/label>/u,
+    'dismissed ones shown: it hides lodash')
   assert.equal(rowOf(text, 'lodash'), '')
   page._showDos = true
-  assert.match(rowOf(templateText(page.render()), 'lodash'), /^class=is-muted>[^]*?risk-dos/u)
+  text = templateText(page.render())
+  assert.match(rowOf(text, 'lodash'), /^class=is-muted>[^]*?<span class="risk-dos" data-tooltip=Its only impact is denial of service, as a report on it says>DoS<\/span><\/td>/u)
+  assert.doesNotMatch(rowOf(text, 'qs'), /risk-dos/u, 'a row saying not overrules its finding')
 })
 
