@@ -380,6 +380,7 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-high { --sev: var(--high); }
 .risk-moderate { --sev: var(--yellow); }
 .risk-low, .risk-notice { --sev: var(--muted); }
+.risk-info { --sev: var(--info); }
 .risk-scope-bar {
   display: flex;
   flex-wrap: wrap;
