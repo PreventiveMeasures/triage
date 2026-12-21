@@ -1616,13 +1616,20 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 .workspace-content-arrow { color: var(--muted); }
 .workspace-content-empty { color: var(--muted); padding: 1rem 0; }
 
-/* A repository's paths and last commit under its name; the commit's subject
-   and author in its tooltip (repository-last-commit.js). */
+/* A repository's last commit in a column of its own, its hash and its date each
+   lined up row to row, its subject and author in its tooltip (repository-last-commit.js).
+   Each row a subgrid, its cells placed, as a row a reader may not open has no commit
+   nor arrow. */
 .workspace-content-list.is-repositories {
-  & .workspace-content-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .125rem .75rem; min-width: 0; }
-  & repository-last-commit { display: contents; }
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content max-content max-content auto;
+
+  & > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  & .workspace-content-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0; }
+  & .workspace-content-label { grid-column: 2; margin-left: .625rem; }
+  & repository-last-commit { display: grid; grid-column: 3 / span 2; grid-template-columns: subgrid; margin-left: 1.5rem; }
   & .workspace-content-last-commit {
-    display: flex; align-items: center; gap: .5rem;
+    display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center;
     color: var(--muted); font-size: .75rem; line-height: 1.25; white-space: nowrap;
   }
   & .workspace-content-commit {
@@ -1630,6 +1637,26 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 
     & svg { width: 11px; height: 11px; flex-shrink: 0; }
     & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
+  }
+  & .workspace-content-date { margin-left: .75rem; }
+  & .workspace-content-stats { grid-column: 5; margin-left: 1.5rem; }
+  & .workspace-content-arrow { grid-column: 6; margin-left: .75rem; }
+}
+
+/* Where too narrow for its columns, a repository's commit and counts go under its
+   name, still lined up row to row. The list's own columns change, so it is its
+   view that is queried. */
+.workspace-content-view:has(> .workspace-content-list.is-repositories) { container: repository-list / inline-size; }
+@container repository-list (width < 40rem) {
+  .workspace-content-list.is-repositories {
+    grid-template-columns: auto max-content max-content minmax(0, 1fr) auto;
+
+    & .workspace-content-row { row-gap: .25rem; }
+    & .workspace-content-icon { grid-row: 1 / span 2; align-self: center; }
+    & .workspace-content-label { grid-column: 2 / -2; grid-row: 1; }
+    & repository-last-commit { grid-column: 2 / span 2; grid-row: 2; margin-left: .625rem; }
+    & .workspace-content-stats { grid-column: 4; grid-row: 2; margin-left: 1.5rem; text-align: left; }
+    & .workspace-content-arrow { grid-row: 1 / span 2; align-self: center; }
   }
 }
 

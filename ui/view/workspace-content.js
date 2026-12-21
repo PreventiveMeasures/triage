@@ -105,16 +105,16 @@ export function filesButtonTemplate(count, view) {
 }
 
 // A team's repository row, opening its code where the reader may browse it,
-// with its paths and, for a reader who may read it, its last commit under its name.
+// with its paths under its name and, for a reader who may read it, its last
+// commit in a column of its own (report.css).
 function repositoryRowTemplate(item) {
   const stats = [item.reports ? `${item.reports.toLocaleString()} report${item.reports === 1 ? '' : 's'}` : null,
     item.bundles ? `${item.bundles.toLocaleString()} bundle${item.bundles === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
   const content = html`<span class="workspace-content-icon">${appMarkup(REPO_ICON_SVG)}</span>
     <span class="workspace-content-label"><span class="workspace-content-name">${item.name}</span>
-      ${item.paths.length > 0 || item.available ? html`<span class="workspace-content-meta">${item.paths.length > 0
-        ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}${item.available
-        ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths}></repository-last-commit>` : nothing}</span>` : nothing}
+      ${item.paths.length > 0 ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}
     </span>
+    ${item.available ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths}></repository-last-commit>` : nothing}
     <span class="workspace-content-stats">${stats}</span>
     ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}`
   return html`<li>${item.available ? html`<button type="button" class="workspace-content-row" data-workspace-repository=${item.repoId}
