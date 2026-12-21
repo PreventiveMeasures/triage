@@ -156,6 +156,10 @@ test('a team names its linked repositories, with their paths, reports and bundle
   assert.match(list, /data-workspace-repository=2[\s\S]*data-repository-path=>[\s\S]*o\/api[\s\S]*packages\/a, packages\/b[\s\S]*2 reports/u)
   assert.match(list, /data-workspace-repository=1\s+data-repository-name=o\/web data-repository-path=>/u)
   assert.match(list, /1 bundle</u)
+  // Each one's last commit in a column of its own, past its name and paths, within the team's paths,
+  // read for a reader who may read its code.
+  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
+  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths=><\/repository-last-commit>/u)
   // Any team member opens them: the server reads only what their grants
   // reach and their own GitHub account may read.
   for (const role of ['view', 'triage', 'admin']) {
@@ -164,6 +168,7 @@ test('a team names its linked repositories, with their paths, reports and bundle
   for (const role of ['none', null]) {
     const shown = text(renderWorkspaceContent(read(role), 'repositories'))
     assert.doesNotMatch(shown, /data-workspace-repository|<button type="button" class="workspace-content-row"/u, `${role}: listed, not opened`)
+    assert.doesNotMatch(shown, /repository-last-commit/u, `${role}: no last commit read`)
     assert.match(shown, /o\/empty/u)
   }
   assert.deepEqual(read('view').repositories.map(r => r.available), [true, true, true])

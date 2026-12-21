@@ -202,6 +202,12 @@ export function configureDependencyRepos(reports) {
   dependencyRepos = { byRoot, byPackage }
 }
 
+// A date as a list shows it: its day and month, and its year where it isn't this one's.
+export function listDate(time) {
+  const date = new Date(time)
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
+}
+
 // Null for a missing value, so callers can drop the chip.
 export function formatBytes(n) {
   return Number.isFinite(n) ? formatByteSize(n) : null

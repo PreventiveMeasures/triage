@@ -6,7 +6,7 @@ const NPM_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu
 // A tooltip cannot scroll, so a long subject is cut short there.
 const MAX_TOOLTIP_TITLE = 200
 
-function tooltipTitle(subject) {
+export function tooltipTitle(subject) {
   const chars = [...subject]
   return chars.length > MAX_TOOLTIP_TITLE ? `${chars.slice(0, MAX_TOOLTIP_TITLE - 1).join('').trimEnd()}…` : subject
 }
