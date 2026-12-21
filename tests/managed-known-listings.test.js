@@ -230,6 +230,21 @@ test('a bundle\'s advisories have its repositories\' as known, nothing waited on
   await work.settled()
 })
 
+test('a bundle\'s advisories with `wait` have its repositories\' listings not known fresh asked first and waited on, none looked up', async t => {
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const asked = stub(t, { 'org/dep': [repoAdvisory('GHSA-3456-789c-fghj', 'dep')] })
+  await keep(db, 'org/dep', ['GHSA-2345-6789-cfgh'], 3 * HOUR)
+  const packages = [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'], github: 'org/dep' }, { ecosystem: 'npm', name: 'unnamed', versions: ['1.0.0'] }]
+  const work = behind()
+  const waited = await fetchKnownBundleAdvisories(packages, new AbortController().signal, { wait: new AbortController().signal, db, behind: work })
+  assert.deepEqual([waited.status, waited.body.map(row => [row.name, row.id, row.source]), waited.repositories], [200, [['dep', 'GHSA-3456-789c-fghj', 'repository']],
+    { fresh: 1, cached: [], unknown: [] }])
+  assert.deepEqual(asked.github, ['org/dep'])
+  assert.deepEqual(asked.other.filter(url => url.endsWith('/1.0.0')), [], 'no package\'s repository looked up')
+  await work.settled()
+})
+
 test('what packages\' repositories publish is told as known, upstream asked only of those a listing names; with `wait`, those not fresh asked first', async t => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())

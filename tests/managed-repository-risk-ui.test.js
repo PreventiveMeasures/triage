@@ -1212,6 +1212,73 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
 })
 
+test('advisories of what Stasis builds reach of other ecosystems are of All\'s and Stasis\'s kinds, never Prod\'s or Dev\'s, each package where it is had, used in its config', async t => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  Object.assign(page, { _tab: 'advisories', _filter: 'all', _kind: 'all' })
+  // An npm package of a crate's name and version, which no crate's advisory is of.
+  const lines = structuredClone(stasisLines.slice(0, 3))
+  lines[2].packages.push({ name: 'serde', version: '1.0.100', source: 'registry' })
+  for (const line of lines) page._apply(line)
+  const crates = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100', github: 'serde-rs/serde', reason: { 'bundle:build': 1 } },
+    { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0', reason: { bundle: 1 } }]
+  page._apply({ ...stasisLines[3], configs: [{ ...stasisLines[3].configs[0], advised: crates }, stasisLines[3].configs[1]] })
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001', url: 'https://rustsec.org/advisories/RUSTSEC-2024-0001' })
+  const soldeer = advisoryOf('forge-std', ['1.9.0'], { ecosystem: 'soldeer', source: 'repository', id: 'GHSA-forge' })
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('serde', ['1.0.100'], { id: 'GHSA-npm-serde' })] })
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec, soldeer] })
+  assert.deepEqual(toggled(page, 'Which advisories'), ['*All 4', 'Runtime 2', 'Build 1', 'Prod 2', 'Dev 0', 'Actions 0'],
+    'All\'s and the kind of the consumers reaching each, not Prod\'s or Dev\'s; npm\'s serde none of Stasis\'s, which reaches only the crate')
+  page._kind = 'stasis-build'
+  assert.deepEqual(page._advisoryRows().map(row => [row.ecosystem, row.name, [...row.usedIn]]), [['cargo', 'serde', ['org/one/stasis.config.json']]],
+    'used in the config whose build reaches it')
+  page._kind = 'stasis-runtime'
+  assert.deepEqual(page._advisoryRows().map(row => row.name), ['forge-std', 'left-pad'])
+  assert.deepEqual(page._adviseCounts(), { total: 4, malware: 0, needed: 2, dev: 0, other: 2 }, 'neither production\'s nor dev-only')
+  assert.deepEqual(page._metrics().find(metric => metric.label === 'Advisories').bar, [['malware', 0], ['prod', 2], ['dev', 0], ['non-npm', 2]], 'counted apart')
+  page._kind = 'all'
+  const text = templateText(page.render())
+  assert.match(text, /<a class="risk-name risk-package-name" href=https:\/\/crates\.io\/crates\/serde\/1\.0\.100 target="_blank" rel="noopener noreferrer">serde<\/a><span class="risk-ecosystem" data-tooltip=A package of crates\.io, which a Stasis build reaches>crates\.io<\/span>/u,
+    'linked where it is had, its version\'s page, tagged so')
+  assert.match(text, /href=https:\/\/soldeer\.xyz\/project\/forge-std[^]*?>Soldeer<\/span>/u)
+  assert.match(text, /href=https:\/\/github\.com\/org\/one\/blob\/a{40}\/stasis\.config\.json[^]*?org\/one\/stasis\.config\.json/u, 'its config linked on GitHub')
+  // Malware of a crate marks no npm package of its name and version.
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [{ ...rustsec, malware: true }] })
+  assert.equal([...page._packages.values()].find(row => row.name === 'serde').malware, undefined)
+  assert.deepEqual(toggled(page, 'Which advisories'), ['*All 3', 'Runtime 2', 'Build 1', 'Prod 3', 'Dev 1', 'Actions 0'], 'but is of every kind, as npm\'s')
+  // Why not, where they couldn't be had.
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', error: 'upstream-timeout', detail: 'No answer within 30 s' })
+  assert.match(templateText(page.render()), /Advisories couldn’t be had for <span[^]*?>org\/one\/stasis\.config\.json<\/span>\./u)
+  // Told anew by a poll as its build is made: what it reaches then, its advisories with it.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'stasis.config.json', pending: true }] })
+  assert.equal(page._advisoryKinds().all.filter(row => row.ecosystem === 'cargo').length, 0, 'a config told anew forgets the advisories told of it before')
+  let connected = true
+  Object.defineProperty(page, 'isConnected', { get: () => connected })
+  t.after(() => { connected = false; page._stopAsking() })
+  t.mock.method(globalThis, 'fetch', url => noReports(url) ?? Promise.resolve(Response.json({ configs: [{ path: 'stasis.config.json', dependencies: [], advised: crates }],
+    advisories: [{ path: 'stasis.config.json', advisories: [rustsec] }] })))
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.deepEqual(page._advisoryKinds().all.filter(row => row.ecosystem === 'cargo').map(row => row.name), ['serde'], 'told with the build made')
+})
+
+test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advisories as it moves on, fails or is archived', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  const crate = { ecosystem: 'cargo', name: 'serde', version: '1.0.100' }
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001' })
+  const linesAt = commit => [{ type: 'repo', id: 1, commit, lockfiles: [] }, { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [], advised: [crate] }] },
+    { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec] }]
+  const shown = () => page._advisoryKinds().all.map(row => row.id)
+  for (const ending of [{ type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [] }, { type: 'repo', id: 1, error: 'github-unreachable' }, { type: 'repo', id: 1, archived: true }]) {
+    page._reset()
+    for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, ...linesAt('a'.repeat(40))]) page._apply(line)
+    assert.deepEqual(shown(), ['RUSTSEC-2024-0001'])
+    page._apply(ending)
+    assert.deepEqual(shown(), [], JSON.stringify(ending))
+  }
+})
+
 test('Stasis is split where some versions only its builds\' own steps reach and others more: Runtime\'s those reached beyond them, Build\'s those they reach; each kind by its mark', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'

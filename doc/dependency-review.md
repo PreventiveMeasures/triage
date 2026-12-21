@@ -123,6 +123,7 @@ It can't be named under **All but those selected** (`400`).
 
 What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does.
 Of Solidity or Rust entries, alone or beside JS, Stasis builds the lockfile of their bundle: an OpenZeppelin contract npm installs is reached as a JS import is, and what Soldeer or Cargo installs is none of npm's.
+That is kept too, as a bundle's advisories audit it, for a [risk scan](./bundles.md#stasis) to list its advisories; a review doesn't.
 Nothing of the repository runs, and of the lockfile it builds the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
 Apart from them, each version is also kept with the files of it the build reaches, each by its path in the package and the integrity Stasis gives it (a sha512 of its bytes as installed, a patch applied); the repository's own code is not. Nothing reads these yet, and only builds made since they were kept have them; what an answer tells and a risk scan lists is the versions alone.
 Each version is then reviewed as the lockfiles in that directory or above it lock it at the commit, the nearest that locks it as it was installed first, so a [patched version](#patched-versions) is reviewed as patched.

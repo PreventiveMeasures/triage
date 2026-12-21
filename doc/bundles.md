@@ -320,7 +320,10 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
   A package's repository is the one its version's document names, known once the version has been assessed; a repository listing not known yet counts as none.
   Listings older than 90 minutes, or not known yet, are fetched in the background, alongside the package assessments: a lockfile whose repositories weren't all known is checked again as soon as GitHub answers, and its advisories update where they changed. Where some of its packages' repositories aren't known until those packages are assessed, it's checked once more at the end of the scan. On Vercel, where a scan runs in parts, a check still pending when a part ends is carried to the next part.
   Up to 4 lockfiles are audited at once, and up to 4 have their repositories' advisories looked up at once, separately, so a lookup never holds up another lockfile's audit.
+- The advisories of what [Stasis](#stasis) builds reach of other ecosystems: Cargo's crates, Composer's, Soldeer's and GitHub's packages, audited as a [bundle's](#bundle-advisories) are.
+  Their repositories' listings are read as last known too: where some weren't fresh, a build's are checked again, waiting on GitHub, up to twice, and update where they changed, carried to a scan's next part as a lockfile's are.
 - A lockfile whose npm advisories couldn't be had within 30 seconds, or that npm's registry or OSV refused, is named above the advisories, with why in its tooltip: timed out, which service answered which HTTP status, a lost connection, or what was wrong with an answer, never the answer's text.
+  A `stasis.config.json` whose build's advisories of other ecosystems couldn't be had is named alike.
   The failure is kept for 10 minutes, so scans in that time show it again without asking.
 - A lockfile that cannot be read (`lockfile-unreadable`), except test fixtures and examples, which are skipped silently.
 - A repository GitHub could not be reached for (`github-unreachable`), with what failed but never GitHub's text.
@@ -344,7 +347,7 @@ Where that part leads to no copy, such as malware only devDependencies need on P
 Where a repository has `stasis.config.json` files at the commit read, in the team's directories or above them, the scan has each built as its [dependency review](./dependency-review.md) builds one.
 It uses the same build worker and the same cache, so a configuration built for one is ready for the other.
 The progress shows a **Stasis** metric, the builds made out of all of them, and its details a **Stasis** tab before Lockfiles and Workflows.
-That tab lists each configuration with how many packages its build installs, `Building…`, or why the build failed.
+That tab lists each configuration with how many npm packages its build installs, `Building…`, or why the build failed.
 A failed build counts as a file that couldn't be read.
 A build takes minutes and the scan doesn't wait for it: the page asks for builds still to be made every 30 seconds while it is open, as a dependency review's page does, and a build no page asks for again is given up after 2 minutes.
 A build is made with the admin's own GitHub token, after any a dependency review asked for.
@@ -355,6 +358,15 @@ A dependency review never does: it holds to the build of its own commit.
 The packages and advisories then have a **Stasis** kind before Prod and Dev: the versions a build installs.
 The kind picked on Advisories or Packages is kept when switching between them, except where the other has no such kind (Actions on Packages); until one is picked, Advisories shows Prod and Packages All.
 Malware and a mirror's copy that differs from npm's show in it too, as in every kind.
+
+A build also tells what it reaches of other ecosystems than npm's, as `stasis audit` counts a package: a Rust project's crates, a Solidity project's Soldeer and Foundry dependencies, Composer's packages.
+Packages and the Stasis tab's counts stay npm's alone, but the Advisories tab lists those packages' advisories, asked as a [bundle's](#bundle-advisories) are, as soon as the build is made, and again each time the page asks for builds still to be made:
+
+- Each is linked where it is published (crates.io, Packagist, Soldeer, GitHub) and tagged so, and used in its `stasis.config.json`, linked on GitHub.
+- It is of **All** and of the Stasis kinds whose consumers reach it (a crate a build step alone reaches is of **Build**), never of Prod or Dev, which are a lockfile's installs; malware is of every kind, as npm's is.
+  The Advisories metric counts them apart (`non-npm`), as neither production's nor dev-only.
+- Dependabot's alerts and reports aren't joined with them: the scan reads only npm's alerts, and reports name npm packages.
+- A build made before builds told these packages tells none: each configuration is built once more, with them.
 
 ### Reports
 
@@ -383,11 +395,12 @@ A reader without dependency access is sent none, and a row names a finding only 
 - Download counts are kept only for packages the downloads API counts, so a private package's zero is never stored with public counts.
 - GitHub: the repository, its lockfiles, its tree to find `stasis.config.json` files, and its Dependabot alerts.
 - GitHub, with the admin's own token: the published advisories of the public repositories the lockfiles' packages name.
+- OSV, and GitHub with the admin's own token: what Stasis builds reach of other ecosystems, as a [bundle's advisories](#bundle-advisories) ask of each, git and unknown-source crates and Composer dev versions never sent.
 - GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
-A lockfile's npm advisories are kept for an hour; repositories' advisory listings are kept indefinitely and shared with bundle audits.
+A lockfile's npm advisories are kept for an hour, as are a build's of other ecosystems, by the packages asked of, once all their repositories' listings were fresh; repositories' advisory listings are kept indefinitely and shared with bundle audits.
 Dependabot alerts are never kept.
 
 ### Dependabot alerts

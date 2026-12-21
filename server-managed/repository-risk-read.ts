@@ -15,7 +15,7 @@ import { inTurns } from './queue.ts'
 import { type WorkflowsRead, lastingRead, readActions } from './repository-actions.ts'
 import { type RiskFailure, failureOf } from './repository-risk-assess.ts'
 import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
-import type { StasisDependency } from './bundle-build.ts'
+import type { StasisAdvised, StasisDependency } from './bundle-build.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import type { StasisBuilt, StasisRead } from './stasis-dependencies.ts'
 
@@ -39,11 +39,14 @@ export type RepositoryFailure = Extract<RepositoryRiskLine, { type: 'repo'; erro
 // A repository GitHub has archived, which a scan reads no further: its
 // history alone, nothing that installs anew.
 export type RepositoryArchived = Extract<RepositoryRiskLine, { type: 'repo'; archived: true }>
-// What Stasis reaches of a stasis.config.json (stasis-dependencies.ts); `lockfiles`
-// are those it names (namedLockfiles). A pending build tells meanwhile what the
-// last built on its branch installs (`lastBuilt`, its commit), where one was.
-export type StasisConfigRow = { path: string; lockfiles?: string[] } & ({ dependencies: StasisDependency[] } | { pending: true }
-  | { pending: true; dependencies: StasisDependency[]; lastBuilt: string } | RiskFailure)
+// What Stasis reaches of a stasis.config.json (stasis-dependencies.ts): its npm
+// versions, and those of other ecosystems for their advisories (`advised`, none
+// where built before those were kept); `lockfiles` are those it names
+// (namedLockfiles). A pending build tells meanwhile what the last built on its
+// branch installs (`lastBuilt`, its commit), where one was.
+type StasisReached = { dependencies: StasisDependency[]; advised?: StasisAdvised[] }
+export type StasisConfigRow = { path: string; lockfiles?: string[] } & (StasisReached | { pending: true }
+  | { pending: true; lastBuilt: string } & StasisReached | RiskFailure)
 // A repository's stasis.config.json files, those of its `paths` alone, each
 // what Stasis reaches of it, or why they couldn't be listed.
 export type StasisConfigsRead = { configs: StasisConfigRow[] } | RiskFailure
@@ -59,10 +62,14 @@ export const stasisBuilding = (read: StasisConfigsRead | null): string[] => read
 // A config's read, a build still to be made with the last built at its branch's head (`last`), where one was.
 export type RiskStasisRead = StasisRead | { status: 'pending'; last: StasisBuilt }
 
+// What a config's build reaches of other ecosystems, where it was told.
+export const advisedOf = (config: StasisConfigRow) => 'advised' in config ? config.advised : undefined
+
 // A config's row of its read: a failed build told by its code (`detail`).
 export function stasisConfigRow(path: string, read: RiskStasisRead): StasisConfigRow {
-  if (read.status === 'ready') return { path, dependencies: read.dependencies }
-  if (read.status === 'pending') return 'last' in read ? { path, pending: true, dependencies: read.last.dependencies, lastBuilt: read.last.commit } : { path, pending: true }
+  const reached = ({ dependencies, advised }: StasisReached) => ({ dependencies, ...advised && { advised } })
+  if (read.status === 'ready') return { path, ...reached(read) }
+  if (read.status === 'pending') return 'last' in read ? { path, pending: true, ...reached(read.last), lastBuilt: read.last.commit } : { path, pending: true }
   return { path, error: 'stasis-failed', detail: read.error }
 }
 
