@@ -1,5 +1,6 @@
 // What reports tell of a risk scan's advisories (doc/bundles.md): findings prove one reached;
 // `dependencies` verdicts may prove it isn't, for Stasis builds alone, as only their bundles are analyzed.
+// Either may stamp it of denial of service alone (`dosOnly`), on every kind.
 import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
 import { fetchReports as fetchCatalog } from './admin-api.js'
 import { fetchReports } from './report-data.js'
@@ -100,21 +101,43 @@ export function proofsByPlace({ findings, verdicts }, repos) {
   return index
 }
 
+// What `index` tells of an advisory `row`, by place, of each id it is known by;
+// a proof of it where of its package, or of none named.
+const toldOf = (index, row) => [...new Set([row.id, row.ghsa, ...row.aliases ?? []].flatMap(id => advisoryIds({ id })))].flatMap(id => index.get(id) ?? [])
+const onPackage = (proof, row) => proof.name === null || proof.name === row.name
+
 // What `index` tells of an npm advisory `row`, by where (`usedIn`): the findings
 // on it there, each once, and, with `verdicts`, the latest report's verdict unless
 // a finding overrules it; null where it tells nothing of the row anywhere.
 export function proofsOf(index, row, verdicts) {
-  const told = [...new Set([row.id, row.ghsa, ...row.aliases ?? []].flatMap(id => advisoryIds({ id })))].flatMap(id => index.get(id) ?? [])
+  const told = toldOf(index, row)
   if (told.length === 0) return null
-  const onPackage = proof => proof.name === null || proof.name === row.name
   return usedIn => {
     const findings = new Map()
     let latest = null
     for (const at of told.map(byPlace => byPlace.get(usedIn)).filter(Boolean)) {
-      for (const proof of at.findings) if (onPackage(proof)) findings.set(`${proof.report.id}\0${proof.finding.id}`, proof)
-      if (verdicts) for (const proof of at.verdicts) if (onPackage(proof) && (!latest || proof.order > latest.order)) latest = proof
+      for (const proof of at.findings) if (onPackage(proof, row)) findings.set(`${proof.report.id}\0${proof.finding.id}`, proof)
+      if (verdicts) for (const proof of at.verdicts) if (onPackage(proof, row) && (!latest || proof.order > latest.order)) latest = proof
     }
     const verdict = findings.size === 0 && latest?.proven ? latest : null
     return findings.size === 0 && !verdict ? null : { findings: [...findings.values()], verdict }
   }
+}
+
+// Whether an advisory `row` is of denial of service alone, and who says so
+// (`by`): false where a finding or `dependencies` row on it where it is used
+// stamps `dosOnly: false`, else true where one stamps it true (`report`); else
+// as its advisory stamps it (`advisory`, upstream's); null where none does.
+// `index` (proofsByPlace) is of npm advisories alone: null for any other.
+export function dosOnlyOf(index, row) {
+  const stamps = new Set()
+  for (const byPlace of index ? toldOf(index, row) : []) {
+    for (const usedIn of row.usedIn) {
+      const at = byPlace.get(usedIn)
+      for (const proof of at?.findings ?? []) if (onPackage(proof, row)) stamps.add(proof.finding.dosOnly)
+      for (const proof of at?.verdicts ?? []) if (onPackage(proof, row)) stamps.add(proof.row.dosOnly)
+    }
+  }
+  if (stamps.has(false) || stamps.has(true)) return { dosOnly: !stamps.has(false), by: 'report' }
+  return typeof row.dosOnly === 'boolean' ? { dosOnly: row.dosOnly, by: 'advisory' } : null
 }

@@ -1355,8 +1355,9 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       // npm answers an advisory once a range it covers.
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8'], ['CVE-2021-44906']),
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5'], ['CVE-2021-44906']),
-      // As upstream tells it: OSV joins it with the 2024 advisory GHSA-9wv6-86v2-598j, GitHub's records telling them apart, a CVE of its own each.
-      advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2026-4867'], ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j']),
+      // As upstream tells it: OSV joins it with the 2024 advisory GHSA-9wv6-86v2-598j, GitHub's records telling them apart, a CVE of its own each;
+      // of denial of service alone (the DoS switch).
+      { ...advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2026-4867'], ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j']), dosOnly: true },
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.

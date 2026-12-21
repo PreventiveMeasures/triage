@@ -18,7 +18,7 @@ import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referen
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
 import { code as codeValue, findingTip, styled } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
-import { VERDICTS, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
+import { VERDICTS, dosOnlyOf, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
@@ -188,6 +188,9 @@ const FILTERS = {
 const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long the version has been out among how many download its package. Malware is 100.'
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
+// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf).
+const DOS_SAID = 'Advisories whose only impact is denial of service, as a report on them or the advisory itself says'
+const DOS_BY = { report: 'Its only impact is denial of service, as a report on it says', advisory: 'Its only impact is denial of service, as the advisory says' }
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
@@ -520,7 +523,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
-    _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true } }
+    _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true }, _showDos: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
 
   constructor() {
@@ -529,7 +532,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
     // wires the tooltips (`installTooltips`), which this bundle can't.
     Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
-      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false })
+      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false, _showDos: true })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -1007,6 +1010,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (!row) this._advisories.set(key, row = { ...advisory, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() })
       if (range) row.ranges.add(range)
       row.malware ||= advisory.malware
+      // Upstream's stamp, as any audit gives it: of denial of service alone only where none says otherwise.
+      if (typeof advisory.dosOnly === 'boolean' && row.dosOnly !== false) row.dosOnly = advisory.dosOnly
       row.usedIn.add(usedIn)
       addVersions(row, usedIn, versions)
       this._markMalware(row)
@@ -1331,6 +1336,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _rowProofs(row, kind) {
     const index = this._proofs()
     return index && row.kind !== 'action' && !isOther(row) ? proofsOf(index, row, isStasisKind(kind)) : null
+  }
+
+  // Whether a row is of denial of service alone (dosOnlyOf): reports tell of npm's advisories alone.
+  _dosOnly(row) { return dosOnlyOf(row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row) }
+  // The shown kind's rows of denial of service alone, each with who says so.
+  _dosRows() {
+    const kind = this._kindShown()
+    return this._derived(`dos\0${kind}`, () => new Map(this._advisoryKinds()[kind].flatMap(row => {
+      const dos = this._dosOnly(row)
+      return dos?.dosOnly ? [[row, dos]] : []
+    })))
   }
 
   // The shown kind's rows crossed out wholly (crossedOut).
@@ -1687,8 +1703,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advisoryTable() {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
-    const crossed = this._crossedRows(), listed = this._advisoryRows()
-    const rows = this._showCrossed ? listed : listed.filter(row => !crossed.has(row))
+    const crossed = this._crossedRows(), dosRows = this._dosRows(), listed = this._advisoryRows()
+    // Those of denial of service alone that Dismissed doesn't hide, which alone the DoS switch shows or hides.
+    const dos = new Set([...dosRows.keys()].filter(row => this._showCrossed || !crossed.has(row)))
+    const rows = listed.filter(row => (this._showCrossed || !crossed.has(row)) && (this._showDos || !dos.has(row)))
+    const hidden = [!this._showCrossed && listed.some(row => crossed.has(row)) && 'dismissed', !this._showDos && listed.some(row => dos.has(row)) && 'of denial of service alone']
     // A lockfile's npm advisories, or a config's of other ecosystems, that couldn't be had.
     const failed = [...this._repos.values()].flatMap(repo => [...[...repo.lockfiles?.values() ?? []].map(lockfile => [lockfile, false]),
       ...[...repo.stasis?.configs.values() ?? []].map(config => [config, true])].filter(([one]) => one.advisoriesError)
@@ -1706,14 +1725,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
         crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
           @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
-          formatCount.format(crossed.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch" data-tooltip=${DOS_SAID}><input type="checkbox"
+          role="switch" .checked=${this._showDos} @change=${event => { this._showDos = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
+          class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : configsFailed === 0 ? `${formatCount.format(failed.length)} lockfiles`
         : configsFailed === failed.length ? `${formatCount.format(failed.length)} Stasis configs` : `${formatCount.format(failed.length)} lockfiles and Stasis configs`}</span>.</p>` : nothing}
-      ${this._table(rows, listed.length > 0 ? 'Each is dismissed.' : this._state === 'running' ? 'None yet.' : none,
+      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : this._state === 'running' ? 'None yet.' : none,
         html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${advisoryKey(row)}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach, { muted: crossed.has(row), open: !this._showCrossed }))}
+        row => `${row.kind ?? 'npm'}\0${advisoryKey(row)}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach,
+          { muted: crossed.has(row), open: !this._showCrossed, dos: dosRows.get(row) ?? null }))}
     </section>`
   }
 
@@ -1800,7 +1822,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // line, and the workflows' lines using it. `proofs` (proofsOf): what reports tell of it by place.
   // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly).
   // `muted`: crossed out wholly; `open`: those of its places crossed out left out.
-  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, { muted = false, open = false } = {}) {
+  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, { muted = false, open = false, dos = null } = {}) {
     const action = row.kind === 'action', versions = [...row.versions]
     const chains = used => {
       const versionsIn = [...row.versionsIn?.get(used) ?? row.versions]
@@ -1816,7 +1838,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         : packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
       <td class="mono risk-versions">${action ? versions.map((pin, at) => html`${at === 0 ? '' : ', '}<span class="risk-pin">${pin}</span>`) : versions.join(', ')}</td>
       <td>${row.malware ? html`<span class="risk-chip risk-critical">Malware</span>`
-        : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
+        : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}${dos?.dosOnly
+        ? html`<span class="risk-dos" data-tooltip=${DOS_BY[dos.by]}>DoS</span>` : nothing}</td>
       <td class="mono">${advisoryId(advisory)}</td>
       <td><span class="risk-clip" data-tooltip=${tooltip.text} .tooltipContent=${tooltip.tip}>${row.title ?? ''}</span></td>
       <td>${action ? this._actionUsedIn(row.usedIn, owner, `advisory\0${row.id}\0${row.name}`)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import '../ui/managed/repository-risk.js'
-import { fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, reportProofs } from '../ui/managed/repository-risk-reports.js'
+import { dosOnlyOf, fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, reportProofs } from '../ui/managed/repository-risk-reports.js'
 import { managedReportRows } from '../client/managed/workspace.js'
 import { findingTip } from '../ui/managed/repository-risk-finding.js'
 import { templateText } from './_lit.js'
@@ -216,3 +216,60 @@ test('an advisory its verdicts cross out wherever it is used is hidden once the 
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
   assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
 })
+
+test('an advisory is of denial of service alone where a finding or dependencies row on it where it is used says, any saying not overruling, else as the advisory says', () => {
+  const repos = [repoOf(1, 'org/one', ['package-lock.json', 'web/package-lock.json'])]
+  const DEBUG = { ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, LODASH = { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }
+  const index = proofsByPlace(reportProofs([
+    report('first', 1, { findings: [finding('dos', { advisory: QS, dosOnly: true }), finding('named', { file: 'src/app.js', package: undefined, dosOnly: true })],
+      dependencies: [row(QS, { dosOnly: false }), row(LODASH, { finding: 'named' }), row(DEBUG, { dosOnly: false, repo: { github: 'org/one', directory: 'web' } }),
+        row({ ecosystem: 'npm', name: 'ms', id: 'GHSA-ms' }, { dosOnly: 'yes' })] }),
+    report('second', 2, { findings: [], dependencies: [row(LODASH, { dosOnly: true }), row({ ...DEBUG, name: 'other' }, { dosOnly: false })] }),
+  ]), repos)
+  const at = (advisory, ...usedIn) => dosOnlyOf(index, { ...advisory, usedIn: new Set(usedIn) })
+  assert.deepEqual(at(advisoryRow(QS.id, 'qs', { dosOnly: true }), 'org/one/package-lock.json'), { dosOnly: false, by: 'report' }, 'a row saying not, over a finding saying so and its advisory')
+  assert.deepEqual(at(advisoryRow(LODASH.id, 'lodash', { dosOnly: false }), 'org/one/package-lock.json'), { dosOnly: true, by: 'report' },
+    'the finding a row names, and a later report\'s row, over its advisory')
+  assert.deepEqual(at(advisoryRow(DEBUG.id, 'debug', { dosOnly: true }), 'org/one/package-lock.json'), { dosOnly: true, by: 'advisory' },
+    'its advisory\'s, where none says where it is used, nor of another package')
+  assert.deepEqual(at(advisoryRow(DEBUG.id, 'debug', { dosOnly: true }), 'org/one/package-lock.json', 'org/one/web/package-lock.json'), { dosOnly: false, by: 'report' }, 'any place it is used')
+  assert.equal(at(advisoryRow('GHSA-ms', 'ms'), 'org/one/package-lock.json'), null, 'none but a boolean')
+  assert.deepEqual(dosOnlyOf(null, { ...advisoryRow(QS.id, 'qs', { dosOnly: true }), usedIn: new Set(['org/one/package-lock.json']) }), { dosOnly: true, by: 'advisory' },
+    'its advisory\'s, with no reports read')
+})
+
+test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so; off, hides them; it shows only where it shows or hides some', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'production' })
+  const lines = structuredClone(scan)
+  for (const line of lines) page._apply(line)
+  assert.doesNotMatch(templateText(page.render()), />DoS</u, 'none of denial of service alone: no switch')
+  page._apply({ ...lines[4], advisories: lines[4].advisories.map(each => (each.name === 'debug' ? { ...each, dosOnly: true } : each)) })
+  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([{ ...deps, data: { ...deps.data,
+    findings: deps.data.findings.map(each => ({ ...each, dosOnly: true })),
+    dependencies: deps.data.dependencies.map(each => (each.advisory.name === 'qs' ? { ...each, dosOnly: false } : each.advisory.name === 'lodash' ? { ...each, dosOnly: true } : each)) } }]) }
+  page._changed()
+  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
+  let text = templateText(page.render())
+  assert.match(text, /<label class="risk-switch" data-tooltip=Advisories whose only impact is denial of service, as a report on them or the advisory itself says><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">2<\/span><\/label>/u)
+  assert.match(rowOf(text, 'lodash'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as a report on it says>DoS<\/span><\/td>/u)
+  assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u)
+  assert.doesNotMatch(rowOf(text, 'qs'), /risk-dos/u, 'a row saying not overrules its finding')
+  page._showDos = false
+  text = templateText(page.render())
+  assert.deepEqual(['qs', 'lodash', 'debug'].map(name => rowOf(text, name) !== ''), [true, false, false])
+  assert.match(text, /<span class="result-count">1 of 3 advisories<\/span>/u)
+  page._query = 'lodash'
+  assert.match(templateText(page.render()), /<p class="msg">Each is of denial of service alone\.<\/p>/u)
+  page._query = ''
+  // On Stasis's kind, lodash is crossed out: hidden as dismissed, the switch has nothing to do.
+  page._kind = 'stasis'
+  assert.doesNotMatch(templateText(page.render()), />DoS</u, 'what it would hide already hidden')
+  page._showCrossed = true
+  text = templateText(page.render())
+  assert.match(text, /<\/span>DoS<span\s+class="n">1<\/span><\/label>/u, 'dismissed ones shown: it hides lodash')
+  assert.equal(rowOf(text, 'lodash'), '')
+  page._showDos = true
+  assert.match(rowOf(templateText(page.render()), 'lodash'), /^class=is-muted>[^]*?risk-dos/u)
+})
+
