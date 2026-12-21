@@ -1069,12 +1069,16 @@ const fixtureLockfile = `${JSON.stringify({
 }, null, 2)}\n`
 
 // A team's Repositories tab's row: as kept, a commit a few back at once, as
-// the server answers what it kept; asked afresh, the latest a moment later.
+// the server answers what it kept; asked afresh, the latest a moment later,
+// by an author the app knows: the fixture's own user, or Codex.
+const LAST_COMMIT_AUTHORS = [{ login: 'managed-preview', users: { 'managed-preview': { id: 'fixture-user', login: 'managed-preview', name: 'Managed preview' } } },
+  { login: 'chatgpt-codex-connector', users: REVIEW_USERS }]
 function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
   const fresh = url.searchParams.get('fresh') === 'true'
   const [label, subject, , hours, author] = HISTORY_FIXTURE[(repoId + (url.searchParams.get('path') ?? '').length + (fresh ? 0 : 2)) % 6]!
-  const commit = { sha: historySha(label), subject, authorName: author, authorLogin: null, committedAt: Date.now() - hours * 3_600_000 }
-  setTimeout(() => { sendJson(res, 200, { path: url.searchParams.get('path') ?? '', kept: !fresh, at: Date.now(), commit }) }, fresh ? 800 : 0)
+  const known = fresh ? LAST_COMMIT_AUTHORS[repoId % LAST_COMMIT_AUTHORS.length]! : null
+  const commit = { sha: historySha(label), subject, authorName: author, authorLogin: known?.login ?? null, committedAt: Date.now() - hours * 3_600_000 }
+  setTimeout(() => { sendJson(res, 200, { path: url.searchParams.get('path') ?? '', kept: !fresh, at: Date.now(), commit, users: known?.users ?? {} }) }, fresh ? 800 : 0)
 }
 
 function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerResponse): void {

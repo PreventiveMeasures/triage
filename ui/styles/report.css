@@ -1636,7 +1636,8 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
     display: flex; align-items: center; gap: .3rem;
 
     & svg { width: 11px; height: 11px; flex-shrink: 0; }
-    & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
+    /* Not the text cursor every `code` takes (theme.css): the row is a button. */
+    & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; cursor: default; }
   }
   & .workspace-content-date { margin-left: .75rem; }
   & .workspace-content-stats { grid-column: 5; margin-left: 3rem; }

@@ -53,7 +53,9 @@ test('a repository’s last commit within the team’s directory is its subject,
   const { status, body } = await request({ repoId: '1', path: 'src/allowed' })
   assert.equal(status, 200)
   assert.deepEqual(asked, [{ per_page: '1', path: 'src/allowed' }])
-  assert.deepEqual(body.commit, { sha: a, subject: 'Fix the parser', authorName: 'Octo Cat', authorLogin: 'octo', committedAt: Date.parse('2026-10-02T10:00:00Z') })
+  assert.deepEqual(body.commit, { sha: a, subject: 'Fix the parser', authorName: 'Octo Cat', authorLogin: 'octo', authorId: 2,
+    committedAt: Date.parse('2026-10-02T10:00:00Z') })
+  assert.deepEqual(body.users, {}, 'octo is no user of the app')
   assert.equal(body.kept, false)
   assert.equal(body.path, 'src/allowed')
 })
@@ -95,4 +97,13 @@ test('an empty repository has no last commit', async t => {
   const { status, body } = await request({ repoId: '1' })
   assert.equal(status, 200)
   assert.equal(body.commit, null)
+})
+
+test('an author who is a user of the app is named as the app names them, by their account', async t => {
+  const request = await fixture(t, { role: 'admin', path: '' })
+  github(t, () => Response.json([restCommit(a, 'Work')]))
+  const octo = await createSession(config, request.db, { githubUserId: 2, login: 'Octo-Cat', name: 'Octavia', avatarUrl: null }, Date.now())
+  await request.db.setUserRole(octo.userId, 'view')
+  const { body } = await request({ repoId: '1' })
+  assert.deepEqual(body.users, { octo: { id: octo.userId, login: 'Octo-Cat', name: 'Octavia' } })
 })
