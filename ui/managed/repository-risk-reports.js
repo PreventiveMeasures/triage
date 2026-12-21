@@ -1,6 +1,6 @@
 // What reports tell of a risk scan's advisories (doc/bundles.md): findings prove one reached;
 // `dependencies` verdicts may prove it isn't, for Stasis builds alone, as only their bundles are analyzed.
-// Either may stamp it of denial of service alone (`dosOnly`), for Stasis builds alone too.
+// Either may stamp it of denial of service alone (`dosOnly`) on Stasis's kinds; on others, only not.
 import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
 import { fetchReports as fetchCatalog } from './admin-api.js'
 import { fetchReports } from './report-data.js'
@@ -126,10 +126,11 @@ export function proofsOf(index, row, verdicts) {
 
 // Whether an advisory `row` is of denial of service alone, and who says so
 // (`by`): false where a finding or `dependencies` row on it where it is used
-// stamps `dosOnly: false`, else true where one stamps it true (`report`); else
-// as its advisory stamps it (`advisory`, upstream's); null where none does.
-// `index` (proofsByPlace) is of npm advisories alone: null for any other.
-export function dosOnlyOf(index, row) {
+// stamps `dosOnly: false`, else true where one stamps it true (`report`), but
+// off Stasis's kinds (`stasis` false); else as its advisory stamps it
+// (`advisory`, upstream's); null where none does. `index` (proofsByPlace) is
+// of npm advisories alone: null for any other.
+export function dosOnlyOf(index, row, stasis = true) {
   const stamps = new Set()
   for (const byPlace of index ? toldOf(index, row) : []) {
     for (const usedIn of row.usedIn) {
@@ -138,6 +139,6 @@ export function dosOnlyOf(index, row) {
       for (const proof of at?.verdicts ?? []) if (onPackage(proof, row)) stamps.add(proof.row.dosOnly)
     }
   }
-  if (stamps.has(false) || stamps.has(true)) return { dosOnly: !stamps.has(false), by: 'report' }
+  if (stamps.has(false) || (stasis && stamps.has(true))) return { dosOnly: !stamps.has(false), by: 'report' }
   return typeof row.dosOnly === 'boolean' ? { dosOnly: row.dosOnly, by: 'advisory' } : null
 }

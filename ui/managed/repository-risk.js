@@ -188,7 +188,7 @@ const FILTERS = {
 const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long the version has been out among how many download its package. Malware is 100.'
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
-// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf): reports on Stasis's kinds alone (_dosOnly).
+// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf): reports on Stasis's kinds, only not on others (_dosOnly).
 const dosSaid = kind => `Advisories whose only impact is denial of service, as ${isStasisKind(kind) ? 'a report on them or ' : ''}the advisory itself says`
 const DOS_BY = { report: 'Its only impact is denial of service, as a report on it says', advisory: 'Its only impact is denial of service, as the advisory says' }
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
@@ -1341,8 +1341,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   }
 
   // Whether a row is of denial of service alone (dosOnlyOf): on Stasis's kinds as reports on npm's
-  // advisories say, as only their builds' bundles are analyzed; on the others as the advisory says alone.
-  _dosOnly(row, kind) { return dosOnlyOf(isStasisKind(kind) && row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row) }
+  // advisories say, as only their builds' bundles are analyzed; on the others as the advisory says,
+  // but where a report says not.
+  _dosOnly(row, kind) { return dosOnlyOf(row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row, isStasisKind(kind)) }
   // The shown kind's rows of denial of service alone, each with who says so.
   _dosRows() {
     const kind = this._kindShown()

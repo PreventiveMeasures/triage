@@ -217,7 +217,7 @@ test('an advisory its verdicts cross out wherever it is used is hidden once the 
   assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
 })
 
-test('an advisory is of denial of service alone where a finding or dependencies row on it where it is used says, any saying not overruling, else as the advisory says', () => {
+test('an advisory is of denial of service alone where a finding or dependencies row on it where it is used says, any saying not overruling, else as the advisory says; off Stasis\'s kinds, they may only say not', () => {
   const repos = [repoOf(1, 'org/one', ['package-lock.json', 'web/package-lock.json'])]
   const DEBUG = { ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, LODASH = { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }
   const index = proofsByPlace(reportProofs([
@@ -236,27 +236,34 @@ test('an advisory is of denial of service alone where a finding or dependencies 
   assert.equal(at(advisoryRow('GHSA-ms', 'ms'), 'org/one/package-lock.json'), null, 'none but a boolean')
   assert.deepEqual(dosOnlyOf(null, { ...advisoryRow(QS.id, 'qs', { dosOnly: true }), usedIn: new Set(['org/one/package-lock.json']) }), { dosOnly: true, by: 'advisory' },
     'its advisory\'s, with no reports read')
+  // Off Stasis's kinds.
+  const off = (advisory, ...usedIn) => dosOnlyOf(index, { ...advisory, usedIn: new Set(usedIn) }, false)
+  assert.deepEqual(off(advisoryRow(QS.id, 'qs', { dosOnly: true }), 'org/one/package-lock.json'), { dosOnly: false, by: 'report' }, 'one saying not still overrules its advisory')
+  assert.deepEqual(off(advisoryRow(LODASH.id, 'lodash', { dosOnly: false }), 'org/one/package-lock.json'), { dosOnly: false, by: 'advisory' }, 'those saying so don\'t')
+  assert.equal(off(advisoryRow(LODASH.id, 'lodash'), 'org/one/package-lock.json'), null, 'nor where its advisory says nothing')
+  assert.deepEqual(off(advisoryRow(DEBUG.id, 'debug', { dosOnly: true }), 'org/one/package-lock.json'), { dosOnly: true, by: 'advisory' })
+  assert.deepEqual(off(advisoryRow(DEBUG.id, 'debug', { dosOnly: true }), 'org/one/package-lock.json', 'org/one/web/package-lock.json'), { dosOnly: false, by: 'report' })
 })
 
-test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so, reports on Stasis\'s kinds alone; off, hides them; it shows only where it shows or hides some', () => {
+test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so, reports saying so on Stasis\'s kinds alone; off, hides them; it shows only where it shows or hides some', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'production' })
   const lines = structuredClone(scan)
   for (const line of lines) page._apply(line)
   assert.doesNotMatch(templateText(page.render()), />DoS</u, 'none of denial of service alone: no switch')
-  page._apply({ ...lines[4], advisories: lines[4].advisories.map(each => (each.name === 'debug' ? { ...each, dosOnly: true } : each)) })
+  page._apply({ ...lines[4], advisories: lines[4].advisories.map(each => (['debug', 'qs'].includes(each.name) ? { ...each, dosOnly: true } : each)) })
   page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([{ ...deps, data: { ...deps.data,
     findings: deps.data.findings.map(each => ({ ...each, dosOnly: true })),
     dependencies: deps.data.dependencies.map(each => (each.advisory.name === 'qs' ? { ...each, dosOnly: false } : each.advisory.name === 'lodash' ? { ...each, dosOnly: true } : each)) } }]) }
   page._changed()
   const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
-  // Off Stasis's kinds, as the advisory says alone: reports analyze Stasis builds' bundles alone.
+  // Off Stasis's kinds, as the advisory says, but where a report says not (qs's): reports analyze Stasis builds' bundles alone.
   for (const kind of ['production', 'all']) {
     page._kind = kind
     const text = templateText(page.render())
     assert.match(text, /<label class="risk-switch" data-tooltip=Advisories whose only impact is denial of service, as the advisory itself says><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">1<\/span><\/label>/u, kind)
     assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u, kind)
-    assert.deepEqual(['qs', 'lodash'].map(name => /risk-dos/u.test(rowOf(text, name))), [false, false], `${kind}: what reports say left out`)
+    assert.deepEqual(['qs', 'lodash'].map(name => /risk-dos/u.test(rowOf(text, name))), [false, false], `${kind}: a report saying not overrules its advisory, one saying so doesn't`)
   }
   page._kind = 'production'
   page._showDos = false
