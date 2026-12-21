@@ -71,6 +71,15 @@ test('an issue on an advisory asks for dependencies, else deps; the prefilled fo
   }
 })
 
+test('a finding of denial of service alone asks for DoS, in whatever case its repository has it', () => {
+  assert.deepEqual(issueLabelChoices({ dosOnly: true }, ''), [['deepview'], ['DoS']])
+  assert.deepEqual(newIssueLabels({ dosOnly: true }, 'triage'), ['deepview', 'DoS', 'triage'])
+  const advised = { isSecurity: true, dosOnly: true, advisory: { url: ADVISORY } }
+  assert.deepEqual(issueLabelChoices(advised, 'dos, DOS'), [['deepview'], ['security'], ['dependencies', 'deps'], ['DoS']])
+  assert.deepEqual(newIssueLabels(advised, 'dos'), ['deepview', 'security', 'dependencies', 'deps', 'DoS'])
+  for (const dosOnly of [false, 'true', undefined]) assert.deepEqual(issueLabelChoices({ dosOnly }, ''), [['deepview']])
+})
+
 test('managed issue submits the selected, edited sections and uses the same body for form fallback', async t => {
   const dialog = dialogFixture(t)
   const finding = { description: 'Description', impact: 'Original impact', reproduction: 'Reproduction steps', recommendation: 'Fix guidance' }
