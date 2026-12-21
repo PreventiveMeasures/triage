@@ -1358,14 +1358,15 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), true)
   }
 
-  // What reports tell of an npm advisory row by place (proofsOf), verdicts on Stasis's kinds alone.
+  // What reports tell of an advisory row by place (proofsOf), verdicts on Stasis's kinds alone,
+  // and on every kind of another ecosystem's, all of Stasis builds.
   _rowProofs(row, kind) {
     const index = this._proofs()
-    return index && row.kind !== 'action' && !isOther(row) ? proofsOf(index, row, isStasisKind(kind)) : null
+    return index && row.kind !== 'action' ? proofsOf(index, row, isStasisKind(kind) || isOther(row)) : null
   }
 
-  // Whether a row is of denial of service alone (dosOnlyOf): reports tell of npm's advisories alone.
-  _dosOnly(row) { return dosOnlyOf(row.kind !== 'action' && !isOther(row) ? this._proofs() : null, row) }
+  // Whether a row is of denial of service alone (dosOnlyOf): reports tell of a package's advisories, not an action's.
+  _dosOnly(row) { return dosOnlyOf(row.kind === 'action' ? null : this._proofs(), row) }
   // The shown kind's rows of denial of service alone, each with who says so.
   _dosRows() {
     const kind = this._kindShown()

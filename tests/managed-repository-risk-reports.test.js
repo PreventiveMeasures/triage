@@ -68,6 +68,43 @@ test('a finding on an advisory, or one a dependencies row names, proves it reach
   assert.equal(proofsOf(reversed, lodash, true)('org/one/package-lock.json').verdict.proven, 'unreachable')
 })
 
+test('a dependencies row on another ecosystem\'s advisory tells of it at the stasis.config.json of its report\'s directory, of that ecosystem\'s package alone', () => {
+  const repos = [repoOf(1, 'org/one', ['a/b/package-lock.json'], [{ path: 'a/b/stasis.config.json' }, { path: 'stasis.config.json' }])]
+  const index = proofsByPlace(reportProofs([report('deps', 1, { findings: [], dependencies: [row({ ecosystem: 'cargo', name: 'paste', id: 'RUSTSEC-2024-0436' }, { significant: false }),
+    row({ ecosystem: 'github', name: 'Actions/Checkout', id: 'GHSA-gh' }, { reachable: false })] }, { github: 'org/one', directory: 'a/b' }),
+  report('root', 2, { findings: [], dependencies: [row({ ecosystem: 'cargo', name: 'serde', id: 'RUSTSEC-serde' }, { reachable: false })] })]), repos)
+  const verdict = (advisory, usedIn) => proofsOf(index, advisory, true)?.(usedIn)?.verdict?.proven ?? null
+  const config = 'org/one/a/b/stasis.config.json', paste = advisoryRow('RUSTSEC-2024-0436', 'paste', { ecosystem: 'cargo' })
+  assert.equal(verdict(paste, config), 'insignificant')
+  assert.equal(verdict(paste, 'org/one/stasis.config.json'), null, 'its directory\'s alone')
+  const serde = advisoryRow('RUSTSEC-serde', 'serde', { ecosystem: 'cargo' })
+  assert.deepEqual([verdict(serde, 'org/one/stasis.config.json'), verdict(serde, config)], ['unreachable', null], 'not those under it')
+  assert.equal(verdict(advisoryRow('RUSTSEC-2024-0436', 'paste'), 'org/one/a/b/package-lock.json'), null, 'nor npm\'s of its name')
+  assert.equal(verdict(advisoryRow('RUSTSEC-2024-0436', 'other', { ecosystem: 'cargo' }), config), null, 'nor another crate')
+  assert.equal(verdict(advisoryRow('GHSA-gh', 'actions/checkout', { ecosystem: 'github' }), config), 'unreachable', 'a GitHub repository in any case')
+})
+
+test('another ecosystem\'s advisory a verdict rules out at its config is crossed out there, on every kind, as all of it is Stasis\'s', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _showCrossed: true })
+  const paste = { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0436', name: 'paste', title: 'paste - no longer maintained', severity: 'low', url: null, range: '>= 0.0.0-0',
+    versions: ['1.0.15'], malware: false }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'a/b/stasis.config.json', dependencies: [], advised: [{ ecosystem: 'cargo', name: 'paste', version: '1.0.15' }] }] },
+    { type: 'advisories', repo: 1, path: 'a/b/stasis.config.json', advisories: [paste] }]) page._apply(line)
+  const deps = report('deps', 1, { findings: [], dependencies: [row({ ecosystem: 'cargo', name: 'paste', id: 'RUSTSEC-2024-0436' }, { significant: false })] },
+    { github: 'org/rust', directory: 'a/b' })
+  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([deps]) }
+  page._changed()
+  for (const kind of ['all', 'stasis']) {
+    page._kind = kind
+    assert.deepEqual([...page._crossedRows()].map(each => each.id), ['RUSTSEC-2024-0436'], kind)
+  }
+  assert.match(templateText(page.render()), /class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/rust\/blob\/a{40}\/a\/b\/stasis\.config\.json[^>]*>[^]*?data-tooltip=org\/rust\/a\/b\/stasis\.config\.json\nInsignificant, as deps\.json tells/u,
+    'its config struck through, its verdict said')
+})
+
 test('the reports read are those of the repositories listed, visible to teams, but links files, asked for in batches of their stored bytes', async t => {
   const catalog = [
     { id: 'a', filename: 'a.json', repoId: 1, visible: true, byteSize: 40 * 1024 * 1024, uploadedAt: 1 },
