@@ -308,8 +308,7 @@ test('a lockfile\'s build gives Stasis the branch its commit is said to be of, a
   const run = more => buildStasisLockfile({ input: { repoId: 1, commit, config: 'app/stasis.config.json', ...more }, github: 'org/repo', token: null }, client)
   assert.deepEqual(await run({ branch: 'release/1.2' }), [])
   await run({})
-  assert.deepEqual(asked.map(({ github, sha, directory, branch }) => [github, sha, directory, branch]),
-    ['release/1.2', undefined].map(branch => ['org/repo', commit, 'app', branch]))
+  assert.deepEqual(asked.map(({ github, sha, directory, branch, lockfile }) => [github, sha, directory, branch, lockfile]),
+    [['release/1.2', 'stasis.lock.json'], [undefined, 'stasis.lock.json']].map(told => ['org/repo', commit, 'app', ...told]))
   assert.ok(!Object.hasOwn(asked[1], 'branch'), 'none given where none is said')
-  assert.ok(asked.every(options => !Object.hasOwn(options, 'lockfile')), 'no lockfile asked for, which Stasis refuses of a build not all JS')
 })

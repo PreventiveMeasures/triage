@@ -7,9 +7,7 @@ import { brotliCompressSync } from 'node:zlib'
 import { isEvidenceFile } from '@exodus/stasis/audit-corrections'
 import { buildGitHubBundle, bundleFileBytes, setCacheDir } from '@exodus/stasis/vfs-bundle'
 import { brotliOptions } from '@exodus/stasis-core/brotli'
-import { Lockfile } from '@exodus/stasis-core/lockfile'
-import { bundledIntegrity } from '@exodus/stasis-core/state-util'
-import { dependencyEcosystem, integrityHex } from '@exodus/stasis-core/util'
+import { LOCK_FILE, dependencyEcosystem, integrityHex } from '@exodus/stasis-core/util'
 import { HttpError, createClient } from '@preventive/upstream/github.js'
 import { githubBundleFilename } from './bundle-build.ts'
 import { isDirectoryPackage } from '../common/managed/directory-packages.ts'
@@ -253,16 +251,10 @@ export async function instanceCache(dir, budget = INSTANCE_BUDGET, spare = INSTA
 // None where a cache directory is set, which Stasis uses itself.
 const cacheOf = async (cacheDir, instanceDir) => cacheDir === null ? { cache: instanceDir === null ? false : await instanceCache(instanceDir) } : {}
 
-// Stasis's lockfile of a build whose entries are all JS, as `stasis github-bundle
-// --lockfile-only` builds it. Stasis makes none of others (Solidity, Rust,
-// either beside JS), and refuses to be asked for one: theirs is made of the
-// bundle, as Stasis makes a JS bundler build's (bundle.js deferredLockfile), for
-// what they reach of npm too, as a Solidity build an OpenZeppelin npm installs.
-const lockfileOf = ({ bundle, lockfile }) => lockfile ?? Lockfile.fromBundle(bundle, (file, content) => bundledIntegrity(content, bundle.formats.get(file)))
-
 // The npm versions the entries of the stasis.config.json at `input.config`
-// reach (lockfileOf), for a repository's dependency review; none where the
-// commit has no config there.
+// reach, of the lockfile Stasis builds of them as `stasis github-bundle
+// --lockfile-only` does (of a non-JS build, of its bundle), for a repository's
+// dependency review; none where the commit has no config there.
 export async function buildStasisLockfile({ input, github, token, cacheDir = null, instanceDir = null }, client = createClient({ token }), progress = () => {}, note = () => {}) {
   const buildClient = buildClientOf(client, note)
   setCacheDir(cacheDir ?? false)
@@ -273,10 +265,11 @@ export async function buildStasisLockfile({ input, github, token, cacheDir = nul
   // One Stasis can't tell the entries of is config-invalid before anything is fetched.
   await directoryConfig(configText, directory)
   note('project', { project: directory, configured: true })
-  const built = await buildGitHubBundle({ github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: directory || undefined, client: buildClient,
+  const { bundle, lockfile } = await buildGitHubBundle({ github, sha: input.commit, ...(input.branch !== undefined && { branch: input.branch }), directory: directory || undefined, lockfile: LOCK_FILE, client: buildClient,
     ...await cacheOf(cacheDir, instanceDir) })
   progress('lockfile')
-  return lockfileDependencies(lockfileOf(built), built.bundle.reason)
+  if (!lockfile) throw new Error('Stasis built no lockfile of these entries')
+  return lockfileDependencies(lockfile, bundle.reason)
 }
 
 // Never upstream bodies or paths outside the caller's grants: those stay in the

@@ -526,10 +526,10 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': '{' })), 'config-invalid')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': JSON.stringify({ entries: { 'index.js': { babel: true, metro: true, platforms: ['ios'] } } }) })), 'config-runs-code')
   assert.deepEqual(await lockfileOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) }), [],
-    'of a Solidity build, of which Stasis makes no lockfile, none: Soldeer installs nothing of npm')
+    'of a Solidity build, its lockfile of its bundle: none, Soldeer installing nothing of npm')
 })
 
-test('real Stasis’s build of entries not all JS, of which it makes no lockfile, tells the npm versions they reach, as Stasis would lock a JS build’s', async t => {
+test('real Stasis’s lockfile of entries not all JS, of their bundle, tells the npm versions they reach, as of a JS build', async t => {
   const contracts = packageOf('@openzeppelin/contracts', '5.0.0', { 'package.json': JSON.stringify({ name: '@openzeppelin/contracts', version: '5.0.0' }),
     'token/Base.sol': 'pragma solidity ^0.8.0; contract Base {}', 'unused/Other.sol': 'pragma solidity ^0.8.0; contract Other {}' })
   const tool = moduleOf('tool', '1.0.0')
