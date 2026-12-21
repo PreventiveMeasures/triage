@@ -251,9 +251,10 @@ export async function instanceCache(dir, budget = INSTANCE_BUDGET, spare = INSTA
 // None where a cache directory is set, which Stasis uses itself.
 const cacheOf = async (cacheDir, instanceDir) => cacheDir === null ? { cache: instanceDir === null ? false : await instanceCache(instanceDir) } : {}
 
-// The npm versions the lockfile in `input.config`'s directory holds, as `stasis
-// github-bundle --lockfile-only` builds it, for a repository's dependency review;
-// none where the commit has no config there.
+// The npm versions the entries of the stasis.config.json at `input.config`
+// reach, of the lockfile Stasis builds of them as `stasis github-bundle
+// --lockfile-only` does (of a non-JS build, of its bundle), for a repository's
+// dependency review; none where the commit has no config there.
 export async function buildStasisLockfile({ input, github, token, cacheDir = null, instanceDir = null }, client = createClient({ token }), progress = () => {}, note = () => {}) {
   const buildClient = buildClientOf(client, note)
   setCacheDir(cacheDir ?? false)

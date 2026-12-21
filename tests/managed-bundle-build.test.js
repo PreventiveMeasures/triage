@@ -525,7 +525,27 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
   assert.deepEqual(await lockfileOf(project, 'nowhere/stasis.config.json'), [], 'a commit with no such file reaches nothing')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': '{' })), 'config-invalid')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': JSON.stringify({ entries: { 'index.js': { babel: true, metro: true, platforms: ['ios'] } } }) })), 'config-runs-code')
-  assert.equal(await codeOf(lockfileOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) })), 'build-failed', 'a lockfile is a JS build’s alone')
+  assert.deepEqual(await lockfileOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) }), [],
+    'of a Solidity build, its lockfile of its bundle: none, Soldeer installing nothing of npm')
+})
+
+test('real Stasis’s lockfile of entries not all JS, of their bundle, tells the npm versions they reach, as of a JS build', async t => {
+  const contracts = packageOf('@openzeppelin/contracts', '5.0.0', { 'package.json': JSON.stringify({ name: '@openzeppelin/contracts', version: '5.0.0' }),
+    'token/Base.sol': 'pragma solidity ^0.8.0; contract Base {}', 'unused/Other.sol': 'pragma solidity ^0.8.0; contract Other {}' })
+  const tool = moduleOf('tool', '1.0.0')
+  registry(t, [contracts, tool])
+  const locked = pkg => ({ version: pkg.doc.version, resolved: pkg.doc.dist.tarball, integrity: pkg.doc.dist.integrity })
+  const dependencies = { '@openzeppelin/contracts': '5.0.0', tool: '1.0.0' }
+  const project = entries => ({ 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module', dependencies }),
+    'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, { 'node_modules/@openzeppelin/contracts': locked(contracts), 'node_modules/tool': locked(tool) }),
+    'contracts/Token.sol': 'pragma solidity ^0.8.0; import "@openzeppelin/contracts/token/Base.sol"; contract Token is Base {}',
+    'index.js': 'import { tool } from "tool"\ntool()\n', 'stasis.config.json': JSON.stringify({ entries: Object.fromEntries(entries.map(entry => [entry, {}])) }) })
+  const openzeppelin = { name: '@openzeppelin/contracts', version: '5.0.0', integrity: contracts.doc.dist.integrity,
+    files: { 'token/Base.sol': sha512('pragma solidity ^0.8.0; contract Base {}') }, reason: { bundle: 1 } }
+  assert.deepEqual(await lockfileOf(project(['contracts/Token.sol'])), [openzeppelin], 'a Solidity build’s, npm installing what it imports')
+  const [both, js] = [await lockfileOf(project(['contracts/Token.sol', 'index.js'])), await lockfileOf(project(['index.js']))]
+  assert.deepEqual(both.map(({ name }) => name), ['@openzeppelin/contracts', 'tool'], 'beside a JS build, both’s')
+  assert.deepEqual(both, [openzeppelin, ...js], 'each as its own build tells it, the JS build’s as its own lockfile does')
 })
 
 test('real Stasis’s lockfile tells a version pnpm patches with its patch’s hash, as pnpm’s lockfile names it, and its files’ integrities as patched', async t => {
