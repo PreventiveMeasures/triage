@@ -220,9 +220,14 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
     lite: encodeReports(lite.reports, links, 0, { folded: lite.folded, lens: lite.lens }),
     trees,
     // Its App classification, the reports a restricted reader finds nothing
-    // in, which its catalog leaves out, and how many findings each shows.
+    // in, which its catalog leaves out, how many findings each shows, and
+    // each one's own `type` where it names one.
     summary: { app: view.app, empty: restricted ? reports.filter(report => !hasContent(report.data)).map(report => report.id) : [],
-      findings: Object.fromEntries(reports.map(report => [report.id, visible.get(report.id)?.ids.size ?? 0])) },
+      findings: Object.fromEntries(reports.map(report => [report.id, visible.get(report.id)?.ids.size ?? 0])),
+      types: Object.fromEntries(reports.flatMap(report => {
+        const type = (report.data as { type?: unknown } | null)?.type
+        return typeof type === 'string' ? [[report.id, type]] : []
+      })) },
   }
   const kept: Visibility = { reports: visible, rows: view.findingRows() }
   retainVisibility(db, workspaceKey(snapshot), kept)

@@ -22,7 +22,7 @@ export interface TeamAppSummaryStore {
 
 // Raise when how a summary is worked out changes: summaries stored by another
 // deployment or version are worked out again.
-const SUMMARY_VERSION = 3
+const SUMMARY_VERSION = 4
 const DEPLOYMENT = process.env['VERCEL_DEPLOYMENT_ID'] ?? null
 
 export const teamAppSummaryKey = (key: string): string => createHash('sha256').update(JSON.stringify([SUMMARY_VERSION, DEPLOYMENT, key])).digest('base64url')

@@ -18,7 +18,7 @@ import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-
 import { openRepositoryPullRoute } from './repository-pull-route.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
-import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
+import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedListedReports, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { TEAM_ICON, teamIcon } from './team-icon.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
@@ -183,7 +183,7 @@ function teamsSectionTemplate() {
     ${groupHeaderTemplate('Teams')}
     ${repeat(teams, ({ team }) => team.id, ({ team: t, reports, bundles }) => {
       const app = t.app
-      const compact = managedTeamCollapses(app, (t.reports ?? []).filter(r => r.analyzer !== LINKS_KIND).length)
+      const compact = managedTeamCollapses(app, managedListedReports(t).filter(r => r.analyzer !== LINKS_KIND).length)
       const [showReports, showBundles] = shownSections(teamSections, t.id, compact)
       const reportCount = reports.filter(r => r.analyzer !== LINKS_KIND).length
       const findings = managedTeamFindings(app)

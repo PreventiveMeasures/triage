@@ -3,7 +3,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
-import { managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
+import { managedListedReports, managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, GITHUB_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
   TAG_ICON_SVG } from './icons.js'
@@ -19,7 +19,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   if (state.currentManagedTeam) {
     const team = state.managedTeams.find(t => t.id === state.currentManagedTeam)
     if (!team) return null
-    const reports = (team.reports ?? []).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
+    const reports = managedListedReports(team).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
       group: reportGroup(report.filename, report.analyzer), bundle: managedReportBundle(team, report), hidden: report.visible === false, available: true }))
     const bundles = (team.bundles ?? []).map(bundle => ({
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,

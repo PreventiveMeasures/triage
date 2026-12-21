@@ -11,8 +11,11 @@ import { eachOf } from './queue.ts'
 
 export type { TeamAppMetadata }
 // `empty`: reports a -deps or -security reader would find nothing in, left out of
-// their list; `findings`: how many each report shows its reader, by ID.
-export interface TeamWorkspaceSummary { app: TeamAppMetadata; empty: readonly string[]; findings?: Readonly<Record<string, number>> }
+// their list; `findings`: how many each report shows its reader, and `types`
+// each one's own `type` where it names one, by ID.
+export interface TeamWorkspaceSummary {
+  app: TeamAppMetadata; empty: readonly string[]; findings?: Readonly<Record<string, number>>; types?: Readonly<Record<string, string>>
+}
 const NO_APP: TeamWorkspaceSummary = { app: { appMode: false }, empty: [] }
 
 const CACHE_MAX_ENTRIES = 4096
@@ -65,9 +68,10 @@ async function storedSummaries(db: ManagedDb, keys: readonly string[]): Promise<
 function readSummary(text: string): TeamWorkspaceSummary | null {
   try {
     const summary = JSON.parse(text) as TeamWorkspaceSummary
-    const counts = summary?.findings
+    const counts = summary?.findings, types = summary?.types
+    const record = (value: unknown, valid: (entry: unknown) => boolean) => value === undefined || typeof value === 'object' && value !== null && Object.values(value).every(valid)
     return typeof summary?.app?.appMode === 'boolean' && Array.isArray(summary.empty) && summary.empty.every(id => typeof id === 'string')
-      && (counts === undefined || typeof counts === 'object' && counts !== null && Object.values(counts).every(n => Number.isSafeInteger(n) && n >= 0)) ? summary : null
+      && record(counts, n => Number.isSafeInteger(n) && (n as number) >= 0) && record(types, type => typeof type === 'string') ? summary : null
   } catch { return null }
 }
 
@@ -112,11 +116,12 @@ async function classify(db: ManagedDb, store: BlobStore, key: string, team: User
 
 // The catalog's view of a classified team: its App classification, and its
 // reports without the ones its restricted reader would find empty, each with
-// how many findings it shows them where the summary counts them.
+// how many findings it shows them where the summary counts them, and its `type`
+// where it names one (the sidebar leaves out a `dependencies` one showing none).
 export function withWorkspaceSummary<R extends { id: string }, T extends { reports: readonly R[] }>(team: T, summary: TeamWorkspaceSummary | null | undefined) {
-  const counts = summary?.findings ?? {}, empty = new Set(summary?.empty)
+  const counts = summary?.findings ?? {}, empty = new Set(summary?.empty), types = summary?.types ?? {}
   return { ...team, app: summary?.app ?? null, reports: team.reports.filter(report => !empty.has(report.id))
-    .map(report => Object.hasOwn(counts, report.id) ? { ...report, findings: counts[report.id] } : report) }
+    .map(report => ({ ...report, ...Object.hasOwn(counts, report.id) ? { findings: counts[report.id] } : {}, ...Object.hasOwn(types, report.id) ? { type: types[report.id] } : {} })) }
 }
 
 // Classify a user's catalog, keyed by teamAppKey. `known` carries results from

@@ -107,7 +107,8 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
           .map((r) => ({ id: r.id, slug: r.slug, filename: r.filename, visible: r.visible !== false,
             ...(r.analyzer === null || typeof r.analyzer === 'string' ? { analyzer: r.analyzer } : {}),
             repoFullName: typeof r.repoFullName === 'string' ? r.repoFullName : '', repoDirectory: typeof r.repoDirectory === 'string' ? r.repoDirectory : '',
-            ...(Number.isSafeInteger(r.findings) && r.findings >= 0 ? { findings: r.findings } : {}), ...(typeof r.bundleId === 'string' ? { bundleId: r.bundleId } : {}),
+            ...(Number.isSafeInteger(r.findings) && r.findings >= 0 ? { findings: r.findings } : {}), ...(typeof r.type === 'string' ? { type: r.type } : {}),
+            ...(typeof r.bundleId === 'string' ? { bundleId: r.bundleId } : {}),
             ...(typeof r.cacheKey === 'string' ? { cacheKey: r.cacheKey } : {}),
           }))
         : [],

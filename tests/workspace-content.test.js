@@ -263,6 +263,19 @@ test('team reports include hidden individual previews from the current accessibl
   assert.match(text(workspaceContentButton(context, 'reports', 'findings')), /aria-pressed=false/u)
 })
 
+test("a team's Reports tab lists no dependencies report showing its reader no findings, nor counts it or its repository", () => {
+  const team = { id: 'a', name: 'A', repos: [{ repoId: 1, fullName: 'o/r', path: null }], reports: [
+    { id: 'advised', filename: 'deps.json', type: 'dependencies', findings: 0, repoFullName: 'o/r' },
+    { id: 'reached', filename: 'deps-reached.json', type: 'dependencies', findings: 2, repoFullName: 'o/r' },
+    { id: 'blank', filename: 'blank.json', findings: 0, repoFullName: 'o/r' },
+  ] }
+  const context = workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: [team] }, [])
+  assert.deepEqual(context.reports.map(report => report.managedId), ['reached', 'blank'])
+  assert.deepEqual(context.repositories.map(repository => repository.reports), [2])
+  assert.doesNotMatch(text(renderWorkspaceContent(context, 'reports')), /deps\.json/u)
+  assert.match(text(teamHeaderTemplate(context, 'workspace-reports')), /data-action=workspace-reports>Reports<span class="n">2</u)
+})
+
 test("a team's triage loads under its header, Findings selected, as its findings will show it; a report's shows the status alone", () => {
   const team = { id: 'a', name: 'First', app: { appMode: false, findings: 7 }, repos: [{ repoId: 1, fullName: 'o/a', path: null }],
     reports: [{ id: 'r1', filename: 'a.json', repoFullName: 'o/a' }], bundles: [] }
