@@ -306,7 +306,7 @@ test('a lockfile\'s build gives Stasis the branch its commit is said to be of, a
   const client = { listRepoDir: ({ directory }) => Promise.resolve(directory ? [file('stasis.config.json')] : [{ path: 'app', mode: '040000', type: 'tree' }]),
     getRepoFile: () => Promise.resolve(config({ 'index.js': {} })) }
   const run = more => buildStasisLockfile({ input: { repoId: 1, commit, config: 'app/stasis.config.json', ...more }, github: 'org/repo', token: null }, client)
-  assert.deepEqual(await run({ branch: 'release/1.2' }), [])
+  assert.deepEqual(await run({ branch: 'release/1.2' }), { dependencies: [], advised: [] })
   await run({})
   assert.deepEqual(asked.map(({ github, sha, directory, branch, lockfile }) => [github, sha, directory, branch, lockfile]),
     [['release/1.2', 'stasis.lock.json'], [undefined, 'stasis.lock.json']].map(told => ['org/repo', commit, 'app', ...told]))

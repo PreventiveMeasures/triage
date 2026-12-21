@@ -202,7 +202,7 @@ a:hover { text-decoration: underline; }
 .risk-scope .risk-icon { color: inherit; }
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
-.risk-package .risk-dev { margin-left: 0; }
+.risk-package .risk-dev, .risk-package .risk-ecosystem { margin-left: 0; }
 /* Wraps past 26ch (about 32 characters), widened by `--version` characters
    where its version follows it; max-content keeps it as wide when the table
    narrows, as no other column takes its width from it. */
@@ -339,9 +339,10 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-score { min-width: 2.25rem; padding: 0 .4rem; font-variant-numeric: tabular-nums; text-align: center; }
 .risk-score.risk-low { color: var(--muted); background: none; font-weight: 400; }
 /* A kept risk gone stale (rescanned after those with none kept) is dimmed and
-   tagged, as is a devDependencies-only package; tags take the arrow cursor. */
+   tagged, as is a devDependencies-only package, and another ecosystem's
+   package by where it is had; tags take the arrow cursor. */
 .is-stale .risk-score, .is-stale .risk-findings { opacity: .55; }
-.risk-stale, .risk-dev {
+.risk-stale, .risk-dev, .risk-ecosystem {
   margin-left: .35rem;
   padding: 0 .35rem;
   border: 1px solid var(--border);

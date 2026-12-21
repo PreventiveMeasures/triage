@@ -108,7 +108,7 @@ const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) 
 export type ListedRepositories = { fresh: number; cached: string[]; unknown: string[] }
 export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
   recheck?: boolean; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
-}): Promise<{ status: 200; body: Advisory[]; repositories?: ListedRepositories } | { status: 502; body: { error: string } }> {
+}): Promise<{ status: 200; body: Advisory[]; repositories?: ListedRepositories } | { status: 502; body: { error: string }; why: AuditFailure }> {
   const github = lazyGithubClient(githubToken)
   const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true),
     recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined })

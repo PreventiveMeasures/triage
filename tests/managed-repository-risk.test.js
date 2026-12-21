@@ -1302,6 +1302,34 @@ test('a repository\'s stasis.config.json files are told once its lockfiles are, 
   assert.equal(source.stasisAsked.length, 4, 'each asked once')
 })
 
+test('a config whose build reaches other ecosystems than npm\'s tells their advisories after its lockfiles\', asked as a bundle\'s and kept by what is asked; none of one reaching none, or where the source asks none', async () => {
+  const advised = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.200', github: 'serde-rs/serde', reason: { bundle: 1 } }, { ecosystem: 'cargo', name: 'serde', version: '1.0.100' },
+    { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0' }]
+  const stasis = { 'stasis.config.json': { status: 'ready', dependencies: [], advised },
+    'contracts/stasis.config.json': { status: 'pending', last: { commit: 'b'.repeat(40), dependencies: [], advised: [advised[2]] } },
+    'web/stasis.config.json': { status: 'ready', dependencies: [] }, 'api/stasis.config.json': { status: 'ready', dependencies: [], advised: [] } }
+  const repos = { 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', ...Object.keys(stasis)], stasis } }
+  const rustsec = { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001', name: 'serde', title: 'Stack overflow', severity: 'high', aliases: [], cwe: [], versions: ['1.0.100'] }
+  const asked = []
+  const sourceWith = advisedOf => Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), advisedOf && { advised: (packages, signal) => { asked.push(packages); return advisedOf(packages, signal) } })
+  const caches = riskCaches()
+  const lines = await Array.fromAsync(scan(sourceWith(packages => Promise.resolve(packages.some(pkg => pkg.name === 'serde') ? [rustsec] : [])), undefined, caches))
+  assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', dependencies: [], advised },
+    { path: 'contracts/stasis.config.json', pending: true, dependencies: [], advised: [advised[2]], lastBuilt: 'b'.repeat(40) },
+    { path: 'web/stasis.config.json', dependencies: [] }, { path: 'api/stasis.config.json', dependencies: [], advised: [] }], 'what each reaches of them told with its versions')
+  assert.deepEqual(lines.filter(line => line.type === 'advisories'), [{ type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', advisories: [] },
+    { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [{ ...rustsec, malware: false }] },
+    { type: 'advisories', repo: 1, path: 'contracts/stasis.config.json', advisories: [] }], 'a pending build\'s as the last built tells them; none of one told none, nor of one reaching none')
+  assert.deepEqual(asked, [[{ ecosystem: 'cargo', name: 'serde', versions: ['1.0.100', '1.0.200'], github: 'serde-rs/serde' }, { ecosystem: 'soldeer', name: 'forge-std', versions: ['1.9.0'] }],
+    [{ ecosystem: 'soldeer', name: 'forge-std', versions: ['1.9.0'] }]], 'each package once with its versions and the repository one names, as a bundle\'s audit asks')
+  await Array.fromAsync(scan(sourceWith(() => Promise.reject(new Error('asked again'))), undefined, caches))
+  assert.equal(asked.length, 2, 'asked again of none kept')
+  const failed = await Array.fromAsync(scan(sourceWith(() => Promise.reject(new NpmRiskError('upstream-timeout', 'No answer within 30 s')))))
+  assert.deepEqual(failed.filter(line => line.type === 'advisories' && line.path.endsWith('stasis.config.json')).map(({ path, error, detail }) => [path, error, detail]),
+    [['stasis.config.json', 'upstream-timeout', 'No answer within 30 s'], ['contracts/stasis.config.json', 'upstream-timeout', 'No answer within 30 s']], 'why not, where they couldn\'t be had')
+  assert.deepEqual((await Array.fromAsync(scan(sourceWith(null)))).filter(line => line.type === 'advisories').map(line => line.path), ['pnpm-lock.yaml'], 'none where the source asks none')
+})
+
 test('a stasis.config.json naming its lockfiles tells them from the repository\'s root, as its builds install from those alone', async () => {
   const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'],
     files: { ...onePnpmRepo[1].files, 'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }), 'stasis.config.json': '{}' } } },

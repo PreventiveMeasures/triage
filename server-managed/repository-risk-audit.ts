@@ -1,10 +1,14 @@
 // A lockfile's npm advisories (asked at once, as `npm audit` does), kept by blob,
 // plus those its packages' repositories publish as known then; where those weren't
 // all fresh, it is had again up to twice (auditAgain), across scan parts if need be.
+// A Stasis build's versions of other ecosystems are audited as a bundle's are, kept by what is asked.
 import { createHash } from 'node:crypto'
-import type { Advisory } from '@preventive/upstream/advisories.js'
+import type { Advisory, Package } from '@preventive/upstream/advisories.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
+import { auditedPackages } from './bundle-advisory-inventory.ts'
+import type { StasisAdvised } from './bundle-build.ts'
+import type { StasisConfigsRead } from './repository-risk-read.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
@@ -24,6 +28,8 @@ export interface AuditSource {
   // As known; with `wait`, those not known fresh are waited on until `signal`
   // aborts. `again` where some weren't known fresh (asked behind meanwhile).
   repositories?(packages: AskedVersions, signal: AbortSignal, wait: boolean): Promise<{ advisories: Advisory[]; again: boolean }>
+  // Of packages of other ecosystems than npm's, those of a Stasis build (auditAdvised).
+  advised?(packages: Package[], signal: AbortSignal): Promise<Advisory[]>
   // Where audits are kept beyond this instance, by the lockfile's blob.
   audits?: KeptStore<Audit>
 }
@@ -37,8 +43,8 @@ const isFresh = ({ at, audit }: { at: number; audit: Audit }) => Date.now() - at
 // Separate turns, so no repository lookup holds up another lockfile's npm
 // audit, nor an npm audit the database reads of repositories.
 type Turns = ReturnType<typeof inTurns>
-export type AuditTurns = { npm: Turns; repositories: Turns }
-export const auditTurns = (atOnce: number): AuditTurns => ({ npm: inTurns(atOnce), repositories: inTurns(atOnce) })
+export type AuditTurns = { npm: Turns; repositories: Turns; advised: Turns }
+export const auditTurns = (atOnce: number): AuditTurns => ({ npm: inTurns(atOnce), repositories: inTurns(atOnce), advised: inTurns(atOnce) })
 
 // Each null where it has nothing to ask of, or once `signal` aborts; each is the
 // caller's to tell once it may.
@@ -70,15 +76,22 @@ async function npmAudit(source: AuditSource, memory: Lru<{ at: number; audit: Au
   }
   if (versions.size === 0) return null
   const asked = [...versions].map(([name, each]) => ({ name, versions: [...each] }))
+  const audit = await keptAudit(source, memory, signal, key, () => source.advisories(asked, signal))
+  return audit && { audit, asked }
+}
+
+// As kept by `key` within RISK_KEPT_MS (a failure's within AUDIT_FAILED_KEPT_MS),
+// else asked (`ask`) and kept; null once `signal` aborts.
+async function keptAudit(source: Pick<AuditSource, 'audits'>, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, key: string, ask: () => Promise<Advisory[]>): Promise<Audit | null> {
   let kept = memory.get(key)
   if (!kept || !isFresh(kept)) {
     const stored = await source.audits?.read(key)
     kept = stored ? { at: stored.at, audit: stored.value } : undefined
   }
-  if (kept && isFresh(kept)) { memory.set(key, kept); return { audit: kept.audit, asked } }
+  if (kept && isFresh(kept)) { memory.set(key, kept); return kept.audit }
   let audit: Audit
   try {
-    audit = (await source.advisories(asked, signal)).map(advisory => ({ ...advisory, malware: advisory.malware === true }))
+    audit = (await ask()).map(advisory => ({ ...advisory, malware: advisory.malware === true }))
   } catch (error) {
     if (signal.aborted) return null
     audit = failureOf(error)
@@ -86,8 +99,32 @@ async function npmAudit(source: AuditSource, memory: Lru<{ at: number; audit: Au
   const now = Date.now()
   memory.set(key, { at: now, audit })
   await source.audits?.write(key, audit, now)
-  return { audit, asked }
+  return audit
 }
+
+// The advisories of a Stasis build's versions of other ecosystems than npm's
+// (StasisAdvised), as a bundle's audit asks of them, kept by what is asked;
+// null where it has none, the source asks none, or once `signal` aborts.
+export function auditAdvised(source: Pick<AuditSource, 'advised' | 'audits'>, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, advised: readonly StasisAdvised[] | undefined,
+  turn: Turns = work => work()): Promise<Audit | null> {
+  const { advised: ask } = source
+  if (!ask || !advised || advised.length === 0) return Promise.resolve(null)
+  const packages = auditedPackages(advised)
+  const key = `advised\0${createHash('sha256').update(JSON.stringify(packages)).digest('base64url')}`
+  const audit = turn(() => (signal.aborted ? Promise.resolve(null) : keptAudit(source, memory, signal, key, () => ask(packages, signal))))
+  // One no longer waited on, as the scan stopped, fails alone.
+  audit.catch(() => {})
+  return audit
+}
+
+// Each config's of a repository's (auditAdvised), asked at once in turn, AUDITS_AT_ONCE across a scan; null where it has none.
+export const auditConfigs = (source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, stasis: StasisConfigsRead | null, turns: AuditTurns) =>
+  stasis && 'configs' in stasis ? stasis.configs.map(config => {
+    const told = auditAdvised(source, memory, signal, 'advised' in config ? config.advised : undefined, turns.advised).then(audit => audit && { path: config.path, audit })
+    // One no longer waited on, as the scan stopped, fails alone.
+    told.catch(() => {})
+    return told
+  }) : []
 
 const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Number(a.name < b.name)
 

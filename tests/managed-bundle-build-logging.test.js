@@ -81,19 +81,20 @@ test('progress messages do not settle a build; success and termination log one o
   assert.ok(!JSON.stringify(logs).includes(token))
 })
 
-test('a lockfile’s build asks the worker for one in place of a bundle, and answers the dependencies it tells, logged as one', async t => {
+test('a lockfile’s build asks the worker for one in place of a bundle, and answers the dependencies it tells and those of other ecosystems, logged as one', async t => {
   const logs = capture(t)
   const dependencies = [{ name: 'ms', version: '2.1.3', integrity: 'sha512-x' }, { name: 'tool', version: '1.0.0' }]
+  const advised = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.200' }]
   Worker.start = worker => queueMicrotask(() => {
     worker.emit('message', { type: 'progress', stage: 'lockfile' })
-    worker.emit('message', { dependencies })
+    worker.emit('message', { dependencies, advised })
   })
   const asked = { input: { repoId: 12, commit: 'a'.repeat(40), config: 'app/stasis.config.json' }, github: 'org/repo', token, cacheDir: null }
   const leases = { claimBundleBuildLease: () => Promise.resolve(true), releaseBundleBuildLease: () => Promise.resolve() }
-  assert.deepEqual(await buildRepositoryLockfile(leases, asked, new AbortController().signal), dependencies)
+  assert.deepEqual(await buildRepositoryLockfile(leases, asked, new AbortController().signal), { dependencies, advised })
   assert.deepEqual(Worker.data, { ...asked, instanceDir: join(tmpdir(), 'triage-stasis-cache'), lockfileOnly: true, type: 'managed-bundle-build' })
   assert.deepEqual(logs.map(log => log.event), ['started', 'progress', 'completed'])
-  assert.deepEqual([logs.at(-1).stage, logs.at(-1).dependencies, logs.at(-1).config, logs.at(-1).lockfileOnly], ['lockfile', 2, 'app/stasis.config.json', true])
+  assert.deepEqual([logs.at(-1).stage, logs.at(-1).dependencies, logs.at(-1).advised, logs.at(-1).config, logs.at(-1).lockfileOnly], ['lockfile', 2, 1, 'app/stasis.config.json', true])
   assert.ok(!JSON.stringify(logs).includes(token))
   Worker.start = worker => queueMicrotask(() => worker.emit('message', { error: 'config-invalid', status: 422, diagnostic: { message: 'stasis.config.json is not valid JSON' } }))
   await assert.rejects(buildRepositoryLockfile(leases, asked, new AbortController().signal), { code: 'config-invalid', status: 422 })

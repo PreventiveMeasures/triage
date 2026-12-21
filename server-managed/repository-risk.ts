@@ -10,7 +10,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
-import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PendingAudit, type ToldAudit, auditAgain, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
+import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PendingAudit, type ToldAudit, auditAgain, auditConfigs, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
 import { type DependabotAlertRow, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type ScanReads, type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
@@ -89,7 +89,8 @@ const READ_AHEAD = 6
 // re-had (auditAgain) turns.
 const AUDITS_AT_ONCE = 4
 const PROGRESS_WRITE_MS = 5000
-const shared = riskCaches()
+// Shared by every scan, and by what a page asks of one (http.ts).
+export const sharedRiskCaches = riskCaches()
 
 interface Scan {
   source: RepositoryRiskSource<RepositoryRiskRepo>
@@ -212,11 +213,11 @@ const advisoriesLine = ({ repo, path }: Pick<LockfileLine, 'repo' | 'path'>, aud
 const retell = (scan: Scan, repo: number, pending: PendingAudit[], entry: PendingAudit, told: ToldAudit): Promise<(() => Promise<unknown>) | null> => scan.retells(() => auditAgain(told,
   pending, entry, scan.signal, audit => { scan.lines.add(advisoriesLine({ repo, path: entry.path }, audit)) })).then(again => again && (() => retell(scan, repo, pending, entry, again)), () => null)
 
-// A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE
-// across the scan (auditLockfiles), to tell in turn once access is checked again.
-type Audited = (RepositoryRead & { audits: Promise<ToldAudit | null>[] }) | RepositoryFailure | RepositoryArchived
+// A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE across the scan (auditLockfiles), and
+// its configs' of what their builds reach of other ecosystems (`advised`), to tell in turn once access is checked again.
+type Audited = (RepositoryRead & { audits: Promise<ToldAudit | null>[]; advised: ReturnType<typeof auditConfigs> }) | RepositoryFailure | RepositoryArchived
 const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | RepositoryArchived | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: auditLockfiles(scan.source, scan.caches.advisories,
-  scan.signal, read.lockfiles.map(({ sha, line }) => ({ key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits) })
+  scan.signal, read.lockfiles.map(({ sha, line }) => ({ key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits), advised: auditConfigs(scan.source, scan.caches.advisories, scan.signal, read.stasis, scan.audits) })
 
 // Access is checked again just before, however long ago it was read, as GitHub
 // may have withdrawn it.
@@ -251,6 +252,7 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
     if (audit) tell(advisoriesLine(line, audit.audit))
     if (audit?.again) scan.again.push(retell(scan, repo.repoId, pending, pend(pending, line.path, `${line.format}\0${sha}`, audit.audit), audit))
   }
+  for (const had of await Promise.all(read.advised)) if (had && !scan.signal.aborted) tell(advisoriesLine({ repo: repo.repoId, path: had.path }, had.audit))
   if (scan.signal.aborted) return
   const dependabot = read.dependabot && await rechecked(read.dependabot)
   if (scan.signal.aborted) return
@@ -371,7 +373,7 @@ async function runScan(scan: Scan, fail: (error: unknown) => void, everyMs: numb
 // Ends at once where `signal` aborts; the scan's own failure is thrown after the
 // lines before it. With `partMs` it stops in time (Vercel's limit) with `continue`,
 // for its reader to ask again, its progress kept. With `kept`, kept lines go first.
-export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source: RepositoryRiskSource<R>, signal: AbortSignal, caches = shared,
+export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source: RepositoryRiskSource<R>, signal: AbortSignal, caches = sharedRiskCaches,
   { partMs = null, stasisEveryMs = STASIS_AGAIN_MS, kept = false }: { partMs?: number | null; stasisEveryMs?: number; kept?: boolean } = {}): AsyncGenerator<RepositoryRiskLine> {
   const part = new AbortController(), stopped = new AbortController()
   const parting = partMs === null ? undefined : setTimeout(() => { part.abort() }, partMs)

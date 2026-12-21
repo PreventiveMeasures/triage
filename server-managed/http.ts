@@ -62,9 +62,10 @@ import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
-import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
+import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
-import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type RiskStasisRead, type StasisConfigRow, advisedOf, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type Audit, auditAdvised } from './repository-risk-audit.ts'
 import { isNpmLegacy, isYarnBerry } from './locked-packages.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
@@ -3160,8 +3161,27 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
   return last ? { status: 'pending', last } : read
 }
 
+// What a Stasis build reaches of other ecosystems than npm's, audited as a
+// bundle's (fetchKnownBundleAdvisories): repositories' listings as known, GitHub
+// asked behind with the reader's token. Each audit is bounded on its own and kept
+// as a lockfile's (repository-risk-audit.ts auditAdvised).
+function riskAdvisedSource(deps: ManagedHttpDeps, token: string | null) {
+  return {
+    audits: scanReadStore<Audit>(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
+    async advised(packages: Parameters<typeof fetchKnownBundleAdvisories>[0], scanning: AbortSignal) {
+      const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
+      const audited = await fetchKnownBundleAdvisories(packages, signal, { db: deps.db, debug: deps.config.debug, githubToken: () => Promise.resolve(token),
+        behind: work => { trackBehind(deps, work) } })
+      if (audited.status === 200) return audited.body
+      const { error, detail = error === 'upstream-timeout' ? `No answer from OSV, the registries and GitHub within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
+      throw new NpmRiskError(error, detail)
+    },
+  }
+}
+
 // The page polls while builds are pending; each poll asks for the build
-// again, lest it lapse (stasis-dependencies.ts).
+// again, lest it lapse (stasis-dependencies.ts). Each config built tells the
+// advisories of what it reaches of other ecosystems (`advisories`, by path), as a scan does.
 const MAX_RISK_STASIS = 50
 async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3172,14 +3192,24 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
   const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (!paths.every(path => lockfileOf(path, repo.paths))) { sendJson(res, 403, { error: 'forbidden' }); return }
+  const controller = new AbortController()
+  res.on('close', () => { controller.abort() })
   try {
-    const reader = await repositoryReader(deps, s.user.id, repo)
+    const user = await repositoryBrowserUser(deps, s.user.id)
+    const reader = await repositoryBrowser(deps, user).reader(repo)
     const token = reader.readToken()
     const tree = await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repoId))
     if (!tree) { sendJson(res, 404, { error: 'no-commit' }); return }
     const files = new Set(tree.files)
-    sendJson(res, 200, { configs: await Promise.all(paths.map(async path => (files.has(path)
-      ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' }))) })
+    const configs: (StasisConfigRow | { path: string; error: 'no-config' })[] = await Promise.all(paths.map(async path => (files.has(path)
+      ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' as const })))
+    const source = riskAdvisedSource(deps, user.token)
+    const advisories = (await Promise.all(configs.map(async config => {
+      const audit = 'error' in config ? null : await auditAdvised(source, sharedRiskCaches.advisories, controller.signal, advisedOf(config))
+      return audit ? [{ path: config.path, ...Array.isArray(audit) ? { advisories: audit } : audit }] : []
+    }))).flat()
+    if (controller.signal.aborted) return
+    sendJson(res, 200, { configs, ...advisories.length > 0 && { advisories } })
   } catch (err) {
     if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
     throw err
@@ -3325,6 +3355,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
     },
+    advised: riskAdvisedSource(deps, user.token).advised,
     // As known; GitHub is asked behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
       const { packages, unknown } = await versionsRepositories(versions, asked)

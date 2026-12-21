@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir, totalmem } from 'node:os'
 import { join, posix } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import type { Package } from '@preventive/upstream/advisories.js'
 import { isNpmTokenName } from '../common/npm-token.js'
 import { BUNDLE_BUILD_TIMEOUT_MS, type BundleBuildLeaseStore } from './bundle-build-leases.ts'
 import { type BundleBuildDiagnostic, type BundleBuildStage, bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
@@ -130,6 +131,10 @@ interface BuildRequest {
 // `reason`: how many of its evidence files each consumer (`bundle`, `bundle:metro:build`) reached.
 export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string; reason?: Record<string, number> }
 export type StasisReached = StasisDependency & { files: Record<string, string> }
+// A version of another ecosystem than npm's it reaches, as a bundle's audit asks
+// upstream of it (bundle-advisory-inventory.ts auditedModule), for its advisories alone.
+export interface StasisAdvised { ecosystem: Exclude<Package['ecosystem'], 'npm'>; name: string; version: string; github?: string; reason?: Record<string, number> }
+export interface StasisLockfile { dependencies: StasisReached[]; advised: StasisAdvised[] }
 export interface LockfileInput { repoId: number; commit: string; config: string; branch?: string }
 interface LockfileRequest { input: LockfileInput; github: string; token: string | null; cacheDir: string | null }
 // An extra per-process ceiling, one build at a time, its worker given the heap
@@ -229,11 +234,11 @@ async function inBackground<T>(db: BundleBuildLeaseStore, signal: AbortSignal, w
 }
 
 // For a repository's dependency review (stasis-dependencies.ts).
-export function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: LockfileRequest, signal: AbortSignal): Promise<StasisReached[]> {
+export function buildRepositoryLockfile(db: BundleBuildLeaseStore, request: LockfileRequest, signal: AbortSignal): Promise<StasisLockfile> {
   const context = { repoId: request.input.repoId, github: request.github, commit: request.input.commit, config: request.input.config, branch: request.input.branch, lockfileOnly: true }
   const asked = { ...request, instanceDir: INSTANCE_DIR, lockfileOnly: true }
-  return inBackground(db, signal, leased => runBuild<{ dependencies: StasisReached[] }, StasisReached[]>(
-    BACKGROUND_BUILDER, asked, context, leased, ({ dependencies }) => ({ value: dependencies, logged: { dependencies: dependencies.length } })))
+  return inBackground(db, signal, leased => runBuild<StasisLockfile, StasisLockfile>(
+    BACKGROUND_BUILDER, asked, context, leased, ({ dependencies, advised }) => ({ value: { dependencies, advised }, logged: { dependencies: dependencies.length, advised: advised.length } })))
 }
 
 // For a scan schedule (scan-schedule-runner.ts).
