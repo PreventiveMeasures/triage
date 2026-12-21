@@ -1021,11 +1021,36 @@ test('a scope chosen on the page shows at once and opens its page, a team by its
   assert.deepEqual([page._scope, page._target], ['team', 't2'])
   page._pick('repo', '7')
   page._pick('all')
-  assert.deepEqual(events, [{ view: 'manage-repo-risk', riskScope: 'team' }, { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'b2' },
-    { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 7 }, { view: 'manage-repo-risk', riskScope: 'all' }])
+  page._kind = 'stasis-build'
+  page._pick('all')
+  const tab = { riskTab: 'advisories' }
+  assert.deepEqual(events, [{ view: 'manage-repo-risk', riskScope: 'team', ...tab }, { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'b2', ...tab },
+    { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 7, ...tab }, { view: 'manage-repo-risk', riskScope: 'all', ...tab },
+    { view: 'manage-repo-risk', riskScope: 'all', ...tab, riskKind: 'build' }], 'its results kept')
   page._state = 'running'
   page._pick('team', 't1')
-  assert.deepEqual([page._scope, events.length], ['all', 4])
+  assert.deepEqual([page._scope, events.length], ['all', 5])
+})
+
+test('the results tab and kind its address names are shown, the first where none, and those picked told for its address as it names them', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page.team = 'team'
+  const picked = []
+  page.addEventListener('managed-risk-view', event => { picked.push(event.detail) })
+  const shown = riskView => {
+    page.riskView = riskView
+    page.willUpdate(new Map([['riskView', null]]))
+    return [page._tab, page._kind, page._actionKind]
+  }
+  assert.deepEqual(shown({ riskTab: 'packages', riskKind: 'runtime' }), ['packages', 'stasis-runtime', 'all'])
+  assert.deepEqual(shown({ riskTab: 'actions', riskKind: 'steps' }), ['actions', 'stasis-runtime', 'steps'], 'the others\' kind kept')
+  assert.deepEqual(shown({ riskTab: 'advisories', riskKind: 'actions' }), ['advisories', 'actions', 'steps'])
+  assert.deepEqual(shown({}), ['advisories', null, 'steps'])
+  page._pickView({ _kind: 'development' })
+  page._pickView({ _tab: 'actions' })
+  page._pickView({ _tab: 'packages' })
+  assert.deepEqual(picked, [{ riskTab: 'advisories', riskKind: 'dev' }, { riskTab: 'actions', riskKind: 'steps' }, { riskTab: 'packages', riskKind: 'dev' }])
+  assert.deepEqual([page._tab, page._kind], ['packages', 'development'])
 })
 
 // Two repositories: one read, its second lockfile unreadable; one GitHub

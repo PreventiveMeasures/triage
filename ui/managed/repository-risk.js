@@ -156,6 +156,9 @@ const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-
 const STASIS_INSTALLS = { 'stasis': 'Stasis builds install', 'stasis-runtime': 'Stasis builds install beyond their build steps, tools and tests',
   'stasis-tool': 'Stasis builds’ tools install', 'stasis-build': 'Stasis builds’ build steps install', 'stasis-test': 'Stasis builds’ tests install' }
 const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
+// Kinds as Risk's addresses name them (risk-routes.js), where not as here.
+const KIND_SLUGS = { 'production': 'prod', 'development': 'dev', 'stasis-runtime': 'runtime', 'stasis-tool': 'tool', 'stasis-build': 'build', 'stasis-test': 'test' }
+const kindOfSlug = slug => Object.keys(KIND_SLUGS).find(kind => KIND_SLUGS[kind] === slug) ?? slug
 // A path's directory, '' the repository's root.
 const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
 // A directory as the importers of a lockfile in `at` name it (lockfile-read.js),
@@ -520,7 +523,8 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, riskView: { attribute: false }, installTooltips: { attribute: false },
+    _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true }, _showDos: { state: true } }
@@ -530,8 +534,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     super()
     // _state: idle, running, stopped or done. _kind is shared by the Packages and
     // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
-    // wires the tooltips (`installTooltips`), which this bundle can't.
-    Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    // wires the tooltips (`installTooltips`), which this bundle can't. `riskView`: the tab and kind its address names.
+    Object.assign(this, { selection: null, team: null, repo: null, riskView: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false, _showDos: true })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -589,6 +593,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   willUpdate(changed) {
     if (!this.hasUpdated) void this._loadChoices()
+    if (changed.has('riskView')) this._showView(this.riskView ?? {})
     if (this.team) {
       if (changed.has('team')) this._followTab('team', this.team)
     } else if (this.repo) {
@@ -623,6 +628,25 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._choose(scope, id)
   }
 
+  // The results tab and kind an address names (risk-routes.js riskViewFields), the first where none.
+  _showView({ riskTab = 'advisories', riskKind = null }) {
+    this._tab = riskTab
+    if (riskTab === 'actions') this._actionKind = riskKind ?? 'all'
+    else this._kind = riskKind && kindOfSlug(riskKind)
+  }
+
+  // Those shown, as an address names them.
+  _viewFields() {
+    const kind = this._tab === 'actions' ? this._actionKind : this._kind
+    return { riskTab: this._tab, ...(kind == null ? {} : { riskKind: KIND_SLUGS[kind] ?? kind }) }
+  }
+
+  // Those picked, at the page's address (sidebar.js).
+  _pickView(change) {
+    Object.assign(this, change)
+    this.dispatchEvent(new CustomEvent('managed-risk-view', { detail: this._viewFields(), bubbles: true, composed: true }))
+  }
+
   // The teams a scope is chosen among: hidden ones not, nor their links.
   _shownTeams() { return (this._choices?.teams ?? []).filter(team => !team.hidden) }
 
@@ -632,7 +656,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._choose(scope, target)
     Object.assign(this, { _awaiting: false, _unlisted: null })
     const riskTarget = target && (scope === 'repo' ? Number(target) : this._choices?.teams?.find(team => team.id === target)?.slug)
-    openAdminPage('manage-repo-risk', { riskScope: scope, ...(riskTarget ? { riskTarget } : {}) })
+    openAdminPage('manage-repo-risk', { riskScope: scope, ...(riskTarget ? { riskTarget } : {}), ...this._viewFields() })
   }
 
   // What later scans read, dropping what was found of another; not while
@@ -1405,7 +1429,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _tabs() {
     const tabs = [['advisories', counted('Advisories', this._advisories.size + this._actionAdvisories().length)], ['packages', counted('Packages', this._packages.size)],
       ['actions', counted('Actions', this._actions.rows('actions').length)]]
-    return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
+    return tabList('Results', tabs, this._tab, tab => this._pickView({ _tab: tab }))
   }
 
   // The search and how many it shows, together, so that they wrap together.
@@ -1646,7 +1670,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = byKind.all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
-      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => { this._kind = each })}
+      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => this._pickView({ _kind: each }))}
         ${this._filterToggle(kind)}
         ${this._search(rows.length, counts[kind], 'packages')}`)}
       ${isStasisKind(kind) ? this._stasisNote() : nothing}
@@ -1724,7 +1748,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       : others ? `No advisories are told of ${versions}.` : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => this._pickView({ _kind: each }))}${
         crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
           @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
           formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch" data-tooltip=${DOS_SAID}><input type="checkbox"
@@ -1750,7 +1774,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
       : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
-      ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => { this._actionKind = kind })}
+      ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => this._pickView({ _actionKind: kind }))}
         ${this._kindToggle('Show rows', Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [label]]) => [filter, label])), filters, this._actionFilter,
           filter => { this._actionFilter = filter })}
         ${this._search(rows.length, counts[this._actionKind], 'rows', 'name')}`)}

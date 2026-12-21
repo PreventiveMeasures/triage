@@ -445,6 +445,13 @@ test('Risk, reading none of the directory\'s files, opens alone at a route of it
   assert.deepEqual(requests, [], 'no files read')
   assert.deepEqual([state.repositoryCodeOpening.tab, state.repositoryCodeOpening.historyOnly], ['risk', true])
   assert.deepEqual(prefetches, [], 'no Activity view\'s read asked for')
+  // Its results, as its route names them, kept as it opens and as the tab opens again.
+  const results = { ...route, riskTab: 'packages', riskKind: 'build' }
+  assert.deepEqual(await openRepositoryCodeRoute(results, () => true, () => {}), results)
+  state.riskView = { riskTab: 'packages', riskKind: 'build' }
+  assert.deepEqual(repositoryCodeRoute(repositoryCodeEntry(data), 'risk'), { ...results, path: 'packages/app' })
+  assert.deepEqual(repositoryCodeRoute(repositoryCodeEntry(data), 'pulse'), { view: 'repository-code', repoId: 7, commit, path: 'packages/app', bundleTab: 'pulse' })
+  state.riskView = {}
 })
 
 test('an Activity view\'s route opening asks for its first read as its bundle loads, before the commit it opens at is read, in the sub-tab it names; Code\'s none', async () => {

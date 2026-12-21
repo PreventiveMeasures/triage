@@ -489,6 +489,11 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
     if (!pullReview) state.teamDependenciesTab = tab
     state.teamDependenciesReview = pullReview
   }
+  // Another view of the team's Risk shown, as Back gives, keeps its scan.
+  if (kind === 'risk' && state.currentView === view && state.currentManagedTeam === id) {
+    render({ animate: false })
+    return true
+  }
   const workspaceId = managed ? `managed-team:${id}` : id
   const gen = beginViewNavigation()
   closeSessionsExcept(new Set())

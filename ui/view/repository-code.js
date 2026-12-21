@@ -5,6 +5,7 @@ import { LitElement, html, nothing } from 'lit'
 import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
 import { REPOSITORY_CODE_TABS, REPOSITORY_FILELESS_TABS, compareModeField, compareModeOf } from '../../common/managed/routes.js'
+import { riskViewFields } from '../../common/managed/risk-routes.js'
 import { fetchBrowsableRepositories, fetchRepositoryCode, fetchRepositoryContents, fetchRepositoryRefs } from './client-managed.js'
 import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
@@ -118,12 +119,12 @@ export function repositoryCodeDetails(entry, data) {
 }
 
 // The route of the directory an entry names, on `tab`, at `location`, an
-// Activity view's naming the sub-tab it shows.
+// Activity view's naming the sub-tab it shows, Risk's its results.
 export function repositoryCodeRoute(entry, tab = 'code', location = null) {
   if (!entry?.repository) return null
   const { repoId, commit, path } = entry.repository
   const bundleTab = REPOSITORY_CODE_TABS.has(tab) ? tab : 'code'
-  return { view: 'repository-code', repoId, commit, path, bundleTab, ...activitySubtabField(bundleTab), ...location }
+  return { view: 'repository-code', repoId, commit, path, bundleTab, ...activitySubtabField(bundleTab), ...(bundleTab === 'risk' ? riskViewFields(state.riskView) : {}), ...location }
 }
 
 // Opens a repository's directory on `bundleTab`: at `commit`, else at `ref`
@@ -263,7 +264,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   const { repoId, commit = null, path = '' } = route
   const tab = REPOSITORY_CODE_TABS.has(route.bundleTab) ? route.bundleTab : 'code'
   showActivitySubtab(tab, route.subtab)
-  const routeAt = at => ({ view: 'repository-code', repoId, commit: at, path, bundleTab: tab, ...activitySubtabField(tab) })
+  const routeAt = at => ({ view: 'repository-code', repoId, commit: at, path, bundleTab: tab, ...activitySubtabField(tab), ...(tab === 'risk' ? riskViewFields(route) : {}) })
   sessionData()
   const shown = state.currentView === 'bundles' && state.bundles?.[0]?.repository && state.bundleDetails?.integrity === state.bundles[0].integrity ? state.bundles[0] : null
   // Another tab of the directory shown, as Back gives, keeps it.

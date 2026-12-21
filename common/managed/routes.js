@@ -3,7 +3,7 @@ import { BUNDLE_TABS } from '../bundle-tabs.js'
 import { MAX_FINDING_ID_LENGTH, isLinkableFindingId } from '../finding-id.js'
 import { isGithubRepoName } from '../github-pr.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
-import { parseRiskRoute, riskPath } from './risk-routes.js'
+import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
 import { isActivitySubtab, isRepoId, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
@@ -33,8 +33,9 @@ export const MANAGED_PAGES = Object.freeze({
 })
 
 // A team's lists, each at /team/<slug>/<what it lists>; its dependencies'
-// pages (dependency-routes.js); and its risk, scanned at /team/<slug>/risk.
+// pages (dependency-routes.js); and its risk, scanned at /team/<slug>/risk[/<view>].
 const WORKSPACE_CONTENT_VIEWS = new Set(['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'])
+const contentFields = route => route.view === 'workspace-risk' ? riskViewFields(route) : dependencyFields(route)
 const SLUG = /^[A-Za-z0-9_-]+$/u
 export { DEPENDENCY_TABS } from './dependency-routes.js'
 export { isActivitySubtab, isRepositoryDirectory }
@@ -55,7 +56,8 @@ export function managedRoutePath(route) {
   if (route.view === 'repository-pull') return repositoryPullPath(route)
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     if (!SLUG.test(route.teamSlug ?? '')) return null
-    return route.view === 'workspace-dependencies' ? dependenciesPath(route.teamSlug, route) : `/team/${route.teamSlug}/${route.view.slice(10)}`
+    if (route.view === 'workspace-dependencies') return dependenciesPath(route.teamSlug, route)
+    return `/team/${route.teamSlug}/${route.view.slice(10)}${route.view === 'workspace-risk' ? riskViewPath(route) : ''}`
   }
   if (route.view === 'bundles') {
     if (!SLUG.test(route.bundleSlug ?? '')
@@ -170,7 +172,7 @@ function repositoryCodePath(route) {
   if (route.commit == null) return `/repo/${route.repoId}${directory}`
   const file = tab === 'code' && isLineNumber(route.file) ? `/code/${route.file}` : tab === 'code' ? '' : `/${tab}`
   const compare = tab === 'compare' && route.compareCommit != null ? `/${route.compareCommit}${compareModeSuffix(route.compareMode)}` : ''
-  const subtab = isActivitySubtab(tab, route.subtab) ? `/${route.subtab}` : ''
+  const subtab = isActivitySubtab(tab, route.subtab) ? `/${route.subtab}` : tab === 'risk' ? riskViewPath(route) : ''
   const lines = tab === 'code' && isLineNumber(route.file) ? linesFragment(route) : ''
   return `/repo/${route.repoId}/${route.commit}${file}${compare}${subtab}${directory}${lines}`
 }
@@ -189,6 +191,7 @@ function parseRepositoryCodeRoute(url) {
   if (tab === 'compare') {
     return COMMIT.test(match[4]) && (match[5] == null || COMPARE_MODES.has(match[5])) ? { ...route, compareCommit: match[4], ...compareModeField(match[5]) } : null
   }
+  if (tab === 'risk') return parseRiskView(match[4], match[5], route)
   if (REPOSITORY_FILELESS_TABS.has(tab)) return match[5] == null && isActivitySubtab(tab, match[4]) ? { ...route, subtab: match[4] } : null
   const file = Number(match[4])
   return tab === 'code' && match[5] == null && /^[1-9]\d*$/u.test(match[4]) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(url.hash) } : null
@@ -249,8 +252,8 @@ export function parseManagedRoute(url) {
   if (pull !== undefined) return pull
   const contentList = /^\/team\/([A-Za-z0-9_-]+)\/(reports|bundles|repositories|dependencies|risk)$/u.exec(path)
   if (contentList) return { view: `workspace-${contentList[2]}`, teamSlug: contentList[1] }
-  const dependencies = parseDependenciesRoute(path)
-  if (dependencies !== undefined) return dependencies
+  const teamPage = [parseDependenciesRoute(path), parseTeamRiskRoute(path)].find(route => route !== undefined)
+  if (teamPage !== undefined) return teamPage
   const match = /^\/team\/([^/]+)(?:\/report\/([^/]+))?(?:\/(files)|\/finding\/([^/]+))?$/u.exec(path)
   // Risk's scopes, past its own page (MANAGED_PAGES).
   if (!match) return parseRiskRoute(path) ?? null
@@ -272,7 +275,7 @@ export function parseManagedRoute(url) {
 export function resolveManagedRoute(route, teams, adminBundles = []) {
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     const matches = teams.filter(team => team.slug === route.teamSlug)
-    return matches.length === 1 ? { view: route.view, teamId: matches[0].id, ...dependencyFields(route) } : null
+    return matches.length === 1 ? { view: route.view, teamId: matches[0].id, ...contentFields(route) } : null
   }
   if (route.view === 'bundles') {
     const { teamSlug, bundleSlug, compareSlug, compareMode, ...rest } = route
@@ -307,7 +310,7 @@ export function resolveManagedRoute(route, teams, adminBundles = []) {
 export function managedRouteForIds(route, teams, adminBundles = []) {
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     const team = teams.find(entry => entry.id === route.teamId)
-    const result = { view: route.view, teamSlug: team?.slug, ...dependencyFields(route) }
+    const result = { view: route.view, teamSlug: team?.slug, ...contentFields(route) }
     return team?.slug && resolveManagedRoute(result, teams) ? result : null
   }
   if (route.view === 'bundles') {

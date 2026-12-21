@@ -206,15 +206,17 @@ test("a team's header is its title, its findings' bar and its tabs, each countin
 
 test("a team's Risk tab is its managers' and admins' alone, last, scanning the team as Manage's Risk does, one page a team and reader", () => {
   const team = { id: 'a', name: 'A', reports: [], bundles: [], repos: [{ repoId: 1, fullName: 'o/a', path: null }] }
-  const read = (session, teams = [team]) => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: teams, managedSession: session }, [])
+  const riskView = { riskTab: 'packages' }
+  const read = (session, teams = [team]) => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: teams, managedSession: session, riskView }, [])
   for (const role of ['admin', 'manage']) {
     const context = read({ id: 's', role })
     assert.equal(context.risk, JSON.stringify(['a', 's', role]), role)
+    assert.equal(context.riskView, riskView, `${role}: the results its address names`)
     assert.match(text(teamHeaderTemplate(context, 'findings')), /data-action=workspace-repositories>Repositories<span class="n">1<\/span><\/button><button[^>]*aria-selected=false\s+data-action=workspace-risk>Risk<\/button><\/div>/u,
       `${role}: last, counting none`)
     const shown = text(renderWorkspaceContent(context, 'risk'))
     assert.match(shown, /<bundle-slide-header[^]*aria-selected=true\s+data-action=workspace-risk>Risk</u, `${role}: under the team's header`)
-    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a\s+\.installTooltips=root => installShadowTooltipListener\(root[^]*?><\/managed-admin-repo-risk>/u, `${role}: its tooltips wired`)
+    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a \.riskView=\[object Object\]\s+\.installTooltips=root => installShadowTooltipListener\(root[^]*?><\/managed-admin-repo-risk>/u, `${role}: its tooltips wired`)
   }
   for (const session of [{ id: 's', role: 'triage' }, { id: 's', role: 'view' }, { id: 's', role: 'admin', publicShare: true }, null]) {
     const context = read(session)

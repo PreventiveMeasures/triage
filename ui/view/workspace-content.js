@@ -28,7 +28,8 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     // `risk` keys the scan by session and role, so another one scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team, reports, bundles, canReadRepositoryCode(session)), dependencyReview: managedTeamTabShown(team, session, 'dependencies'),
-      risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
+      risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, riskView: state.riskView,
+      pullReview: state.teamDependenciesReview ?? null, session }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -192,7 +193,7 @@ export function renderWorkspaceContent(context, kind) {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.risk == null ? html`<p class="workspace-content-empty">${canScanTeamRisk(context.session)
         ? 'This team has no repositories to scan.' : 'Only the team’s managers and admins scan its risk.'}</p>`
-        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}
+        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id} .riskView=${context.riskView}
           .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)}</section>`
   }
   const items = context[kind] ?? []
