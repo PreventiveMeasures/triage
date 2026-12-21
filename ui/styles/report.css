@@ -1639,7 +1639,7 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
     & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
   }
   & .workspace-content-date { margin-left: .75rem; }
-  & .workspace-content-stats { grid-column: 5; margin-left: 1.5rem; }
+  & .workspace-content-stats { grid-column: 5; margin-left: 3rem; }
   & .workspace-content-arrow { grid-column: 6; margin-left: .75rem; }
 }
 
@@ -1655,7 +1655,7 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
     & .workspace-content-icon { grid-row: 1 / span 2; align-self: center; }
     & .workspace-content-label { grid-column: 2 / -2; grid-row: 1; }
     & repository-last-commit { grid-column: 2 / span 2; grid-row: 2; margin-left: .625rem; }
-    & .workspace-content-stats { grid-column: 4; grid-row: 2; margin-left: 1.5rem; text-align: left; }
+    & .workspace-content-stats { grid-column: 4; grid-row: 2; margin-left: 3rem; text-align: left; }
     & .workspace-content-arrow { grid-row: 1 / span 2; align-self: center; }
   }
 }
