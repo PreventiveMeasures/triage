@@ -1068,6 +1068,15 @@ const fixtureLockfile = `${JSON.stringify({
   },
 }, null, 2)}\n`
 
+// A team's Repositories tab's row: as kept, a commit a few back at once, as
+// the server answers what it kept; asked afresh, the latest a moment later.
+function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true'
+  const [label, subject, , hours, author] = HISTORY_FIXTURE[(repoId + (url.searchParams.get('path') ?? '').length + (fresh ? 0 : 2)) % 6]!
+  const commit = { sha: historySha(label), subject, authorName: author, authorLogin: null, committedAt: Date.now() - hours * 3_600_000 }
+  setTimeout(() => { sendJson(res, 200, { path: url.searchParams.get('path') ?? '', kept: !fresh, at: Date.now(), commit }) }, fresh ? 800 : 0)
+}
+
 function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerResponse): void {
   if (method !== 'GET') { send405(res); return }
   if (url.pathname.endsWith('/browsable')) {
@@ -1076,6 +1085,7 @@ function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerRes
   const repo = repoById(Number(url.searchParams.get('repoId')))
   if (!repo?.selected) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (url.pathname.endsWith('/history')) { historyFixture(url, res); return }
+  if (url.pathname.endsWith('/last-commit')) { lastCommitFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/changes')) { changesFixture(url, res); return }
   if (url.pathname.endsWith('/tree')) { treeFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/issues')) { issuesFixture(url, res); return }
@@ -1494,7 +1504,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))

@@ -1616,6 +1616,23 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
 .workspace-content-arrow { color: var(--muted); }
 .workspace-content-empty { color: var(--muted); padding: 1rem 0; }
 
+/* A repository's paths and last commit under its name; the commit's subject
+   and author in its tooltip (repository-last-commit.js). */
+.workspace-content-list.is-repositories {
+  & .workspace-content-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .125rem .75rem; min-width: 0; }
+  & repository-last-commit { display: contents; }
+  & .workspace-content-last-commit {
+    display: flex; align-items: center; gap: .5rem;
+    color: var(--muted); font-size: .75rem; line-height: 1.25; white-space: nowrap;
+  }
+  & .workspace-content-commit {
+    display: flex; align-items: center; gap: .3rem;
+
+    & svg { width: 11px; height: 11px; flex-shrink: 0; }
+    & code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem; }
+  }
+}
+
 /* Columns lined up row to row, each row a subgrid. Spaced by its cells' margins,
    so a column a list leaves empty takes no room. */
 .workspace-content-list:is(.is-reports, .is-bundles) {

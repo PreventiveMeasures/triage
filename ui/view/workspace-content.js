@@ -12,6 +12,8 @@ import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
+import { listDate } from './format.js'
+import './repository-last-commit.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -102,13 +104,16 @@ export function filesButtonTemplate(count, view) {
   return count > 1 ? toggleButton('toggle-files', view === 'files', `${count} files`) : nothing
 }
 
-// A team's repository row, opening its code where the reader may browse it.
+// A team's repository row, opening its code where the reader may browse it,
+// with its paths and, for a reader who may read it, its last commit under its name.
 function repositoryRowTemplate(item) {
   const stats = [item.reports ? `${item.reports.toLocaleString()} report${item.reports === 1 ? '' : 's'}` : null,
     item.bundles ? `${item.bundles.toLocaleString()} bundle${item.bundles === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
   const content = html`<span class="workspace-content-icon">${appMarkup(REPO_ICON_SVG)}</span>
     <span class="workspace-content-label"><span class="workspace-content-name">${item.name}</span>
-      ${item.paths.length > 0 ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}
+      ${item.paths.length > 0 || item.available ? html`<span class="workspace-content-meta">${item.paths.length > 0
+        ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}${item.available
+        ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths}></repository-last-commit>` : nothing}</span>` : nothing}
     </span>
     <span class="workspace-content-stats">${stats}</span>
     ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}`
@@ -119,12 +124,6 @@ function repositoryRowTemplate(item) {
 
 const BUNDLE_KINDS = { stasis: 'Stasis', sourcemap: 'Sourcemap' }
 const STASIS_MARK = html`<img src="./stasis.svg" alt="">`
-
-// A date as a list shows it: its day and month, and its year where it isn't this one's.
-const listDate = time => {
-  const date = new Date(time)
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
-}
 
 // A bundle's commit, where known: its short hash, first tag and date.
 function commitTemplate(bundle) {
@@ -200,7 +199,7 @@ export function renderWorkspaceContent(context, kind) {
     ${context.scope === 'team' ? teamHeaderTemplate(context, view) : html`<header class="page-head"><div class="page-title">
       <h1>${workspaceTitleTemplate(context, view)}${workspaceContentButton(context, 'reports', view)}${workspaceContentButton(context, 'bundles', view)}</h1>
     </div></header>`}
-    ${items.length > 0 ? html`<ul class=${`workspace-content-list${kind === 'repositories' ? '' : ` is-${kind}`}`}>
+    ${items.length > 0 ? html`<ul class=${`workspace-content-list is-${kind}`}>
       ${kind === 'repositories' ? items.map(repositoryRowTemplate) : items.map(item => contentRowTemplate(kind, item))}
     </ul>` : html`<p class="workspace-content-empty">No ${kind} in this ${context.scope}.</p>`}
   </section>`
