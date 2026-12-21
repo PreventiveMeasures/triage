@@ -1481,7 +1481,7 @@ const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['s
 function repositoryFilelessTab(repository, tab) {
   if (tab === 'risk') {
     return canScanRepositoryRisk(state.managedSession) ? keyed(repository.repoId, html`<managed-admin-repo-risk class="repository-risk" .repo=${repository.repoId}
-      .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)
+      .riskView=${state.riskView} .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)
       : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
   }
   prefetchActivityView(repository.repoId, tab)

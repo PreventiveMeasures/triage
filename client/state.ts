@@ -94,6 +94,8 @@ export interface State {
   bundleCreationRepoId: number | null
   // The scope Risk scans, as its route names it (common/managed/routes.js).
   riskSelection: { riskScope?: 'all' | 'team' | 'repo', riskTarget?: string | number } | null
+  // The results Risk shows, as the route of any of its pages names them (risk-routes.js riskViewFields).
+  riskView: { riskTab?: string, riskKind?: string }
   bundleDetails: unknown
   bundleDetailsTab: string
   teamDependenciesTab: 'pulls' | 'versions' | 'branch' | 'reviews'
@@ -397,6 +399,7 @@ export const state: State = store<State>({
   scanSelection: null,
   bundleCreationRepoId: null,
   riskSelection: null,
+  riskView: {},
   bundleDetails: null,
   // The bundle view's tab. The overview's nested 'packages' / 'files' /
   // 'reports' ride this field too, so the persisted value needs no migration.
