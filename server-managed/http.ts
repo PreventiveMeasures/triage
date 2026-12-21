@@ -13,7 +13,7 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
@@ -3163,17 +3163,21 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
 
 // What a Stasis build reaches of other ecosystems than npm's, audited as a
 // bundle's (fetchKnownBundleAdvisories): repositories' listings as known, GitHub
-// asked behind with the reader's token. Each audit is bounded on its own and kept
-// as a lockfile's (repository-risk-audit.ts auditAdvised).
+// asked behind with the reader's token, or, with `wait`, first for RECHECK_WAIT_MS
+// at most; `again` where some weren't known fresh. Each audit is bounded on its
+// own and kept as a lockfile's (repository-risk-audit.ts auditAdvised).
 function riskAdvisedSource(deps: ManagedHttpDeps, token: string | null) {
   return {
     audits: scanReadStore<Audit>(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
-    async advised(packages: Parameters<typeof fetchKnownBundleAdvisories>[0], scanning: AbortSignal) {
-      const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
+    async advised(packages: Parameters<typeof fetchKnownBundleAdvisories>[0], scanning: AbortSignal, wait: boolean) {
+      const signal = AbortSignal.any([scanning, AbortSignal.timeout(advisoriesTimeout(wait))])
       const audited = await fetchKnownBundleAdvisories(packages, signal, { db: deps.db, debug: deps.config.debug, githubToken: () => Promise.resolve(token),
-        behind: work => { trackBehind(deps, work) } })
-      if (audited.status === 200) return audited.body
-      const { error, detail = error === 'upstream-timeout' ? `No answer from OSV, the registries and GitHub within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
+        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined })
+      if (audited.status === 200) {
+        const { cached = [], unknown = [] } = audited.repositories ?? {}
+        return { advisories: audited.body, again: cached.length + unknown.length > 0 }
+      }
+      const { error, detail = error === 'upstream-timeout' ? `No answer from OSV, the registries and GitHub within ${advisoriesTimeout(wait) / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
     },
   }
@@ -3181,7 +3185,9 @@ function riskAdvisedSource(deps: ManagedHttpDeps, token: string | null) {
 
 // The page polls while builds are pending; each poll asks for the build
 // again, lest it lapse (stasis-dependencies.ts). Each config built tells the
-// advisories of what it reaches of other ecosystems (`advisories`, by path), as a scan does.
+// advisories of what it reaches of other ecosystems (`advisories`, by path), as a
+// scan does; as the page asks no more of it, had once more waiting on GitHub
+// where its repositories' listings weren't all known fresh.
 const MAX_RISK_STASIS = 50
 async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3205,7 +3211,9 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
       ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' as const })))
     const source = riskAdvisedSource(deps, user.token)
     const advisories = (await Promise.all(configs.map(async config => {
-      const audit = 'error' in config ? null : await auditAdvised(source, sharedRiskCaches.advisories, controller.signal, advisedOf(config))
+      const told = 'error' in config ? null : await auditAdvised(source, sharedRiskCaches.advisories, controller.signal, advisedOf(config))
+      const now = told?.again ? await told.again(controller.signal) : null
+      const audit = now?.had ? now.audit : told?.audit
       return audit ? [{ path: config.path, ...Array.isArray(audit) ? { advisories: audit } : audit }] : []
     }))).flat()
     if (controller.signal.aborted) return

@@ -10,7 +10,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
-import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PendingAudit, type ToldAudit, auditAgain, auditConfigs, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
+import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PathAudit, type PendingAudit, type ToldAudit, auditAgain, auditConfigs, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
 import { type DependabotAlertRow, type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS,
   type ScanReads, type StasisConfigsRead, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import { type KeptRepositories, tellKept } from './repository-risk-kept.ts'
@@ -213,11 +213,12 @@ const advisoriesLine = ({ repo, path }: Pick<LockfileLine, 'repo' | 'path'>, aud
 const retell = (scan: Scan, repo: number, pending: PendingAudit[], entry: PendingAudit, told: ToldAudit): Promise<(() => Promise<unknown>) | null> => scan.retells(() => auditAgain(told,
   pending, entry, scan.signal, audit => { scan.lines.add(advisoriesLine({ repo, path: entry.path }, audit)) })).then(again => again && (() => retell(scan, repo, pending, entry, again)), () => null)
 
-// A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE across the scan (auditLockfiles), and
-// its configs' of what their builds reach of other ecosystems (`advised`), to tell in turn once access is checked again.
-type Audited = (RepositoryRead & { audits: Promise<ToldAudit | null>[]; advised: ReturnType<typeof auditConfigs> }) | RepositoryFailure | RepositoryArchived
-const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | RepositoryArchived | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: auditLockfiles(scan.source, scan.caches.advisories,
-  scan.signal, read.lockfiles.map(({ sha, line }) => ({ key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits), advised: auditConfigs(scan.source, scan.caches.advisories, scan.signal, read.stasis, scan.audits) })
+// A repository read, its lockfiles' audits asked meanwhile, AUDITS_AT_ONCE across the scan (auditLockfiles), then
+// its configs' of what their builds reach of other ecosystems (auditConfigs), to tell in turn once access is checked again.
+type Audited = (RepositoryRead & { audits: Promise<PathAudit | null>[] }) | RepositoryFailure | RepositoryArchived
+const audited = (scan: Scan, read: RepositoryRead | RepositoryFailure | RepositoryArchived | null): Audited | null => (read === null || 'type' in read ? read : { ...read, audits: [...auditLockfiles(scan.source, scan.caches.advisories,
+  scan.signal, read.lockfiles.map(({ sha, line }) => ({ path: line.path, key: `${line.format}\0${sha}`, packages: 'packages' in line ? line.packages : null })), scan.audits),
+  ...auditConfigs(scan.source, scan.caches.advisories, scan.signal, read, scan.audits)] })
 
 // Access is checked again just before, however long ago it was read, as GitHub
 // may have withdrawn it.
@@ -246,14 +247,12 @@ async function tellRepository(scan: Scan, repo: RepositoryRiskRepo, read: Audite
   }
   if (read.stasis) tell({ type: 'stasis', repo: repo.repoId, ...read.stasis })
   const refs = read.actions ? tellActions(scan, repo, read.actions, lockfiles, tell) : []
-  for (const [at, { sha, line }] of lockfiles.entries()) {
+  for (const each of read.audits) {
+    const audit = await each
     if (scan.signal.aborted) return
-    const audit = await read.audits[at]
-    if (audit) tell(advisoriesLine(line, audit.audit))
-    if (audit?.again) scan.again.push(retell(scan, repo.repoId, pending, pend(pending, line.path, `${line.format}\0${sha}`, audit.audit), audit))
+    if (audit) tell(advisoriesLine({ repo: repo.repoId, path: audit.path }, audit.audit))
+    if (audit?.again) scan.again.push(retell(scan, repo.repoId, pending, pend(pending, audit), audit))
   }
-  for (const had of await Promise.all(read.advised)) if (had && !scan.signal.aborted) tell(advisoriesLine({ repo: repo.repoId, path: had.path }, had.audit))
-  if (scan.signal.aborted) return
   const dependabot = read.dependabot && await rechecked(read.dependabot)
   if (scan.signal.aborted) return
   if (dependabot) scan.lines.add(dependabotLine(repo.repoId, dependabot, lockfiles))
@@ -295,7 +294,7 @@ async function toldBefore(scan: Scan, repo: RepositoryRiskRepo) {
   const { building } = told
   reseed(scan, { stasis: told.stasis ?? [], building: building?.configs.map(config => ({ repoId: told.id, commit: building.commit, config })) ?? [], packages: reads,
     refs: told.actions ?? [] })
-  for (const entry of [...told.again ?? []]) scan.again.push(retell(scan, told.id, told.again!, entry, resumedAudit(scan.source, scan.caches.advisories, entry, reads[told.lockfiles.indexOf(entry.key)] ?? [])))
+  for (const entry of [...told.again ?? []]) scan.again.push(retell(scan, told.id, told.again!, entry, resumedAudit(scan.source, scan.caches.advisories, told.id, entry, reads[told.lockfiles.indexOf(entry.key)] ?? [])))
   return true
 }
 

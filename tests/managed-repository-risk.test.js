@@ -1311,7 +1311,10 @@ test('a config whose build reaches other ecosystems than npm\'s tells their advi
   const repos = { 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', ...Object.keys(stasis)], stasis } }
   const rustsec = { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001', name: 'serde', title: 'Stack overflow', severity: 'high', aliases: [], cwe: [], versions: ['1.0.100'] }
   const asked = []
-  const sourceWith = advisedOf => Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), advisedOf && { advised: (packages, signal) => { asked.push(packages); return advisedOf(packages, signal) } })
+  const sourceWith = advisedOf => Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), advisedOf && { advised: (packages, signal) => {
+    asked.push(packages)
+    return advisedOf(packages, signal).then(advisories => ({ advisories, again: false }))
+  } })
   const caches = riskCaches()
   const lines = await Array.fromAsync(scan(sourceWith(packages => Promise.resolve(packages.some(pkg => pkg.name === 'serde') ? [rustsec] : [])), undefined, caches))
   assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', dependencies: [], advised },
@@ -1328,6 +1331,70 @@ test('a config whose build reaches other ecosystems than npm\'s tells their advi
   assert.deepEqual(failed.filter(line => line.type === 'advisories' && line.path.endsWith('stasis.config.json')).map(({ path, error, detail }) => [path, error, detail]),
     [['stasis.config.json', 'upstream-timeout', 'No answer within 30 s'], ['contracts/stasis.config.json', 'upstream-timeout', 'No answer within 30 s']], 'why not, where they couldn\'t be had')
   assert.deepEqual((await Array.fromAsync(scan(sourceWith(null)))).filter(line => line.type === 'advisories').map(line => line.path), ['pnpm-lock.yaml'], 'none where the source asks none')
+})
+
+// A repository with one stasis.config.json whose build reaches forge-std of GitHub's,
+// and a source answering its advisories as `answer` (by how many were asked, and
+// whether it waits), each time asked noted in `asked`.
+const forgeStd = [{ ecosystem: 'github', name: 'foundry-rs/forge-std', version: '1.9.0' }]
+const ofForgeStd = id => ({ ecosystem: 'github', source: 'repository', id, name: 'foundry-rs/forge-std', title: 'Bug', severity: 'high', aliases: [], cwe: [], versions: ['1.9.0'] })
+const forgeStdRepo = { 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'stasis.config.json'], stasis: { 'stasis.config.json': { status: 'ready', dependencies: [], advised: forgeStd } } } }
+function advisedSource(asked, answer, more = {}) {
+  return Object.assign(sourceOf(forgeStdRepo, () => Promise.resolve(noneFound)), more, { advised: (_packages, signal, wait) => {
+    const at = asked.length
+    asked.push(wait)
+    return answer(at, wait, signal)
+  } })
+}
+const configAdvisories = lines => lines.filter(line => line.type === 'advisories' && line.path === 'stasis.config.json').map(line => line.advisories?.map(({ id }) => id) ?? line.error)
+
+test('a config\'s advisories whose repositories\' listings weren\'t all known fresh are told as known, had again waiting on GitHub, told again where changed, and kept only once known fresh', async () => {
+  const asked = [], audits = lineStore()
+  const answers = [[['GHSA-known'], true], [['GHSA-known'], true], [['GHSA-known', 'GHSA-found'], false]]
+  const lines = await Array.fromAsync(scan(advisedSource(asked, at => {
+    const [ids, again] = answers[at]
+    return Promise.resolve({ advisories: ids.map(ofForgeStd), again })
+  }, { audits })))
+  assert.deepEqual(configAdvisories(lines), [['GHSA-known'], ['GHSA-known', 'GHSA-found']], 'told as known, then again once changed')
+  assert.deepEqual(asked, [false, true, true], 'waiting on GitHub when had again')
+  assert.deepEqual(audits.writes.filter(key => key.startsWith('advised\0')).length, 1, 'kept once, as known fresh')
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+  const again = []
+  const kept = await Array.fromAsync(scan(advisedSource(again, () => Promise.reject(new Error('asked again')), { audits })))
+  assert.deepEqual([configAdvisories(kept), again], [[['GHSA-known', 'GHSA-found']], []], 'a scan after tells it as kept, asking nothing')
+})
+
+test('a config\'s advisories never known fresh are asked again twice at most, told as known where they can\'t be had again, and kept by none', async () => {
+  const asked = [], audits = lineStore()
+  const lines = await Array.fromAsync(scan(advisedSource(asked, (at, wait) => (wait ? Promise.reject(new Error('down'))
+    : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), { audits })))
+  assert.deepEqual([configAdvisories(lines), asked], [[['GHSA-known']], [false, true, true]])
+  assert.deepEqual(audits.writes.filter(key => key.startsWith('advised\0')), [], 'none kept, so a scan after asks again')
+  const again = []
+  await Array.fromAsync(scan(advisedSource(again, () => Promise.resolve({ advisories: [], again: false }), { audits })))
+  assert.deepEqual(again, [false])
+})
+
+test('a config\'s advisories still to be had again as a part ends are had by the next of its build as kept, told where they changed', async () => {
+  const stores = { lockfiles: lineStore(), audits: lineStore() }
+  let kept = null
+  const progress = { read: () => Promise.resolve(kept && { at: Date.now(), value: kept }), write: value => { kept = structuredClone(value); return Promise.resolve() } }
+  // GitHub still giving as the first part ends; given by the next.
+  const asked = []
+  const first = advisedSource(asked, (_at, wait, signal) => (wait ? new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
+    : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), { ...stores, progress })
+  const part = await Array.fromAsync(repositoryRiskLines(first, new AbortController().signal, riskCaches(), { partMs: 100 }))
+  assert.deepEqual(part.at(-1), { type: 'continue' })
+  assert.deepEqual(configAdvisories(part), [['GHSA-known']])
+  assert.deepEqual(kept.repos[0].again.map(({ path, commit }) => [path, commit]), [['stasis.config.json', 'a'.repeat(40)]], 'kept for the next part, with its build\'s commit')
+  const built = []
+  const next = advisedSource(asked, () => Promise.resolve({ advisories: [ofForgeStd('GHSA-known'), ofForgeStd('GHSA-found')], again: false }), { ...stores, progress,
+    stasisBuilt: build => { built.push(build); return Promise.resolve({ status: 'ready', dependencies: [], advised: forgeStd }) } })
+  const lines = await Array.fromAsync(repositoryRiskLines(next, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  assert.deepEqual(configAdvisories(lines), [['GHSA-known', 'GHSA-found']])
+  assert.deepEqual([next.opened, built], [[], [{ repoId: 1, commit: 'a'.repeat(40), config: 'stasis.config.json' }]], 'GitHub asked nothing of the repository; its build read as kept')
+  assert.deepEqual(asked, [false, true, false])
+  assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
 test('a stasis.config.json naming its lockfiles tells them from the repository\'s root, as its builds install from those alone', async () => {

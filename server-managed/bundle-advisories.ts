@@ -104,14 +104,15 @@ const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) 
 
 // Repositories' listings are answered as kept (known-listings.ts), however old.
 // With `recheck`, stale ones are asked of GitHub first, for RECHECK_WAIT_MS at
-// most, and packages naming no repository have theirs looked up.
+// most, and packages naming no repository have theirs looked up; with `wait`,
+// those not fresh are asked first until it aborts, but none looked up.
 export type ListedRepositories = { fresh: number; cached: string[]; unknown: string[] }
-export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
-  recheck?: boolean; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
+export async function fetchKnownBundleAdvisories(packages: Package[], signal: AbortSignal, { recheck = false, wait, details = false, debug = false, githubToken = () => Promise.resolve(null), db, behind }: {
+  recheck?: boolean; wait?: AbortSignal | undefined; details?: boolean; debug?: boolean; githubToken?: () => Promise<string | null>; db: UpstreamCacheStore; behind: (work: Promise<unknown>) => void
 }): Promise<{ status: 200; body: Advisory[]; repositories?: ListedRepositories } | { status: 502; body: { error: string }; why: AuditFailure }> {
   const github = lazyGithubClient(githubToken)
   const cache = knownListings(db, signal, { github, behind, keys: auditedKeys(packages, true),
-    recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined })
+    recheck: recheck ? AbortSignal.any([signal, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined, wait })
   const named = (pkg: Package) => recheck || pkg.github !== undefined
   const audit = (part: Package[], repoAdvisories: boolean) => fetchBundleAdvisories(part, signal, { debug, repoAdvisories, details, github, cache })
   const [repositories, rest] = await Promise.all([audit(packages.filter(named), true), audit(packages.filter(pkg => !named(pkg)), false)])

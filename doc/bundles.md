@@ -321,6 +321,7 @@ The scan looks again every 30 seconds at what Stasis has made, without asking Gi
   Listings older than 90 minutes, or not known yet, are fetched in the background, alongside the package assessments: a lockfile whose repositories weren't all known is checked again as soon as GitHub answers, and its advisories update where they changed. Where some of its packages' repositories aren't known until those packages are assessed, it's checked once more at the end of the scan. On Vercel, where a scan runs in parts, a check still pending when a part ends is carried to the next part.
   Up to 4 lockfiles are audited at once, and up to 4 have their repositories' advisories looked up at once, separately, so a lookup never holds up another lockfile's audit.
 - The advisories of what [Stasis](#stasis) builds reach of other ecosystems: Cargo's crates, Composer's, Soldeer's and GitHub's packages, audited as a [bundle's](#bundle-advisories) are.
+  Their repositories' listings are read as last known too: where some weren't fresh, a build's are checked again, waiting on GitHub, up to twice, and update where they changed, carried to a scan's next part as a lockfile's are.
 - A lockfile whose npm advisories couldn't be had within 30 seconds, or that npm's registry or OSV refused, is named above the advisories, with why in its tooltip: timed out, which service answered which HTTP status, a lost connection, or what was wrong with an answer, never the answer's text.
   A `stasis.config.json` whose build's advisories of other ecosystems couldn't be had is named alike.
   The failure is kept for 10 minutes, so scans in that time show it again without asking.
@@ -399,7 +400,7 @@ A reader without dependency access is sent none, and a row names a finding only 
 
 Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
-A lockfile's npm advisories are kept for an hour, as are a build's of other ecosystems, by the packages asked of; repositories' advisory listings are kept indefinitely and shared with bundle audits.
+A lockfile's npm advisories are kept for an hour, as are a build's of other ecosystems, by the packages asked of, once all their repositories' listings were fresh; repositories' advisory listings are kept indefinitely and shared with bundle audits.
 Dependabot alerts are never kept.
 
 ### Dependabot alerts
