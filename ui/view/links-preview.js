@@ -25,14 +25,19 @@ export function closeLinksPreview() {
 
 // A managed report's finding in its row, on `host`, which renders it in its `finding-preview` slot
 // (render.js mountFindingPreview) till closed or left. False where the report lacks it.
+// A host of the current team (a team's Risk tab) has its issues and Fix links read, as the team's views do.
 export function openFindingPreview(host, { report, id }) {
   const row = managedReportRows(report).find(each => each.members.some(f => f.id === id))
   if (!row) return false
-  generation++
+  const teamId = host.team, ticket = ++generation
   preview = { host, group: row.members }
   state.focusCodeStack = []
   state.focusCodeAt = 0
   state.activeTabByGroup.set(row.members[0].id, id)
+  if (teamId && teamId === state.currentManagedTeam) {
+    void import('./managed-triage.js').then(({ readPreviewAnnotations }) => readPreviewAnnotations(teamId, report.id, row.members.map(f => f.id),
+      () => ticket === generation && state.currentManagedTeam === teamId))
+  }
   return true
 }
 
