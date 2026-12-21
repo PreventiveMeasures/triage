@@ -1,6 +1,7 @@
 // What reports tell of a risk scan's advisories (doc/bundles.md): findings prove one reached;
 // `dependencies` verdicts may prove it isn't, for Stasis builds alone, as only their bundles are analyzed.
-// Either may stamp it of denial of service alone (`dosOnly`), on every kind.
+// Either may stamp it of denial of service alone (`dosOnly`), on every kind. Of npm's at the lockfiles,
+// of other ecosystems' at the stasis.config.json, as the scan tells each.
 import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
 import { fetchReports as fetchCatalog } from './admin-api.js'
 import { fetchReports } from './report-data.js'
@@ -38,13 +39,12 @@ export async function fetchRiskReports(repoIds, signal) {
 export const VERDICTS = { unreachable: 'Unreachable', untriggerable: 'Untriggerable', insignificant: 'Insignificant' }
 const provenNot = row => row.reachable === false ? 'unreachable' : row.triggerable === false ? 'untriggerable' : row.significant === false ? 'insignificant' : null
 
-// The npm package a finding or row is on: its advisory's, else the finding's
-// own npm package's; null where neither says (any), false where its advisory
-// is of another ecosystem.
-function npmName(advised, finding = null) {
-  if (advised) return advised.ecosystem === 'npm' && advised.name
+// The package a finding or row is on: its advisory's, else the finding's own
+// npm package's; npm's of no name where neither says (any of npm's).
+function packageOf(advised, finding = null) {
+  if (advised) return { ecosystem: advised.ecosystem, name: advised.name }
   const name = finding?.package?.npm?.name
-  return typeof name === 'string' && name !== '' ? name : null
+  return { ecosystem: 'npm', name: typeof name === 'string' && name !== '' ? name : null }
 }
 
 // Each finding on an advisory and each `dependencies` row, with its advisory's
@@ -53,12 +53,10 @@ export function reportProofs(reports) {
   const findings = [], verdicts = []
   for (const report of reports.toSorted((a, b) => a.uploadedAt - b.uploadedAt)) {
     for (const { finding, ids, advised, github, directory } of advisedFindings(report.data, report.repo)) {
-      const name = npmName(advised, finding)
-      if (github && name !== false) findings.push({ report, finding, ids, name, github, directory })
+      if (github) findings.push({ report, finding, ids, ...packageOf(advised, finding), github, directory })
     }
     for (const { row, ids, advised, github, directory } of advisedRows(report.data, report.repo)) {
-      const name = npmName(advised)
-      if (github && name !== false) verdicts.push({ report, order: verdicts.length, row, proven: provenNot(row), ids, name, github, directory })
+      if (github) verdicts.push({ report, order: verdicts.length, row, proven: provenNot(row), ids, ...packageOf(advised), github, directory })
     }
   }
   return { findings, verdicts }
@@ -78,8 +76,11 @@ export function lockfilesAt(repo, directory) {
   return [...new Set(at)].map(path => `${repo.fullName}/${path}`)
 }
 
-// The proofs by advisory id, then where (`usedIn`), of the repositories
-// scanned (`repos`, as _repos holds them).
+// The stasis.config.json files of a repository's directory, as `usedIn` names them.
+const configsAt = (repo, directory) => [...repo.stasis?.configs?.keys() ?? []].filter(path => dirOf(path) === directory).map(path => `${repo.fullName}/${path}`)
+
+// The proofs by advisory id, then where (`usedIn`): a directory's lockfiles and
+// configs, of the repositories scanned (`repos`, as _repos holds them).
 export function proofsByPlace({ findings, verdicts }, repos) {
   const byName = new Map([...repos].map(repo => [repo.fullName.toLowerCase(), repo]))
   const index = new Map(), places = new Map()
@@ -87,7 +88,7 @@ export function proofsByPlace({ findings, verdicts }, repos) {
     const repo = byName.get(proof.github.toLowerCase())
     if (!repo) return
     const key = `${repo.id}\0${proof.directory}`
-    const at = places.get(key) ?? places.set(key, lockfilesAt(repo, proof.directory)).get(key)
+    const at = places.get(key) ?? places.set(key, [...lockfilesAt(repo, proof.directory), ...configsAt(repo, proof.directory)]).get(key)
     for (const id of proof.ids) {
       const byPlace = index.get(id) ?? index.set(id, new Map()).get(id)
       for (const usedIn of at) {
@@ -102,11 +103,13 @@ export function proofsByPlace({ findings, verdicts }, repos) {
 }
 
 // What `index` tells of an advisory `row`, by place, of each id it is known by;
-// a proof of it where of its package, or of none named.
+// a proof of it where of its ecosystem and package, or of none named; GitHub's names in any letter case.
 const toldOf = (index, row) => [...new Set([row.id, row.ghsa, ...row.aliases ?? []].flatMap(id => advisoryIds({ id })))].flatMap(id => index.get(id) ?? [])
-const onPackage = (proof, row) => proof.name === null || proof.name === row.name
+const nameKey = (ecosystem, name) => ecosystem === 'github' ? name.toLowerCase() : name
+const onPackage = (proof, row) => proof.ecosystem === (row.ecosystem ?? 'npm')
+  && (proof.name === null || nameKey(proof.ecosystem, proof.name) === nameKey(proof.ecosystem, row.name))
 
-// What `index` tells of an npm advisory `row`, by where (`usedIn`): the findings
+// What `index` tells of an advisory `row`, by where (`usedIn`): the findings
 // on it there, each once, and, with `verdicts`, the latest report's verdict unless
 // a finding overrules it; null where it tells nothing of the row anywhere.
 export function proofsOf(index, row, verdicts) {
@@ -128,7 +131,6 @@ export function proofsOf(index, row, verdicts) {
 // (`by`): false where a finding or `dependencies` row on it where it is used
 // stamps `dosOnly: false`, else true where one stamps it true (`report`); else
 // as its advisory stamps it (`advisory`, upstream's); null where none does.
-// `index` (proofsByPlace) is of npm advisories alone: null for any other.
 export function dosOnlyOf(index, row) {
   const stamps = new Set()
   for (const byPlace of index ? toldOf(index, row) : []) {
