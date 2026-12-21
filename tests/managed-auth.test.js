@@ -3804,6 +3804,44 @@ for (const [available, labels, reads] of [
   })
 }
 
+for (const [available, labels] of [[[], []], [['dos'], ['dos']], [['DoS'], ['DoS']], [['DOS'], ['DOS']]]) {
+  test(`an issue on a finding of denial of service alone takes the repository's DoS label as it spells it: ${available.join(', ') || '(none)'}`, async t => {
+    const { db, store, fx, team, session, cfg, context } = await issueFixture(t)
+    cfg.githubNewIssueLabels = ''
+    await store.put(fx.reportId, Buffer.from(JSON.stringify({ source: 'native', findings: [
+      { id: 'dos', file: 'src/a.js', dosOnly: true }, { id: 'not', file: 'src/a.js', dosOnly: false }, { id: 'unstamped', file: 'src/a.js' },
+    ] })))
+    const labelReads = []
+    const fetchImpl = (url, init) => {
+      assert.equal(init.method, 'GET')
+      if (url.endsWith('/installation')) return jsonResponse({ permissions: { issues: 'write' } })
+      const name = decodeURIComponent(new URL(url).pathname.split('/labels/')[1])
+      if (name === 'deepview') return jsonResponse({ name })
+      labelReads.push(name)
+      // As GitHub, whatever the case asked for.
+      const found = available.find(label => label.toLowerCase() === name.toLowerCase())
+      return found ? jsonResponse({ name: found }) : jsonResponse({}, 404)
+    }
+    const prepared = await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId: 'dos' }, fetchImpl)
+    assert.equal(prepared.mode, 'api')
+    assert.deepEqual(prepared.labels, ['deepview', ...labels])
+    assert.deepEqual(labelReads, ['DoS'])
+    const writes = []
+    await createGithubIssue(prepared, { title: 'Stalls', body: '' }, (url, init) => {
+      if (init.method === 'POST') writes.push(JSON.parse(init.body).labels)
+      return jsonResponse({ number: 5 }, init.method === 'POST' ? 201 : 200)
+    })
+    assert.deepEqual(writes, [['deepview', ...labels]])
+    assert.deepEqual((await prepareGithubIssue(config, db, store, session, team.id, { ...context, findingId: 'dos' }, () => assert.fail('must not fetch'))).labels,
+      ['deepview', 'DoS'])
+    for (const findingId of ['not', 'unstamped']) {
+      labelReads.length = 0
+      assert.deepEqual((await prepareGithubIssue(cfg, db, store, session, team.id, { ...context, findingId }, fetchImpl)).labels, ['deepview'], findingId)
+      assert.deepEqual(labelReads, [], findingId)
+    }
+  })
+}
+
 test('a configured dependencies label is asked for apart from the advisory choice, each name read once', async t => {
   const { db, store, fx, team, session, cfg, context } = await issueFixture(t)
   await store.put(fx.reportId, Buffer.from(JSON.stringify({ source: 'native', findings: [

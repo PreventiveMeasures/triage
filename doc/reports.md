@@ -218,8 +218,9 @@ See [GitHub's permission model](https://docs.github.com/en/apps/creating-github-
 The server creates an issue only for a finding visible in the current team, in a repository assigned to that team where the app is installed.
 The repository must be the finding's own, or the report's assignment when the finding names none.
 Other repositories, public workspace links and local mode open GitHub's prefilled new-issue form instead.
-Issues get the label `deepview`, `security` for security findings, `dependencies` for findings on an advisory (whose issues open on its link, `Advisory: https://github.com/advisories/GHSA-…`), and the comma-separated labels in `GITHUB_NEW_ISSUE_LABELS` (optional).
+Issues get the label `deepview`, `security` for security findings, `dependencies` for findings on an advisory (whose issues open on its link, `Advisory: https://github.com/advisories/GHSA-…`), `DoS` for findings of denial of service alone (`dosOnly`), and the comma-separated labels in `GITHUB_NEW_ISSUE_LABELS` (optional).
 Labels the repository lacks are left out, and labels are never created.
+GitHub matches label names whatever their case, and the issue takes the repository's spelling, `dos` for `DoS`.
 A repository without `dependencies` gets `deps` in its place, where it has one.
 GitHub's prefilled form, which cannot tell which the repository has, is handed both.
 The issue dialog shows the labels it proposes as tags, each checked: one unchecked is left off the issue, and off the prefilled form the dialog opens.
