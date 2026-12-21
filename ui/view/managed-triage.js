@@ -333,6 +333,19 @@ export async function refreshManagedReportTriage(reportId, { signal, readAnnotat
   return true
 }
 
+// A finding of `reportId` previewed in place on another of the team's pages (links-preview.js
+// openFindingPreview), its report not loaded: the issues and entries of `ids` read as hydration
+// adopts them. Nothing is pushed of them, as their report isn't hydrated.
+export async function readPreviewAnnotations(teamId, reportId, ids, isCurrent) {
+  const previousIssues = new Map(state.managedIssues)
+  const annotations = (await fetchTeamAnnotations(teamId, { reportId }).catch(() => null))?.(reportId)
+  if (!annotations || !isCurrent()) return
+  let changed = applyManagedIssues(ids, annotations.issues, previousIssues)
+  for (const id of ids) if (Object.hasOwn(annotations.entries, id) && adopt(id, wireEntryOf(annotations.entries[id]))) changed = true
+  refreshManagedIssueMetadata(teamId, ids, previousIssues)
+  if (changed) render()
+}
+
 // One read per hydration/refresh, shared across reports and both consumers.
 // Views focused on a report outside the loaded single one keep their own reads.
 export function createManagedAnnotationRead(teamId, signal) {

@@ -48,10 +48,13 @@ mock.module('../ui/view/client-managed.js', { namedExports: {
   },
   pushReportTriage: (id, entries, csrfToken, teamId) => { calls.push({ id, entries, csrfToken, ...(teamId ? { teamId } : {}) }); return Promise.resolve(typeof pushStatus === 'function' ? pushStatus() : pushStatus) },
 } })
-mock.module('../ui/view/managed-pull-requests.js', { namedExports: { refreshManagedIssueMetadata() {}, invalidateManagedFixes: teamId => { invalidations.push(teamId) } } })
+// The issues' links asked of the Fix cache: [teamId, ids].
+const metadataReads = []
+mock.module('../ui/view/managed-pull-requests.js', { namedExports: { refreshManagedIssueMetadata: (teamId, ids) => { metadataReads.push([teamId, [...ids]]) },
+  invalidateManagedFixes: teamId => { invalidations.push(teamId) } } })
 mock.module('../ui/view/render.js', { namedExports: { render: () => { renders++ } } })
 mock.method(console, 'warn', () => {})
-const { createManagedAnnotationRead, hydrateManagedReportTriage, initManagedTriagePush, resetManagedTriage } = await import('../ui/view/managed-triage.js')
+const { createManagedAnnotationRead, hydrateManagedReportTriage, initManagedTriagePush, readPreviewAnnotations, resetManagedTriage } = await import('../ui/view/managed-triage.js')
 const { saveTriage } = await import('../client/index.js')
 
 mock.timers.enable({ apis: ['setTimeout'] })
@@ -737,6 +740,27 @@ test('issue hydration and live updates stay separate from manual triage and neve
   assert.deepEqual(pushes(), [])
   resetManagedTriage()
   assert.equal(state.managedIssues.size, 0, 'switching scopes clears issue-derived state')
+})
+
+test('a finding previewed on another of the team\'s pages has its issues and entries read as hydration adopts them, nothing pushed', async () => {
+  state.currentManagedTeam = 'team'
+  const fix = 'https://github.com/o/r/pull/9', url = 'https://github.com/o/r/issues/1'
+  annotationResult = { A: { entries: { x: { fix } }, issues: { x: { url, autoFix: 'https://github.com/o/r/pull/2', duplicateOf: null } } } }
+  const asked = metadataReads.length
+  await readPreviewAnnotations('team', 'A', ['x'], () => false)
+  assert.equal(state.managedIssues.size, 0, 'nothing once it is closed')
+  const drawn = renders
+  await readPreviewAnnotations('team', 'A', ['x'], () => true)
+  assert.deepEqual(annotationCalls.at(-1), { teamId: 'team', options: { reportId: 'A' } }, 'its report\'s alone')
+  assert.equal(state.managedIssues.get('x').autoFix, 'https://github.com/o/r/pull/2')
+  assert.equal(state.triage.get('x').fix, fix)
+  assert.deepEqual(metadataReads.slice(asked), [['team', ['x']]], 'its links\' state asked for')
+  assert.equal(renders, drawn + 1)
+  await drain()
+  assert.deepEqual(pushes(), [])
+  annotationResult = {}
+  await readPreviewAnnotations('team', 'B', ['y'], () => true)
+  assert.equal(renders, drawn + 1, 'none of a report the team doesn\'t see')
 })
 
 test('an annotation read cannot erase an issue created while it was in flight', async () => {
