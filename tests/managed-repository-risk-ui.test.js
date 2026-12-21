@@ -1138,6 +1138,25 @@ test('an action\'s advisory upstream stamps of denial of service alone is tagged
   assert.deepEqual([/GHSA-stall/u.test(text), /GHSA-leak/u.test(text)], [false, true])
 })
 
+test('an action\'s advisory is of denial of service alone only where none of the references it is found at says not, in whichever order they come', () => {
+  const workflow = 'on: push\njobs:\n  a:\n    steps:\n      - uses: other/act@v1\n      - uses: other/act@v2\n'
+  const resolved = (key, commit, dosOnly) => ({ type: 'action', key, repository: { fullName: 'other/act', private: false }, commit, at: 'tag', tags: [], uses: [],
+    findings: [{ id: 'advisory', severity: 'moderate', advisory: 'GHSA-stall', title: 'Stalls', versions: ['v1.0.0'], ...dosOnly !== undefined && { dosOnly } }] })
+  const stamped = (...stamps) => {
+    const page = new (customElements.get('managed-admin-repo-risk'))()
+    Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'actions' })
+    for (const line of [
+      { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+      { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+      { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
+      { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow) },
+      resolved('other/act@v1', 'b'.repeat(40), stamps[0]), resolved('other/act@v2', 'c'.repeat(40), stamps[1]),
+    ]) page._apply(line)
+    return /class="risk-dos"/u.test(templateText(page.render()))
+  }
+  assert.deepEqual([stamped(true, false), stamped(false, true), stamped(undefined, true), stamped(true, undefined)], [false, false, true, true])
+})
+
 test('the advisories of the actions the workflows use listed with npm\'s: apart, and among all, one row of an advisory and an action, where each is used', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'

@@ -1317,6 +1317,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
             ranges: new Set(), versions: new Set(), usedIn: [] })
         }
         if (finding.range) row.ranges.add(finding.range)
+        // As _advise merges upstream's stamp: whatever the order references come in, any saying not decides.
+        if (typeof finding.dosOnly === 'boolean' && row.dosOnly !== false) row.dosOnly = finding.dosOnly
         if (ref.line?.commit) row.versions.add(`${ref.line.commit.slice(0, 7)}${ref.line.tags?.length ? ` (${ref.line.tags.join(', ')})` : ''}`)
         row.usedIn.push(...ref.usedIn.filter(used => !row.usedIn.some(each => JSON.stringify(each) === JSON.stringify(used))))
       }
