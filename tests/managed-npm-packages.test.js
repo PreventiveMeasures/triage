@@ -1583,9 +1583,9 @@ test('advisories its repository publishes on GitHub join npm\'s, its listing kep
   })
   const body = (await h.send('/api/npm/advisories?name=repo-advised')).json()
   assert.deepEqual(body.advisories, [
-    { id: 'GHSA-aaaa-bbbb-cccc', source: 'registry', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'high', cwe: [], range: '<1.1.0', affected: [2] },
+    { id: 'GHSA-aaaa-bbbb-cccc', source: 'registry', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'high', cwe: ['CWE-79'], range: '<1.1.0', affected: [2] },
     { id: 'GHSA-gggg-hhhh-jjjj', source: 'repository', ghsa: 'GHSA-gggg-hhhh-jjjj', url: 'https://github.com/org/advised/security/advisories/GHSA-gggg-hhhh-jjjj', title: 'Unreviewed GHSA-gggg-hhhh-jjjj', severity: 'moderate', cwe: ['CWE-79'], range: '< 1.2.0', affected: [1, 2] },
-  ], 'only those naming the package, and only versions npm does not report under the same GHSA')
+  ], 'only those naming the package, and only versions npm does not report under the same GHSA, whose CWEs its record gives npm\'s')
   assert.equal(body.repository, true)
   assert.deepEqual(asked.filter(([what]) => what === 'repository'), [['repository', 'org/advised', null]])
   assert.ok(await h.db.getUpstreamCacheEntry('github/advisories/org/advised'), 'the listing is kept where bundle advisories keep it')
