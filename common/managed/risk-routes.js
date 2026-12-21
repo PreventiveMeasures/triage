@@ -26,7 +26,8 @@ export function riskViewPath(route) {
 // `route` with the view `/<tab>[/<kind>]` names, none where no tab; null where it names none.
 export function parseRiskView(tab, kind, route = {}) {
   if (tab == null) return route
-  return RISK_VIEWS[tab]?.includes(kind ?? RISK_VIEWS[tab][0]) ? { ...route, riskTab: tab, ...(kind == null ? {} : { riskKind: kind }) } : null
+  if (!Object.hasOwn(RISK_VIEWS, tab) || !RISK_VIEWS[tab].includes(kind ?? RISK_VIEWS[tab][0])) return null
+  return { ...route, riskTab: tab, ...(kind == null ? {} : { riskKind: kind }) }
 }
 
 // A team's Risk past `/team/<slug>/risk`; undefined where `path` is none of it.

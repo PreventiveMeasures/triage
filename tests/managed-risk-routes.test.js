@@ -29,7 +29,9 @@ test('a tab\'s first kind and Advisories\' tab are left out of the address, and 
   assert.equal(managedRoutePath({ view: 'manage-repo-risk', riskScope: 'team', riskTab: 'packages' }), '/manage/risk/team', 'none till a team is chosen')
   assert.deepEqual(parse('/team/acme/risk/advisories/prod'), { view: 'workspace-risk', teamSlug: 'acme', riskTab: 'advisories', riskKind: 'prod' })
   for (const path of ['/team/acme/risk/files', '/team/acme/risk/packages/actions', '/team/acme/risk/advisories/runtime/x', '/team/acme/risk/Advisories',
-    '/manage/risk/repository/advisories', '/manage/risk/team/acme/advisories/nope', '/manage/risk/all/actions/dev', `/repo/7/${commit}/risk/bogus`, `/repo/7/${commit}/risk/actions/prod`]) {
+    '/manage/risk/repository/advisories', '/manage/risk/team/acme/advisories/nope', '/manage/risk/all/actions/dev', `/repo/7/${commit}/risk/bogus`, `/repo/7/${commit}/risk/actions/prod`,
+    // Names Object's prototype has, none a tab.
+    '/team/acme/risk/constructor', '/manage/risk/all/constructor', '/manage/risk/team/acme/constructor', `/repo/7/${commit}/risk/__proto__`, `/repo/7/${commit}/risk/hasOwnProperty`]) {
     assert.equal(parse(path), null, path)
   }
 })
