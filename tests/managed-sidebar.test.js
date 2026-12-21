@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, keptTeamTab, managedReportBundle, managedSidebarReports, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, keptTeamTab, managedListedReports, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -114,7 +114,7 @@ test('managed search matches decoded product names without changing stored filen
   assert.equal(report.filename, 'Audit%20notes: Product%20A%2FB%20100%25.generic-md')
 })
 
-test('the sidebar leaves out a dependencies report showing its reader no findings, and a search finds it no team', () => {
+test('a team lists no dependencies report showing its reader no findings, nor counts it, and a search finds it no team', () => {
   const reports = [
     { id: 'advised', filename: 'deps.json', type: 'dependencies', findings: 0 },
     { id: 'reached', filename: 'deps-reached.json', type: 'dependencies', findings: 1 },
@@ -123,8 +123,10 @@ test('the sidebar leaves out a dependencies report showing its reader no finding
     { id: 'plain', filename: 'plain.json', findings: 0 },
   ]
   const team = { id: 't', name: 'Team', reports }
-  assert.deepEqual(managedSidebarReports(team).map(r => r.id), ['reached', 'uncounted', 'blank', 'plain'], 'another type, or a count not yet sent, stays')
-  assert.deepEqual(managedSidebarReports({ id: 'none' }), [])
+  assert.deepEqual(managedListedReports(team).map(r => r.id), ['reached', 'uncounted', 'blank', 'plain'], 'another type, or a count not yet sent, stays')
+  assert.deepEqual(managedListedReports({ id: 'none' }), [])
+  assert.equal(managedTeamCounts(team).reports, 4)
+  assert.equal(managedTeamCounts({ id: 'quiet', reports: [reports[0]] }).reports, 0, 'a team holding no other is empty on the landing')
   const listed = query => filterManagedTeams([team], query).map(found => found.reports.map(r => r.id))
   assert.deepEqual(listed(''), [['reached', 'uncounted', 'blank', 'plain']])
   assert.deepEqual(listed('deps'), [['reached', 'uncounted']])

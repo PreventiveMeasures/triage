@@ -17,9 +17,16 @@ export function managedBundleStats(bundle) {
   return parts.join(' · ')
 }
 
+// A team's reports its sidebar, Reports tab and counts list: not a
+// `"type": "dependencies"` one that shows its reader no findings, whose
+// `dependencies` rows serve Risk alone.
+export function managedListedReports(team) {
+  return (team.reports ?? []).filter(report => report?.type !== 'dependencies' || report.findings !== 0)
+}
+
 // Links documents aside; each repository once however many paths link it.
 export function managedTeamCounts(team) {
-  return { reports: (team.reports ?? []).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
+  return { reports: managedListedReports(team).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
     repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
 }
 
@@ -55,19 +62,13 @@ export function sortManagedTeams(teams) {
     .toSorted((a, b) => b.counts.reports - a.counts.reports || b.counts.repositories - a.counts.repositories).map(({ team }) => team)
 }
 
-// A team's reports the sidebar lists: not a `"type": "dependencies"` one that
-// shows its reader no findings, whose `dependencies` rows serve Risk alone.
-export function managedSidebarReports(team) {
-  return (team.reports ?? []).filter(report => report.type !== 'dependencies' || report.findings !== 0)
-}
-
 // Filter only the loaded catalogue. Keep the original team for click handlers
 // so opening a team still loads all of its reports, not just the search results.
 export function filterManagedTeams(teams, query = '') {
   const needle = query.trim().toLowerCase()
   const matches = name => String(name ?? '').toLowerCase().includes(needle)
   return (Array.isArray(teams) ? teams : []).flatMap(team => {
-    const reports = managedSidebarReports(team).filter(report => matches(report.filename) || matches(displayName(report.filename ?? '')))
+    const reports = managedListedReports(team).filter(report => matches(report.filename) || matches(displayName(report.filename ?? '')))
     const bundles = (team.bundles ?? []).filter(bundle => matches(bundle.filename))
     return matches(team.name) || reports.length > 0 || bundles.length > 0 ? [{ team, reports, bundles }] : []
   })
