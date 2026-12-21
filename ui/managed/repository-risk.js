@@ -1420,7 +1420,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._progress()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}
-        ${this._packages.size === 0 && this._actions.files.size === 0 ? nothing
+        ${this._packages.size === 0 && this._advisories.size === 0 && this._actions.files.size === 0 ? nothing
           : this._tab === 'advisories' ? this._advisoryTable() : this._tab === 'actions' ? this._actionsTable() : this._packageTable()}</div>`}
     </div><slot name="finding-preview"></slot>`
   }

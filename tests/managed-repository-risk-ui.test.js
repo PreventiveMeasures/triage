@@ -1346,6 +1346,16 @@ test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advi
   }
 })
 
+test('a repository of no lockfile nor workflow, a Rust project\'s, shows its configs\' advisories', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001' })
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [], advised: [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100' }] }] },
+    { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec] }]) page._apply(line)
+  assert.match(templateText(page.render()), /RUSTSEC-2024-0001[^]*?org\/rust\/stasis\.config\.json/u)
+})
+
 test('Stasis is split where some versions only its builds\' own steps reach and others more: Runtime\'s those reached beyond them, Build\'s those they reach; each kind by its mark', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
