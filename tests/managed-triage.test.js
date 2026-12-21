@@ -763,6 +763,19 @@ test('a finding previewed on another of the team\'s pages has its issues and ent
   assert.equal(renders, drawn + 1, 'none of a report the team doesn\'t see')
 })
 
+test('a preview\'s read keeps an entry edited on its card while the read was pending', async () => {
+  state.currentManagedTeam = 'team'
+  const response = Promise.withResolvers()
+  annotationResult = () => response.promise
+  const read = readPreviewAnnotations('team', 'A', ['x', 'y'], () => true)
+  await settle()
+  patchEntry(state.triage, 'x', { triage: 'fixed' })
+  response.resolve({ A: { entries: { x: { triage: 'invalid' }, y: { color: 'red' } }, issues: {} } })
+  await read
+  assert.equal(state.triage.get('x').triage, 'fixed', 'the edit kept')
+  assert.equal(state.triage.get('y').color, 'red', 'the others adopted')
+})
+
 test('an annotation read cannot erase an issue created while it was in flight', async () => {
   state.currentManagedTeam = 'team'
   state.managedReports = [{ id: 'A' }]
