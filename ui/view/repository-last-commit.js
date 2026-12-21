@@ -1,7 +1,8 @@
 // `<repository-last-commit>`: a repository's latest commit on its default branch,
 // within the team's `paths` (the whole repository where none), under its name on a
 // team's Repositories tab (workspace-content.js): its short hash and date, its
-// subject and author in its tooltip. It never waits on GitHub: what was last told
+// subject and author in its tooltip, an author who is the app's user or agent as
+// the Commits tab shows them, by their name and avatar. It never waits on GitHub: what was last told
 // shows at once, held for the session, else as the server kept it, and the latest
 // is read behind it.
 import { LitElement, html, nothing } from 'lit'
@@ -9,6 +10,7 @@ import { fetchRepositoryLastCommit } from './client-managed.js'
 import { sessionKept } from './activity-reads.js'
 import { tooltipTitle } from './bundle-origin-links.js'
 import { listDate } from './format.js'
+import { commitAuthor } from './github-users.js'
 import { COMMIT_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 
@@ -94,9 +96,15 @@ export function latestCommit(repoId, paths) {
   return told.reduce((latest, commit) => !latest || (commit && (commit.committedAt ?? 0) > (latest.committedAt ?? 0)) ? commit : latest, null)
 }
 
-// The `data-tooltip-commit-info` value (tooltip.js) for `commit`.
-export const commitTooltip = commit => JSON.stringify({ tags: [], title: tooltipTitle(commit.subject ?? ''), authorName: commit.authorName ?? null,
-  authorLogin: commit.authorLogin ?? null, date: commit.committedAt ?? null })
+// The tooltip's content (tooltip.js `tooltipContent`), laid out as a commit's
+// details are there: its hash, then its subject, then its author and time.
+export function commitTip(commit) {
+  const author = commit.authorLogin || commit.authorName ? commitAuthor(commit.authorLogin ?? null, commit.authorName ?? null) : null
+  const time = commit.committedAt == null ? null : new Date(commit.committedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return html`<span class="tooltip-text tooltip-commit">${appMarkup(COMMIT_ICON_SVG)}<span>${commit.sha}</span></span>
+    <div class="tooltip-commit-details">${commit.subject ? html`<span class="tooltip-commit-message">${tooltipTitle(commit.subject)}</span>` : nothing}${author || time
+      ? html`<span class="tooltip-commit-meta">${author ?? nothing}${author && time ? ' · ' : ''}${time ?? nothing}</span>` : nothing}</div>`
+}
 
 class RepositoryLastCommitElement extends LitElement {
   static properties = { repoId: { attribute: false }, paths: { attribute: false } }
@@ -124,7 +132,7 @@ class RepositoryLastCommitElement extends LitElement {
     const commit = latestCommit(this.repoId, this.paths ?? [])
     if (commit === undefined) return html`<span class="workspace-content-last-commit is-loading" aria-label="Reading its last commit">…</span>`
     if (commit === null) return nothing
-    return html`<span class="workspace-content-last-commit" data-tooltip=${commit.sha} data-tooltip-icon="commit" data-tooltip-commit-info=${commitTooltip(commit)}>
+    return html`<span class="workspace-content-last-commit" data-tooltip=${commit.sha} .tooltipContent=${commitTip(commit)}>
       <span class="workspace-content-commit">${appMarkup(COMMIT_ICON_SVG)}<code>${commit.sha.slice(0, 7)}</code></span>${commit.committedAt == null ? nothing
         : html`<span class="workspace-content-date">${listDate(commit.committedAt)}</span>`}</span>`
   }

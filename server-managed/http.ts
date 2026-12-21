@@ -1813,15 +1813,16 @@ const LAST_COMMIT_READ = 1
 // A team's Repositories tab's row: the default branch's latest commit within
 // `path`, as kept (keptAnswer), at once, and read again behind one gone stale.
 // `fresh` reads it now (`kept` false), for the row to show the kept one first
-// and then the latest.
+// and then the latest. Its author's account is told as the app's user or agent
+// it is (`users`), as the Commits tab's are.
 async function handleRepositoryLastCommit(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const fresh = query.get('fresh') === 'true'
   await readForReplay(res, deps, cookie, query, async (fullName, token, repoId, path) => {
     const read = await keptAnswer(deps, `${repoId}\0last-commit\0${LAST_COMMIT_READ}\0${path}`, async () => ({ commit: await repositoryLastCommit(fullName, token, '', path) }),
       undefined, fresh, token ? stampOf(deps, repoId, fullName, token) : null)
     const commit = read.value.commit
-    return { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName, authorLogin: commit.authorLogin,
-      committedAt: commit.committedAt } }
+    return withAppUsers(deps.db, { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName,
+      authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, committedAt: commit.committedAt } })
   })
 }
 

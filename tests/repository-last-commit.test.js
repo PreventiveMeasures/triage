@@ -1,7 +1,8 @@
 // A repository's last commit under its name on a team's Repositories tab
 // (ui/view/repository-last-commit.js): what the server kept shows at once, and
 // the latest is read behind it; its hash and date in the row, its subject and
-// author in its tooltip; the latest of several paths; none where none is told.
+// author in its tooltip, an author the app knows by their name and avatar; the
+// latest of several paths; none where none is told.
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { mock, test } from 'node:test'
@@ -21,6 +22,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
   },
 } })
 const { latestCommit, lastCommit } = await import('../ui/view/repository-last-commit.js')
+const { knowGithubUsers } = await import('../ui/view/github-users.js')
 // Not connected: its updates none.
 const Element = class extends customElements.get('repository-last-commit') { requestUpdate() {} }
 const text = value => templateText(value).replaceAll(/<svg[\s\S]*?<\/svg>/gu, '')
@@ -36,18 +38,18 @@ test('a kept commit shows at once and the latest replaces it, its hash and date 
   asked.shift().resolve({ commit: commit(a, new Date(thisYear, 0, 5).getTime(), 'Kept work'), kept: true })
   await setImmediate()
   const kept = text(row.render())
-  assert.match(kept, /data-tooltip=a{40} data-tooltip-icon="commit"/u)
+  assert.match(kept, /data-tooltip=a{40} \.tooltipContent=<span class="tooltip-text tooltip-commit"><span>a{40}<\/span><\/span>/u)
+  assert.match(kept, /<span class="tooltip-commit-message">Kept work<\/span><span class="tooltip-commit-meta">Octo Cat · Jan 5, \d{4}, \d/u,
+    'its subject, then its author, unknown to the app, by their commit name, and its time')
   assert.match(kept, /<code>aaaaaaa<\/code>/u)
   assert.match(kept, /class="workspace-content-date">Jan 5</u)
-  assert.deepEqual(JSON.parse(/data-tooltip-commit-info=(\{.*?\})>/u.exec(kept)[1]),
-    { tags: [], title: 'Kept work', authorName: 'Octo Cat', authorLogin: 'octo', date: new Date(thisYear, 0, 5).getTime() })
   assert.deepEqual(asked.map(({ repoId, path, fresh }) => [repoId, path, fresh]), [[1, '', true]], 'then the latest, the kept one shown meanwhile')
   asked.shift().resolve({ commit: commit(b, new Date(2024, 4, 9).getTime(), 'Latest work'), kept: false })
   await setImmediate()
   const latest = text(row.render())
   assert.match(latest, /<code>bbbbbbb<\/code>/u)
   assert.match(latest, /May 9, 2024/u, 'its year, not this one')
-  assert.match(latest, /"title":"Latest work"/u)
+  assert.match(latest, /tooltip-commit-message">Latest work</u)
   row.render()
   assert.equal(asked.length, 0, 'held, not asked again')
 })
@@ -97,4 +99,15 @@ test('another session forgets what was held', async () => {
   state.managedSession = { id: 'other', role: 'view' }
   assert.equal(latestCommit(6, []), undefined)
   assert.equal(asked.length, 1, 'read again for it')
+})
+
+test('an author the app knows shows in the tooltip by their name and avatar', async () => {
+  const row = Object.assign(new Element(), { repoId: 7, paths: [] })
+  row.render()
+  // As the answer's users are known before it is read (client-managed.js callKnowing).
+  const answer = { commit: { ...commit(a, 1000), authorLogin: 'octo', authorId: 2 }, kept: false, users: { octo: { id: 'user-2', login: 'octo', name: 'Octavia' } } }
+  knowGithubUsers(answer)
+  asked.splice(asked.findIndex(request => request.repoId === 7), 1)[0].resolve(answer)
+  await setImmediate()
+  assert.match(text(row.render()), /tooltip-commit-meta"><span class="app-user" data-tooltip=@octo on GitHub><span class="app-user-avatar" aria-hidden="true">O<img src=\/api\/avatar\/user-2 [^]*?<\/span><span class="app-user-name">Octavia<\/span><\/span> · /u)
 })
