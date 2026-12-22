@@ -106,6 +106,22 @@ export async function repositoryHistory(fullName: string, token: string | null, 
     more: data.length >= HISTORY_PAGE && page < MAX_HISTORY_PAGE }
 }
 
+// The latest commit on `branch` ('' for GitHub's default) that changes `path`
+// ('' for any), as a team's Repositories tab shows it; null where none does, as
+// in an empty repository, which GitHub answers 409.
+export async function repositoryLastCommit(fullName: string, token: string | null, branch: string, path: string,
+  fetchImpl: typeof fetch = globalThis.fetch): Promise<HistoryCommit | null> {
+  const params = new URLSearchParams({ per_page: '1', ...branch ? { sha: branch } : {}, ...path ? { path } : {} })
+  let data: unknown
+  try { data = await githubJson(`${repoApi(fullName)}/commits?${params}`, token, fetchImpl) } catch (err) {
+    if (err instanceof GithubApiError && err.message === 'github-status-409') return null
+    throw err
+  }
+  if (!Array.isArray(data)) throw new GithubApiError(502, 'github-malformed')
+  if (data.length === 0) return null
+  return restCommit(data[0] as RestCommit) ?? (() => { throw new GithubApiError(502, 'github-malformed') })()
+}
+
 // The commits the repository's branches and tags point at, as GitHub's
 // first page of each lists them, to name commits by.
 export async function repositoryRefTips(fullName: string, token: string | null, fetchImpl: typeof fetch = globalThis.fetch) {

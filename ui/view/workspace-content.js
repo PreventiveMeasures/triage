@@ -3,7 +3,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
-import { managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
+import { managedListedReports, managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
 import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, GITHUB_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
   TAG_ICON_SVG } from './icons.js'
@@ -12,6 +12,8 @@ import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { appMarkup } from './markup.js'
 import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
+import { listDate } from './format.js'
+import './repository-last-commit.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -19,7 +21,7 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
   if (state.currentManagedTeam) {
     const team = state.managedTeams.find(t => t.id === state.currentManagedTeam)
     if (!team) return null
-    const reports = (team.reports ?? []).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
+    const reports = managedListedReports(team).filter(report => report.analyzer !== 'links').map(report => ({ ...report, managedId: report.id, name: report.filename,
       group: reportGroup(report.filename, report.analyzer), bundle: managedReportBundle(team, report), hidden: report.visible === false, available: true }))
     const bundles = (team.bundles ?? []).map(bundle => ({
       ...managedBundleEntry(bundle), hidden: bundle.visible === false, available: true,
@@ -28,7 +30,8 @@ export function workspaceContent(state, workspaces, reportKind = () => null) {
     // `risk` keys the scan by session and role, so another one scans afresh.
     return { id: team.id, scope: 'team', title: `Team: ${team.name}`, findings: managedTeamFindings(team.app), reports, bundles,
       repositories: teamRepositories(team, reports, bundles, canReadRepositoryCode(session)), dependencyReview: managedTeamTabShown(team, session, 'dependencies'),
-      risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, pullReview: state.teamDependenciesReview ?? null, session }
+      risk: managedTeamTabShown(team, session, 'risk') ? JSON.stringify([team.id, session.id, session.role]) : null, riskView: state.riskView,
+      pullReview: state.teamDependenciesReview ?? null, session }
   }
   const workspace = workspaces.find(w => w.id === state.currentWorkspace)
   if (!workspace) return null
@@ -102,7 +105,9 @@ export function filesButtonTemplate(count, view) {
   return count > 1 ? toggleButton('toggle-files', view === 'files', `${count} files`) : nothing
 }
 
-// A team's repository row, opening its code where the reader may browse it.
+// A team's repository row, opening its code where the reader may browse it,
+// with its paths under its name and, for a reader who may read it, its last
+// commit in a column of its own (report.css).
 function repositoryRowTemplate(item) {
   const stats = [item.reports ? `${item.reports.toLocaleString()} report${item.reports === 1 ? '' : 's'}` : null,
     item.bundles ? `${item.bundles.toLocaleString()} bundle${item.bundles === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
@@ -110,6 +115,7 @@ function repositoryRowTemplate(item) {
     <span class="workspace-content-label"><span class="workspace-content-name">${item.name}</span>
       ${item.paths.length > 0 ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}
     </span>
+    ${item.available ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths} .told=${item.told} .toldWeeks=${item.toldWeeks}></repository-last-commit>` : nothing}
     <span class="workspace-content-stats">${stats}</span>
     ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}`
   return html`<li>${item.available ? html`<button type="button" class="workspace-content-row" data-workspace-repository=${item.repoId}
@@ -119,12 +125,6 @@ function repositoryRowTemplate(item) {
 
 const BUNDLE_KINDS = { stasis: 'Stasis', sourcemap: 'Sourcemap' }
 const STASIS_MARK = html`<img src="./stasis.svg" alt="">`
-
-// A date as a list shows it: its day and month, and its year where it isn't this one's.
-const listDate = time => {
-  const date = new Date(time)
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' } })
-}
 
 // A bundle's commit, where known: its short hash, first tag and date.
 function commitTemplate(bundle) {
@@ -192,7 +192,7 @@ export function renderWorkspaceContent(context, kind) {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.risk == null ? html`<p class="workspace-content-empty">${canScanTeamRisk(context.session)
         ? 'This team has no repositories to scan.' : 'Only the team’s managers and admins scan its risk.'}</p>`
-        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id}
+        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id} .riskView=${context.riskView}
           .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)}</section>`
   }
   const items = context[kind] ?? []
@@ -200,7 +200,7 @@ export function renderWorkspaceContent(context, kind) {
     ${context.scope === 'team' ? teamHeaderTemplate(context, view) : html`<header class="page-head"><div class="page-title">
       <h1>${workspaceTitleTemplate(context, view)}${workspaceContentButton(context, 'reports', view)}${workspaceContentButton(context, 'bundles', view)}</h1>
     </div></header>`}
-    ${items.length > 0 ? html`<ul class=${`workspace-content-list${kind === 'repositories' ? '' : ` is-${kind}`}`}>
+    ${items.length > 0 ? html`<ul class=${`workspace-content-list is-${kind}`}>
       ${kind === 'repositories' ? items.map(repositoryRowTemplate) : items.map(item => contentRowTemplate(kind, item))}
     </ul>` : html`<p class="workspace-content-empty">No ${kind} in this ${context.scope}.</p>`}
   </section>`

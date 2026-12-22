@@ -104,6 +104,32 @@ test('uploads are sealed to the session key; text is compressed and older server
   }
 })
 
+test('a request asking to be sealed is sealed as uploads are; older servers receive its body as is', async t => {
+  const draft = JSON.stringify({ title: 'T', body: '<script>alert(1)</script>' }), path = '/api/teams/team%20a/issues'
+  const headers = { 'content-type': 'application/json', 'x-csrf-token': 'csrf' }
+  let keyStatus = 200
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, options })
+    if (url === KEY_PATH) return keyStatus === 200 ? keyResponse() : Response.json({ error: 'not-found' }, { status: keyStatus })
+    return Response.json({ ok: true })
+  })
+  await managedFetch(path, { method: 'POST', headers, body: draft, seal: true })
+  assert.deepEqual(calls.map(call => call.url), [KEY_PATH, path])
+  const sent = calls[1].options
+  assert.equal('seal' in sent, false)
+  assert.equal(sent.headers.get('x-upload-encryption'), '1')
+  assert.equal(sent.headers.get('x-csrf-token'), 'csrf')
+  assert.equal(Buffer.from(await sent.body.arrayBuffer()).includes('script'), false)
+  assert.equal((await open(sent.body)).toString(), draft)
+  for (const status of [404, 405]) {
+    keyStatus = status; calls.length = 0
+    await managedFetch(path, { method: 'POST', headers, body: draft, seal: true })
+    assert.equal(new Headers(calls[1].options.headers).has('x-upload-encryption'), false)
+    assert.equal(await calls[1].options.body.text(), draft)
+  }
+})
+
 test('chunk failures and account switches prevent finalization; local servers retain raw upload', async t => {
   const blob = new Blob([new Uint8Array(CHUNK + 1)])
   const options = { method: 'POST', body: blob }

@@ -16,6 +16,7 @@ import { buildBundleDetails, takeHandedOffBundle } from './bundle-load.js'
 import { bundleComparisonCandidates } from './bundle-comparison-candidates.js'
 import { bundleComparison } from './bundle-comparison.js'
 import { renameTemplate, rootTemplate, withoutPrefix } from './bundle-compare-rename.js'
+import { pairedFrom } from './bundle-compare-files.js'
 import { bundleCompareScopes } from '../../common/bundle-compare-inputs.js'
 import './bundle-selector.js'
 import './bundle-scope-selector.js'
@@ -342,12 +343,17 @@ class BundleCompare extends LitElement {
     const weight = r => kind === 'changed' ? Math.abs(r.delta) : r.bytes
     const sorted = sort === 'flags' ? byFlags(rows, flagsOf, r => r.path)
       : rows.toSorted((a, b) => (sort === 'size' ? weight(b) - weight(a) : 0) || a.path.localeCompare(b.path))
-    // A file's type icon from each side under its own path, and its tags where the open one has it.
-    const row = r => html`<li><button type="button" class="bundle-compare-row bundle-compare-row-link" @click=${() => this._openFile(r.path)}>
-      ${files ? files.icon(r.path, [[this._otherDetails, r.basePath ?? r.path], [this.details, r.path]]) : nothing}<span class="bundle-compare-row-path mono" data-tooltip-truncated
-        data-tooltip=${r.renamedFrom == null ? r.path : `${r.renamedFrom} → ${r.path}`}>${r.renamedFrom == null ? displayOf(r.path)
-        : renameTemplate(displayOf(r.renamedFrom), displayOf(r.path))}</span>${tagged ? files?.tag?.(this.details, r.path, base(r)) ?? nothing : nothing}${fileMetaTags(r.meta)}${this._sizeCells(r)}
+    // A file's type icon from each side it is on (an added path may be the other's too, its
+    // contents renamed away), and its tags where the open one has it.
+    const sides = r => [...kind === 'added' ? [] : [[base(r).details, base(r).path]], [this.details, r.path]]
+    const row = r => {
+      const from = pairedFrom(r)
+      return html`<li><button type="button" class="bundle-compare-row bundle-compare-row-link" @click=${() => this._openFile(r.path)}>
+      ${files ? files.icon(r.path, sides(r)) : nothing}<span class="bundle-compare-row-path mono" data-tooltip-truncated
+        data-tooltip=${from == null ? r.path : `${from} → ${r.path}${r.copiedFrom == null ? '' : ' (copied)'}`}>${from == null ? displayOf(r.path)
+        : renameTemplate(displayOf(from), displayOf(r.path))}</span>${tagged ? files?.tag?.(this.details, r.path, base(r)) ?? nothing : nothing}${fileMetaTags(r.meta)}${this._sizeCells(r)}
     </button></li>`
+    }
     return this._group(title, sorted, kind, r => r.path, row, this._sortActions('_fileSort', kind, 'file', flagged, sort), { lanes })
   }
 
@@ -578,7 +584,7 @@ class BundleCompare extends LitElement {
     // Display paths drop the root shared by everything listed; where the
     // bundles' roots differ, the heading reads the move at the root.
     const files = { removed: diff.files.onlyBase, added: diff.files.onlyOther, changed: diff.files.changed }
-    const allPaths = [...files.removed, ...files.added, ...files.changed].flatMap(r => r.renamedFrom == null ? [r.path] : [r.path, r.renamedFrom])
+    const allPaths = [...files.removed, ...files.added, ...files.changed].flatMap(r => pairedFrom(r) == null ? [r.path] : [r.path, pairedFrom(r)])
     const root = rootLabel(diff.files.root, stripCommonPathPrefix(allPaths).prefix)
     const { prefix } = root
     const displayOf = p => withoutPrefix(p, prefix)

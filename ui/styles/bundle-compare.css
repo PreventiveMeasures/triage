@@ -569,7 +569,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 
-  &.renamed { color: var(--info); background: rgb(from var(--info) r g b / .16); }
+  &:is(.renamed, .copied) { color: var(--info); background: rgb(from var(--info) r g b / .16); }
   &[aria-pressed='false'] {
     color: var(--muted);
     background: transparent;
@@ -587,13 +587,13 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 
   &.added { color: var(--green); }
   &.removed { color: var(--critical); }
-  &.changed, &.renamed { color: var(--yellow); }
-  /* A rename with its contents as they were. */
-  &.renamed.pure { color: var(--info); }
+  &.changed, &.renamed, &.copied { color: var(--yellow); }
+  /* A rename or copy with its contents as they were. */
+  &:is(.renamed, .copied).pure { color: var(--info); }
 }
 .bundle-compare-rename-from { color: var(--critical); }
 .bundle-compare-rename-to { color: var(--green); }
-.bundle-compare-code-name.renamed { flex: 0 1 auto; }
+.bundle-compare-code-name:is(.renamed, .copied) { flex: 0 1 auto; }
 /* Tags in a file's head and tree. */
 :is(.bundle-compare-code-entry, .bundle-compare-code-install, .bundle-compare-code-meta, .npm-runs-code, .npm-exfiltration,
   .npm-new-host, .npm-install-script-name) {
@@ -654,8 +654,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-size: .64rem;
   font-weight: 600;
 
-  &.renamed { color: var(--yellow); background: rgb(from var(--medium) r g b / .18); }
-  &.renamed.pure { color: var(--info); background: rgb(from var(--info) r g b / .16); }
+  &:is(.renamed, .copied) { color: var(--yellow); background: rgb(from var(--medium) r g b / .18); }
+  &:is(.renamed, .copied).pure { color: var(--info); background: rgb(from var(--info) r g b / .16); }
 }
 .bundle-compare-code-counts {
   flex: none;

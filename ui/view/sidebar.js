@@ -18,13 +18,14 @@ import { navigateToRepositoryCode, openRepositoryCodeRoute } from './repository-
 import { openRepositoryPullRoute } from './repository-pull-route.js'
 import { createManagedTeamsProbe } from './managed-teams-probe.js'
 import { currentViewSignal } from './view-navigation.js'
-import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
+import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedListedReports, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { TEAM_ICON, teamIcon } from './team-icon.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
 import { applyLinkedFilters } from './filters.js'
-import { MANAGED_PAGES, managedRouteForIds, resolveManagedRoute } from '../../common/managed/routes.js'
+import { MANAGED_PAGES, managedRouteForIds, parseManagedRoute, resolveManagedRoute } from '../../common/managed/routes.js'
+import { riskViewFields } from '../../common/managed/risk-routes.js'
 import { ROLES, canReadRepositoryCode, isRole } from '../../common/managed/roles.ts'
 import { initManagedTriagePush, resetManagedTriage } from './managed-triage.js'
 import { managedTeamFeedLive, setManagedTeamFeedRefresh, startManagedTeamFeed, stopManagedTeamFeed } from './managed-feed.js'
@@ -183,7 +184,7 @@ function teamsSectionTemplate() {
     ${groupHeaderTemplate('Teams')}
     ${repeat(teams, ({ team }) => team.id, ({ team: t, reports, bundles }) => {
       const app = t.app
-      const compact = managedTeamCollapses(app, (t.reports ?? []).filter(r => r.analyzer !== LINKS_KIND).length)
+      const compact = managedTeamCollapses(app, managedListedReports(t).filter(r => r.analyzer !== LINKS_KIND).length)
       const [showReports, showBundles] = shownSections(teamSections, t.id, compact)
       const reportCount = reports.filter(r => r.analyzer !== LINKS_KIND).length
       const findings = managedTeamFindings(app)
@@ -1395,6 +1396,7 @@ async function restoreManagedPage(route, isCurrent) {
 
 async function restoreManagedPageContent(route, isCurrent) {
   const reusableView = readyManagedView === currentViewGeneration() ? readyManagedView : null
+  state.riskView = riskViewFields(route)
   // Cancel the previous view's reads before checking the destination.
   beginViewNavigation()
   // The shared catalog is kept current by feed revisions, so not read again here.
@@ -1556,11 +1558,12 @@ export async function navigateToAdminPage(view, options = {}) {
   return true
 }
 
-// The scope Risk opens on: the one `options` names, else with `keep` the one Risk shows.
+// The scope and results Risk opens on: those `options` name, else with `keep` those Risk shows.
 function riskRoute(view, options, { keep = false } = {}) {
   if (view !== 'manage-repo-risk') return {}
-  const { riskScope, riskTarget } = keep && options.riskScope == null && state.currentView === view ? state.riskSelection ?? {} : options
-  return { ...(riskScope == null ? {} : { riskScope }), ...(riskTarget == null ? {} : { riskTarget }) }
+  const shown = keep && options.riskScope == null && state.currentView === view
+  const { riskScope, riskTarget } = shown ? state.riskSelection ?? {} : options
+  return { ...(riskScope == null ? {} : { riskScope }), ...(riskTarget == null ? {} : { riskTarget }), ...riskViewFields(shown ? state.riskView : options) }
 }
 
 // Admin pages live in a lazy bundle, which talks to this one through events
@@ -1568,8 +1571,16 @@ function riskRoute(view, options, { keep = false } = {}) {
 document.addEventListener('managed-notice', event => showToast(event.detail.message, { kind: 'error' }))
 
 document.addEventListener('managed-admin-navigate', (event) => {
-  const view = event.detail?.view
-  if (typeof view === 'string') void navigateToAdminPage(view, { actor: event.detail?.actor, scanMode: event.detail?.scanMode, linkId: event.detail?.linkId, riskScope: event.detail?.riskScope, riskTarget: event.detail?.riskTarget })
+  const { view, actor, scanMode, linkId, riskScope, riskTarget, riskTab, riskKind } = event.detail ?? {}
+  if (typeof view === 'string') void navigateToAdminPage(view, { actor, scanMode, linkId, riskScope, riskTarget, riskTab, riskKind })
+})
+
+// Results picked on a Risk page (repository-risk.js), an entry of their own at its address.
+document.addEventListener('managed-risk-view', event => {
+  const route = managedHistory.active ? parseManagedRoute(new URL(location.href)) : null
+  if (!['manage-repo-risk', 'workspace-risk'].includes(route?.view) && route?.bundleTab !== 'risk') return
+  state.riskView = riskViewFields(event.detail)
+  managedHistory.pushRoute({ ...route, riskTab: undefined, riskKind: undefined, ...state.riskView })
 })
 
 // A repository's code at its default branch's head, in `path`.

@@ -162,6 +162,37 @@ const reportFixtures = [
   },
 ]
 
+// A dependencies report on serveRiskFixture's first repository: a finding reaching
+// path-to-regexp's advisory, verdicts on minimist's and event-stream's.
+const PATH_TO_REGEXP = { ecosystem: 'npm', name: 'path-to-regexp', source: 'osv', id: 'GHSA-37ch-88jc-xwx2', ghsa: 'GHSA-37ch-88jc-xwx2',
+  url: 'https://github.com/advisories/GHSA-37ch-88jc-xwx2', aliases: ['CVE-2026-4867'] }
+reportFixtures.push({
+  id: 'fixture-report-deps', slug: 'fixture-report-deps', filename: 'deepview-dependencies.json', repoId: 101,
+  repoDirectory: '', repoEmbedded: true, analyzer: 'deepview', visible: true,
+  uploadedByLogin: 'alex-security', byteSize: 1890, bundleFilename: 'managed-fixtures.stasis',
+  bundleIntegrity: 'sha512-fixture-managed-1',
+  content: JSON.stringify({
+    source: 'deepview', type: 'dependencies',
+    repo: { github: 'example/managed-fixtures', directory: '' }, bundleHashes: ['sha512-fixture-managed-1'],
+    dependencies: [
+      { advisory: PATH_TO_REGEXP, finding: 'managed-fixture-deps-1', reachable: true, triggerable: true, significant: true,
+        verdict: 'The router compiles each caller-supplied route.' },
+      { advisory: { ecosystem: 'npm', name: 'minimist', source: 'osv', id: 'GHSA-xvch-5gv4-984h' }, reachable: true, triggerable: true, significant: false,
+        severity: 'none', title: 'Prototype pollution with nothing to pollute', description: 'Only the build step parses arguments, and only its own.',
+        verdict: 'The bundle never reads process.argv.' },
+      { advisory: { ecosystem: 'npm', name: 'event-stream', source: 'osv', id: 'GHSA-mh6f-8j2x-4483' }, reachable: false, triggerable: false, significant: false,
+        verdict: 'Nothing the app runs imports it.' },
+    ],
+    findings: [{
+      id: 'managed-fixture-deps-1', severity: 'high', confidence: 8, file: 'node_modules/path-to-regexp/index.js', line: 33,
+      package: { npm: { name: 'path-to-regexp', version: '0.1.12' } }, advisory: PATH_TO_REGEXP,
+      title: 'Caller-supplied routes compile into a backtracking expression',
+      description: 'The router hands each request\'s route to pathToRegexp, whose output backtracks on many parameters.',
+      impact: 'A crafted path stalls the event loop.', recommendation: 'Upgrade path-to-regexp to 0.1.13.',
+    }],
+  }),
+})
+
 reportFixtures.push({ ...reportFixtures[0]!, id: 'fixture-links', slug: 'fixture-links', filename: 'managed-links.json',
   repoId: 101, analyzer: 'links', repoEmbedded: false, visible: true, bundleFilename: null, bundleIntegrity: '',
   content: JSON.stringify([[{ id: 'managed-fixture-1' }, { id: 'managed-fixture-3' }]]),
@@ -1037,6 +1068,42 @@ const fixtureLockfile = `${JSON.stringify({
   },
 }, null, 2)}\n`
 
+// A team's Repositories tab's row: as kept, a commit a few back at once, as
+// the server answers what it kept; asked afresh, the latest a moment later,
+// by an author the app knows: the fixture's own user, or Codex.
+const LAST_COMMIT_AUTHORS = [{ login: 'managed-preview', users: { 'managed-preview': { id: 'fixture-user', login: 'managed-preview', name: 'Managed preview' } } },
+  { login: 'chatgpt-codex-connector', users: REVIEW_USERS }]
+function fixtureLastCommit(repoId: number, path: string, fresh: boolean) {
+  const [label, subject, , hours, author] = HISTORY_FIXTURE[(repoId + path.length + (fresh ? 0 : 2)) % 6]!
+  const known = fresh ? LAST_COMMIT_AUTHORS[repoId % LAST_COMMIT_AUTHORS.length]! : null
+  return { commit: { sha: historySha(label), subject, authorName: author, authorLogin: known?.login ?? null, committedAt: Date.now() - hours * 3_600_000 },
+    users: known?.users ?? {} }
+}
+function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), ...fixtureLastCommit(repoId, path, fresh) }) }, fresh ? 800 : 0)
+}
+// A quiet year with a burst or two, as GitHub's lists often show; the latest weeks busier when fresh.
+function fixtureWeeks(repoId: number, path: string, fresh: boolean) {
+  const seed = repoId * 5 + path.length
+  const counts = Array.from({ length: 52 }, (_, week) => {
+    const burst = (week + seed) % 17 < 2 ? 12 + (seed + week) % 9 : (week * seed) % 5 === 0 ? 3 : (week + seed) % 3 === 0 ? 1 : 0
+    return week >= 48 && fresh ? burst + 6 : burst
+  })
+  return { since: pulseSince(52, Date.now()), counts }
+}
+function commitWeeksFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), weeks: fixtureWeeks(repoId, path, fresh) }) }, fresh ? 1200 : 0)
+}
+// Outside the revision, as on the server: a new commit must not reload the catalog.
+function withToldLastCommits(teams: ReturnType<typeof currentTeams>) {
+  return teams.map(team => ({ ...team, repos: team.repos.map(repo => {
+    const { commit, users: known } = fixtureLastCommit(repo.repoId, repo.path ?? '', false)
+    return { ...repo, lastCommit: { ...commit, users: known }, commitWeeks: fixtureWeeks(repo.repoId, repo.path ?? '', false) }
+  }) }))
+}
+
 function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerResponse): void {
   if (method !== 'GET') { send405(res); return }
   if (url.pathname.endsWith('/browsable')) {
@@ -1045,6 +1112,8 @@ function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerRes
   const repo = repoById(Number(url.searchParams.get('repoId')))
   if (!repo?.selected) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (url.pathname.endsWith('/history')) { historyFixture(url, res); return }
+  if (url.pathname.endsWith('/last-commit')) { lastCommitFixture(url, res, repo.id); return }
+  if (url.pathname.endsWith('/commit-weeks')) { commitWeeksFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/changes')) { changesFixture(url, res); return }
   if (url.pathname.endsWith('/tree')) { treeFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/issues')) { issuesFixture(url, res); return }
@@ -1324,8 +1393,9 @@ function serveRiskFixture(url: URL, method: string, res: ServerResponse): boolea
       // npm answers an advisory once a range it covers.
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '<0.2.4', ['0.0.8'], ['CVE-2021-44906']),
       advisory('minimist', 'GHSA-xvch-5gv4-984h', 'Prototype Pollution in minimist', 'critical', ['CWE-1321'], '>=1.0.0 <1.2.6', ['1.2.5'], ['CVE-2021-44906']),
-      // As upstream tells it: OSV joins it with the 2024 advisory GHSA-9wv6-86v2-598j, GitHub's records telling them apart, a CVE of its own each.
-      advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2026-4867'], ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j']),
+      // As upstream tells it: OSV joins it with the 2024 advisory GHSA-9wv6-86v2-598j, GitHub's records telling them apart, a CVE of its own each;
+      // of denial of service alone (the DoS switch).
+      { ...advisory('path-to-regexp', 'GHSA-37ch-88jc-xwx2', 'path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters', 'high', ['CWE-1333'], '<0.1.13', ['0.1.12'], ['CVE-2026-4867'], ['CVE-2024-45296', 'GHSA-9wv6-86v2-598j']), dosOnly: true },
     ].filter(row => row.versions.length > 0) },
     // event-stream's and minimist's alerts are of the advisories npm tells, both
     // dismissed; lodash's of one it doesn't, in a lockfile not read.
@@ -1462,7 +1532,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))
@@ -1750,7 +1820,7 @@ const READS = new Map<string, () => unknown>([
   ['/api/auth/session', () => ({ user: { id: 'fixture-user', login: 'managed-preview', name: fixtureProfile().name, role }, csrfToken: 'fixture-csrf-token' })],
   ['/api/teams', () => {
     const teams = currentTeams()
-    return { teams, revision: teamCatalogRevision(teams) }
+    return { teams: withToldLastCommits(teams), revision: teamCatalogRevision(teams) }
   }],
   ['/api/teams/progress', fixtureProgress],
 ])

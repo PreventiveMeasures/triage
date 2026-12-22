@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, keptTeamTab, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { filterManagedTeams, keptTeamTab, managedListedReports, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -58,11 +58,13 @@ test('a team\'s Risk shows to its managers and admins, signed in, where it has r
 
 test('a team\'s repositories, each once with the paths it is linked by, open their code at their one path, else at their root', () => {
   const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
-  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), repo(2), repo(1, 'y'), repo(3, 'z')] }), [
-    { repoId: 1, name: 'o/1', paths: ['x', 'y'], codePath: '' },
-    { repoId: 2, name: 'o/2', paths: [], codePath: '' },
-    { repoId: 3, name: 'o/3', paths: ['z'], codePath: 'z' },
-  ])
+  const told = { sha: 'a'.repeat(40) }
+  const weeks = { since: 0, counts: Array.from({ length: 52 }, () => 1) }
+  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), { ...repo(2), lastCommit: told, commitWeeks: weeks }, { ...repo(1, 'y'), lastCommit: null, commitWeeks: null }, repo(3, 'z')] }), [
+    { repoId: 1, name: 'o/1', paths: ['x', 'y'], told: { y: null }, toldWeeks: { y: null }, codePath: '' },
+    { repoId: 2, name: 'o/2', paths: [], told: { '': told }, toldWeeks: { '': weeks }, codePath: '' },
+    { repoId: 3, name: 'o/3', paths: ['z'], told: {}, toldWeeks: {}, codePath: 'z' },
+  ], 'with the last commit and weeks the catalog came with, by path')
   assert.deepEqual(managedTeamRepositories({}), [])
 })
 
@@ -112,6 +114,26 @@ test('managed search matches decoded product names without changing stored filen
     assert.deepEqual(filterManagedTeams([team], query), [{ team, reports: [report], bundles: [] }])
   }
   assert.equal(report.filename, 'Audit%20notes: Product%20A%2FB%20100%25.generic-md')
+})
+
+test('a team lists no dependencies report showing its reader no findings, nor counts it, and a search finds it no team', () => {
+  const reports = [
+    { id: 'advised', filename: 'deps.json', type: 'dependencies', findings: 0 },
+    { id: 'reached', filename: 'deps-reached.json', type: 'dependencies', findings: 1 },
+    { id: 'uncounted', filename: 'deps-uncounted.json', type: 'dependencies' },
+    { id: 'blank', filename: 'blank.json', type: 'security', findings: 0 },
+    { id: 'plain', filename: 'plain.json', findings: 0 },
+  ]
+  const team = { id: 't', name: 'Team', reports }
+  assert.deepEqual(managedListedReports(team).map(r => r.id), ['reached', 'uncounted', 'blank', 'plain'], 'another type, or a count not yet sent, stays')
+  assert.deepEqual(managedListedReports({ id: 'none' }), [])
+  assert.equal(managedTeamCounts(team).reports, 4)
+  assert.equal(managedTeamCounts({ id: 'quiet', reports: [reports[0]] }).reports, 0, 'a team holding no other is empty on the landing')
+  const listed = query => filterManagedTeams([team], query).map(found => found.reports.map(r => r.id))
+  assert.deepEqual(listed(''), [['reached', 'uncounted', 'blank', 'plain']])
+  assert.deepEqual(listed('deps'), [['reached', 'uncounted']])
+  assert.deepEqual(filterManagedTeams([team], 'deps.json'), [])
+  assert.equal(filterManagedTeams([team])[0].team, team, 'clicks still open the whole team')
 })
 
 test('App team sections match workspace navigation, search and manual collapse behavior', async () => {

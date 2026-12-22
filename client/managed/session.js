@@ -4,6 +4,7 @@ import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
 import { unpackTeamReport } from '../../common/managed/finding-values.js'
 import { teamProgressFrom } from './team-progress.js'
+import { bundleCommitInfo, toldCommitWeeks, toldLastCommit } from './catalog-commits.js'
 // Managed-mode client, loaded lazily to stay out of the main view bundle.
 
 // The signed-in user + CSRF token, null signed out, or `fallback` on a transient
@@ -55,18 +56,6 @@ function teamApp(app) {
   return app?.appMode === true && count('appFindings') ? { appMode: true, appFindings: app.appFindings } : null
 }
 
-// The cached details and tags of the commit a bundle records, in the repository
-// it is stored at (server-managed/bundle-commits.ts), or null.
-function bundleCommitInfo(info) {
-  if (typeof info?.sha !== 'string' || typeof info.github !== 'string' || !Array.isArray(info.tags)) return null
-  const details = info.details
-  const text = value => typeof value === 'string' ? value : null
-  const time = value => Number.isSafeInteger(value) ? value : null
-  return { sha: info.sha, github: info.github, tags: info.tags.filter(tag => typeof tag === 'string'),
-    details: typeof details?.subject === 'string' ? { subject: details.subject, authorName: text(details.authorName),
-      authorLogin: text(details.authorLogin), authoredAt: time(details.authoredAt), committedAt: time(details.committedAt) } : null }
-}
-
 // A team's icon, the GitHub organization whose avatar it shows ({ id, login }),
 // else null.
 const teamIcon = icon => Number.isSafeInteger(icon?.id) && icon.id > 0 && typeof icon.login === 'string' ? { id: icon.id, login: icon.login } : null
@@ -100,14 +89,15 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
       ...(teamApp(t.app) ? { app: teamApp(t.app) } : {}),
       ...(share ? {} : keptProgress(t.progress)),
       repos: Array.isArray(t.repos) ? t.repos.filter((r) => Number.isSafeInteger(r?.repoId) && r.repoId > 0 && typeof r.fullName === 'string')
-        .map((r) => ({ repoId: r.repoId, fullName: r.fullName, path: typeof r.path === 'string' && r.path ? r.path : null })) : [],
+        .map((r) => ({ repoId: r.repoId, fullName: r.fullName, path: typeof r.path === 'string' && r.path ? r.path : null, ...(share ? {} : { ...toldLastCommit(r.lastCommit), ...toldCommitWeeks(r.commitWeeks) }) })) : [],
       reports: Array.isArray(t.reports)
         ? t.reports
           .filter((r) => r != null && typeof r.id === 'string' && typeof r.filename === 'string')
           .map((r) => ({ id: r.id, slug: r.slug, filename: r.filename, visible: r.visible !== false,
             ...(r.analyzer === null || typeof r.analyzer === 'string' ? { analyzer: r.analyzer } : {}),
             repoFullName: typeof r.repoFullName === 'string' ? r.repoFullName : '', repoDirectory: typeof r.repoDirectory === 'string' ? r.repoDirectory : '',
-            ...(Number.isSafeInteger(r.findings) && r.findings >= 0 ? { findings: r.findings } : {}), ...(typeof r.bundleId === 'string' ? { bundleId: r.bundleId } : {}),
+            ...(Number.isSafeInteger(r.findings) && r.findings >= 0 ? { findings: r.findings } : {}), ...(typeof r.type === 'string' ? { type: r.type } : {}),
+            ...(typeof r.bundleId === 'string' ? { bundleId: r.bundleId } : {}),
             ...(typeof r.cacheKey === 'string' ? { cacheKey: r.cacheKey } : {}),
           }))
         : [],

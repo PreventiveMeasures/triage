@@ -44,6 +44,19 @@ test('a comparison of text is one diff as diff -ruN prints it, each file under i
   assert.deepEqual(applied(text, before), Object.fromEntries(Object.entries(after).toSorted(([a], [b]) => a.localeCompare(b))))
 })
 
+test('a file moved where an alias is added anew is that path changed, as diff -ruN has it, and a copied one added, its source as it is', () => {
+  const fns = from => Array.from({ length: 12 }, (_, i) => `export function f${from + i}() {\n  return ${from + i}\n}\n`).join('')
+  const alias = "export * from './curve.native.mjs'\n", code = fns(0) + fns(12)
+  const before = { 'curve.mjs': code, 'split.mjs': fns(24) + fns(36) }
+  const after = { 'curve.mjs': alias, 'curve.native.mjs': `${code}// moved\n`, 'split.mjs': fns(36), 'part.mjs': fns(24) }
+  const rows = rowsOf(before, after)
+  assert.deepEqual(rows.map(row => [row.path, row.kind, row.renamedFrom ?? row.copiedFrom ?? null]), [
+    ['curve.mjs', 'added', null], ['curve.native.mjs', 'renamed', 'curve.mjs'], ['part.mjs', 'copied', 'split.mjs'], ['split.mjs', 'changed', null]])
+  const sections = unifiedSections(rows)
+  assert.deepEqual(sections.map(({ from, to }) => [from, to]), [['curve.mjs', 'curve.mjs'], [null, 'curve.native.mjs'], [null, 'part.mjs'], ['split.mjs', 'split.mjs']])
+  assert.deepEqual(applied(unifiedDiff(sections), before), Object.fromEntries(Object.entries(after).toSorted(([a], [b]) => a.localeCompare(b))))
+})
+
 test('a file whose contents read the same writes nothing, and an empty one added or removed its headers alone', () => {
   const rows = [{ path: 'same.js', kind: 'changed', modified: false, before: 'x\n', after: 'x\n' },
     { path: 'routed.js', kind: 'repointed', before: '\u202E', after: '\u202E' }]

@@ -17,9 +17,16 @@ export function managedBundleStats(bundle) {
   return parts.join(' · ')
 }
 
+// A team's reports its sidebar, Reports tab and counts list: not a
+// `"type": "dependencies"` one that shows its reader no findings, whose
+// `dependencies` rows serve Risk alone.
+export function managedListedReports(team) {
+  return (team.reports ?? []).filter(report => report?.type !== 'dependencies' || report.findings !== 0)
+}
+
 // Links documents aside; each repository once however many paths link it.
 export function managedTeamCounts(team) {
-  return { reports: (team.reports ?? []).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
+  return { reports: managedListedReports(team).filter(report => report?.analyzer !== 'links').length, bundles: team.bundles?.length ?? 0,
     repositories: new Set((team.repos ?? []).map(repo => repo.repoId)).size }
 }
 
@@ -27,9 +34,11 @@ export function managedTeamCounts(team) {
 // the code opens at its one path, else at its root.
 export function managedTeamRepositories(team) {
   const repositories = new Map()
-  for (const { repoId, fullName, path } of team.repos ?? []) {
-    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [] }
+  for (const { repoId, fullName, path, ...link } of team.repos ?? []) {
+    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [], told: {}, toldWeeks: {} }
     if (path) repository.paths.push(path)
+    if (link.lastCommit !== undefined) repository.told[path ?? ''] = link.lastCommit
+    if (link.commitWeeks !== undefined) repository.toldWeeks[path ?? ''] = link.commitWeeks
     repositories.set(repoId, repository)
   }
   return [...repositories.values()].map(repository => ({ ...repository, codePath: repository.paths.length === 1 ? repository.paths[0] : '' }))
@@ -61,7 +70,7 @@ export function filterManagedTeams(teams, query = '') {
   const needle = query.trim().toLowerCase()
   const matches = name => String(name ?? '').toLowerCase().includes(needle)
   return (Array.isArray(teams) ? teams : []).flatMap(team => {
-    const reports = (team.reports ?? []).filter(report => matches(report.filename) || matches(displayName(report.filename ?? '')))
+    const reports = managedListedReports(team).filter(report => matches(report.filename) || matches(displayName(report.filename ?? '')))
     const bundles = (team.bundles ?? []).filter(bundle => matches(bundle.filename))
     return matches(team.name) || reports.length > 0 || bundles.length > 0 ? [{ team, reports, bundles }] : []
   })

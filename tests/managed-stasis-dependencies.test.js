@@ -26,11 +26,14 @@ function memory() {
     write: (key, value, at) => { if (!(kept.get(key)?.at > at)) kept.set(key, { at, value }); return Promise.resolve() } }
 }
 // A reader whose builds are handed over as asked for and settled as the test
-// tells it (`builds`), what goes on behind its answers awaited by `settled`.
+// tells it (`builds`: its npm versions, reaching nothing of other ecosystems,
+// or both), what goes on behind its answers awaited by `settled`.
 function reader({ store = memory(), stopping = () => false } = {}) {
   const behind = [], builds = []
   const read = stasisDependencyReader({ store, stopping, behind: work => { behind.push(work) },
-    build: (input, github, token, signal) => new Promise((resolve, reject) => { builds.push({ input, github, token, signal, resolve, reject }) }) })
+    build: (input, github, token, signal) => new Promise((resolve, reject) => {
+      builds.push({ input, github, token, signal, resolve: built => resolve(Array.isArray(built) ? { dependencies: built, advised: [] } : built), reject })
+    }) })
   return { ...read, store, builds, settled: () => Promise.all(behind) }
 }
 const key = (commit, path = config) => `1\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${path}`
@@ -41,7 +44,7 @@ const commits = one => one.builds.map(({ input }) => input.commit[0])
 // What goes on behind a build asked for, as far as it goes: past its store's read, which comes first.
 const tick = () => new Promise(resolve => { setImmediate(resolve) })
 
-test('what a stasis.config.json reaches at a commit is built once asked for, behind the answer, none waited for, and kept by the repository, the commit and its path: the versions alone, the files of each apart', async () => {
+test('what a stasis.config.json reaches at a commit is built once asked for, behind the answer, none waited for, and kept by the repository, the commit and its path: the versions alone and those of other ecosystems, the files of each apart', async () => {
   const one = reader()
   assert.deepEqual(await one.read(1, head, config), pending, 'not kept: told so at once')
   assert.equal(one.builds.length, 0, 'built only once asked for')
@@ -51,20 +54,26 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
     'told the branch its commit is said to be of')
   const dependencies = [dep('ms', '2.1.3'), dep('tool', '1.0.0', { patch: PATCH, reason: { 'bundle': 1, 'bundle:metro:build': 1 } })]
   const reached = dependencies.map((version, at) => ({ ...version, files: { 'index.js': sri(`index ${at}`), 'package.json': sri(`manifest ${at}`) } }))
-  one.builds.shift().resolve(reached)
+  const advised = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.200', github: 'serde-rs/serde', reason: { bundle: 2 } }, { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0' }]
+  one.builds.shift().resolve({ dependencies: reached, advised })
   await one.settled()
-  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies }, 'its versions alone told, with who reached each')
-  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[filesKeyOf(1, head, config), reached], [key(head), dependencies]],
-    'its versions, and apart from them each with the files of it reached, nothing else of the lockfile built')
+  assert.deepEqual(await one.read(1, head, config), { status: 'ready', dependencies, advised }, 'its versions alone told, with who reached each, and those of other ecosystems')
+  assert.deepEqual([...one.store.kept].map(([at, { value }]) => [at, value]), [[filesKeyOf(1, head, config), reached], [key(head), { dependencies, advised }]],
+    'its versions with those of other ecosystems, and apart from them each with the files of it reached, nothing else of the lockfile built')
   // Another instance, cold: kept beyond the one that built it; what is kept that isn't one, built again.
   const other = reader({ store: one.store })
-  assert.deepEqual(await other.read(1, head, config), { status: 'ready', dependencies })
+  assert.deepEqual(await other.read(1, head, config), { status: 'ready', dependencies, advised })
   other.build([want(head)])
   await other.settled()
   assert.equal(other.builds.length, 0, 'built by none again')
   for (const malformed of [{ patch: 1 }, { reason: { bundle: '1' } }, { reason: [1] }]) {
     one.store.kept.set(key(base), { at: Date.now(), value: [{ name: 'x', version: '1.0.0', ...malformed }] })
     assert.deepEqual(await reader({ store: one.store }).read(1, base, config), pending)
+  }
+  for (const value of [{ dependencies }, { dependencies, advised: [{ ...advised[0], ecosystem: 'npm' }] }, { dependencies, advised: [{ ...advised[0], github: 1 }] },
+    { dependencies, advised: [{ ...advised[0], reason: { bundle: '2' } }] }, { dependencies: null, advised }]) {
+    one.store.kept.set(key(base), { at: Date.now(), value })
+    assert.deepEqual(await reader({ store: one.store }).read(1, base, config), pending, JSON.stringify(value))
   }
 })
 
@@ -83,7 +92,7 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   // Built again, of its branch's head this time.
   one.store.kept.delete(key(base))
   await made(base, { branch: 'main', headAt: 1 }, '2.1.3')
-  assert.deepEqual(await one.last(1, 'main', config), { commit: base, dependencies: [dep('ms', '2.1.3')] })
+  assert.deepEqual(await one.last(1, 'main', config), { commit: base, dependencies: [dep('ms', '2.1.3')], advised: [] })
   assert.equal(await one.last(1, 'release', config), null, 'another branch\'s')
   assert.equal(await one.last(1, 'main', 'other/stasis.config.json'), null, 'another file\'s')
   assert.equal(await one.last(2, 'main', config), null, 'another repository\'s')
@@ -124,7 +133,10 @@ test('the last built at a branch\'s head is told with its versions, though its c
   one.store.kept.delete(key(head))
   const cold = reader({ store: one.store })
   assert.deepEqual(await cold.read(1, head, config), pending, 'its own lapsed: to be built again')
-  assert.deepEqual(await cold.last(1, 'main', config), { commit: head, dependencies: built }, 'told meanwhile, of that very commit')
+  assert.deepEqual(await cold.last(1, 'main', config), { commit: head, dependencies: built, advised: [] }, 'told meanwhile, of that very commit')
+  // As kept before those of other ecosystems were: its versions alone.
+  one.store.kept.set(`1\0last\0main\0${config}`, { at: 1, value: { commit: head, dependencies: built } })
+  assert.deepEqual(await cold.last(1, 'main', config), { commit: head, dependencies: built }, 'kept before those of other ecosystems were, its versions alone')
   // As kept before: a commit alone, by read, its versions apart.
   const older = reader()
   const kept = (read, commit, value) => {

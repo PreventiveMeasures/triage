@@ -5,7 +5,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
-import { isHttpUrl } from '@preventive/report'
+import { findingTitle, isHttpUrl } from '@preventive/report'
 import { store } from '@rray/frontend/state-management'
 import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
@@ -13,11 +13,13 @@ import { ManagedPage } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
-import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG } from '../view/icons.js'
+import { BUNDLE_ICON_SVG, DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG, LOCKFILE_ICON_SVG, NPM_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
 import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referenceHref, severityRank } from './repository-risk-actions.js'
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
-import { findingTip } from './repository-risk-finding.js'
+import { code as codeValue, findingTip, styled } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
+import { VERDICTS, dosOnlyOf, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
+import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
@@ -124,17 +126,44 @@ const hasMalware = row => findingsOf(row).some(({ id }) => id === 'malware')
 const regardless = row => differs(row) || hasMalware(row)
 // A version as Stasis tells those it reaches (stasisReach).
 const versionKey = ({ name, version }) => `${name}@${version}`
-// The lockfiles of `locking` a Stasis build installs `name@version` from
-// (`at`, a Stasis kind's of _stasisReach), else all of them: which is told, never whether.
+// An advisory of another ecosystem than npm's (Cargo's, Composer's, Soldeer's,
+// GitHub's): of what a Stasis build reaches of it (a config's `advised`), its
+// place the config's. Its key, and a version's as Stasis's kinds hold it
+// (`cargo:serde@1.0.200`, no npm name's), its ecosystem's too; a GitHub
+// repository's name in any case, as upstream is asked of it.
+const isOther = row => typeof row.ecosystem === 'string' && row.ecosystem !== 'npm'
+const advisoryKey = row => isOther(row) ? `${row.ecosystem}\0${row.id}\0${row.name}` : `${row.id}\0${row.name}`
+const advisedKey = ({ ecosystem, name, version }) => `${ecosystem}:${ecosystem === 'github' ? name.toLowerCase() : name}@${version}`
+// Where each is had, and its page there.
+const REGISTRIES = {
+  cargo: ['crates.io', (name, version) => `https://crates.io/crates/${encodeURIComponent(name)}${version ? `/${encodeURIComponent(version)}` : ''}`],
+  composer: ['Packagist', name => `https://packagist.org/packages/${name.split('/').map(encodeURIComponent).join('/')}`],
+  soldeer: ['Soldeer', name => `https://soldeer.xyz/project/${encodeURIComponent(name)}`],
+  github: ['GitHub', name => `https://github.com/${name.split('/').map(encodeURIComponent).join('/')}`],
+}
+// The lockfiles a Stasis build installs `name@version` from (`at`, a Stasis kind's of _stasisReach):
+// those of them `locking` it where any are, else all, as where their advisories failed or a last build is shown.
 const builtFrom = (locking, version, at) => {
-  const built = [...locking].filter(usedIn => at.get(usedIn)?.has(version))
-  return built.length > 0 ? built : [...locking]
+  const built = [...at].flatMap(([usedIn, versions]) => versions.has(version) ? [usedIn] : []), locks = new Set(locking)
+  const locked = built.filter(usedIn => locks.has(usedIn))
+  return locked.length > 0 ? locked : built
 }
 // Stasis's tab, split by its consumers' stages (stageOf) where a config reaches versions of
 // more than one, Tool's, Build's and Test's those reached at no run time: Runtime's all a run
 // reaches, one no consumer is told of too; the others all theirs reach. By each config's lockfiles.
 const STASIS_KINDS = { 'stasis': 'Stasis', 'stasis-runtime': 'Runtime', 'stasis-tool': 'Tool', 'stasis-build': 'Build', 'stasis-test': 'Test' }
+// Each Stasis kind's versions, as `the versions …` tells them.
+const STASIS_INSTALLS = { 'stasis': 'Stasis builds install', 'stasis-runtime': 'Stasis builds install beyond their build steps, tools and tests',
+  'stasis-tool': 'Stasis builds’ tools install', 'stasis-build': 'Stasis builds’ build steps install', 'stasis-test': 'Stasis builds’ tests install' }
 const isStasisKind = kind => Object.hasOwn(STASIS_KINDS, kind)
+// Kinds as Risk's addresses name them (risk-routes.js), where not as here.
+const KIND_SLUGS = { 'production': 'prod', 'development': 'dev', 'stasis-runtime': 'runtime', 'stasis-tool': 'tool', 'stasis-build': 'build', 'stasis-test': 'test' }
+const kindOfSlug = slug => Object.keys(KIND_SLUGS).find(kind => KIND_SLUGS[kind] === slug) ?? slug
+// A path's directory, '' the repository's root.
+const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+// A directory as the importers of a lockfile in `at` name it (lockfile-read.js),
+// `.` its own; null where it isn't at or under it.
+const importerDir = (dir, at) => dir === at ? '.' : at === '' ? dir : dir.startsWith(`${at}/`) ? dir.slice(at.length + 1) : null
 // A consumer's stage: tools' (`tool`, `*:tool`), builds' (`build`, `bundle:metro:build`, as
 // `stasis audit --reason=build` takes them), tests' (`test`, `*:test`), else run time's.
 const stageOf = consumer => ['tool', 'build', 'test'].find(stage => consumer === stage || consumer.endsWith(`:${stage}`)) ?? 'runtime'
@@ -162,6 +191,8 @@ const FILTERS = {
 const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long the version has been out among how many download its package. Malware is 100.'
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
+// The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf).
+const DOS_BY = { report: 'Its only impact is denial of service, as a report on it says', advisory: 'Its only impact is denial of service, as the advisory says' }
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
 // where some lockfile needs them beyond devDependencies (or doesn't say, as
@@ -188,16 +219,21 @@ const STASIS_POLL_MS = 30_000
 const STASIS_ASKED = 50
 // A stasis.config.json as a scan tells it (repository-risk-read.ts StasisConfigRow):
 // while `pending`, `dependencies` are those of the last build on its branch (`lastBuilt`).
-const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, pending: config.pending === true, lastBuilt: config.lastBuilt ?? null,
-  error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null })
+// `advised`: what it reaches of other ecosystems, its advisories told apart
+// (`advisories`, or why they couldn't be had), as a lockfile's are.
+const stasisConfigOf = config => ({ path: config.path, dependencies: config.dependencies ?? null, advised: config.advised ?? null, pending: config.pending === true,
+  lastBuilt: config.lastBuilt ?? null, error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null,
+  advisories: null, advisoriesError: null, advisoriesDetail: null })
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
+// The versions its build reaches, npm's and other ecosystems'.
+const reachedCount = config => config.dependencies.length + (config.advised?.length ?? 0)
 function stasisStatus(config) {
   if (config.error) return failure(config)
-  if (!config.pending) return `${formatCount.format(config.dependencies.length)} packages`
+  if (!config.pending) return `${formatCount.format(reachedCount(config))} packages`
   const building = html`<span class="risk-pending">Building…</span>`
   if (!config.dependencies) return building
   return html`${building} · <span data-tooltip=${`As built at ${config.lastBuilt}, the last made on its branch, till this commit’s is`}>${
-    plural(config.dependencies.length, 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>`
+    plural(reachedCount(config), 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>`
 }
 
 // `--version` widens the name by its version's characters, as the width its
@@ -208,6 +244,15 @@ function packageCell({ name, source, dev }, version, path, devSaid) {
   return html`<span class="risk-package">${icon(assessable(source) ? NPM_ICON_SVG : BUNDLE_ICON_SVG)}${path
     ? html`<a class="risk-name risk-package-name" style=${wide} href=${path}>${named}</a>` : html`<span class="risk-package-name" style=${wide}>${named}</span>`}${dev
     ? devTag(devSaid) : nothing}</span>`
+}
+
+// Another ecosystem's package, linked where it is had, its version's page
+// where it is one, tagged with where that is (REGISTRIES).
+function otherPackageCell({ ecosystem, name }, versions) {
+  const [registry, page] = REGISTRIES[ecosystem] ?? [ecosystem, null]
+  return html`<span class="risk-package">${icon(ecosystem === 'github' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${page
+    ? html`<a class="risk-name risk-package-name" href=${page(name, versions.length === 1 ? versions[0] : undefined)} target="_blank" rel="noopener noreferrer">${name}</a>`
+    : html`<span class="risk-package-name">${name}</span>`}<span class="risk-ecosystem">${registry}</span></span>`
 }
 
 // A risk line of findings, or of a copy differing from npm's; not a failure.
@@ -281,15 +326,33 @@ const alertTip = alert => {
 const showing = store({ page: null, shown: null })
 
 // What depends on `name` at `versions` (any where none) in a lockfile, read again
-// at the commit the scan read, pnpm's env packages included as the scan reads them.
-function openChains(used, { repoId, commit, path, format }, name, versions) {
+// at the commit the scan read, pnpm's env packages included as the scan reads them;
+// of it, the part `only` draws (chainsOnly).
+function openChains(used, { repoId, commit, path, format }, name, versions, only = null) {
   const { page, shown } = showing
   const load = request(`/api/admin/repositories/risk/lockfile?${new URLSearchParams({ repoId, commit, path, ...teamOf(page) })}`, { 'github-not-found': 'GitHub has it no longer.' },
     response => response.json()).then(async ({ text, manifest, yarnrc }) => {
     const [{ readLockfile }, { lockfileWhy }] = await Promise.all([import('../view/lockfile-read.js'), import('../view/lockfile-why.js')])
-    return lockfileWhy(await readLockfile(format, text, { manifest, yarnrc, env: true }), { name, versions })
+    return lockfileWhy(await readLockfile(format, text, { manifest, yarnrc, env: true, dev: true }), { name, versions, only })
   })
-  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, load, isCurrent: () => showing.shown === shown })
+  void openWhyDialog({ lockfile: used, packageKey: name, version: versions.length === 1 ? versions[0] : undefined, only, load, isCurrent: () => showing.shown === shown })
+}
+
+// Of a lockfile `used`, the part of what depends on `name` at `versions` there
+// that `kind` draws (lockfile-why.js `only`), with the label the dialog tells it
+// by and why it draws all where that part reaches no copy (`whole`): Prod's what
+// an install without devDependencies takes; a Stasis kind's the versions its
+// builds install from it, from their stasis.config.json files' directories, or
+// any it installs where it installs none of `versions` from it (a row shown whatever its kind);
+// none of All's and Dev's.
+function chainsOnly(kind, reach, used, name, versions) {
+  const all = 'so all of its chains there are drawn.'
+  if (kind === 'production') return { production: true, label: 'Prod', whole: `Only devDependencies need it in this lockfile, ${all}` }
+  if (!isStasisKind(kind)) return null
+  const { versions: installs, at, from } = reach.kinds[kind], here = at.get(used)
+  const built = Boolean(here) && versions.some(version => here.has(versionKey({ name, version })))
+  return { installed: built ? here : installs, from: built ? [...from.get(used) ?? []] : [], label: kind === 'stasis' ? 'Stasis' : `Stasis ${STASIS_KINDS[kind].toLowerCase()}`,
+    whole: `No chain of the versions ${STASIS_INSTALLS[kind]} reaches it in this lockfile, ${all}` }
 }
 
 // What couldn't be had, as a tooltip's text and markup: grouped by why (an app
@@ -316,12 +379,13 @@ export function ownerOf(repos) {
   return owners.size === 1 ? [...owners][0] : null
 }
 
-// A place as a cell shows it (`shown`), its tooltip the `full` place by its
-// `mark` and what is `said` of it; the tooltip shows always where `shown`
-// leaves something out or something is said, else only while it is truncated.
-function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = null, saidMark = null, saidTip = said) {
-  const text = [full, said].filter(Boolean).join('\n'), tip = placeTip(full, mark, saidTip, saidMark)
-  return shown === full && !said ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
+// A place as a cell shows it (`shown`), its tooltip the `full` place by its `mark`, then what is `said` of it
+// (`{ text, tip }` each); the tooltip shows always where `shown` leaves something out or something is said,
+// else only while it is truncated.
+function placeIn(shown, full, mark = GITHUB_ICON_SVG, said = []) {
+  const text = [full, ...said.map(each => each.text)].join('\n')
+  const tip = html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said.map(each => each.tip)}</div>`
+  return shown === full && said.length === 0 ? html`<span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
     : html`<span class="risk-clip risk-used-in" data-tooltip=${text} .tooltipContent=${tip}>${shown}</span>`
 }
 const placeLine = (full, mark = GITHUB_ICON_SVG) => {
@@ -330,45 +394,85 @@ const placeLine = (full, mark = GITHUB_ICON_SVG) => {
 }
 const saidLine = (said, saidMark) => saidMark ? html`<div class="risk-place"><span class="risk-place-icon" aria-hidden="true">${appMarkup(saidMark)}</span><span>${said}</span></div>`
   : html`<div class="risk-place-said">${said}</div>`
-const placeTip = (full, mark, said, saidMark) => html`<div class="risk-place-tip"><div class="risk-place">${placeLine(full, mark)}</div>${said ? saidLine(said, saidMark) : nothing}</div>`
 
-// A lockfile's link on GitHub, or its Dependabot alert's. An npm, pnpm or Yarn
-// lockfile opens what depends on `chains(used)` (`[name, versions]`), its link
-// beside it. `via`: a reference used through another (the Actions tab's).
-function lockfileLink(used, links, alerts, chains, owner) {
+// A report's verdict on an advisory at a place, as a dismissed alert is said.
+const saidText = value => typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+function verdictSaid({ proven, row, report }) {
+  const [title, severity, description, why] = [row.title, row.severity, row.description, row.verdict].map(saidText)
+  return {
+    text: [`${VERDICTS[proven]}, as ${report.filename} tells`, title, severity && `Severity: ${severity}`, description, why].filter(Boolean).join('\n'),
+    tip: html`<div class="risk-place risk-verdict"><span class="risk-place-icon" aria-hidden="true">${appMarkup(REPORT_ICON_SVG)}</span><span class="risk-alert">
+      <span class="risk-alert-dismissed"><strong>${VERDICTS[proven]}</strong><span>${report.filename}</span>${severity ? html`<span>Severity: ${severity}</span>` : nothing}</span>
+      ${title ? html`<strong>${title}</strong>` : nothing}${description ? html`<span>${description}</span>` : nothing}${why ? html`<span class="risk-alert-comment">${why}</span>` : nothing}</span></div>`,
+  }
+}
+
+// Chips for the findings proving an advisory reached at a place, by their report's mark as the sidebar
+// shows it; each opens in place (ui/view/events.js `[data-finding-preview]`).
+const producerMark = ({ analyzer }) => REPORT_FILE_ICONS[Object.hasOwn(REPORT_FILE_ICONS, analyzer) ? analyzer : 'default']
+const fileAt = ({ file, line }) => typeof file === 'string' && file !== '' ? `${file}${line != null && line !== '' ? `:${line}` : ''}` : null
+const findingRefs = findings => html`<span class="risk-proofs">${findings.map(({ report, finding }) => {
+  const at = fileAt(finding), mark = producerMark(report), title = findingTitle(finding) || finding.id
+  const { text, tip } = findingTip({ label: finding.id, severity: finding.severity, about: title, rows: [
+    ['Report', styled(html`<span class="advisory-tip-source"><span class="advisory-tip-source-icon" aria-hidden="true">${appMarkup(mark)}</span>${report.filename}</span>`, report.filename)],
+    ...at ? [['File', codeValue(at)]] : []] })
+  return html`<button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=${`Finding: ${title}, in ${report.filename}`}
+    data-tooltip=${text} .tooltipContent=${tip} .findingPreview=${{ report, id: finding.id }}>${icon(mark)}</button>`
+})}</span>`
+
+// Why a place is crossed out: its alert dismissed, a report's verdict ruling the advisory out there.
+const crossedWhy = (alert, proof) => [alert?.dismissed && 'dismissed', proof?.verdict && VERDICTS[proof.verdict.proven].toLowerCase()].filter(Boolean)
+// An npm advisory row each of whose places is crossed out (an action's never is).
+const crossedOut = (row, proofs) => row.usedIn.size > 0 && [...row.usedIn].every(used => crossedWhy(row.alerts?.get(used), proofs?.(used)).length > 0)
+
+// A lockfile's link on GitHub, or its Dependabot alert's; an npm, pnpm or Yarn one opens what depends on
+// `chains(used)` (`[name, versions, only]`, only's chainsOnly), its link beside it. `via`: used through another (the Actions tab's).
+// `proof` (proofsOf): its findings follow it; its verdict crosses it out as a dismissal does.
+function lockfileLink(used, links, alerts, chains, owner, proof) {
   const shown = shownUsed(used, owner)
   const alert = alerts?.get(used), alerted = alert && isHttpUrl(alert.url) ? alert : null
   const link = links.get(used)
-  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
-  const dismissed = alerted?.dismissed ? html`<span class="sr-only"> (dismissed)</span>` : nothing
-  if (alerted && !chainable) {
-    return html`<a class=${alerted.dismissed ? 'risk-name risk-used is-dismissed' : 'risk-name risk-used'} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${
-      placeIn(shown, used, DEPENDABOT_ICON_SVG, alertSaid(alerted), null, alertTip(alerted))}${dismissed}${EXTERNAL_LINK_ICON}</a>`
-  }
   if (link?.via) return html`<span class="risk-used">via ${icon(GITHUB_ICON_SVG)}${placeIn(shownUsed(link.via, owner), link.via)}</span>`
+  const ruled = proof?.verdict
+  const chainable = Boolean(chains) && ['npm', 'pnpm', 'yarn'].includes(link?.format)
+  const said = [alerted && { text: alertSaid(alerted), tip: saidLine(alertTip(alerted), chainable ? DEPENDABOT_ICON_SVG : null) }, ruled && verdictSaid(ruled)].filter(Boolean)
+  const place = placeIn(shown, used, alerted && !chainable ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG, said)
+  const why = crossedWhy(alerted, proof)
+  const crossed = why.length > 0 ? ' is-dismissed' : ''
+  const dismissed = why.length > 0 ? html`<span class="sr-only"> (${why.join(', ')})</span>` : nothing
+  // Its findings' chips on one line with it, centered alike.
+  const withRefs = placed => proof?.findings.length ? html`<span class="risk-used-line">${placed}${findingRefs(proof.findings)}</span>` : placed
+  if (alerted && !chainable) {
+    return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
+  }
   const href = link?.href
   if (chainable) {
-    const [name, versions] = chains(used)
-    const path = alerted ? placeIn(shown, used, GITHUB_ICON_SVG, alertSaid(alerted), DEPENDABOT_ICON_SVG, alertTip(alerted)) : placeIn(shown, used)
-    return html`<span class="risk-used${alerted?.dismissed ? ' is-dismissed' : ''}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
-      @click=${() => openChains(used, link, name, versions)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${path}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
-      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`
+    const [name, versions, only = null] = chains(used)
+    return withRefs(html`<span class="risk-used${crossed}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
+      @click=${() => openChains(used, link, name, versions, only)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${place}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
+      rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`)
   }
-  return href ? html`<a class="risk-name risk-used" href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${placeIn(shown, used)}${EXTERNAL_LINK_ICON}</a>` : placeIn(shown, used)
+  if (href) return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
+  return withRefs(crossed ? html`<span class="risk-used${crossed}">${place}${dismissed}</span>` : place)
 }
 
 // A collapsed cell's lines are drawn only while open (`folds`, by the row's
 // `key`): a popular package's are a lockfile per repository, in a table
 // thousands of rows long, drawn again as lines come.
-function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key) {
+function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key, proofs = null) {
   const used = [...lockfiles]
-  if (used.length === 1) return lockfileLink(used[0], links, alerts, chains, owner)
-  const lines = () => used.map(each => html`<li>${lockfileLink(each, links, alerts, chains, owner)}</li>`)
+  const told = new Map(proofs ? used.map(each => [each, proofs(each)]) : [])
+  const line = each => lockfileLink(each, links, alerts, chains, owner, told.get(each))
+  if (used.length === 1) return line(used[0])
+  const lines = () => used.map(each => html`<li>${line(each)}</li>`)
   // Two a line each; more collapsed, how many said.
   if (used.length === 2) return html`<ul class="risk-used-lines">${lines()}</ul>`
-  const dismissed = used.filter(each => alerts?.get(each)?.dismissed).length, open = folds.opened.has(key)
-  return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${
-    dismissed > 0 ? `, ${formatCount.format(dismissed)} dismissed` : ''}</summary>${open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
+  const proven = [...told.values()].filter(Boolean)
+  const said = [[used.filter(each => alerts?.get(each)?.dismissed).length, 'dismissed'], [proven.filter(proof => proof.verdict).length, 'ruled out'],
+    [proven.filter(proof => proof.findings.length > 0).length, 'with findings']].filter(([n]) => n > 0).map(([n, what]) => `, ${formatCount.format(n)} ${what}`).join('')
+  const open = folds.opened.has(key)
+  return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${said}</summary>${
+    open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
 }
 
 // A scan's lines (repository-risk.ts RepositoryRiskLine) as they come.
@@ -382,6 +486,8 @@ const riskKey = ({ name, version, integrity }) => `${name}@${version}\0${integri
 const packageKey = pkg => assessable(pkg.source) ? riskKey(pkg) : `${pkg.source}\0${pkg.name}@${pkg.version ?? ''}\0${pkg.from ?? ''}`
 // Where a repository's lockfiles are used, as `usedIn` names them.
 const usedInOf = repo => [...repo.lockfiles?.keys() ?? []].map(path => `${repo.fullName}/${path}`)
+// Whether its configs told advisories, which forgetting them changes.
+const configsAdvised = repo => [...repo.stasis?.configs.values() ?? []].some(config => config.advisories)
 // Whether a repository, or a lockfile, was read this scan, or failed: not
 // shown as what the server kept (its line's `kept`).
 const readAnew = repo => Boolean(repo.lockfiles || repo.error) && repo.kept === null
@@ -418,19 +524,20 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, installTooltips: { attribute: false }, _state: { state: true }, _filter: { state: true }, _kind: { state: true },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, riskView: { attribute: false }, installTooltips: { attribute: false },
+    _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
-    _filesOpen: { state: true }, _filesShown: { state: true } }
+    _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true }, _showDos: { state: true } }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
 
   constructor() {
     super()
     // _state: idle, running, stopped or done. _kind is shared by the Packages and
     // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
-    // wires the tooltips (`installTooltips`), which this bundle can't.
-    Object.assign(this, { selection: null, team: null, repo: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
-      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null })
+    // wires the tooltips (`installTooltips`), which this bundle can't. `riskView`: the tab and kind its address names.
+    Object.assign(this, { selection: null, team: null, repo: null, riskView: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false, _showDos: true })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null
@@ -487,6 +594,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   willUpdate(changed) {
     if (!this.hasUpdated) void this._loadChoices()
+    if (changed.has('riskView')) this._showView(this.riskView ?? {})
     if (this.team) {
       if (changed.has('team')) this._followTab('team', this.team)
     } else if (this.repo) {
@@ -521,6 +629,25 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._choose(scope, id)
   }
 
+  // The results tab and kind an address names (risk-routes.js riskViewFields), the first where none.
+  _showView({ riskTab = 'advisories', riskKind = null }) {
+    this._tab = riskTab
+    if (riskTab === 'actions') this._actionKind = riskKind ?? 'all'
+    else this._kind = riskKind && kindOfSlug(riskKind)
+  }
+
+  // Those shown, as an address names them.
+  _viewFields() {
+    const kind = this._tab === 'actions' ? this._actionKind : this._kind
+    return { riskTab: this._tab, ...(kind == null ? {} : { riskKind: KIND_SLUGS[kind] ?? kind }) }
+  }
+
+  // Those picked, at the page's address (sidebar.js).
+  _pickView(change) {
+    Object.assign(this, change)
+    this.dispatchEvent(new CustomEvent('managed-risk-view', { detail: this._viewFields(), bubbles: true, composed: true }))
+  }
+
   // The teams a scope is chosen among: hidden ones not, nor their links.
   _shownTeams() { return (this._choices?.teams ?? []).filter(team => !team.hidden) }
 
@@ -530,7 +657,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._choose(scope, target)
     Object.assign(this, { _awaiting: false, _unlisted: null })
     const riskTarget = target && (scope === 'repo' ? Number(target) : this._choices?.teams?.find(team => team.id === target)?.slug)
-    openAdminPage('manage-repo-risk', { riskScope: scope, ...(riskTarget ? { riskTarget } : {}) })
+    openAdminPage('manage-repo-risk', { riskScope: scope, ...(riskTarget ? { riskTarget } : {}), ...this._viewFields() })
   }
 
   // What later scans read, dropping what was found of another; not while
@@ -567,19 +694,56 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // (versionKey), a set each, as advisories name versions.
     this._versions = new Map()
     this._actions = new ActionsState()
+    this._forgetReports()
     // The asking again for Stasis's builds still to be made, given up.
     this._stopAsking()
     this._changed()
   }
 
+  // Reads the listed repositories' reports, again as the list changes: `{ key, controller, proofs, error }`.
+  _readReports() {
+    const ids = [...this._repos.keys()].toSorted((a, b) => a - b), key = ids.join(',')
+    if (ids.length === 0 || this._reports?.key === key) return
+    this._forgetReports()
+    const controller = new AbortController(), reading = { key, controller, proofs: null, error: null }
+    this._reports = reading
+    void fetchRiskReports(new Set(ids), controller.signal).then(list => (reading.proofs = reportProofs(list)), err => { reading.error = err?.message ?? String(err) })
+      .finally(() => {
+        if (this._reports !== reading) return
+        // And the rows they cross out (_crossedRows).
+        this._steady.delete('proofs')
+        this._changed(true)
+        this._draw(true)
+      })
+  }
+
+  _forgetReports() {
+    this._reports?.controller.abort()
+    this._reports = null
+  }
+
+  // By advisory id and place (proofsByPlace), of the lockfiles and Stasis configs as told; null till read.
+  _proofs() {
+    return this._derived('proofs', () => this._reports?.proofs ? proofsByPlace(this._reports.proofs, this._repos.values()) : null, true)
+  }
+
+  _reportsNote() {
+    const reports = this._reports
+    if (!reports || reports.proofs) return nothing
+    return html`<p class="risk-reports" role="status">${icon(REPORT_ICON_SVG)}${reports.error
+      ? html`<span class="risk-dependabot-failed" data-tooltip=${reports.error}>Reports couldn’t be read</span>` : html`<span class="risk-pending">Reading reports…</span>`}</p>`
+  }
+
   connectedCallback() {
     super.connectedCallback()
     Object.assign(showing, { page: this, shown: this._shown = Symbol('shown') })
+    if (this.hasUpdated) this._readReports()
   }
 
   disconnectedCallback() {
     this.stop()
     this._stopAsking()
+    if (!this._reports?.proofs) this._forgetReports()
     if (showing.shown === this._shown) Object.assign(showing, { page: null, shown: null })
     super.disconnectedCallback()
   }
@@ -608,6 +772,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         await streamRisk(params, scan.signal, line => {
           if (line.type === 'done' || line.type === 'continue') ended = line.type
           this._apply(line)
+          if (line.type === 'repos') this._readReports()
           this._draw()
         }, this.team ? TEAM_START_ERRORS : this.repo ? REPO_START_ERRORS : START_ERRORS)
         if (ended === null) throw new Error('The scan ended before it finished. Try again.')
@@ -693,7 +858,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         this._archived.set(repo.id, repo.fullName)
         this._repos.delete(repo.id)
         this._actions.forget(repo.id)
-        this._forget(usedInOf(repo), Boolean(repo.dependabot?.alerts))
+        this._forget(usedInOf(repo), Boolean(repo.dependabot?.alerts) || configsAdvised(repo))
         return
       }
       // One failing after an earlier part read it (its access withdrawn), or
@@ -701,22 +866,24 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       // alerts told.
       if (line.error) {
         const told = usedInOf(repo)
-        const alerted = Boolean(repo.dependabot?.alerts)
+        const alerted = Boolean(repo.dependabot?.alerts) || configsAdvised(repo)
         Object.assign(repo, { lockfiles: null, error: line.error, detail: line.detail ?? null, dependabot: null, stasis: null, kept: null })
         this._actions.forget(repo.id)
         this._forget(told, alerted)
         return
       }
       // Its lockfiles kept, unless its default branch moved on between parts;
-      // those no longer listed (a team's directories changed) forgotten.
+      // those no longer listed (a team's directories changed) forgotten, as
+      // its configs' advisories are where it moved on.
       const moved = repo.commit !== null && repo.commit !== line.commit
+      const advised = moved && configsAdvised(repo)
       const listed = new Set(moved ? [] : line.lockfiles.map(({ path }) => path))
       const gone = [...repo.lockfiles?.keys() ?? []].filter(path => !listed.has(path)).map(path => `${repo.fullName}/${path}`)
       // Told anew, or as kept (`kept`, when it was read).
       Object.assign(repo, { commit: line.commit, error: null, detail: null, kept: line.kept ?? null })
       if (moved) repo.stasis = null
       repo.lockfiles = new Map(line.lockfiles.map(lockfile => [lockfile.path, (!moved && repo.lockfiles?.get(lockfile.path)) || { ...lockfile, packages: null, error: null }]))
-      this._forget(gone)
+      this._forget(gone, advised)
     } else if (line.type === 'lockfile') {
       const repo = this._repos.get(line.repo)
       const lockfile = repo?.lockfiles?.get(line.path)
@@ -754,8 +921,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     } else if (line.type === 'stasis') {
       const repo = this._repos.get(line.repo)
       if (!repo) return
+      const advised = configsAdvised(repo)
       repo.stasis = { ...line.error ? { error: line.error, detail: line.detail ?? null, configs: new Map() }
         : { error: null, detail: null, configs: new Map(line.configs.map(config => [config.path, stasisConfigOf(config)])) }, kept: line.kept }
+      // Its configs' advisories, told after it, replace those told before.
+      if (advised) this._readvise()
       this._askStasis()
     } else if (line.type === 'action' || ((line.type === 'workflows' || line.type === 'workflow') && this._repos.has(line.repo))) {
       this._actions.apply(line)
@@ -789,6 +959,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     for (const row of this._packages.values()) row.malware = undefined
     for (const repo of this._repos.values()) {
       for (const [path, lockfile] of repo.lockfiles ?? []) if (lockfile.advisories) this._advise(`${repo.fullName}/${path}`, lockfile.advisories)
+      for (const [path, config] of repo.stasis?.configs ?? []) if (config.advisories) this._advise(`${repo.fullName}/${path}`, config.advisories)
     }
     this._alert()
   }
@@ -802,7 +973,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // rebuilt, as an alert listed alone may be of an advisory these tell.
   _applyAdvisories(line) {
     const repo = this._repos.get(line.repo)
-    const lockfile = repo?.lockfiles?.get(line.path)
+    // A config's, of what its build reaches of other ecosystems.
+    const lockfile = repo?.lockfiles?.get(line.path) ?? repo?.stasis?.configs.get(line.path)
     if (!lockfile) return
     lockfile.advisoriesKept = line.kept
     if (line.error) { Object.assign(lockfile, { advisoriesError: line.error, advisoriesDetail: typeof line.detail === 'string' ? line.detail : null }); return }
@@ -829,6 +1001,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const byGhsa = new Map()
     const keyOf = (ghsa, name) => `${ghsa.toUpperCase()}\0${name}`
     for (const row of this._advisories.values()) {
+      if (isOther(row)) continue
       for (const id of [row.id, row.ghsa, ...row.aliases ?? []]) if (isGhsa(id) && !byGhsa.has(keyOf(id, row.name))) byGhsa.set(keyOf(id, row.name), row)
     }
     // The open ones first, as only they list an advisory of their own.
@@ -857,11 +1030,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // range it covers, merged here (as npm-insights.ts does).
   _advise(usedIn, advisories) {
     for (const { range, versions, ...advisory } of advisories) {
-      const key = `${advisory.id}\0${advisory.name}`
+      const key = advisoryKey(advisory)
       let row = this._advisories.get(key)
       if (!row) this._advisories.set(key, row = { ...advisory, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() })
       if (range) row.ranges.add(range)
       row.malware ||= advisory.malware
+      // Upstream's stamp, as any audit gives it: of denial of service alone only where none says otherwise.
+      if (typeof advisory.dosOnly === 'boolean' && row.dosOnly !== false) row.dosOnly = advisory.dosOnly
       row.usedIn.add(usedIn)
       addVersions(row, usedIn, versions)
       this._markMalware(row)
@@ -872,7 +1047,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // advisory is named by, each a line (shownIds: its CVEs, where a GHSA has
   // some).
   _markMalware(row) {
-    if (!row.malware) return
+    if (!row.malware || isOther(row)) return
     const ids = shownIds(row)
     for (const version of row.versions) {
       for (const pkg of this._versions.get(versionKey({ name: row.name, version })) ?? []) for (const id of ids) (pkg.malware ??= new Set()).add(id)
@@ -893,12 +1068,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     }
   }
 
-  // How many advisories: in all, of malware, production's, and dev-only.
+  // How many advisories: in all, of malware, production's, dev-only, and of
+  // other ecosystems than npm's, which are neither.
   _adviseCounts() {
-    const kinds = this._advisoryKinds()
-    const needed = new Set(kinds.production.filter(row => !row.malware).map(row => `${row.id}\0${row.name}`))
-    const malware = [...this._advisories.values()].filter(row => row.malware).length
-    return { total: this._advisories.size, malware, needed: needed.size, dev: this._advisories.size - malware - needed.size }
+    const all = [...this._advisories.values()], kinds = this._advisoryKinds()
+    const needed = new Set(kinds.production.filter(row => !row.malware).map(advisoryKey))
+    const malware = all.filter(row => row.malware).length, other = all.filter(row => !row.malware && isOther(row)).length
+    return { total: this._advisories.size, malware, needed: needed.size, dev: this._advisories.size - malware - needed.size - other, other }
   }
 
   // Whether a scan told of stasis.config.json files; the package and
@@ -927,23 +1103,29 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _stasisReach() { return this._derived('reach', () => this._reachOfStasis(), true) }
   _reachOfStasis() {
     // Of each Stasis kind, the versions of it, which alone say a row is, and by
-    // lockfile (`at`), which only tell where; `told`, the kinds some config
-    // reaches a version of, Tool's and Build's where at no run time.
-    const kinds = Object.fromEntries(Object.keys(STASIS_KINDS).map(kind => [kind, { versions: new Set(), at: new Map() }])), told = new Set()
+    // lockfile (`at`), which only tell where, with the directories of the configs
+    // installing them from it as its importers name them (`from`, importerDir);
+    // `told`, the kinds some config reaches a version of, Tool's and Build's where at no run time.
+    const kinds = Object.fromEntries(Object.keys(STASIS_KINDS).map(kind => [kind, { versions: new Set(), at: new Map(), from: new Map() }])), told = new Set()
+    const add = (map, key, value) => (map.get(key) ?? map.set(key, new Set()).get(key)).add(value)
     for (const { repo, config } of this._stasisConfigs()) {
-      const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
       const dir = dirOf(config.path)
       const above = [...repo.lockfiles?.keys() ?? []].filter(path => dirOf(path) === '' || dir === dirOf(path) || dir.startsWith(`${dirOf(path)}/`))
       const nearest = Math.max(...above.map(path => dirOf(path).length))
-      const lockfiles = (config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)).map(path => `${repo.fullName}/${path}`)
-      for (const dependency of config.dependencies ?? []) {
-        const consumers = Object.keys(dependency.reason ?? {}), key = versionKey(dependency)
+      const lockfiles = (config.lockfiles ?? above.filter(each => dirOf(each).length === nearest)).map(path => [`${repo.fullName}/${path}`, importerDir(dir, dirOf(path))])
+      // Of other ecosystems, told of the config itself.
+      const place = [[`${repo.fullName}/${config.path}`, null]]
+      for (const [reached, key, at] of [...(config.dependencies ?? []).map(each => [each, versionKey(each), lockfiles]), ...(config.advised ?? []).map(each => [each, advisedKey(each), place])]) {
+        const consumers = Object.keys(reached.reason ?? {})
         const stages = [...new Set(consumers.length > 0 ? consumers.map(stageOf) : ['runtime'])].map(stage => `stasis-${stage}`)
         for (const kind of stages.includes('stasis-runtime') ? ['stasis-runtime'] : stages) told.add(kind)
         for (const kind of ['stasis', ...stages]) {
-          const { versions, at } = kinds[kind]
+          const { versions, at: locked, from } = kinds[kind]
           versions.add(key)
-          for (const usedIn of lockfiles) (at.get(usedIn) ?? at.set(usedIn, new Set()).get(usedIn)).add(key)
+          for (const [usedIn, importer] of at) {
+            add(locked, usedIn, key)
+            if (importer !== null) add(from, usedIn, importer)
+          }
         }
       }
     }
@@ -1008,12 +1190,23 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     await Promise.all(asked.map(async ({ repo, commit, paths }) => {
       const query = new URLSearchParams([['repoId', String(repo.id)], ['commit', commit], ...paths.map(path => ['path', path]), ...Object.entries(teamOf(this))])
       try {
-        const { configs } = await request(`/api/admin/repositories/risk/stasis?${query}`, {}, response => response.json(), signal)
+        const { configs, advisories = [] } = await request(`/api/admin/repositories/risk/stasis?${query}`, {}, response => response.json(), signal)
         if (signal.aborted || repo.commit !== commit || !repo.stasis || this._repos.get(repo.id) !== repo) return
-        // Its build told anew, the lockfiles it names as the scan read them.
+        // Its build told anew, the lockfiles it names as the scan read them,
+        // and the advisories of what it reaches of other ecosystems.
+        let advised = advisories.length > 0
         for (const config of configs) {
-          if (repo.stasis.configs.has(config.path)) repo.stasis.configs.set(config.path, { ...stasisConfigOf(config), lockfiles: repo.stasis.configs.get(config.path).lockfiles })
+          const was = repo.stasis.configs.get(config.path)
+          if (!was) continue
+          advised ||= Boolean(was.advisories)
+          repo.stasis.configs.set(config.path, { ...stasisConfigOf(config), lockfiles: was.lockfiles })
         }
+        for (const line of advisories) {
+          const config = repo.stasis.configs.get(line.path)
+          if (!config) continue
+          Object.assign(config, line.error ? { advisoriesError: line.error, advisoriesDetail: typeof line.detail === 'string' ? line.detail : null } : { advisories: line.advisories })
+        }
+        if (advised) this._readvise()
         this._changed()
       } catch {}
     }))
@@ -1065,6 +1258,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const kinds = { all: [], production: [], development: [], ...Object.fromEntries(Object.keys(reach.kinds).map(kind => [kind, []])) }
     for (const row of this._advisories.values()) {
       const versions = [...row.versions]
+      if (isOther(row)) {
+        this._otherKinds(kinds, row, reach)
+        continue
+      }
       // Each lockfile's versions, of development's where only devDependencies
       // need them there, else of production's; of one no lockfile read
       // locks, as its alert says.
@@ -1096,15 +1293,34 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         if (built.length === 0) continue
         const stasis = new Map()
         for (const version of built) {
-          const locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
-          for (const usedIn of builtFrom(locking, versionKey({ name: row.name, version }), at)) tell(stasis, usedIn, version)
+          // As npm or Dependabot tells it, or its package rows where a lockfile's advisories failed.
+          const key = versionKey({ name: row.name, version }), locking = [...row.versionsIn].flatMap(([usedIn, versionsIn]) => versionsIn.has(version) ? [usedIn] : [])
+          for (const usedIn of builtFrom([...locking, ...[...this._versions.get(key) ?? []].flatMap(each => [...each.usedIn])], key, at)) tell(stasis, usedIn, version)
         }
-        kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built) })
+        kinds[kind].push({ ...kindOf(stasis, false), versions: new Set(built), usedIn: new Set(stasis.keys()) })
       }
     }
     kinds.actions = this._actionAdvisories()
     kinds.all.push(...kinds.actions)
     return kinds
+  }
+
+  // One of another ecosystem: of All's, and each Stasis kind's where its builds
+  // reach one of its versions, told of those configs; never Prod's or Dev's,
+  // which are of lockfiles' installs, but where it is malware, as npm's.
+  _otherKinds(kinds, row, reach) {
+    const all = { ...row, dev: false }
+    kinds.all.push(all)
+    if (row.malware) {
+      for (const kind of ['production', 'development', ...Object.keys(reach.kinds)]) kinds[kind].push(all)
+      return
+    }
+    for (const [kind, { versions: reached, at }] of Object.entries(reach.kinds)) {
+      const built = [...row.versions].filter(version => reached.has(advisedKey({ ...row, version })))
+      if (built.length === 0) continue
+      const usedIn = [...row.usedIn].filter(used => built.some(version => at.get(used)?.has(advisedKey({ ...row, version }))))
+      kinds[kind].push({ ...all, versions: new Set(built), usedIn: new Set(usedIn) })
+    }
   }
 
   // The advisories of the actions and reusable workflows used: a row per advisory
@@ -1126,6 +1342,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
             ranges: new Set(), versions: new Set(), usedIn: [] })
         }
         if (finding.range) row.ranges.add(finding.range)
+        // As _advise merges upstream's stamp: whatever the order references come in, any saying not decides.
+        if (typeof finding.dosOnly === 'boolean' && row.dosOnly !== false) row.dosOnly = finding.dosOnly
         if (ref.line?.commit) row.versions.add(`${ref.line.commit.slice(0, 7)}${ref.line.tags?.length ? ` (${ref.line.tags.join(', ')})` : ''}`)
         row.usedIn.push(...ref.usedIn.filter(used => !row.usedIn.some(each => JSON.stringify(each) === JSON.stringify(used))))
       }
@@ -1139,6 +1357,30 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return this._derived(`advisory-rows\0${kind}\0${query}`, () => this._advisoryKinds()[kind].filter(row => !query || row.name.toLowerCase().includes(query))
       .toSorted((a, b) => Number(b.malware) - Number(a.malware) || severityRank(a.severity) - severityRank(b.severity)
         || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), true)
+  }
+
+  // What reports tell of an advisory row by place (proofsOf), verdicts on Stasis's kinds alone,
+  // and on every kind of another ecosystem's, all of Stasis builds.
+  _rowProofs(row, kind) {
+    const index = this._proofs()
+    return index && row.kind !== 'action' ? proofsOf(index, row, isStasisKind(kind) || isOther(row)) : null
+  }
+
+  // Whether a row is of denial of service alone (dosOnlyOf): reports tell of a package's advisories, not an action's.
+  _dosOnly(row) { return dosOnlyOf(row.kind === 'action' ? null : this._proofs(), row) }
+  // The shown kind's rows of denial of service alone, each with who says so.
+  _dosRows() {
+    const kind = this._kindShown()
+    return this._derived(`dos\0${kind}`, () => new Map(this._advisoryKinds()[kind].flatMap(row => {
+      const dos = this._dosOnly(row)
+      return dos?.dosOnly ? [[row, dos]] : []
+    })))
+  }
+
+  // The shown kind's rows crossed out wholly (crossedOut).
+  _crossedRows() {
+    const kind = this._kindShown()
+    return this._derived(`crossed\0${kind}`, () => new Set(this._advisoryKinds()[kind].filter(row => crossedOut(row, this._rowProofs(row, kind)))))
   }
 
   // Buttons of `kinds` ({ kind: label }), each counted, `value` pressed.
@@ -1164,6 +1406,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       for (const path of repo.commit ? repo.lockfiles?.keys() ?? [] : []) {
         links.set(`${repo.fullName}/${path}`, { href: githubHref(repo.fullName, repo.commit, path), repoId: repo.id, commit: repo.commit, path, format: repo.lockfiles.get(path).format })
       }
+      // Configs, where advisories of other ecosystems are told.
+      for (const path of repo.commit ? repo.stasis?.configs.keys() ?? [] : []) links.set(`${repo.fullName}/${path}`, { href: githubHref(repo.fullName, repo.commit, path) })
     }
     return links
   }
@@ -1178,16 +1422,16 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._progress()}
       ${this._error ? html`<p class="msg error" role="alert">${this._error}</p>` : nothing}
       ${this._repos.size === 0 ? nothing : html`<div class="manage-list">${this._lockfiles()}
-        ${this._packages.size === 0 && this._actions.files.size === 0 ? nothing
+        ${this._packages.size === 0 && this._advisories.size === 0 && this._actions.files.size === 0 ? nothing
           : this._tab === 'advisories' ? this._advisoryTable() : this._tab === 'actions' ? this._actionsTable() : this._packageTable()}</div>`}
-    </div>`
+    </div><slot name="finding-preview"></slot>`
   }
 
   // Advisories first, then packages and the Actions' references, each counted.
   _tabs() {
     const tabs = [['advisories', counted('Advisories', this._advisories.size + this._actionAdvisories().length)], ['packages', counted('Packages', this._packages.size)],
       ['actions', counted('Actions', this._actions.rows('actions').length)]]
-    return tabList('Results', tabs, this._tab, tab => { this._tab = tab })
+    return tabList('Results', tabs, this._tab, tab => this._pickView({ _tab: tab }))
   }
 
   // The search and how many it shows, together, so that they wrap together.
@@ -1250,7 +1494,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         note: [...stale > 0 ? [`Assessed over an hour ago; ${this._state === 'running' ? 'to be assessed again once the rest are' : 'not assessed again yet'}.`] : [],
           `${count(wasStale - stale)} of ${count(wasStale)} assessed again.`] }] : [],
       ...advisories.total > 0 ? [{ label: 'Advisories', value: advisories.total,
-        ...apart([['malware', advisories.malware], ['prod', advisories.needed], ['dev', advisories.dev]]) }] : [],
+        ...apart([['malware', advisories.malware], ['prod', advisories.needed], ['dev', advisories.dev], ...advisories.other > 0 ? [['non-npm', advisories.other]] : []]) }] : [],
       ...this._stasisMetrics(),
       ...this._actionsMetrics(),
     ]
@@ -1428,23 +1672,26 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // A Source column, unless all are from npm's registry, as most are.
     const sourced = byKind.all.some(row => row.source !== 'registry')
     return html`<section class="risk-section" aria-label="Packages">
-      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => { this._kind = each })}
+      ${this._resultsHead(html`${this._kindToggle('Which packages', kinds, counts, kind, each => this._pickView({ _kind: each }))}
         ${this._filterToggle(kind)}
         ${this._search(rows.length, counts[kind], 'packages')}`)}
       ${isStasisKind(kind) ? this._stasisNote() : nothing}
       ${this._table(rows, this._filter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : null, html`<th>Package</th><th><span data-tooltip=${RISK_SAID}>Risk</span></th><th>Findings</th>${sourced ? html`<th>Source</th>` : nothing}<th class="risk-used-column">Used in</th>`,
-        packageKey, row => this._packageRow(row, links, sourced, shownUsedIn(row, kind, reach), owner), 'Search or filter to see others.')}
+        packageKey, row => this._packageRow(row, links, sourced, shownUsedIn(row, kind, reach), owner, kind, reach), 'Search or filter to see others.')}
     </section>`
   }
 
-  _packageRow(row, links, sourced, usedIn = row.usedIn, owner = null) {
+  // Its lockfiles each open the part of what depends on it there `kind` draws (chainsOnly).
+  _packageRow(row, links, sourced, usedIn = row.usedIn, owner = null, kind = 'all', reach = null) {
     const path = assessable(row.source) ? managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: row.version }) : null
+    const versions = row.version ? [row.version] : []
     return html`<tr class=${row.risk?.stale ? 'is-stale' : ''}>
       <td>${packageCell(row, row.version, path, DEV_SAID)}</td>
       <td>${this._score(row)}</td>
       <td>${this._findings(row)}</td>
       ${sourced ? html`<td><span data-tooltip=${row.from ?? nothing}>${SOURCE_LABELS[row.source] ?? row.source}${row.source === 'mirror' && row.from ? ` (${new URL(row.from).host})` : ''}</span></td>` : nothing}
-      <td>${usedInCell(usedIn, links, undefined, 'lockfiles', () => [row.name, row.version ? [row.version] : []], owner, this._folds, `package\0${packageKey(row)}`)}</td>
+      <td>${usedInCell(usedIn, links, undefined, 'lockfiles', used => [row.name, versions, chainsOnly(kind, reach, used, row.name, versions)], owner, this._folds,
+        `package\0${packageKey(row)}`)}</td>
     </tr>`
   }
 
@@ -1484,24 +1731,39 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advisoryTable() {
     const kinds = this._advisoryKinds()
     const links = this._lockfileLinks(), owner = ownerOf(this._repos.values())
-    const rows = this._advisoryRows()
-    const failed = [...this._repos.values()].flatMap(repo => [...repo.lockfiles?.values() ?? []].filter(lockfile => lockfile.advisoriesError)
-      .map(lockfile => ({ repo: repo.fullName, path: lockfile.path, why: AUDIT_ERRORS[lockfile.advisoriesError] ?? errorText(lockfile.advisoriesError), detail: lockfile.advisoriesDetail })))
-    const kind = this._kindShown()
-    const versions = { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need',
-      'stasis': 'the versions Stasis builds install', 'stasis-runtime': 'the versions Stasis builds install beyond their build steps, tools and tests',
-      'stasis-tool': 'the versions Stasis builds’ tools install', 'stasis-build': 'the versions Stasis builds’ build steps install',
-      'stasis-test': 'the versions Stasis builds’ tests install' }[kind]
+    const crossed = this._crossedRows(), dosRows = this._dosRows(), listed = this._advisoryRows()
+    // Those of denial of service alone that Dismissed doesn't hide, which alone the DoS switch shows or hides.
+    const dos = new Set([...dosRows.keys()].filter(row => this._showCrossed || !crossed.has(row)))
+    const rows = listed.filter(row => (this._showCrossed || !crossed.has(row)) && (this._showDos || !dos.has(row)))
+    const hidden = [!this._showCrossed && listed.some(row => crossed.has(row)) && 'dismissed', !this._showDos && listed.some(row => dos.has(row)) && 'of denial of service alone']
+    // A lockfile's npm advisories, or a config's of other ecosystems, that couldn't be had.
+    const failed = [...this._repos.values()].flatMap(repo => [...[...repo.lockfiles?.values() ?? []].map(lockfile => [lockfile, false]),
+      ...[...repo.stasis?.configs.values() ?? []].map(config => [config, true])].filter(([one]) => one.advisoriesError)
+      .map(([one, config]) => ({ repo: repo.fullName, path: one.path, config, why: AUDIT_ERRORS[one.advisoriesError] ?? errorText(one.advisoriesError), detail: one.advisoriesDetail })))
+    const configsFailed = failed.filter(each => each.config).length, failedSaid = configsFailed > 0 ? 'Advisories couldn’t be had' : AUDIT_FAILED
+    // Whether a build reaches packages of other ecosystems, which npm doesn't tell of.
+    const others = this._stasisConfigs().some(({ config }) => config.advised?.length > 0)
+    const kind = this._kindShown(), reach = this._stasisReach()
+    const versions = isStasisKind(kind) ? `the versions ${STASIS_INSTALLS[kind]}`
+      : { all: 'any version locked', production: 'the versions an install for production takes', development: 'the versions only devDependencies need' }[kind]
     const none = kind === 'actions' ? 'GitHub tells of no advisories of the actions the workflows use.'
-      : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
+      : others ? `No advisories are told of ${versions}.` : this._alerted() ? `Neither npm nor Dependabot tells of advisories of ${versions}.` : `npm has no advisories of ${versions}.`
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
-      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => { this._kind = each })}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
-      ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus())}
-      ${failed.length > 0 ? html`<p class="msg error">npm’s advisories couldn’t be had for <span data-tooltip=${failedText(AUDIT_FAILED, failed)} .tooltipContent=${failedTip(AUDIT_FAILED, failed)}>${
-        failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : `${formatCount.format(failed.length)} lockfiles`}</span>.</p>` : nothing}
-      ${this._table(rows, this._state === 'running' ? 'None yet.' : none, html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
-        row => `${row.kind ?? 'npm'}\0${row.id}\0${row.name}`, row => this._advisoryRow(row, links, owner))}
+      ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => this._pickView({ _kind: each }))}${
+        crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
+          @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
+          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch"><input type="checkbox"
+          role="switch" .checked=${this._showDos} @change=${event => { this._showDos = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
+          class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
+      ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
+      ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
+        failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : configsFailed === 0 ? `${formatCount.format(failed.length)} lockfiles`
+        : configsFailed === failed.length ? `${formatCount.format(failed.length)} Stasis configs` : `${formatCount.format(failed.length)} lockfiles and Stasis configs`}</span>.</p>` : nothing}
+      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : this._state === 'running' ? 'None yet.' : none,
+        html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
+        row => `${row.kind ?? 'npm'}\0${advisoryKey(row)}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach,
+          { muted: crossed.has(row), open: !this._showCrossed, dos: dosRows.get(row) ?? null }))}
     </section>`
   }
 
@@ -1514,7 +1776,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
       : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
-      ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => { this._actionKind = kind })}
+      ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => this._pickView({ _actionKind: kind }))}
         ${this._kindToggle('Show rows', Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [label]]) => [filter, label])), filters, this._actionFilter,
           filter => { this._actionFilter = filter })}
         ${this._search(rows.length, counts[this._actionKind], 'rows', 'name')}`)}
@@ -1535,11 +1797,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // pulls in. Then its findings and where it is used.
   _actionRow(row, owner = null) {
     const href = row.kind === 'action' ? referenceHref(row) : null
-    // A commit cut short, as GitHub shows one; the whole key in its tooltip,
+    // A commit cut short, as GitHub shows one; the whole key in its tooltip then,
     // as an owner the app is installed on cases it (_casing).
-    const ref = row.key.replace(/^[^@]*@/u, '').replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
+    const full = row.key.replace(/^[^@]*@/u, ''), ref = full.replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
     const shown = this._casing()(row.key)
-    const name = row.kind === 'action' ? html`<span data-tooltip=${shown}>${shown.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
+    const name = row.kind === 'action' ? html`<span data-tooltip=${ref === full ? nothing : shown}>${shown.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
     const status = row.line?.error ? failure(row.line) : row.kind === 'action' && !row.line ? this._pending('Resolving…', 'Not resolved') : nothing
     return html`<tr>
       <td class="risk-uses"><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
@@ -1585,23 +1847,32 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // An npm package's advisory, or an action's, as the Actions tab names one:
   // its repository on GitHub, each commit it runs with its tags kept on one
-  // line, and the workflows' lines using it.
-  _advisoryRow(row, links, owner = null) {
+  // line, and the workflows' lines using it. `proofs` (proofsOf): what reports tell of it by place.
+  // Its lockfiles each open the part of what depends on its versions there `kind` draws (chainsOnly).
+  // `muted`: crossed out wholly; `open`: those of its places crossed out left out.
+  _advisoryRow(row, links, owner = null, proofs = null, kind = 'all', reach = null, { muted = false, open = false, dos = null } = {}) {
     const action = row.kind === 'action', versions = [...row.versions]
+    const chains = used => {
+      const versionsIn = [...row.versionsIn?.get(used) ?? row.versions]
+      return [row.name, versionsIn, chainsOnly(kind, reach, used, row.name, versionsIn)]
+    }
     const severity = row.malware ? 'critical' : row.severity
     // Its title's tooltip its id's, wholly (advisoryTooltip).
     const advisory = { ...row, severity, versions, ranges: [...row.ranges], source: row.dependabot ? 'dependabot' : row.source }, tooltip = advisoryTooltip(advisory)
-    return html`<tr>
+    return html`<tr class=${muted ? 'is-muted' : nothing}>
       <td>${action ? html`<span class="risk-package">${icon(GITHUB_ICON_SVG)}<a class="risk-name mono" href=${`https://github.com/${row.name}`} target="_blank"
         rel="noopener noreferrer">${row.name}</a></span>`
+        : isOther(row) ? otherPackageCell(row, versions)
         : packageCell({ ...row, source: 'registry' }, null, managedRoutePath({ view: 'npm', packageName: row.name, packageSpec: versions[0] }), ADVISORY_DEV_SAID)}</td>
       <td class="mono risk-versions">${action ? versions.map((pin, at) => html`${at === 0 ? '' : ', '}<span class="risk-pin">${pin}</span>`) : versions.join(', ')}</td>
       <td>${row.malware ? html`<span class="risk-chip risk-critical">Malware</span>`
-        : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}</td>
+        : severity ? html`<span class=${`risk-chip risk-${severity}`}>${severityLabel(severity)}</span>` : nothing}${dos?.dosOnly
+        ? html`<span class="risk-dos" data-tooltip=${DOS_BY[dos.by]}>DoS</span>` : nothing}</td>
       <td class="mono">${advisoryId(advisory)}</td>
       <td><span class="risk-clip" data-tooltip=${tooltip.text} .tooltipContent=${tooltip.tip}>${row.title ?? ''}</span></td>
       <td>${action ? this._actionUsedIn(row.usedIn, owner, `advisory\0${row.id}\0${row.name}`)
-        : usedInCell(row.usedIn, links, row.alerts, 'lockfiles', used => [row.name, [...row.versionsIn?.get(used) ?? row.versions]], owner, this._folds, `advisory\0${row.id}\0${row.name}`)}</td>
+        : usedInCell(open ? [...row.usedIn].filter(used => crossedWhy(row.alerts?.get(used), proofs?.(used)).length === 0) : row.usedIn,
+          links, row.alerts, isOther(row) ? 'configs' : 'lockfiles', chains, owner, this._folds, `advisory\0${advisoryKey(row)}`, proofs)}</td>
     </tr>`
   }
 

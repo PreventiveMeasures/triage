@@ -253,6 +253,52 @@ summary.section-label {
   }
 }
 details[open] > summary.section-label::after { transform: translateY(-2px) rotate(45deg); }
+/* An advisory-based finding's advisory (advisory-parts.js findingAdvisorySection):
+   its title and severity pill, the ids it is known by, then its facts, a label
+   to a line. The pill is the advisory tooltip's (report.css). */
+.advisory-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
+  margin-top: .2rem;
+}
+.advisory-title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.advisory-chip {
+  --sev: var(--muted);
+  padding: .05rem .45rem; border-radius: 999px;
+  background: color-mix(in srgb, var(--sev) 16%, transparent);
+  color: var(--sev);
+  font-size: .68rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+
+  &.is-critical { --sev: var(--critical); }
+  &.is-high { --sev: var(--high); }
+  &.is-moderate { --sev: var(--yellow); }
+}
+.advisory-ids {
+  display: flex; flex-wrap: wrap; gap: .15rem .75rem;
+  margin-top: .2rem;
+}
+:is(.advisory-id, .advisory-cwe) {
+  display: inline-flex; align-items: center; gap: .2rem;
+  color: var(--accent); text-decoration: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem;
+
+  &:is(a):hover { text-decoration: underline; }
+  & .external-link-icon { flex: none; opacity: .7; }
+}
+span:is(.advisory-id, .advisory-cwe) { color: var(--muted); }
+.advisory-facts {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline; gap: .2rem .9rem;
+  margin: .5rem 0 0;
+
+  & dt { color: var(--muted); font-size: .7rem; }
+  & dd { margin: 0; color: rgb(from var(--text) r g b / .82); overflow-wrap: anywhere; }
+  & dd:has(.advisory-cwe) { display: flex; flex-wrap: wrap; gap: .1rem .75rem; }
+  & .advisory-installed { color: var(--text); }
+  & .advisory-fixed { color: var(--green); }
+}
+.advisory .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; }
+.advisory-ecosystem { margin-left: .4rem; color: var(--muted); font-size: .7rem; }
+
 /* How many sites are under the fold. */
 .evidence-count { font-weight: 500; opacity: .8; }
 

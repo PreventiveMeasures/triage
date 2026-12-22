@@ -10,10 +10,13 @@ import { resolutionKey } from './bundle-compare-inputs.js'
 // A one-sided one counts only where its importer is `identical` (changed code gains
 // and drops imports anyway). `renames`, `basePaths`, `root` map to `other`'s paths.
 export function computeResolutionDiff(base, other, renames = new Map(), basePaths = new Map(), root = null, identical = () => false) {
-  const names = path => {
-    const known = renames.get(path) ?? basePaths.get(path)
+  const laidOut = path => {
+    const known = basePaths.get(path)
     return known === undefined ? [...new Set([path, through(root, path) ?? path])] : [known]
   }
+  const names = path => renames.has(path) ? [renames.get(path)] : laidOut(path)
+  // A target renamed away from still resolves at its path, an alias left there.
+  const targets = path => renames.has(path) ? [renames.get(path), ...laidOut(path)] : laidOut(path)
   const changed = [], onlyBase = [], onlyOther = []
   const paired = new Set()
   for (const before of base.values()) {
@@ -21,7 +24,7 @@ export function computeResolutionDiff(base, other, renames = new Map(), basePath
     const baseTarget = basePaths.get(before.target) ?? before.target
     if (after) {
       paired.add(after.key)
-      if (!names(before.target).includes(after.target)) {
+      if (!targets(before.target).includes(after.target)) {
         const { target: otherTarget, ...identity } = after
         changed.push({ ...identity, baseTarget, otherTarget })
       }
@@ -88,15 +91,17 @@ function treeData(content, at) {
 // seconds, and only identical content and paths pair them.
 const RENAME_LIMIT = 250
 
-// The files of `onlyBase` renamed to one of `onlyOther` within a package,
-// `Map<base path, other path>`, as compareTrees finds them by content (git diff
-// -M) and a script's form. A path no UTF-8 holds is left out.
-function renamesOf(onlyBase, onlyOther, base, other, pkgOf) {
+// Pairs within a package as compareTrees finds them (git diff -B -M -C, and a script's form):
+// `renames` base path → other path, `copies` other path → base path. A path no UTF-8 holds is left out.
+function renamesOf(onlyBase, onlyOther, changed, base, other, pkgOf) {
+  if (onlyOther.length === 0) return { renames: new Map(), copies: new Map() }
   const entries = (rows, files, side) => rows.filter(({ path }) => path !== '' && path.isWellFormed())
     .map(({ path }, at) => ({ name: path, data: treeData(files.get(path), `${side}${at}`) }))
-  const options = { paths: 'keys', renameGroup: pkgOf, renameLimit: RENAME_LIMIT, renamesByForm: true, lines: false }
-  const changes = compareTrees(entries(onlyBase, base, 'a'), entries(onlyOther, other, 'b'), options)
-  return new Map(changes.filter(({ status }) => status === 'renamed').map(change => [change.old.path, change.new.path]))
+  const options = { paths: 'keys', renameGroup: pkgOf, renameLimit: RENAME_LIMIT, renamesByForm: true, renamesFromRewrites: true, copies: true, lines: false }
+  const edited = changed.filter(row => row.modified !== false)
+  const changes = compareTrees(entries([...onlyBase, ...edited], base, 'a'), entries([...onlyOther, ...edited], other, 'b'), options)
+  const pairs = status => changes.filter(change => change.status === status).map(change => [change.old.path, change.new.path])
+  return { renames: new Map(pairs('renamed')), copies: new Map(pairs('copied').map(([from, to]) => [to, from])) }
 }
 
 // A base path through `root` as treeLayout reads it, or null for one outside
@@ -107,8 +112,8 @@ function through(root, path) {
   return path.startsWith(root.base) ? path.slice(root.base.length) : null
 }
 
-// Every `delta` is `other − base`. A renamed file (renamesOf) is changed, not
-// removed and added, `modified` telling whether its contents changed too. Base
+// Every `delta` is `other − base`. A renamed or copied file (renamesOf) is changed, from
+// `renamedFrom` or `copiedFrom`; a path renamed away from but still there is added. Base
 // paths read as the other bundle lays them out (`layout`), `basePath` naming the original.
 export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.keys(), other.keys()), meta = []) {
   const { root, paths: basePaths } = layout
@@ -121,14 +126,11 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
     const changes = metaChanges(meta[0]?.(from), meta[1]?.(to))
     return changes.length > 0 ? { meta: changes } : {}
   }
-  const onlyBase = []
-  const onlyOther = []
-  const changed = []
+  let onlyBase = []
+  let onlyOther = []
+  let changed = []
   let baseBytes = 0
   let otherBytes = 0
-  let onlyBaseBytes = 0
-  let onlyOtherBytes = 0
-  let changedDelta = 0
   let unchangedFiles = 0
   // File counts as well as bytes, so a package whose files moved is changed
   // even where its total lands on the same size.
@@ -155,51 +157,42 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
       otherBytes += oB
       acc.baseBytes += bB
       acc.otherBytes += oB
-      if (same && !record.meta) {
-        unchangedFiles++
-      } else {
-        const delta = oB - bB
-        changed.push({ path, ...atBase(path), baseBytes: bB, otherBytes: oB, delta, ...record, ...same ? { modified: false } : {} })
-        changedDelta += delta
-        acc.changedFiles++
-      }
+      if (same && !record.meta) unchangedFiles++
+      else changed.push({ path, ...atBase(path), baseBytes: bB, otherBytes: oB, delta: oB - bB, ...record, ...same ? { modified: false } : {} })
     } else if (inBase) {
       const bB = byteLen(base.get(path))
       baseBytes += bB
-      onlyBaseBytes += bB
       acc.baseBytes += bB
-      acc.onlyBaseFiles++
       onlyBase.push({ path, ...atBase(path), bytes: bB })
     } else {
       const oB = byteLen(other.get(path))
       otherBytes += oB
-      onlyOtherBytes += oB
       acc.otherBytes += oB
-      acc.onlyOtherFiles++
       onlyOther.push({ path, bytes: oB })
     }
   }
 
-  const renames = renamesOf(onlyBase, onlyOther, base, other, pkgOf)
-  if (renames.size > 0) {
-    const renamedTo = new Set(renames.values())
-    for (const [from, to] of renames) {
-      const bC = base.get(from), oC = other.get(to)
-      const same = sameContent(bC, oC)
-      const bB = byteLen(bC), oB = same ? bB : byteLen(oC)
-      onlyBaseBytes -= bB
-      onlyOtherBytes -= oB
-      changed.push({ path: to, renamedFrom: from, basePath: baseFile.get(from), baseBytes: bB, otherBytes: oB, delta: oB - bB, modified: !same, ...recorded(baseFile.get(from), to) })
-      changedDelta += oB - bB
-      // Both in one package (its key is in the rename's).
-      const acc = pkgAcc(from)
-      acc.onlyBaseFiles--
-      acc.onlyOtherFiles--
-      acc.changedFiles++
-    }
-    onlyBase.splice(0, onlyBase.length, ...onlyBase.filter(row => !renames.has(row.path)))
-    onlyOther.splice(0, onlyOther.length, ...onlyOther.filter(row => !renamedTo.has(row.path)))
+  const { renames, copies } = renamesOf(onlyBase, onlyOther, changed, base, other, pkgOf)
+  const paired = (from, to, key) => {
+    const bC = base.get(from), oC = other.get(to)
+    const same = sameContent(bC, oC)
+    const bB = byteLen(bC), oB = same ? bB : byteLen(oC)
+    changed.push({ path: to, [key]: from, basePath: baseFile.get(from), baseBytes: bB, otherBytes: oB, delta: oB - bB, modified: !same, ...recorded(baseFile.get(from), to) })
   }
+  for (const [from, to] of renames) {
+    if (other.has(from)) onlyOther.push({ path: from, bytes: byteLen(other.get(from)) })
+    paired(from, to, 'renamedFrom')
+  }
+  for (const [to, from] of copies) paired(from, to, 'copiedFrom')
+  const pairedTo = new Set([...renames.values(), ...copies.keys()])
+  onlyBase = onlyBase.filter(row => !renames.has(row.path))
+  onlyOther = onlyOther.filter(row => !pairedTo.has(row.path))
+  changed = changed.filter(row => !renames.has(row.path))
+  // A rename's or copy's package is its source's (renameGroup).
+  for (const [rows, key] of [[onlyBase, 'onlyBaseFiles'], [onlyOther, 'onlyOtherFiles'], [changed, 'changedFiles']]) {
+    for (const row of rows) pkgAcc(row.path)[key]++
+  }
+  const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0)
 
   const pkgOnlyBase = []
   const pkgOnlyOther = []
@@ -240,12 +233,13 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
       otherFiles: other.size,
       otherBytes,
       onlyBaseFiles: onlyBase.length,
-      onlyBaseBytes,
+      onlyBaseBytes: sum(onlyBase, 'bytes'),
       onlyOtherFiles: onlyOther.length,
-      onlyOtherBytes,
+      onlyOtherBytes: sum(onlyOther, 'bytes'),
       changedFiles: changed.length,
       renamedFiles: renames.size,
-      changedDelta,
+      copiedFiles: copies.size,
+      changedDelta: sum(changed, 'delta'),
       unchangedFiles,
       fileDelta: other.size - base.size,
       byteDelta: otherBytes - baseBytes,

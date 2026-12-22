@@ -1,7 +1,8 @@
 // The npm versions a repository's stasis.config.json files have Stasis reach
-// (bundle-build-worker.js buildStasisLockfile), kept by repository, commit and path.
+// (bundle-build-worker.js buildStasisLockfile), and those of other ecosystems
+// for their advisories (`advised`), kept by repository, commit and path.
 // A build takes minutes, so none is awaited: one at a time behind answers, by priority.
-import { BundleBuildError, type LockfileInput, type StasisDependency, type StasisReached, deferredBuild } from './bundle-build.ts'
+import { BundleBuildError, type LockfileInput, type StasisAdvised, type StasisDependency, type StasisLockfile, deferredBuild } from './bundle-build.ts'
 import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
 import type { LockedPackage } from './locked-packages.ts'
@@ -11,8 +12,9 @@ import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type DirectoryDependencies, type PullDependencies, addedBetween, lockedAs } from './pull-dependencies.ts'
 
-// Part of every key: a bump builds every config again.
-export const STASIS_DEPENDENCIES_READ = 2
+// Part of every key: a bump builds every config again. Of 3 on, a build's
+// versions are kept with those of other ecosystems (`advised`); before, alone.
+export const STASIS_DEPENDENCIES_READ = 3
 // A transient failure (GitHub's, or an unexpected one) is held less long than
 // the commit's or the build's own.
 const TRANSIENT_HELD_MS = 60_000
@@ -30,9 +32,11 @@ const MAX_WAITING = 500
 // How often a build under way looks whether the server is stopping.
 const STOPPING_EVERY_MS = 1000
 
-export type StasisRead = { status: 'ready'; dependencies: StasisDependency[] } | { status: 'pending' } | { status: 'failed'; error: string; transient: boolean }
+// `advised`: none where built before a build kept them (an older read's, as last).
+export type StasisReady = { dependencies: StasisDependency[]; advised?: StasisAdvised[] }
+export type StasisRead = { status: 'ready' } & StasisReady | { status: 'pending' } | { status: 'failed'; error: string; transient: boolean }
 // What a file reached as last built at the head of a branch, and of which commit (last).
-export interface StasisBuilt { commit: string; dependencies: StasisDependency[] }
+export type StasisBuilt = { commit: string } & StasisReady
 // `headAt`: when the asker read `commit` as `branch`'s head (last).
 export interface StasisWant { repo: { repoId: number; fullName: string }; token: string; commit: string; config: string; branch?: string; priority: number; headAt?: number }
 
@@ -49,7 +53,7 @@ export interface StasisDependencyReader {
 interface ReaderOptions {
   store: KeptStore<unknown>
   // Builds one, as the deployment's builds are admitted (http.ts stasisReader).
-  build(input: LockfileInput, github: string, token: string, signal: AbortSignal): Promise<StasisReached[]>
+  build(input: LockfileInput, github: string, token: string, signal: AbortSignal): Promise<StasisLockfile>
   // Work going on behind an answer, handed to its owner (http.ts trackBehind).
   behind(work: Promise<unknown>): void
   stopping(): boolean
@@ -70,13 +74,25 @@ const optional = (value: unknown) => value === undefined || typeof value === 'st
 const counts = (value: unknown) => value === undefined || (plainObject(value) && Object.values(value).every(Number.isSafeInteger))
 const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
   && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch']) && counts(one['reason'])) ? value as StasisDependency[] : null
+const ADVISED = new Set(['cargo', 'composer', 'soldeer', 'github'])
+const advisedOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && ADVISED.has(one['ecosystem'] as string) && typeof one['name'] === 'string'
+  && typeof one['version'] === 'string' && optional(one['github']) && counts(one['reason'])) ? value as StasisAdvised[] : null
+// A build as kept: of read 3 on, its versions with `advised`; before, its versions alone.
+function readyOf(value: unknown): StasisReady | null {
+  if (!plainObject(value)) {
+    const dependencies = dependenciesOf(value)
+    return dependencies && { dependencies }
+  }
+  const advised = advisedOf(value['advised']), dependencies = dependenciesOf(value['dependencies'])
+  return dependencies && advised && { dependencies, advised }
+}
 
 export function stasisDependencyReader({ store, build, behind, stopping }: ReaderOptions): StasisDependencyReader {
-  const known: Lru<{ read: StasisRead; until: number }> = lru(500_000, ({ read }) => read.status === 'ready' ? read.dependencies.length + 1 : 1)
+  const known: Lru<{ read: StasisRead; until: number }> = lru(500_000, ({ read }) => read.status === 'ready' ? read.dependencies.length + (read.advised?.length ?? 0) + 1 : 1)
   const hold = (key: string, read: StasisRead, until = Infinity) => { known.set(key, { read, until }); return read }
   const kept = async (key: string) => {
-    const dependencies = dependenciesOf((await store.read(key))?.value)
-    return dependencies && hold(key, { status: 'ready', dependencies })
+    const ready = readyOf((await store.read(key))?.value)
+    return ready && hold(key, { status: 'ready', ...ready })
   }
   // Those waiting, the one asked for longest ago first; the one being built here; and till when none is tried after one found its slot busy.
   const waiting = new Map<string, Job>()
@@ -100,14 +116,14 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
     const watching = setInterval(() => { if (stopping()) stop.abort() }, STOPPING_EVERY_MS)
     watching.unref()
     try {
-      const reached = await build(job.input, job.github, job.token, stop.signal)
+      const { dependencies: reached, advised } = await build(job.input, job.github, job.token, stop.signal)
       const at = Date.now()
-      const dependencies = reached.map(({ files: _files, ...one }) => one)
+      const ready = { dependencies: reached.map(({ files: _files, ...one }) => one), advised }
       // Its files first: where its versions are kept, so are they.
       await store.write(filesKeyOf(job.input.repoId, job.input.commit, job.input.config), reached, at)
-      await store.write(job.key, dependencies, at)
-      hold(job.key, { status: 'ready', dependencies })
-      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at, dependencies)
+      await store.write(job.key, ready, at)
+      hold(job.key, { status: 'ready', ...ready })
+      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at, ready)
     } catch (err) {
       if (stop.signal.aborted) return
       const refused = err instanceof BundleBuildError
@@ -170,23 +186,24 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 // replaces one read later, whichever instance kept it.
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
   return {
-    // `dependencies`, else those built of `commit`.
-    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number, dependencies?: StasisDependency[]) {
+    // `ready`, else as built of `commit`.
+    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number, ready?: StasisReady) {
       if (!branch) return
-      const built = dependencies ?? await read(repoId, commit, config).then(one => one.status === 'ready' ? one.dependencies : null)
-      if (built) await store.write(lastKeyOf(repoId, branch, config), { commit, dependencies: built }, headAt)
+      const built = ready ?? await read(repoId, commit, config).then(({ status, ...one }) => status === 'ready' ? one as StasisReady : null)
+      if (built) await store.write(lastKeyOf(repoId, branch, config), { commit, ...built }, headAt)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
       const kept = (await store.read(lastKeyOf(repoId, branch, config)))?.value
       if (plainObject(kept) && typeof kept['commit'] === 'string') {
-        const dependencies = dependenciesOf(kept['dependencies'])
-        if (dependencies) return { commit: kept['commit'], dependencies }
+        // Kept before `advised` was: its versions alone.
+        const ready = readyOf(kept['advised'] === undefined ? kept['dependencies'] : { dependencies: kept['dependencies'], advised: kept['advised'] })
+        if (ready) return { commit: kept['commit'], ...ready }
       }
       // As kept before, till those lapse: the latest read's still built.
       for (let at = STASIS_DEPENDENCIES_READ; at > 0; at--) {
         const commit = (await store.read(lastKeyOf(repoId, branch, config, at)))?.value
-        const versions = typeof commit === 'string' ? dependenciesOf((await store.read(keyOf(repoId, commit, config, at)))?.value) : null
-        if (versions) return { commit: commit as string, dependencies: versions }
+        const ready = typeof commit === 'string' ? readyOf((await store.read(keyOf(repoId, commit, config, at)))?.value) : null
+        if (ready) return { commit: commit as string, ...ready }
       }
       return null
     },

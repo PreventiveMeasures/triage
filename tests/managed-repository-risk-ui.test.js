@@ -11,6 +11,10 @@ import { templateText } from './_lit.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
 
+// An empty report catalog for the scan to read, its asks counted in `read`.
+const NO_REPORTS = '/api/admin/reports'
+const noReports = (url, read = []) => new URL(String(url), 'https://triage.test').pathname === NO_REPORTS ? (read.push(url), Promise.resolve(Response.json({ reports: [] }))) : null
+
 test('a package’s malware is told from npm’s registry or a mirror alike, but where its integrity differs from npm’s', () => {
   const malware = new Set(['GHSA-2v46-p5h4-248w'])
   const row = (source, risk) => ({ name: 'chalk', version: '5.6.1', source, risk, malware })
@@ -318,6 +322,8 @@ test('a scan the server answers in parts is asked again from where it stopped, w
   ]
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url)
+    if (catalog) return catalog
     asked.push(String(url))
     return Promise.resolve(new Response(parts[asked.length - 1].map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
   })
@@ -371,6 +377,8 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
 
   const asked = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'http://localhost'))
     const part = asked.length === 1 ? [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...keptLines.map(line => ({ ...line, kept: at })), ...keptLines, { type: 'continue' }]
       : [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'risk', name: 'debug', version: '4.4.0', published: null, severity: null, score: 0, findings: [] }, { type: 'done' }]
@@ -866,6 +874,7 @@ test('advisories npm tells whose Dependabot alerts were dismissed are paired wit
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
   page._tab = 'advisories'
+  page._showCrossed = true
   const minimist = { ...lodashAlert('org/a', 2, 'package-lock.json', ['1.2.5']), name: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h', aliases: [], dismissed: { auto: true } }
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }, { id: 2, fullName: 'org/b' }] },
@@ -915,6 +924,34 @@ test('a dismissed alert of an advisory npm tells none of lists none of its own, 
   page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 5, 'package-lock.json', ['4.17.20'])] })
   assert.deepEqual([...page._advisories.values()].map(row => [row.id, [...row.usedIn]]), [['GHSA-35jh-r3h4-6jhm', ['org/b/package-lock.json', 'org/a/package-lock.json']]],
     'listed by the open one, the dismissed one with it; debug\'s still none')
+})
+
+test('an advisory whose alerts are dismissed wherever it is used is hidden, and muted while shown, saying so where none are left', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  const minimist = { ...lodashAlert('org/a', 2, 'package-lock.json', ['1.2.5']), name: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h', aliases: [], dismissed: tolerable }
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }, { id: 2, fullName: 'org/b' }] },
+    ...lockfileOf(1, 'package-lock.json', [locked('lodash', '4.17.20'), locked('minimist', '1.2.5')]),
+    advised('package-lock.json', [lodashAdvisory, minimistAdvisory]),
+    { type: 'dependabot', repo: 1, alerts: [lodashAlert('org/a', 1, 'package-lock.json', ['4.17.20'], { dismissed: tolerable }), minimist] },
+    ...lockfileOf(2, 'package-lock.json', [locked('lodash', '4.17.20')]), { type: 'advisories', repo: 2, path: 'package-lock.json', advisories: [lodashAdvisory] },
+    { type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 5, 'package-lock.json', ['4.17.20'])] },
+  ]) page._apply(line)
+  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
+  let text = templateText(page.render())
+  assert.equal(rowOf(text, 'minimist'), '')
+  assert.match(rowOf(text, 'lodash'), /^class=>/u, 'its alert in org/b open')
+  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false[^]*?Dismissed<span class="n">1<\/span><\/label>/u)
+  page._showCrossed = true
+  text = templateText(page.render())
+  assert.match(rowOf(text, 'minimist'), /^class=is-muted>/u)
+  assert.match(rowOf(text, 'lodash'), /^class=>/u)
+  page._showCrossed = false
+  page._apply({ type: 'dependabot', repo: 2, alerts: [lodashAlert('org/b', 5, 'package-lock.json', ['4.17.20'], { dismissed: tolerable })] })
+  text = templateText(page.render())
+  assert.doesNotMatch(text, /<tr /u)
+  assert.match(text, /<p class="msg">Each is dismissed\.<\/p>/u)
 })
 
 // Risk's choices: two teams by slug, one repository.
@@ -984,11 +1021,36 @@ test('a scope chosen on the page shows at once and opens its page, a team by its
   assert.deepEqual([page._scope, page._target], ['team', 't2'])
   page._pick('repo', '7')
   page._pick('all')
-  assert.deepEqual(events, [{ view: 'manage-repo-risk', riskScope: 'team' }, { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'b2' },
-    { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 7 }, { view: 'manage-repo-risk', riskScope: 'all' }])
+  page._kind = 'stasis-build'
+  page._pick('all')
+  const tab = { riskTab: 'advisories' }
+  assert.deepEqual(events, [{ view: 'manage-repo-risk', riskScope: 'team', ...tab }, { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'b2', ...tab },
+    { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 7, ...tab }, { view: 'manage-repo-risk', riskScope: 'all', ...tab },
+    { view: 'manage-repo-risk', riskScope: 'all', ...tab, riskKind: 'build' }], 'its results kept')
   page._state = 'running'
   page._pick('team', 't1')
-  assert.deepEqual([page._scope, events.length], ['all', 4])
+  assert.deepEqual([page._scope, events.length], ['all', 5])
+})
+
+test('the results tab and kind its address names are shown, the first where none, and those picked told for its address as it names them', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page.team = 'team'
+  const picked = []
+  page.addEventListener('managed-risk-view', event => { picked.push(event.detail) })
+  const shown = riskView => {
+    page.riskView = riskView
+    page.willUpdate(new Map([['riskView', null]]))
+    return [page._tab, page._kind, page._actionKind]
+  }
+  assert.deepEqual(shown({ riskTab: 'packages', riskKind: 'runtime' }), ['packages', 'stasis-runtime', 'all'])
+  assert.deepEqual(shown({ riskTab: 'actions', riskKind: 'steps' }), ['actions', 'stasis-runtime', 'steps'], 'the others\' kind kept')
+  assert.deepEqual(shown({ riskTab: 'advisories', riskKind: 'actions' }), ['advisories', 'actions', 'steps'])
+  assert.deepEqual(shown({}), ['advisories', null, 'steps'])
+  page._pickView({ _kind: 'development' })
+  page._pickView({ _tab: 'actions' })
+  page._pickView({ _tab: 'packages' })
+  assert.deepEqual(picked, [{ riskTab: 'advisories', riskKind: 'dev' }, { riskTab: 'actions', riskKind: 'steps' }, { riskTab: 'packages', riskKind: 'dev' }])
+  assert.deepEqual([page._tab, page._kind], ['packages', 'development'])
 })
 
 // Two repositories: one read, its second lockfile unreadable; one GitHub
@@ -1076,6 +1138,48 @@ test('an advisory\'s id shown as the Actions tab shows one: linking to it in its
   assert.match(lines, /\nAffected: >= 10\.0\.0, < 10\.2\.3 \|\| >= 9\.0\.0, < 9\.0\.7\n/u, 'as text, joined')
   assert.match(lines, /Affected<\/span><div><div class="advisory-tip-line">>= 10\.0\.0, < 10\.2\.3<\/div><div class="advisory-tip-line">>= 9\.0\.0, < 9\.0\.7<\/div><\/div>/u,
     'in its tooltip, a line each')
+})
+
+test('an action\'s advisory upstream stamps of denial of service alone is tagged so, the DoS switch hiding it', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'actions' })
+  const workflow = 'on: push\njobs:\n  a:\n    steps:\n      - uses: other/act@v1\n      - uses: more/act@v1\n'
+  const resolved = (key, findings) => ({ type: 'action', key, repository: { fullName: key.replace(/@.*$/u, ''), private: false }, commit: 'b'.repeat(40), at: 'tag',
+    tags: ['v1.0.0', 'v1'], uses: [], findings })
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+    { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+    { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
+    { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow) },
+    resolved('other/act@v1', [{ id: 'advisory', severity: 'moderate', advisory: 'GHSA-stall', title: 'Stalls', versions: ['v1.0.0'], dosOnly: true }]),
+    resolved('more/act@v1', [{ id: 'advisory', severity: 'high', advisory: 'GHSA-leak', title: 'Leaks', versions: ['v1.0.0'], dosOnly: false }]),
+  ]) page._apply(line)
+  let text = templateText(page.render())
+  assert.match(text, /<\/span>DoS<span\s+class="n">1<\/span><\/label>/u)
+  assert.match(text, /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span>/u)
+  assert.equal(text.match(/class="risk-dos"/gu).length, 1, 'one stamped not, untagged')
+  page._showDos = false
+  text = templateText(page.render())
+  assert.deepEqual([/GHSA-stall/u.test(text), /GHSA-leak/u.test(text)], [false, true])
+})
+
+test('an action\'s advisory is of denial of service alone only where none of the references it is found at says not, in whichever order they come', () => {
+  const workflow = 'on: push\njobs:\n  a:\n    steps:\n      - uses: other/act@v1\n      - uses: other/act@v2\n'
+  const resolved = (key, commit, dosOnly) => ({ type: 'action', key, repository: { fullName: 'other/act', private: false }, commit, at: 'tag', tags: [], uses: [],
+    findings: [{ id: 'advisory', severity: 'moderate', advisory: 'GHSA-stall', title: 'Stalls', versions: ['v1.0.0'], ...dosOnly !== undefined && { dosOnly } }] })
+  const stamped = (...stamps) => {
+    const page = new (customElements.get('managed-admin-repo-risk'))()
+    Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'actions' })
+    for (const line of [
+      { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
+      { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+      { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
+      { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow) },
+      resolved('other/act@v1', 'b'.repeat(40), stamps[0]), resolved('other/act@v2', 'c'.repeat(40), stamps[1]),
+    ]) page._apply(line)
+    return /class="risk-dos"/u.test(templateText(page.render()))
+  }
+  assert.deepEqual([stamped(true, false), stamped(false, true), stamped(undefined, true), stamped(true, undefined)], [false, false, true, true])
 })
 
 test('the advisories of the actions the workflows use listed with npm\'s: apart, and among all, one row of an advisory and an action, where each is used', () => {
@@ -1175,6 +1279,83 @@ test('Stasis is a kind of packages and advisories of its own, before Prod, where
   assert.deepEqual([page._kindShown(), page._packageKindShown()], ['production', 'all'])
 })
 
+test('advisories of what Stasis builds reach of other ecosystems are of All\'s and Stasis\'s kinds, never Prod\'s or Dev\'s, each package where it is had, used in its config', async t => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  Object.assign(page, { _tab: 'advisories', _filter: 'all', _kind: 'all' })
+  // An npm package of a crate's name and version, which no crate's advisory is of.
+  const lines = structuredClone(stasisLines.slice(0, 3))
+  lines[2].packages.push({ name: 'serde', version: '1.0.100', source: 'registry' })
+  for (const line of lines) page._apply(line)
+  const crates = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100', github: 'serde-rs/serde', reason: { 'bundle:build': 1 } },
+    { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0', reason: { bundle: 1 } }]
+  page._apply({ ...stasisLines[3], configs: [{ ...stasisLines[3].configs[0], advised: crates }, stasisLines[3].configs[1]] })
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001', url: 'https://rustsec.org/advisories/RUSTSEC-2024-0001' })
+  const soldeer = advisoryOf('forge-std', ['1.9.0'], { ecosystem: 'soldeer', source: 'repository', id: 'GHSA-forge' })
+  page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0']), advisoryOf('serde', ['1.0.100'], { id: 'GHSA-npm-serde' })] })
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec, soldeer] })
+  assert.deepEqual(toggled(page, 'Which advisories'), ['*All 4', 'Runtime 2', 'Build 1', 'Prod 2', 'Dev 0', 'Actions 0'],
+    'All\'s and the kind of the consumers reaching each, not Prod\'s or Dev\'s; npm\'s serde none of Stasis\'s, which reaches only the crate')
+  page._kind = 'stasis-build'
+  assert.deepEqual(page._advisoryRows().map(row => [row.ecosystem, row.name, [...row.usedIn]]), [['cargo', 'serde', ['org/one/stasis.config.json']]],
+    'used in the config whose build reaches it')
+  page._kind = 'stasis-runtime'
+  assert.deepEqual(page._advisoryRows().map(row => row.name), ['forge-std', 'left-pad'])
+  assert.deepEqual(page._adviseCounts(), { total: 4, malware: 0, needed: 2, dev: 0, other: 2 }, 'neither production\'s nor dev-only')
+  assert.deepEqual(page._metrics().find(metric => metric.label === 'Advisories').bar, [['malware', 0], ['prod', 2], ['dev', 0], ['non-npm', 2]], 'counted apart')
+  page._kind = 'all'
+  const text = templateText(page.render())
+  assert.match(text, /<a class="risk-name risk-package-name" href=https:\/\/crates\.io\/crates\/serde\/1\.0\.100 target="_blank" rel="noopener noreferrer">serde<\/a><span class="risk-ecosystem">crates\.io<\/span>/u,
+    'linked where it is had, its version\'s page, tagged so')
+  assert.match(text, /href=https:\/\/soldeer\.xyz\/project\/forge-std[^]*?>Soldeer<\/span>/u)
+  assert.match(text, /href=https:\/\/github\.com\/org\/one\/blob\/a{40}\/stasis\.config\.json[^]*?org\/one\/stasis\.config\.json/u, 'its config linked on GitHub')
+  // Malware of a crate marks no npm package of its name and version.
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [{ ...rustsec, malware: true }] })
+  assert.equal([...page._packages.values()].find(row => row.name === 'serde').malware, undefined)
+  assert.deepEqual(toggled(page, 'Which advisories'), ['*All 3', 'Runtime 2', 'Build 1', 'Prod 3', 'Dev 1', 'Actions 0'], 'but is of every kind, as npm\'s')
+  // Why not, where they couldn't be had.
+  page._apply({ type: 'advisories', repo: 1, path: 'stasis.config.json', error: 'upstream-timeout', detail: 'No answer within 30 s' })
+  assert.match(templateText(page.render()), /Advisories couldn’t be had for <span[^]*?>org\/one\/stasis\.config\.json<\/span>\./u)
+  // Told anew by a poll as its build is made: what it reaches then, its advisories with it.
+  page._apply({ ...stasisLines[3], configs: [{ path: 'stasis.config.json', pending: true }] })
+  assert.equal(page._advisoryKinds().all.filter(row => row.ecosystem === 'cargo').length, 0, 'a config told anew forgets the advisories told of it before')
+  let connected = true
+  Object.defineProperty(page, 'isConnected', { get: () => connected })
+  t.after(() => { connected = false; page._stopAsking() })
+  t.mock.method(globalThis, 'fetch', url => noReports(url) ?? Promise.resolve(Response.json({ configs: [{ path: 'stasis.config.json', dependencies: [], advised: crates }],
+    advisories: [{ path: 'stasis.config.json', advisories: [rustsec] }] })))
+  page._asking = { timer: null, controller: new AbortController() }
+  await page._pollStasis()
+  assert.deepEqual(page._advisoryKinds().all.filter(row => row.ecosystem === 'cargo').map(row => row.name), ['serde'], 'told with the build made')
+})
+
+test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advisories as it moves on, fails or is archived', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._state = 'done'
+  const crate = { ecosystem: 'cargo', name: 'serde', version: '1.0.100' }
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001' })
+  const linesAt = commit => [{ type: 'repo', id: 1, commit, lockfiles: [] }, { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [], advised: [crate] }] },
+    { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec] }]
+  const shown = () => page._advisoryKinds().all.map(row => row.id)
+  for (const ending of [{ type: 'repo', id: 1, commit: 'b'.repeat(40), lockfiles: [] }, { type: 'repo', id: 1, error: 'github-unreachable' }, { type: 'repo', id: 1, archived: true }]) {
+    page._reset()
+    for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, ...linesAt('a'.repeat(40))]) page._apply(line)
+    assert.deepEqual(shown(), ['RUSTSEC-2024-0001'])
+    page._apply(ending)
+    assert.deepEqual(shown(), [], JSON.stringify(ending))
+  }
+})
+
+test('a repository of no lockfile nor workflow, a Rust project\'s, shows its configs\' advisories', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  const rustsec = advisoryOf('serde', ['1.0.100'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001' })
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [], advised: [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100' }] }] },
+    { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [rustsec] }]) page._apply(line)
+  assert.match(templateText(page.render()), /RUSTSEC-2024-0001[^]*?org\/rust\/stasis\.config\.json/u)
+})
+
 test('Stasis is split where some versions only its builds\' own steps reach and others more: Runtime\'s those reached beyond them, Build\'s those they reach; each kind by its mark', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
@@ -1219,6 +1400,32 @@ test('Stasis is split where some versions only its builds\' own steps reach and 
   assert.deepEqual(stasisTabs(), ['Runtime 1', 'Tool 1', 'Test 2'])
 })
 
+test('a Stasis kind tells a version used where its builds install it from, though that lockfile\'s advisories failed or it locks another now, never where none does', () => {
+  // org/one's build installs left-pad 1.3.0 from its lockfiles, its own locking `own`, its advisories failed; org/two and org/three lock 1.3.0, building nothing.
+  const scanned = own => {
+    const page = new (customElements.get('managed-admin-repo-risk'))()
+    Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis', _filter: 'all' })
+    const others = [2, 3].flatMap(repo => [...lockfileOf(repo, 'package-lock.json', [locked('left-pad', '1.3.0')]),
+      { type: 'advisories', repo, path: 'package-lock.json', advisories: [advisoryOf('left-pad', ['1.3.0'])] }])
+    for (const line of [{ type: 'repos', repos: ['one', 'two', 'three'].map((name, at) => ({ id: at + 1, fullName: `org/${name}` })) },
+      ...lockfileOf(1, 'package-lock.json', [locked('left-pad', own)]), advised('package-lock.json', 'audit-failed'), ...others,
+      { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', lockfiles: ['package-lock.json', 'tools/package-lock.json'], dependencies: [{ name: 'left-pad', version: '1.3.0' }] }] },
+    ]) page._apply(line)
+    return page
+  }
+  const usedIn = page => page._advisoryRows().map(row => [row.name, [...row.usedIn]])
+  let page = scanned('1.3.0')
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/one/package-lock.json']]], 'the one of its lockfiles locking it')
+  page._kind = 'all'
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/two/package-lock.json', 'org/three/package-lock.json']]], 'as npm tells it')
+  page = scanned('1.2.0')
+  assert.deepEqual(usedIn(page), [['left-pad', ['org/one/package-lock.json', 'org/one/tools/package-lock.json']]], 'as its build, the last made, installed it')
+  page._tab = 'packages'
+  const row = templateText(page.render()).split('<tr').find(each => each.includes('>left-pad<') && each.includes('1.3.0'))
+  assert.deepEqual([...row.matchAll(/class="risk-clip risk-used-in" data-tooltip=([^\s]+)/gu)].map(([, at]) => at), ['org/one/package-lock.json', 'org/one/tools/package-lock.json'],
+    'a package alike')
+})
+
 test('the kind picked of advisories or packages is kept for the other, but where it has none such: Actions\' packages, or Stasis\'s where none is told; each tab\'s own till one is picked', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
@@ -1239,6 +1446,17 @@ test('the kind picked of advisories or packages is kept for the other, but where
   assert.equal(pressed('Which advisories'), 'Actions', 'kept as picked')
   page._kind = 'stasis'
   assert.equal(pressed('Which advisories'), 'Prod', 'Stasis\'s, where none is told')
+})
+
+test('a stasis.config.json on its tab counts every package its build reaches, of npm and of other ecosystems, made or as last made', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _filesOpen: true, _files: 'stasis' })
+  const reached = { dependencies: [{ name: 'left-pad', version: '1.3.0' }], advised: [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100' }, { ecosystem: 'cargo', name: 'paste', version: '1.0.15' }] }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', ...reached }, { path: 'b/stasis.config.json', pending: true, lastBuilt: 'b'.repeat(40), ...reached }] }]) page._apply(line)
+  const shown = filesShown(page)
+  assert.match(shown, />stasis\.config\.json<\/a><span class="risk-lockfile-meta">3 packages</u)
+  assert.match(shown, />b\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">[^]*?>3 packages as at b{7}</u)
 })
 
 test('a scan\'s stasis.config.json files are on a tab of their own before its lockfiles\', where there are some, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
@@ -1338,13 +1556,12 @@ test('Stasis\'s rows and Prod\'s tell the lockfiles of their kind alone: beside 
   // One naming its lockfiles: those, though another is beside it.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
   assert.deepEqual(page._advisoryRows().map(row => [...row.usedIn]), [['org/one/package-lock.json']], 'the lockfile it names')
-  // Told of a lockfile locking none of it: Stasis's all the same, the lockfile but a note of where.
+  // Told of a lockfile locking none of it: Stasis's all the same, where it builds from, never another repository's.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'apps/web/stasis.config.json', lockfiles: ['nope/package-lock.json'], dependencies: [{ name: 'ms', version: '2.0.0' }] }] })
-  assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/package-lock.json', 'org/two/package-lock.json']]],
-    'never missed: each lockfile locking it')
+  assert.deepEqual(page._advisoryRows().map(row => [row.id, [...row.versions], [...row.usedIn]]), [['GHSA-ms', ['2.0.0'], ['org/one/nope/package-lock.json']]])
   Object.assign(page, { _tab: 'packages', _kind: 'stasis' })
-  assert.deepEqual(usedIn().toSorted(), ['org/one/apps/web/package-lock.json', 'org/one/docs/package-lock.json', 'org/one/package-lock.json', 'org/two/package-lock.json'],
-    'a package alike')
+  assert.deepEqual(usedIn(), [], 'a package alike')
+  assert.match(templateText(page.render()), /data-tooltip=org\/one\/nope\/package-lock\.json/u)
   // Runtime's and Build's each by its own configs': ms at run time in org/one, by a build step alone in org/two.
   page._apply({ type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { bundle: 1 } }] }] })
   page._apply({ type: 'stasis', repo: 2, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'ms', version: '2.0.0', reason: { 'bundle:metro:build': 1 } }] }] })
@@ -1363,9 +1580,11 @@ test('a repository\'s Risk tab is an admin\'s alone, as the server scans one rep
 })
 
 test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; saying so where it may not', async t => {
-  const asked = []
+  const asked = [], read = []
   let status = 200
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url, read)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'https://triage.test'))
     if (status !== 200) return Promise.resolve(Response.json({ error: 'forbidden' }, { status }))
     return Promise.resolve(new Response([{ type: 'repos', repos: [{ id: 7, fullName: 'org/one' }] }, { type: 'done' }].map(line => JSON.stringify(line)).join('\n') + '\n',
@@ -1386,6 +1605,7 @@ test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s na
   while (page._state === 'running') await new Promise(resolve => { setTimeout(resolve, 1) })
   assert.equal(page._state, 'done')
   assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('repo'), url.searchParams.has('team')]), [['/api/admin/repositories/risk', '7', false]], 'its own, its teams never read')
+  assert.equal(read.length, 1, 'the reports of what it lists read once')
   // Another repository: scanned afresh; one it may not scan, said so.
   status = 403
   page.repo = 8
@@ -1397,8 +1617,10 @@ test('a repository\'s Risk tab scans it alone, as it shows: neither Manage\'s na
 })
 
 test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s navigation nor a scope to choose, nor teams read; another team stops the scan and scans afresh', async t => {
-  const asked = []
+  const asked = [], read = []
   t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url, read)
+    if (catalog) return catalog
     asked.push(new URL(String(url), 'https://triage.test'))
     if (!String(url).includes('/api/admin/repositories/risk?')) return Promise.resolve(Response.json(stasisLines[3]))
     return Promise.resolve(new Response([...stasisLines, { type: 'done' }].map(line => JSON.stringify(line)).join('\n') + '\n', { headers: { 'content-type': 'application/x-ndjson' } }))
@@ -1431,6 +1653,7 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page._stopAsking()
   assert.equal(page._state, 'done')
   assert.deepEqual(asked.map(url => [url.pathname, url.searchParams.get('team'), url.searchParams.has('repo')]), [['/api/admin/repositories/risk', 't1', false]], 'its team\'s, its teams never read')
+  assert.equal(read.length, 1, 'the reports of its repositories read once')
   page.updated(new Map())
   await Promise.resolve()
   assert.equal(asked.length, 1, 'not again once done')

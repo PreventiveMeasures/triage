@@ -37,7 +37,8 @@ The private key stays on the server, so the proxy sees only public keys and ciph
 The server rejects altered bodies, bodies sealed for another session, and content over the upload limit once decompressed.
 Unsealed uploads are still accepted, so scripts keep working.
 This protects against a proxy that observes traffic, not one that alters the page's JavaScript or swaps the public key.
-Downloads and JSON requests, such as triage and comments, are not sealed.
+GitHub issue drafts are sealed the same way: they often quote code and reproductions, which a web application firewall in front of the server, such as Cloudflare's, can take for an attack and block.
+Downloads and other JSON requests, such as triage and comments, are not sealed.
 
 ## Repositories and aliases
 
@@ -92,6 +93,10 @@ The sidebar opens a team collapsed to its finding count when its workspace has a
 Other teams open expanded, and the sidebar follows publication, grant, scope and link changes live.
 The server works this classification out as it builds the team's workspace and stores it in `managed_team_app_summary`. It is keyed by a hash of the catalog's content key, which covers the published reports and their content, and the reader's role, dependency and security permissions, scopes and links. Readers with the same access share a stored classification; any other change of access is a new key, as is a new deployment. The workspace is read with each report's catalog key, and a classification is stored only when those keys are the catalog's: one whose reports or access changed after its catalog was read is left unclassified, for a later catalog to ask again. A new server instance answers `/api/teams` from that table instead of building each team's workspace, and maintenance removes classifications stored more than 30 days ago.
 
+A team's sidebar entry, Reports tab and report counts leave out a report of `"type": "dependencies"` that shows its reader no findings, whose `dependencies` rows serve only [Risk](./bundles.md#reports).
+**Manage → Reports** still lists it, and its link still opens it.
+For this, the catalog sends each published report's own `type` beside its count of findings, out of the same stored summary.
+
 ## Opening on Confirmed
 
 A view opens on Confirmed only when Confirmed would hide no finding that the opening confidence range shows; otherwise it opens on the range.
@@ -119,6 +124,10 @@ Links files (`*.link.json`) group finding IDs that are the same issue.
 Only admins import them, in **Manage → Deduplication** or through the report upload endpoint.
 They are installation-wide, with no repository or team, and are enabled or disabled instead of published.
 They need `MANAGED_STORAGE_ENCRYPTION_KEY`; see [deduplication reports](../server-managed/STORAGE-ENCRYPTION.md#deduplication-reports).
+Findings on one advisory, on one repository and directory, are linked so too, without a links file: two advisories are one where they share a GHSA or an `id`, of the same package of the same ecosystem, in either shape a finding gives one (`{ ghsa, url, package, … }`, an npm package's, or @preventive/upstream's `{ ecosystem, name, id, ghsa, … }`).
+A finding a report's `dependencies` row names (`finding`) is on that row's `advisory` too, where the row is ([repository risk](./bundles.md#reports)).
+A finding, or a row, is where its own `"repo": { "github", "directory" }` says, else where its report is: a `directory` alone is in the report's repository, and a `github` alone is at the report's directory where it is the report's repository, else at its root.
+A `repo` naming the advised package's own repository (`lodash/lodash` for `lodash`) is the dependency's, and is read as none, as is one the server removes before the reader is sent the finding: a finding on an advisory of its own npm package keeps a `repo` only where it is one of the instance's or the team's repositories.
 A security classification spreads across whole rows and enabled links before dependency filtering.
 Responses list only groups of at least two findings the reader can see.
 Hidden or absent findings can still connect visible ones, but their IDs are never disclosed.
@@ -209,8 +218,9 @@ See [GitHub's permission model](https://docs.github.com/en/apps/creating-github-
 The server creates an issue only for a finding visible in the current team, in a repository assigned to that team where the app is installed.
 The repository must be the finding's own, or the report's assignment when the finding names none.
 Other repositories, public workspace links and local mode open GitHub's prefilled new-issue form instead.
-Issues get the label `deepview`, `security` for security findings, `dependencies` for findings on an advisory (whose issues open on its link, `Advisory: https://github.com/advisories/GHSA-…`), and the comma-separated labels in `GITHUB_NEW_ISSUE_LABELS` (optional).
+Issues get the label `deepview`, `security` for security findings, `dependencies` for findings on an advisory (whose issues open on its link, `Advisory: https://github.com/advisories/GHSA-…`), `DoS` for findings of denial of service alone (`dosOnly`), and the comma-separated labels in `GITHUB_NEW_ISSUE_LABELS` (optional).
 Labels the repository lacks are left out, and labels are never created.
+GitHub matches label names whatever their case, and the issue takes the repository's spelling, `dos` for `DoS`.
 A repository without `dependencies` gets `deps` in its place, where it has one.
 GitHub's prefilled form, which cannot tell which the repository has, is handed both.
 The issue dialog shows the labels it proposes as tags, each checked: one unchecked is left off the issue, and off the prefilled form the dialog opens.

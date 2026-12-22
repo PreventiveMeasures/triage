@@ -106,7 +106,10 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
       if (label.status === 401) return { mode: 'authorize' as const, authorizationPath: ISSUE_LOGIN_PATH, labels, recheck }
       if (label.status === 404) { missing.add(name.toLowerCase()); continue }
       if (!label.ok) throw new IssueError(502, 'github-unavailable')
-      existingLabels.push(name)
+      // GitHub finds a label whatever the case asked for: set it as the
+      // repository spells it (`dos` for `DoS`).
+      const found = await label.json().catch(() => null) as { name?: unknown } | null
+      existingLabels.push(typeof found?.name === 'string' && found.name.toLowerCase() === name.toLowerCase() ? found.name : name)
       break
     }
   }

@@ -143,7 +143,8 @@ test('report and bundle lists have no Files button, which a report keeps', () =>
 
 test('a team names its linked repositories, with their paths, reports and bundles, opening code where the reader may browse it', () => {
   const team = { id: 'a', name: 'First',
-    repos: [{ repoId: 2, fullName: 'o/api', path: 'packages/a' }, { repoId: 2, fullName: 'o/api', path: 'packages/b' }, { repoId: 1, fullName: 'o/web', path: null }, { repoId: 3, fullName: 'o/empty', path: null }],
+    repos: [{ repoId: 2, fullName: 'o/api', path: 'packages/a' }, { repoId: 2, fullName: 'o/api', path: 'packages/b', lastCommit: { sha: 'b'.repeat(40) } },
+      { repoId: 1, fullName: 'o/web', path: null }, { repoId: 3, fullName: 'o/empty', path: null, lastCommit: null }],
     reports: [{ id: 'r1', filename: 'a.json', repoFullName: 'o/api' }, { id: 'r2', filename: 'b.json', repoFullName: 'o/api', visible: false },
       { id: 'links', filename: 'links.json', analyzer: 'links', repoFullName: 'o/web' }, { id: 'r3', filename: 'c.json', repoFullName: 'o/elsewhere' }],
     bundles: [{ id: 'b1', filename: 'web.stasis', repoId: 1, repoFullName: 'o/web' }] }
@@ -152,10 +153,16 @@ test('a team names its linked repositories, with their paths, reports and bundle
   assert.deepEqual(context.repositories.map(r => [r.name, r.paths, r.reports, r.bundles, r.available]), [
     ['o/api', ['packages/a', 'packages/b'], 2, 0, true], ['o/web', [], 0, 1, true], ['o/empty', [], 0, 0, true],
   ])
+  // The last commits the catalog came with, by path, for the rows to show at once.
+  assert.deepEqual(context.repositories.map(r => r.told), [{ 'packages/b': { sha: 'b'.repeat(40) } }, {}, { '': null }])
   const list = text(renderWorkspaceContent(context, 'repositories'))
   assert.match(list, /data-workspace-repository=2[\s\S]*data-repository-path=>[\s\S]*o\/api[\s\S]*packages\/a, packages\/b[\s\S]*2 reports/u)
   assert.match(list, /data-workspace-repository=1\s+data-repository-name=o\/web data-repository-path=>/u)
   assert.match(list, /1 bundle</u)
+  // Each one's last commit in a column of its own, past its name and paths, within the team's paths,
+  // read for a reader who may read its code.
+  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b \.told=\[object Object\] \.toldWeeks=\[object Object\]><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
+  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths= \.told=\[object Object\] \.toldWeeks=\[object Object\]><\/repository-last-commit>/u)
   // Any team member opens them: the server reads only what their grants
   // reach and their own GitHub account may read.
   for (const role of ['view', 'triage', 'admin']) {
@@ -164,6 +171,7 @@ test('a team names its linked repositories, with their paths, reports and bundle
   for (const role of ['none', null]) {
     const shown = text(renderWorkspaceContent(read(role), 'repositories'))
     assert.doesNotMatch(shown, /data-workspace-repository|<button type="button" class="workspace-content-row"/u, `${role}: listed, not opened`)
+    assert.doesNotMatch(shown, /repository-last-commit/u, `${role}: no last commit read`)
     assert.match(shown, /o\/empty/u)
   }
   assert.deepEqual(read('view').repositories.map(r => r.available), [true, true, true])
@@ -206,15 +214,17 @@ test("a team's header is its title, its findings' bar and its tabs, each countin
 
 test("a team's Risk tab is its managers' and admins' alone, last, scanning the team as Manage's Risk does, one page a team and reader", () => {
   const team = { id: 'a', name: 'A', reports: [], bundles: [], repos: [{ repoId: 1, fullName: 'o/a', path: null }] }
-  const read = (session, teams = [team]) => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: teams, managedSession: session }, [])
+  const riskView = { riskTab: 'packages' }
+  const read = (session, teams = [team]) => workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: teams, managedSession: session, riskView }, [])
   for (const role of ['admin', 'manage']) {
     const context = read({ id: 's', role })
     assert.equal(context.risk, JSON.stringify(['a', 's', role]), role)
+    assert.equal(context.riskView, riskView, `${role}: the results its address names`)
     assert.match(text(teamHeaderTemplate(context, 'findings')), /data-action=workspace-repositories>Repositories<span class="n">1<\/span><\/button><button[^>]*aria-selected=false\s+data-action=workspace-risk>Risk<\/button><\/div>/u,
       `${role}: last, counting none`)
     const shown = text(renderWorkspaceContent(context, 'risk'))
     assert.match(shown, /<bundle-slide-header[^]*aria-selected=true\s+data-action=workspace-risk>Risk</u, `${role}: under the team's header`)
-    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a\s+\.installTooltips=root => installShadowTooltipListener\(root[^]*?><\/managed-admin-repo-risk>/u, `${role}: its tooltips wired`)
+    assert.match(shown, /<managed-admin-repo-risk class="team-risk" \.team=a \.riskView=\[object Object\]\s+\.installTooltips=root => installShadowTooltipListener\(root[^]*?><\/managed-admin-repo-risk>/u, `${role}: its tooltips wired`)
   }
   for (const session of [{ id: 's', role: 'triage' }, { id: 's', role: 'view' }, { id: 's', role: 'admin', publicShare: true }, null]) {
     const context = read(session)
@@ -261,6 +271,19 @@ test('team reports include hidden individual previews from the current accessibl
   assert.doesNotMatch(list, /foreign.json/u)
   assert.match(text(workspaceContentButton(context, 'reports', 'workspace-reports')), /aria-pressed=true/u)
   assert.match(text(workspaceContentButton(context, 'reports', 'findings')), /aria-pressed=false/u)
+})
+
+test("a team's Reports tab lists no dependencies report showing its reader no findings, nor counts it or its repository", () => {
+  const team = { id: 'a', name: 'A', repos: [{ repoId: 1, fullName: 'o/r', path: null }], reports: [
+    { id: 'advised', filename: 'deps.json', type: 'dependencies', findings: 0, repoFullName: 'o/r' },
+    { id: 'reached', filename: 'deps-reached.json', type: 'dependencies', findings: 2, repoFullName: 'o/r' },
+    { id: 'blank', filename: 'blank.json', findings: 0, repoFullName: 'o/r' },
+  ] }
+  const context = workspaceContent({ currentWorkspace: 'managed-team:a', currentManagedTeam: 'a', managedTeams: [team] }, [])
+  assert.deepEqual(context.reports.map(report => report.managedId), ['reached', 'blank'])
+  assert.deepEqual(context.repositories.map(repository => repository.reports), [2])
+  assert.doesNotMatch(text(renderWorkspaceContent(context, 'reports')), /deps\.json/u)
+  assert.match(text(teamHeaderTemplate(context, 'workspace-reports')), /data-action=workspace-reports>Reports<span class="n">2</u)
 })
 
 test("a team's triage loads under its header, Findings selected, as its findings will show it; a report's shows the status alone", () => {

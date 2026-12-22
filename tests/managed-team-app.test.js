@@ -223,6 +223,21 @@ test('restricted readers do not see reports their permissions leave empty; unres
   assert.deepEqual(shared.body.team.reports.map(entry => entry.id).toSorted(), ['app-report', 'dependency'], 'a restricted public link lists the same')
 })
 
+test('the team catalog names each published report\'s own type, as stored for every instance', async t => {
+  const h = await fixture(t)
+  const minimist = { ecosystem: 'npm', name: 'minimist', source: 'osv', id: 'GHSA-xvch-5gv4-984h' }
+  await h.seed('advised', 'app', { source: 'deepview', type: 'dependencies', findings: [],
+    dependencies: [{ advisory: minimist, reachable: false, triggerable: false, significant: false, verdict: 'Nothing imports it.' }] })
+  await h.seed('reached', 'app', { source: 'deepview', type: 'dependencies', findings: [{ id: 'reached', severity: 'high', file: 'node_modules/minimist/index.js', advisory: minimist }] })
+  const listed = async server => (await server.request('/api/teams')).body.teams.find(team => team.id === 'app').reports
+    .map(entry => [entry.id, entry.type, entry.findings]).toSorted(([a], [b]) => a.localeCompare(b))
+  const expected = [['advised', 'dependencies', 0], ['app-report', undefined, 2], ['reached', 'dependencies', 1]]
+  assert.deepEqual(await listed(h), expected, 'a dependencies report with no findings stays in the catalog, its rows Risk\'s')
+  h.reads.length = 0
+  assert.deepEqual(await listed(h.instance()), expected)
+  assert.deepEqual(h.reads, [], 'read of the stored summary')
+})
+
 test('unavailable reports leave a team unclassified until a later catalog read succeeds', async t => {
   const h = await fixture(t)
   t.mock.method(console, 'warn', () => {})
@@ -253,6 +268,17 @@ test('the client keeps only well-formed App classifications from the catalog', a
   assert.deepEqual(kept.slice(0, 6), [{ appMode: true, appFindings: 3 }, { appMode: false }, { appMode: false, appReports: 0, findings: 4 }, { appMode: false, appReports: 2 },
     { appMode: false }, { appMode: false }], 'malformed counts are dropped, leaving the team expanded')
   assert.ok(kept.slice(6).every(value => value === undefined), 'malformed or missing classifications leave the team expanded')
+})
+
+test('the client keeps a catalog report\'s type only where it is a string', async t => {
+  const { probeTeams } = await import('../client/managed/session.js')
+  const sent = ['dependencies', 'security', 7, null, undefined]
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({
+    teams: [{ id: 'team', name: 'Team', bundles: [], reports: sent.map((type, i) => ({ id: `report-${i}`, filename: `${i}.json`, findings: 0, type })) }],
+  })))
+  const [team] = await probeTeams()
+  assert.deepEqual(team.reports.map(entry => entry.type), ['dependencies', 'security', undefined, undefined, undefined])
+  assert.ok(team.reports.every(entry => entry.findings === 0))
 })
 
 test('the team catalog counts each published report\'s findings, and names its bundle where that is one of its team\'s', async t => {

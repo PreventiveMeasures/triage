@@ -1,6 +1,7 @@
 // HTTP router for the managed auth server. There is no api/sync here: a managed
 // server doesn't speak the e2e sync protocol yet.
 import { mergeLinkGroups } from './link-reports.ts'
+import { advisoryLinker } from '../common/advisory-links.js'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
@@ -9,10 +10,10 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
   reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
-  scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
+  scanReadStore, stasisDependencyStore, teamDependencyStore, toldRepositoryStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
-import { ADVISORIES_TIMEOUT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
+import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
 import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
@@ -33,7 +34,7 @@ import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundle
 import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
 import type { ManagedConfig } from './config.ts'
 import type { AdminTeam, BundleBuildConditions, BundleInput, BundleProvenance, BundleReuse, BundleUploader, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo,
-  StoredUser, TriageEventRow } from './db.ts'
+  StoredUser, TeamRepoLink, TriageEventRow } from './db.ts'
 import type { OriginGate } from '../server-common/origin.ts'
 import { isRole, roleAtLeast } from '../common/managed/roles.ts'
 import { VISIBILITY_PERMISSIONS, parseTeamUserPermissions } from '../common/managed/permissions.ts'
@@ -61,9 +62,10 @@ import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
-import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines } from './repository-risk.ts'
+import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
-import { type RiskStasisRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type RiskStasisRead, type StasisConfigRow, advisedOf, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type Audit, auditAdvised } from './repository-risk-audit.ts'
 import { isNpmLegacy, isYarnBerry } from './locked-packages.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
@@ -87,6 +89,7 @@ import { ISSUE_LOGIN_PATH, isIssueOAuthCallback, issueLoginRedirect, issueOAuthC
 import { LINK_LOGIN_PATH, isLinkOAuthCallback, linkLoginRedirect, linkOAuthCallback } from './github-link-oauth.ts'
 import type { ProfileChoice } from './github-links.ts'
 import { withAppUsers, withLineUsers } from './github-users.ts'
+import { COMMIT_WEEKS, type CommitWeeks, commitWeeks } from './commit-weeks.ts'
 import { isBlobId } from './object-storage.ts'
 import { attachmentDisposition, openLines, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
 import { triageWireEntry } from './triage-response.ts'
@@ -107,7 +110,7 @@ import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, re
 import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree } from './repository-changes.ts'
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
-  repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryRefTips } from './repository-history.ts'
+  repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
 import { type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
 import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, repositoryAgents } from './repository-agents.ts'
 import { DEPENDENCIES_LABEL, ISSUES_CURSOR, ISSUES_READ_VERSION, OPEN_PULLS_READ, OPEN_PULLS_SIZES, repositoryIssues, repositoryItem, repositoryLabel, repositoryOpenPulls } from './repository-issues.ts'
@@ -163,6 +166,8 @@ const REPO_REFS_PATH = '/api/admin/repositories/refs'
 const REPO_CONTENTS_PATH = '/api/admin/repositories/contents'
 const REPO_CODE_PATH = '/api/admin/repositories/code'
 const REPO_HISTORY_PATH = '/api/admin/repositories/history'
+const REPO_LAST_COMMIT_PATH = '/api/admin/repositories/last-commit'
+const REPO_COMMIT_WEEKS_PATH = '/api/admin/repositories/commit-weeks'
 const REPO_CHANGES_PATH = '/api/admin/repositories/changes'
 const REPO_TREE_PATH = '/api/admin/repositories/tree'
 const REPO_ISSUES_PATH = '/api/admin/repositories/issues'
@@ -295,7 +300,7 @@ async function handleWorkspaceIssue(req: IncomingMessage, res: ServerResponse, d
   if (!roleAtLeast(s.user.role, 'view')) { sendJson(res, 403, { error: 'forbidden' }); return }
   let body: unknown = Object.fromEntries(query)
   if (req.method === 'POST') {
-    try { body = await readJsonBody(req, MAX_ISSUE_BODY_BYTES) }
+    try { body = await readSealableJsonBody(req, s.session, MAX_ISSUE_BODY_BYTES) }
     catch { sendJson(res, 400, { error: 'bad-body' }); return }
   }
   const context = parseIssueContext(body)
@@ -485,10 +490,19 @@ async function readUploadBody(req: IncomingMessage, res: ServerResponse, deps: M
   }
 }
 
-// Created on first use. Only this session's server-side private key opens what is sealed to it.
+// A JSON body sealed as uploads are (issue drafts); unsealed ones are still accepted.
+async function readSealableJsonBody(req: IncomingMessage, session: ManagedSession, maxBytes: number): Promise<unknown> {
+  const sealed = req.headers[UPLOAD_SEAL_HEADER] !== undefined
+  const bytes = await readBodyBytes(req, sealed ? maxSealedBytes(maxBytes) : maxBytes)
+  return JSON.parse((sealed ? await openSessionUpload(session.uploadKey, bytes, maxBytes) : bytes).toString('utf8') || 'null')
+}
+
+// Created on first use. Only this session's server-side private key opens what
+// is sealed to it. Any workspace user's: issue drafts, which need only view,
+// are sealed too, while each upload route still checks its own role.
 async function handleUploadKey(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined): Promise<void> {
   if (req.method !== 'GET') { send405(res, 'GET'); return }
-  const s = await readManageSession(res, deps, cookie, { handed: true })
+  const s = await readWorkspaceSession(res, deps, cookie, { handed: true })
   if (!s) return
   const key = s.session.uploadKey ?? await deps.db.ensureSessionUploadKey(s.session.id, newUploadKey())
   if (!key) { sendJson(res, 401, { error: 'unauthenticated' }); return }
@@ -1795,6 +1809,90 @@ async function handleRepositoryHistory(res: ServerResponse, deps: ManagedHttpDep
   }
 }
 
+// Part of a last commit's kept key, so those kept under other rules are read again.
+const LAST_COMMIT_READ = 1
+
+// A team's Repositories tab's row: the default branch's latest commit within
+// `path`, as kept (keptAnswer), at once, and read again behind one gone stale.
+// `fresh` reads it now (`kept` false), for the row to show the kept one first
+// and then the latest. Its author's account is told as the app's user or agent
+// it is (`users`), as the Commits tab's are.
+async function handleRepositoryLastCommit(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const fresh = query.get('fresh') === 'true'
+  await readForReplay(res, deps, cookie, query, async (fullName, token, repoId, path) => {
+    const read = await keptAnswer(deps, `${repoId}\0last-commit\0${LAST_COMMIT_READ}\0${path}`, async () => ({ commit: await repositoryLastCommit(fullName, token, '', path) }),
+      undefined, fresh, token ? stampOf(deps, repoId, fullName, token) : null)
+    const commit = read.value.commit
+    return withAppUsers(deps.db, { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName,
+      authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, committedAt: commit.committedAt } })
+  }, toldReader(deps, TOLD_COMMIT, body => ({ commit: (body as ToldLastCommit).commit })))
+}
+
+const COMMIT_WEEKS_READ = 1
+
+async function handleRepositoryCommitWeeks(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const fresh = query.get('fresh') === 'true'
+  await readForReplay(res, deps, cookie, query, async (fullName, token, repoId, path) => {
+    // GitHub answers GraphQL only with a credential.
+    if (!token) return { path, kept: false, at: Date.now(), weeks: null }
+    // The week in the stamp: a new week shifts every count even where nothing was pushed.
+    const read = await keptAnswer(deps, `${repoId}\0commit-weeks\0${COMMIT_WEEKS_READ}\0${path}`, async () => ({ weeks: await commitWeeks(fullName, token, path) }),
+      undefined, fresh, stampOf(deps, repoId, fullName, token, `\0${pulseSince(COMMIT_WEEKS, Date.now())}`))
+    return { path, kept: read.kept, at: read.at, weeks: read.value.weeks }
+  }, toldReader(deps, TOLD_WEEKS, body => ({ weeks: (body as ToldWeeks).weeks })))
+}
+
+type LastCommit = { sha: string; subject: string; authorName: string | null; authorLogin: string | null; authorId: number | null; committedAt: number | null }
+type ToldLastCommit = { commit: LastCommit | null }
+type ToldWeeks = { weeks: CommitWeeks | null }
+// An unchanged value is rewritten once a day, not on every read, to outlive the store's expiry.
+const TOLD_RENEWED_MS = 24 * 60 * 60_000
+const TOLD_COMMIT = '', TOLD_WEEKS = '\0weeks'
+const toldKey = (userId: string, repoId: number, path: string, kind: string) => `${userId}\0${repoId}\0${path}${kind}`
+
+// Kept per reader, not per repository: a reader sees only what GitHub let them read.
+function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) => object): ReplayTold {
+  const store = toldRepositoryStore<object>(deps.db, deps.config.debug)
+  return {
+    async sent(userId, repoId, path, body) {
+      const key = toldKey(userId, repoId, path, kind), value = told(body)
+      const was = await store.read(key)
+      if (was && Date.now() - was.at < TOLD_RENEWED_MS && JSON.stringify(was.value) === JSON.stringify(value)) return
+      await store.write(key, value, Date.now())
+    },
+    refused: (userId, repoId, path) => store.remove(toldKey(userId, repoId, path, kind)),
+  }
+}
+
+const validWeeks = (weeks: CommitWeeks | null | undefined) => weeks === null || (Number.isSafeInteger(weeks?.since) && Array.isArray(weeks?.counts)
+  && weeks.counts.length === COMMIT_WEEKS && weeks.counts.every(count => Number.isSafeInteger(count) && count >= 0))
+
+// Awaited before the catalog's final access check, as bundleCommits is. One read for both kinds.
+async function toldRows(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
+  const keyOf = (repo: TeamRepoLink, kind: string) => toldKey(userId, repo.repoId, repo.path ?? '', kind)
+  const keys = [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)])))]
+  const kept = keys.length > 0 ? await toldRepositoryStore<object>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: object }>()
+  const commits = new Map<string, LastCommit | null>(), weeks = new Map<string, CommitWeeks | null>()
+  for (const [key, { value }] of kept) {
+    if (key.endsWith(TOLD_WEEKS)) {
+      const told = (value as ToldWeeks | null)?.weeks
+      if (validWeeks(told)) weeks.set(key, told!)
+    } else {
+      const commit = (value as ToldLastCommit | null)?.commit
+      if (commit === null || typeof commit?.sha === 'string') commits.set(key, commit)
+    }
+  }
+  const { users } = await withAppUsers(deps.db, { commits: [...commits.values()].filter(commit => commit !== null) })
+  const lastCommit = (commit: LastCommit | null) => {
+    const user = commit?.authorLogin ? users[commit.authorLogin] : undefined
+    return commit && { ...commit, users: user && commit.authorLogin ? { [commit.authorLogin]: user } : {} }
+  }
+  return (repo: TeamRepoLink) => {
+    const [commit, week] = [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)]
+    return { ...commits.has(commit) ? { lastCommit: lastCommit(commits.get(commit)!) } : {}, ...weeks.has(week) ? { commitWeeks: weeks.get(week) } : {} }
+  }
+}
+
 async function handleRepositoryChanges(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const shas = changesAsked(query.get('shas'))
   if (!shas) { sendJson(res, 400, { error: 'bad-request' }); return }
@@ -1824,22 +1922,27 @@ function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
 
 // Like the history: the reader's own GitHub access, a directory the grants
 // reach whole, and access checked again before sending.
+type ReplayTold = { sent(userId: string, repoId: number, path: string, body: object): Promise<void>; refused(userId: string, repoId: number, path: string): Promise<void> }
 async function readForReplay(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams,
-  read: (fullName: string, token: string | null, repoId: number, path: string) => Promise<object>): Promise<void> {
+  read: (fullName: string, token: string | null, repoId: number, path: string) => Promise<object>, told?: ReplayTold): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
   const { repoId, path } = asked
   const authorize = (handed = false) => authorizeRepository(res, deps, cookie, repoId, path, { handed, whole: true })
   const access = await authorize(true)
   if (!access) return
+  let body: object
   try {
     const reader = await repositoryReader(deps, access.user.id, access.repo)
-    const body = await read(access.repo.fullName, reader.readToken(), repoId, path)
+    body = await read(access.repo.fullName, reader.readToken(), repoId, path)
     if (!await stillAuthorized(res, reader, authorize, access.repo)) return
-    sendJson(res, 200, body)
   } catch (err) {
+    if (refusedRead(err)) await told?.refused(access.user.id, repoId, path)
     answerGithubFailure(res, err)
+    return
   }
+  sendJson(res, 200, body)
+  await told?.sent(access.user.id, repoId, path, body)
 }
 
 function historyChanges(deps: ManagedHttpDeps, repoId: number): ChangesStore {
@@ -3150,8 +3253,33 @@ async function riskStasis(deps: ManagedHttpDeps, repo: { repoId: number; fullNam
   return last ? { status: 'pending', last } : read
 }
 
+// What a Stasis build reaches of other ecosystems than npm's, audited as a
+// bundle's (fetchKnownBundleAdvisories): repositories' listings as known, GitHub
+// asked behind with the reader's token, or, with `wait`, first for RECHECK_WAIT_MS
+// at most; `again` where some weren't known fresh. Each audit is bounded on its
+// own and kept as a lockfile's (repository-risk-audit.ts auditAdvised).
+function riskAdvisedSource(deps: ManagedHttpDeps, token: string | null) {
+  return {
+    audits: scanReadStore<Audit>(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
+    async advised(packages: Parameters<typeof fetchKnownBundleAdvisories>[0], scanning: AbortSignal, wait: boolean) {
+      const signal = AbortSignal.any([scanning, AbortSignal.timeout(advisoriesTimeout(wait))])
+      const audited = await fetchKnownBundleAdvisories(packages, signal, { db: deps.db, debug: deps.config.debug, githubToken: () => Promise.resolve(token),
+        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(RECHECK_WAIT_MS)]) : undefined })
+      if (audited.status === 200) {
+        const { cached = [], unknown = [] } = audited.repositories ?? {}
+        return { advisories: audited.body, again: cached.length + unknown.length > 0 }
+      }
+      const { error, detail = error === 'upstream-timeout' ? `No answer from OSV, the registries and GitHub within ${advisoriesTimeout(wait) / 1000} s` : error } = audited.why
+      throw new NpmRiskError(error, detail)
+    },
+  }
+}
+
 // The page polls while builds are pending; each poll asks for the build
-// again, lest it lapse (stasis-dependencies.ts).
+// again, lest it lapse (stasis-dependencies.ts). Each config built tells the
+// advisories of what it reaches of other ecosystems (`advisories`, by path), as a
+// scan does; as the page asks no more of it, had once more waiting on GitHub
+// where its repositories' listings weren't all known fresh.
 const MAX_RISK_STASIS = 50
 async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
@@ -3162,14 +3290,26 @@ async function handleRepositoryRiskStasis(res: ServerResponse, deps: ManagedHttp
   const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (!paths.every(path => lockfileOf(path, repo.paths))) { sendJson(res, 403, { error: 'forbidden' }); return }
+  const controller = new AbortController()
+  res.on('close', () => { controller.abort() })
   try {
-    const reader = await repositoryReader(deps, s.user.id, repo)
+    const user = await repositoryBrowserUser(deps, s.user.id)
+    const reader = await repositoryBrowser(deps, user).reader(repo)
     const token = reader.readToken()
     const tree = await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repoId))
     if (!tree) { sendJson(res, 404, { error: 'no-commit' }); return }
     const files = new Set(tree.files)
-    sendJson(res, 200, { configs: await Promise.all(paths.map(async path => (files.has(path)
-      ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' }))) })
+    const configs: (StasisConfigRow | { path: string; error: 'no-config' })[] = await Promise.all(paths.map(async path => (files.has(path)
+      ? stasisConfigRow(path, await riskStasis(deps, repo, token, commit, reader.defaultBranch, path)) : { path, error: 'no-config' as const })))
+    const source = riskAdvisedSource(deps, user.token)
+    const advisories = (await Promise.all(configs.map(async config => {
+      const told = 'error' in config ? null : await auditAdvised(source, sharedRiskCaches.advisories, controller.signal, advisedOf(config))
+      const now = told?.again ? await told.again(controller.signal) : null
+      const audit = now?.had ? now.audit : told?.audit
+      return audit ? [{ path: config.path, ...Array.isArray(audit) ? { advisories: audit } : audit }] : []
+    }))).flat()
+    if (controller.signal.aborted) return
+    sendJson(res, 200, { configs, ...advisories.length > 0 && { advisories } })
   } catch (err) {
     if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
     throw err
@@ -3315,6 +3455,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
     },
+    advised: riskAdvisedSource(deps, user.token).advised,
     // As known; GitHub is asked behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
       const { packages, unknown } = await versionsRepositories(versions, asked)
@@ -3845,9 +3986,10 @@ async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: Ma
 async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   let snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  const [summaries, classified] = await Promise.all([
+  const [summaries, classified, toldOf] = await Promise.all([
     bundleSummaries(snapshot.teams.flatMap(team => team.bundles), deps.bundleCache),
     teamAppStates(deps.db, deps.reportStore, session.id, snapshot.teams),
+    toldRows(deps, snapshot.user.id, snapshot.teams),
   ])
   const commits = await bundleCommits(deps.db, snapshot.teams.flatMap(team => team.bundles), summaries)
   const current = await deps.db.getFeedState(session.id, Date.now())
@@ -3864,6 +4006,7 @@ async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session
   const kept = keptProgressFor(snapshot.progress, countedTeams(teams))
   sendJson(res, 200, {
     teams: teams.map(team => ({ ...withWorkspaceSummary(team, apps.get(teamAppKey(team))),
+      repos: team.repos.map(repo => ({ ...repo, ...toldOf(repo) })),
       bundles: team.bundles.map(bundle => ({ ...bundle, ...(summaries.get(bundle.integrity) ?? { summary: null, summaryRetryAt: null }),
         commitInfo: commits.commitInfo(bundle) })),
       ...kept?.teams[team.id] ? { progress: kept.teams[team.id] } : {} })),
@@ -4036,9 +4179,13 @@ async function handleViewReport(req: IncomingMessage, res: ServerResponse, deps:
   if (metadata) {
     const { data } = readManagedReport(bytes.toString('utf8'), access.filename)
     if (data == null) { sendJson(res, 422, { error: 'unreadable-report' }); return }
-    const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], await reportIds(data))
-    const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github])
-    envelope = { data: withoutStrayRepos(data, ours), repo: access.repo, ...(links.length > 0 ? { links } : {}) }
+    // Its findings on one advisory linked too (common/advisory-links.js), once
+    // their IDs are filled in, each where the reader will see it.
+    const advised = advisoryLinker(), ids = await reportIds(data)
+    const ours = ourRepoSlugs([...await ourRepositoryNames(deps.db), access.repo.github]), shown = withoutStrayRepos(data, ours)
+    advised.add(shown, access.repo)
+    const links = mergeLinkGroups([...snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advised.links()], ids)
+    envelope = { data: shown, repo: access.repo, ...(links.length > 0 ? { links } : {}) }
   }
   // Link decryption and finding-ID backfill can outlast access or link changes.
   const current = await deps.db.getReportAccessSnapshot(s.session.id, Date.now(), [id])
@@ -4085,6 +4232,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
   // after processing. Check actual bytes too if storage and metadata disagree.
   const parts = [Buffer.from('{"reports":[')]
   const findingIds = new Set<string>()
+  // Findings on one advisory in reports on one repository and directory, as
+  // each reader sees them (common/advisory-links.js).
+  const advised = advisoryLinker()
   let inputBytes = 0, outputBytes = parts[0]!.length + 2
   let next = 0, stopped = false
   let inFlightBytes = 0
@@ -4116,7 +4266,9 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
           if (!data) return fail(422, 'unreadable-report')
           for (const findingId of await reportIds(data)) findingIds.add(findingId)
           const ours = ourRepoSlugs([...selected, access.repo.github])
-          const part = Buffer.from(`${index > 0 ? ',' : ''}${JSON.stringify({ id, data: filterReportData(data, access.permissions, access.repo, undefined, ours), repo: access.repo })}`)
+          const filtered = filterReportData(data, access.permissions, access.repo, undefined, ours)
+          advised.add(filtered, access.repo)
+          const part = Buffer.from(`${index > 0 ? ',' : ''}${JSON.stringify({ id, data: filtered, repo: access.repo })}`)
           outputBytes += part.length
           if (outputBytes > MAX_REPORT_QUERY_BYTES) return fail(413, 'batch-too-large')
           // Completion order may differ from the requested report order.
@@ -4140,7 +4292,7 @@ async function handleQueryReports(req: IncomingMessage, res: ServerResponse, dep
     if (result.status === 'rejected') throw result.reason
     if (result.value) { sendJson(res, result.value.status, { error: result.value.error }); return }
   }
-  const links = mergeLinkGroups(snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], findingIds)
+  const links = mergeLinkGroups([...snapshot.linkRevision ? await deps.db.getEnabledLinkGroups(snapshot.linkRevision) : [], ...advised.links()], findingIds)
   // Access to an earlier report may change while a later blob is fetched.
   // Reject the whole answer if any content/access/assignment snapshot changed.
   const current = await deps.db.getReportAccessSnapshot(s.session.id, Date.now(), ids)
@@ -4805,7 +4957,7 @@ type PreparedChange = { privates: string[]; commit(sessionId: string, current: N
 // worked out once for all reviews of the pair and kept by both sides' integrities, shasums and
 // patch hashes (reviewChangesStore). Bump CHANGES_COUNTED when what counts as a change does.
 type ChangedFile = { path: string; text: boolean }
-const CHANGES_COUNTED = 1
+const CHANGES_COUNTED = 2
 const changesKey = (doc: NpmVersionDocument, base: NpmVersionDocument | null, { patchHash, basePatchHash }: ReviewContext) =>
   JSON.stringify([CHANGES_COUNTED, doc.dist.integrity, doc.dist.shasum, patchHash, base?.dist.integrity ?? null, base?.dist.shasum ?? null, basePatchHash])
 const changedFilesOf = (kept: unknown) => Array.isArray(kept) && kept.every(file => plainObject(file) && typeof file['path'] === 'string' && typeof file['text'] === 'boolean')
@@ -4847,8 +4999,10 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
         const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
         const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
         const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
+        // An added path may be the base's too, its contents renamed away: it has no base side.
+        const added = new Set<object>(files.onlyOther)
         const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
-        return changed.map(file => ({ path: file.path, text: isReviewableFile(before.get(file.basePath ?? file.path), after.get(file.path)) }))
+        return changed.map(file => ({ path: file.path, text: isReviewableFile(added.has(file) ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
       } finally { loads.forEach(load => load.release()) }
     }
     // Kept, they take none of the server's loads.
@@ -5358,7 +5512,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 // GET routes that take only the query.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
-  [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
+  [REPO_LAST_COMMIT_PATH, handleRepositoryLastCommit], [REPO_COMMIT_WEEKS_PATH, handleRepositoryCommitWeeks], [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_PATH, handleRepositoryPull], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles], [SCHEDULE_LOCKFILES_PATH, handleScanScheduleLockfiles],
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],

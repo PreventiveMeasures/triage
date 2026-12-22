@@ -121,7 +121,10 @@ Under **Only those selected**, the settings also list the `stasis.config.json` f
 A selected one holds the review to the npm versions its entries reach: what ships, without the devDependencies and unused packages a lockfile also locks.
 It can't be named under **All but those selected** (`400`).
 
-What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does; nothing of the repository runs, and of the lockfile it builds the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
+What it reaches is what Stasis builds in its directory, as `stasis github-bundle --lockfile-only` does.
+Of Solidity or Rust entries, alone or beside JS, Stasis builds the lockfile of their bundle: an OpenZeppelin contract npm installs is reached as a JS import is, and what Soldeer or Cargo installs is none of npm's.
+That is kept too, as a bundle's advisories audit it, for a [risk scan](./bundles.md#stasis) to list its advisories; a review doesn't.
+Nothing of the repository runs, and of the lockfile it builds the versions are kept, each with the integrity it was installed by and the hash of the patch pnpm applied to it, but [one installed from a directory](#what-cant-be-reviewed), the repository's own.
 Apart from them, each version is also kept with the files of it the build reaches, each by its path in the package and the integrity Stasis gives it (a sha512 of its bytes as installed, a patch applied); the repository's own code is not. Nothing reads these yet, and only builds made since they were kept have them; what an answer tells and a risk scan lists is the versions alone.
 Each version is then reviewed as the lockfiles in that directory or above it lock it at the commit, the nearest that locks it as it was installed first, so a [patched version](#patched-versions) is reviewed as patched.
 A version none of them locks can't be reviewed (**can't review**).
@@ -175,7 +178,7 @@ Publishing needs at least one changed file with a verdict, and at least one team
 The server holds the final verdict to what is known of the version as it publishes: only **Reject** where it is malware (npm took its package down, or an advisory of npm's, OSV's or its repository's, or Socket, says so), and nothing more favorable than **Request changes** where an advisory or Socket tells of a critical vulnerability in it.
 Where npm, or its advisories or OSV's, can't be asked whether it is malware, nothing but **Reject** is published (`502`).
 What its page read of its advisories and its risk within the hour, as it was opened, is taken as read: npm and OSV aren't asked again as it publishes.
-A published review is **Full** where every changed path, added, removed, renamed and binary files included, has a verdict (notes and the final verdict check no file), else **Partial**.
+A published review is **Full** where every changed path, added, removed, renamed, copied and binary files included, has a verdict (notes and the final verdict check no file), else **Partial**.
 
 A review is of the tarballs npm's registry serves for both versions: each change to it but a revocation is held to the files they change, loaded from tarballs held to their integrity and to their shasum (the hex sha1 npm lists) where npm lists one, and is refused (`502 upstream-invalid`) where either doesn't match. The paths two versions change (and whether each is text) are kept in the database by those tarballs' integrities and shasums (and their patches) once worked out, so a review's later saves, its publication, and anyone's review of the same pair load neither again.
 The review keeps both versions' shasums as checked, and a review written before they were kept has none.

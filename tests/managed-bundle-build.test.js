@@ -7,7 +7,7 @@ import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { test } from 'node:test'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { buildGitHubBundle } from '@exodus/stasis/vfs-bundle'
-import { buildErrorCode, buildStasisBundle, buildStasisLockfile, instanceCache, lockfileDependencies } from '../server-managed/bundle-build-worker.js'
+import { buildErrorCode, buildStasisBundle, buildStasisLockfile, instanceCache, lockfileAdvised, lockfileDependencies } from '../server-managed/bundle-build-worker.js'
 import { buildRepositoryBundle, buildRepositoryLockfile, githubBundleFilename, parseBundleBuild, withBundleBuildLease } from '../server-managed/bundle-build.ts'
 import { HttpError } from '@preventive/upstream/github.js'
 import { packageOf, registry } from './_managed-npm.js'
@@ -504,8 +504,10 @@ test('real Stasis leaves out the packages stasis.config.json’s excludeModules 
 const moduleOf = (name, version) => packageOf(name, version, { 'package.json': JSON.stringify({ name, version, type: 'module', main: 'index.js' }), 'index.js': `export const ${name} = () => {}\n` })
 // A file's integrity, as a Stasis lockfile records it.
 const sha512 = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
-const lockfileOf = (project, config = 'stasis.config.json', ...more) => buildStasisLockfile({ input: { repoId: 1, commit, config }, github: 'org/repo', token: null },
+// Its npm versions; `advised` those of other ecosystems.
+const builtOf = (project, config = 'stasis.config.json', ...more) => buildStasisLockfile({ input: { repoId: 1, commit, config }, github: 'org/repo', token: null },
   projectClient(project), ...more)
+const lockfileOf = (...args) => builtOf(...args).then(({ dependencies }) => dependencies)
 
 test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bundle --lockfile-only` does: the versions the entries stasis.config.json lists reach, never the lockfile', async t => {
   const [tool, unused] = [moduleOf('tool', '1.0.0'), moduleOf('unused', '2.0.0')]
@@ -522,10 +524,31 @@ test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bund
   assert.deepEqual(stages, ['build', 'lockfile'], 'nothing serialized or compressed')
   assert.deepEqual(notes, [['project', ''], ['download', 'repo']])
   assert.deepEqual(await lockfileOf(under('app', project), 'app/stasis.config.json'), built, 'in a directory of its own')
-  assert.deepEqual(await lockfileOf(project, 'nowhere/stasis.config.json'), [], 'a commit with no such file reaches nothing')
+  assert.deepEqual(await builtOf(project, 'nowhere/stasis.config.json'), { dependencies: [], advised: [] }, 'a commit with no such file reaches nothing')
+  assert.deepEqual((await builtOf(project)).advised, [], 'nor anything of other ecosystems where npm installs all')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': '{' })), 'config-invalid')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': JSON.stringify({ entries: { 'index.js': { babel: true, metro: true, platforms: ['ios'] } } }) })), 'config-runs-code')
-  assert.equal(await codeOf(lockfileOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) })), 'build-failed', 'a lockfile is a JS build’s alone')
+  assert.deepEqual(await builtOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) }), { dependencies: [], advised: [] },
+    'of a Solidity build, its lockfile of its bundle: none, Soldeer installing nothing of npm, nor anything here')
+})
+
+test('real Stasis’s lockfile of entries not all JS, of their bundle, tells the npm versions they reach, as of a JS build', async t => {
+  const contracts = packageOf('@openzeppelin/contracts', '5.0.0', { 'package.json': JSON.stringify({ name: '@openzeppelin/contracts', version: '5.0.0' }),
+    'token/Base.sol': 'pragma solidity ^0.8.0; contract Base {}', 'unused/Other.sol': 'pragma solidity ^0.8.0; contract Other {}' })
+  const tool = moduleOf('tool', '1.0.0')
+  registry(t, [contracts, tool])
+  const locked = pkg => ({ version: pkg.doc.version, resolved: pkg.doc.dist.tarball, integrity: pkg.doc.dist.integrity })
+  const dependencies = { '@openzeppelin/contracts': '5.0.0', tool: '1.0.0' }
+  const project = entries => ({ 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module', dependencies }),
+    'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, { 'node_modules/@openzeppelin/contracts': locked(contracts), 'node_modules/tool': locked(tool) }),
+    'contracts/Token.sol': 'pragma solidity ^0.8.0; import "@openzeppelin/contracts/token/Base.sol"; contract Token is Base {}',
+    'index.js': 'import { tool } from "tool"\ntool()\n', 'stasis.config.json': JSON.stringify({ entries: Object.fromEntries(entries.map(entry => [entry, {}])) }) })
+  const openzeppelin = { name: '@openzeppelin/contracts', version: '5.0.0', integrity: contracts.doc.dist.integrity,
+    files: { 'token/Base.sol': sha512('pragma solidity ^0.8.0; contract Base {}') }, reason: { bundle: 1 } }
+  assert.deepEqual(await lockfileOf(project(['contracts/Token.sol'])), [openzeppelin], 'a Solidity build’s, npm installing what it imports')
+  const [both, js] = [await lockfileOf(project(['contracts/Token.sol', 'index.js'])), await lockfileOf(project(['index.js']))]
+  assert.deepEqual(both.map(({ name }) => name), ['@openzeppelin/contracts', 'tool'], 'beside a JS build, both’s')
+  assert.deepEqual(both, [openzeppelin, ...js], 'each as its own build tells it, the JS build’s as its own lockfile does')
 })
 
 test('real Stasis’s lockfile tells a version pnpm patches with its patch’s hash, as pnpm’s lockfile names it, and its files’ integrities as patched', async t => {
@@ -560,6 +583,7 @@ test('a lockfile’s build keeps what it downloads of npm in its instance’s di
       'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, Object.fromEntries(packages.map(pkg => [`node_modules/${pkg.doc.name}`, locked(pkg)]))) }
   }
   const build = (tree, instanceDir = dir) => buildStasisLockfile({ input: { repoId: 1, commit, config: 'stasis.config.json' }, github: 'org/repo', token: null, instanceDir }, projectClient(tree))
+    .then(({ dependencies }) => dependencies)
   // Sorted: a version's document and its tarball are asked for at once, so npm sees them in either order.
   const asked = () => calls.splice(0).map(({ url }) => url.slice('https://registry.npmjs.org/'.length)).toSorted()
   assert.deepEqual((await build(project(tool))).map(one => one.name), ['tool'])
@@ -627,6 +651,30 @@ test('a Stasis lockfile’s dependencies are its npm versions with an evidence f
     assert.throws(() => lockfileDependencies({ modules: new Map([['node_modules/vendored', malformed]]) }), { code: 'directory-package-malformed' },
       'one installed from a directory names it and no integrity')
   }
+})
+
+test('a Stasis lockfile’s versions of other ecosystems are those a bundle’s audit asks upstream of, each once, with the repository it names and who reached it', () => {
+  const modules = new Map([
+    ['.', { name: 'app', version: '1.0.0', files: { 'src/main.rs': 'x' } }],
+    ['node_modules/a', { name: 'a', version: '1.0.0', files: { 'index.js': 'x' } }],
+    ['vendor/serde', { ecosystem: 'cargo', name: 'serde', version: '1.0.200', repo: { github: 'serde-rs/serde' }, files: { 'Cargo.toml': 'x', 'src/lib.rs': 'x' } }],
+    ['vendor/other/serde', { ecosystem: 'cargo', name: 'serde', version: '1.0.200', files: { 'src/de.rs': 'x' } }],
+    ['vendor/manifest-only', { ecosystem: 'cargo', name: 'manifest-only', version: '1.0.0', files: { 'Cargo.toml': 'x' } }],
+    ['vendor/git', { ecosystem: 'cargo-git', name: 'git', version: '0.1.0', files: { 'src/lib.rs': 'x' } }],
+    ['dependencies/forge-std-1.9.0', { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0', files: { 'src/Test.sol': 'x' } }],
+    ['lib/openzeppelin', { ecosystem: 'github', name: 'OpenZeppelin/openzeppelin-contracts', version: '.', files: { 'contracts/Token.sol': 'x' } }],
+    ['vendor/monolog/monolog', { ecosystem: 'composer', name: 'monolog/monolog', version: '3.5.0', files: { 'src/Logger.php': 'x' } }],
+    ['vendor/acme/tool', { ecosystem: 'composer', name: 'acme/tool', version: 'dev-main', files: { 'src/Tool.php': 'x' } }],
+  ])
+  const reason = { 'bundle': ['vendor/serde/src/lib.rs', 'vendor/other/serde/src/de.rs', 'vendor/serde/Cargo.toml', 'node_modules/a/index.js'],
+    'bundle:build': ['vendor/other/serde/src/de.rs', 'lib/openzeppelin/contracts/Token.sol'] }
+  assert.deepEqual(lockfileAdvised({ modules }, reason), [
+    { ecosystem: 'cargo', name: 'serde', version: '1.0.200', github: 'serde-rs/serde', reason: { 'bundle': 2, 'bundle:build': 1 } },
+    { ecosystem: 'composer', name: 'monolog/monolog', version: '3.5.0' },
+    { ecosystem: 'github', name: 'OpenZeppelin/openzeppelin-contracts', version: '0.0.0', reason: { 'bundle:build': 1 } },
+    { ecosystem: 'soldeer', name: 'forge-std', version: '1.9.0' },
+  ], 'once a version, every copy’s evidence files counted; the project, npm’s, one of its manifest alone and those upstream can’t match (from git, a dev version) left out; Foundry’s branch as any version')
+  assert.deepEqual(lockfileDependencies({ modules }, reason).map(({ name }) => name), ['a'], 'its npm versions npm’s alone')
 })
 
 test('a lockfile’s build, behind no request, gives its slot up to a build asked for, and is refused while one holds it', async () => {

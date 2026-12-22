@@ -249,6 +249,21 @@ describe('findings naming the advised package\'s repository as their own', () =>
       'one whose repository was dropped on the way in is the report\'s too')
   })
 
+  it('reads @preventive/upstream\'s advisories too, by `name` in any ecosystem', () => {
+    const upstream = (ecosystem, name, github) => advised({ repo: { github },
+      advisory: { ecosystem, name, source: 'osv', id: 'GHSA-aaaa-bbbb-cccc', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', aliases: [] } })
+    for (const [ecosystem, name, github] of [['npm', 'body-parser', 'expressjs/body-parser'], ['npm', '@babel/core', 'babel/core'], ['cargo', 'serde', 'serde-rs/serde'],
+      ['composer', 'laravel/framework', 'laravel/framework'], ['github', 'actions/checkout', 'actions/checkout'], ['swift', 'github.com/vapor/vapor', 'vapor/vapor']]) {
+      const f = upstream(ecosystem, name, github)
+      assert.equal(ignoresOwnRepo(f, 'owner/app'), true, `${ecosystem} ${name}`)
+      assert.equal(repoOfFinding(f), 'owner/app', `${ecosystem} ${name}`)
+    }
+    for (const f of [upstream('npm', 'express', 'expressjs/body-parser'), upstream('npm', 'body-parser', 'owner/app'),
+      advised({ advisory: { name: 'body-parser', id: 'GHSA-aaaa-bbbb-cccc' } })]) {
+      assert.equal(ignoresOwnRepo(f, 'owner/app'), false, JSON.stringify(f.advisory))
+    }
+  })
+
   it('keeps a repository by another name, or the report\'s own', () => {
     for (const extra of [{ repo: { github: 'expressjs/express' } }, { repo: { github: 'owner/app' } }, { _repoFallback: 'expressjs/body-parser' },
       { advisory: { package: 'express' } }, { advisory: undefined }, { advisory: { url: 'https://example.com' } }, { repo: { github: 'https://gitlab.com/expressjs/body-parser' } }]) {

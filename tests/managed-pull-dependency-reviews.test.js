@@ -622,10 +622,10 @@ test('a repository\'s review is in effect once enabled and a team that reviews d
 // The app's API as `who` asks it: GET, or POST of `body`; with `more` of
 // the server's assembly, its reviewed dependencies say.
 // The lockfile builds asked for while test `t` runs, each as asked, built
-// as reaching what `reached` tells of its commit.
+// as reaching what `reached` tells of its commit, nothing of other ecosystems.
 function lockfileBuilds(t, reached = () => []) {
   const builds = []
-  buildLockfile = (leases, request) => { builds.push(request); return Promise.resolve(reached(request.input.commit)) }
+  buildLockfile = (leases, request) => { builds.push(request); return Promise.resolve({ dependencies: reached(request.input.commit), advised: [] }) }
   t.after(() => { buildLockfile = noBuild })
   return builds
 }
@@ -1451,7 +1451,7 @@ test('the Stasis builds waiting are made the one of highest priority first: a pu
   const builds = []
   let release
   const blocked = new Promise(resolve => { release = () => resolve([]) })
-  buildLockfile = (leases, request) => { builds.push(request.input); return builds.length === 1 ? blocked : Promise.resolve([]) }
+  buildLockfile = (leases, request) => { builds.push(request.input); return builds.length === 1 ? blocked : Promise.resolve({ dependencies: [], advised: [] }) }
   t.after(() => { buildLockfile = noBuild })
   const setting = paths => send('/api/admin/repositories/dependency-review', { body: { repoId: 1, enabled: true, required: 1, since: null, lockfiles: { mode: 'include', paths } } })
   const branch = () => send('/api/admin/repositories/branch-dependencies?repoId=1')

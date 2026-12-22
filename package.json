@@ -1,6 +1,6 @@
 {
   "name": "@preventive/triage",
-  "version": "1.0.0-alpha.95",
+  "version": "1.0.0-alpha.99",
   "description": "Client & relay server for triaging of automated reports",
   "license": "MIT OR Apache-2.0",
   "author": {
@@ -114,6 +114,7 @@
     "server-managed/cli.js",
     "server-managed/combined.ts",
     "server-managed/commit-coauthors.ts",
+    "server-managed/commit-weeks.ts",
     "server-managed/comparison.ts",
     "server-managed/comments.ts",
     "server-managed/config.ts",
@@ -270,6 +271,8 @@
     "server-common/storage-crypto.ts",
     "server-common/vercel-blob.ts",
     "server-common/scan-config.ts",
+    "common/advisory-links.d.ts",
+    "common/advisory-links.js",
     "common/bundle-commit.d.ts",
     "common/bundle-commit.js",
     "common/bundle-compare-diff.js",
@@ -449,41 +452,41 @@
     "test": "node --js-base-64 --require=./tests/_resource-loader.js --experimental-test-module-mocks --test-timeout=120000 --test-concurrency=$(node -p 'Math.ceil(os.availableParallelism() * 1.5)') --test ./tests/*.test.js"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.16",
+    "@electric-sql/pglite": "^0.6.2",
     "@noble/ciphers": "^2.4.0",
     "@preventive/terminal": "2.0.0-beta.3",
     "@rray/frontend": "^1.0.0",
-    "@stylistic/stylelint-plugin": "^6.0.1",
-    "@types/node": "^26.6.6",
+    "@stylistic/stylelint-plugin": "^6.0.2",
+    "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "@vercel/functions": "^3.11.3",
+    "@vercel/functions": "^3.12.2",
     "brotli": "^1.3.3",
     "esbuild": "^0.28.2",
     "lit": "^3.3.3",
     "minify-html-literals": "^1.3.5",
-    "oxlint": "^1.94.0",
+    "oxlint": "^1.97.0",
     "prismjs": "^1.30.0",
-    "stylelint": "^18.0.0",
-    "stylelint-config-recommended": "^19.0.0",
+    "stylelint": "^18.2.0",
+    "stylelint-config-recommended": "^19.1.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@exodus/stasis": "1.0.0-rc.19",
-    "@exodus/stasis-core": "1.0.0-rc.19",
+    "@exodus/stasis": "1.0.0-rc.22",
+    "@exodus/stasis-core": "1.0.0-rc.22",
     "@preventive/archive": "^1.6.0",
-    "@preventive/compare": "^1.5.1",
+    "@preventive/compare": "^1.6.0",
     "@preventive/diff": "^1.1.1",
     "@preventive/lockfile": "^1.5.0",
     "@preventive/publishers": "^1.1.0",
     "@preventive/report": "^1.0.1",
     "@preventive/sourcemap": "1.0.0-alpha.1",
-    "@preventive/upstream": "^1.13.1",
+    "@preventive/upstream": "^1.14.1",
     "css-tree": "^3.2.1",
-    "oxc-minify": "^0.159.0",
+    "oxc-minify": "^0.162.0",
     "oxc-parser": "^0.152.0",
-    "oxfmt": "^0.79.0",
+    "oxfmt": "^0.82.0",
     "semver": "^7.8.6",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "peerDependencies": {
     "@neondatabase/serverless": "^1.0.2",
@@ -501,5 +504,5 @@
       "optional": true
     }
   },
-  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
+  "packageManager": "pnpm@12.27.0+sha512.49a274cf0cd4b3674b4f03c089f686cd7437083d35f4393146f9262c1b3bb7cede18743b849b4d28c48b693952597e8f59da02115c53142b691e38e852088d05"
 }

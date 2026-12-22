@@ -79,7 +79,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   const report = object(data)
   if (!report) return data
   const key = Array.isArray(report['findings']) ? 'findings' : Array.isArray(report['groups']) ? 'groups' : null
-  if (!key) return data
+  if (!key) return dependencyRows(report, perms)
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.
   const assigned = repo === undefined ? report['repo'] : repo
@@ -116,5 +116,27 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
       if (visible.length > 0) kept.push(Array.isArray(entry) ? visible.map(({ original }) => original) : visible[0]!.original)
     }
   }
-  return changed ? { ...report, [key]: kept } : data
+  return changed ? dependencyRows({ ...report, [key]: kept }, perms, kept) : dependencyRows(report, perms)
+}
+
+// `dependencies` rows are dependency data, dropped without dependency access; otherwise, where some
+// findings were left out (`kept` the rest), a row naming a hidden one loses its `finding`.
+function dependencyRows(report: Finding, perms: ViewerPermissions, kept?: unknown[]): Finding {
+  const rows = report['dependencies']
+  if (rows === undefined) return report
+  if (!perms.dependencies) {
+    const { dependencies: _rows, ...rest } = report
+    return rest
+  }
+  if (!kept || !Array.isArray(rows)) return report
+  const ids = new Set(kept.flat().map(finding => object(finding)?.['id']))
+  let changed = false
+  const shown = rows.map(row => {
+    const told = object(row)
+    if (!told || !('finding' in told) || ids.has(told['finding'])) return row
+    changed = true
+    const { finding: _hidden, ...rest } = told
+    return rest
+  })
+  return changed ? { ...report, dependencies: shown } : report
 }

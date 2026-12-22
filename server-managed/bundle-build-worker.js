@@ -11,6 +11,7 @@ import { LOCK_FILE, dependencyEcosystem, integrityHex } from '@exodus/stasis-cor
 import { HttpError, createClient } from '@preventive/upstream/github.js'
 import { githubBundleFilename } from './bundle-build.ts'
 import { isDirectoryPackage } from '../common/managed/directory-packages.ts'
+import { auditedKey, auditedModule } from './bundle-advisory-inventory.ts'
 import { bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
 import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesEntry, namesLockfiles, parseStasisConfig } from './stasis-config.ts'
 
@@ -191,9 +192,8 @@ export async function buildStasisBundle({ input, github, token, maxBytes, scopes
 // bundle's `reason` (consumer → files), each `reason` counts the evidence files
 // each consumer reached, as Stasis's audit takes a package's (reasonIndex).
 export function lockfileDependencies(lockfile, reason) {
-  const consumers = new Map(), found = new Map()
+  const consumers = consumersOf(reason), found = new Map()
   const byPath = ([a], [b]) => a < b ? -1 : 1
-  for (const [consumer, files] of Object.entries(reason ?? {})) for (const file of files) consumers.set(file, [...consumers.get(file) ?? [], consumer])
   for (const [dir, info] of lockfile.modules) {
     const { name, version } = info
     if (dir === '.' || isDirectoryPackage(info) || dependencyEcosystem(dir, info.ecosystem) !== 'npm' || typeof name !== 'string' || !name || typeof version !== 'string' || !version) continue
@@ -210,6 +210,38 @@ export function lockfileDependencies(lockfile, reason) {
   }
   return [...found].toSorted(byPath).map(([, { reached, ...one }]) => ({ ...one, files: Object.fromEntries(Object.entries(one.files).toSorted(byPath)),
     ...(reached.size > 0 && { reason: Object.fromEntries([...reached].toSorted(byPath).map(([consumer, files]) => [consumer, files.size])) }) }))
+}
+
+// Of a bundle's `reason` (consumer → files), the consumers of each file.
+function consumersOf(reason) {
+  const consumers = new Map()
+  for (const [consumer, files] of Object.entries(reason ?? {})) for (const file of files) consumers.set(file, [...consumers.get(file) ?? [], consumer])
+  return consumers
+}
+
+// The versions of other ecosystems than npm's (Cargo's, Composer's, Soldeer's,
+// GitHub's) that a lockfile holds, as a bundle's audit asks upstream of them
+// (auditedModule: those with an evidence file, of an ecosystem upstream has
+// advisories of), each once, with the repository it names where one does and
+// how many of its evidence files each consumer reached (`reason`), as
+// lockfileDependencies tells npm's. For their advisories alone: npm's are the
+// only packages a review or a scan lists.
+export function lockfileAdvised(lockfile, reason) {
+  const consumers = consumersOf(reason), found = new Map()
+  for (const [dir, info] of lockfile.modules) {
+    const told = auditedModule(dir, info)
+    if (told === null || 'skipped' in told || told.audited.ecosystem === 'npm') continue
+    const { ecosystem, name, version, github } = told.audited
+    const key = `${auditedKey(told.audited)}\0${version}`
+    if (!found.has(key)) found.set(key, { ecosystem, name, version, ...github !== undefined && { github }, reached: new Map() })
+    const one = found.get(key)
+    for (const file of Object.keys(info.files).filter(each => isEvidenceFile(info.name, info.version, each, ecosystem))) {
+      for (const consumer of consumers.get(`${dir}/${file}`) ?? []) (one.reached.get(consumer) ?? one.reached.set(consumer, new Set()).get(consumer)).add(`${dir}/${file}`)
+    }
+  }
+  const byKey = ([a], [b]) => a < b ? -1 : 1
+  return [...found].toSorted(byKey).map(([, { reached, ...one }]) => ({ ...one,
+    ...(reached.size > 0 && { reason: Object.fromEntries([...reached].toSorted(byKey).map(([consumer, files]) => [consumer, files.size])) }) }))
 }
 
 // npm downloads kept for later builds in this serverless instance. Found past
@@ -251,16 +283,18 @@ export async function instanceCache(dir, budget = INSTANCE_BUDGET, spare = INSTA
 // None where a cache directory is set, which Stasis uses itself.
 const cacheOf = async (cacheDir, instanceDir) => cacheDir === null ? { cache: instanceDir === null ? false : await instanceCache(instanceDir) } : {}
 
-// The npm versions the lockfile in `input.config`'s directory holds, as `stasis
-// github-bundle --lockfile-only` builds it, for a repository's dependency review;
-// none where the commit has no config there.
+// The npm versions the entries of the stasis.config.json at `input.config`
+// reach (`dependencies`) and the versions of other ecosystems upstream has
+// advisories of (`advised`), of the lockfile Stasis builds of them as `stasis
+// github-bundle --lockfile-only` does (of a non-JS build, of its bundle), for a
+// repository's dependency review and risk scan; none where the commit has no config there.
 export async function buildStasisLockfile({ input, github, token, cacheDir = null, instanceDir = null }, client = createClient({ token }), progress = () => {}, note = () => {}) {
   const buildClient = buildClientOf(client, note)
   setCacheDir(cacheDir ?? false)
   progress('build')
   const directory = parentOf(input.config)
   const configText = configReader(input, github, buildClient)
-  if (await configText(directory) === null) return []
+  if (await configText(directory) === null) return { dependencies: [], advised: [] }
   // One Stasis can't tell the entries of is config-invalid before anything is fetched.
   await directoryConfig(configText, directory)
   note('project', { project: directory, configured: true })
@@ -268,7 +302,7 @@ export async function buildStasisLockfile({ input, github, token, cacheDir = nul
     ...await cacheOf(cacheDir, instanceDir) })
   progress('lockfile')
   if (!lockfile) throw new Error('Stasis built no lockfile of these entries')
-  return lockfileDependencies(lockfile, bundle.reason)
+  return { dependencies: lockfileDependencies(lockfile, bundle.reason), advised: lockfileAdvised(lockfile, bundle.reason) }
 }
 
 // Never upstream bodies or paths outside the caller's grants: those stay in the
@@ -320,7 +354,7 @@ if (parentPort && workerData?.type === 'managed-bundle-build') {
   const progress = stage => send({ type: 'progress', stage, memory: memoryOf() })
   const note = (event, details) => send({ type: 'note', event, details })
   try {
-    if (workerData.lockfileOnly) send({ dependencies: await buildStasisLockfile(workerData, undefined, progress, note) })
+    if (workerData.lockfileOnly) send(await buildStasisLockfile(workerData, undefined, progress, note))
     else {
       const built = await buildStasisBundle(workerData, undefined, progress, note)
       // Transferred rather than copied where they alone fill their buffer (a

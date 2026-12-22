@@ -62,6 +62,8 @@ export function fetchBrowsableRepositories(...args) { return call('fetchBrowsabl
 export function fetchRepositoryRefs(...args) { return call('fetchRepositoryRefs', args) }
 export function fetchRepositoryContents(...args) { return call('fetchRepositoryContents', args) }
 export function fetchRepositoryHistory(...args) { return callKnowing('fetchRepositoryHistory', args) }
+export function fetchRepositoryLastCommit(...args) { return callKnowing('fetchRepositoryLastCommit', args) }
+export function fetchRepositoryCommitWeeks(...args) { return call('fetchRepositoryCommitWeeks', args) }
 export function fetchRepositoryChanges(...args) { return call('fetchRepositoryChanges', args) }
 export function fetchRepositoryTree(...args) { return call('fetchRepositoryTree', args) }
 

@@ -149,6 +149,48 @@
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
 .risk-results-head .risk-tabs { margin-bottom: 0; }
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
+/* As scan's .switch: a track, a check box where a theme shows those (--switch-*). */
+.risk-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--muted);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+.risk-switch input {
+  position: var(--switch-input-position, absolute);
+  width: var(--switch-input-size, 1px);
+  height: var(--switch-input-size, 1px);
+  margin: 0;
+  opacity: var(--switch-input-opacity, 0);
+  accent-color: var(--accent);
+}
+.risk-switch-track {
+  display: var(--switch-track-display, block);
+  position: relative;
+  width: 2rem;
+  height: 1.1rem;
+  border-radius: var(--ui-radius, 999px);
+  background: var(--surface-active);
+  transition: background .12s;
+}
+.risk-switch-track::after {
+  content: '';
+  position: absolute;
+  top: .15rem;
+  left: .15rem;
+  width: .8rem;
+  height: .8rem;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform .12s, background .12s;
+}
+.risk-switch input:checked + .risk-switch-track { background: rgb(from var(--accent) r g b / .4); }
+.risk-switch input:checked + .risk-switch-track::after { transform: translateX(.9rem); background: var(--accent); }
+.risk-switch input:focus-visible + .risk-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.risk-switch .n { align-self: flex-start; margin: -1px 0 0 -.3rem; font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600; }
 /* The shadow root has no link colors of its own: links take the accent, a
    package's name the text's, never the browser's visited color. */
 a { color: var(--accent); text-decoration: none; }
@@ -160,7 +202,7 @@ a:hover { text-decoration: underline; }
 .risk-scope .risk-icon { color: inherit; }
 .risk-package, .risk-used, .risk-used-why { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; }
 .risk-version { color: var(--muted); font-variant-numeric: tabular-nums; }
-.risk-package .risk-dev { margin-left: 0; }
+.risk-package .risk-dev, .risk-package .risk-ecosystem { margin-left: 0; }
 /* Wraps past 26ch (about 32 characters), widened by `--version` characters
    where its version follows it; max-content keeps it as wide when the table
    narrows, as no other column takes its width from it. */
@@ -172,11 +214,26 @@ a:hover { text-decoration: underline; }
 .risk-used-external { display: inline-flex; flex: none; color: var(--muted); }
 .risk-used .external-link-icon { flex: none; opacity: .6; }
 .risk-used-external:hover .external-link-icon, a.risk-used:hover .external-link-icon { color: var(--accent); opacity: 1; }
-/* Where its Dependabot alert was dismissed: muted and struck through. */
+/* Dismissed, or ruled out by a report's verdict: muted and struck through. */
 .risk-used.is-dismissed, .risk-used.is-dismissed:visited { color: var(--muted); }
 .risk-used.is-dismissed .risk-used-in { text-decoration: line-through; }
 .risk-used.is-dismissed .risk-used-why { color: var(--muted); }
+/* An advisory crossed out everywhere it's used. */
+.risk-advisories tr.is-muted > td { opacity: .55; }
 .risk-name:hover .risk-icon { color: inherit; }
+/* A report's findings on the advisory there, after its place, centered on its line. */
+.risk-used-line { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; }
+.risk-used-line > :first-child { min-width: 0; }
+.risk-proofs { display: inline-flex; flex: none; gap: .15rem; }
+.risk-proof {
+  display: inline-flex;
+  align-items: center;
+  padding: .15rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+}
+.risk-proof:hover, .risk-proof:focus-visible { border-color: var(--accent); }
 /* Several lockfiles: a count opening into a link to each, a line each. */
 .risk-used-all summary { list-style: none; }
 .risk-used-all summary::-webkit-details-marker { display: none; }
@@ -239,7 +296,7 @@ td.risk-used-half { max-width: 0; }
 /* Rows are read, not selected: the arrow over them, their code (.mono, which
    common.css gives the text cursor) included. */
 table, table :is(.mono, code) { cursor: default; }
-.risk-dependabot, .risk-stasis {
+.risk-dependabot, .risk-stasis, .risk-reports {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -249,7 +306,7 @@ table, table :is(.mono, code) { cursor: default; }
   font-size: .75rem;
 }
 .risk-notes { display: flex; align-items: flex-start; gap: 1.5rem; margin: .25rem 0 .5rem; }
-.risk-notes > :is(.risk-dependabot, .risk-stasis) { margin: 0; }
+.risk-notes > :is(.risk-dependabot, .risk-stasis, .risk-reports) { margin: 0; }
 .risk-notes > .risk-stasis { flex: none; }
 .risk-notes > .risk-dependabot { flex: 0 1 auto; min-width: 0; }
 /* Alerts or builds that couldn't be had (the tooltip says why): a note, not
@@ -282,9 +339,11 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-score { min-width: 2.25rem; padding: 0 .4rem; font-variant-numeric: tabular-nums; text-align: center; }
 .risk-score.risk-low { color: var(--muted); background: none; font-weight: 400; }
 /* A kept risk gone stale (rescanned after those with none kept) is dimmed and
-   tagged, as is a devDependencies-only package; tags take the arrow cursor. */
+   tagged, as is a devDependencies-only package, and another ecosystem's
+   package by where it is had, and an advisory of denial of service alone;
+   tags take the arrow cursor. */
 .is-stale .risk-score, .is-stale .risk-findings { opacity: .55; }
-.risk-stale, .risk-dev {
+.risk-stale, .risk-dev, .risk-ecosystem, .risk-dos {
   margin-left: .35rem;
   padding: 0 .35rem;
   border: 1px solid var(--border);
@@ -321,6 +380,7 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-high { --sev: var(--high); }
 .risk-moderate { --sev: var(--yellow); }
 .risk-low, .risk-notice { --sev: var(--muted); }
+.risk-info { --sev: var(--info); }
 .risk-scope-bar {
   display: flex;
   flex-wrap: wrap;
