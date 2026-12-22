@@ -1305,7 +1305,7 @@ test('advisories of what Stasis builds reach of other ecosystems are of All\'s a
   assert.deepEqual(page._metrics().find(metric => metric.label === 'Advisories').bar, [['malware', 0], ['prod', 2], ['dev', 0], ['non-npm', 2]], 'counted apart')
   page._kind = 'all'
   const text = templateText(page.render())
-  assert.match(text, /<a class="risk-name risk-package-name" href=https:\/\/crates\.io\/crates\/serde\/1\.0\.100 target="_blank" rel="noopener noreferrer">serde<\/a><span class="risk-ecosystem" data-tooltip=A package of crates\.io, which a Stasis build reaches>crates\.io<\/span>/u,
+  assert.match(text, /<a class="risk-name risk-package-name" href=https:\/\/crates\.io\/crates\/serde\/1\.0\.100 target="_blank" rel="noopener noreferrer">serde<\/a><span class="risk-ecosystem">crates\.io<\/span>/u,
     'linked where it is had, its version\'s page, tagged so')
   assert.match(text, /href=https:\/\/soldeer\.xyz\/project\/forge-std[^]*?>Soldeer<\/span>/u)
   assert.match(text, /href=https:\/\/github\.com\/org\/one\/blob\/a{40}\/stasis\.config\.json[^]*?org\/one\/stasis\.config\.json/u, 'its config linked on GitHub')
