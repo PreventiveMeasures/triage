@@ -225,13 +225,15 @@ const stasisConfigOf = config => ({ path: config.path, dependencies: config.depe
   lastBuilt: config.lastBuilt ?? null, error: config.error ?? null, detail: config.detail ?? null, lockfiles: config.lockfiles ?? null,
   advisories: null, advisoriesError: null, advisoriesDetail: null })
 const devTag = said => html`<span class="risk-dev" data-tooltip=${said}>dev</span>`
+// The versions its build reaches, npm's and other ecosystems'.
+const reachedCount = config => config.dependencies.length + (config.advised?.length ?? 0)
 function stasisStatus(config) {
   if (config.error) return failure(config)
-  if (!config.pending) return `${formatCount.format(config.dependencies.length)} packages`
+  if (!config.pending) return `${formatCount.format(reachedCount(config))} packages`
   const building = html`<span class="risk-pending">Building…</span>`
   if (!config.dependencies) return building
   return html`${building} · <span data-tooltip=${`As built at ${config.lastBuilt}, the last made on its branch, till this commit’s is`}>${
-    plural(config.dependencies.length, 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>`
+    plural(reachedCount(config), 'package')} as at ${config.lastBuilt.slice(0, 7)}</span>`
 }
 
 // `--version` widens the name by its version's characters, as the width its

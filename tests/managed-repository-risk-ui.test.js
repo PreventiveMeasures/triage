@@ -1448,6 +1448,17 @@ test('the kind picked of advisories or packages is kept for the other, but where
   assert.equal(pressed('Which advisories'), 'Prod', 'Stasis\'s, where none is told')
 })
 
+test('a stasis.config.json on its tab counts every package its build reaches, of npm and of other ecosystems, made or as last made', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _filesOpen: true, _files: 'stasis' })
+  const reached = { dependencies: [{ name: 'left-pad', version: '1.3.0' }], advised: [{ ecosystem: 'cargo', name: 'serde', version: '1.0.100' }, { ecosystem: 'cargo', name: 'paste', version: '1.0.15' }] }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', ...reached }, { path: 'b/stasis.config.json', pending: true, lastBuilt: 'b'.repeat(40), ...reached }] }]) page._apply(line)
+  const shown = filesShown(page)
+  assert.match(shown, />stasis\.config\.json<\/a><span class="risk-lockfile-meta">3 packages</u)
+  assert.match(shown, />b\/stasis\.config\.json<\/a><span class="risk-lockfile-meta">[^]*?>3 packages as at b{7}</u)
+})
+
 test('a scan\'s stasis.config.json files are on a tab of their own before its lockfiles\', where there are some, a failed build counted with what couldn\'t be read; Stasis\'s builds in its progress', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   page._state = 'done'
