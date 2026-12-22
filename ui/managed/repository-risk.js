@@ -192,7 +192,6 @@ const RISK_SAID = 'Out of 100: what its findings call for, lowered by how long t
 const DEV_SAID = 'Only devDependencies need it, in every lockfile that locks it: an install without them leaves it out. Assessed after the rest, unless a Stasis build installs it.'
 const ADVISORY_DEV_SAID = 'Only devDependencies need these versions, in every lockfile that locks them: an install without them leaves them out.'
 // The DoS switch, and who stamps an advisory of denial of service alone (dosOnlyOf).
-const DOS_SAID = 'Advisories whose only impact is denial of service, as a report on them or the advisory itself says'
 const DOS_BY = { report: 'Its only impact is denial of service, as a report on it says', advisory: 'Its only impact is denial of service, as the advisory says' }
 const DIFFERS_SAID = 'Its lockfile’s integrity, from a mirror, doesn’t match npm’s for this name and version: a private package under a public name, or one tampered with.'
 // Packages, and advisories by the versions they affect: all; production
@@ -251,7 +250,7 @@ function otherPackageCell({ ecosystem, name }, versions) {
   const [registry, page] = REGISTRIES[ecosystem] ?? [ecosystem, null]
   return html`<span class="risk-package">${icon(ecosystem === 'github' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${page
     ? html`<a class="risk-name risk-package-name" href=${page(name, versions.length === 1 ? versions[0] : undefined)} target="_blank" rel="noopener noreferrer">${name}</a>`
-    : html`<span class="risk-package-name">${name}</span>`}<span class="risk-ecosystem" data-tooltip=${`A package of ${registry}, which a Stasis build reaches`}>${registry}</span></span>`
+    : html`<span class="risk-package-name">${name}</span>`}<span class="risk-ecosystem">${registry}</span></span>`
 }
 
 // A risk line of findings, or of a copy differing from npm's; not a failure.
@@ -1752,7 +1751,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => this._pickView({ _kind: each }))}${
         crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
           @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
-          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch" data-tooltip=${DOS_SAID}><input type="checkbox"
+          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch"><input type="checkbox"
           role="switch" .checked=${this._showDos} @change=${event => { this._showDos = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
           class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
@@ -1796,11 +1795,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // pulls in. Then its findings and where it is used.
   _actionRow(row, owner = null) {
     const href = row.kind === 'action' ? referenceHref(row) : null
-    // A commit cut short, as GitHub shows one; the whole key in its tooltip,
+    // A commit cut short, as GitHub shows one; the whole key in its tooltip then,
     // as an owner the app is installed on cases it (_casing).
-    const ref = row.key.replace(/^[^@]*@/u, '').replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
+    const full = row.key.replace(/^[^@]*@/u, ''), ref = full.replace(/^([\da-f]{7})[\da-f]{33}\b/u, '$1')
     const shown = this._casing()(row.key)
-    const name = row.kind === 'action' ? html`<span data-tooltip=${shown}>${shown.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
+    const name = row.kind === 'action' ? html`<span data-tooltip=${ref === full ? nothing : shown}>${shown.replace(/@.*$/u, '')}<span class="risk-version">@${ref}</span></span>` : row.name
     const status = row.line?.error ? failure(row.line) : row.kind === 'action' && !row.line ? this._pending('Resolving…', 'Not resolved') : nothing
     return html`<tr>
       <td class="risk-uses"><span class="risk-package">${icon(row.kind === 'action' ? GITHUB_ICON_SVG : BUNDLE_ICON_SVG)}${href
