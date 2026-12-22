@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import '../ui/managed/repository-risk.js'
-import { dosOnlyOf, fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, reportProofs } from '../ui/managed/repository-risk-reports.js'
+import { dosOnlyOf, fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, readFindingTriage, reportProofs } from '../ui/managed/repository-risk-reports.js'
 import { managedReportRows } from '../client/managed/workspace.js'
 import { findingTip } from '../ui/managed/repository-risk-finding.js'
 import { templateText } from './_lit.js'
@@ -206,13 +206,17 @@ test('a finding told of no severity has no chip', () => {
   assert.doesNotMatch(templateText(tip), /advisory-tip-chip /u)
 })
 
-test('of several places, those a verdict rules out are left out while dismissed ones are hidden, else said with how many a report found it in', () => {
+// A Dependabot alert in org/one's package-lock.json, dismissed.
+const dismissedAlert = (name, ghsa, version) => ({ number: 1, url: 'https://github.com/org/one/security/dependabot/1', manifest: 'package-lock.json', name, ghsa, aliases: [],
+  title: `${name} advisory`, severity: 'high', range: '*', cwe: [], versions: [version], malware: false, dismissed: { reason: 'tolerable_risk' } })
+
+test('of several places, those a verdict rules out are left out while dismissed ones are hidden, else said with how many a report found it in; one an open finding is at, not dismissed', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis' })
   const paths = ['package-lock.json', 'a/package-lock.json', 'b/package-lock.json']
   for (const line of [scan[0], { ...scan[1], lockfiles: paths.map(path => ({ path, format: 'npm' })) },
     ...paths.map(path => ({ ...scan[2], path })), { ...scan[3], configs: ['', 'a/', 'b/'].map(dir => ({ ...scan[3].configs[0], path: `${dir}stasis.config.json` })) },
-    ...paths.map(path => ({ ...scan[4], path }))]) page._apply(line)
+    ...paths.map(path => ({ ...scan[4], path })), { type: 'dependabot', repo: 1, alerts: [{ ...dismissedAlert('lodash', 'GHSA-35jh-r3h4-6jhm', '4.17.20'), manifest: 'b/package-lock.json' }] }]) page._apply(line)
   page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([
     report('root', 1, { findings: [], dependencies: [row({ ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, { reachable: false })] }),
     report('a', 1, { findings: [], dependencies: [row({ ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, { triggerable: false })] }, { github: 'org/one', directory: 'a' }),
@@ -224,6 +228,45 @@ test('of several places, those a verdict rules out are left out while dismissed 
   assert.match(lodash(), /<span class="risk-used-line"><span class="risk-used"><button [^]*?\/b\/package-lock\.json[^]*?<span class="risk-proofs">/u, 'b\'s alone, its finding with it')
   page._showCrossed = true
   assert.match(lodash(), /<summary>3 lockfiles, 2 ruled out, 1 with findings<\/summary>/u)
+})
+
+test('a finding triaged Fixed, Invalid, Deleted or Ignored is resolved; In progress, none, or a triage not read leaves it open', async t => {
+  t.mock.method(globalThis, 'fetch', url => Promise.resolve(String(url) === '/api/reports/read/triage'
+    ? Response.json({ entries: { fixed: { triage: 'fixed' }, ignored: { triage: 'ignored' }, busy: { triage: 'inprogress' }, colored: { color: 'red' } } })
+    : new Response('', { status: 500 })))
+  const advised = id => finding(id, { advisory: QS })
+  const proofs = reportProofs([report('read', 1, { findings: ['fixed', 'ignored', 'busy', 'colored', 'none'].map(advised) }), report('unread', 2, { findings: [advised('fixed')] })])
+  await readFindingTriage(proofs)
+  assert.deepEqual(proofs.findings.map(proof => `${proof.report.id}/${proof.finding.id}: ${proof.resolved}`),
+    ['read/fixed: true', 'read/ignored: true', 'read/busy: false', 'read/colored: false', 'read/none: false', 'unread/fixed: false'])
+})
+
+test('a place Dependabot dismissed an advisory at is crossed out but where an open finding proves it reached; a dismissed alert of no advisory npm tells listed there alone', async t => {
+  const found = report('found', 1, { findings: [finding('on-lodash', { advisory: { package: 'lodash', ghsa: 'GHSA-35jh-r3h4-6jhm' } }),
+    finding('on-minimist', { advisory: { package: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h' }, package: { npm: { name: 'minimist', version: '1.2.5' } } })] })
+  let entries = {}
+  t.mock.method(globalThis, 'fetch', (url, init) => Promise.resolve(Response.json(String(url) === '/api/admin/reports'
+    ? { reports: [{ id: 'found', filename: 'found.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 1 }] }
+    : String(url) === '/api/reports/found/triage' ? { entries } : { reports: JSON.parse(init.body).ids.map(id => ({ id, data: found.data, repo: ONE })) })))
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
+  const minimist = { name: 'minimist', version: '1.2.5', source: 'registry' }
+  for (const line of [...scan.slice(0, 2), { ...scan[2], packages: [...scan[2].packages, minimist] }, ...scan.slice(3),
+    { type: 'dependabot', repo: 1, alerts: [dismissedAlert('lodash', 'GHSA-35jh-r3h4-6jhm', '4.17.20'), dismissedAlert('minimist', 'GHSA-xvch-5gv4-984h', '1.2.5')] }]) page._apply(line)
+  const ids = () => page._advisoryKinds().all.map(each => each.id)
+  const crossed = () => [...page._crossedRows()].map(each => each.id)
+  const read = async () => {
+    page._forgetReports()
+    page._readReports()
+    while (!page._reports.proofs) await setImmediate()
+  }
+  assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [false, ['GHSA-35jh-r3h4-6jhm']], 'dismissed: crossed out, or not listed alone')
+  await read()
+  assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [true, []], 'open findings: neither crossed out, minimist listed')
+  assert.doesNotMatch(templateText(page.render()), /is-dismissed/u)
+  entries = { 'on-lodash': { triage: 'fixed' }, 'on-minimist': { triage: 'invalid' } }
+  await read()
+  assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [false, ['GHSA-35jh-r3h4-6jhm']], 'resolved: as Dependabot says')
 })
 
 test('an advisory its verdicts cross out wherever it is used is hidden once the reports are read, and muted while shown', async t => {

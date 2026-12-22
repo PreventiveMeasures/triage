@@ -3,6 +3,7 @@
 // Either may stamp it of denial of service alone (`dosOnly`), on every kind. Of npm's at the lockfiles,
 // of other ecosystems' at the stasis.config.json, as the scan tells each.
 import { advisedFindings, advisedRows, advisoryIds } from '../../common/advisory-links.js'
+import { fetchReportTriage } from '../../client/managed/session.js'
 import { fetchReports as fetchCatalog } from './admin-api.js'
 import { fetchReports } from './report-data.js'
 
@@ -61,6 +62,21 @@ export function reportProofs(reports) {
   }
   return { findings, verdicts }
 }
+
+// Triaged as done with; In progress, or none, leaves a finding open.
+const RESOLVED = new Set(['fixed', 'invalid', 'deleted', 'ignored'])
+
+// `proofs` (reportProofs), each finding marked `resolved` as its report's triage says; open where that can't be read.
+export async function readFindingTriage(proofs, signal) {
+  await Promise.all([...Map.groupBy(proofs.findings, proof => proof.report.id)].map(async ([id, ofReport]) => {
+    const entries = await fetchReportTriage(id, null, { signal }).catch(() => null)
+    for (const proof of ofReport) proof.resolved = RESOLVED.has(entries?.[proof.finding.id]?.triage)
+  }))
+  return proofs
+}
+
+// Whether a place's proofs (proofsOf) hold an open finding, which a Dependabot dismissal doesn't cross out.
+export const openFindingAt = proof => Boolean(proof?.findings.some(each => !each.resolved))
 
 const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
 const within = (dir, parent) => parent === '' || dir === parent || dir.startsWith(`${parent}/`)
