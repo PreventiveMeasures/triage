@@ -145,9 +145,10 @@ test('column height matches the best ordered partition for varied group lengths'
 })
 
 describe('default scan models', () => {
-  test('unselected and OpenRouter providers expose every default model with Opus 5.5 as the default', () => {
+  test('unselected and OpenRouter providers expose every default model with Opus 5.6 as the default', () => {
     const defaults = defaultScanModels()
-    assert.equal(defaults.defaultModel, 'anthropic/claude-opus-5.5')
+    assert.equal(defaults.defaultModel, 'anthropic/claude-opus-5.6')
+    assert.deepEqual(defaultScanModels('anthropic').models.map(model => modelName(model.id)), ['Claude Opus 5.6', 'Claude Fable 5.2', 'Claude Sonnet 5.6', 'Claude Haiku 5.5'])
     assert.deepEqual(defaultScanModels(null), defaults)
     assert.deepEqual(defaultScanModels('openrouter'), defaults)
     assert.ok(defaults.models.some(model => model.id === 'qwen/qwen4-max'))

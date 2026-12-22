@@ -266,7 +266,7 @@ test('GET /api/admin/scan/models: managed users receive the same starting catalo
   assert.equal(response.statusCode, 200)
   const body = JSON.parse(response.body)
   assert.deepEqual(body, defaultScanModels())
-  assert.equal(body.defaultModel, 'anthropic/claude-opus-5.5')
+  assert.equal(body.defaultModel, 'anthropic/claude-opus-5.6')
   assert.ok(body.models.some((model) => model.id === 'openai/gpt-6.2-astra-pro' && model.efforts.includes('max')))
   await db.close()
 })
