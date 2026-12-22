@@ -220,8 +220,8 @@ importers:
         specifier: 1.0.0-alpha.1
         version: 1.0.0-alpha.1(oxc-parser@0.152.0)
       '@preventive/upstream':
-        specifier: ^1.14.0
-        version: 1.14.0(semver@7.8.6)
+        specifier: ^1.14.1
+        version: 1.14.1(semver@7.8.6)
       css-tree:
         specifier: ^3.2.1
         version: 3.2.1
@@ -1145,8 +1145,8 @@ packages:
   '@preventive/terminal@2.0.0-beta.3':
     resolution: {integrity: sha512-HAtOwHcuqowlLTN9F4PTRm91tQJ4DRgPLk57mcSMY7yqCHY+mzYyMk2ne/xTEZTiIff+GZ79Z6O/bbpqbmdbIQ==, tarball: https://registry.npmjs.org/@preventive/terminal/-/terminal-2.0.0-beta.3.tgz}
 
-  '@preventive/upstream@1.14.0':
-    resolution: {integrity: sha512-zbXjsnuVBkUwx9teNAadxr28uELcjuG+k25STytjer0wLOhynbmkkHS047aLP6KlfFWR3jRWleFYcQJCFmQ63Q==, tarball: https://registry.npmjs.org/@preventive/upstream/-/upstream-1.14.0.tgz}
+  '@preventive/upstream@1.14.1':
+    resolution: {integrity: sha512-7+0t6/3zMSmDLARe08mLJFzwntoFD2Jpg+4rPZhYuV3gF4Txb4TsA+83a8j4c6ukSQozcwL7jNWvpfp+Ja5YBQ==, tarball: https://registry.npmjs.org/@preventive/upstream/-/upstream-1.14.1.tgz}
     engines: {node: '>=24.14.0'}
     peerDependencies:
       semver: ^7.5.2
@@ -1870,7 +1870,7 @@ snapshots:
       '@preventive/deptree': 1.7.2(css-tree@3.2.1)(oxc-minify@0.162.0)(oxc-parser@0.152.0)(oxfmt@0.82.0)(semver@7.8.6)
       '@preventive/lockfile': 1.5.0
       '@preventive/rn': 1.0.0-alpha.9(esbuild@0.28.2)(flow-remove-types@2.338.0)(oxc-parser@0.152.0)
-      '@preventive/upstream': 1.14.0(semver@7.8.6)
+      '@preventive/upstream': 1.14.1(semver@7.8.6)
       '@preventive/vfs': 1.1.0
       flow-remove-types: 2.338.0
       hermes-parser: 0.36.1
@@ -2166,7 +2166,7 @@ snapshots:
       '@preventive/compare': 1.6.0(css-tree@3.2.1)(oxc-minify@0.162.0)(oxc-parser@0.152.0)(oxfmt@0.82.0)
       '@preventive/diff': 1.1.1
       '@preventive/lockfile': 1.5.0
-      '@preventive/upstream': 1.14.0(semver@7.8.6)
+      '@preventive/upstream': 1.14.1(semver@7.8.6)
       '@preventive/vfs': 1.1.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -2207,7 +2207,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  '@preventive/upstream@1.14.0(semver@7.8.6)':
+  '@preventive/upstream@1.14.1(semver@7.8.6)':
     dependencies:
       '@preventive/archive': 1.6.0
       '@preventive/lockfile': 1.5.0
