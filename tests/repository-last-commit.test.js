@@ -26,7 +26,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
     return promise
   },
 } })
-const { latestCommit, lastCommit } = await import('../ui/view/repository-last-commit.js')
+const { commitWeeks, latestCommit, lastCommit } = await import('../ui/view/repository-last-commit.js')
 const { knowGithubUsers } = await import('../ui/view/github-users.js')
 // Not connected: its updates none.
 const Element = class extends customElements.get('repository-last-commit') { requestUpdate() {} }
@@ -193,6 +193,15 @@ test('the sparkline holds its cell till told, and sums a repository’s paths', 
   assert.match(templateText(row.render()), /data-tooltip=Commits a week in the past year, within its paths><svg[^]*12,0\.75/u)
   await settle()
   weeksAnswer = null
+})
+
+test('paths whose weeks start a week apart are summed week by week, not point by point', async () => {
+  await settle()
+  const week = 7 * 24 * 60 * 60_000
+  const told = { a: { since: week, counts: Array.from({ length: 52 }, (_, at) => at) }, b: { since: 2 * week, counts: Array.from({ length: 52 }, (_, at) => 100 + at) } }
+  assert.deepEqual(commitWeeks(17, ['a', 'b'], told), Array.from({ length: 52 }, (_, at) => (at + 1 < 52 ? at + 1 : 0) + 100 + at),
+    'a\'s second week is b\'s first, and a has none of b\'s last')
+  await settle()
 })
 
 test('weeks are read only once no commit waits for its turn', async () => {

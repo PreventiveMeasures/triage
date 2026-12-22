@@ -23,12 +23,18 @@ export function latestCommit(repoId, paths, told = {}) {
   return commits.reduce((latest, commit) => !latest || (commit && (commit.committedAt ?? 0) > (latest.committedAt ?? 0)) ? commit : latest, null)
 }
 
+const WEEK_MS = 7 * 24 * 60 * 60_000
+
 // Summed over the paths, so a commit touching two of them counts twice; undefined till every path is told.
+// Each path's weeks refresh apart, so one may still start a week earlier: summed by date, not by index,
+// its weeks past the latest's reach counting none.
 export function commitWeeks(repoId, paths, told = {}) {
   const weeks = (paths.length > 0 ? paths : ['']).map(path => heldRead(COMMIT_WEEKS, repoId, path, told))
   if (weeks.includes(undefined)) return undefined
   const counted = weeks.filter(Boolean)
-  return counted.length === 0 ? null : counted[0].counts.map((_, week) => counted.reduce((sum, { counts }) => sum + (counts[week] ?? 0), 0))
+  if (counted.length === 0) return null
+  const since = Math.max(...counted.map(series => series.since))
+  return counted[0].counts.map((_, week) => counted.reduce((sum, series) => sum + (series.counts[week + Math.round((since - series.since) / WEEK_MS)] ?? 0), 0))
 }
 
 const PULSE_HEIGHT = 13
