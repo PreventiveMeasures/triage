@@ -89,6 +89,7 @@ import { ISSUE_LOGIN_PATH, isIssueOAuthCallback, issueLoginRedirect, issueOAuthC
 import { LINK_LOGIN_PATH, isLinkOAuthCallback, linkLoginRedirect, linkOAuthCallback } from './github-link-oauth.ts'
 import type { ProfileChoice } from './github-links.ts'
 import { withAppUsers, withLineUsers } from './github-users.ts'
+import { COMMIT_WEEKS, type CommitWeeks, commitWeeks } from './commit-weeks.ts'
 import { isBlobId } from './object-storage.ts'
 import { attachmentDisposition, openLines, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
 import { triageWireEntry } from './triage-response.ts'
@@ -166,6 +167,7 @@ const REPO_CONTENTS_PATH = '/api/admin/repositories/contents'
 const REPO_CODE_PATH = '/api/admin/repositories/code'
 const REPO_HISTORY_PATH = '/api/admin/repositories/history'
 const REPO_LAST_COMMIT_PATH = '/api/admin/repositories/last-commit'
+const REPO_COMMIT_WEEKS_PATH = '/api/admin/repositories/commit-weeks'
 const REPO_CHANGES_PATH = '/api/admin/repositories/changes'
 const REPO_TREE_PATH = '/api/admin/repositories/tree'
 const REPO_ISSUES_PATH = '/api/admin/repositories/issues'
@@ -1823,42 +1825,71 @@ async function handleRepositoryLastCommit(res: ServerResponse, deps: ManagedHttp
     const commit = read.value.commit
     return withAppUsers(deps.db, { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, committedAt: commit.committedAt } })
-  }, {
-    // Kept per reader, not per repository: a reader sees only what GitHub let them read.
-    async sent(userId, repoId, path, body) {
-      const store = toldRepositoryStore<ToldLastCommit>(deps.db, deps.config.debug)
-      const key = toldLastCommitKey(userId, repoId, path)
-      const value = { commit: (body as { commit: LastCommit | null }).commit }
-      const was = await store.read(key)
-      if (was && Date.now() - was.at < TOLD_RENEWED_MS && JSON.stringify(was.value) === JSON.stringify(value)) return
-      await store.write(key, value, Date.now())
-    },
-    refused: (userId, repoId, path) => toldRepositoryStore(deps.db, deps.config.debug).remove(toldLastCommitKey(userId, repoId, path)),
-  })
+  }, toldReader(deps, TOLD_COMMIT, body => ({ commit: (body as ToldLastCommit).commit })))
+}
+
+const COMMIT_WEEKS_READ = 1
+
+async function handleRepositoryCommitWeeks(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const fresh = query.get('fresh') === 'true'
+  await readForReplay(res, deps, cookie, query, async (fullName, token, repoId, path) => {
+    // GitHub answers GraphQL only with a credential.
+    if (!token) return { path, kept: false, at: Date.now(), weeks: null }
+    // The week in the stamp: a new week shifts every count even where nothing was pushed.
+    const read = await keptAnswer(deps, `${repoId}\0commit-weeks\0${COMMIT_WEEKS_READ}\0${path}`, async () => ({ weeks: await commitWeeks(fullName, token, path) }),
+      undefined, fresh, stampOf(deps, repoId, fullName, token, `\0${pulseSince(COMMIT_WEEKS, Date.now())}`))
+    return { path, kept: read.kept, at: read.at, weeks: read.value.weeks }
+  }, toldReader(deps, TOLD_WEEKS, body => ({ weeks: (body as ToldWeeks).weeks })))
 }
 
 type LastCommit = { sha: string; subject: string; authorName: string | null; authorLogin: string | null; authorId: number | null; committedAt: number | null }
 type ToldLastCommit = { commit: LastCommit | null }
-// An unchanged commit is rewritten once a day, not on every read, to outlive the store's expiry.
+type ToldWeeks = { weeks: CommitWeeks | null }
+// An unchanged value is rewritten once a day, not on every read, to outlive the store's expiry.
 const TOLD_RENEWED_MS = 24 * 60 * 60_000
-const toldLastCommitKey = (userId: string, repoId: number, path: string) => `${userId}\0${repoId}\0${path}`
+const TOLD_COMMIT = '', TOLD_WEEKS = '\0weeks'
+const toldKey = (userId: string, repoId: number, path: string, kind: string) => `${userId}\0${repoId}\0${path}${kind}`
 
-// Awaited before the catalog's final access check, as bundleCommits is.
-async function toldLastCommits(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
-  const keyOf = (repo: TeamRepoLink) => toldLastCommitKey(userId, repo.repoId, repo.path ?? '')
-  const keys = [...new Set(teams.flatMap(team => team.repos.map(keyOf)))]
-  const kept = keys.length > 0 ? await toldRepositoryStore<ToldLastCommit>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: ToldLastCommit }>()
-  const told = new Map<string, LastCommit | null>()
-  for (const [key, { value }] of kept) {
-    const commit = value?.commit
-    if (commit === null || typeof commit?.sha === 'string') told.set(key, commit)
+// Kept per reader, not per repository: a reader sees only what GitHub let them read.
+function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) => object): ReplayTold {
+  const store = toldRepositoryStore<object>(deps.db, deps.config.debug)
+  return {
+    async sent(userId, repoId, path, body) {
+      const key = toldKey(userId, repoId, path, kind), value = told(body)
+      const was = await store.read(key)
+      if (was && Date.now() - was.at < TOLD_RENEWED_MS && JSON.stringify(was.value) === JSON.stringify(value)) return
+      await store.write(key, value, Date.now())
+    },
+    refused: (userId, repoId, path) => store.remove(toldKey(userId, repoId, path, kind)),
   }
-  const { users } = await withAppUsers(deps.db, { commits: [...told.values()].filter(commit => commit !== null) })
+}
+
+const validWeeks = (weeks: CommitWeeks | null | undefined) => weeks === null || (Number.isSafeInteger(weeks?.since) && Array.isArray(weeks?.counts)
+  && weeks.counts.length === COMMIT_WEEKS && weeks.counts.every(count => Number.isSafeInteger(count) && count >= 0))
+
+// Awaited before the catalog's final access check, as bundleCommits is. One read for both kinds.
+async function toldRows(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
+  const keyOf = (repo: TeamRepoLink, kind: string) => toldKey(userId, repo.repoId, repo.path ?? '', kind)
+  const keys = [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)])))]
+  const kept = keys.length > 0 ? await toldRepositoryStore<object>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: object }>()
+  const commits = new Map<string, LastCommit | null>(), weeks = new Map<string, CommitWeeks | null>()
+  for (const [key, { value }] of kept) {
+    if (key.endsWith(TOLD_WEEKS)) {
+      const told = (value as ToldWeeks | null)?.weeks
+      if (validWeeks(told)) weeks.set(key, told!)
+    } else {
+      const commit = (value as ToldLastCommit | null)?.commit
+      if (commit === null || typeof commit?.sha === 'string') commits.set(key, commit)
+    }
+  }
+  const { users } = await withAppUsers(deps.db, { commits: [...commits.values()].filter(commit => commit !== null) })
+  const lastCommit = (commit: LastCommit | null) => {
+    const user = commit?.authorLogin ? users[commit.authorLogin] : undefined
+    return commit && { ...commit, users: user && commit.authorLogin ? { [commit.authorLogin]: user } : {} }
+  }
   return (repo: TeamRepoLink) => {
-    const commit = told.get(keyOf(repo))
-    if (!commit) return commit
-    const user = commit.authorLogin ? users[commit.authorLogin] : undefined
-    return { ...commit, users: user && commit.authorLogin ? { [commit.authorLogin]: user } : {} }
+    const [commit, week] = [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)]
+    return { ...commits.has(commit) ? { lastCommit: lastCommit(commits.get(commit)!) } : {}, ...weeks.has(week) ? { commitWeeks: weeks.get(week) } : {} }
   }
 }
 
@@ -3955,10 +3986,10 @@ async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: Ma
 async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   let snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  const [summaries, classified, lastCommitOf] = await Promise.all([
+  const [summaries, classified, toldOf] = await Promise.all([
     bundleSummaries(snapshot.teams.flatMap(team => team.bundles), deps.bundleCache),
     teamAppStates(deps.db, deps.reportStore, session.id, snapshot.teams),
-    toldLastCommits(deps, snapshot.user.id, snapshot.teams),
+    toldRows(deps, snapshot.user.id, snapshot.teams),
   ])
   const commits = await bundleCommits(deps.db, snapshot.teams.flatMap(team => team.bundles), summaries)
   const current = await deps.db.getFeedState(session.id, Date.now())
@@ -3975,7 +4006,7 @@ async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session
   const kept = keptProgressFor(snapshot.progress, countedTeams(teams))
   sendJson(res, 200, {
     teams: teams.map(team => ({ ...withWorkspaceSummary(team, apps.get(teamAppKey(team))),
-      repos: team.repos.map(repo => { const lastCommit = lastCommitOf(repo); return lastCommit === undefined ? repo : { ...repo, lastCommit } }),
+      repos: team.repos.map(repo => ({ ...repo, ...toldOf(repo) })),
       bundles: team.bundles.map(bundle => ({ ...bundle, ...(summaries.get(bundle.integrity) ?? { summary: null, summaryRetryAt: null }),
         commitInfo: commits.commitInfo(bundle) })),
       ...kept?.teams[team.id] ? { progress: kept.teams[team.id] } : {} })),
@@ -5481,7 +5512,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 // GET routes that take only the query.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
-  [REPO_LAST_COMMIT_PATH, handleRepositoryLastCommit], [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
+  [REPO_LAST_COMMIT_PATH, handleRepositoryLastCommit], [REPO_COMMIT_WEEKS_PATH, handleRepositoryCommitWeeks], [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_PATH, handleRepositoryPull], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles], [SCHEDULE_LOCKFILES_PATH, handleScanScheduleLockfiles],
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],

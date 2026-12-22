@@ -114,6 +114,7 @@
     "server-managed/cli.js",
     "server-managed/combined.ts",
     "server-managed/commit-coauthors.ts",
+    "server-managed/commit-weeks.ts",
     "server-managed/comparison.ts",
     "server-managed/comments.ts",
     "server-managed/config.ts",

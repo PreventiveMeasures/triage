@@ -161,8 +161,8 @@ test('a team names its linked repositories, with their paths, reports and bundle
   assert.match(list, /1 bundle</u)
   // Each one's last commit in a column of its own, past its name and paths, within the team's paths,
   // read for a reader who may read its code.
-  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b \.told=\[object Object\]><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
-  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths= \.told=\[object Object\]><\/repository-last-commit>/u)
+  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b \.told=\[object Object\] \.toldWeeks=\[object Object\]><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
+  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths= \.told=\[object Object\] \.toldWeeks=\[object Object\]><\/repository-last-commit>/u)
   // Any team member opens them: the server reads only what their grants
   // reach and their own GitHub account may read.
   for (const role of ['view', 'triage', 'admin']) {
