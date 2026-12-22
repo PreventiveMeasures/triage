@@ -2,9 +2,9 @@
 // discovery supplies supported models and effort limits. Use undated aliases.
 export function defaultScanModels(provider: string | null = null) {
   const ids = [
-    'anthropic/claude-opus-5.5',
+    'anthropic/claude-opus-5.6',
     'anthropic/claude-fable-5.2',
-    'anthropic/claude-sonnet-5.5',
+    'anthropic/claude-sonnet-5.6',
     'anthropic/claude-haiku-5.5',
     'openai/gpt-6.3-astra',
     'openai/gpt-6.2-astra',

@@ -4,13 +4,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
+import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { isScheduleLockfile, lockfileDirectory, nextScheduleRun, parseScheduleInput, parseScheduleScans, parseScheduleTargets } from '../common/managed/scan-schedule.ts'
 import { checkScanSchedules, checkScheduledRuns, github, head, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
 import { routes } from './_managed-mutation-safety.js'
 
 const at = iso => Date.parse(iso)
-const opus = { model: 'anthropic/claude-opus-5.5', effort: 'max' }
+const opus = { model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }
 
 describe('Scan schedule model', () => {
   test('the next run is the first slot of its cadence after a time, in UTC, never at it', () => {

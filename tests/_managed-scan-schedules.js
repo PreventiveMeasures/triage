@@ -5,10 +5,11 @@ import assert from 'node:assert/strict'
 import { config, setup } from './_managed-mutation-safety.js'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
+import { DEFAULT_MANAGED_SCAN_MODEL } from '../common/managed/scan-models.ts'
 import { nextScheduleRun } from '../common/managed/scan-schedule.ts'
 
 const sidOf = session => hashToken(session.setCookie.split(';')[0].slice(4))
-export const scheduleScan = { mode: 'code', analyzer: 'security', isolate: false, model: 'anthropic/claude-opus-5.5', effort: 'max' }
+export const scheduleScan = { mode: 'code', analyzer: 'security', isolate: false, model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }
 export const scheduleInput = (targets, more = {}) => ({ name: 'Nightly', enabled: true, cadence: { every: 'day', hour: 6 }, onlyChanged: true,
   targets, scans: [scheduleScan], ...more })
 
