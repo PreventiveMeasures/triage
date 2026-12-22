@@ -10,6 +10,7 @@ A repository opens from the `</>` on its row on the Repositories page, or from i
 A team's Repositories tab also shows each repository's last commit on its default branch under its name, its short hash and date, with its subject, author and time in its tooltip.
 For a repository the team has at one or more paths, it is the latest commit within them.
 It reads as the code viewer does, with the same gates, and never holds up the tab: the commit last read shows at once, then the latest replaces it (`GET /api/admin/repositories/last-commit`).
+The commit each reader was last told comes with their team catalog (`GET /api/teams`, each repository's `lastCommit`), so a row shows it as the tab first renders; the server forgets it once GitHub refuses that reader the repository.
 Its route is `/repo/<repo id>`; see [page routes](./navigation.md) for the full set.
 It opens the default branch's head, and the route then names that commit, so a link or a reload shows the same files after the branch moves.
 

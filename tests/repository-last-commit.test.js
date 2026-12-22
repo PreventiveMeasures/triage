@@ -1,6 +1,6 @@
 // A repository's last commit under its name on a team's Repositories tab
-// (ui/view/repository-last-commit.js): what the server kept shows at once, and
-// the latest is read behind it; its hash and date in the row, its subject and
+// (ui/view/repository-last-commit.js): what the catalog came with, else what the
+// server kept, shows at once, and the latest is read behind it; its hash and date in the row, its subject and
 // author in its tooltip, an author the app knows by their name and avatar; the
 // latest of several paths; none where none is told.
 import assert from 'node:assert/strict'
@@ -110,4 +110,31 @@ test('an author the app knows shows in the tooltip by their name and avatar', as
   asked.splice(asked.findIndex(request => request.repoId === 7), 1)[0].resolve(answer)
   await setImmediate()
   assert.match(text(row.render()), /tooltip-commit-meta"><span class="app-user" data-tooltip=@octo on GitHub><span class="app-user-avatar" aria-hidden="true">O<img src=\/api\/avatar\/user-2 [^]*?<\/span><span class="app-user-name">Octavia<\/span><\/span> · /u)
+})
+
+test('what the catalog came with shows as the row first renders, with its author as the app knows them, and only the latest is read', async () => {
+  asked.splice(0)
+  const told = { '': { ...commit(a, 1000, 'Told before'), authorLogin: 'mona', authorId: 3, users: { mona: { id: 'user-3', login: 'mona', name: 'Mona' } } } }
+  const row = Object.assign(new Element(), { repoId: 8, paths: [], told })
+  const first = text(row.render())
+  assert.match(first, /<code>aaaaaaa<\/code>/u, 'no reading shown')
+  assert.match(first, /tooltip-commit-message">Told before<[^]*?<img src=\/api\/avatar\/user-3 [^]*?app-user-name">Mona</u)
+  assert.deepEqual(asked.map(({ repoId, path, fresh }) => [repoId, path, fresh]), [[8, '', true]], 'the latest alone asked')
+  asked.shift().resolve({ commit: commit(b, 2000, 'Latest work'), kept: false })
+  await setImmediate()
+  assert.match(text(row.render()), /<code>bbbbbbb<\/code>/u)
+  // Held now: a catalog that came with an older one does not take its place.
+  assert.match(text(Object.assign(new Element(), { repoId: 8, paths: [], told }).render()), /<code>bbbbbbb<\/code>/u)
+  assert.equal(asked.length, 0)
+})
+
+test('a catalog that came with no commit for a path shows none, and still reads the latest', async () => {
+  asked.splice(0)
+  // A path named as an object's own property is none the catalog told.
+  const row = Object.assign(new Element(), { repoId: 9, paths: ['lib', 'constructor'], told: { lib: null } })
+  assert.equal(text(row.render()), '')
+  assert.deepEqual(asked.map(({ path, fresh }) => [path, fresh]), [['lib', true], ['constructor', false]], 'the one not told, as kept first')
+  asked.splice(0).forEach(request => { request.resolve({ commit: request.path === 'lib' ? null : commit(c, 3000), kept: false }) })
+  await setImmediate()
+  assert.match(text(row.render()), /<code>ccccccc<\/code>/u)
 })

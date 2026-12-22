@@ -58,11 +58,12 @@ test('a team\'s Risk shows to its managers and admins, signed in, where it has r
 
 test('a team\'s repositories, each once with the paths it is linked by, open their code at their one path, else at their root', () => {
   const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
-  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), repo(2), repo(1, 'y'), repo(3, 'z')] }), [
-    { repoId: 1, name: 'o/1', paths: ['x', 'y'], codePath: '' },
-    { repoId: 2, name: 'o/2', paths: [], codePath: '' },
-    { repoId: 3, name: 'o/3', paths: ['z'], codePath: 'z' },
-  ])
+  const told = { sha: 'a'.repeat(40) }
+  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), { ...repo(2), lastCommit: told }, { ...repo(1, 'y'), lastCommit: null }, repo(3, 'z')] }), [
+    { repoId: 1, name: 'o/1', paths: ['x', 'y'], told: { y: null }, codePath: '' },
+    { repoId: 2, name: 'o/2', paths: [], told: { '': told }, codePath: '' },
+    { repoId: 3, name: 'o/3', paths: ['z'], told: {}, codePath: 'z' },
+  ], 'with the last commit the catalog came with, by path')
   assert.deepEqual(managedTeamRepositories({}), [])
 })
 

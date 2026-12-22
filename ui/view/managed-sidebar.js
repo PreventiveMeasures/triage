@@ -34,9 +34,10 @@ export function managedTeamCounts(team) {
 // the code opens at its one path, else at its root.
 export function managedTeamRepositories(team) {
   const repositories = new Map()
-  for (const { repoId, fullName, path } of team.repos ?? []) {
-    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [] }
+  for (const { repoId, fullName, path, ...link } of team.repos ?? []) {
+    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [], told: {} }
     if (path) repository.paths.push(path)
+    if (link.lastCommit !== undefined) repository.told[path ?? ''] = link.lastCommit
     repositories.set(repoId, repository)
   }
   return [...repositories.values()].map(repository => ({ ...repository, codePath: repository.paths.length === 1 ? repository.paths[0] : '' }))

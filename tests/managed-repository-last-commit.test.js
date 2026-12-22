@@ -14,12 +14,13 @@ const restCommit = (sha, message, login = 'octo') => ({
   commit: { message, author: { name: 'Octo Cat', email: 'octo@example.com', date: '2026-10-01T00:00:00Z' }, committer: { date: '2026-10-02T10:00:00Z' } },
 })
 
-// GitHub, its latest commit answered by `latest(query)`; `asked` the commit lists asked for.
+// GitHub, its latest commit answered by `latest(query)`; `asked` the commit lists asked for. The
+// repository is public, or gone once `asked.gone` is set.
 function github(t, latest) {
   const asked = []
   t.mock.method(globalThis, 'fetch', input => {
     const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
+    if (url.pathname === '/repos/org/repo' && !asked.gone) return Promise.resolve(Response.json(publicMetadata))
     if (url.pathname === '/repos/org/repo/commits') {
       const query = Object.fromEntries(url.searchParams)
       asked.push(query)
@@ -40,11 +41,16 @@ async function fixture(t, { role = 'view', path = 'src/allowed' } = {}) {
   await db.setTeamRepo('team', 1, path)
   await db.setTeamMember('team', session.userId, { dependencies: false, security: false })
   const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  return Object.assign(async query => {
+  const get = async (url, as = session) => {
     const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url: `/api/admin/repositories/last-commit?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
+    await handler({ method: 'GET', url, headers: { cookie: as.setCookie.split(';')[0] } }, res)
     return { status: res.status, body: JSON.parse(res.body) }
-  }, { db })
+  }
+  return Object.assign((query, as) => get(`/api/admin/repositories/last-commit?${new URLSearchParams(query)}`, as), {
+    db,
+    // The team's repositories as the reader's catalog lists them.
+    repos: async as => (await get('/api/teams', as)).body.teams[0].repos,
+  })
 }
 
 test('a repository’s last commit within the team’s directory is its subject, author and date', async t => {
@@ -106,4 +112,31 @@ test('an author who is a user of the app is named as the app names them, by thei
   await request.db.setUserRole(octo.userId, 'view')
   const { body } = await request({ repoId: '1' })
   assert.deepEqual(body.users, { octo: { id: octo.userId, login: 'Octo-Cat', name: 'Octavia' } })
+})
+
+test('the team catalog comes with the last commit each reader was last told, for the row to show at once', async t => {
+  const request = await fixture(t)
+  const asked = github(t, () => Response.json([restCommit(a, 'Fix the parser')]))
+  const octo = await createSession(config, request.db, { githubUserId: 2, login: 'octo', name: 'Octavia', avatarUrl: null }, Date.now())
+  await request.db.setUserRole(octo.userId, 'view')
+  await request.db.setTeamMember('team', octo.userId, { dependencies: false, security: false })
+  assert.deepEqual(await request.repos(), [{ repoId: 1, fullName: 'org/repo', path: 'src/allowed' }], 'none told yet')
+  assert.equal((await request({ repoId: '1', path: 'src/allowed' })).status, 200)
+  assert.deepEqual(await request.repos(), [{ repoId: 1, fullName: 'org/repo', path: 'src/allowed', lastCommit: { sha: a, subject: 'Fix the parser',
+    authorName: 'Octo Cat', authorLogin: 'octo', authorId: 2, committedAt: Date.parse('2026-10-02T10:00:00Z'),
+    users: { octo: { id: octo.userId, login: 'octo', name: 'Octavia' } } } }])
+  assert.equal((await request.repos(octo))[0].lastCommit, undefined, 'another reader was told none')
+  assert.equal(asked.length, 1, 'the catalog asks GitHub nothing')
+  asked.gone = true
+  assert.equal((await request({ repoId: '1', path: 'src/allowed', fresh: 'true' })).status, 404)
+  assert.equal((await request.repos())[0].lastCommit, undefined, 'forgotten once GitHub refuses the reader')
+})
+
+test('the catalog tells an empty repository was told no commit', async t => {
+  const request = await fixture(t, { path: '' })
+  github(t, () => Response.json({ message: 'Git Repository is empty.' }, { status: 409 }))
+  const [link] = await request.repos()
+  assert.equal(link.path, null)
+  assert.equal((await request({ repoId: '1', path: '' })).body.commit, null)
+  assert.equal((await request.repos())[0].lastCommit, null)
 })
