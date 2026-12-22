@@ -115,7 +115,7 @@ function repositoryRowTemplate(item) {
     <span class="workspace-content-label"><span class="workspace-content-name">${item.name}</span>
       ${item.paths.length > 0 ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}
     </span>
-    ${item.available ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths}></repository-last-commit>` : nothing}
+    ${item.available ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths} .told=${item.told}></repository-last-commit>` : nothing}
     <span class="workspace-content-stats">${stats}</span>
     ${item.available ? html`<span class="workspace-content-arrow" aria-hidden="true">→</span>` : nothing}`
   return html`<li>${item.available ? html`<button type="button" class="workspace-content-row" data-workspace-repository=${item.repoId}

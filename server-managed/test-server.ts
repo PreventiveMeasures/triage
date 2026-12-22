@@ -1073,12 +1073,22 @@ const fixtureLockfile = `${JSON.stringify({
 // by an author the app knows: the fixture's own user, or Codex.
 const LAST_COMMIT_AUTHORS = [{ login: 'managed-preview', users: { 'managed-preview': { id: 'fixture-user', login: 'managed-preview', name: 'Managed preview' } } },
   { login: 'chatgpt-codex-connector', users: REVIEW_USERS }]
-function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
-  const fresh = url.searchParams.get('fresh') === 'true'
-  const [label, subject, , hours, author] = HISTORY_FIXTURE[(repoId + (url.searchParams.get('path') ?? '').length + (fresh ? 0 : 2)) % 6]!
+function fixtureLastCommit(repoId: number, path: string, fresh: boolean) {
+  const [label, subject, , hours, author] = HISTORY_FIXTURE[(repoId + path.length + (fresh ? 0 : 2)) % 6]!
   const known = fresh ? LAST_COMMIT_AUTHORS[repoId % LAST_COMMIT_AUTHORS.length]! : null
-  const commit = { sha: historySha(label), subject, authorName: author, authorLogin: known?.login ?? null, committedAt: Date.now() - hours * 3_600_000 }
-  setTimeout(() => { sendJson(res, 200, { path: url.searchParams.get('path') ?? '', kept: !fresh, at: Date.now(), commit, users: known?.users ?? {} }) }, fresh ? 800 : 0)
+  return { commit: { sha: historySha(label), subject, authorName: author, authorLogin: known?.login ?? null, committedAt: Date.now() - hours * 3_600_000 },
+    users: known?.users ?? {} }
+}
+function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), ...fixtureLastCommit(repoId, path, fresh) }) }, fresh ? 800 : 0)
+}
+// Outside the revision, as on the server: a new commit must not reload the catalog.
+function withToldLastCommits(teams: ReturnType<typeof currentTeams>) {
+  return teams.map(team => ({ ...team, repos: team.repos.map(repo => {
+    const { commit, users: known } = fixtureLastCommit(repo.repoId, repo.path ?? '', false)
+    return { ...repo, lastCommit: { ...commit, users: known } }
+  }) }))
 }
 
 function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerResponse): void {
@@ -1796,7 +1806,7 @@ const READS = new Map<string, () => unknown>([
   ['/api/auth/session', () => ({ user: { id: 'fixture-user', login: 'managed-preview', name: fixtureProfile().name, role }, csrfToken: 'fixture-csrf-token' })],
   ['/api/teams', () => {
     const teams = currentTeams()
-    return { teams, revision: teamCatalogRevision(teams) }
+    return { teams: withToldLastCommits(teams), revision: teamCatalogRevision(teams) }
   }],
   ['/api/teams/progress', fixtureProgress],
 ])

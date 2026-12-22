@@ -143,7 +143,8 @@ test('report and bundle lists have no Files button, which a report keeps', () =>
 
 test('a team names its linked repositories, with their paths, reports and bundles, opening code where the reader may browse it', () => {
   const team = { id: 'a', name: 'First',
-    repos: [{ repoId: 2, fullName: 'o/api', path: 'packages/a' }, { repoId: 2, fullName: 'o/api', path: 'packages/b' }, { repoId: 1, fullName: 'o/web', path: null }, { repoId: 3, fullName: 'o/empty', path: null }],
+    repos: [{ repoId: 2, fullName: 'o/api', path: 'packages/a' }, { repoId: 2, fullName: 'o/api', path: 'packages/b', lastCommit: { sha: 'b'.repeat(40) } },
+      { repoId: 1, fullName: 'o/web', path: null }, { repoId: 3, fullName: 'o/empty', path: null, lastCommit: null }],
     reports: [{ id: 'r1', filename: 'a.json', repoFullName: 'o/api' }, { id: 'r2', filename: 'b.json', repoFullName: 'o/api', visible: false },
       { id: 'links', filename: 'links.json', analyzer: 'links', repoFullName: 'o/web' }, { id: 'r3', filename: 'c.json', repoFullName: 'o/elsewhere' }],
     bundles: [{ id: 'b1', filename: 'web.stasis', repoId: 1, repoFullName: 'o/web' }] }
@@ -152,14 +153,16 @@ test('a team names its linked repositories, with their paths, reports and bundle
   assert.deepEqual(context.repositories.map(r => [r.name, r.paths, r.reports, r.bundles, r.available]), [
     ['o/api', ['packages/a', 'packages/b'], 2, 0, true], ['o/web', [], 0, 1, true], ['o/empty', [], 0, 0, true],
   ])
+  // The last commits the catalog came with, by path, for the rows to show at once.
+  assert.deepEqual(context.repositories.map(r => r.told), [{ 'packages/b': { sha: 'b'.repeat(40) } }, {}, { '': null }])
   const list = text(renderWorkspaceContent(context, 'repositories'))
   assert.match(list, /data-workspace-repository=2[\s\S]*data-repository-path=>[\s\S]*o\/api[\s\S]*packages\/a, packages\/b[\s\S]*2 reports/u)
   assert.match(list, /data-workspace-repository=1\s+data-repository-name=o\/web data-repository-path=>/u)
   assert.match(list, /1 bundle</u)
   // Each one's last commit in a column of its own, past its name and paths, within the team's paths,
   // read for a reader who may read its code.
-  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
-  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths=><\/repository-last-commit>/u)
+  assert.match(list, /packages\/a, packages\/b<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=2 \.paths=packages\/apackages\/b \.told=\[object Object\]><\/repository-last-commit>\s*<span class="workspace-content-stats">2 reports/u)
+  assert.match(list, /o\/web<\/span>\s*<\/span>\s*<repository-last-commit \.repoId=1 \.paths= \.told=\[object Object\]><\/repository-last-commit>/u)
   // Any team member opens them: the server reads only what their grants
   // reach and their own GitHub account may read.
   for (const role of ['view', 'triage', 'admin']) {

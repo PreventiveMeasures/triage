@@ -10,7 +10,7 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   issueListStore, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
   reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
-  scanReadStore, stasisDependencyStore, teamDependencyStore } from './npm-kept.ts'
+  scanReadStore, stasisDependencyStore, teamDependencyStore, toldRepositoryStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
@@ -34,7 +34,7 @@ import { bundleFilePrefix, bundleIntegrity, bundleKind, bundleRepo, reportBundle
 import { ourRepositoryNames, resolveRepositoryImportLocation } from './repository-aliases.ts'
 import type { ManagedConfig } from './config.ts'
 import type { AdminTeam, BundleBuildConditions, BundleInput, BundleProvenance, BundleReuse, BundleUploader, ManagedBundle, ManagedDb, ManagedSession, ReportRecord, SelectedRepo,
-  StoredUser, TriageEventRow } from './db.ts'
+  StoredUser, TeamRepoLink, TriageEventRow } from './db.ts'
 import type { OriginGate } from '../server-common/origin.ts'
 import { isRole, roleAtLeast } from '../common/managed/roles.ts'
 import { VISIBILITY_PERMISSIONS, parseTeamUserPermissions } from '../common/managed/permissions.ts'
@@ -1823,7 +1823,43 @@ async function handleRepositoryLastCommit(res: ServerResponse, deps: ManagedHttp
     const commit = read.value.commit
     return withAppUsers(deps.db, { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, committedAt: commit.committedAt } })
+  }, {
+    // Kept per reader, not per repository: a reader sees only what GitHub let them read.
+    async sent(userId, repoId, path, body) {
+      const store = toldRepositoryStore<ToldLastCommit>(deps.db, deps.config.debug)
+      const key = toldLastCommitKey(userId, repoId, path)
+      const value = { commit: (body as { commit: LastCommit | null }).commit }
+      const was = await store.read(key)
+      if (was && Date.now() - was.at < TOLD_RENEWED_MS && JSON.stringify(was.value) === JSON.stringify(value)) return
+      await store.write(key, value, Date.now())
+    },
+    refused: (userId, repoId, path) => toldRepositoryStore(deps.db, deps.config.debug).remove(toldLastCommitKey(userId, repoId, path)),
   })
+}
+
+type LastCommit = { sha: string; subject: string; authorName: string | null; authorLogin: string | null; authorId: number | null; committedAt: number | null }
+type ToldLastCommit = { commit: LastCommit | null }
+// An unchanged commit is rewritten once a day, not on every read, to outlive the store's expiry.
+const TOLD_RENEWED_MS = 24 * 60 * 60_000
+const toldLastCommitKey = (userId: string, repoId: number, path: string) => `${userId}\0${repoId}\0${path}`
+
+// Awaited before the catalog's final access check, as bundleCommits is.
+async function toldLastCommits(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
+  const keyOf = (repo: TeamRepoLink) => toldLastCommitKey(userId, repo.repoId, repo.path ?? '')
+  const keys = [...new Set(teams.flatMap(team => team.repos.map(keyOf)))]
+  const kept = keys.length > 0 ? await toldRepositoryStore<ToldLastCommit>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: ToldLastCommit }>()
+  const told = new Map<string, LastCommit | null>()
+  for (const [key, { value }] of kept) {
+    const commit = value?.commit
+    if (commit === null || typeof commit?.sha === 'string') told.set(key, commit)
+  }
+  const { users } = await withAppUsers(deps.db, { commits: [...told.values()].filter(commit => commit !== null) })
+  return (repo: TeamRepoLink) => {
+    const commit = told.get(keyOf(repo))
+    if (!commit) return commit
+    const user = commit.authorLogin ? users[commit.authorLogin] : undefined
+    return { ...commit, users: user && commit.authorLogin ? { [commit.authorLogin]: user } : {} }
+  }
 }
 
 async function handleRepositoryChanges(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
@@ -1855,22 +1891,27 @@ function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
 
 // Like the history: the reader's own GitHub access, a directory the grants
 // reach whole, and access checked again before sending.
+type ReplayTold = { sent(userId: string, repoId: number, path: string, body: object): Promise<void>; refused(userId: string, repoId: number, path: string): Promise<void> }
 async function readForReplay(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams,
-  read: (fullName: string, token: string | null, repoId: number, path: string) => Promise<object>): Promise<void> {
+  read: (fullName: string, token: string | null, repoId: number, path: string) => Promise<object>, told?: ReplayTold): Promise<void> {
   const asked = repositoryQuery(res, query)
   if (!asked) return
   const { repoId, path } = asked
   const authorize = (handed = false) => authorizeRepository(res, deps, cookie, repoId, path, { handed, whole: true })
   const access = await authorize(true)
   if (!access) return
+  let body: object
   try {
     const reader = await repositoryReader(deps, access.user.id, access.repo)
-    const body = await read(access.repo.fullName, reader.readToken(), repoId, path)
+    body = await read(access.repo.fullName, reader.readToken(), repoId, path)
     if (!await stillAuthorized(res, reader, authorize, access.repo)) return
-    sendJson(res, 200, body)
   } catch (err) {
+    if (refusedRead(err)) await told?.refused(access.user.id, repoId, path)
     answerGithubFailure(res, err)
+    return
   }
+  sendJson(res, 200, body)
+  await told?.sent(access.user.id, repoId, path, body)
 }
 
 function historyChanges(deps: ManagedHttpDeps, repoId: number): ChangesStore {
@@ -3914,9 +3955,10 @@ async function adminMutation(req: IncomingMessage, res: ServerResponse, deps: Ma
 async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession): Promise<void> {
   let snapshot = await deps.db.getUserTeamFeedSnapshot(session.id, Date.now())
   if (!snapshot) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  const [summaries, classified] = await Promise.all([
+  const [summaries, classified, lastCommitOf] = await Promise.all([
     bundleSummaries(snapshot.teams.flatMap(team => team.bundles), deps.bundleCache),
     teamAppStates(deps.db, deps.reportStore, session.id, snapshot.teams),
+    toldLastCommits(deps, snapshot.user.id, snapshot.teams),
   ])
   const commits = await bundleCommits(deps.db, snapshot.teams.flatMap(team => team.bundles), summaries)
   const current = await deps.db.getFeedState(session.id, Date.now())
@@ -3933,6 +3975,7 @@ async function handleMyTeams(res: ServerResponse, deps: ManagedHttpDeps, session
   const kept = keptProgressFor(snapshot.progress, countedTeams(teams))
   sendJson(res, 200, {
     teams: teams.map(team => ({ ...withWorkspaceSummary(team, apps.get(teamAppKey(team))),
+      repos: team.repos.map(repo => { const lastCommit = lastCommitOf(repo); return lastCommit === undefined ? repo : { ...repo, lastCommit } }),
       bundles: team.bundles.map(bundle => ({ ...bundle, ...(summaries.get(bundle.integrity) ?? { summary: null, summaryRetryAt: null }),
         commitInfo: commits.commitInfo(bundle) })),
       ...kept?.teams[team.id] ? { progress: kept.teams[team.id] } : {} })),

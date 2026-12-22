@@ -1,16 +1,11 @@
-// `<repository-last-commit>`: a repository's latest commit on its default branch,
-// within the team's `paths` (the whole repository where none), under its name on a
-// team's Repositories tab (workspace-content.js): its short hash and date, its
-// subject and author in its tooltip, an author who is the app's user or agent as
-// the Commits tab shows them, by their name and avatar. It never waits on GitHub: what was last told
-// shows at once, held for the session, else as the server kept it, and the latest
-// is read behind it.
+// Never waits on GitHub: what was last told shows at once (from the team catalog, the
+// session, or the server's kept read), and the latest is read behind it.
 import { LitElement, html, nothing } from 'lit'
 import { fetchRepositoryLastCommit } from './client-managed.js'
 import { sessionKept } from './activity-reads.js'
 import { tooltipTitle } from './bundle-origin-links.js'
 import { listDate } from './format.js'
-import { commitAuthor } from './github-users.js'
+import { commitAuthor, knowGithubUsers } from './github-users.js'
 import { COMMIT_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 
@@ -78,22 +73,30 @@ async function read(data, key, entry, repoId, path) {
   }
 }
 
-// The commit held for `repoId` at `path`, read where none is or it is due.
-export function lastCommit(repoId, path) {
+// The catalog's commit never replaces one held: it can be older than what this page read.
+export function lastCommit(repoId, path, told = {}) {
   const data = sessionHeld()
   const key = keyOf(repoId, path)
   let entry = data.get(key)
   if (!entry) data.set(key, entry = { commit: undefined, until: 0, reading: false })
+  if (entry.commit === undefined && Object.hasOwn(told, path)) {
+    if (told[path] === null) entry.commit = null
+    else {
+      const { users, ...commit } = told[path]
+      knowGithubUsers({ commit, users })
+      entry.commit = commit
+    }
+  }
   if (!entry.reading && entry.until <= Date.now()) void read(data, key, entry, repoId, path)
   return entry
 }
 
 // Of a repository linked at several paths, the latest of theirs; undefined
 // while none is told.
-export function latestCommit(repoId, paths) {
-  const told = (paths.length > 0 ? paths : ['']).map(path => lastCommit(repoId, path).commit).filter(commit => commit !== undefined)
-  if (told.length === 0) return undefined
-  return told.reduce((latest, commit) => !latest || (commit && (commit.committedAt ?? 0) > (latest.committedAt ?? 0)) ? commit : latest, null)
+export function latestCommit(repoId, paths, told = {}) {
+  const commits = (paths.length > 0 ? paths : ['']).map(path => lastCommit(repoId, path, told).commit).filter(commit => commit !== undefined)
+  if (commits.length === 0) return undefined
+  return commits.reduce((latest, commit) => !latest || (commit && (commit.committedAt ?? 0) > (latest.committedAt ?? 0)) ? commit : latest, null)
 }
 
 // The tooltip's content (tooltip.js `tooltipContent`), laid out as a commit's
@@ -107,13 +110,14 @@ export function commitTip(commit) {
 }
 
 class RepositoryLastCommitElement extends LitElement {
-  static properties = { repoId: { attribute: false }, paths: { attribute: false } }
+  static properties = { repoId: { attribute: false }, paths: { attribute: false }, told: { attribute: false } }
 
   createRenderRoot() { return this }
 
   constructor() {
     super()
     this.paths = []
+    this.told = {}
     this._notify = () => this.requestUpdate()
   }
 
@@ -129,7 +133,7 @@ class RepositoryLastCommitElement extends LitElement {
 
   render() {
     if (!Number.isSafeInteger(this.repoId)) return nothing
-    const commit = latestCommit(this.repoId, this.paths ?? [])
+    const commit = latestCommit(this.repoId, this.paths ?? [], this.told ?? {})
     if (commit === undefined) return html`<span class="workspace-content-last-commit is-loading" aria-label="Reading its last commit">…</span>`
     if (commit === null) return nothing
     return html`<span class="workspace-content-last-commit" data-tooltip=${commit.sha} .tooltipContent=${commitTip(commit)}>
