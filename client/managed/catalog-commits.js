@@ -19,3 +19,9 @@ export function toldLastCommit(value) {
   return { lastCommit: { sha: value.sha, subject: text(value.subject) ?? '', authorName: text(value.authorName), authorLogin: text(value.authorLogin),
     authorId: whole(value.authorId), committedAt: whole(value.committedAt), users: value.users != null && typeof value.users === 'object' ? value.users : {} } }
 }
+
+export function toldCommitWeeks(value) {
+  if (value === null) return { commitWeeks: null }
+  return Number.isSafeInteger(value?.since) && Array.isArray(value.counts) && value.counts.length === 52 && value.counts.every(count => Number.isSafeInteger(count) && count >= 0)
+    ? { commitWeeks: { since: value.since, counts: value.counts } } : {}
+}

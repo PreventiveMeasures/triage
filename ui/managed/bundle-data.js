@@ -233,6 +233,10 @@ export function fetchRepositoryLastCommit(repoId, path, { fresh = false, signal 
   return requestRepository('last-commit', { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
 }
 
+export function fetchRepositoryCommitWeeks(repoId, path, { fresh = false, signal } = {}) {
+  return requestRepository('commit-weeks', { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
+}
+
 const REPOSITORY_CHANGES_ERRORS = {
   ...REPOSITORY_HISTORY_ERRORS,
   'no-directory': 'This directory’s changes are not available to you.',

@@ -1083,11 +1083,24 @@ function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void 
   const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
   setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), ...fixtureLastCommit(repoId, path, fresh) }) }, fresh ? 800 : 0)
 }
+// A quiet year with a burst or two, as GitHub's lists often show; the latest weeks busier when fresh.
+function fixtureWeeks(repoId: number, path: string, fresh: boolean) {
+  const seed = repoId * 5 + path.length
+  const counts = Array.from({ length: 52 }, (_, week) => {
+    const burst = (week + seed) % 17 < 2 ? 12 + (seed + week) % 9 : (week * seed) % 5 === 0 ? 3 : (week + seed) % 3 === 0 ? 1 : 0
+    return week >= 48 && fresh ? burst + 6 : burst
+  })
+  return { since: pulseSince(52, Date.now()), counts }
+}
+function commitWeeksFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), weeks: fixtureWeeks(repoId, path, fresh) }) }, fresh ? 1200 : 0)
+}
 // Outside the revision, as on the server: a new commit must not reload the catalog.
 function withToldLastCommits(teams: ReturnType<typeof currentTeams>) {
   return teams.map(team => ({ ...team, repos: team.repos.map(repo => {
     const { commit, users: known } = fixtureLastCommit(repo.repoId, repo.path ?? '', false)
-    return { ...repo, lastCommit: { ...commit, users: known } }
+    return { ...repo, lastCommit: { ...commit, users: known }, commitWeeks: fixtureWeeks(repo.repoId, repo.path ?? '', false) }
   }) }))
 }
 
@@ -1100,6 +1113,7 @@ function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerRes
   if (!repo?.selected) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (url.pathname.endsWith('/history')) { historyFixture(url, res); return }
   if (url.pathname.endsWith('/last-commit')) { lastCommitFixture(url, res, repo.id); return }
+  if (url.pathname.endsWith('/commit-weeks')) { commitWeeksFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/changes')) { changesFixture(url, res); return }
   if (url.pathname.endsWith('/tree')) { treeFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/issues')) { issuesFixture(url, res); return }
@@ -1518,7 +1532,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))

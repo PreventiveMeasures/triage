@@ -4,7 +4,7 @@ import { reportEntries } from '@preventive/report'
 import { MANAGED_PAGES } from '../../common/managed/routes.js'
 import { unpackTeamReport } from '../../common/managed/finding-values.js'
 import { teamProgressFrom } from './team-progress.js'
-import { bundleCommitInfo, toldLastCommit } from './catalog-commits.js'
+import { bundleCommitInfo, toldCommitWeeks, toldLastCommit } from './catalog-commits.js'
 // Managed-mode client, loaded lazily to stay out of the main view bundle.
 
 // The signed-in user + CSRF token, null signed out, or `fallback` on a transient
@@ -89,7 +89,7 @@ export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
       ...(teamApp(t.app) ? { app: teamApp(t.app) } : {}),
       ...(share ? {} : keptProgress(t.progress)),
       repos: Array.isArray(t.repos) ? t.repos.filter((r) => Number.isSafeInteger(r?.repoId) && r.repoId > 0 && typeof r.fullName === 'string')
-        .map((r) => ({ repoId: r.repoId, fullName: r.fullName, path: typeof r.path === 'string' && r.path ? r.path : null, ...(share ? {} : toldLastCommit(r.lastCommit)) })) : [],
+        .map((r) => ({ repoId: r.repoId, fullName: r.fullName, path: typeof r.path === 'string' && r.path ? r.path : null, ...(share ? {} : { ...toldLastCommit(r.lastCommit), ...toldCommitWeeks(r.commitWeeks) }) })) : [],
       reports: Array.isArray(t.reports)
         ? t.reports
           .filter((r) => r != null && typeof r.id === 'string' && typeof r.filename === 'string')
