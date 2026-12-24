@@ -35,10 +35,11 @@ export function managedTeamCounts(team) {
 export function managedTeamRepositories(team) {
   const repositories = new Map()
   for (const { repoId, fullName, path, ...link } of team.repos ?? []) {
-    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [], told: {}, toldWeeks: {} }
+    const repository = repositories.get(repoId) ?? { repoId, name: fullName, paths: [], told: {}, toldWeeks: {}, toldStasis: {} }
     if (path) repository.paths.push(path)
     if (link.lastCommit !== undefined) repository.told[path ?? ''] = link.lastCommit
     if (link.commitWeeks !== undefined) repository.toldWeeks[path ?? ''] = link.commitWeeks
+    if (link.stasisConfigs !== undefined) repository.toldStasis[path ?? ''] = link.stasisConfigs
     repositories.set(repoId, repository)
   }
   return [...repositories.values()].map(repository => ({ ...repository, codePath: repository.paths.length === 1 ? repository.paths[0] : '' }))

@@ -1092,6 +1092,12 @@ function fixtureWeeks(repoId: number, path: string, fresh: boolean) {
   })
   return { since: pulseSince(52, Date.now()), counts }
 }
+// Some repositories with configs and some without, for both rows to show.
+const fixtureStasisConfigs = (repoId: number, path: string) => repoId % 2 === 1 && !path ? ['stasis.config.json', 'packages/app/stasis.config.json'] : []
+function stasisConfigsFixture(url: URL, res: ServerResponse, repoId: number): void {
+  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), configs: fixtureStasisConfigs(repoId, path) }) }, fresh ? 1500 : 0)
+}
 function commitWeeksFixture(url: URL, res: ServerResponse, repoId: number): void {
   const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
   setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), weeks: fixtureWeeks(repoId, path, fresh) }) }, fresh ? 1200 : 0)
@@ -1100,7 +1106,8 @@ function commitWeeksFixture(url: URL, res: ServerResponse, repoId: number): void
 function withToldLastCommits(teams: ReturnType<typeof currentTeams>) {
   return teams.map(team => ({ ...team, repos: team.repos.map(repo => {
     const { commit, users: known } = fixtureLastCommit(repo.repoId, repo.path ?? '', false)
-    return { ...repo, lastCommit: { ...commit, users: known }, commitWeeks: fixtureWeeks(repo.repoId, repo.path ?? '', false) }
+    return { ...repo, lastCommit: { ...commit, users: known }, commitWeeks: fixtureWeeks(repo.repoId, repo.path ?? '', false),
+      stasisConfigs: fixtureStasisConfigs(repo.repoId, repo.path ?? '') }
   }) }))
 }
 
@@ -1114,6 +1121,7 @@ function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerRes
   if (url.pathname.endsWith('/history')) { historyFixture(url, res); return }
   if (url.pathname.endsWith('/last-commit')) { lastCommitFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/commit-weeks')) { commitWeeksFixture(url, res, repo.id); return }
+  if (url.pathname.endsWith('/stasis-configs')) { stasisConfigsFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/changes')) { changesFixture(url, res); return }
   if (url.pathname.endsWith('/tree')) { treeFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/issues')) { issuesFixture(url, res); return }
@@ -1532,7 +1540,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|stasis-configs|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))
