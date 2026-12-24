@@ -18,7 +18,7 @@ import { ACTION_KINDS, ActionsState, findingsCell, githubHref, pinnedTo, referen
 import { advisoryId, advisoryTooltip, isGhsa, shownIds, tipHead } from './repository-risk-advisory.js'
 import { code as codeValue, findingTip, styled } from './repository-risk-finding.js'
 import { packageFindingTip } from './repository-risk-package-finding.js'
-import { VERDICTS, dosOnlyOf, fetchRiskReports, proofsByPlace, proofsOf, reportProofs } from './repository-risk-reports.js'
+import { VERDICTS, dosOnlyOf, fetchRiskReports, openFindingAt, proofsByPlace, proofsOf, readFindingTriage, reportProofs } from './repository-risk-reports.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
@@ -420,8 +420,9 @@ const findingRefs = findings => html`<span class="risk-proofs">${findings.map(({
     data-tooltip=${text} .tooltipContent=${tip} .findingPreview=${{ report, id: finding.id }}>${icon(mark)}</button>`
 })}</span>`
 
-// Why a place is crossed out: its alert dismissed, a report's verdict ruling the advisory out there.
-const crossedWhy = (alert, proof) => [alert?.dismissed && 'dismissed', proof?.verdict && VERDICTS[proof.verdict.proven].toLowerCase()].filter(Boolean)
+// Why a place is crossed out: its alert dismissed, unless an open finding proves it reached there;
+// a report's verdict ruling the advisory out there.
+const crossedWhy = (alert, proof) => [alert?.dismissed && !openFindingAt(proof) && 'dismissed', proof?.verdict && VERDICTS[proof.verdict.proven].toLowerCase()].filter(Boolean)
 // An npm advisory row each of whose places is crossed out (an action's never is).
 const crossedOut = (row, proofs) => row.usedIn.size > 0 && [...row.usedIn].every(used => crossedWhy(row.alerts?.get(used), proofs?.(used)).length > 0)
 
@@ -468,7 +469,7 @@ function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key, p
   // Two a line each; more collapsed, how many said.
   if (used.length === 2) return html`<ul class="risk-used-lines">${lines()}</ul>`
   const proven = [...told.values()].filter(Boolean)
-  const said = [[used.filter(each => alerts?.get(each)?.dismissed).length, 'dismissed'], [proven.filter(proof => proof.verdict).length, 'ruled out'],
+  const said = [[used.filter(each => alerts?.get(each)?.dismissed && !openFindingAt(told.get(each))).length, 'dismissed'], [proven.filter(proof => proof.verdict).length, 'ruled out'],
     [proven.filter(proof => proof.findings.length > 0).length, 'with findings']].filter(([n]) => n > 0).map(([n, what]) => `, ${formatCount.format(n)} ${what}`).join('')
   const open = folds.opened.has(key)
   return html`<details class="risk-used-all" data-fold=${key} ?open=${open} @toggle=${folds.toggle}><summary>${formatCount.format(used.length)} ${noun}${said}</summary>${
@@ -707,12 +708,13 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._forgetReports()
     const controller = new AbortController(), reading = { key, controller, proofs: null, error: null }
     this._reports = reading
-    void fetchRiskReports(new Set(ids), controller.signal).then(list => (reading.proofs = reportProofs(list)), err => { reading.error = err?.message ?? String(err) })
+    void fetchRiskReports(new Set(ids), controller.signal).then(list => readFindingTriage(reportProofs(list), controller.signal))
+      .then(proofs => (reading.proofs = proofs), err => { reading.error = err?.message ?? String(err) })
       .finally(() => {
         if (this._reports !== reading) return
-        // And the rows they cross out (_crossedRows).
-        this._steady.delete('proofs')
-        this._changed(true)
+        // And the rows they cross out (_crossedRows), or list where Dependabot dismissed them (_alert).
+        this._readvise()
+        this._changed()
         this._draw(true)
       })
   }
@@ -996,8 +998,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // Dependabot's alerts blended into npm's advisories: an alert joins the
   // advisory of its GHSA (an id or alias) and package; an open one of none is
-  // listed on its own, a dismissed one never alone.
+  // listed on its own, a dismissed one only where an open finding proves it reached.
   _alert() {
+    let index
+    const reached = (alert, usedIn) => Boolean(this._reports?.proofs) && openFindingAt(proofsOf(index ??= proofsByPlace(this._reports.proofs, this._repos.values()),
+      { id: alert.ghsa, ghsa: alert.ghsa, aliases: alert.aliases, name: alert.name }, false)?.(usedIn))
     const byGhsa = new Map()
     const keyOf = (ghsa, name) => `${ghsa.toUpperCase()}\0${name}`
     for (const row of this._advisories.values()) {
@@ -1009,7 +1014,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     for (const { repo, alert } of [...alerts.filter(each => !each.alert.dismissed), ...alerts.filter(each => each.alert.dismissed)]) {
       const usedIn = `${repo.fullName}/${alert.manifest}`
       let row = byGhsa.get(keyOf(alert.ghsa, alert.name))
-      if (!row && alert.dismissed) continue
+      if (!row && alert.dismissed && !reached(alert, usedIn)) continue
       if (!row) {
         row = { id: alert.ghsa, ghsa: alert.ghsa, name: alert.name, title: alert.title, severity: alert.severity, url: `https://github.com/advisories/${alert.ghsa}`,
           aliases: alert.aliases, cwe: alert.cwe, malware: false, dependabot: true, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() }
