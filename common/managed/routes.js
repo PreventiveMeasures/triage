@@ -3,7 +3,7 @@ import { BUNDLE_TABS } from '../bundle-tabs.js'
 import { MAX_FINDING_ID_LENGTH, isLinkableFindingId } from '../finding-id.js'
 import { isGithubRepoName } from '../github-pr.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
-import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath } from './risk-routes.js'
+import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath, riskViewQuery, withRiskSearch } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
 import { isActivitySubtab, isRepoId, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
@@ -57,7 +57,8 @@ export function managedRoutePath(route) {
   if (WORKSPACE_CONTENT_VIEWS.has(route.view)) {
     if (!SLUG.test(route.teamSlug ?? '')) return null
     if (route.view === 'workspace-dependencies') return dependenciesPath(route.teamSlug, route)
-    return `/team/${route.teamSlug}/${route.view.slice(10)}${route.view === 'workspace-risk' ? riskViewPath(route) : ''}`
+    const query = route.view === 'workspace-risk' ? riskViewQuery(route) : ''
+    return `/team/${route.teamSlug}/${route.view.slice(10)}${route.view === 'workspace-risk' ? riskViewPath(route) : ''}${query ? `?${query}` : ''}`
   }
   if (route.view === 'bundles') {
     if (!SLUG.test(route.bundleSlug ?? '')
@@ -170,17 +171,20 @@ function repositoryCodePath(route) {
       || (route.compareCommit != null && !COMMIT.test(route.compareCommit))) return null
   const directory = path ? `?path=${path.split('/').map(encodeURIComponent).join('/')}` : ''
   if (route.commit == null) return `/repo/${route.repoId}${directory}`
+  const query = [directory.slice(1), tab === 'risk' ? riskViewQuery(route) : ''].filter(Boolean).join('&')
   const file = tab === 'code' && isLineNumber(route.file) ? `/code/${route.file}` : tab === 'code' ? '' : `/${tab}`
   const compare = tab === 'compare' && route.compareCommit != null ? `/${route.compareCommit}${compareModeSuffix(route.compareMode)}` : ''
   const subtab = isActivitySubtab(tab, route.subtab) ? `/${route.subtab}` : tab === 'risk' ? riskViewPath(route) : ''
   const lines = tab === 'code' && isLineNumber(route.file) ? linesFragment(route) : ''
-  return `/repo/${route.repoId}/${route.commit}${file}${compare}${subtab}${directory}${lines}`
+  return `/repo/${route.repoId}/${route.commit}${file}${compare}${subtab}${query ? `?${query}` : ''}${lines}`
 }
 
 function parseRepositoryCodeRoute(url) {
-  const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay|risk)(?:\/([^/]+)(?:\/([a-z]+))?)?)?)?$/u
+  const match = /^\/(?:repo|manage\/code)\/([1-9]\d*)(?:\/([a-f\d]{40})(?:\/(code|search|treemap|compare|commits|history|issues|pulls|agents|pulse|replay|risk)(?:\/([^/]+)(?:\/([a-z]+)(?:\/([a-z]+))?)?)?)?)?$/u
     .exec(url.pathname.replace(/\/$/u, ''))
   if (!match) return undefined
+  // A third segment is Risk's alone (its Packages' filter).
+  if (match[6] != null && match[3] !== 'risk') return null
   const repoId = Number(match[1])
   const path = url.searchParams.get('path') ?? ''
   // Commits' tab was History's, `/history`, which links still name.
@@ -191,7 +195,7 @@ function parseRepositoryCodeRoute(url) {
   if (tab === 'compare') {
     return COMMIT.test(match[4]) && (match[5] == null || COMPARE_MODES.has(match[5])) ? { ...route, compareCommit: match[4], ...compareModeField(match[5]) } : null
   }
-  if (tab === 'risk') return parseRiskView(match[4], match[5], route)
+  if (tab === 'risk') return parseRiskView(match[4], match[5], route, match[6])
   if (REPOSITORY_FILELESS_TABS.has(tab)) return match[5] == null && isActivitySubtab(tab, match[4]) ? { ...route, subtab: match[4] } : null
   const file = Number(match[4])
   return tab === 'code' && match[5] == null && /^[1-9]\d*$/u.test(match[4]) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(url.hash) } : null
@@ -211,7 +215,10 @@ function codeLines(hash) {
   return first === last ? { line: first } : { line: Math.min(first, last), endLine: Math.max(first, last) }
 }
 
-export function parseManagedRoute(url) {
+// Risk's switches and search past its address too (withRiskSearch).
+export function parseManagedRoute(url) { return withRiskSearch(routeOf(url), url.searchParams) }
+
+function routeOf(url) {
   const path = url.pathname.replace(/\/$/u, '') || '/'
   if (path === '/' || path === '/index.html') return { view: 'home' }
   if (path === '/my/reviews') return { view: 'reviews' }

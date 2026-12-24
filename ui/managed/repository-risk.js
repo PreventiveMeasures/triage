@@ -9,6 +9,7 @@ import { findingTitle, isHttpUrl } from '@preventive/report'
 import { store } from '@rray/frontend/state-management'
 import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
+import { riskViewFields } from '../../common/managed/risk-routes.js'
 import { ManagedPage } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
@@ -630,9 +631,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._choose(scope, id)
   }
 
-  // The results tab and kind an address names (risk-routes.js riskViewFields), the first where none.
-  _showView({ riskTab = 'advisories', riskKind = null }) {
-    this._tab = riskTab
+  // The results an address names (risk-routes.js riskViewFields), as Risk opens where it names none.
+  _showView({ riskTab = 'advisories', riskKind = null, riskFilter = 'flagged', riskDos = true, riskDismissed = false, riskSearch = '' }) {
+    Object.assign(this, { _tab: riskTab, _filter: riskFilter, _showDos: riskDos, _showCrossed: riskDismissed, _query: riskSearch })
     if (riskTab === 'actions') this._actionKind = riskKind ?? 'all'
     else this._kind = riskKind && kindOfSlug(riskKind)
   }
@@ -640,13 +641,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Those shown, as an address names them.
   _viewFields() {
     const kind = this._tab === 'actions' ? this._actionKind : this._kind
-    return { riskTab: this._tab, ...(kind == null ? {} : { riskKind: KIND_SLUGS[kind] ?? kind }) }
+    return riskViewFields({ riskTab: this._tab, riskKind: KIND_SLUGS[kind] ?? kind, riskFilter: this._filter, riskDos: this._showDos,
+      riskDismissed: this._showCrossed, riskSearch: this._query })
   }
 
-  // Those picked, at the page's address (sidebar.js).
-  _pickView(change) {
+  // Those picked, at the page's address (sidebar.js); a search typed in place of the last (`replace`).
+  _pickView(change, replace = false) {
     Object.assign(this, change)
-    this.dispatchEvent(new CustomEvent('managed-risk-view', { detail: this._viewFields(), bubbles: true, composed: true }))
+    this.dispatchEvent(new CustomEvent('managed-risk-view', { detail: { ...this._viewFields(), ...replace ? { replace } : {} }, bubbles: true, composed: true }))
   }
 
   // The teams a scope is chosen among: hidden ones not, nor their links.
@@ -1400,7 +1402,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const counts = this._derived(`filters\0${kind}`, () => Object.fromEntries(Object.entries(FILTERS).map(([filter, [, shown]]) => [filter, this._packageKinds()[kind].filter(shown).length])))
     const offered = Object.entries(FILTERS).filter(([filter]) => filter === 'all' || filter === this._filter || counts[filter] > 0)
     return offered.length === 1 ? nothing : this._kindToggle('Show packages', Object.fromEntries(offered.map(([filter, [label]]) => [filter, label])),
-      counts, this._filter, filter => { this._filter = filter })
+      counts, this._filter, filter => this._pickView({ _filter: filter }))
   }
 
   // Each lockfile's GitHub link at the commit read, by `usedIn`.
@@ -1441,7 +1443,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // The search and how many it shows, together, so that they wrap together.
   _search(count, total, what, by = 'package') {
-    return html`<div class="risk-search"><input type="search" aria-label=${`Search ${what}`} placeholder=${`Search by ${by}…`} .value=${this._query} @input=${event => { this._query = event.target.value }}>
+    return html`<div class="risk-search"><input type="search" aria-label=${`Search ${what}`} placeholder=${`Search by ${by}…`} .value=${this._query} @input=${event => this._pickView({ _query: event.target.value }, true)}>
       <span class="result-count">${count === total ? '' : `${formatCount.format(count)} of `}${formatCount.format(total)} ${what}</span></div>`
   }
 
@@ -1757,9 +1759,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => this._pickView({ _kind: each }))}${
         crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
-          @change=${event => { this._showCrossed = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
+          @change=${event => this._pickView({ _showCrossed: event.target.checked })}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
           formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch"><input type="checkbox"
-          role="switch" .checked=${this._showDos} @change=${event => { this._showDos = event.target.checked }}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
+          role="switch" .checked=${this._showDos} @change=${event => this._pickView({ _showDos: event.target.checked })}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
           class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
