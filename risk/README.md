@@ -274,6 +274,7 @@ The managed server's repository scan does so for each package whose result is ov
   Such files are:
   - A file an install's command runs by path (`node lib/data.txt`, `node -r ./hook.txt x.js`, past a `cd`), and one the code it hands `node -e` requires.
     A file it hands a shell (`sh setup`) is read as a shell script.
+    A gyp file's commands count only where the version runs an install script, its own or a bundled package's, as nothing else builds it.
     A command that builds its path, or copies the file first, is not followed, nor is a script it runs by name (`npm run setup`).
   - Text that a script of the version names by a relative path, written out whole as a string anywhere in its text, whatever takes it (`require(('./x.txt'))`, `module.require`, a template's `${…}`, a comment or another string too, as code can be written to have its tokens read wrong).
     A path through the package's own name counts too (`'<name>/x.txt'`).

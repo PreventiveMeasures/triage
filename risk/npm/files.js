@@ -1,10 +1,11 @@
 // What risk reads of each file of a version (stamps.js npmFileRisk), cached
 // per version, and which files node runs as scripts whatever their names.
 import { bundleFileSizes, bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { npmCommandEvaluated, npmCommandFiles, npmInstallCommands } from '../files/install-commands.js'
+import { npmCommandEvaluated, npmCommandFiles, npmGypFile, npmInstallCommands } from '../files/install-commands.js'
 import { NPM_PROSE } from '../files/readability.js'
 import { npmIsScript } from '../files/script.js'
 import { npmFileRisk } from '../files/stamps.js'
+import { npmRunsInstall, npmUnlistedScripts } from './install-scripts.js'
 
 const keyOf = version => version.bundle ?? version.json ?? version
 
@@ -222,8 +223,13 @@ const MAX_PATTERNS = 64
 
 const dirOf = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
 
-// Each command an install runs of `files`, by the directory it runs in.
-const installRuns = files => [...files].flatMap(([path, text]) => npmInstallCommands(path, text).map(({ command }) => ({ dir: dirOf(path), command })))
+// Each command an install runs of a version's files, by the directory it runs
+// in: a gyp file's only where an install script, its tarball's too, may build it.
+function installRuns(version) {
+  const builds = npmRunsInstall(version) || npmUnlistedScripts(version) !== null
+  return [...bundleFilesAsMap(version)].filter(([path]) => builds || !npmGypFile(path))
+    .flatMap(([path, text]) => npmInstallCommands(path, text).map(({ command }) => ({ dir: dirOf(path), command })))
+}
 
 // The values of the strings `strings` (quoted) finds in a text, each with
 // whether `import` takes it.
@@ -312,7 +318,7 @@ export function npmLoadedScripts(version) {
     add(urlJoined(root, from, spec), 'import')
   }
   const read = (text, dir) => { for (const { value, importing } of stringsIn(text, strings)) follow(value, dir, importing) }
-  for (const { dir, command } of installRuns(files)) {
+  for (const { dir, command } of installRuns(version)) {
     for (const { path, shell } of npmCommandFiles(command)) if (!shell) for (const required of requiredPaths(root, dir, `./${path}`)) requires(required, DIRECTORY.test(path))
     for (const code of npmCommandEvaluated(command)) read(code, dir)
   }
@@ -326,9 +332,8 @@ const shelledByVersion = new WeakMap()
 function shelledScripts(version) {
   let shelled = shelledByVersion.get(keyOf(version))
   if (!shelled) {
-    const files = bundleFilesAsMap(version)
-    const named = installRuns(files).flatMap(({ dir, command }) => npmCommandFiles(command).filter(({ shell }) => shell).map(({ path }) => joined([], dir, path)))
-    shelled = new Set(named.length > 0 ? named.flatMap(installedOf(files).installed) : [])
+    const named = installRuns(version).flatMap(({ dir, command }) => npmCommandFiles(command).filter(({ shell }) => shell).map(({ path }) => joined([], dir, path)))
+    shelled = new Set(named.length > 0 ? named.flatMap(installedOf(bundleFilesAsMap(version)).installed) : [])
     shelledByVersion.set(keyOf(version), shelled)
   }
   return shelled

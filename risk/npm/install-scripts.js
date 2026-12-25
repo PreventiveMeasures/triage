@@ -55,7 +55,7 @@ const BIN = /^(?:\.[/\\])?node_modules[/\\]\.bin[/\\]/u
 export function npmUnlistedScripts(version) {
   const paths = version.json?.sources ?? [], text = bundleFilesAsMap(version).get('package.json')
   if (typeof text !== 'string') return null
-  const listed = new Map(npmInstallScripts(version.npm.manifest, paths))
+  const listed = new Map(npmInstallScripts(version.npm?.manifest, paths))
   const scripts = packageJsonInstallScripts(text, paths.includes('binding.gyp'))
     .filter(([script, command]) => command.trim() !== '' && command.replace(BIN, '') !== listed.get(script)?.replace(BIN, ''))
   return scripts.length === 0 ? null : { scripts, listed: scripts.filter(([script]) => listed.has(script)).map(([script]) => [script, listed.get(script)]) }
@@ -90,16 +90,19 @@ const PACKAGE_PATH = String.raw`(?:@[a-z\d][\w.-]{0,213}\/)?[a-z\d][\w.-]{0,213}
 const GYP_ASKS = new RegExp(String.raw`^(?:node(?:\.exe)?\s+-[ep]\s+(["'])require\((["'])${PACKAGE_PATH}\2\)(?:\.[\w$]{1,40}){0,3};?\1|pkg-config(?:\s+[\w=.+:-]{1,100}){1,20})$`, 'u')
 const MAX_GYP_ASK = 500
 
+// Whether an install of a version runs any script npm lists, or a bundled
+// package's. Without one, nothing reads its gyp files.
+export const npmRunsInstall = version => npmInstallScripts(version.npm?.manifest, version.json?.sources ?? []).length > 0 || npmBundledInstallScripts(version).length > 0
+
 // The commands node-gyp runs of a version's gyp files (files/install-commands.js)
 // past what every addon asks, `{ path, command }`, where an install of it builds
 // anything: a command there runs as an install script does, so one new to a
 // version is one (release.js npmInstallScriptsChange). None where it runs no
 // install script, its own or a bundled package's: nothing reads its gyp files.
 export function npmGypCommands(version) {
-  const paths = version.json?.sources ?? []
-  if (npmInstallScripts(version.npm.manifest, paths).length === 0 && npmBundledInstallScripts(version).length === 0) return []
+  if (!npmRunsInstall(version)) return []
   const commands = [], files = bundleFilesAsMap(version)
-  for (const path of paths) {
+  for (const path of version.json?.sources ?? []) {
     if (!npmGypFile(path)) continue
     for (const { command } of npmInstallCommands(path, files.get(path))) {
       const run = command.trim()
