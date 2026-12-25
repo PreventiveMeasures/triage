@@ -3,14 +3,12 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import '../ui/client-managed.js'
-import { registerWorkspaceImport } from '../ui/client-managed-import.js'
-import { ManagedPage } from '../ui/managed/page.js'
 import { ManagedAppState } from '../ui/managed/state.js'
 import { adminNavigation } from '../ui/managed/navigation.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 
 assert.equal(customElements.get('managed-admin-import'), undefined, 'loading normal managed pages does not register the import page')
-registerWorkspaceImport(ManagedPage, (...args) => globalThis.fetch(...args))
+await import('../ui/client-managed-import.js')
 const Import = customElements.get('managed-admin-import')
 function page() {
   const p = new Import()
@@ -304,6 +302,8 @@ test('bare imports wait for selection, use normal upload defaults, and preserve 
     let uploads = 0
     p.dispatchEvent = event => { assert.equal(event.type, 'managed-import-complete') }
     const fetch = t.mock.method(globalThis, 'fetch', async (path, options) => {
+      // A server without upload sealing.
+      if (path === '/api/admin/uploads/key') return new Response('', { status: 404 })
       assert.equal(path, `/api/admin/${kind}s`)
       if (!options.body) return Response.json({ [`${kind}s`]: [] })
       uploads++
@@ -401,7 +401,7 @@ test('Compare triage aborts on local data changes and closes when the managed se
     const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('no findings to request'))
     await p._compareLocalTriage()
     assert.equal(p._busy, false)
-    assert.equal(p._comparingTriage, false)
+    assert.equal(p._again, '')
     assert.equal(listeners.size, 0)
     fetch.mock.restore()
   }

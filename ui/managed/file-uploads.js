@@ -1,7 +1,8 @@
-export function pickFiles(onFiles) {
+export function pickFiles(onFiles, accept = '') {
   const input = document.createElement('input')
   input.type = 'file'
   input.multiple = true
+  input.accept = accept
   input.addEventListener('change', () => { onFiles([...input.files]) }, { once: true })
   input.click()
 }

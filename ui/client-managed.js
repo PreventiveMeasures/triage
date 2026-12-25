@@ -4,15 +4,12 @@ import './managed/pages.js'
 import './managed/links.js'
 import './managed/deduplication.js'
 import './managed/repository-risk.js'
-import { ManagedPage } from './managed/page.js'
-import { managedFetch } from '../client/managed/request.js'
 import { managedAppState } from './managed/state.js'
+import { lazyEntry } from './view/lazy-entry.js'
+
+const workspaceImport = lazyEntry('./client-managed-import.js')
+export const loadWorkspaceImportPage = () => workspaceImport.load()
 export function clearFindingHistory() { managedAppState.invalidate(['finding-history']) }
-export async function loadWorkspaceImportPage() {
-  const path = './client-managed-import.js'
-  const mod = await import(path)
-  mod.registerWorkspaceImport(ManagedPage, managedFetch)
-}
 export { openFindingHistoryDialog, openManagedIssueDialog, openManagedShareDialog } from './view/lazy-dialogs.js'
 export * from '../client/managed/session.js'
 export * from '../client/managed/profile.js'
