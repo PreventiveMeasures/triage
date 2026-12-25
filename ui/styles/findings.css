@@ -364,14 +364,7 @@
   line-height: 1.25;
   user-select: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-
-  &.sev-critical      { background: var(--critical); color: #fff; }
-  &.sev-high          { background: var(--high); color: #fff; }
-  &.sev-medium        { background: var(--medium); color: #000; }
-  &.sev-low           { background: var(--low); color: var(--badge-low-text); }
-  &.sev-high_bug      { background: var(--high-bug); color: #fff; }
-  &.sev-bug           { background: var(--bug); color: #fff; }
-  &.sev-informational { background: var(--info); color: #fff; }
+  background: var(--sev); color: var(--sev-text);
 }
 
 .kanban-card .kanban-title {

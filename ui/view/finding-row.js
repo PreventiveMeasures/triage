@@ -6,6 +6,7 @@ import { installShadowTooltipListener } from './tooltip.js'
 import { NearViewport } from './lazy-render.js'
 import { groupKey } from './group.js'
 import { ROW_HOST_CLASSES, tableRowClasses, tableRowInnerTemplate } from './render-finding.js'
+import severityCSS from '../styles/severity.css'
 import rowCSS from './finding-row.css'
 import marksCSS from './finding-marks.css'
 import tabsCSS from './finding-tabs.css'
@@ -22,7 +23,7 @@ class FindingRow extends NearViewport(StateElement) {
     selected: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
 
   lazy = true
 

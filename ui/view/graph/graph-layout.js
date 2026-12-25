@@ -5,6 +5,7 @@ import { LitElement, html, unsafeCSS } from 'lit'
 import graph2CSS from './graph2.css'
 import sidebarListCSS from './sidebar-list.css'
 import zoomControlsCSS from './zoom-controls.css'
+import severityCSS from '../../styles/severity.css'
 import treeCountChipCSS from '../../styles/tree-count-chip.css'
 import toolbarCSS from '../../styles/toolbar.css'
 import { renderRightPanel, renderStage, renderTopBar } from './render.js'
@@ -28,7 +29,7 @@ class GraphLayout extends LitElement {
     issuesWrapped: { state: true },
   }
 
-  static styles = [unsafeCSS(toolbarCSS), unsafeCSS(treeCountChipCSS), unsafeCSS(graph2CSS), unsafeCSS(sidebarListCSS), unsafeCSS(zoomControlsCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(toolbarCSS), unsafeCSS(treeCountChipCSS), unsafeCSS(graph2CSS), unsafeCSS(sidebarListCSS), unsafeCSS(zoomControlsCSS)]
 
   constructor() {
     super()

@@ -533,7 +533,7 @@ severity-chips > .sev-chip {
   & .sd {
     width: 8px; height: 8px; border-radius: 2px;
     flex-shrink: 0;
-    background: currentcolor;  /* per-severity rule below sets the real color */
+    background: var(--sev);
   }
 }
 
@@ -562,27 +562,9 @@ triage-filter .count {
 /* A tab's, lifted to its top edge, past its padding (report.css). */
 .team-slide-tab .n { margin-top: calc(1px - var(--tab-padding-block)); }
 
-severity-chips > button.sev-chip {
-  &.active { color: var(--text); }
-
-  /* Swatch in the severity's hue; the active chip's wash at .25 alpha, enough
-     to lift the gray tiers (low, bug) into a visible band. */
-  &.critical      .sd { background: var(--critical); }
-  &.high          .sd { background: var(--high); }
-  &.medium        .sd { background: var(--medium); }
-  &.low           .sd { background: var(--low); }
-  &.high_bug      .sd { background: var(--high-bug); }
-  &.bug           .sd { background: var(--bug); }
-  &.informational .sd { background: var(--info); }
-
-  &.critical.active      { background: rgb(from var(--critical) r g b / .25); }
-  &.high.active          { background: rgb(from var(--high)     r g b / .25); }
-  &.medium.active        { background: rgb(from var(--medium)   r g b / .25); }
-  &.low.active           { background: rgb(from var(--low)      r g b / .25); }
-  &.high_bug.active      { background: rgb(from var(--high-bug) r g b / .25); }
-  &.bug.active           { background: rgb(from var(--bug)      r g b / .25); }
-  &.informational.active { background: rgb(from var(--info)     r g b / .25); }
-}
+/* The active chip's wash at .25 alpha, enough to lift the gray tiers (low,
+   bug) into a visible band. */
+severity-chips > button.sev-chip.active { color: var(--text); background: rgb(from var(--sev) r g b / .25); }
 
 /* Circles in the `<color-marker>` palette (theme.css --marker-*). */
 triage-filter {

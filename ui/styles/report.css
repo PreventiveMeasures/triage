@@ -979,15 +979,7 @@ bundle-code-search {
   color: #000;
 }
 :is(.status-seg, .bundle-source-dot,
-  .bundle-code-search-issue-sev, .bundle-code-tree-count, .bundle-issue-sev, .bundle-source-panel-sev) {
-  &.sev-critical      { background: var(--critical); }
-  &.sev-high          { background: var(--high); }
-  &.sev-medium        { background: var(--medium); }
-  &.sev-low           { background: var(--low); }
-  &.sev-high_bug      { background: var(--high-bug); }
-  &.sev-bug           { background: var(--bug); }
-  &.sev-informational { background: var(--info); }
-}
+  .bundle-code-search-issue-sev, .bundle-code-tree-count, .bundle-issue-sev, .bundle-source-panel-sev) { background: var(--sev); }
 :is(.bundle-code-search-issue-sev, .bundle-code-tree-count, .bundle-issue-sev, .bundle-source-panel-sev).sev-low {
   color: var(--badge-low-text);
 }
@@ -4383,12 +4375,10 @@ button.npm-category {
 }
 .npm-socket-file-alert {
   flex: none; padding: 0 .3rem; border-radius: var(--ui-radius, 3px);
-  color: #000; font-size: .62rem; font-weight: 700; line-height: 1.45; white-space: nowrap;
+  color: #000; background: var(--sev); font-size: .62rem; font-weight: 700; line-height: 1.45; white-space: nowrap;
 
-  &.sev-critical { background: var(--critical); color: #fff; }
-  &.sev-high     { background: var(--high); }
-  &.sev-moderate { background: var(--medium); }
-  &.sev-low      { background: var(--low); color: var(--badge-low-text); }
+  &.sev-critical { color: #fff; }
+  &.sev-low { color: var(--badge-low-text); }
   .bundle-code-tree-link > & { padding: 0 .2rem; font-size: .54rem; }
 }
 .npm-socket-scores { gap: .25rem; }
@@ -4606,12 +4596,10 @@ a.npm-compare-publisher {
 .compare-tip-severities { display: flex; flex-wrap: wrap; gap: .2rem; }
 .compare-tip-severity {
   padding: 0 .3rem; border-radius: 3px;
-  color: #000; font-size: .62rem; font-weight: 700; line-height: 1.5; white-space: nowrap;
+  color: #000; background: var(--sev); font-size: .62rem; font-weight: 700; line-height: 1.5; white-space: nowrap;
 
-  &.sev-critical { background: var(--critical); color: #fff; }
-  &.sev-high { background: var(--high); }
-  &.sev-moderate { background: var(--medium); }
-  &.sev-low { background: var(--low); color: var(--badge-low-text); }
+  &.sev-critical { color: #fff; }
+  &.sev-low { color: var(--badge-low-text); }
   &.sev-unknown { background: var(--border); color: var(--text); }
 }
 .compare-tip-score {

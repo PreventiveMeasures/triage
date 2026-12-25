@@ -28,13 +28,10 @@
   font-weight: 700;
   padding: .15rem .4rem;
   border-radius: 3px;
-  color: #000;
+  color: #000; background: var(--sev);
 
-  &.sev-critical { background: var(--critical); color: #fff; }
-  &.sev-high     { background: var(--high); }
-  &.sev-moderate { background: var(--medium); }
-  &.sev-low      { background: var(--low); color: var(--badge-low-text); }
-  &.sev-info     { background: var(--info); color: #fff; }
+  &:is(.sev-critical, .sev-info) { color: #fff; }
+  &.sev-low { color: var(--badge-low-text); }
 }
 .bundle-advisory-cvss-score {
   color: var(--muted);

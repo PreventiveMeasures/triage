@@ -4,12 +4,13 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { autorun } from '@rray/frontend/state-management'
 import { AppDialog, openAppDialog } from './app-dialog.js'
+import severityCSS from '../../styles/severity.css'
 import advisoryRowsCSS from '../../styles/advisory-rows.css'
 import detailsCSS from './dialog-advisory-details.css'
 import styles from './dialog-compare-advisories.css'
 
 class NpmCompareAdvisoriesDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
+  static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
   static properties = { heading: { attribute: false }, groups: { attribute: false }, _current: { state: true } }
 
   connectedCallback() {
