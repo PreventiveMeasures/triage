@@ -9,6 +9,7 @@ import './regime-editor.js'
 import './schedule-lockfiles.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
+import { SWITCH_STYLES } from './switch-styles.js'
 import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, lastRunSummary, localTime, nextRun, promptDraft, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
 import { plainPlural } from '../view/count.js'
 
@@ -26,7 +27,7 @@ export class ScanSchedules extends LitElement {
     _saving: { state: true }, _saveError: { state: true }, _busy: { state: true }, _notice: { state: true },
   }
 
-  static styles = [SCAN_PAGE_STYLES, ROW_ACTION_STYLES, css`
+  static styles = [SWITCH_STYLES, SCAN_PAGE_STYLES, ROW_ACTION_STYLES, css`
     .list-head { align-items: center; }
     .list .scan-row { grid-template-columns: minmax(0, 1fr) auto; }
     .scan-meta.targets { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .66rem; }

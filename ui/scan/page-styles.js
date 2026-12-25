@@ -94,15 +94,9 @@ export const SCAN_PAGE_STYLES = css`
   .options-grid { display: grid; grid-column: 1 / -1; gap: .7rem; min-width: 0; }
   .checks { position: relative; display: grid; grid-column: 2; grid-row: 3; align-content: center; justify-items: end; margin-top: 1rem; }
   .offline-help { position: absolute; top: calc(50% + .75rem); right: 0; color: var(--muted); font-size: .66rem; line-height: 1.4; white-space: nowrap; }
-  .switch { display: inline-flex; align-items: center; gap: .45rem; color: var(--text); font-size: .74rem; cursor: default; }
-  .switch input { position: var(--switch-input-position, absolute); width: var(--switch-input-size, 1px); height: var(--switch-input-size, 1px); opacity: var(--switch-input-opacity, 0); margin: 0; accent-color: var(--accent); }
-  .switch-track { display: var(--switch-track-display, block); position: relative; width: 2rem; height: 1.1rem; border-radius: var(--ui-radius, 999px); background: var(--surface-active); transition: background .12s; }
-  .switch-track::after { content: ''; position: absolute; top: .15rem; left: .15rem; width: .8rem; height: .8rem; border-radius: 50%; background: var(--muted); transition: transform .12s, background .12s; }
-  .switch input:checked + .switch-track { background: rgb(from var(--accent) r g b / .4); }
-  .switch input:checked + .switch-track::after { transform: translateX(.9rem); background: var(--accent); }
+  .switch { color: var(--text); font-size: .74rem; }
   .checks .switch input:checked + .switch-track { background: rgb(from var(--critical, #e5534b) r g b / .3); }
   .checks .switch input:checked + .switch-track::after { background: var(--critical, #e5534b); }
-  .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
   .options-footer { display: flex; flex-wrap: wrap; grid-column: 1; grid-row: 3; align-items: end; gap: .7rem; min-width: 0; margin-top: 1rem; }
   .options-footer slot[name=before-run] { display: contents; }
   .agentic-fields { display: grid; gap: .65rem; padding: .85rem .9rem 1rem; }

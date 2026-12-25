@@ -26,6 +26,7 @@ import { EXTERNAL_LINK_ICON } from '../view/advisory-parts.js'
 import { githubUser, githubUserName, knowGithubUsers } from '../view/github-users.js'
 import { openWhyDialog } from '../view/lazy-dialogs.js'
 import '../view/repository-selector.js'
+import { SWITCH_STYLES } from '../scan/switch-styles.js'
 import commonStyles from './styles/common.css'
 import linksStyles from './styles/links.css'
 import riskStyles from './styles/repository-risk.css'
@@ -539,7 +540,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
     _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true }, _showDos: { state: true } }
-  static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), unsafeCSS(riskStyles)]
+  static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), SWITCH_STYLES, unsafeCSS(riskStyles)]
 
   constructor() {
     super()
@@ -1803,10 +1804,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const counts = Object.fromEntries(Object.entries(kinds).map(([each, rowsOf]) => [each, rowsOf.length]))
     return html`<section class="risk-section risk-advisories" aria-label="Advisories">
       ${this._resultsHead(html`${this._kindToggle('Which advisories', withStasis(ADVISORY_KINDS, this._stasisKinds()), counts, kind, each => this._pickView({ _kind: each }))}${
-        crossed.size > 0 || this._showCrossed ? html`<label class="risk-switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
-          @change=${event => this._pickView({ _showCrossed: event.target.checked })}><span class="risk-switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
-          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="risk-switch"><input type="checkbox"
-          role="switch" .checked=${this._showDos} @change=${event => this._pickView({ _showDos: event.target.checked })}><span class="risk-switch-track" aria-hidden="true"></span>DoS<span
+        crossed.size > 0 || this._showCrossed ? html`<label class="switch"><input type="checkbox" role="switch" .checked=${this._showCrossed}
+          @change=${event => this._pickView({ _showCrossed: event.target.checked })}><span class="switch-track" aria-hidden="true"></span>Dismissed<span class="n">${
+          formatCount.format(crossed.size)}</span></label>` : nothing}${dos.size > 0 ? html`<label class="switch"><input type="checkbox"
+          role="switch" .checked=${this._showDos} @change=${event => this._pickView({ _showDos: event.target.checked })}><span class="switch-track" aria-hidden="true"></span>DoS<span
           class="n">${formatCount.format(dos.size)}</span></label>` : nothing}${this._search(rows.length, kinds[kind].length, 'advisories')}`)}
       ${this._notes(isStasisKind(kind) ? this._stasisNote() : nothing, this._dependabotStatus(), kind === 'actions' ? nothing : this._reportsNote())}
       ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
