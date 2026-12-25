@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { createSession } from '../server-managed/session.ts'
-import { config, harness, memoryStore, setup } from './_managed-mutation-safety.js'
+import { config, harness, memoryStore, removal, setup } from './_managed-mutation-safety.js'
 import { at, onReport } from './_managed-annotation-keys.js'
 
 const SECRET = 'team-a-finding-id'
@@ -190,5 +190,54 @@ export const annotationPlaceChecks = [
     assert.equal((await f.db.listTriage([onReport(scrap, 'scrap-finding')])).length, 1)
     assert.equal(await f.db.deleteReport(scrap), true)
     assert.deepEqual([await f.db.listTriage([onReport(scrap, 'scrap-finding')]), await f.db.listTriageHistory(onReport(scrap, 'scrap-finding'), 10)], [[], []])
+  }],
+
+  ['removing a repository with its triage takes what reports since deleted wrote there, and nothing of a repository whose ID begins with its own', async db => {
+    const f = await fixture(db)
+    const connect = repoId => f.db.selectRepo({ repoId, fullName: `org/repo${repoId}`, private: true, installationId: null, defaultBranch: 'main',
+      htmlUrl: `https://github.com/org/repo${repoId}`, addedBy: f.admin.userId }, Date.now())
+    await connect(10)
+    const directory = 'packages/a:b 100%'
+    const annotate = async (report, finding) => {
+      assert.equal((await f.call(`/api/reports/${report}/triage`, { session: f.admin, body: { entries: { [finding]: ENTRY } } })).status, 200)
+      assert.equal((await f.call(`/api/reports/${report}/comments`, { session: f.admin, body: { findingId: finding, body: NOTE } })).status, 201)
+    }
+    const written = async keys => ({
+      triage: (await f.db.listTriage(keys)).length,
+      events: (await Promise.all(keys.map(key => f.db.listTriageHistory(key, 10)))).flat().length,
+      comments: (await f.db.listComments(keys)).length,
+      commented: (await f.db.listCommentedFindingIds(keys)).length,
+    })
+    // Beside Team A's: a finding in another directory, and one with only a deleted comment's trail.
+    const nested = await f.place([SECRET, 'withdrawn'], { repoDirectory: directory })
+    await annotate(nested, SECRET)
+    const note = await f.call(`/api/reports/${nested}/comments`, { session: f.admin, body: { findingId: 'withdrawn', body: NOTE } })
+    assert.equal((await f.call(`/api/reports/${nested}/comments/${json(note).comment.id}`, { session: f.admin, method: 'DELETE', body: { version: 1 } })).status, 204)
+    const current = await f.place(['current-finding'])
+    await annotate(current, 'current-finding')
+    // What is not repository 1's: another repository's, and an unfiled report's.
+    const neighbor = await f.place([SECRET], { repoId: 10 }), unfiled = await f.place([SECRET], { repoId: null })
+    for (const report of [neighbor, unfiled]) await annotate(report, SECRET)
+    const own = [at(1, SECRET), at(1, SECRET, directory), at(1, 'withdrawn', directory), at(1, 'current-finding')]
+    const others = [at(10, SECRET), onReport(unfiled, SECRET)]
+    for (const report of [f.victim, nested]) assert.equal((await f.call(`/api/admin/reports/${report}`, { session: f.admin, method: 'DELETE', body: '' })).status, 200)
+    assert.deepEqual(await written(own), { triage: 3, events: 3, comments: 3, commented: 4 }, 'annotations outlive a report deleted from a repository')
+
+    const impact = async repoId => json(await f.get(f.admin, `/api/admin/repositories/impact?repoId=${repoId}`)).triageCount
+    assert.deepEqual([await impact(1), await impact(2), await impact(10)], [4, 0, 1])
+    const removed = await f.call('/api/admin/repositories/remove', { session: f.admin, body: { ...removal, deleteTriage: true } })
+    assert.deepEqual([removed.status, json(removed)], [200, { ok: true, deletedReports: 1, deletedBundles: 0, deletedTriage: 4 }])
+    assert.deepEqual(await written(own), { triage: 0, events: 0, comments: 0, commented: 0 })
+    assert.deepEqual(await written(others), { triage: 2, events: 2, comments: 2, commented: 2 })
+    assert.equal(await impact(10), 1)
+
+    // Connected again under the same GitHub ID, a report naming the findings shows none of it.
+    await connect(1)
+    for (const repoDirectory of ['', directory]) {
+      const rescan = await f.place([SECRET, 'withdrawn', 'current-finding'], { repoDirectory })
+      assert.deepEqual(json(await f.get(f.admin, `/api/reports/${rescan}/triage`)), { entries: {} })
+      assert.deepEqual(json(await f.get(f.admin, `/api/reports/${rescan}/comments`)), { comments: [] })
+      assert.deepEqual(json(await f.get(f.admin, `/api/reports/${rescan}/triage/history?finding=${SECRET}`)).events, [])
+    }
   }],
 ]

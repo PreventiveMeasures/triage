@@ -2086,7 +2086,7 @@ test('managers cannot bypass admin-only repository and team routes with direct r
   }
 })
 
-test('repository removal skips report parsing when keeping triage and leaves another repository\'s annotations', async (t) => {
+test('repository removal and its impact read no report, and leave another repository\'s annotations', async (t) => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const now = Date.now()
@@ -2111,41 +2111,27 @@ test('repository removal skips report parsing when keeping triage and leaves ano
   reads.length = 0
   const impact = (repoId) => send('GET', `/api/admin/repositories/impact?repoId=${repoId}`, cookie)
   assert.equal(JSON.parse((await impact(7)).body).triageCount, 0)
-  assert.deepEqual(reads, [reports[0]], 'only the repository\'s own reports are read')
   // Each repository annotates its own findings: the ID both reports carry has an entry in each.
   const other = at(8, shared), own = [at(7, shared), at(7, exclusive)].toSorted()
   for (const key of [...own, other]) await db.setTriage(key, { color: 'red' }, session.userId, 'admin', now)
   assert.equal(JSON.parse((await impact(7)).body).triageCount, 2, 'the other repository\'s annotation of the same finding ID is not counted')
   assert.equal(JSON.parse((await impact(8)).body).triageCount, 1)
-  reads.length = 0
   const remove = (repoId, deleteTriage) => upload('/api/admin/repositories/remove', cookie, session.csrfToken,
     JSON.stringify({ repoId, fullName: `o/r${repoId}`, acknowledge: true, deleteTriage }))
-  // A repository's annotations are found through its own reports alone.
-  for (const [repoId, id, otherRepoId, otherCount] of [[7, reports[0], 8, 1], [8, reports[1], 7, 2]]) {
-    const bytes = await get(id)
-    for (const unavailable of [null, Buffer.from('not a report')]) {
-      store.map.set(id, unavailable)
-      assert.equal((await impact(repoId)).statusCode, 500)
-      assert.equal((await remove(repoId, true)).statusCode, 500)
-      assert.equal(JSON.parse((await impact(otherRepoId)).body).triageCount, otherCount, 'another repository\'s report is not read')
-      assert.equal((await db.listReports()).length, 2, 'failed report scans preserve report rows')
-      assert.equal((await db.listAllRepos()).length, 2, 'failed report scans preserve repositories')
-      assert.equal((await db.listTriage([...own, other])).length, 3, 'failed report scans preserve all annotations')
-      assert.equal(store.map.size, 2, 'no blobs are deleted before the repository\'s findings are established')
-    }
-    store.map.set(id, bytes)
-  }
-  assert.equal(JSON.parse((await impact(7)).body).triageCount, 2, 'repairing the blobs allows retry')
-  reads.length = 0
+  // Where annotations are kept names their repository: a report whose bytes are lost or unreadable holds nothing up.
+  store.map.set(reports[0], null)
+  store.map.set(reports[1], Buffer.from('not a report'))
+  assert.equal(JSON.parse((await impact(7)).body).triageCount, 2)
+  assert.equal(JSON.parse((await impact(8)).body).triageCount, 1)
   const kept = await remove(7, false)
   assert.equal(kept.statusCode, 200)
   assert.equal(JSON.parse(kept.body).deletedTriage, 0)
-  assert.deepEqual(reads, [], 'keeping triage never reads report blobs')
   assert.equal((await db.listTriage([...own, other])).length, 3)
   for (const key of [...own, other]) assert.equal((await db.listTriageHistory(key, 10)).length, 1, 'keeping triage also keeps history')
   const deleted = await remove(8, true)
   assert.equal(deleted.statusCode, 200)
   assert.equal(JSON.parse(deleted.body).deletedTriage, 1)
+  assert.deepEqual(reads, [], 'no report blob is read, whether triage is kept or deleted')
   assert.deepEqual((await db.listTriage([...own, other])).map((entry) => entry.findingId), own, 'the removed repository\'s annotations alone are deleted')
   assert.deepEqual(await db.listTriageHistory(other, 10), [], 'permanent deletion removes the trail')
   for (const key of own) assert.equal((await db.listTriageHistory(key, 10)).length, 1, 'another repository\'s history of the same finding ID remains')

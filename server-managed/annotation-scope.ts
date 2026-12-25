@@ -17,7 +17,11 @@ export const LEGACY_SCOPE = 'legacy'
 // A directory holds any character; a scope ends at its first colon.
 const encodeDirectory = (directory: string): string => directory.replaceAll('%', '%25').replaceAll(':', '%3A')
 
-export const locationScope = (repoId: number, directory: string): string => `r${repoId}.${encodeDirectory(directory)}`
+// What each key in a repository begins with, whatever its directory. The dot
+// ends the ID, so repository 7's is never the start of one in repository 70.
+export const repositoryPrefix = (repoId: number): string => `r${repoId}.`
+
+export const locationScope = (repoId: number, directory: string): string => `${repositoryPrefix(repoId)}${encodeDirectory(directory)}`
 
 // Report IDs are UUIDs, so neither scope form contains a colon nor starts as the other does.
 export const unassignedScope = (reportId: string): string => `u${reportId}`

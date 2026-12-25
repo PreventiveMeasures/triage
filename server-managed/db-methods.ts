@@ -28,10 +28,20 @@ import { type ManagementCatalogStore, managementCatalogMethods } from './managem
 import { type StorageKey } from '../server-common/storage-crypto.ts'
 import { type StorageDb, type StoredTokens, decodeStorageTokens, encodeStorageTokens, storageMethods, storageState, storageStateColumns, storageStateOf, validateStorageUpload } from './storage-db.ts'
 import { inUserTeamScope, withinTeamPath } from './db-schema.ts'
-import { locationScope, unassignedScope } from './annotation-scope.ts'
+import { locationScope, repositoryPrefix, unassignedScope } from './annotation-scope.ts'
 
 // Every table keyed by annotation key; triage, the only one with one row per key, first.
 const ANNOTATION_TABLES = ['managed_finding_triage', 'managed_finding_triage_event', 'managed_finding_comment', 'managed_finding_comment_event'] as const
+
+// The annotation keys that begin with a prefix, bound as its length and itself.
+const UNDER_PREFIX = 'substr(finding_id, 1, CAST(? AS INTEGER)) = ?'
+
+// How many findings `matching` finds annotated: with triage, a comment, or the
+// trail of a deleted one. It binds its parameters three times.
+const countAnnotated = (matching: string): string => `SELECT count(*) AS total FROM (
+      SELECT finding_id FROM managed_finding_triage WHERE ${matching}
+      UNION SELECT finding_id FROM managed_finding_comment WHERE ${matching}
+      UNION SELECT finding_id FROM managed_finding_comment_event WHERE ${matching}) AS annotations`
 
 // The subset of GitHub's `GET /user` we keep. `githubUserId` is the provider
 // lookup key, never exposed to clients.
@@ -457,6 +467,11 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // Permanently delete current annotations AND their history atomically.
   // Returns the number of current rows removed (not the number of events).
   deleteTriage(findingIds: readonly string[]): Promise<number>
+  // The same for all that was written in a repository, in any directory and
+  // through any report, whether or not one still carries the finding.
+  deleteRepositoryTriage(repoId: number): Promise<number>
+  // What deleteRepositoryTriage would return.
+  getRepositoryTriageCount(repoId: number): Promise<number>
   // Report bytes are written to the blob-store separately.
   insertReport(report: ReportRecordInput, now: number): Promise<void>
   // Content reuse is atomic with insertion, including across server instances.
@@ -836,10 +851,8 @@ function prepareStatements(db: ManagedSql) {
     deleteTriageHistoryStmt: db.prepare(`DELETE FROM managed_finding_triage_event WHERE finding_id IN (SELECT value FROM json_each(?))`),
     deleteCommentsStmt: db.prepare(`DELETE FROM managed_finding_comment WHERE finding_id IN (SELECT value FROM json_each(?))`),
     deleteCommentHistoryStmt: db.prepare(`DELETE FROM managed_finding_comment_event WHERE finding_id IN (SELECT value FROM json_each(?))`),
-    countAnnotationsStmt: db.prepare(`SELECT count(*) AS total FROM (
-      SELECT finding_id FROM managed_finding_triage WHERE finding_id IN (SELECT value FROM json_each(?))
-      UNION SELECT finding_id FROM managed_finding_comment WHERE finding_id IN (SELECT value FROM json_each(?))
-      UNION SELECT finding_id FROM managed_finding_comment_event WHERE finding_id IN (SELECT value FROM json_each(?))) AS annotations`),
+    countAnnotationsStmt: db.prepare(countAnnotated('finding_id IN (SELECT value FROM json_each(?))')),
+    countRepositoryAnnotationsStmt: db.prepare(countAnnotated(UNDER_PREFIX)),
     selectReposStmt: db.prepare(`SELECT ${REPO_COLUMNS} FROM managed_selected_repo WHERE active = 1 ORDER BY full_name ASC`),
     selectRepoFullNameStmt: db.prepare(`SELECT full_name AS fullName FROM managed_selected_repo WHERE repo_id = ?`),
     selectAllReposStmt: db.prepare(`SELECT ${REPO_COLUMNS} FROM managed_selected_repo ORDER BY full_name ASC`),
@@ -1308,6 +1321,11 @@ async function uploaderRow(stmts: ReturnType<typeof prepareStatements>, uploaded
   return user && { uid: user.id, role: user.role }
 }
 
+// Deletes every annotation, and its trail, whose key begins with `prefix`.
+async function deleteAnnotationsUnder(db: ManagedSql, prefix: string): Promise<void> {
+  for (const table of ANNOTATION_TABLES) await db.prepare(`DELETE FROM ${table} WHERE ${UNDER_PREFIX}`).run(prefix.length, prefix)
+}
+
 function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
   const { insertReportStmt, selectReportsStmt, selectReportStmt, deleteReportStmt, setReportRepoStmt, setReportVisibleStmt } = stmts
   async function getReport(id: string): Promise<ReportRecord | null> {
@@ -1393,10 +1411,7 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
     },
     async deleteReport(id: string): Promise<boolean> {
       // What was written on a report in no repository is reachable through it alone.
-      if (await unfiled(id)) {
-        const prefix = `${unassignedScope(id)}:`
-        for (const table of ANNOTATION_TABLES) await db.prepare(`DELETE FROM ${table} WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?`).run(prefix.length, prefix)
-      }
+      if (await unfiled(id)) await deleteAnnotationsUnder(db, `${unassignedScope(id)}:`)
       return anyChanged(await deleteReportStmt.run(id))
     },
     async setReportRepo(id: string, repoId: number | null, repoDirectory = ''): Promise<boolean> {
@@ -1410,11 +1425,11 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
         const moved = [to, from.length + 1, ...scoped]
         await db.prepare(`INSERT INTO managed_finding_triage (finding_id, color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at)
           SELECT CAST(? AS TEXT) || substr(finding_id, CAST(? AS INTEGER)), color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at
-          FROM managed_finding_triage WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ? ON CONFLICT(finding_id) DO NOTHING`).run(...moved)
-        await db.prepare('DELETE FROM managed_finding_triage WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?').run(...scoped)
+          FROM managed_finding_triage WHERE ${UNDER_PREFIX} ON CONFLICT(finding_id) DO NOTHING`).run(...moved)
+        await db.prepare(`DELETE FROM managed_finding_triage WHERE ${UNDER_PREFIX}`).run(...scoped)
         for (const table of ANNOTATION_TABLES.slice(1)) {
           await db.prepare(`UPDATE ${table} SET finding_id = CAST(? AS TEXT) || substr(finding_id, CAST(? AS INTEGER))
-            WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?`).run(...moved)
+            WHERE ${UNDER_PREFIX}`).run(...moved)
         }
       }
       return anyChanged(await setReportRepoStmt.run(repoId, directory, id))
@@ -1459,7 +1474,7 @@ type TriageEventDbRow = TriageStateDbRow & {
 // `historyLimit` > 0 keeps only that many events per finding; 0 keeps everything.
 function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit: number, db: ManagedSql) {
   const { upsertTriageStmt, selectTriageStmt, selectTriageStateStmt, insertTriageEventStmt, trimTriageEventsStmt, selectTriageHistoryStmt,
-    deleteTriageStmt, deleteTriageHistoryStmt, deleteCommentsStmt, deleteCommentHistoryStmt, countAnnotationsStmt } = stmts
+    deleteTriageStmt, deleteTriageHistoryStmt, deleteCommentsStmt, deleteCommentHistoryStmt, countAnnotationsStmt, countRepositoryAnnotationsStmt } = stmts
   async function writeEntry(findingId: string, entry: TriageEntryPatch | null, batchId: string, updatedBy: string | null, updatedByLogin: string | null, now: number, reportId: string | null = null): Promise<void> {
     const next = triageState(entry)
     const cur = (await selectTriageStateStmt.get(findingId)) as TriageStateDbRow | undefined
@@ -1467,6 +1482,10 @@ function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit
     await upsertTriageStmt.run(findingId, next.color, next.triage, next.comment, next.fix, next.flagged, updatedBy, updatedByLogin, now)
     await insertTriageEventStmt.run(findingId, batchId, next.color, next.triage, next.comment, next.fix, next.flagged, updatedBy, updatedByLogin, now, reportId, reportId, reportId)
     if (historyLimit > 0) await trimTriageEventsStmt.run(findingId, findingId, historyLimit)
+  }
+  async function getRepositoryTriageCount(repoId: number): Promise<number> {
+    const prefix = repositoryPrefix(repoId), under = [prefix.length, prefix]
+    return ((await countRepositoryAnnotationsStmt.get(...under, ...under, ...under)) as { total: number }).total
   }
   return {
     async getAnnotationRevision(keys: readonly string[], findingIds: readonly string[]): Promise<string> {
@@ -1486,6 +1505,12 @@ function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit
       await deleteCommentHistoryStmt.run(ids)
       return deleted
     },
+    async deleteRepositoryTriage(repoId: number): Promise<number> {
+      const deleted = await getRepositoryTriageCount(repoId)
+      await deleteAnnotationsUnder(db, repositoryPrefix(repoId))
+      return deleted
+    },
+    getRepositoryTriageCount,
     async listTriageHistory(findingId: string, limit: number): Promise<TriageEventRow[]> {
       const rows = (await selectTriageHistoryStmt.all(findingId, limit)) as TriageEventDbRow[]
       return rows.map(r => ({ ...r, flagged: r.flagged == null ? null : r.flagged === 1 }))

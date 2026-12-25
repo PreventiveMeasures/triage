@@ -22,7 +22,9 @@ export type ContentMutation = { type: 'delete' } | { type: 'repo'; repoId: numbe
 // switched on only where its content offers it (report-opening.ts).
 export type ReportMutation = ContentMutation | { type: 'opening'; confirmedDefault: boolean }
 type RemovalRepo = Pick<ManagedRepo, 'repoId' | 'fullName' | 'addedAt'>
-type RemovalAnnotations = { reports: string; ids: string[] }
+// Given, a removal also deletes the repository's annotations, provided the
+// reports are still those of this snapshot (reportReferenceSnapshot).
+type RemovalAnnotations = { reports: string }
 export interface ManagementStore {
   mutateReport(sessionId: string, id: string, change: ReportMutation): Promise<{ report: ReportRecord; user: StoredUser }>
   mutateBundle(sessionId: string, id: string, change: ContentMutation): Promise<{ bundle: ManagedBundle; user: StoredUser }>
@@ -36,10 +38,11 @@ export interface ManagementStore {
 type ManagementDb = Pick<ManagedDb, 'sessionWithUser' | 'getReport' | 'getBundle' | 'listReports' | 'listReportsForRepo'
   | 'listBundlesForRepo' | 'listAllRepos' | 'listSelectedRepos' | 'userCanReadReport' | 'userCanReadBundle' | 'userCanReadRepoPath'
   | 'deleteReport' | 'setReportRepo' | 'setReportVisible' | 'setReportConfirmedDefault' | 'deleteBundle' | 'setBundleRepo' | 'setBundleVisible' | 'reuseBundle'
-  | 'deleteReportsForRepo' | 'deleteBundlesForRepo' | 'deleteRepo' | 'deleteTriage' | 'recordActivity'>
+  | 'deleteReportsForRepo' | 'deleteBundlesForRepo' | 'deleteRepo' | 'deleteRepositoryTriage' | 'recordActivity'>
 
-// Only immutable bytes/format and repository membership affect the overlap
-// scan. Ignore publication, user display names, and unrelated bundle links.
+// What a removal that deletes annotations compares: a report filed in the
+// repository since the request read them brings annotations no one chose to delete.
+// Ignore publication, user display names, and unrelated bundle links.
 export function reportReferenceSnapshot(reports: readonly Pick<AdminReport, 'id' | 'sha256' | 'filename' | 'repoId'>[]): string {
   return JSON.stringify(reports.map(r => [r.id, r.sha256, r.filename, r.repoId]).toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))))
 }
@@ -105,7 +108,7 @@ export function managementMethods(db: ManagementDb): ManagementStore {
       const bundles = await db.listBundlesForRepo(repo.repoId)
       const deletedReports = await db.deleteReportsForRepo(repo.repoId)
       const deletedBundles = await db.deleteBundlesForRepo(repo.repoId)
-      const deletedTriage = await db.deleteTriage(annotations?.ids ?? [])
+      const deletedTriage = annotations ? await db.deleteRepositoryTriage(repo.repoId) : 0
       await db.deleteRepo(repo.repoId)
       await db.recordActivity({ kind: 'delete', actor: user.login, actorId: user.id, repo: repo.fullName,
         action: `removed a repository (${deletedReports} reports, ${deletedBundles} bundles, ${deletedTriage} triage entries)` }, Date.now())
