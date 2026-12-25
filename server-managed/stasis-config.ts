@@ -7,7 +7,6 @@ import { isObject } from '../common/managed/finding-values.js'
 export const STASIS_CONFIG = 'stasis.config.json'
 export const MAX_STASIS_CONFIG_BYTES = 256 * 1024
 
-
 // `entry` as a path from `directory` ('.' for itself); null where it leaves it.
 export function configEntryKey(directory: string, entry: string): string | null {
   if (entry.startsWith('/')) return null

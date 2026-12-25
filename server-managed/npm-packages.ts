@@ -17,6 +17,7 @@ import { lru } from './lru.ts'
 import { untilAborted } from './queue.ts'
 import { keepJson, readKeptJson, upstreamCachePath } from './upstream-cache.ts'
 import { StatusError } from './status-error.ts'
+import { byCodeUnit } from './repo-path.ts'
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 const VERSION_DOCUMENT_BYTES = 8 * 1024 * 1024
@@ -347,10 +348,6 @@ export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string
 
 // The paths of `files` that are executable, as the viewer gets them beside their rows.
 export const npmExecutablePaths = (files: NpmPackageFile[]) => files.flatMap(file => file.executable ? [file.path] : [])
-
-// Paths in the order a package's files are read in (readNpmTar), and
-// Compare's: by their UTF-16 code units, as a plain sort orders them.
-export const byCodeUnit = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 // How a tar stream is read (readNpmTar): how far its symlinks may climb above
 // it, and the entries, files and bytes it may hold, a package's unless given;

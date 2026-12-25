@@ -2,7 +2,7 @@
 // compareTrees stamps `typeOnly`, proven in a worker; with `runs=1`, also those
 // whose runtime lines changed, with those lines. Access is the caller's to check.
 import { proveTypeOnly } from '@preventive/compare'
-import { byCodeUnit } from './npm-packages.ts'
+import { byCodeUnit } from './repo-path.ts'
 import { type ComparedSide, PrettyError, type PrettyRequest } from './pretty-print.ts'
 import { comparedFiles } from './rename-diff.ts'
 import { workerTurns } from './worker-turns.ts'

@@ -10,9 +10,8 @@ import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
 import type { KeptBy } from './npm-kept.ts'
-import { byCodeUnit } from './npm-packages.ts'
 import { eachOf, sharedRead } from './queue.ts'
-import { directoryOf } from './repo-path.ts'
+import { byCodeUnit, directoryOf } from './repo-path.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
 import { mergeBaseOf, readPull } from './repository-pull.ts'
 
@@ -213,7 +212,7 @@ function byVersion(a: string, b: string) {
   if (exactA === exactB) return byCodeUnit(a, b)
   return exactA ? -1 : 1
 }
-const byName = (a: AddedPackage, b: AddedPackage) => a.name < b.name ? -1 : a.name > b.name ? 1 : -byVersion(a.version ?? '', b.version ?? '')
+const byName = (a: AddedPackage, b: AddedPackage) => byCodeUnit(a.name, b.name) || -byVersion(a.version ?? '', b.version ?? '')
 // A package as it is installed: its name and version, where from, and its
 // patch, a patched version's new where its patch is; and as it is locked,
 // with what its reviews are held to too.

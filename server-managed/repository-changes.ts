@@ -5,7 +5,7 @@ import { GithubApiError } from './github-errors.ts'
 import { githubJson, repoApi } from './github-requests.ts'
 import { count, isSha } from './github-values.ts'
 import type { KeptBy, KeptEach } from './npm-kept.ts'
-import { byCodeUnit } from './npm-packages.ts'
+import { byCodeUnit } from './repo-path.ts'
 import { eachOf } from './queue.ts'
 
 // Commits an answer tells at most, read of GitHub as many at once as
