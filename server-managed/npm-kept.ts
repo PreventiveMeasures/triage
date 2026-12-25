@@ -151,8 +151,8 @@ export const riskLineStore = <T>(db: UpstreamCacheStore, keptMs: number, debug =
 // files by commit, and others' actions they name, resolved (public repositories alone).
 export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository-risk/${type}`, keptMs, debug)
-// What the code viewer read of a repository (http.ts readWholeRepository), by
-// its id and what was asked, each kept REPOSITORY_READ_KEPT_MS.
+// What the code viewer read of a repository (http.ts keptAnswer), by its id
+// and what was asked, each kept REPOSITORY_READ_KEPT_MS.
 export const REPOSITORY_READ_KEPT_MS = 24 * 60 * 60_000
 export const repositoryReadStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
   keptStore<object>(db, 'repository/reads', REPOSITORY_READ_KEPT_MS, debug)

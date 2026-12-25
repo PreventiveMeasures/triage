@@ -2010,28 +2010,24 @@ const historySquashes = (deps: ManagedHttpDeps, repoId: number): Squashes =>
   keptEach(historySquashStore<SquashedPull | null>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
     pull => pull === null || (Array.isArray(pull.commits) && pull.commits.every(commit => Array.isArray(commit.named))))
 
-// Only for readers whose grants reach the whole repository, with a token.
-// `readAt` lets a reader holding two reads of the same tell the later.
-async function readWholeRepository(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, s: UserSession, repoId: number,
-  read: (fullName: string, token: string) => Promise<object>, key: string, readAt = false, stamped = false): Promise<void> {
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => {
-    const { value, kept, at } = await keptAnswer(deps, `${repoId}\0${key}`, () => read(fullName, token), undefined, false, stamped ? stampOf(deps, repoId, fullName, token) : null)
-    return { value: readAt ? { ...value, readAt: at } : value, kept }
-  })
-}
-
-// A kept answer is sent at once, a fresh one once access is checked again.
-// What `unread` tells from the app's own data alone skips GitHub entirely.
-async function answerWholeRepository(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, s: UserSession, repoId: number,
-  answer: (fullName: string, token: string, user: StoredUser) => Promise<{ value: object; kept: boolean }>,
-  unread: () => Promise<object | null> = () => Promise.resolve(null)): Promise<void> {
-  const access = await wholeRepositoryAccess(deps, cookie, repoId, s)
-  if ('error' in access) { sendRefusal(res, access); return }
-  const told = await unread()
-  if (told) { sendJson(res, 200, await withAppUsers(deps.db, told)); return }
-  const read = await readWholeRepositoryOf(deps, access, answer, () => wholeRepositoryAccess(deps, cookie, repoId))
-  if ('error' in read) { sendRefusal(res, read); return }
-  sendJson(res, 200, await withAppUsers(deps.db, read.value))
+type WholeAnswer<T = object> = (fullName: string, token: string, user: StoredUser) => Promise<{ value: T; kept: boolean }>
+// A GET of a whole repository (`repoId`), only for readers whose grants reach all of it, with a
+// token. `read` is null where the rest of the query is bad. A kept answer is sent at once, a fresh
+// one once access is checked again. What `unread` tells from the app's own data alone skips GitHub.
+function wholeRead(read: (deps: ManagedHttpDeps, repoId: number, query: URLSearchParams) => WholeAnswer | null,
+  unread: (deps: ManagedHttpDeps, repoId: number) => Promise<object | null> = () => Promise.resolve(null)) {
+  return async ({ res, deps, cookie, query, s }: DataAsked): Promise<void> => {
+    const repoId = askedRepoId(query)
+    const answer = repoId === null ? null : read(deps, repoId, query)
+    if (repoId === null || !answer) { sendJson(res, 400, { error: 'bad-request' }); return }
+    const access = await wholeRepositoryAccess(deps, cookie, repoId, s)
+    if ('error' in access) { sendRefusal(res, access); return }
+    const told = await unread(deps, repoId)
+    if (told) { sendJson(res, 200, await withAppUsers(deps.db, told)); return }
+    const answered = await readWholeRepositoryOf(deps, cookie, access, answer)
+    if ('error' in answered) { sendRefusal(res, answered); return }
+    sendJson(res, 200, await withAppUsers(deps.db, answered.value))
+  }
 }
 
 type Refusal = { status: number; error: string; retryAfter?: number }
@@ -2059,8 +2055,7 @@ function wholeAccessIn(grants: Awaited<ReturnType<typeof repositoryGrants>>, use
   return { repo: access.repo, user }
 }
 // A fresh (not kept) answer stands only once access is checked again.
-async function readWholeRepositoryOf<T>(deps: ManagedHttpDeps, access: WholeAccess, answer: (fullName: string, token: string, user: StoredUser) => Promise<{ value: T; kept: boolean }>,
-  reauthorize: () => Promise<WholeAccess | Refusal>): Promise<{ value: T; kept: boolean } | Refusal> {
+async function readWholeRepositoryOf<T>(deps: ManagedHttpDeps, cookie: string | undefined, access: WholeAccess, answer: WholeAnswer<T>): Promise<{ value: T; kept: boolean } | Refusal> {
   try {
     const reader = await repositoryReader(deps, access.user.id, access.repo)
     const token = reader.readToken()
@@ -2068,7 +2063,7 @@ async function readWholeRepositoryOf<T>(deps: ManagedHttpDeps, access: WholeAcce
     const answered = await answer(access.repo.fullName, token, access.user)
     if (answered.kept) return answered
     await reader.recheckAccess()
-    const current = await reauthorize()
+    const current = await wholeRepositoryAccess(deps, cookie, access.repo.repoId)
     if ('error' in current) return current
     if (!sameRepository(current.repo, access.repo)) return refusal(409, 'repository-changed')
     return answered
@@ -2086,13 +2081,13 @@ async function npmPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, pat
   const access = await wholeRepositoryAccess(deps, cookie, patch.repoId)
   if ('error' in access) return access
   const { repoId } = access.repo, { hash, commit, path } = patch
-  const read = await readWholeRepositoryOf(deps, access, async (fullName, token) => {
+  const read = await readWholeRepositoryOf(deps, cookie, access, async (fullName, token) => {
     const asked: GithubAsked = { github: false }, kept = patchStore(deps.db, deps.config.debug)
     const listed = async () => (await deps.db.repoDependencyReview(repoId))?.enabled ? repositoryTree(fullName, token, commit, commitTreeKept(deps, repoId)) : null
     const value = path === undefined ? await foundPatch(fullName, token, { hash, repoId, commit }, kept, listed, asked)
       : await readPatch(fullName, token, { hash, repoId, commit, path }, kept, asked)
     return { value, kept: !asked.github }
-  }, () => wholeRepositoryAccess(deps, cookie, repoId))
+  })
   return 'error' in read ? read : read.value
 }
 // Only from a repository the reader can read all of; GitHub is never asked.
@@ -2105,65 +2100,61 @@ async function keptPatchOf(deps: ManagedHttpDeps, cookie: string | undefined, ha
   const held = await keptPatch(readable.map(one => one.repo.repoId), hash, patchStore(deps.db, deps.config.debug))
   const access = held && readable.find(one => one.repo.repoId === held.source.repoId)
   if (!access) return refusal(404, 'patch-not-kept')
-  const read = await readWholeRepositoryOf(deps, access, () => Promise.resolve({ value: held, kept: true }), () => wholeRepositoryAccess(deps, cookie, access.repo.repoId))
+  const read = await readWholeRepositoryOf(deps, cookie, access, () => Promise.resolve({ value: held, kept: true }))
   return 'error' in read ? read : read.value
 }
 const patchFields = (field: (key: string) => unknown) => requestedPatch({ hash: field('patchHash'), repoId: field('patchRepoId'), commit: field('patchCommit'), path: field('patchPath') })
 
 // Kept with open pull requests' commits, which are never sent (keptPullCommits
 // reads them).
-async function handleRepositoryIssues({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryIssues = wholeRead((deps, repoId, query) => {
   const kind = query.get('kind')
   const state = query.get('state') ?? 'open'
   const after = query.get('after')
-  if (repoId === null || (kind !== 'issues' && kind !== 'pulls') || (state !== 'open' && state !== 'closed')
-    || (after !== null && !ISSUES_CURSOR.test(after))) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => {
+  if ((kind !== 'issues' && kind !== 'pulls') || (state !== 'open' && state !== 'closed') || (after !== null && !ISSUES_CURSOR.test(after))) return null
+  return async (fullName, token) => {
     const { value: { commits: _commits, ...page }, kept, at } = await keptAnswer(deps, issuesKey(repoId, kind, state, after),
       async () => ({ kind, state, ...await repositoryIssues(fullName, token, kind, state, after) }), undefined, false,
       // A pull request's tile shows its checks, which move without its update
       // time, so only issues trust the change stamp.
       kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null)
     return { value: { ...page, readAt: at }, kept }
-  })
-}
+  }
+})
 const issuesKey = (repoId: number, kind: string, state: string, after: string | null) => `${repoId}\0issues\0${ISSUES_READ_VERSION}\0${kind}\0${state}\0${after ?? ''}`
 // A team's Dependencies keeps its own, smaller pages of open pull requests.
 const openPullsKey = (repoId: number, after: string | null, label: string | null) =>
   `${repoId}\0open-pulls\0${OPEN_PULLS_READ}\0${after ?? ''}${label === null ? '' : `\0label\0${label}`}`
 
 // The pull requests come from those kept for the Pulse too (keptPulls).
-async function handleRepositoryAgents({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryAgents = wholeRead((deps, repoId, query) => {
   const cursors = { pulls: query.get('pulls'), commits: query.get('commits') }
-  if (repoId === null || (cursors.pulls !== null && !ISSUES_CURSOR.test(cursors.pulls))
-    || (cursors.commits !== null && !COMMITS_CURSOR.test(cursors.commits))) {
-    sendJson(res, 400, { error: 'bad-request' }); return
-  }
-  await readWholeRepository(res, deps, cookie, s, repoId, (fullName, token) => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true),
-    commitPulls(deps, repoId), { pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
+  if ((cursors.pulls !== null && !ISSUES_CURSOR.test(cursors.pulls)) || (cursors.commits !== null && !COMMITS_CURSOR.test(cursors.commits))) return null
+  return (fullName, token) => keptAnswer(deps, `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${cursors.pulls ?? ''}\0${cursors.commits ?? ''}`,
+    () => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true), commitPulls(deps, repoId), {
+      pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
       head: async () => (await defaultTip(deps, repoId, fullName, token, true)).sha,
       heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stampOf(deps, repoId, fullName, token))).value,
-      tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId) }),
-    `agents\0${AGENTS_READ_VERSION}\0${cursors.pulls ?? ''}\0${cursors.commits ?? ''}`, false, true)
-}
+      tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
+    }), undefined, false, stampOf(deps, repoId, fullName, token))
+})
 
-async function handleRepositoryItem({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+// `readAt` lets a reader holding two reads of the same tell the later.
+const handleRepositoryItem = wholeRead((deps, repoId, query) => {
   const number = itemNumber(query.get('number'))
-  if (repoId === null || number === null) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await readWholeRepository(res, deps, cookie, s, repoId, (fullName, token) => repositoryItem(fullName, token, number), `item\0${ISSUES_READ_VERSION}\0${number}`, true)
-}
+  if (number === null) return null
+  return async (fullName, token) => {
+    const { value, kept, at } = await keptAnswer(deps, `${repoId}\0item\0${ISSUES_READ_VERSION}\0${number}`, () => repositoryItem(fullName, token, number))
+    return { value: { ...value, readAt: at }, kept }
+  }
+})
 
 // GET /api/admin/repositories/pull: read anew each time, as a PR's head moves with each push; GitHub
 // answers an unchanged one without counting it against the reader's rate.
-async function handleRepositoryPull({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryPull = wholeRead((_deps, _repoId, query) => {
   const number = itemNumber(query.get('number'))
-  if (repoId === null || number === null) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => ({ value: await repositoryPull(fullName, token, number), kept: false }))
-}
+  return number === null ? null : async (fullName, token) => ({ value: await repositoryPull(fullName, token, number), kept: false })
+})
 
 // GraphQL takes an Int, at most 2³¹ − 1.
 function itemNumber(text: string | null): number | null {
@@ -2176,18 +2167,17 @@ function itemNumber(text: string | null): number | null {
 // meanwhile. Several pull requests (`numbers=`) share one access check before and after.
 const MAX_ASKED_PULLS = 20
 const PULLS_AT_ONCE = 3
-async function handleRepositoryPullDependencies({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryPullDependencies = wholeRead((deps, repoId, query) => {
   const review = query.get('review') === '1'
   const remaining = query.get('remaining') === '1'
   // Tiles (`listed=1`) take their commits from the kept list page where it has them.
   const tiles = query.get('listed') === '1'
   const listed = query.get('numbers')
   const numbers = listed === null ? [itemNumber(query.get('number'))] : listed.split(',').map(text => itemNumber(text))
-  if (repoId === null || numbers.length > MAX_ASKED_PULLS || numbers.some(number => number === null) || new Set(numbers).size < numbers.length
+  if (numbers.length > MAX_ASKED_PULLS || numbers.some(number => number === null) || new Set(numbers).size < numbers.length
     || !['1', null].includes(query.get('review')) || !['1', null].includes(query.get('listed')) || !['1', null].includes(query.get('remaining'))
-    || (remaining && !review)) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token, user) => {
+    || (remaining && !review)) return null
+  return async (fullName, token, user) => {
     const commits = tiles ? await keptPullCommits(deps, repoId, numbers as number[]) : new Map<number, PullCommits>()
     if (listed === null) {
       const answer = await pullDependencyAnswer(deps, fullName, token, user, repoId, numbers[0]!, review, commits.get(numbers[0]!), undefined, remaining)
@@ -2195,8 +2185,8 @@ async function handleRepositoryPullDependencies({ res, deps, cookie, query, s }:
     }
     const answers = await pullDependencyAnswers(deps, fullName, token, user, repoId, numbers as number[], review, commits, undefined, remaining)
     return { value: { pulls: answers.value, ...review ? await withDeltas(deps, answers.value) : {} }, kept: answers.kept }
-  })
-}
+  }
+})
 
 // Stasis builds are asked for together once all answers are known, so the
 // highest priority is built first; or added to `wants` for the caller to ask.
@@ -2306,12 +2296,8 @@ function stasisReader(deps: ManagedHttpDeps): StasisDependencyReader {
 }
 
 // A repository reviewing no dependencies is answered without asking GitHub.
-async function handleRepositoryBranchDependencies({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
-  if (repoId === null) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, (fullName, token, user) => branchDependencyAnswer(deps, fullName, token, user, repoId),
-    async () => (await deps.db.repoDependencyReview(repoId))?.enabled ? null : { review: null })
-}
+const handleRepositoryBranchDependencies = wholeRead((deps, repoId) => (fullName, token, user) => branchDependencyAnswer(deps, fullName, token, user, repoId),
+  async (deps, repoId) => (await deps.db.repoDependencyReview(repoId))?.enabled ? null : { review: null })
 
 // All its lockfiles are one directory, an unreadable one a directory of its own
 // failing the review. `known` is the review setting where already read.
@@ -2345,16 +2331,12 @@ async function branchDependencyAnswer(deps: ManagedHttpDeps, fullName: string, t
 
 // For the dependency review settings to name the lockfiles and stasis.config.json
 // files it holds to.
-async function handleRepositoryLockfiles({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
-  if (repoId === null) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => {
-    const head = (await defaultTip(deps, repoId, fullName, token)).sha
-    if (!head) return { value: { head, lockfiles: [], configs: [] }, kept: false }
-    const [lockfiles, tree] = await Promise.all([lockfilesAt(fullName, token, head, lockfileKept(deps, repoId)), repositoryTree(fullName, token, head, commitTreeKept(deps, repoId))])
-    return { value: { head, lockfiles: lockfiles.map(({ path, format }) => ({ path, format })), configs: (tree?.files ?? []).filter(isStasisConfig) }, kept: false }
-  })
-}
+const handleRepositoryLockfiles = wholeRead((deps, repoId) => async (fullName, token) => {
+  const head = (await defaultTip(deps, repoId, fullName, token)).sha
+  if (!head) return { value: { head, lockfiles: [], configs: [] }, kept: false }
+  const [lockfiles, tree] = await Promise.all([lockfilesAt(fullName, token, head, lockfileKept(deps, repoId)), repositoryTree(fullName, token, head, commitTreeKept(deps, repoId))])
+  return { value: { head, lockfiles: lockfiles.map(({ path, format }) => ({ path, format })), configs: (tree?.files ?? []).filter(isStasisConfig) }, kept: false }
+})
 
 // Uses the reader's own GitHub token and re-checks access after reading, so a
 // schedule can't name a lockfile its owner couldn't open.
@@ -2505,7 +2487,6 @@ type TeamPull = { number: number; touchesLockfile?: boolean | null; base?: strin
 const ontoDefault = (item: TeamPull, defaultBranch: string | null) => !defaultBranch || !item.base || item.base === defaultBranch
 // Whether pull requests into other branches than the default, and drafts, are read too.
 type TeamEvery = { branch: boolean; draft: boolean }
-const DEFAULT_ONLY: TeamEvery = { branch: false, draft: false }
 async function handleTeamDependencies({ res, deps, cookie, s, id: teamId, query }: DataAsked): Promise<void> {
   const deadline = Date.now() + TEAM_DEPENDENCIES_MS
   const every = { branch: query.get('branches') === 'all', draft: query.get('drafts') === 'all' }
@@ -2553,7 +2534,7 @@ async function handleTeamDependencies({ res, deps, cookie, s, id: teamId, query 
   const kept = query.get('kept') === '1' ? await keptTeamLines(deps, reading, every) : []
   if (answered.length + kept.length > 0 && !await send(...answered, ...kept)) return
   const done = await eachOf(reading, TEAM_REPOSITORIES_AT_ONCE, ({ access, setting }) => stopped || Date.now() > deadline ? Promise.resolve(false)
-    : teamRepositoryDependencies(deps, access, setting, deadline, send, () => wholeRepositoryAccess(deps, cookie, access.repo.repoId), every))
+    : teamRepositoryDependencies(deps, cookie, access, setting, deadline, send, every))
   if (stopped) return
   const unread = reading.filter((_, at) => !done[at]).map(({ access }) => access.repo.repoId)
   if (!await send(unread.length === 0 ? { done: true } : { done: false, unread })) return
@@ -2615,8 +2596,8 @@ async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: Team
 }
 
 // Whether all lines were written in time; only then are they kept.
-async function teamRepositoryDependencies(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
-  send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, every: TeamEvery = DEFAULT_ONLY): Promise<boolean> {
+async function teamRepositoryDependencies(deps: ManagedHttpDeps, cookie: string | undefined, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
+  send: (...lines: TeamDependencyLine[]) => Promise<boolean>, every: TeamEvery): Promise<boolean> {
   // Builds are asked for a batch of pull requests at a time, the branch's with the first.
   const wants: StasisWant[] = []
   const began = Date.now(), told: TeamDependencyLine[] = []
@@ -2625,23 +2606,23 @@ async function teamRepositoryDependencies(deps: ManagedHttpDeps, access: WholeAc
     return send(...lines)
   }
   try {
-    const whole = await teamRepositoryLines(deps, access, setting, deadline, telling, reauthorize, wants, every)
+    const whole = await teamRepositoryLines(deps, cookie, access, setting, deadline, telling, wants, every)
     if (whole) await keepTeamRepository(deps, teamKeptKey(access.user, access.repo.repoId, setting, every), told, began)
     return whole
   } finally { stasisReader(deps).build(wants) }
 }
-async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
-  send: (...lines: TeamDependencyLine[]) => Promise<boolean>, reauthorize: () => Promise<WholeAccess | Refusal>, wants: StasisWant[], every: TeamEvery): Promise<boolean> {
+async function teamRepositoryLines(deps: ManagedHttpDeps, cookie: string | undefined, access: WholeAccess, setting: RepoDependencyReview, deadline: number,
+  send: (...lines: TeamDependencyLine[]) => Promise<boolean>, wants: StasisWant[], every: TeamEvery): Promise<boolean> {
   const repoId = access.repo.repoId
   type Read = { branch: object | null; pulls?: { items: TeamPull[]; more: boolean; error?: string; defaultBranch?: string }; commits?: Map<number, PullCommits> }
-  const read = await readWholeRepositoryOf<Read>(deps, access, async (fullName, token, user) => {
+  const read = await readWholeRepositoryOf<Read>(deps, cookie, access, async (fullName, token, user) => {
     const branch = await branchDependencyAnswer(deps, fullName, token, user, repoId, setting, wants)
     if (!(branch.value as { review?: unknown }).review) return { value: { branch: null }, kept: branch.kept }
     const pulls = await teamOpenPulls(deps, repoId, fullName, token, deadline)
     return { value: { branch: branch.value, pulls: { items: pulls.items, more: pulls.more, ...pulls.failed === null ? {} : { error: pulls.failed },
       ...pulls.defaultBranch ? { defaultBranch: pulls.defaultBranch } : {} }, commits: pulls.commits },
       kept: branch.kept && pulls.kept }
-  }, reauthorize)
+  })
   if ('error' in read) return send({ repoId, ...PARTIAL_ACCESS.has(read.error) ? { branch: null } : { error: read.error, status: read.status } })
   const { branch, pulls, commits } = read.value
   if (!branch) return send({ repoId, branch: null })
@@ -2653,8 +2634,8 @@ async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, s
   for (let at = 0; at < numbers.length; at += TEAM_PULLS_TOGETHER) {
     if (Date.now() > deadline) return false
     const batch = numbers.slice(at, at + TEAM_PULLS_TOGETHER)
-    const pulled = await readWholeRepositoryOf(deps, access, (fullName, token, user) => pullDependencyAnswers(deps, fullName, token, user, repoId, batch, true, commits, wants),
-      reauthorize)
+    const pulled = await readWholeRepositoryOf(deps, cookie, access,
+      (fullName, token, user) => pullDependencyAnswers(deps, fullName, token, user, repoId, batch, true, commits, wants))
     stasisReader(deps).build(wants.splice(0))
     const dependencies = 'error' in pulled ? batch.map(number => ({ number, error: pulled.error })) : pulled.value
     if (!await send({ repoId, dependencies, ...await withDeltas(deps, dependencies) })) return false
@@ -2753,11 +2734,10 @@ function lockfileKept(deps: ManagedHttpDeps, repoId: number): LockfileStore {
 
 // A year not read whole yet answers its progress (`reading`, `pulls`); GitHub
 // still computing statistics answers `pending`; the client asks again.
-async function handleRepositoryPulse({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryPulse = wholeRead((deps, repoId, query) => {
   const weeks = Number(query.get('weeks') ?? '4')
-  if (repoId === null || !PULSE_WEEKS.includes(weeks)) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => {
+  if (!PULSE_WEEKS.includes(weeks)) return null
+  return async (fullName, token) => {
     const year = pulseYearRead(deps, repoId, fullName, token, weeks)
     const [period, counted] = await Promise.all([
       keptAnswer(deps, `${repoId}\0pulse\0${weeks}`, () => pulseActivity(deps, repoId, fullName, token, weeks), undefined, false, stampOf(deps, repoId, fullName, token, today())),
@@ -2767,8 +2747,8 @@ async function handleRepositoryPulse({ res, deps, cookie, query, s }: DataAsked)
       kept: false }
     return { value: { weeks, ...period.value, stats: told.stats && periodStats(told.stats, weeks), reading: told.reading, pulls: told.pulls,
       pending: told.pending, ...counted ? {} : { behind: true } }, kept: period.kept && told.kept }
-  })
-}
+  }
+})
 
 // After PULSE_YEAR_WAIT_MS an answer goes without its year (`behind`), which is
 // read on behind it; concurrent askers share that read unless its last part is
@@ -2834,22 +2814,21 @@ async function pulseActivity(deps: ManagedHttpDeps, repoId: number, fullName: st
   return repositoryActivity(fullName, token, weeks, now, globalThis.fetch, narrowing)
 }
 
-async function handleRepositoryPulseItems({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  const repoId = askedRepoId(query)
+const handleRepositoryPulseItems = wholeRead((deps, repoId, query) => {
   const weeks = Number(query.get('weeks') ?? '4')
   const [from, to] = [pulseDay(query.get('from')), query.has('to') ? pulseDay(query.get('to')) : null]
   const logins = (query.get('authors') ?? '').split(',').filter(Boolean)
   // GitHub matches logins case-insensitively.
   const authors = [...new Set(logins.map(login => login.toLowerCase()))].toSorted()
-  if (repoId === null || !PULSE_WEEKS.includes(weeks) || from === null || (query.has('to') && (to === null || to < from))
-    || authors.length > PULSE_AUTHORS || !logins.every(login => GITHUB_LOGIN.test(login))) { sendJson(res, 400, { error: 'bad-request' }); return }
-  await answerWholeRepository(res, deps, cookie, s, repoId, async (fullName, token) => {
+  if (!PULSE_WEEKS.includes(weeks) || from === null || (query.has('to') && (to === null || to < from))
+    || authors.length > PULSE_AUTHORS || !logins.every(login => GITHUB_LOGIN.test(login))) return null
+  return async (fullName, token) => {
     const narrowing = { from, to, authors }
     const items = await keptAnswer(deps, `${repoId}\0pulse-items\0${weeks}\0${from}\0${to ?? ''}\0${narrowing.authors.join(',')}`,
       () => pulseActivity(deps, repoId, fullName, token, weeks, narrowing), undefined, false, stampOf(deps, repoId, fullName, token, today()))
     return { value: { weeks, ...items.value }, kept: items.kept }
-  })
-}
+  }
+})
 
 // The default branch's year, counted from its commits as the Commits tab keeps them
 // and kept by the head read from; agents' merges come from the Agents tab's kept PRs.
@@ -3370,8 +3349,8 @@ async function handleBundleDependencyReview({ res, deps, cookie, s: { session },
   if (inventory?.skipped.some(pkg => isDirectoryEcosystem(pkg.ecosystem))) { sendJson(res, 422, { error: 'directory-package-malformed' }); return }
   const bundled = (inventory?.packages ?? []).filter(pkg => pkg.ecosystem === 'npm').flatMap(pkg => pkg.versions.map(version => ({ name: pkg.name, version })))
   if (!commit || !SHA.test(commit) || bundled.length === 0) { none(); return }
-  const read = await readWholeRepositoryOf(deps, access, (fullName, token, user) => bundleDependencyAnswer(deps, fullName, token, user, repoId, setting,
-    { commit: commit!, directory: record.repoDirectory, bundled }), () => wholeRepositoryAccess(deps, cookie, repoId))
+  const read = await readWholeRepositoryOf(deps, cookie, access, (fullName, token, user) => bundleDependencyAnswer(deps, fullName, token, user, repoId, setting,
+    { commit: commit!, directory: record.repoDirectory, bundled }))
   if ('error' in read) { sendRefusal(res, read); return }
   await tellOfBundle(res, deps, session, id, record, await withAppUsers(deps.db, { ...read.value, ...await withDeltas(deps, [read.value]) }))
 }
@@ -3459,8 +3438,8 @@ async function bundleValidation(deps: ManagedHttpDeps, cookie: string | undefine
   const directory = stampedDirectory(typeof stamp?.directory === 'string' ? stamp : { directory: record.repoDirectory })
   const options = { deadline: Date.now() + VALIDATION_MS }
   if (!access || !commit) return validateDependencies(plan, access ? 'no-commit' : record.repoId === null ? 'no-repository' : 'no-access', options)
-  const read = await readWholeRepositoryOf(deps, access, async (fullName, token) => ({ value: await validateAtCommit(plan, { fullName, token, commit, directory }, options), kept: false }),
-    () => wholeRepositoryAccess(deps, cookie, access.repo.repoId))
+  const read = await readWholeRepositoryOf(deps, cookie, access,
+    async (fullName, token) => ({ value: await validateAtCommit(plan, { fullName, token, commit, directory }, options), kept: false }))
   return 'error' in read ? read : read.value
 }
 
@@ -4790,8 +4769,8 @@ async function publishedPull(deps: ManagedHttpDeps, cookie: string | undefined, 
   try {
     const access = await wholeRepositoryAccess(deps, cookie, repoId)
     if ('error' in access) return null
-    const read = await readWholeRepositoryOf(deps, access, (fullName, token, user) => pullDependencyAnswer(deps, fullName, token, user, repoId, number, true, undefined, undefined, remaining),
-      () => wholeRepositoryAccess(deps, cookie, repoId))
+    const read = await readWholeRepositoryOf(deps, cookie, access,
+      (fullName, token, user) => pullDependencyAnswer(deps, fullName, token, user, repoId, number, true, undefined, undefined, remaining))
     return 'error' in read ? null : await withAppUsers(deps.db, read.value)
   } catch (err) {
     console.warn('dependency reviews: failed to read the pull request published of again', err instanceof Error ? err.message : err)
