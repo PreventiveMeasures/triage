@@ -8,18 +8,24 @@ import { npmInstallScripts } from './install-scripts.js'
 
 const NPM_DEPENDENCY_KINDS = [['dependencies', null], ['peerDependencies', 'peer'], ['optionalDependencies', 'optional']]
 
+// The registry package npm installs for a spec (an alias's target), or null
+// where it installs none from the registry.
+function opensOf(name, range) {
+  const opens = npmAlias(range)?.name ?? name
+  return isNpmPackageName(opens) && npmRegistrySpec(range) ? opens : null
+}
+
+// By name, then kind, as npmDependencies lists them.
+export const npmDependencyOrder = (a, b) => a.name.localeCompare(b.name) || (a.kind ?? '').localeCompare(b.kind ?? '')
+
 // `{ name, range, kind, opens }` in name order: `kind` null, 'peer' or
-// 'optional'; `opens` the registry package the viewer opens (an alias's
-// target), or null where npm doesn't install it from the registry.
+// 'optional'; `opens` the registry package the viewer opens (opensOf).
 export function npmDependencies(manifest) {
   const rows = []
   for (const [field, kind] of NPM_DEPENDENCY_KINDS) {
-    for (const [name, range] of Object.entries(manifest?.[field] ?? {})) {
-      const opens = npmAlias(range)?.name ?? name
-      rows.push({ name, range, kind, opens: isNpmPackageName(opens) && npmRegistrySpec(range) ? opens : null })
-    }
+    for (const [name, range] of Object.entries(manifest?.[field] ?? {})) rows.push({ name, range, kind, opens: opensOf(name, range) })
   }
-  return rows.toSorted((a, b) => a.name.localeCompare(b.name) || (a.kind ?? '').localeCompare(b.kind ?? ''))
+  return rows.toSorted(npmDependencyOrder)
 }
 
 // By name and kind.
@@ -35,6 +41,12 @@ export function npmDependencyChanges(base, other) {
   for (const [key, { name, kind, range, opens }] of after) if (!before.has(key)) added.push({ key, name, kind, range, opens })
   return { removed, added, changed }
 }
+
+// Whether a changed row's spec now installs another registry package than it
+// did: an alias re-pointed (`crypto-js` to `npm:plain-crypto-js@…`), or one
+// npm fetched from elsewhere before. Code names it as it did, so only its
+// spec tells.
+export const npmDependencyRepointed = ({ name, from, opens }) => opens !== null && opens !== opensOf(name, from)
 
 // Files no import is read from: prose but MDX (which imports what it
 // renders), source maps and lockfiles (which name everything), and package.json.

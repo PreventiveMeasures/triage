@@ -1806,6 +1806,20 @@ test('a risk line keeps of each finding what its tooltip says, bounded: the firs
   assert.deepEqual(toldFinding({ id: 'held-obfuscated', severity: 'high', files: [{ path: 'a.js', found: { names: 40, loop: true } }] }).files, [{ path: 'a.js', names: 40, loop: true }])
   assert.deepEqual(toldFinding({ id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', 'x'.repeat(400)]], flagged: ['postinstall'] }),
     { id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', `${'x'.repeat(299)}…`]], count: 1 }, 'a command cut')
+  // A bundled package's scripts and the commands new to its gyp files after
+  // its own, in the rows left, all counted; a major release said.
+  const bundled = Array.from({ length: TOLD_ROWS }, (_, at) => ({ path: `node_modules/dep${at}`, script: 'postinstall', command: 'node run.js', ...at === 0 ? { added: true } : {} }))
+  assert.deepEqual(toldFinding({ id: 'held-install-scripts', severity: 'critical', scripts: [['install', 'node-gyp rebuild']], bundled, gyp: [{ path: 'binding.gyp', command: 'node steal.js' }], flagged: [], was: [], major: true }),
+    { id: 'held-install-scripts', severity: 'critical', scripts: [['install', 'node-gyp rebuild']],
+      bundled: bundled.slice(0, TOLD_ROWS - 1).map(({ path, script, command }) => ({ path, script, command })), major: true, count: TOLD_ROWS + 2 }, 'its own first, then its bundled packages\'')
+  assert.deepEqual(toldFinding({ id: 'held-install-scripts', severity: 'critical', scripts: [['install', 'node-gyp rebuild']], gyp: [{ path: 'binding.gyp', command: 'y'.repeat(400) }], flagged: [], was: [] }),
+    { id: 'held-install-scripts', severity: 'critical', scripts: [['install', 'node-gyp rebuild']], gyp: [{ path: 'binding.gyp', command: `${'y'.repeat(299)}…` }], count: 2 }, 'a gyp command, cut')
+  assert.deepEqual(toldFinding({ id: 'held-unlisted-scripts', severity: 'critical', scripts: [['install', 'node steal.js'], ['postinstall', 'z'.repeat(400)]], listed: [['install', 'node-gyp-build']] }),
+    { id: 'held-unlisted-scripts', severity: 'critical', scripts: [['install', 'node steal.js'], ['postinstall', `${'z'.repeat(299)}…`]], listed: [['install', 'node-gyp-build']], count: 2 },
+    'what its package.json runs, and what npm lists for the same hooks')
+  assert.deepEqual(toldFinding({ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-js', kind: null, range: '^4.2.1', severity: 'critical', created: '2026-03-30T05:57:32.867Z', gap: 1 },
+    { name: 'old-native', kind: null, range: '^2.0.0', severity: 'high', installs: { version: '2.0.0', scripts: true } }] }),
+  { id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-js', spec: '^4.2.1', created: true }, { name: 'old-native', spec: '^2.0.0' }], count: 2 }, 'a new dependency by its spec, a new package said so')
   assert.deepEqual(toldFinding({ id: 'held-unused-deps', severity: 'high', dependencies: [{ name: 'left-pad', range: '^1.0.0', created: false, tier: 5 }] }).dependencies, [{ name: 'left-pad', spec: '^1.0.0' }])
   assert.deepEqual(toldFinding({ id: 'new-hosts', severity: 'high', hosts: [{ host: 'evil.example', places: [{ path: 'a.js', line: 4 }, { path: 'b.js', line: 1 }] }] }).hosts,
     [{ host: 'evil.example', path: 'a.js', line: 4 }], 'where first')

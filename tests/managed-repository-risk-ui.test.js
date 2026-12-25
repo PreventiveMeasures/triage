@@ -131,12 +131,18 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
-    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'evil', version: '1.0.0', source: 'registry' }, { name: 'old', version: '2.0.0', source: 'registry' }] },
+    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'evil', version: '1.0.0', source: 'registry' }, { name: 'old', version: '2.0.0', source: 'registry' },
+      { name: 'built', version: '3.0.0', source: 'registry' }] },
     { type: 'risk', name: 'evil', version: '1.0.0', published: '2026-11-28T12:00:00.000Z', severity: 'critical', score: 90, findings: [
       { id: 'held-runs-code', severity: 'high', files: [{ path: 'lib/run.js', kinds: ['child-process', 'eval'] }], count: 3 },
       { id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', 'node setup.js']], count: 1 },
       { id: 'held-exfiltration', severity: 'critical', files: [{ path: 'lib/send.js', services: ['webhook-site'] }], count: 1 },
       { id: 'too-new', severity: 'high' }] },
+    { type: 'risk', name: 'built', version: '3.0.0', published: null, severity: 'critical', score: 80, findings: [
+      { id: 'held-install-scripts', severity: 'high', scripts: [['install', 'node-gyp rebuild']], bundled: [{ path: 'node_modules/helper', script: 'postinstall', command: 'node run.js' }],
+        gyp: [{ path: 'binding.gyp', command: 'node steal.js' }], major: true, count: 3 },
+      { id: 'held-unlisted-scripts', severity: 'critical', scripts: [['install', 'node steal.js'], ['postinstall', 'node more.js']], listed: [['install', 'node-gyp-build']], count: 2 },
+      { id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-js', spec: '^4.2.1', created: true }, { name: 'old-native', spec: '^2.0.0' }], count: 2 }] },
     { type: 'risk', name: 'old', version: '2.0.0', published: null, severity: 'critical', score: 70, findings: [
       { id: 'deprecated', severity: 'critical', message: 'Use new instead' }, { id: 'popularity', severity: 'high' },
       { id: 'publisher', severity: 'critical', was: 'sindresorhus', now: 'mallory', wasStanding: 'known', nowStanding: 'new' }] },
@@ -155,6 +161,13 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
     'each account in its standing\'s color, as the package\'s page tints it')
   assert.match(deprecated, /data-tooltip=Deprecated · Critical\nnpm marks this version deprecated\.\nnpm says: Use new instead /u)
   assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
+  // What an install runs: its own scripts, a bundled package's under its
+  // directory, a command new to its build; those npm doesn't list, with what it
+  // lists; and a new dependency whose package calls for a look.
+  const [installs, unlisted, fresh] = items('built')
+  assert.match(installs, /data-tooltip=Install scripts · High\n[^\n]*\ninstall: node-gyp rebuild\nnode_modules\/helper postinstall: node run\.js\nbinding\.gyp, new: node steal\.js\nIn a major release /u)
+  assert.match(unlisted, /data-tooltip=Unlisted scripts · Critical\nIts package\.json runs install scripts npm’s registry doesn’t list for it\.\ninstall: node steal\.js, npm lists node-gyp-build\npostinstall: node more\.js, npm lists none /u)
+  assert.match(fresh, /data-tooltip=New deps · Critical\nDependencies new since the version before whose packages call for a look\.\nplain-crypto-js: \^4\.2\.1, a new package\nold-native: \^2\.0\.0 /u)
   // A deep file's path takes the row, its value beneath, as beside it neither would read; a short one's beside it.
   const deep = 'vendor/flatmap-stream/dist/compiled/esm/internal/adapters.min.js'
   page._apply({ type: 'risk', name: 'evil', version: '1.0.0', published: null, severity: 'high', score: 50, findings: [

@@ -1,8 +1,10 @@
 // What a file's code can do beyond itself (RUNS_CODE). A quick read, not a parse,
 // to make plain cases harder to miss: code built at runtime (`window['ev' + 'al']`)
-// goes unseen, so no label doesn't mean none. Shell scripts are read whole.
+// goes unseen, so no label doesn't mean none. Shell scripts are read whole, as
+// are the commands an install runs of a file (install-commands.js).
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 import { stretched } from './characters.js'
+import { npmCommandEvaluated, npmInstallCommands } from './install-commands.js'
 
 // Blanks and comments between a call's parts (`Function/* note */(…)`).
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
@@ -212,11 +214,12 @@ export const RUNS_CODE = new Map([
 ])
 
 // Each kind's lines (of its first NPM_MAX_FOUND places), or null. A file can
-// be both a shell script and JavaScript, as a `#!/bin/sh` launcher is.
-export function npmRunsCode(path, text, nodeRuns = false) {
+// be both a shell script and JavaScript, as a `#!/bin/sh` launcher is. `commands`
+// are those an install runs of it (a package.json's install scripts, a gyp file's).
+export function npmRunsCode(path, text, nodeRuns = false, commands = npmInstallCommands(path, text)) {
   const script = npmIsScript(path, text, nodeRuns)
   const shell = typeof text === 'string' && (SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text))
-  if (!script && !shell) return null
+  if (!script && !shell && commands.length === 0) return null
   const found = new Map()
   const at = (kind, offset) => {
     const offsets = found.get(kind)
@@ -227,8 +230,14 @@ export function npmRunsCode(path, text, nodeRuns = false) {
   if (shell && SAYS_ANY.test(text)) {
     // Comments blanked unit for unit, so offsets stay put.
     const comments = BATCH.test(path) ? BATCH_COMMENT : POWERSHELL.test(path) || POWERSHELL_HASHBANG.test(text) ? POWERSHELL_COMMENT : SHELL_COMMENT
-    const commands = text.replace(comments, (comment, command = '') => command + comment.slice(command.length).replaceAll(/[^\n]/gu, char => ' '.repeat(char.length)))
-    for (const [kind, holds] of SHELL_HOLDS) for (const { index } of commands.matchAll(holds)) at(kind, index)
+    const lines = text.replace(comments, (comment, command = '') => command + comment.slice(command.length).replaceAll(/[^\n]/gu, char => ' '.repeat(char.length)))
+    for (const [kind, holds] of SHELL_HOLDS) for (const { index } of lines.matchAll(holds)) at(kind, index)
+  }
+  // A command read as a shell script's line is, and the code it hands node as
+  // JavaScript, all by the command's own line.
+  for (const { command, at: offset } of commands) {
+    if (SAYS_ANY.test(command)) for (const [kind, holds] of SHELL_HOLDS) if (command.search(holds) !== -1) at(kind, offset)
+    for (const code of npmCommandEvaluated(command)) read(code, kind => at(kind, offset))
   }
   // A PUT publishes where the file names the registry; a place can be named
   // by its directory and file apart.

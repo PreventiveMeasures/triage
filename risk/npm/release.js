@@ -1,7 +1,7 @@
 // Release findings beside a version's files, from its manifest (manifest.js):
 // too new, publisher changed, provenance lost, install scripts added or changed.
 import { DAY_MS } from './downloads.js'
-import { npmInstallScripts } from './install-scripts.js'
+import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts, npmNativeBuild } from './install-scripts.js'
 
 // A compromised release is mostly found and pulled within days. A caller's
 // own packages take 0: trusted however new.
@@ -46,11 +46,26 @@ export function npmPublisherChange(from, to, standing = null) {
 // A version published by hand with a stolen token has no provenance.
 export const npmProvenanceLost = (from, to) => Boolean(from?.provenance && !to?.provenance)
 
-// Install scripts `other` adds or changes against `base` (each
-// `{ manifest, paths }`): `{ was, now, flagged }`, or null. Dropped ones aren't flagged.
+// Install scripts `other` adds or changes against `base` (versions):
+// `{ severity, was, now, flagged, bundled, gyp }`, or null. `flagged` its own,
+// by npm's document; `bundled` its bundled packages', each with what ran before
+// (`was`) where it changed; `gyp` the commands of its gyp files that no gyp
+// file of `base` held (install-scripts.js npmGypCommands), as node-gyp runs
+// them with the native build an install script names. A `base` whose files
+// weren't read bundles none and holds none (compare.js npmBaseFilesTell reads
+// them where `other` has any). Critical where any runs something other than a
+// known native build, a new gyp command among them. Dropped ones aren't flagged.
 export function npmInstallScriptsChange(base, other) {
-  const scripts = ({ manifest, paths }) => new Map(npmInstallScripts(manifest, paths))
+  const scripts = version => new Map(npmInstallScripts(version.npm.manifest, version.json?.sources))
   const now = scripts(other), was = scripts(base)
   const flagged = [...now].filter(([script, command]) => was.get(script) !== command).map(([script]) => script)
-  return flagged.length === 0 ? null : { was, now, flagged }
+  const keyOf = row => `${row.path}\0${row.script}`
+  const before = new Map(npmBundledInstallScripts(base).map(row => [keyOf(row), row.command]))
+  const bundled = npmBundledInstallScripts(other).filter(row => before.get(keyOf(row)) !== row.command)
+    .map(row => before.has(keyOf(row)) ? { ...row, was: before.get(keyOf(row)) } : row)
+  const held = new Set(npmGypCommands(base).map(({ command }) => command))
+  const gyp = npmGypCommands(other).filter(({ command }) => !held.has(command))
+  if (flagged.length === 0 && bundled.length === 0 && gyp.length === 0) return null
+  const built = [...flagged.map(script => now.get(script)), ...bundled.map(row => row.command)].every(command => command.trim() === '' || npmNativeBuild(command))
+  return { severity: built && gyp.length === 0 ? 'high' : 'critical', was, now, flagged, bundled, gyp }
 }

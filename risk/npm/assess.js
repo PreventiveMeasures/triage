@@ -5,19 +5,19 @@ import { npmBaseFilesTell, npmCompareFindings } from './compare.js'
 import { npmCombinedFindings, npmHeldDependencyFindings } from './combined.js'
 import { npmHeldFindings, npmVersionFindings } from './held.js'
 import { npmVersionFileRisk } from './files.js'
-import { npmDependencyChanges, npmFlagDependencyChanges, npmUnusedDependencyCounted } from './dependencies.js'
+import { npmDependencyChanges, npmDependencyOrder, npmDependencyRepointed, npmFlagDependencyChanges, npmUnusedDependencyCounted } from './dependencies.js'
 import { npmDownloadMonths, npmDownloadTier, npmSettledDownloads, npmTierLevel } from './downloads.js'
 import { NpmRiskError, npmDownloads, npmPackageFacts, npmPackageReleases, npmPublicFacts, npmVersionAdvisories, npmVersionFiles } from './registry.js'
 import { npmMalwareFinding } from './malware.js'
 import { npmKnownScope } from './manifest.js'
 import { DEFAULT_MINIMUM_RELEASE_AGE, npmAccountStanding } from './release.js'
-import { npmAddedDependency, npmUnusedDependencySeverity } from './new-dependency.js'
+import { npmAddedDependency, npmNewDependencySeverity, npmScopeOf, npmSiblingDependency, npmUnusedDependencySeverity } from './new-dependency.js'
 import { SEVERITIES } from '../files/stamps.js'
 import { npmRiskScore } from './score.js'
 
 // Bump whenever a heuristic changes what it finds, so cached assessments
 // (`risk/npm/assessments`) are read anew.
-const RISK_VERSION = 24
+const RISK_VERSION = 25
 
 // A cap on a cached assessment's JSON, and on either version's file reads,
 // checked as they are read. Real packages need a few MiB at most.
@@ -92,7 +92,8 @@ const summaryOf = kept => { const { files: _, ...summary } = kept; return summar
 const MAX_TOLD_DEPENDENCIES = 100
 
 // Added registry dependencies but the caller's `owned` ones, with their package's
-// facts (new-dependency.js npmAddedDependency). Four workers; all stop once one
+// facts (new-dependency.js npmAddedDependency), the version its spec installs
+// among them wherever its document is read. Four workers; all stop once one
 // fails.
 async function addedDependencies(added, published, context, owned, unusedKeys = new Set()) {
   const told = [...added]
@@ -103,7 +104,7 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
     const unused = (row.flags.some(flag => flag.check === 'unimported') || unusedKeys.has(keyOf(row))) && npmUnusedDependencyCounted(row)
     let facts = npmAddedDependency({ downloads, published, unused }, context.now), missing = false
     if (facts.wanted) {
-      const listed = await npmPublicFacts(row.opens, context, unused ? row.range : null)
+      const listed = await npmPublicFacts(row.opens, context, row.range)
       missing = listed === null
       facts = npmAddedDependency({ downloads, listed: listed && { ...listed, private: false }, published, unused }, context.now)
     }
@@ -163,14 +164,15 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
   const own = npmVersionFindings({ deprecated: facts.deprecated[version], published, minimumReleaseAge, now, known: Boolean(manifest.knownAccounts), scope: npmKnownScope(name),
     provenance: Boolean(manifest.provenance), downloads: counted })
   const was = old === null ? null : facts.versions.get(old).published
-  // Unused dependencies with a changed spec are told by their new one, like
-  // added ones (`respecified`).
+  // Dependencies with a changed spec are told by their new one, like added
+  // ones (`respecified`), where nothing imports them or the spec now installs
+  // another package.
   const unusedKeys = unusedKeysOf(kept)
-  const respecified = kept.dependencies.changed.filter(row => unusedKeys.has(keyOf(row))).map(row => ({ ...row, range: row.to }))
+  const respecified = kept.dependencies.changed.filter(row => unusedKeys.has(keyOf(row)) || npmDependencyRepointed(row)).map(row => ({ ...row, range: row.to }))
   const told = downloads && dependencies ? await addedDependencies([...kept.dependencies.added, ...respecified], [was, published], context, owned, unusedKeys)
     : [...kept.dependencies.added, ...respecified]
   const added = told.slice(0, kept.dependencies.added.length)
-  const assessment = npmAssessmentOf(files ? kept : summaryOf(kept), malware ? [malware, ...own] : own, added, told.slice(added.length))
+  const assessment = npmAssessmentOf(files ? kept : summaryOf(kept), malware ? [malware, ...own] : own, added, told.slice(added.length), name)
   return { name, version, oldVersion: old, published, ...assessment, score: npmRiskScore(assessment.findings, { published, now, tier: counted ? npmDownloadTier(counted) : null }) }
 }
 
@@ -181,29 +183,73 @@ const settledLater = promise => { promise.catch(() => {}); return promise }
 
 const unusedKeysOf = kept => new Set((kept.findings.find(({ id }) => id === 'held-unused-deps')?.dependencies ?? []).filter(npmUnusedDependencyCounted).map(keyOf))
 
+// What a graded dependency carries of its package's facts (`of`, a told row).
+const factsOf = of => ({ ...of?.level ? { tier: of.tier, level: of.level } : {}, ...of?.created ? { created: of.created, gap: of.gap } : {}, ...of?.installs ? { installs: of.installs } : {},
+  ...of?.missing ? { missing: true } : {} })
+
+// The scopes a dependency of the package `name` is a sibling in
+// (npmSiblingDependency): the package's own, and those of the dependencies the
+// compared version had already, neither added nor re-pointed since, as
+// esbuild's `@esbuild` and rollup's `@rollup` are.
+function siblingScopes(name, { added, changed, held = [] }) {
+  const anew = new Set([...added, ...changed.filter(npmDependencyRepointed)].map(keyOf))
+  return new Set([name, ...held.filter(row => !anew.has(keyOf(row))).map(row => row.opens)].map(npmScopeOf).filter(Boolean))
+}
+
+// A row's `severity` by `grade(sibling)`, marked `sibling` where being one
+// (npmSiblingDependency) lowered it.
+function gradedBy(grade, sibling) {
+  const severity = grade(sibling)
+  return { severity, ...sibling && severity !== grade(false) ? { sibling: true } : {} }
+}
+
 // Grades each `held-unused-deps` row by its package's fresh facts
 // (npmUnusedDependencySeverity); `kept` only where the compared version had it
 // by the same kind and spec. Uncounted ones are a notice. The finding takes the worst.
-function unusedGraded(finding, told, compared, { added, changed }) {
+function unusedGraded(finding, told, compared, { added, changed }, scopes) {
   const facts = new Map(told.map(row => [keyOf(row), row])), was = new Map(changed.map(row => [keyOf(row), row.from]))
   const anew = new Set(added.map(keyOf))
   const dependencies = finding.dependencies.map(row => {
     const key = keyOf(row), of = facts.get(key)
-    return { ...row, ...was.has(key) ? { was: was.get(key) } : {}, severity: npmUnusedDependencyCounted(row)
-      ? npmUnusedDependencySeverity(of, compared && !row.added && !anew.has(key) && !was.has(key)) : 'notice',
-      ...of?.level ? { tier: of.tier, level: of.level } : {}, ...of?.created ? { created: of.created, gap: of.gap } : {}, ...of?.installs ? { installs: of.installs } : {},
-      ...of?.missing ? { missing: true } : {} }
+    const kept = compared && !row.added && !anew.has(key) && !was.has(key)
+    return { ...row, ...was.has(key) ? { was: was.get(key) } : {}, ...npmUnusedDependencyCounted(row)
+      ? gradedBy(sibling => npmUnusedDependencySeverity(of, kept, sibling), npmSiblingDependency(scopes, of)) : { severity: 'notice' }, ...factsOf(of) }
   })
-  return { ...finding, severity: SEVERITIES[Math.min(...dependencies.map(row => SEVERITIES.indexOf(row.severity)))], dependencies }
+  return { ...finding, severity: worst(dependencies), dependencies }
+}
+const worst = rows => SEVERITIES[Math.min(...rows.map(row => SEVERITIES.indexOf(row.severity)))]
+
+// `new-deps`: the dependencies new since the compared version whose packages
+// call for a look, whether or not anything imports them (npmNewDependencySeverity),
+// by fresh facts as unusedGraded's. New are those added, peers too, and those
+// whose spec now installs another registry package (`was` its earlier spec).
+// Not those `held-unused-deps` grades, nor their package by another kind or
+// name, counted once. In name order, the finding taking the worst; null for none.
+function newGraded(kept, told, scopes) {
+  const unused = unusedKeysOf(kept)
+  const graded = row => unused.has(keyOf(row))
+  const counted = new Set(told.filter(row => graded(row) && row.opens).map(row => row.opens))
+  const anew = told.filter(row => !graded(row) && !counted.has(row.opens) && (row.from === undefined || npmDependencyRepointed(row)))
+  const dependencies = anew.flatMap(row => {
+    const grade = gradedBy(sibling => npmNewDependencySeverity(row, sibling), npmSiblingDependency(scopes, row))
+    return grade.severity === null ? [] : [{ name: row.name, kind: row.kind, range: row.range, ...row.from === undefined ? {} : { was: row.from }, ...grade, ...factsOf(row) }]
+  }).toSorted(npmDependencyOrder)
+  return dependencies.length > 0 ? { id: 'new-deps', severity: worst(dependencies), dependencies } : null
 }
 
 // Combines `kept` (npmLastingRisk) with fresh findings (`own`) and told
-// dependencies; malware and deprecation first.
+// dependencies; malware and deprecation first. Against a compared version,
+// `new-deps` (of the package `name`) comes after what the version holds, else
+// after who published it, before what only its files' change tells.
 const FIRST = new Set(['malware', 'deprecated'])
-export function npmAssessmentOf(kept, own, added = kept.dependencies.added, respecified = []) {
+const BEFORE_NEW_DEPENDENCIES = new Set(['publisher', 'provenance-lost'])
+export function npmAssessmentOf(kept, own, added = kept.dependencies.added, respecified = [], name = null) {
+  const compared = Boolean(kept.dependencies.held), scopes = siblingScopes(name, kept.dependencies), told = [...added, ...respecified]
+  const findings = kept.findings.map(finding => finding.id === 'held-unused-deps' ? unusedGraded(finding, told, compared, kept.dependencies, scopes) : finding)
+  const fresh = compared ? newGraded(kept, told, scopes) : null
+  if (fresh) findings.splice(findings.findLastIndex(({ id }) => id.startsWith('held-') || BEFORE_NEW_DEPENDENCIES.has(id)) + 1, 0, fresh)
   return {
-    findings: [...own.filter(({ id }) => FIRST.has(id)), ...kept.findings.map(finding => finding.id === 'held-unused-deps'
-      ? unusedGraded(finding, [...added, ...respecified], Boolean(kept.dependencies.held), kept.dependencies) : finding),
+    findings: [...own.filter(({ id }) => FIRST.has(id)), ...findings,
       ...own.filter(({ id }) => !FIRST.has(id)).map(finding => finding.id === 'popularity' ? { ...finding, ...tierOf(finding.tier) } : finding)],
     files: kept.files ?? {},
     dependencies: { ...kept.dependencies, added },

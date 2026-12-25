@@ -2,7 +2,7 @@
 // (compare.js) say what changed.
 import { bundleFileLink, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
 import { npmDownloadTier, npmTierLevel, npmTierLow } from './downloads.js'
-import { npmInstallScripts } from './install-scripts.js'
+import { npmBundledInstallScripts, npmInstallScripts, npmUnlistedScripts } from './install-scripts.js'
 import { npmTooNew } from './release.js'
 import { HOST_TAGS, npmHostsTagged } from '../files/hosts.js'
 import { CREDENTIAL_TAGS, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
@@ -23,16 +23,20 @@ export function npmVersionFindings({ deprecated, published, minimumReleaseAge, n
 }
 
 // What a version holds that calls for a look whatever came before it: install
-// scripts, files by what they do, and symlinks, which Yarn installs (npm and
-// pnpm skip them), critical where one points out of the package.
+// scripts (its own as npm's document lists them, its bundled packages', and
+// those its package.json holds that the document doesn't), files by what they
+// do, and symlinks, which Yarn installs (npm and pnpm skip them), critical
+// where one points out of the package.
 export function npmHeldFindings(version) {
   const scripts = npmInstallScripts(version.npm.manifest, version.json?.sources)
+  const bundled = npmBundledInstallScripts(version), unlisted = npmUnlistedScripts(version)
   const reads = [...bundleFilesAsMap(version).keys()].map(path => ({ path, read: npmVersionFileRisk(version, path) }))
   const holding = of => reads.map(({ path, read }) => ({ path, found: of(read) })).filter(row => row.found)
   const links = reads.map(({ path }) => ({ path, link: bundleFileLink(version, path) })).filter(row => row.link !== undefined)
     .map(row => symlinkTarget(row.path, row.link) === null ? { ...row, outside: true } : row)
   return [
-    ...scripts.length > 0 ? [{ id: 'held-install-scripts', severity: 'high', scripts }] : [],
+    ...scripts.length > 0 || bundled.length > 0 ? [{ id: 'held-install-scripts', severity: 'high', scripts, ...bundled.length > 0 ? { bundled } : {} }] : [],
+    ...unlisted ? [{ id: 'held-unlisted-scripts', severity: 'critical', ...unlisted }] : [],
     { id: 'held-runs-code', severity: 'high', files: holding(read => npmRunsCodeWithout(read.runsCode, CREDENTIAL_TAGS)) },
     { id: 'held-credentials', severity: 'high', files: holding(read => npmRunsCodeTagged(read.runsCode, CREDENTIAL_TAGS)) },
     ...[...HOST_TAGS].map(([tag, severity]) => ({ id: `held-${npmHostFinding(tag)}`, severity, files: holding(read => npmHostsTagged(read.exfiltration, tag)) })),

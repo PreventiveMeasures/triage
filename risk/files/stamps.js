@@ -2,6 +2,7 @@
 // a file list shows and sorts by.
 import { READABILITY, npmFileReadability, npmLabelMark, npmLargeCode, npmReadabilityLabels, npmTaggedCategory } from './readability.js'
 import { npmExfiltration, npmHostSeverity, npmHostTags, npmHosts } from './hosts.js'
+import { npmInstallCommands } from './install-commands.js'
 import { npmRunsCode, npmRunsCodeFlags } from './runs-code.js'
 
 // Most severe first: red, orange, yellow, low, notice.
@@ -27,6 +28,8 @@ function npmStampsOf({ path, bytes, readability, runsCode, exfiltration, script 
 // name (npm/files.js npmLoadedScripts).
 export function npmFileRisk(path, text, bytes, script = false) {
   const readability = npmFileReadability(path, text, script)
-  const exfiltration = npmExfiltration(path, text, script), runsCode = npmRunsCode(path, text, script)
-  return { readability, runsCode, exfiltration, hosts: npmHosts(path, text, script), stamps: npmStampsOf({ path, bytes, readability, runsCode, exfiltration, script }) }
+  // Read once for both: what an install runs of the file.
+  const commands = npmInstallCommands(path, text)
+  const exfiltration = npmExfiltration(path, text, script), runsCode = npmRunsCode(path, text, script, commands)
+  return { readability, runsCode, exfiltration, hosts: npmHosts(path, text, script, commands), stamps: npmStampsOf({ path, bytes, readability, runsCode, exfiltration, script }) }
 }

@@ -12,7 +12,7 @@ import { SEVERITIES } from '../files/stamps.js'
 import { CREDENTIAL_TAGS, npmFoundAdded, npmRunsCodeFlags, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
 import { npmDependencySpecs } from './dependencies.js'
 import { npmFilesDiff } from './diff.js'
-import { npmInstallScripts } from './install-scripts.js'
+import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts } from './install-scripts.js'
 import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange } from './release.js'
 
 const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
@@ -112,10 +112,13 @@ function npmNewHosts(base, other, files) {
 
 // Whether `base`'s files (given only its `manifest`) could change the findings,
 // which report only what `other`'s files add: if none of `other`'s holds anything,
-// `base`'s don't matter, nor its install scripts unless a binding.gyp adds one.
+// `base`'s don't matter, nor its install scripts unless a binding.gyp adds one,
+// or `other` bundles a package with any, new unless `base` bundled it too, or
+// its gyp files hold a command, new unless `base`'s did.
 export function npmBaseFilesTell(other, manifest) {
   if (npmInstallScripts(other.npm.manifest, other.json.sources).length > 0
     && npmInstallScripts(manifest).length !== npmInstallScripts(manifest, ['binding.gyp']).length) return true
+  if (npmBundledInstallScripts(other).length > 0 || npmGypCommands(other).length > 0) return true
   const loaded = npmLoadedScripts(other), sizes = bundleFileSizes(other)
   return [...bundleFilesAsMap(other).keys()].some(path => {
     const { runsCode, exfiltration, readability, hosts } = npmVersionFileRisk(other, path)
@@ -141,18 +144,19 @@ export function npmDependencyFindings({ added, changed }, base) {
 }
 
 // All findings against `base`, in reading order. A publisher change is a level
-// lower in a major release, as a package changing hands with a rewrite is. A
+// lower in a major release, as a package changing hands with a rewrite is, and
+// so is an install script added or changed, as a rewrite's own setup is. A
 // `base` without files (`json` null, see npmBaseFilesTell) skips file findings.
 export function npmCompareFindings(base, other, dependencies, standing = null) {
   const major = npmMajorRelease(base.npm.version, other.npm.version)
   const publisher = npmPublisherChange(base.npm.manifest, other.npm.manifest, standing)
-  const scripts = npmInstallScriptsChange(...[base, other].map(version => ({ manifest: version.npm.manifest, paths: version.json?.sources })))
+  const scripts = npmInstallScriptsChange(base, other)
   const files = base.json ? npmFilesDiff(base, other) : null
   const hosts = files ? npmNewHosts(base, other, files) : []
   return [
     ...publisher ? [{ id: 'publisher', ...publisher, ...major ? { severity: lower(publisher.severity), major } : {} }] : [],
     ...npmProvenanceLost(base.npm.manifest, other.npm.manifest) ? [{ id: 'provenance-lost', severity: 'critical' }] : [],
-    ...scripts ? [{ id: 'install-scripts', severity: 'high', ...scripts }] : [],
+    ...scripts ? [{ id: 'install-scripts', ...scripts, ...major ? { severity: lower(scripts.severity), major } : {} }] : [],
     ...npmDependencyFindings(dependencies, base),
     ...files ? npmFileFindings(base, other, files, major) : [],
     ...hosts.length > 0 ? [{ id: 'new-hosts', severity: 'high', hosts }] : [],

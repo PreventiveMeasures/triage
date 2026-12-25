@@ -1,6 +1,8 @@
-// Hosts a version's scripts name, tagging services malware uses (HOST_TAGS). A
-// quick read, not a parse: hosts built at runtime (`'https://' + name`) go
-// unseen, so no label doesn't mean nothing is sent.
+// Hosts a version's scripts name, and the commands an install runs of a file
+// (install-commands.js), tagging services malware uses (HOST_TAGS). A quick
+// read, not a parse: hosts built at runtime (`'https://' + name`) go unseen,
+// so no label doesn't mean nothing is sent.
+import { npmInstallCommands } from './install-commands.js'
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 
@@ -47,25 +49,35 @@ function githubNamed(url) {
   return page ? 'github.com' : `github.com/${owner}/${repo.replace(GIT, '')}`.toLowerCase()
 }
 
-// The hosts a script's strings, regexes and templates name, each with the line
-// first named on; null for none or a file that is no script (npmIsScript).
-export function npmHosts(path, text, script = false) {
-  if (!npmIsScript(path, text, script) || !(text.includes('://') || text.includes(':\\/\\/'))) return null
+// The hosts a script's strings, regexes and templates name, and those the
+// `commands` an install runs of the file name, each with the line first named
+// on; null for none, as of a file that is no script (npmIsScript) and holds no command.
+export function npmHosts(path, text, script = false, commands = npmInstallCommands(path, text)) {
+  const scripted = npmIsScript(path, text, script) && (text.includes('://') || text.includes(':\\/\\/'))
+  if (!scripted && commands.length === 0) return null
   const hosts = new Map(), line = lineOf(text)
-  for (const found of jsMatchAll(text)) {
-    const { 1: token } = found
-    if (hosts.size >= NPM_MAX_HOSTS) break
-    // Unescaping shifts offsets, but only within a line. A regex's closing
-    // slash and flags are dropped, as a string's quote ends its URL.
-    const body = token?.startsWith('/') ? token.replace(/\/[a-z]*$/u, '') : token
-    const string = body?.includes('\\') ? body.replaceAll(ESCAPED, '$1') : body
-    if (!string?.includes('://')) continue
+  // Escaped slashes unescaped, which shifts offsets, but only within a line.
+  const read = (body, lineAt) => {
+    const string = body.includes('\\') ? body.replaceAll(ESCAPED, '$1') : body
+    if (!string.includes('://')) return
     for (const { 1: name, index: at } of string.matchAll(URL_HOST)) {
+      if (hosts.size >= NPM_MAX_HOSTS) break
       const host = name.toLowerCase()
       const named = host === 'github.com' ? githubNamed(/^[^\s'"\u0060]*/u.exec(string.slice(at))[0]) : host
-      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, line(jsOffset(found, at)))
-      if (hosts.size >= NPM_MAX_HOSTS) break
+      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, lineAt(at))
     }
+  }
+  if (scripted) {
+    for (const found of jsMatchAll(text)) {
+      const { 1: token } = found
+      if (hosts.size >= NPM_MAX_HOSTS) break
+      // A regex's closing slash and flags are dropped, as a string's quote ends its URL.
+      if (token !== undefined) read(token.startsWith('/') ? token.replace(/\/[a-z]*$/u, '') : token, at => line(jsOffset(found, at)))
+    }
+  }
+  for (const { command, at } of commands) {
+    if (hosts.size >= NPM_MAX_HOSTS) break
+    read(command, () => line(at))
   }
   return hosts.size > 0 ? hosts : null
 }

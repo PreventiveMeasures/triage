@@ -85,10 +85,22 @@ export function toldFinding({ id, severity, ...found }: { id: string; severity: 
       nowStanding: found['nowStanding'] ?? (found['nowKnown'] ? 'known' : 'unknown'), ...found['major'] ? { major: true } : {} }
     case 'held-install-scripts': {
       const scripts = Array.isArray(found['scripts']) ? found['scripts'] as [string, unknown][] : []
-      return { ...told, scripts: scripts.slice(0, TOLD_ROWS).map(([script, command]) => [script, cut(command) ?? '']), count: scripts.length }
+      // Those of the packages it bundles, then the commands new to its gyp
+      // files, after its own, in what rows are left.
+      const rows = (key: string) => Array.isArray(found[key]) ? found[key] as Row[] : []
+      const bundled = rows('bundled'), gyp = rows('gyp')
+      const kept = bundled.slice(0, Math.max(0, TOLD_ROWS - scripts.length)).map(row => ({ path: row['path'], script: row['script'], command: cut(row['command']) ?? '' }))
+      const built = gyp.slice(0, Math.max(0, TOLD_ROWS - scripts.length - kept.length)).map(row => ({ path: row['path'], command: cut(row['command']) ?? '' }))
+      return { ...told, scripts: scripts.slice(0, TOLD_ROWS).map(([script, command]) => [script, cut(command) ?? '']), ...kept.length > 0 ? { bundled: kept } : {},
+        ...built.length > 0 ? { gyp: built } : {}, ...found['major'] ? { major: true } : {}, count: scripts.length + bundled.length + gyp.length }
+    }
+    case 'held-unlisted-scripts': {
+      const pairs = (rows: unknown) => (Array.isArray(rows) ? rows as [string, unknown][] : []).slice(0, TOLD_ROWS).map(([script, command]) => [script, cut(command) ?? ''])
+      return { ...told, scripts: pairs(found['scripts']), listed: pairs(found['listed']), count: Array.isArray(found['scripts']) ? found['scripts'].length : 0 }
     }
     case 'held-non-registry-deps': return { ...told, ...first('dependencies', found['dependencies'], row => ({ name: row['name'], spec: row['now'] })) }
     case 'held-unused-deps': return { ...told, ...first('dependencies', found['dependencies'], row => ({ name: row['name'], spec: row['range'] })) }
+    case 'new-deps': return { ...told, ...first('dependencies', found['dependencies'], row => ({ name: row['name'], spec: row['range'], ...typeof row['created'] === 'string' ? { created: true } : {} })) }
     case 'new-hosts': return { ...told, ...first('hosts', found['hosts'], row => {
       const [place] = Array.isArray(row['places']) ? row['places'] as Row[] : []
       return { host: row['host'], ...place ? { path: place['path'], line: place['line'] } : {} }

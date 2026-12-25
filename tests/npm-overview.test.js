@@ -644,7 +644,7 @@ test('Compare\'s badges flag the advisories affecting either version, Socket\'s 
   // so, node-gyp's for a binding.gyp among them; not one it drops.
   const scripted = (name, version, installScripts, sources = []) => ({ npm: { name, version, manifest: { installScripts } }, json: { sources } })
   const added = await badges(scripted('scripted', '1.0.0', undefined), scripted('scripted', '1.1.0', { postinstall: 'node steal.js' }))
-  assert.match(added, /<li><span class="npm-extension is-warn npm-compare-install"\s+data-tooltip=1\.0\.0: none · 1\.1\.0: postinstall: node steal\.js[^]*compare-tip-head">Install scripts<[^]*compare-tip-none">None<[^]*class=is-flagged>postinstall: <code>node steal\.js<\/code>[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall added<\/span>/u)
+  assert.match(added, /<li><span class=npm-extension is-critical npm-compare-install\s+data-tooltip=1\.0\.0: none · 1\.1\.0: postinstall: node steal\.js[^]*compare-tip-head">Install scripts<[^]*compare-tip-none">None<[^]*class=is-flagged>postinstall: <code>node steal\.js<\/code>[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall added<\/span>/u)
   const changed = await badges(scripted('rescripted', '1.0.0', { install: 'node-gyp rebuild', postinstall: 'node a.js' }), scripted('rescripted', '1.1.0', { install: 'node-gyp rebuild', postinstall: 'node b.js' }))
   assert.match(changed, />Install scripts<\/span><span class="npm-extension-count">install, postinstall changed</u, 'every one it runs, the one changed said so')
   assert.match(changed, /<span class=>install: <code>node-gyp rebuild<\/code>/u, 'each version\'s, the kept one plain')
@@ -652,8 +652,40 @@ test('Compare\'s badges flag the advisories affecting either version, Socket\'s 
   assert.match(await badges(scripted('both', '1.0.0', { install: 'a' }), scripted('both', '1.1.0', { preinstall: 'x', install: 'b' })), />Install scripts<\/span><span class="npm-extension-count">preinstall added, install changed</u)
   assert.doesNotMatch(await badges(scripted('dropped', '1.0.0', { postinstall: 'node a.js' }), scripted('dropped', '1.1.0', undefined)), /npm-compare-install/u, 'not one it drops')
   const keptScript = await badges(scripted('same-script', '1.0.0', { postinstall: 'node a.js' }), scripted('same-script', '1.1.0', { postinstall: 'node a.js' }))
-  assert.match(keptScript, /<li><span class="npm-extension is-warn npm-compare-install"\s+data-tooltip=1\.1\.0: postinstall: node a\.js\s[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall<\/span>/u,
+  assert.match(keptScript, /<li><span class=npm-extension is-warn npm-compare-install\s+data-tooltip=1\.1\.0: postinstall: node a\.js\s[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall<\/span>/u,
     'one kept, what it runs alone, nothing flagged')
+  // Red where a script it adds or changes runs something other than a known
+  // native build; orange for a native build added, and a level lower in a
+  // major release, its tooltip saying so.
+  const tint = shown => /<span class=npm-extension (is-\w+) npm-compare-install/u.exec(shown)?.[1]
+  assert.equal(tint(await badges(scripted('native', '1.0.0', undefined), scripted('native', '1.1.0', { install: 'prebuild-install || node-gyp rebuild' }))), 'is-warn', 'a native build added')
+  const majorSetup = await badges(scripted('rewritten', '1.0.0', undefined), scripted('rewritten', '2.0.0', { postinstall: 'node setup.js' }))
+  assert.equal(tint(majorSetup), 'is-warn')
+  assert.match(majorSetup, /compare-tip-note">In a major release</u)
+  // What the tarball holds that an install runs, beside what npm lists: a
+  // bundled package's scripts under its directory, those new since the version
+  // compared with in bold; the commands new to its gyp files; and the scripts
+  // of its own package.json that npm lists otherwise, a chip of their own.
+  const packed = (name, version, installScripts, files) => ({ npm: { name, version, manifest: { installScripts } }, json: { sources: Object.keys(files), sourcesContent: Object.values(files) } })
+  const helper = scripts => ({ 'node_modules/helper/package.json': JSON.stringify({ name: 'helper', scripts }) })
+  const bundling = await badges(packed('bundling', '1.0.0', undefined, helper({})), packed('bundling', '1.1.0', undefined, helper({ postinstall: 'node run.js' })))
+  assert.match(bundling, /<li><span class=npm-extension is-critical npm-compare-install\s+data-tooltip=1\.0\.0: none · 1\.1\.0: node_modules\/helper postinstall: node run\.js\s/u, 'red: it runs as its own would')
+  assert.match(bundling, /class=is-flagged>node_modules\/helper postinstall: <code>node run\.js<\/code>[^]*compare-tip-note">npm runs the install scripts of the packages a version bundles too<[^]*<span>Install script<\/span><span class="npm-extension-count">1 bundled, 1 new</u)
+  const bundled = await badges(packed('bundled', '1.0.0', undefined, helper({ postinstall: 'node run.js' })), packed('bundled', '1.1.0', undefined, helper({ postinstall: 'node run.js' })))
+  assert.match(bundled, /<li><span class=npm-extension is-warn npm-compare-install\s+data-tooltip=1\.1\.0: node_modules\/helper postinstall: node run\.js\s[^]*<span class=>node_modules\/helper postinstall: <code>[^]*npm-extension-count">1 bundled</u,
+    'one kept: orange, plain')
+  const gyp = extra => ({ 'binding.gyp': `{ "targets": [{ "target_name": "addon", "include_dirs": ["<!(node -p \\"require('node-addon-api').include\\")"${extra}] }] }` })
+  const building = await badges(packed('building', '1.0.0', undefined, gyp('')), packed('building', '1.1.0', undefined, gyp(', "<!(node steal.js)"')))
+  assert.match(building, /<li><span class=npm-extension is-critical npm-compare-install\s+data-tooltip=1\.0\.0: install: node-gyp rebuild · 1\.1\.0: install: node-gyp rebuild; binding\.gyp: node steal\.js\s/u,
+    'a command new to its build: what its install script runs changed, by the same name')
+  assert.match(building, /class=is-flagged>binding\.gyp: <code>node steal\.js<\/code>[^]*compare-tip-note">node-gyp runs a gyp file's commands as it builds<[^]*npm-extension-count">install, 1 new in its build</u)
+  const unlisted = await badges(packed('unlisted', '1.0.0', undefined, {}), packed('unlisted', '1.1.0', { install: 'node-gyp-build' },
+    { 'package.json': JSON.stringify({ name: 'unlisted', scripts: { install: 'node steal.js', postinstall: 'node more.js' } }) }))
+  assert.match(unlisted, /<li><span class=npm-extension is-critical npm-compare-unlisted\s+data-tooltip=In 1\.1\.0's package\.json, not as npm lists: install: node steal\.js \(npm lists node-gyp-build\); postinstall: node more\.js \(npm lists none\)\s/u)
+  assert.match(unlisted, /compare-tip-head">Install scripts npm doesn't list<[^]*class=is-flagged>install: <code>node steal\.js<\/code>[^]*class=>install: <code>node-gyp-build<\/code>[^]*<span>Unlisted scripts<\/span><span class="npm-extension-count">install, postinstall</u)
+  assert.match(unlisted, /npm-compare-install[^]*npm-compare-unlisted/u, 'after what npm lists')
+  assert.doesNotMatch(await badges(packed('as-listed', '1.0.0', undefined, {}), packed('as-listed', '1.1.0', { install: 'node-gyp-build' }, { 'package.json': JSON.stringify({ name: 'as-listed', scripts: { install: 'node-gyp-build' } }) })),
+    /npm-compare-unlisted/u, 'not where npm lists what it holds')
 
   // The dependencies the open version takes from elsewhere than the
   // registry, and those nothing of it imports, as axios 1.14.1's
@@ -705,6 +737,25 @@ test('Compare\'s badges flag the advisories affecting either version, Socket\'s 
   assert.equal(unusedChip(await badges(depending('leftover', '1.0.0', { lodash: '^4.17.21' }), depending('leftover', '1.1.0', { lodash: '^4.17.21', '@babel/preset-react': '^7.0.0' }))),
     'is-notice | Imported by nothing of 1.1.0: @babel/preset-react ^7.0.0 (no risk counted), lodash ^4.17.21 (no risk counted); new since 1.0.0: @babel/preset-react',
     'lodash and Babel\'s presets told all the same, as a notice')
+  // A dependency new since the version compared with whose package calls for
+  // a look, whether or not anything imports it: a chip of its own, tinted by
+  // its grade, saying what risk tells of its package; none for one on an old
+  // package, nor for one Unused deps tells of already.
+  const newChip = shown => /<li><span class=npm-extension (is-\w+) npm-compare-new-deps\s+data-tooltip=([^\n]*)[^]*?<span>([^<]+)<\/span><span class="npm-extension-count">(\d+)<[^]*?<\/li>/u.exec(shown)?.slice(1).join(' | ')
+  const young = { tier: null, level: 'is-unpopular', created: '2026-03-30T05:57:32.867Z', gap: 66_265_133 }
+  answers.told['importing@1.14.1'] = { 'plain-crypto-js': young }
+  const importing = await badges(depending('importing', '1.14.0', {}, { 'index.js': '' }), depending('importing', '1.14.1', { 'plain-crypto-js': '^4.2.1' }, { 'index.js': 'require("plain-crypto-js")' }))
+  assert.equal(newChip(importing), 'is-critical | New since 1.14.0: plain-crypto-js ^4.2.1 (new package, 18 hours old) | New dep | 1', 'imported, its package a day old: red')
+  assert.match(importing, /compare-tip-head">New since 1\.14\.0<[^]*class=is-flagged>plain-crypto-js, new package, 18 hours old: <code>\^4\.2\.1<\/code>[^]*compare-tip-note">npm installs it with 1\.14\.1, whether or not its code imports it</u)
+  assert.doesNotMatch(importing, /npm-compare-unimported/u, 'not unused')
+  answers.told['@mono/app@1.1.0'] = { '@mono/core': young, 'old-native': { tier: null, level: 'is-unpopular', installs: { version: '2.0.0', latest: '2.0.0', published: '2020-01-01T00:00:00.000Z', scripts: true, new: false } } }
+  assert.equal(newChip(await badges(depending('@mono/app', '1.0.0', {}, { 'index.js': '' }),
+    depending('@mono/app', '1.1.0', { '@mono/core': '^1.0.0', 'old-native': '^2.0.0' }, { 'index.js': 'require("@mono/core"); require("old-native")' }))),
+  'is-warn | New since 1.0.0: @mono/core ^1.0.0 (new package, 18 hours old; a sibling by its scope), old-native ^2.0.0 (npm\'s unpopular; installs 2.0.0, running its install scripts) | New deps | 2',
+  'orange: a new package in its own scope, and an old one few download that runs install scripts')
+  answers.told['settled-deps@1.1.0'] = { react: { tier: 200, level: 'is-solid' } }
+  assert.equal(newChip(await badges(depending('settled-deps', '1.0.0', {}, { 'index.js': '' }), depending('settled-deps', '1.1.0', { react: '^19.0.0' }, { 'index.js': 'require("react")' }))), undefined, 'none for one on an old package')
+  assert.equal(newChip(await badges(depending('told', '1.14.0', {}), depending('told', '1.14.1', { 'plain-crypto-js': '^4.2.1', react: '^19.0.0' }))), undefined, 'nor for those nothing imports, told as unused')
 
   // An open version under two weeks old: how long ago, the day in its
   // tooltip; not one of a scope a team lists.
@@ -1109,7 +1160,7 @@ test('the Overview flags what the version holds with Compare\'s chips, none only
     'its name read out, and heading its tooltip')
   assert.equal(npmRisk(entry.npm)?.findings.find(({ id }) => id === 'popularity')?.level, 'is-unpopular', 'risk finds it so')
   assert.match(shown, /<ul class="npm-extensions npm-overview-badges" aria-label="Version at a glance">/u)
-  assert.match(shown, /npm-compare-install"\s+data-tooltip=1\.0\.0: postinstall: node setup\.js[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall</u, 'what npm runs installing it alone')
+  assert.match(shown, /npm-compare-install\s+data-tooltip=1\.0\.0: postinstall: node setup\.js[^]*<span>Install script<\/span><span class="npm-extension-count">postinstall</u, 'what npm runs installing it alone')
   assert.match(shown, /npm-files-runs[^]*?compare-tip-path">index\.js<\/span><span class="compare-tip-said">eval \(line 1\), child_process \(line 2\)<[^]*?<span class="npm-extension-count">eval, child_process</u)
   assert.match(shown, /<li><span class=npm-extension is-critical npm-held-file npm-files-exfiltration[^]*?compare-tip-path">lib\/send\.js<[^]*?<span class="npm-extension-count">webhook\.site</u,
     'a host that catches what is sent to it in red')

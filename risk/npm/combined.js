@@ -22,7 +22,13 @@ const FOLDS = {
   credentials: ['held-credentials', markAdded],
   'kept-credentials': ['held-credentials', held => held],
   obfuscated: ['held-obfuscated', (held, change) => marked(held, byPath(change.files, 'obfuscation'))],
-  'install-scripts': ['held-install-scripts', (held, change) => ({ ...held, flagged: change.flagged, was: [...change.was] })],
+  // A bundled package's script the change adds or changes takes its row:
+  // `added`, and `was`. The commands new to its gyp files are told only so (`gyp`).
+  'install-scripts': ['held-install-scripts', (held, change) => {
+    const added = new Map((change.bundled ?? []).map(row => [`${row.path}\0${row.script}`, row]))
+    const bundled = held.bundled?.map(row => added.has(`${row.path}\0${row.script}`) ? { ...added.get(`${row.path}\0${row.script}`), added: true } : row)
+    return { ...held, ...bundled ? { bundled } : {}, ...change.gyp?.length > 0 ? { gyp: change.gyp } : {}, flagged: change.flagged, was: [...change.was], ...change.major ? { major: true } : {} }
+  }],
   'non-registry-deps': ['held-non-registry-deps', (held, change) => {
     const was = new Map(change.dependencies.map(row => [row.name, row.was]))
     return { ...held, dependencies: held.dependencies.map(row => was.has(row.name) ? { ...row, was: was.get(row.name), added: true } : row) }
