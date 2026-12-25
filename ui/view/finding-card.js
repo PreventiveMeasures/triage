@@ -5,6 +5,7 @@ import { NearViewport } from './lazy-render.js'
 import { groupKey } from './group.js'
 import { ROW_HOST_CLASSES, findingCardClasses, findingCardInnerTemplate } from './render-finding.js'
 import { revealCitedLines } from './reveal-cited.js'
+import proseCSS from '../styles/prose.css'
 import cardCSS from './finding-card.css'
 import quoteCSS from '../styles/md-quote.css'
 import marksCSS from './finding-marks.css'
@@ -26,7 +27,7 @@ class FindingCard extends NearViewport(StateElement) {
     lazy: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
+  static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(proseCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
 
   constructor() {
     super()

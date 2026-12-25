@@ -147,8 +147,8 @@ function listTemplate({ ordered, start, items }, depth) {
     : html`<ul class="md-list">${entries}</ul>`
 }
 
-// A description body. Also drawn in light DOM by the bundle views, so report.css copies
-// finding-card.css's .inline-* / .code-block / .md-list rules. `paragraphs: false` renders one
+// A description body, in a card's shadow root or, by the bundle views, in light DOM: either way
+// prose.css has its .inline-* / .code-block / .md-list rules. `paragraphs: false` renders one
 // inline flow, for compact surfaces: no paragraphs, lists or quotes.
 export function renderHighlighted(raw, { paragraphs = true } = {}) {
   return markdownBody(raw, 0, { paragraphs, alerts: true })

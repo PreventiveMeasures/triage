@@ -1,5 +1,5 @@
-/* Copies of finding-card.css's prose rules, so prose outside a finding card
-   reads as the card does. */
+/* The marks and Markdown blocks of prose (render-finding.js), for the document
+   and for each shadow root that renders some. */
 .inline-quote {
   background: rgb(from var(--accent) r g b / .1);
   padding: 1px; border-radius: 3px;
