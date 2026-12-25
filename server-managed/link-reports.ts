@@ -6,7 +6,7 @@ import { type StorageKey, unwrapStorageValue, wrapStorageValue } from '../server
 import { parseLinkedFindings } from '../client/linked-findings.js'
 import type { ManagedSql } from './sql.ts'
 import { disjointSets } from '../common/disjoint-sets.ts'
-import { ManagedMutationError, sessionAdmin } from './management.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 
 export const LINK_REPORT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_link_report (
@@ -88,7 +88,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       return (await db.prepare(`SELECT ${columns} FROM managed_link_report ORDER BY uploaded_at DESC, id`).all() as Parameters<typeof map>[0][]).map(map)
     },
     async getLinkReport(sessionId, id) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       const row = await db.prepare(`SELECT ${columns}, encrypted_groups AS payload FROM managed_link_report WHERE id = ?`).get(id) as (Parameters<typeof map>[0] & { payload: string }) | undefined
       if (!row) throw new ManagedMutationError(404, 'no-link-report')
       const { payload, ...report } = row
@@ -102,7 +102,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       return rows.flatMap(row => decryptGroups(key, row.id, row.payload))
     },
     async importLinkReport(sessionId, filename, content) {
-      const user = await sessionAdmin(db, sessionId)
+      const user = await sessionUser(db, sessionId, 'admin')
       if (!key) throw new ManagedMutationError(503, 'storage-encryption-required')
       const parsed = parseLinkReport(content)
       if (!parsed || parsed.skipped) throw new ManagedMutationError(400, 'invalid-link-report')
@@ -120,7 +120,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       } finally { plain.fill(0) }
     },
     async setLinkReportEnabled(sessionId, id, enabled) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       if (!(await db.prepare('UPDATE managed_link_report SET enabled = ? WHERE id = ?').run(+enabled, id)).changes) throw new ManagedMutationError(404, 'no-link-report')
     },
   }

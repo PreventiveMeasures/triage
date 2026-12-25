@@ -3,7 +3,7 @@
 // linked. Login and GitHub id stay the sign-in account's; name and avatar may vary.
 import { randomUUID } from 'node:crypto'
 import type { ManagedUser } from './db-methods.ts'
-import { ManagedMutationError } from './management.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 import type { ManagedSql } from './sql.ts'
 
 // login/name are snapshots of the account as it was last linked; linking it
@@ -90,8 +90,8 @@ export interface GithubLinkStore {
 // numeric id where GitHub told it.
 export interface GithubAccount { login: string; githubId: number | null }
 
-type LinkRow = { id: string; githubId: number; login: string; name: string | null; linkedAt: number }
-const accountOf = (row: LinkRow): LinkedGithubAccount => ({ id: row.id, githubId: row.githubId, login: row.login, name: row.name, linkedAt: row.linkedAt })
+// As a LinkedGithubAccount names them.
+const LINK_COLUMNS = 'id, github_user_id AS githubId, login, name, linked_at AS linkedAt'
 
 async function usersByAccount(db: ManagedSql, accounts: readonly GithubAccount[]): Promise<Record<string, AppUser>> {
   if (accounts.length === 0) return {}
@@ -118,27 +118,21 @@ async function usersByAccount(db: ManagedSql, accounts: readonly GithubAccount[]
 export function githubLinkMethods(db: ManagedSql): GithubLinkStore {
   // Linking is the session user's own act: never an admin's view as them,
   // nor an account that has not been approved for the workspace.
-  async function sessionUser(sessionId: string, now: number): Promise<{ id: string; githubId: number }> {
-    const row = await db.prepare(`SELECT u.id, u.github_user_id AS githubId, u.role FROM managed_session s JOIN managed_user u ON u.id = s.user_id
-      WHERE s.id = ? AND s.expires_at > ? AND s.viewer_session IS NULL`).get(sessionId, now) as { id: string; githubId: number; role: string } | undefined
-    if (!row) throw new ManagedMutationError(401, 'unauthenticated')
-    if (row.role === 'none') throw new ManagedMutationError(403, 'forbidden')
-    return row
-  }
-  const linkOf = (userId: string, id: string) => db.prepare(`SELECT id, github_user_id AS githubId, login, name, linked_at AS linkedAt FROM managed_github_link
-    WHERE id = ? AND user_id = ?`).get(id, userId) as Promise<LinkRow | undefined>
+  const linker = (sessionId: string, now: number) => sessionUser(db, sessionId, 'view', { own: true, now })
+  const linkOf = (userId: string, id: string) => db.prepare(`SELECT ${LINK_COLUMNS} FROM managed_github_link
+    WHERE id = ? AND user_id = ?`).get(id, userId) as Promise<LinkedGithubAccount | undefined>
 
   return {
     async getProfile(userId) {
       const user = await db.prepare(`SELECT login, name, github_name AS githubName, name_link AS nameAccount, avatar_link AS avatarAccount
         FROM managed_user WHERE id = ?`).get(userId) as Omit<ManagedProfile, 'accounts'> | undefined
       if (!user) return null
-      const accounts = await db.prepare(`SELECT id, github_user_id AS githubId, login, name, linked_at AS linkedAt FROM managed_github_link
-        WHERE user_id = ? ORDER BY linked_at, id`).all(userId) as LinkRow[]
-      return { ...user, accounts: accounts.map(accountOf) }
+      const accounts = await db.prepare(`SELECT ${LINK_COLUMNS} FROM managed_github_link
+        WHERE user_id = ? ORDER BY linked_at, id`).all(userId) as LinkedGithubAccount[]
+      return { ...user, accounts: accounts.map(account => ({ ...account })) }
     },
     async linkGithubAccount(sessionId, account, now) {
-      const user = await sessionUser(sessionId, now)
+      const user = await linker(sessionId, now)
       if (account.githubUserId === user.githubId) throw new ManagedMutationError(409, 'github-account-own')
       if (await db.prepare('SELECT 1 AS found FROM managed_user WHERE github_user_id = ?').get(account.githubUserId)) {
         throw new ManagedMutationError(409, 'github-account-registered')
@@ -157,7 +151,7 @@ export function githubLinkMethods(db: ManagedSql): GithubLinkStore {
       return { id, created: true }
     },
     async unlinkGithubAccount(sessionId, id, now) {
-      const user = await sessionUser(sessionId, now)
+      const user = await linker(sessionId, now)
       const link = await linkOf(user.id, id)
       if (!link) return null
       await db.prepare(`UPDATE managed_user SET
@@ -167,11 +161,11 @@ export function githubLinkMethods(db: ManagedSql): GithubLinkStore {
           updated_at = :now
         WHERE id = :user`).run({ link: id, now, user: user.id })
       await db.prepare('DELETE FROM managed_github_link WHERE id = ?').run(id)
-      return accountOf(link)
+      return { ...link }
     },
     async setProfileChoice(sessionId, choice, now) {
-      const user = await sessionUser(sessionId, now)
-      const links = new Map<string, LinkRow>()
+      const user = await linker(sessionId, now)
+      const links = new Map<string, LinkedGithubAccount>()
       for (const id of [choice.name, choice.avatar]) {
         if (id == null || links.has(id)) continue
         const link = await linkOf(user.id, id)

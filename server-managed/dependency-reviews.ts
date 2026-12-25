@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { ManagedMutationError } from './management.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 import type { PatchSource } from './npm-patch.ts'
 import { type ManagedSql, jsonRows } from './sql.ts'
 import { REVIEW_VERDICTS, type ReviewSummary, type ReviewVerdict, allowedReviewVerdicts, needsPackageJsonReview, summarizeReview } from '../common/dependency-reviews.js'
@@ -126,13 +126,6 @@ function fileEntries(entries: ReviewEntry[]): ReviewEntry[] {
   return [...files.values()]
 }
 
-async function actor(db: ManagedSql, sessionId: string, admin = false) {
-  const user = await db.prepare(`SELECT u.id, u.login, u.role FROM managed_session s JOIN managed_user u ON u.id = s.user_id
-    WHERE s.id = ? AND s.expires_at > ? AND s.viewer_session IS NULL`).get(sessionId, Date.now()) as { id: string; login: string; role: string } | undefined
-  if (!user) throw new ManagedMutationError(401, 'unauthenticated')
-  if (!(admin ? ['admin'] : ['triage', 'manage', 'admin']).includes(user.role)) throw new ManagedMutationError(403, 'forbidden')
-  return user
-}
 // The teams `user` publishes reviews to (reviewsIn).
 async function teams(db: ManagedSql, user: string): Promise<ReviewTeam[]> {
   return await db.prepare(`SELECT t.id, t.name FROM managed_team t JOIN managed_user u ON u.id = ?
@@ -283,14 +276,14 @@ export function dependencyReviewMethods(db: ManagedSql): DependencyReviewStore {
       return row ? (await expandReviews(db, [row], user))[0]! : null
     },
     async discardDependencyReview(sessionId, reviewId, revision) {
-      const user = await actor(db, sessionId)
+      const user = await sessionUser(db, sessionId, 'triage', { own: true })
       const { changes } = await db.prepare(`DELETE FROM managed_dependency_review
         WHERE id = ? AND user_id = ? AND revision = ? AND published_at IS NULL`).run(reviewId, user.id, revision)
       if (Number(changes) !== 1) conflict()
     },
     listDependencyReviewEnabledTeams: async () => (await db.prepare('SELECT id FROM managed_team WHERE dependency_review = 1 ORDER BY id').all() as { id: string }[]).map(row => row.id),
     async setTeamDependencyReview(sessionId, teamId, enabled) {
-      await actor(db, sessionId, true)
+      await sessionUser(db, sessionId, 'admin', { own: true })
       if (!await db.prepare('SELECT id FROM managed_team WHERE id = ?').get(teamId)) return false
       await db.prepare('UPDATE managed_team SET dependency_review = ? WHERE id = ?').run(enabled ? 1 : 0, teamId)
       return true
@@ -298,7 +291,7 @@ export function dependencyReviewMethods(db: ManagedSql): DependencyReviewStore {
     listDependencyReviewTeams: user => teams(db, user),
     listDependencyReviews: (context, user, allBases = false) => listContext(db, context, user, allBases),
     async changeDependencyReview(context, sessionId, change, now, tarballs) {
-      const user = await actor(db, sessionId)
+      const user = await sessionUser(db, sessionId, 'triage', { own: true })
       // Drafts need a team to publish to; revoking and publishing (which checks
       // each team) don't.
       if (change.action !== 'revoke' && change.action !== 'publish' && (await teams(db, user.id)).length === 0) throw new ManagedMutationError(403, 'review-access-required')

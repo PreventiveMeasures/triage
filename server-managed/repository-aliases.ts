@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { reportRepoGithub } from '@preventive/report'
 import { type RepositoryAliasInput, matchRepositoryAlias, repositoryAliasNeedsFilePrefix } from '../common/managed/repository-alias.ts'
 import type { ManagedDb } from './db.ts'
-import { ManagedMutationError, sessionAdmin } from './management.ts'
+import { isId } from './github-values.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 import type { ManagedSql } from './sql.ts'
 
@@ -56,7 +57,7 @@ function parseAlias(input: unknown): RepositoryAliasInput {
   if (typeof oldPath !== 'string' || typeof newPath !== 'string') throw new ManagedMutationError(400, 'bad-directory')
   const old = normalizeTeamPath(oldPath), target = normalizeTeamPath(newPath)
   if (!old.ok || !target.ok) throw new ManagedMutationError(400, 'bad-directory')
-  if (!Number.isSafeInteger(repoId) || repoId <= 0) throw new ManagedMutationError(400, 'bad-repo')
+  if (!isId(repoId)) throw new ManagedMutationError(400, 'bad-repo')
   return { oldRepo: github.toLowerCase(), oldPath: old.path ?? '', repoId, newPath: target.path ?? '' }
 }
 
@@ -68,7 +69,7 @@ export function repositoryAliasMethods(db: ManagedSql): RepositoryAliasStore {
   return {
     listRepositoryAliases,
     async saveRepositoryAlias(sessionId, id, input) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       const alias = parseAlias(input)
       if (!await db.prepare('SELECT repo_id FROM managed_selected_repo WHERE repo_id = ? AND active = 1').get(alias.repoId)) throw new ManagedMutationError(400, 'bad-repo')
       if (id && !await db.prepare('SELECT id FROM managed_repository_alias WHERE id = ?').get(id)) throw new ManagedMutationError(404, 'no-alias')
@@ -81,7 +82,7 @@ export function repositoryAliasMethods(db: ManagedSql): RepositoryAliasStore {
       return { id: key, ...alias }
     },
     async deleteRepositoryAlias(sessionId, id) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       if (!(await db.prepare('DELETE FROM managed_repository_alias WHERE id = ?').run(id)).changes) throw new ManagedMutationError(404, 'no-alias')
     },
     async renameRepository(repo, from, redirected) {

@@ -1,17 +1,20 @@
 import type { AdminReport, BundleReuse, ManagedBundle, ManagedDb, ManagedRepo, RepoDataItem, RepoReportItem, ReportRecord, StoredUser } from './db-methods.ts'
-import { roleAtLeast } from '../common/managed/roles.ts'
+import { type Role, roleAtLeast } from '../common/managed/roles.ts'
 import type { ManagedSql } from './sql.ts'
 import { StatusError } from './status-error.ts'
 
 export class ManagedMutationError extends StatusError {}
 
-// The admin owning live session `sessionId`, read in the caller's transaction:
-// 401 without one, 403 for any other role.
-export async function sessionAdmin(db: ManagedSql, sessionId: string): Promise<{ id: string; login: string; role: string }> {
-  const user = await db.prepare(`SELECT u.id, u.login, u.role FROM managed_session s JOIN managed_user u ON u.id = s.user_id
-    WHERE s.id = ? AND s.expires_at > ?`).get(sessionId, Date.now()) as { id: string; login: string; role: string } | undefined
+type SessionUser = { id: string; login: string; role: Role; githubId: number }
+
+// The user of live session `sessionId`: 401 without one, 403 below `min`. Read in
+// the caller's transaction, so the role can't change mid-write. `own` refuses an
+// administrator's view as them (view-as.ts).
+export async function sessionUser(db: ManagedSql, sessionId: string, min: Role, { own = false, now = Date.now() } = {}): Promise<SessionUser> {
+  const user = await db.prepare(`SELECT u.id, u.login, u.role, u.github_user_id AS githubId FROM managed_session s JOIN managed_user u ON u.id = s.user_id
+    WHERE s.id = ? AND s.expires_at > ?${own ? ' AND s.viewer_session IS NULL' : ''}`).get(sessionId, now) as SessionUser | undefined
   if (!user) throw new ManagedMutationError(401, 'unauthenticated')
-  if (user.role !== 'admin') throw new ManagedMutationError(403, 'forbidden')
+  if (!roleAtLeast(user.role, min)) throw new ManagedMutationError(403, 'forbidden')
   return user
 }
 
