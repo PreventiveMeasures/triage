@@ -134,14 +134,14 @@ const npmRenameDiff = (name, version, otherVersion, params) => `/api/npm/rename-
 
 // What a rename diff of the two builds below answers: the old one with the
 // new one's names, formatted, diffed with the new one, whitespace changes
-// shown and hidden, the two files' hashes and those of the two copies diffed.
+// shown, the two files' hashes and those of the two copies diffed.
 async function renamedBuilds() {
   const before = (await formatted(built)).replace('add(a, b)', 'add(c, d)').replace('a + b', 'c + d')
   const after = await formatted(rebuilt)
   // No name read, none taken for a script's own (a module's names are); the function's first two lines
   // differ in its renamed names alone.
   const marks = [{ a0: 0, a1: 2, b0: 0, b1: 2 }]
-  return { before, blocks: changeBlocks(before, after), reason: null, reads: [], assumed: [], marks, ignoringWhitespace: { blocks: changeBlocks(before, after, true), marks },
+  return { before, blocks: changeBlocks(before, after), reason: null, reads: [], assumed: [], marks,
     hash: fileHash(built), otherHash: fileHash(rebuilt), prettyHash: fileHash(await formatted(built)), otherPrettyHash: fileHash(after) }
 }
 // A minifier's two builds of a module: a function's names renamed, a number changed.
@@ -607,17 +607,15 @@ const diffSide = text => ({ path: 'a.js', hash: fileHash(text), extension: 'js' 
 const diffed = { base: diffSide(built), other: diffSide(rebuilt) }
 const readBuilds = () => Promise.resolve([built, rebuilt])
 
-test('a rename diff with whitespace changes hidden hides how much whitespace a line has alone, as diff -b', async () => {
-  // A blank put into a string, which diff -w would read as no change.
+test('a rename diff shows whitespace changes, hiding them left to the viewer', async () => {
+  // A blank put into a string, beside a name renamed.
   const rerun = 'function f(b){return exec("rm -rf / tmp/x",b)}export{f};\n', run = 'function f(a){return exec("rm -rf /tmp/x",a)}export{f};\n'
   const asked = { base: diffSide(run), other: diffSide(rerun) }
   const copies = await Promise.all([run, rerun].map(text => formatted(text)))
   const answer = await renameDiffRead(renameDiffOf(asked, () => Promise.resolve(copies), false))
   assert.equal(answer.reason, null, 'its names given')
-  for (const { blocks } of [answer, answer.ignoringWhitespace]) {
-    assert.equal(blocks.length, 1, 'the string\'s change shown, whitespace changes shown or hidden')
-    assert.match(answer.before.split('\n')[blocks[0].a0], /'rm -rf \/tmp\/x'/u)
-  }
+  assert.equal(answer.blocks.length, 1, 'the string\'s change shown')
+  assert.match(answer.before.split('\n')[answer.blocks[0].a0], /'rm -rf \/tmp\/x'/u)
 })
 
 test('a rename diff waiting its turn has its minute run out there, and leaves the queue', async t => {
@@ -747,7 +745,7 @@ test('the pairs of minified JavaScript files that changed between two bundles ar
   assert.deepEqual(lines, await pairedLines(h, base, other), 'in path order, the one that couldn\'t be formatted told')
   assert.equal(lines[0].reason, null)
   assert.equal(lines[0].blocks.length, 1, 'its renamed names hidden, its changed line shown')
-  assert.ok(lines[0].ignoringWhitespace.blocks.length === 1 && lines[0].marks.length > 0, 'whitespace changes hidden too, and renamed lines marked')
+  assert.ok(lines[0].marks.length > 0, 'and renamed lines marked')
   const opens = t.mock.method(h.stores.cacheStorage, 'open')
   assert.deepEqual(linesOf(await h.send(bundleRenameDiffs(base, other))), lines)
   const copyOf = hash => `${PRETTY}/${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`

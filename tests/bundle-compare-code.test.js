@@ -3,7 +3,7 @@ import { mock, test } from 'node:test'
 import { keyed } from 'lit/directives/keyed.js'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { computeFileHash } from '@preventive/report'
-import { renamedDiffs } from '@preventive/compare/names.js'
+import { renamedDiff } from '@preventive/compare/names.js'
 import { changeBlocks } from '../common/line-diff.js'
 import { needsPrettyPrint } from '../common/pretty-print.js'
 import { encodeMappings } from '../common/sourcemap-mappings.js'
@@ -16,7 +16,7 @@ mock.module('../client/index.js', { namedExports: { state, BUNDLE_SOURCE_WRAP_KE
 mock.module('../ui/view/bundle-code-splitter.js', { namedExports: {} })
 // The server's pretty-printed copies, by bundle and path, and its diffs of
 // two with renamed names hidden, worked out from them as it does
-// (@preventive/compare's renamedDiffs, whitespace changes shown and hidden),
+// (@preventive/compare's renamedDiff, whitespace changes shown),
 // naming the two files' hashes (each asked for alone noted; an error in place
 // of the base's copy fails its diff). A comparison's copies are those of
 // either bundle's files, each naming its file's hash, as the view's bundles
@@ -71,11 +71,10 @@ async function renameAnswer(id, other, path, otherPath, hash, otherHash) {
   // Answered wrongly as it was once let go, all of one answer alike, however
   // long working it out takes.
   const [otherFile, otherCopy] = [misanswered.has(id), misanswered.has(`${id}:copy`)]
-  const { warnings, diffs: [shown, hidden], ...diff } = await renamedDiffs(before, after, { whitespace: ['none', 'change'] }).finally(() => { flying.now-- })
+  const { warnings, ...diff } = await renamedDiff(before, after).finally(() => { flying.now-- })
   assert.deepEqual(warnings, [])
   const [prettyHash, otherPrettyHash] = await Promise.all([otherCopy ? `${before}x` : before, after].map(computeFileHash))
-  const blocks = held => (unheld.has(id) ? [] : held)
-  return { ...diff, blocks: blocks(shown.blocks), marks: shown.marks, ignoringWhitespace: { blocks: blocks(hidden.blocks), marks: hidden.marks },
+  return { ...diff, blocks: unheld.has(id) ? [] : diff.blocks,
     hash: otherFile ? `${hash}x` : hash, otherHash, prettyHash, otherPrettyHash }
 }
 mock.module('../ui/view/client-managed.js', { namedExports: {
