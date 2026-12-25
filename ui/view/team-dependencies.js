@@ -447,8 +447,6 @@ function stasisProgress(answers) {
 // Where a pull request's versions' patches are read: its repository at the commit its lockfiles were read at.
 const readAt = pull => ({ repoId: pull.repo.repoId, head: pull.entry.head ?? null })
 
-// GitHub's mark, before each pull request a tooltip names.
-
 // The rows of its masonry grid a card spans, as tall as it is with the gap under it.
 export function masonrySpan(card) {
   const row = card.isConnected ? parseFloat(getComputedStyle(card.parentElement).gridAutoRows) : Number.NaN

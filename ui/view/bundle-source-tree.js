@@ -161,8 +161,9 @@ export function sourceDirectoryLabel(name, node) {
   return pkg ? `${pkg.name}${pkg.version ? `${VENDORED_ECOSYSTEMS.has(pkg.ecosystem) ? ' - ' : '@'}${pkg.version}` : ''}` : name
 }
 
-// A directory's row in a tree up to its counts: its chevron, icon and name, `names` those
-// folded into it (compactSourceDirectory) where it is no package. `classes` go on the name.
+// A directory's row in a tree up to its counts: its chevron, the icon of its package's
+// ecosystem or of the one a dependency root holds (node_modules), and its name, `names` being
+// the directories folded into it (compactSourceDirectory). `classes` go on the name.
 export function sourceDirectoryName(names, { package: pkg, dependencyRoot }, tooltip, classes = {}) {
   const vendored = VENDORED_ECOSYSTEMS.has(pkg?.ecosystem)
   return html`<span class="bundle-code-tree-chevron" aria-hidden="true"></span>
