@@ -41,12 +41,10 @@ h3,
 .bundle-group-head,
 .drop-copy,
 .local-import-copy,
-.location-field > span,
 .empty:not(.error, [role='alert']),
 .msg:not(.error, [role='alert']),
 .local-import-message:not(.error, [role='status']),
-.data-empty,
-.revision-empty {
+.data-empty {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
@@ -294,6 +292,7 @@ input[type=checkbox] {
 .breadcrumb {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   flex-basis: 100%;
   gap: .4rem;
   margin-bottom: .8rem;

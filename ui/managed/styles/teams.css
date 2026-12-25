@@ -102,7 +102,6 @@
   border-radius: var(--ui-radius, 5px);
   color: var(--text);
   background: transparent;
-  font: inherit;
 }
 .icon-choice:hover:not(:disabled) {
   background: var(--surface-active);
@@ -235,7 +234,6 @@
   border-radius: 4px;
   font-size: .7rem;
   color: var(--muted);
-  user-select: none;
 }
 .perm:has(:checked) {
   color: var(--text);
@@ -270,7 +268,6 @@
 /* The scopes follow the input and its button on their line, wrapping. */
 .npm-scope-row {
   flex-wrap: wrap;
-  padding-top: 0;
 }
 .npm-scope-list {
   display: flex;
@@ -350,9 +347,6 @@
   }
 }
 @container (max-width: 32rem) {
-  .create-team {
-    flex-wrap: wrap;
-  }
   .new-name {
     flex: 1;
     width: 0;

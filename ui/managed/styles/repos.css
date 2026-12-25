@@ -25,9 +25,6 @@
   /* Let button padding and borders use the space around the intro text. */
   margin-block: calc(-.45rem - 1px);
 }
-.breadcrumb {
-  flex-wrap: wrap;
-}
 .public-repository-form {
   padding: 1rem;
   margin: -1rem 0 1.5rem;
@@ -57,7 +54,7 @@
 .show-all-paper {
   display: var(--switch-checkbox-display, none);
 
-  & input { width: .85rem; height: .85rem; margin: 0; accent-color: var(--accent); }
+  & input { width: .85rem; height: .85rem; margin: 0; }
 }
 .show-all input {
   appearance: none;
@@ -120,7 +117,6 @@
   background: transparent;
   text-align: left;
   font-size: .76rem;
-  cursor: default;
 }
 .organization:hover {
   background: rgb(from var(--text) r g b / .05);
@@ -191,7 +187,6 @@ button.repo-row {
   border: 0;
   background: transparent;
   color: var(--text);
-  cursor: default;
 }
 button.repo-row:hover {
   background: var(--surface-active);
@@ -244,7 +239,6 @@ button.repo-row:focus-visible {
   display: flex;
   align-items: center;
   gap: .3rem;
-  flex: 0 1 auto;
   min-width: 0;
   max-width: 40%;
   margin-left: 1rem;
@@ -330,19 +324,6 @@ button.repo-row:focus-visible {
   margin: 0;
   color: var(--muted);
   font-size: .78rem;
-  line-height: 1.5;
-}
-a.btn {
-  color: var(--text);
-  text-decoration: none;
-  cursor: default;
-}
-.loading {
-  min-height: 8rem;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  font-size: .8rem;
 }
 /* A repository's settings and stored data scroll in a pane of their own
    under its title, as a list's rows do (common.css .manage-list). */
@@ -395,7 +376,6 @@ a.btn {
   margin: .25rem 0 0;
   color: var(--muted);
   font-size: .76rem;
-  line-height: 1.5;
 }
 .settings-row + .settings-row {
   border-top: 1px solid var(--border);
@@ -412,15 +392,6 @@ a.btn {
   gap: .3rem;
   color: var(--muted);
   font-size: .76rem;
-}
-.dependency-review-settings input {
-  padding: .35rem .5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: .83rem;
 }
 .dependency-review-settings input[type='number'] { width: 5rem; }
 .dependency-review-since { flex: 1; min-width: min(100%, 22rem); }
@@ -439,11 +410,8 @@ a.btn {
   & legend { margin-bottom: .3rem; padding: 0; color: var(--muted); font-size: .76rem; }
   & select {
     padding: .35rem .5rem;
-    border: 1px solid var(--border);
     border-radius: var(--ui-radius, 6px);
     background: var(--surface);
-    color: var(--text);
-    font: inherit;
     font-size: .83rem;
   }
 }
@@ -531,7 +499,6 @@ a.btn {
   margin: .55rem 0 1rem;
   color: var(--muted);
   font-size: .78rem;
-  line-height: 1.5;
 }
 .dialog-data {
   display: grid;
@@ -567,14 +534,12 @@ a.btn {
   align-items: flex-start;
   gap: .5rem;
   margin: .7rem 0;
-  color: var(--text);
   font-size: .76rem;
   line-height: 1.4;
 }
 .confirm-line input {
   flex: 0 0 auto;
   margin-top: .15rem;
-  accent-color: var(--accent);
 }
 .confirm-line span {
   min-width: 0;
@@ -583,21 +548,11 @@ a.btn {
   display: grid;
   gap: .5rem;
   margin-top: 1.1rem;
-  color: var(--text);
   font-size: .78rem;
-  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .confirm-name {
   width: 100%;
-  min-width: 0;
-  padding: .45rem .55rem;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 5px);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: .78rem;
 }
 .dialog-actions {
   display: flex;
@@ -607,7 +562,6 @@ a.btn {
   margin-top: 1rem;
 }
 .dialog-actions .danger {
-  color: var(--critical);
   border-color: rgb(from var(--critical) r g b / .4);
 }
 @container (max-width: 35rem) {
@@ -653,7 +607,6 @@ a.btn {
 }
 .repo-copy {
   display: flex;
-  flex-direction: row;
   align-items: center;
   gap: .85rem;
   flex: 1;

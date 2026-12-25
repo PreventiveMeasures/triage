@@ -156,13 +156,11 @@
   font-size: .7rem;
   line-height: 1.4;
   align-items: center;
-  flex-wrap: nowrap;
 }
 .team-access strong {
   display: inline-flex;
   align-items: center;
   gap: .25rem;
-  color: var(--text);
   font-weight: 500;
   min-width: 0;
   max-width: 8rem;
@@ -187,9 +185,7 @@
 }
 .team-perms {
   display: inline-flex;
-  flex-wrap: nowrap;
   gap: .45rem;
-  font-size: inherit;
   flex-shrink: 0;
 }
 .view-as {

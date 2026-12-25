@@ -165,9 +165,6 @@
   font-size: .6rem;
   font-weight: 600;
 }
-.activity .avatar img[hidden] {
-  display: none;
-}
 .activity-description,
 .detail {
   overflow: hidden;
@@ -180,7 +177,6 @@
   min-width: 0;
 }
 .actor {
-  color: var(--text);
   font-weight: 500;
 }
 .action,

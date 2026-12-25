@@ -5,9 +5,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: .75rem;
-  color: var(--muted);
-  font-size: .75rem;
-  font-variant-numeric: tabular-nums;
 }
 .unassigned {
   color: var(--high);
@@ -80,10 +77,7 @@
   cursor: default;
 }
 .bundle-location {
-  display: block;
   min-width: 0;
-  grid-column: auto;
-  padding-left: 0;
   color: var(--muted);
   font-size: .75rem;
   overflow: hidden;
@@ -94,8 +88,6 @@
   display: flex;
   justify-content: flex-end;
   gap: .2rem;
-  grid-column: auto;
-  grid-row: auto;
 }
 .bundle-group-head {
   display: flex;
@@ -122,16 +114,10 @@
   width: 1.6rem;
   height: 1.6rem;
   flex-shrink: 0;
-  border: 0;
-  border-radius: var(--ui-radius, 7px);
-  background: transparent;
   color: var(--muted);
 }
 .filename {
   min-width: 0;
-  font-size: .8rem;
-  font-weight: 500;
-  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -140,7 +126,6 @@
   min-width: 0;
   color: var(--muted);
   font-size: .65rem;
-  line-height: 1.5;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -163,9 +148,7 @@
 }
 
 .bundle-actions { display: flex; align-items: center; gap: .5rem; }
-.bundle-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.bundle-open { padding: 0; border: 0; background: none; color: inherit; text-align: left; }
 .bundle-open:hover { color: var(--accent); }
 
 .bundle-row > .location-editor { grid-column: 1 / -1; }
-
-.breadcrumb { flex-wrap: wrap; }

@@ -31,7 +31,6 @@
   color: var(--text);
   background: var(--panel);
   text-align: left;
-  font: inherit;
 }
 .page:hover {
   background: var(--panel-hover);
@@ -41,7 +40,6 @@
   display: flex;
   align-items: center;
   gap: .75rem;
-  width: 100%;
 }
 .page-icon {
   display: grid;
