@@ -2,14 +2,14 @@
 // before it. A version is `{ kind: 'sourcemap', npm, json, fileSizes? }`, its
 // files as a source map lists them; `files` is diff.js npmFilesDiff's.
 import { bundleFileLink, bundleFileSizes, bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { npmLoadedScripts, npmVersionFileRisk, npmVersionHosts } from './files.js'
+import { npmLoadedScripts, npmShelledScripts, npmVersionFileRisk, npmVersionHosts } from './files.js'
 import { npmHostFinding } from './held.js'
 import { HOST_TAGS, npmHostSeverity, npmHostsTagged } from '../files/hosts.js'
 import { npmBecameUnreadable, npmBinaryCode, npmHiddenCharacters, npmLargeCode, npmUnreadable } from '../files/readability.js'
 import { npmIsScript } from '../files/script.js'
 import { besideFile, isSourceMap, mapNamed } from '../files/source-map-link.js'
 import { SEVERITIES } from '../files/stamps.js'
-import { CODE_FINDINGS, npmFoundAdded, npmRunsCodeTagged } from '../files/runs-code.js'
+import { CODE_FINDINGS, npmFoundAdded, npmIsShell, npmRunsCodeTagged } from '../files/runs-code.js'
 import { npmDependencySpecs } from './dependencies.js'
 import { npmFilesDiff } from './diff.js'
 import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts } from './install-scripts.js'
@@ -17,15 +17,22 @@ import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange, npmTrus
 
 const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
 
-// Files `base` held but didn't run that `other` now runs (renamed to `.js`, or
-// newly loaded), as `changed` rows: what node runs of them is new.
+// Files `base` held but didn't run that `other` now runs (renamed to `.js`,
+// newly loaded, or newly handed to a shell), as `changed` rows: what node or a
+// shell runs of them is new.
 function npmWokenFiles(base, other, files) {
   const added = new Set(files.onlyOther.map(row => row.path)), rows = new Map(files.changed.map(row => [row.path, row]))
-  const before = bundleFilesAsMap(base), loadedBefore = npmLoadedScripts(base)
-  // A file that isn't text by its name alone (`payload.js`).
-  const ran = path => loadedBefore.has(path) || (before.has(path) && npmIsScript(path, typeof before.get(path) === 'string' ? before.get(path) : ''))
-  return [...npmLoadedScripts(other)].filter(path => !added.has(path)).map(path => rows.get(path) ?? { path })
-    .filter(row => !ran(basePathOf(row)))
+  const before = bundleFilesAsMap(base), rowOf = path => rows.get(path) ?? { path }
+  // Those `running` tells of `other` and not of `base`, nor `is` by itself. A
+  // file that isn't text is one by its name alone (`payload.js`).
+  const newly = (running, is) => {
+    const ran = running(base)
+    return [...running(other)].filter(path => {
+      const was = basePathOf(rowOf(path))
+      return !added.has(path) && !ran.has(was) && !(before.has(was) && is(was, typeof before.get(was) === 'string' ? before.get(was) : ''))
+    })
+  }
+  return [...new Set([...newly(npmLoadedScripts, npmIsScript), ...newly(npmShelledScripts, npmIsShell)])].map(rowOf)
 }
 
 // What `gained` rows add beyond their files' own code, by finding (runs-code.js
@@ -62,7 +69,7 @@ function npmFileFindings(base, other, files, major) {
     { id: 'large-code', severity: 'critical', files: [...files.onlyOther, ...woken].filter(row => npmLargeCode(row.path, sizes.get(row.path), loaded.has(row.path)))
       .map(row => ({ path: row.path, bytes: sizes.get(row.path) })) },
     { id: 'now-unreadable', ...unreadableFinding(major, [...new Set([...changed.filter(row => npmBecameUnreadable(row.path, before(row)?.readability, after(row).readability, loaded.has(row.path))),
-      ...woken.filter(row => npmUnreadable(row.path, after(row).readability, true) && !npmUnreadable(basePathOf(row), before(row).readability))])]
+      ...woken.filter(row => npmUnreadable(row.path, after(row).readability, loaded.has(row.path)) && !npmUnreadable(basePathOf(row), before(row).readability))])]
       .map(row => ({ path: row.path, was: before(row).readability.longest, now: after(row).readability.longest,
         ...rebuiltWithMap(base, other, row.path, basePathOf(row)) ? { rebuilt: true } : {} }))) },
     { id: 'obfuscated', severity: 'critical', files: touched.filter(row => after(row).readability.obfuscation && !before(row)?.readability.obfuscation)
