@@ -251,6 +251,7 @@
     "server-managed/team-progress.ts",
     "server-managed/team-progress-store.ts",
     "server-managed/team-reports.ts",
+    "server-managed/team-workspace-cache.ts",
     "server-managed/triage-response.ts",
     "server-managed/type-only.ts",
     "server-managed/type-only-proof.js",

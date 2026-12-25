@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { loadTeamReports, loadTeamReportsResponse, teamFindingIds, teamSourcePaths } from '../server-managed/team-reports.ts'
+import { setImmediate } from 'node:timers/promises'
+import { loadTeamReports, loadTeamReportsResponse, teamFindingIds, teamSourcePaths, teamWorkspaceFindingIds } from '../server-managed/team-reports.ts'
 import { readTeamResponse } from './_team-response.js'
 
 function fixture(pathCount, description = '') {
@@ -43,6 +44,50 @@ test('warm team responses reuse encoded JSON without parsing or serializing repo
   assert.equal(h.reads, 1)
 })
 
+test('a team\'s board and visibility are answered before its whole reports and trees are encoded, all from one build', async () => {
+  const count = 24
+  const content = Buffer.from(JSON.stringify({ findings: [{ id: 'finding', file: 'src/a.js', title: 'T', impact: 'whole' }], tree: { 'src/a.js': { hash: 'h', treeHash: 'dropped' } } }))
+  let inFlight = 0, most = 0, reads = 0
+  const db = {}, store = { get: async () => {
+    reads++
+    most = Math.max(most, ++inFlight)
+    await setImmediate()
+    inFlight--
+    return content
+  } }
+  const snapshot = { user: { id: 'user', role: 'view', login: 'user', name: null, avatarUrl: null }, teamId: 'team', repositories: [],
+    reports: Array.from({ length: count }, (_, i) => ({ id: `report-${i}`, filename: `${i}.json`, byteSize: content.length, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true } })) }
+  const answered = [], bodies = {}
+  // The whole reports asked for first, as the browser may reach the server.
+  await Promise.all(['reports', 'trees', 'lite'].map(async part => {
+    bodies[part] = await loadTeamReportsResponse(db, store, snapshot, part)
+    answered.push(part)
+  }).concat((async () => { await teamWorkspaceFindingIds(db, store, snapshot); answered.push('ids') })()))
+  assert.deepEqual(new Set(answered.slice(0, 2)), new Set(['lite', 'ids']))
+  assert.equal(reads, count, 'one build')
+  assert.equal(most, count, 'its reports read together')
+  const read = part => readTeamResponse(JSON.parse(bodies[part].toString()))
+  assert.deepEqual([read('lite').reports[0].data.findings[0].impact, read('reports').reports[count - 1].data.findings[0].impact], [undefined, 'whole'])
+  assert.deepEqual(read('trees').trees['report-0'], { 'src/a.js': { hash: 'h' } })
+  assert.equal(Object.keys(read('trees').trees).length, count)
+  assert.deepEqual([read('reports').reports[0].data.treeFiles, read('reports').reports[0].data.tree], [1, undefined])
+  for (const part of ['reports', 'trees', 'lite']) assert.equal(await loadTeamReportsResponse(db, store, snapshot, part), bodies[part], `${part} kept`)
+})
+
+test('a team workspace that failed to build is built again by the next to ask', async () => {
+  const db = {}
+  let failing = true
+  const store = { get: () => failing ? Promise.reject(new Error('blob read failed')) : Promise.resolve(Buffer.from('{"findings":[]}')) }
+  const snapshot = { user: { id: 'user', role: 'view' }, teamId: 'team', repositories: [],
+    reports: [{ id: 'report', filename: 'report.json', byteSize: 1, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true } }] }
+  for (const part of ['lite', 'reports', 'trees']) {
+    failing = true
+    await assert.rejects(loadTeamReportsResponse(db, store, { ...snapshot, linkRevision: '', hiddenReportId: part }, part), /blob read failed/u)
+    failing = false
+    assert.ok((await loadTeamReportsResponse(db, store, { ...snapshot, linkRevision: '', hiddenReportId: part }, part)).length > 0, part)
+  }
+})
+
 test('members whose snapshots agree share one workspace build, and other grants build their own', async () => {
   const content = Buffer.from(JSON.stringify({ findings: [{ id: 'own', file: 'src/a.js' }, { id: 'dependency', file: 'node_modules/dep/index.js' }] }))
   let reads = 0
@@ -75,24 +120,24 @@ test('object readers cannot mutate concurrent or cached team response bodies', a
 })
 
 test('encoded report caching stays bounded by bytes as well as snapshot count', async () => {
-  const h = fixture(1, 'x'.repeat(6 * 1024 * 1024))
+  const h = fixture(1, 'x'.repeat(24 * 1024 * 1024))
   await h.response('first')
   const second = await h.response('second')
   await h.response('third')
   const full = h.reads
   assert.equal(await h.response('second'), second)
   await h.response('third')
-  assert.equal(h.reads, full, 'two six-MiB responses remain cached')
+  assert.equal(h.reads, full, 'two 24-MiB responses remain cached')
   await h.response('first')
-  assert.equal(h.reads, full + 1, 'the oldest response was evicted before exceeding 16 MiB')
-  const large = fixture(1, 'x'.repeat(17 * 1024 * 1024))
+  assert.equal(h.reads, full + 1, 'the oldest response was evicted before exceeding 64 MiB')
+  const large = fixture(1, 'x'.repeat(65 * 1024 * 1024))
   const before = await large.response('large')
   assert.deepEqual(await large.response('large'), before)
   assert.equal(large.reads, 2, 'oversized bodies remain usable without being retained')
 })
 
 test('a workspace whose whole reports are too large to keep keeps its board\'s copy and trees, which open its view again reading none of its reports', async () => {
-  const large = fixture(1, 'x'.repeat(17 * 1024 * 1024))
+  const large = fixture(1, 'x'.repeat(65 * 1024 * 1024))
   const [lite, trees] = [await large.response('large', 'lite'), await large.response('large', 'trees')]
   assert.equal(large.reads, 1)
   assert.equal(await large.response('large', 'lite'), lite)
@@ -144,6 +189,8 @@ test('oversized visibility stays usable for annotation and source authorization 
   assert.equal(h.reads, 1)
   assert.deepEqual([...await h.ids('large')], ['finding'])
   assert.equal(h.reads, 2, 'an oversized workspace is served without caching its visibility')
+  await h.load('large') // That build ends, still shared while its bodies are encoded.
+  assert.equal(h.reads, 2)
   const paths = await h.paths('large')
   assert.equal(paths.size, 250_000)
   assert.ok(paths.has('src/249999.js'))

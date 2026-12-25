@@ -83,9 +83,11 @@ The browser puts them back as it reads the response.
 Where the team's App view locks its outcome to Confirmed (the view its catalog entry opens collapsed to), the lite reports hold only the rows that view shows, and say `"folded": "app"`: none beneath an App row, none the pass ruled out, none that Confirmed hides.
 Otherwise, where no copy of a finding contradicts the revalidation pass, so that the team opens in App mode, they leave out the rows beneath each App row and say `"folded": "rows"`.
 Either way, `lens` tells whether the rows left out would offer the App switch (`drop`), its detail stop (`detail`) and the upstream lens (`upstream`).
-The browser draws a team's board from those and asks for the whole reports beside them; a finding's popup, the other view modes and an export wait for them.
+The browser draws a team's board from those, so it asks for them first, then for the whole reports beside them at a low priority; a finding's popup, the other view modes and an export wait for the whole ones.
 A lens other than App's waits for them too when the reports were folded. When they were folded to the App view, so does every view but the whole team's on Confirmed.
 Folded reports are replaced by the whole ones once they arrive, keeping the reader's filters.
+A server instance reads a team's reports once for the requests it gets together. It answers the board's copy and the annotations as soon as they are ready, and encodes the whole reports and the trees behind them.
+It keeps what it encoded in memory, up to 64 MiB for all teams, leaving out a team's whole reports first where they don't fit, then its trees.
 The server rechecks access and publication after loading, and refuses rather than return a workspace that changed meanwhile.
 The browser keeps report content, comments, history and GitHub metadata in memory only, and responses are never HTTP-cached.
 
