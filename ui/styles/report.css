@@ -2594,7 +2594,7 @@ body.report-fullscreen {
     font-size: .78rem;
   }
 }
-.packages-view .packages-triage-selector {
+.packages-view triage-selector {
   flex-shrink: 0;
   align-self: flex-start;
 }

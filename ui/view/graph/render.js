@@ -46,7 +46,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   const colorCounts = countFiles(COLORS, 'colorSet')
   const hasAnyColor = COLORS.some((c) => colorCounts[c] > 0 || graph2.selectedColors.has(c))
 
-  const triageBtn = html`<triage-selector variant="graph" .counts=${options.triageCounts ?? {}}></triage-selector>`
+  const triageBtn = html`<triage-selector .counts=${options.triageCounts ?? {}}></triage-selector>`
   const severityChips = hasAnyVisible ? html`<severity-chips
     .counts=${issueCounts}
     .selected=${[...graph2.selectedSeverities]}

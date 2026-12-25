@@ -3,9 +3,9 @@
 // sees), and 0 renders nothing. The click bubbles to sidebar.js's delegate.
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { kindConfig } from './kind-config.js'
+import { KindControl } from './toolbar-control.js'
 
 const PACKAGES_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d="M2 6h12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6Z"/>
@@ -20,35 +20,28 @@ const REPOSITORIES_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" f
   <path d="M12 6a6 6 0 0 1-6 6"/>
 </svg>`
 
-// Each kind is also the view it shows.
-const KIND = {
-  packages:     { title: 'Show packages',     icon: PACKAGES_ICON },
-  repositories: { title: 'Show repositories', icon: REPOSITORIES_ICON },
-}
+class SidebarViewButton extends KindControl {
+  static properties = { count: { type: Number } }
 
-class SidebarViewButton extends StateElement {
-  static properties = {
-    kind:  { type: String },
-    count: { type: Number },
+  // Each kind is also the view it shows.
+  static kinds = {
+    packages:     { title: 'Show packages',     icon: PACKAGES_ICON },
+    repositories: { title: 'Show repositories', icon: REPOSITORIES_ICON },
   }
-
-  createRenderRoot() { return this }
 
   constructor() {
     super()
-    this.kind = ''
     this.count = 0
   }
 
-  render() {
-    if (this.count === 0) return nothing
-    const config = kindConfig('sidebar-view-button', KIND, this.kind)
-    if (!config) return nothing
+  render() { return this.count === 0 ? nothing : super.render() }
+
+  draw({ title, icon }) {
     return html`<button
       type="button"
       class=${classMap({ 'sidebar-view-btn': true, active: state.currentView === this.kind })}
-      aria-label=${config.title}
-    >${config.icon}<span class="view-btn-count">${this.count}</span></button>`
+      aria-label=${title}
+    >${icon}<span class="view-btn-count">${this.count}</span></button>`
   }
 }
 

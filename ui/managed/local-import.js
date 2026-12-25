@@ -2,9 +2,8 @@ import { html, nothing } from 'lit'
 import { SearchableSelector } from '../view/searchable-selector.js'
 
 class LocalItemSelector extends SearchableSelector {
+  static nouns = ['local file', 'local files']
   get changeEvent() { return 'local-item-change' }
-  get searchLabel() { return 'Search local files' }
-  get optionsLabel() { return 'Local files' }
   get noMatchesLabel() { return 'No matching files.' }
   get emptyLabel() { return 'No local files available.' }
   choices() {

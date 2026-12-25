@@ -26,8 +26,8 @@ export function matchingChoices(options, query, { text = option => option.label,
 }
 
 // Shared presentation and keyboard behavior for repository, user, and bundle pickers.
-// Subclasses provide labels and, beyond a plain search, choices; consumers
-// own data and selection.
+// Subclasses name what they list (`static nouns`, one and many) and provide choices
+// beyond a plain search; consumers own data and selection.
 export class SearchableSelector extends LitElement {
   static properties = {
     options: { attribute: false }, value: { attribute: false },
@@ -115,14 +115,12 @@ export class SearchableSelector extends LitElement {
     super()
     this.options = []
     this.value = null
-    this.label = 'Choose'
-    this.placeholder = 'Choose'
+    this.label = this.placeholder = `Choose ${this.constructor.nouns[0]}`
     this.disabled = false
     this._query = ''
     this._facet = null
     this._open = false
     this._menuHeight = null
-    this._onViewport = () => this._position()
   }
 
   connectedCallback() {
@@ -130,22 +128,18 @@ export class SearchableSelector extends LitElement {
     // This component also ships in the lazy managed bundle. Ask the host
     // to wire its shared tooltip instance instead of bundling another one.
     this.dispatchEvent(new CustomEvent('tooltip-root-connected', { bubbles: true, composed: true }))
-    window.addEventListener('resize', this._onViewport)
-    window.addEventListener('scroll', this._onViewport, true)
+    this._listening = new AbortController()
+    const options = { capture: true, signal: this._listening.signal }
+    const place = () => this._position()
+    window.addEventListener('resize', place, options)
+    window.addEventListener('scroll', place, options)
     // Scroll events inside managed list panes do not cross shadow boundaries.
-    this._scrollRoots = []
-    for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) {
-      root.addEventListener('scroll', this._onViewport, true)
-      this._scrollRoots.push(root)
-    }
+    for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) root.addEventListener('scroll', place, options)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
-    window.removeEventListener('resize', this._onViewport)
-    window.removeEventListener('scroll', this._onViewport, true)
-    for (const root of this._scrollRoots ?? []) root.removeEventListener('scroll', this._onViewport, true)
-    this._scrollRoots = []
+    this._listening?.abort()
   }
 
   render() {
@@ -178,6 +172,12 @@ export class SearchableSelector extends LitElement {
     </div>`
   }
 
+  get changeEvent() { return `${this.constructor.nouns[0]}-change` }
+  get many() { return this.constructor.nouns[1] }
+  get searchLabel() { return `Search ${this.many}` }
+  get optionsLabel() { return `${this.many[0].toUpperCase()}${this.many.slice(1)}` }
+  get noMatchesLabel() { return `No matching ${this.many}` }
+  get emptyLabel() { return `No ${this.many} available` }
   choices() { return matchingChoices(this.options, this._query) }
   // The menu's least width, wider where it lists facets beside the options.
   get menuWidth() { return 360 }

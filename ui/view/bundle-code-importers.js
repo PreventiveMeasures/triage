@@ -2,6 +2,7 @@ import { html, nothing } from 'lit'
 import { bundleSourcemapEdges } from '../../common/bundle-sourcemap.js'
 import { bundleSourcesAsMap } from '../../common/bundle-sources.js'
 import { keep } from './kept-entries.js'
+import { placeOnOpen } from './place-popover.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
 
 // The Code tab's Imported by button: a menu of the files importing the open one, as the
@@ -73,20 +74,7 @@ const IMPORTERS_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill
 
 const files = count => `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`
 
-// Under its button, or above it where the viewport's bottom would cut it.
-function placeMenu(e) {
-  if (e.newState !== 'open') return
-  const menu = e.currentTarget
-  const button = menu.getRootNode().querySelector?.(`[popovertarget="${menu.id}"]`)
-  if (!button) return
-  const at = button.getBoundingClientRect()
-  // Unmeasured while closed: typical dimensions until it opens.
-  const gap = 4, height = menu.offsetHeight || 200, width = menu.offsetWidth || 320
-  const left = Math.max(4, Math.min(at.left, window.innerWidth - width - 4))
-  const below = at.bottom + gap
-  menu.style.left = `${left}px`
-  menu.style.top = `${below + height > window.innerHeight - 4 && at.top > height + gap ? at.top - height - gap : below}px`
-}
+const placeMenu = placeOnOpen({ width: 320, height: 200 })
 
 // A held file opens from the menu on its import's line; an importer the bundle records
 // without its source is listed without opening.

@@ -4,11 +4,12 @@
 import { nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
-import { ToolbarControl } from './toolbar-control.js'
+import { ToolbarControl, pressButton } from './toolbar-control.js'
 import { state } from '#client/index.js'
 import { NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, runFilterCounts, runFilterValue } from './filters.js'
 import { SOURCE_LABELS } from '@preventive/report'
 import { MENU_CHEVRON } from './lit-icons.js'
+import { placePopover } from './place-popover.js'
 
 const analyzerLabel = (a) => a == null ? '(none)' : SOURCE_LABELS[a] ?? a
 
@@ -80,22 +81,12 @@ class AnalyzerSelect extends ToolbarControl {
     const current = state[stateKey]
     return html`<div class="analyzer-menu-col" role="group" aria-label=${`Filter by ${heading.toLowerCase()}`}>
       <div class="analyzer-menu-head">${heading}</div>
-      <button
-        type="button"
-        aria-pressed=${String(current === '')}
-        class=${classMap({ 'analyzer-menu-item': true, active: current === '' })}
-        @click=${() => this._pick(dim, '')}
-      ><span class="analyzer-menu-label">${allLabel}</span></button>
+      ${pressButton('analyzer-menu-item', current === '', () => this._pick(dim, ''), html`<span class="analyzer-menu-label">${allLabel}</span>`)}
       ${this[`${dim}s`].map((v) => {
         const value = v == null ? sentinel : v
         const n = counts[`${dim}s`].get(v) ?? 0
-        const active = current === value
-        return html`<button
-          type="button"
-          aria-pressed=${String(active)}
-          class=${classMap({ 'analyzer-menu-item': true, active, zero: n === 0 })}
-          @click=${() => this._pick(dim, value)}
-        ><span class="analyzer-menu-label">${labelOf(v)}</span><span class="analyzer-menu-count">${n}</span></button>`
+        return pressButton(n === 0 ? 'analyzer-menu-item zero' : 'analyzer-menu-item', current === value, () => this._pick(dim, value),
+          html`<span class="analyzer-menu-label">${labelOf(v)}</span><span class="analyzer-menu-count">${n}</span>`)
       })}
     </div>`
   }
@@ -112,25 +103,11 @@ class AnalyzerSelect extends ToolbarControl {
     if (this._open) this._position()
   }
 
-  // Below the trigger, or above where the bottom would clip. Re-run from `updated()`,
-  // correcting the `beforetoggle` pass's fallback measurements.
+  // Re-run from `updated()`, correcting the `beforetoggle` pass's fallback measurements.
   _position() {
-    const pop = this.querySelector('.analyzer-menu')
-    const btn = this.querySelector('.analyzer-btn')
-    if (!pop || !btn) return
-    const btnRect = btn.getBoundingClientRect()
-    const menuW = pop.offsetWidth || 240
-    const menuH = pop.offsetHeight || 200
-    const gap = 4
-    let left = btnRect.left
-    if (left + menuW > window.innerWidth - 4) left = window.innerWidth - menuW - 4
-    if (left < 4) left = 4
-    let top = btnRect.bottom + gap
-    if (top + menuH > window.innerHeight - 4 && btnRect.top > menuH + gap) {
-      top = btnRect.top - menuH - gap
-    }
-    pop.style.top = `${top}px`
-    pop.style.left = `${left}px`
+    const menu = this.querySelector('.analyzer-menu')
+    const button = this.querySelector('.analyzer-btn')
+    if (menu && button) placePopover(menu, button, { width: 240, height: 200 })
   }
 
   updated() {

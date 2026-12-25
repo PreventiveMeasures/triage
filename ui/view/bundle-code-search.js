@@ -1,11 +1,11 @@
 // `<bundle-code-search>`: the Code rail's search row, with the `modes` its parent
 // offers as tabs. A stored mode not offered reads as Files, as the rail falls back to.
 import { classMap } from 'lit/directives/class-map.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { emit } from './emit.js'
 import { CODE_MODE_ICON, FILES_MODE_ICON } from './lit-icons.js'
 import { searchField } from './search-field.js'
+import { ToolbarControl } from './toolbar-control.js'
 
 const MODES = {
   files: { label: 'Filter files', placeholder: 'Filter files…', icon: FILES_MODE_ICON },
@@ -21,12 +21,10 @@ const MODES = {
   </svg>` },
 }
 
-class BundleCodeSearch extends StateElement {
+class BundleCodeSearch extends ToolbarControl {
   static properties = {
     modes: { attribute: false },
   }
-
-  createRenderRoot() { return this }
 
   constructor() {
     super()
@@ -45,13 +43,9 @@ class BundleCodeSearch extends StateElement {
           aria-selected=${String(activeMode === m)}
           data-tooltip=${MODES[m].label}
           aria-label=${MODES[m].label}
-          @click=${() => this._selectMode(m)}
+          @click=${() => this.emit('bundle-search-mode-change', { mode: m })}
         >${MODES[m].icon}</button>`)}
       </span>`
-  }
-
-  _selectMode(mode) {
-    emit(this, 'bundle-search-mode-change', { mode })
   }
 }
 

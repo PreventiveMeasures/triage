@@ -2,14 +2,12 @@
 // `download-requested` (events.js). Hidden in the graph and kanban views,
 // which don't read on paper.
 import { nothing } from 'lit'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { DOWNLOAD_ICON } from './export-icons.js'
-import { emit } from './emit.js'
+import { ToolbarControl } from './toolbar-control.js'
 
-class DownloadButton extends StateElement {
-  createRenderRoot() { return this }
-
+class DownloadButton extends ToolbarControl {
   render() {
     const visible = state.reports.length > 0 && state.currentView === 'findings'
       && state.viewMode !== 'graph' && state.viewMode !== 'kanban'
@@ -18,11 +16,9 @@ class DownloadButton extends StateElement {
       type="button"
       class="toolbar-export-btn"
       aria-label="Download or print report"
-      @click=${this._onClick}
+      @click=${() => this.emit('download-requested')}
     >${DOWNLOAD_ICON}</button>`
   }
-
-  _onClick = () => { emit(this, 'download-requested') }
 }
 
 customElements.define('download-button', DownloadButton)

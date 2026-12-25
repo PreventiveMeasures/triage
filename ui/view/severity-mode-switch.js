@@ -1,42 +1,27 @@
 // `<severity-mode-switch>`: the findings toolbar's Corrected / Original toggle
 // for `state.severityMode` (format.js `displayedSeverity`), one chip always
-// active. Light DOM, for toolbar.css; a click emits `severity-mode-change`.
+// active. A click emits `severity-mode-change`.
 import { nothing } from 'lit'
-import { classMap } from 'lit/directives/class-map.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { ensureHostAria } from './host-aria.js'
-import { emit } from './emit.js'
+import { ToolbarControl, pressButton } from './toolbar-control.js'
 
 const MODES = [
   ['corrected', 'Corrected', 'Show corrected severities (application-specific re-ratings)'],
   ['original',  'Original',  nothing],
 ]
 
-class SeverityModeSwitch extends StateElement {
-  createRenderRoot() { return this }
-
-  connectedCallback() {
-    super.connectedCallback()
-    ensureHostAria(this, { role: 'group', 'aria-label': 'Severity display mode' })
-  }
+class SeverityModeSwitch extends ToolbarControl {
+  groupLabel = 'Severity display mode'
 
   render() {
     const mode = state.severityMode
-    return html`<span class="severity-mode-label">Severity</span><span class="severity-mode-chips">${MODES.map(([value, label, title]) => {
-      const active = mode === value
-      return html`<button
-        type="button"
-        class=${classMap({ 'severity-mode-chip': true, active })}
-        aria-pressed=${String(active)}
-        data-tooltip=${title}
-        @click=${() => this._select(value)}
-      >${label}</button>`
-    })}</span>`
+    return html`<span class="severity-mode-label">Severity</span><span class="severity-mode-chips">${MODES.map(([value, label, tooltip]) =>
+      pressButton('severity-mode-chip', mode === value, () => this._select(value), label, { tooltip }))}</span>`
   }
 
   _select(mode) {
-    if (mode !== state.severityMode) emit(this, 'severity-mode-change', { mode })
+    if (mode !== state.severityMode) this.emit('severity-mode-change', { mode })
   }
 }
 

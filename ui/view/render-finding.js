@@ -18,6 +18,7 @@ import { managedCommentsFor } from './managed-comments.js'
 import { automaticFixFor, managedIssueFor } from './managed-issues.js'
 import { createIssueDraft } from './issue-draft.js'
 import { findingAdvisorySection } from './advisory-parts.js'
+import { placeOnOpen } from './place-popover.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
 import { managedCommentTemplate } from './managed-comment.js'
 import { renderCommentText } from './comment-text.js'
@@ -567,29 +568,7 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   return html`<div class="finding-actions">${reportChip}<div class="finding-action-controls"><span class="mark-action-group">${commentBtn}${fixBtn}${flagBtn}</span><span class="mark-action-group">${copyBtn}${linkBtn}${issueBtn}${claudeBtn}</span>${picker}${triageMenuTemplate(group, menuTitle, context, groupSt, activeTab)}</div></div>`
 }
 
-// A triage popover under its button, right edges aligned, above it where the viewport's
-// bottom would clip. Bound on the popover itself, as `beforetoggle` doesn't bubble.
-function positionTriagePopover(e) {
-  if (e.newState !== 'open') return
-  const popover = e.currentTarget
-  const root = popover.getRootNode()
-  const btn = root.querySelector?.(`[popovertarget="${popover.id}"]`)
-  if (!btn) return
-  const btnRect = btn.getBoundingClientRect()
-  // Still display:none before the open paint: a typical menu's size.
-  const menuW = popover.offsetWidth || 110
-  const menuH = popover.offsetHeight || 100
-  const gap = 4
-  let left = btnRect.right - menuW
-  if (left < 4) left = 4
-  if (left + menuW > window.innerWidth - 4) left = window.innerWidth - menuW - 4
-  let top = btnRect.bottom + gap
-  if (top + menuH > window.innerHeight - 4 && btnRect.top > menuH + gap) {
-    top = btnRect.top - menuH - gap
-  }
-  popover.style.top = `${top}px`
-  popover.style.left = `${left}px`
-}
+const placeTriageMenu = placeOnOpen({ end: true, width: 110, height: 100 })
 
 const TRIAGE_STATES = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 const TRIAGE_ACTIONS = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Delete', ignored: 'Ignore' }
@@ -611,7 +590,7 @@ function triageMenuTemplate(group, title, context, groupSt, activeTab) {
       ${shown && TRIAGE_STATES[shown] ? html`<span class="mark-triage-label">${TRIAGE_STATES[shown]}</span>` : nothing}
       ${MENU_CHEVRON}
     </button>
-    <div popover="auto" id=${popId} class="triage-menu" data-gid=${gid} role="menu" @beforetoggle=${positionTriagePopover}>
+    <div popover="auto" id=${popId} class="triage-menu" data-gid=${gid} role="menu" @beforetoggle=${placeTriageMenu}>
       ${actions.map(([key, label]) => html`<button
         type="button"
         class=${classMap({ 'triage-menu-item': true, [`triage-menu-${key}`]: true, active: current === key })}

@@ -2,9 +2,8 @@
 // running APP or the CODE). With the layer off the detail button is disabled
 // rather than removed, so the pill keeps its width under the click.
 import { nothing } from 'lit'
-import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
-import { ToolbarControl } from './toolbar-control.js'
+import { ToolbarControl, pressButton } from './toolbar-control.js'
 import { state } from '#client/index.js'
 
 // Stacked plates — the pass's row on top, the analyzer's own underneath.
@@ -72,25 +71,13 @@ class RevalidationSwitch extends ToolbarControl {
           @click=${() => this.emit('revalidation-change', { on: state.showRevalidation === false })}
         ></mode-switch>`
       : nothing}${conflicts === 0 && this.canDrop && this.canDetail
-      ? html`<button
-          type="button"
-          class=${classMap({ 'revalidation-detail': true, on: detailed })}
-          aria-pressed=${String(detailed)}
-          aria-label=${DETAIL_LABEL}
-          data-tooltip=${DETAIL_LABEL}
-          ?disabled=${!on || upstreamOnly}
-          @click=${() => this.emit('revalidation-detail-change', { on: state.revalidationDetailed !== true })}
-        >${DETAIL_GLYPH}</button>`
+      ? pressButton('revalidation-detail', detailed,
+          () => this.emit('revalidation-detail-change', { on: state.revalidationDetailed !== true }), DETAIL_GLYPH,
+          { label: DETAIL_LABEL, tooltip: DETAIL_LABEL, disabled: !on || upstreamOnly, on: 'on' })
       : nothing}${this.canUpstream
-      ? html`<button
-          type="button"
-          class=${classMap({ 'revalidation-upstream': true, on: upstreamActive })}
-          aria-pressed=${String(upstreamActive)}
-          aria-label=${UPSTREAM_LABEL}
-          data-tooltip=${UPSTREAM_LABEL}
-          ?disabled=${this.upstreamDisabled}
-          @click=${() => { if (!this.upstreamDisabled) this.emit('upstream-only-change', { on: state.upstreamOnly !== true }) }}
-      >${UPSTREAM_GLYPH}</button>`
+      ? pressButton('revalidation-upstream', upstreamActive,
+          () => { if (!this.upstreamDisabled) this.emit('upstream-only-change', { on: state.upstreamOnly !== true }) }, UPSTREAM_GLYPH,
+          { label: UPSTREAM_LABEL, tooltip: UPSTREAM_LABEL, disabled: this.upstreamDisabled, on: 'on' })
       : nothing}`
   }
 }

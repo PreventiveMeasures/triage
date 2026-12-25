@@ -2,10 +2,9 @@
 // ('' → 'with' → 'without'). A chip shows while some finding carries its annotation
 // or while its filter is on, so a left-active filter can always be switched off.
 import { nothing } from 'lit'
-import { classMap } from 'lit/directives/class-map.js'
 import { appMarkup } from './markup.js'
 import { html } from '@rray/frontend/state-element'
-import { ToolbarControl } from './toolbar-control.js'
+import { ToolbarControl, pressButton } from './toolbar-control.js'
 import { state } from '#client/index.js'
 import { LINKS_ICON_SVG } from './icons.js'
 import { commentIcon, fixIcon, flagIcon, issueIcon } from './lit-icons.js'
@@ -44,14 +43,7 @@ const CONTEXT_KEYS = new Set(['duplicates', 'cross-context', 'app-stacked', 'sec
 class AnnotationFilter extends ToolbarControl {
   static properties = {
     group: { type: String },
-    hasComment: { attribute: false },
-    hasIssue:   { attribute: false },
-    hasFix:     { attribute: false },
-    hasFlagged: { attribute: false },
-    hasDuplicates: { attribute: false },
-    hasCrossContext: { attribute: false },
-    hasAppStacked: { attribute: false },
-    hasSecurityContrast: { attribute: false },
+    ...Object.fromEntries(CHIPS.map(({ hasKey }) => [hasKey, { attribute: false }])),
   }
 
   constructor() {
@@ -75,13 +67,8 @@ class AnnotationFilter extends ToolbarControl {
       const title = sel === 'with' ? `Showing only ${label} — click to exclude them`
         : sel === 'without' ? `Excluding ${label} — click to clear`
         : `Show only ${label}`
-      return html`<button
-        type="button"
-        class=${classMap({ 'annotation-chip': true, 'sel-with': sel === 'with', 'sel-without': sel === 'without' })}
-        aria-label=${title}
-        aria-pressed=${String(sel !== '')}
-        @click=${() => this.emit('annotation-filter-toggle', { key })}
-      >${glyph}</button>`
+      return pressButton('annotation-chip', sel !== '', () => this.emit('annotation-filter-toggle', { key }), glyph,
+        { label: title, on: `sel-${sel}` })
     })}`
   }
 }

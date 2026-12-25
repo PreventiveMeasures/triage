@@ -1,46 +1,29 @@
 // `<entity-search>`: the Packages and Repositories toolbars' search field,
 // emitting `search-input` as `<toolbar-search>` does. `live()` makes the
 // matching write a no-op, so the caret survives every keystroke.
-import { nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { kindConfig } from './kind-config.js'
-import { emit } from './emit.js'
+import { KindControl } from './toolbar-control.js'
 
-const KIND = {
-  packages:     { stateKey: 'packagesSearchQuery',     label: 'Filter packages' },
-  repositories: { stateKey: 'repositoriesSearchQuery', label: 'Filter repositories' },
-}
-
-class EntitySearch extends StateElement {
-  static properties = {
-    kind: { type: String },
+class EntitySearch extends KindControl {
+  static kinds = {
+    packages:     { stateKey: 'packagesSearchQuery',     label: 'Filter packages' },
+    repositories: { stateKey: 'repositoriesSearchQuery', label: 'Filter repositories' },
   }
 
-  createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    // No default: a missing kind warns (kindConfig) rather than silently
-    // routing to one.
-    this.kind = ''
-  }
-
-  render() {
-    const config = kindConfig('entity-search', KIND, this.kind)
-    if (!config) return nothing
+  draw({ stateKey, label }) {
     return html`<input
       type="search"
       class="packages-search"
-      placeholder=${`${config.label}…`}
-      aria-label=${config.label}
-      .value=${live(state[config.stateKey])}
+      placeholder=${`${label}…`}
+      aria-label=${label}
+      .value=${live(state[stateKey])}
       @input=${this._onInput}
     >`
   }
 
-  _onInput = (e) => { emit(this, 'search-input', { kind: this.kind, value: e.target.value }) }
+  _onInput = (e) => { this.emit('search-input', { kind: this.kind, value: e.target.value }) }
 }
 
 customElements.define('entity-search', EntitySearch)

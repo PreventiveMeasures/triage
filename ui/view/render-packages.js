@@ -129,7 +129,7 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
       <div class="packages-toolbar">
         <entity-search kind=${many}></entity-search>
         <entity-sort kind=${many}></entity-sort>
-        <triage-selector variant="packages" .counts=${triageCounts} .states=${TRIAGE_STATES}></triage-selector>
+        <triage-selector .counts=${triageCounts}></triage-selector>
       </div>
     </header>
     ${filtered.length === 0

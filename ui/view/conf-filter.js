@@ -12,6 +12,8 @@ class ConfFilter extends ToolbarControl {
     rangeDisabled: { type: Boolean, attribute: 'range-disabled' },
     revalidateOptions: { attribute: false },
     hasPartial: { type: Boolean, attribute: 'has-partial' },
+    // The range under a held thumb: state takes it on release.
+    _dragged: { state: true },
   }
 
   constructor() {
@@ -19,11 +21,13 @@ class ConfFilter extends ToolbarControl {
     this.rangeDisabled = false
     this.revalidateOptions = []
     this.hasPartial = false
+    this._dragged = null
   }
 
   render() {
     const low = state.filterConfMin
     const high = state.filterConfMax
+    const shown = this._dragged ?? { low, high }
     const outcomes = this.revalidateOptions ?? []
     const disabled = this.rangeDisabled
     // With no dropdown, a stale outcome must not blank the range that is the whole control.
@@ -39,14 +43,10 @@ class ConfFilter extends ToolbarControl {
           low=${low}
           high=${high}
           aria-label="Confidence range"
+          @range-input=${(e) => { this._dragged = e.detail }}
+          @range-change=${() => { this._dragged = null }}
         ></range-slider>
-        <conf-range-mirror
-          id="conf-range-vals"
-          class="conf-vals"
-          for="conf-range"
-          .low=${low}
-          .high=${high}
-        ></conf-range-mirror>
+        <span class="conf-vals"><span>${shown.low}</span><span class="dash">–</span><span>${shown.high}</span></span>
       </span>
       ${outcomes.length > 0
         ? html`<revalidate-filter

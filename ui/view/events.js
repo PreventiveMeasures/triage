@@ -766,11 +766,6 @@ const REPORT_CLICKS = [
     if (next === 'dependencies') graph2.dependencyPackagesView = false
     rebuildGraph('selected', 'solo', 'focusedPkg')
   }],
-  [deep('.graph2-triage-selector [data-triage-show]'), (el) => {
-    const next = el.dataset.triageShow
-    state.shownTriage = state.shownTriage === next ? null : next
-    rebuildGraph('selected')
-  }],
   [deep('[data-g2-focus-pkg]'), (el) => {
     graph2.focusedPkg = el.dataset.g2FocusPkg
     rebuildGraph()
@@ -904,11 +899,11 @@ const REPORT_CLICKS = [
     saveTriage()
     renderPreservingTableScroll()
   }],
-  [near('[data-triage-show]'), (el) => {
-    if (el.closest('.graph2-triage-selector')) return false
+  [deep('[data-triage-show]'), (el) => {
     const next = el.dataset.triageShow
     state.shownTriage = state.shownTriage === next ? null : next
-    render()
+    if (el.closest('.graph2-topbar')) rebuildGraph('selected')
+    else render()
   }],
   [near('[data-table-deselect]'), () => {
     state.tableSelectedGid = null
@@ -1623,8 +1618,8 @@ report.addEventListener('sort-change', (e) => {
   render()
 })
 
-// The confidence slider commits on release; `<conf-range-mirror>` follows
-// the drag itself, so the toolbar doesn't re-render per tick.
+// The confidence slider commits on release; `<conf-filter>` follows the drag
+// itself, so the page doesn't re-render per tick.
 report.addEventListener('range-change', (e) => {
   if (e.target.id !== 'conf-range') return
   state.filterConfMin = e.detail.low
