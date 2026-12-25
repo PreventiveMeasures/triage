@@ -4,7 +4,7 @@
 import { computeFileHash } from '@preventive/report'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleRenameDiff, fetchBundleRenameDiffs, fetchNpmRenameDiff, fetchNpmRenameDiffs } from './client-managed.js'
-import { aborted, evict, failureOf, later, limiter, retryWait, retryable, teller, touch } from './server-asks.js'
+import { droppedAborted, evict, failureOf, later, limiter, retryWait, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 const KEPT_COMPARISONS = 2
@@ -22,23 +22,22 @@ export const renameDiffable = (base, other) => !!(base?.managedId && other?.mana
   || (!!base?.npm && !!other?.npm && !base.npmPatch && !other.npmPatch && base.npm.name === other.npm.name)
 
 // Comparisons by both sides' integrity: `diffs` by both paths, each loading, ready (with
-// `copies`, the hashes it was worked out from, and `settings`, as a view reads it with
-// whitespace shown and hidden) or an error; `rest` the failure of pairs the request lacked.
+// `copies`, the hashes it was worked out from) or an error; `rest` the failure of pairs the
+// request lacked.
 const comparisons = new Map()
 
 // An answer as a diff kept: null where misshapen or of other files than `hash` and `otherHash`.
 function readAnswer(answer, hash, otherHash) {
-  const { before, reason, reads, assumed, prettyHash, otherPrettyHash, ignoringWhitespace } = answer ?? {}
-  const sets = [answer, ignoringWhitespace].map(set => (Array.isArray(set?.blocks) && Array.isArray(set.marks) ? { blocks: set.blocks, marks: set.marks } : null))
+  const { before, blocks, marks, reason, reads, assumed, prettyHash, otherPrettyHash } = answer ?? {}
   const strings = list => Array.isArray(list) && list.every(item => typeof item === 'string')
   if (!(answer?.hash === hash && answer.otherHash === otherHash && typeof before === 'string' && (reason == null || typeof reason === 'string')
-    && strings(reads) && strings(assumed) && sets.every(Boolean)
+    && strings(reads) && strings(assumed) && Array.isArray(blocks) && Array.isArray(marks)
     && typeof prettyHash === 'string' && typeof otherPrettyHash === 'string')) return null
-  const settings = sets.map(set => ({ status: 'ready', before, ...set, reason: reason ?? null, reads, assumed }))
-  return { status: 'ready', before, reason: reason ?? null, reads, assumed, copies: [prettyHash, otherPrettyHash], settings }
+  return { status: 'ready', before, blocks, marks, reason: reason ?? null, reads, assumed, copies: [prettyHash, otherPrettyHash] }
 }
 
-const fileHash = (details, path, text) => details.fileHashes?.get(path) ?? computeFileHash(text)
+// A file's hash as its bundle records it, else as worked out here.
+export const fileHash = (details, path, text) => details.fileHashes?.get(path) ?? computeFileHash(text)
 
 // A failure that may pass (the server busy, a timeout): due again after a wait growing with
 // `tries`, the view repainted then.
@@ -73,10 +72,7 @@ async function loadComparison(key, comparison, base, other, scope) {
     await (base.npm ? fetchNpmRenameDiffs(base.npm.name, base.npm.version, other.npm.version, line)
       : fetchBundleRenameDiffs(base.managedId, other.managedId, line, { scope }))
   } catch (err) {
-    if (aborted(err)) {
-      if (comparisons.get(key) === comparison) comparisons.delete(key)
-      return
-    }
+    if (droppedAborted(err, comparisons, key, comparison)) return
     rest = failureOf(err)
   }
   Object.assign(comparison, { ended: true, rest })
@@ -96,10 +92,7 @@ async function load(comparison, pair, asked, base, basePath, before, other, path
     next = readAnswer(answer, hash, otherHash) ?? { status: 'error', message: MISMATCH, retry: true }
     next.tries = asked.tries
   } catch (err) {
-    if (aborted(err)) {
-      if (comparison.diffs.get(pair) === asked) comparison.diffs.delete(pair)
-      return
-    }
+    if (droppedAborted(err, comparison.diffs, pair, asked)) return
     next = failureOf(err)
   }
   if (comparison.diffs.get(pair) !== asked) return
@@ -111,7 +104,7 @@ async function load(comparison, pair, asked, base, basePath, before, other, path
 // A file's diff with renamed names hidden, `notify` called once it comes; asked alone where
 // its comparison's came without it, or while they come (`alone`). Taken only where worked
 // out from the copies the view draws (`drawn`, their hashes); a text not its side's has none.
-export function renameDiff(base, basePath, before, other, path, after, ignoreWhitespace, notify, drawn, alone = false, scope = '') {
+export function renameDiff(base, basePath, before, other, path, after, notify, drawn, alone = false, scope = '') {
   const key = `${base.integrity}\0${other.integrity}\0${scope}`
   // One whose request failed for a reason that may have passed is asked again once due.
   const comparison = touch(comparisons, key, KEPT_COMPARISONS, ended => ended.ended, was => {
@@ -130,7 +123,7 @@ export function renameDiff(base, basePath, before, other, path, after, ignoreWhi
   if (diff?.status === 'ready') {
     if (diff.copies[0] === drawn?.[0] && diff.copies[1] === drawn?.[1]) {
       diff.tries = 0
-      return diff.settings[Number(ignoreWhitespace)]
+      return diff
     }
     diff = due(comparison, { status: 'error', message: MISMATCH, retry: true }, diff.tries)
     comparison.diffs.set(pair, diff)

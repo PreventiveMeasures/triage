@@ -2,9 +2,13 @@
 // (dialogs/repository-item-dialog.js) draw alike: states, reviews and checks
 // by GitHub's icons, the agents' marks, and where a session opens.
 import { html, nothing, svg } from 'lit'
+import { grouped } from './count.js'
 import { providerIcon } from './provider-icons.js'
 
 export const icon = body => html`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${body}</svg>`
+// A list's or a line's details' toggle: its chevron turned while `open`.
+export const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
+export const disclosureButton = (open, toggle, label, className = 'team-deps-more') => html`<button type="button" class="${className}" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}${label}</button>`
 const ring = svg`<circle cx="8" cy="8" r="6.25"/>`
 const pull = svg`<circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><path d="M4.5 5.1v5.8"/><circle cx="11.5" cy="12.5" r="1.6"/>`
 export const STATE_ICONS = {
@@ -38,6 +42,9 @@ export const BRANCH_ICON = icon(svg`<circle cx="4" cy="3" r="1.5"/><circle cx="4
 export const COMMIT_ICON = icon(svg`<circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/>`)
 // A package, as a box, for the packages a pull request's lockfiles add.
 export const PACKAGE_ICON = icon(svg`<path d="M8 1.75 2.25 4.5v7L8 14.25l5.75-2.75v-7z"/><path d="M2.25 4.5 8 7.25l5.75-2.75M8 7.25v7"/>`)
+
+export const changedLines = ({ additions, deletions }) =>
+  html`<span class="is-added">+${grouped(additions)}</span> <span class="is-deleted">−${grouped(deletions)}</span>`
 
 // An issue's or pull request's state (`kind` 'issues' or 'pulls'), as its
 // icon and stripe show it, and as its icon is named.

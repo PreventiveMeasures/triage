@@ -1,5 +1,5 @@
 import { getItem, mutate, onAfterHydrate } from './secure-storage.js'
-import { listWorkspaces } from './workspaces.js'
+import { listWorkspaces, workspaceById } from './workspaces.js'
 import { onReportMembershipChanged, onWorkspaceDeleted } from './workspace-listeners.js'
 import { onFileMutated } from './storage.js'
 import { isLinkedFindingsIndexReady, linkFiles, subscribeToLinkedFindings } from './linked-findings-index.js'
@@ -102,7 +102,7 @@ export async function cacheWorkspaceAppMetadata(workspace, metadata, token) {
     if (token.epoch !== epoch || token.revision !== cache.revision) return
     if (!workspaceUnchanged(cache, workspace, token)) return
     if (!linksMatch(cache)) return
-    const current = listWorkspaces().find((w) => w.id === workspace.id)
+    const current = workspaceById(workspace.id)
     if (!current || membership(current) !== membership(workspace)) return
     cache.entries[workspace.id] = { ...metadata, reports: membership(workspace) }
     stored = true

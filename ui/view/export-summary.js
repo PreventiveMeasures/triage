@@ -2,7 +2,7 @@
 // dialog and the markdown header alike: the shown triage bucket's findings,
 // counted in groups over the merged set, as the toolbar's "X of Y" is.
 import { state } from '#client/index.js'
-import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFilters, clearFilterOverride, cloneFilterFields, setFilterOverride } from './filters.js'
+import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFilters, cloneFilterFields, withFilterOverride } from './filters.js'
 import { SEVERITIES, revalidateFilterKinds, revalidateFilterOption } from './format.js'
 import { getMergedGroups, groupState } from './group.js'
 import { COLOR_LABELS, SEVERITY_LABELS, TRIAGE_LABELS } from '@preventive/report'
@@ -105,13 +105,7 @@ export function exportBucketLabel() {
 export function exportSelectionSummary(mode, fields = cloneFilterFields()) {
   const bucket = exportBucketGroups()
   const total = bucket.length
-  setFilterOverride(fields)
-  let included
-  try {
-    included = applyFilters(bucket).length
-  } finally {
-    clearFilterOverride()
-  }
+  const included = withFilterOverride(fields, () => applyFilters(bucket).length)
   return {
     included,
     total,

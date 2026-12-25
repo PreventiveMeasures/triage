@@ -1,4 +1,5 @@
 import { bundleFileByteLength, bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { keep } from './kept-entries.js'
 
 // The base path a changed file, or its entry, was renamed or copied from.
 export const pairedFrom = row => row.renamedFrom ?? row.copiedFrom
@@ -35,12 +36,8 @@ export function fileContents(base, other, path, { kind, basePath = path }) {
 // same comparison, so a view handed it again draws as it was.
 const rowsOf = new WeakMap()
 const NO_ROWS = Object.freeze([])
-export function resolutionRows(resolutions) {
-  if (!resolutions) return NO_ROWS
-  let rows = rowsOf.get(resolutions)
-  if (!rows) rowsOf.set(resolutions, rows = [...resolutions.onlyBase, ...resolutions.onlyOther, ...resolutions.changed])
-  return rows
-}
+export const resolutionRows = resolutions => resolutions
+  ? keep(rowsOf, resolutions, () => [...resolutions.onlyBase, ...resolutions.onlyOther, ...resolutions.changed]) : NO_ROWS
 
 // How a row of resolutionRows differs: recorded by the open one alone
 // (`added`), by the one it is compared with alone (`removed`), or `repointed`.

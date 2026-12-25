@@ -49,14 +49,6 @@
   border-bottom: 1px solid var(--graph-divider);
 }
 
-/* As `.toolbar-row`, which these rows also carry. */
-.graph2-topbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .75rem;
-}
-
 .graph2-topbar .g2-spacer { flex: 1; }
 
 /* Bundle graph first row: the controls wrap among themselves, fullscreen
@@ -334,14 +326,7 @@
   height: 28px;
   display: grid;
   place-items: center;
-  background: var(--surface);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  color: var(--accent);
-  box-shadow: var(--shadow-glass);
 
-  &:hover { border-color: var(--accent); background: var(--surface-active); }
   & svg { display: block; }
 }
 
@@ -350,23 +335,26 @@
   align-items: center;
   gap: 4px;
   padding: 6px 11px;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  align-self: flex-start;
+}
+
+.g2-focus-pkg-btn, .g2-back-btn {
   background: var(--surface);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 6px);
   color: var(--accent);
-  font-family: inherit;
   box-shadow: var(--shadow-glass);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  align-self: flex-start;
 
   &:hover { border-color: var(--accent); background: var(--surface-active); }
 }
 
 /* ── Tooltip ────────────────────────────────────────────────── */
-/* Placed (and flipped at the stage edges) by canvas.js showTooltip; a
+/* Placed (and flipped at the stage edges) by canvas.js drawTooltip; a
    transform here would offset its left/top. */
 .g2-tooltip {
   position: absolute;

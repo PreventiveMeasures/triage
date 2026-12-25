@@ -15,7 +15,8 @@ import { pkgLabel } from '../../common/bundle-pkg-of.js'
 import { buildBundleDetails, takeHandedOffBundle } from './bundle-load.js'
 import { bundleComparisonCandidates } from './bundle-comparison-candidates.js'
 import { bundleComparison } from './bundle-comparison.js'
-import { renameTemplate, rootTemplate, withoutPrefix } from './bundle-compare-rename.js'
+import { renameTemplate, rootTemplate } from './bundle-compare-rename.js'
+import { withoutPrefix } from './bundle-source-tree.js'
 import { pairedFrom } from './bundle-compare-files.js'
 import { bundleCompareScopes } from '../../common/bundle-compare-inputs.js'
 import './bundle-selector.js'
@@ -26,6 +27,8 @@ import { byFlags } from './file-flags.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { compareModeOf } from '../../common/managed/routes.js'
 import { emit } from './emit.js'
+import { orderButtons } from './bundle-overview-column.js'
+import { toggled } from './toggled.js'
 
 // Each import-resolutions table's rendered rows, so a pathological compare
 // stamps out no tens of thousands of nodes; the counts stay exact.
@@ -325,10 +328,8 @@ class BundleCompare extends LitElement {
 
   // Name | Size (| Flags) order for one group, kept per kind in `field`; `sort` the one it is in.
   _sortActions(field, kind, label, flagged = false, sort = this[field][kind]) {
-    return html`<span class="bundles-overview-sort" role="group" aria-label=${`${kind} ${label} order`}>
-      ${[['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []].map(([value, text]) => html`<button type="button" aria-pressed=${String(sort === value)}
-        @click=${() => { this[field] = { ...this[field], [kind]: value } }}>${text}</button>`)}
-    </span>`
+    return orderButtons(`${kind} ${label} order`, [['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []], sort,
+      value => { this[field] = { ...this[field], [kind]: value } })
   }
 
   // Size order is the largest first, name order breaking ties; Flags order is offered
@@ -398,20 +399,13 @@ class BundleCompare extends LitElement {
       : html`<div class="bundle-compare-row">${cells(r)}</div>`}</li>`, nothing, { fill: true, lanes, style: rangeChars > 0 ? { '--compare-version-width': `${rangeChars}ch` } : {} })
   }
 
-  _renderDependencies(rows, baseName, otherName, lanes) {
+  // Packages, each once, from its files' sizes and the versions each bundle records; or in
+  // their place, a source's `dependencies`.
+  _renderPackages(rows, baseName, otherName, lanes = LANES, dependencies = false) {
     if (lanes.length === 0) return nothing
     return html`<section class="bundle-compare-section">
-      <h3 class="bundle-compare-section-head">Dependencies</h3>
-      ${this._cols(lanes, (...group) => this._depGroup(...group), rows, baseName, otherName, 'dependencies')}
-    </section>`
-  }
-
-  // Packages: each package once, from its files' sizes and the versions each bundle records.
-  _renderPackages(rows, baseName, otherName, lanes = LANES) {
-    if (rows.removed.length === 0 && rows.added.length === 0 && rows.changed.length === 0) return nothing
-    return html`<section class="bundle-compare-section">
-      <h3 class="bundle-compare-section-head">Packages</h3>
-      ${this._cols(lanes, (...group) => this._pkgGroup(...group), rows, baseName, otherName, 'packages')}
+      <h3 class="bundle-compare-section-head">${dependencies ? 'Dependencies' : 'Packages'}</h3>
+      ${this._cols(lanes, (...group) => dependencies ? this._depGroup(...group) : this._pkgGroup(...group), rows, baseName, otherName, dependencies ? 'dependencies' : 'packages')}
     </section>`
   }
 
@@ -437,11 +431,7 @@ class BundleCompare extends LitElement {
   }
 
   _setSection(id, open) {
-    if (open === this._openSections.has(id)) return
-    const sections = new Set(this._openSections)
-    if (open) sections.add(id)
-    else sections.delete(id)
-    this._openSections = sections
+    if (open !== this._openSections.has(id)) this._openSections = toggled(this._openSections, id)
   }
 
   // Import resolutions as tables; Conditions drops out where every row reads `*`.
@@ -593,14 +583,14 @@ class BundleCompare extends LitElement {
     // Files line up under Packages (or a source's own dependencies) while
     // that has a lane for each kind Files lists; else each lays out its own.
     const dependencies = this.source?.dependencies?.(this._otherDetails, this.details) ?? null
-    const packageLanes = LANES.filter(kind => (dependencies ?? diff.packageRows)[kind].length > 0)
+    const packages = dependencies ?? diff.packageRows
+    const packageLanes = LANES.filter(kind => packages[kind].length > 0)
     const fileKinds = listsFiles ? LANES.filter(kind => files[kind].length > 0) : []
     const fileLanes = fileKinds.every(kind => packageLanes.includes(kind)) ? packageLanes : fileKinds
     // Over the files, a source's warning on those the open one adds or changes.
     const warning = listsFiles ? this.source?.files?.warning?.(this.details, [...files.added, ...files.changed].map(r => r.path)) : nothing
     return html`
-      ${dependencies ? this._renderDependencies(dependencies, baseName, otherName, packageLanes)
-        : this._renderPackages(diff.packageRows, baseName, otherName, packageLanes)}
+      ${this._renderPackages(packages, baseName, otherName, packageLanes, Boolean(dependencies))}
       ${warning ?? nothing}
       ${diff.totals.identical
         ? diff.resolutions.totalChanges > 0

@@ -5,11 +5,12 @@ import { LitElement, unsafeCSS } from 'lit'
 import { makeStackedModalError } from '../dom.js'
 import { hasOpenModal } from '../open-modal.js'
 import { installShadowTooltipListener } from '../tooltip.js'
+import severityCSS from '../../styles/severity.css'
 import dialogBaseCSS from './dialog-base.css'
 
 export class AppDialog extends LitElement {
   // Subclasses extend it: `static styles = [...AppDialog.styles, unsafeCSS(css)]`.
-  static styles = [unsafeCSS(dialogBaseCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(dialogBaseCSS)]
 
   // Fields holding a secret (a password, a key, bytes to decrypt), with the
   // empty value each is reset to on every way out, shown or not.

@@ -17,8 +17,6 @@ export const STALE_TRIES = 6
 // How long since an answer was read is worth telling, while a later one is.
 const STALE_TOLD_MS = 60 * 60_000
 
-export const number = value => value.toLocaleString('en-US')
-
 // The session, and its role, a read is kept for.
 export const sessionOf = () => state.managedSession ? `${state.managedSession.id}\0${state.managedSession.role}` : null
 

@@ -15,16 +15,10 @@ import './mode-selector.js'
 import './schedules.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
+import { SWITCH_STYLES } from './switch-styles.js'
 import { codeScanFiles, formatBytes, sourceMetrics, sourceStats } from './metrics.js'
 import '../view/bundle-scope-selector.js'
-
-// `set` with `key` (`on`) or without it.
-const toggled = (set, key, on) => {
-  const next = new Set(set)
-  if (on) next.add(key)
-  else next.delete(key)
-  return next
-}
+import { toggled } from '../view/toggled.js'
 
 const SCAN_MODE_ICONS = {
   code: appMarkup(CODE_ICON_SVG),
@@ -58,7 +52,7 @@ export class ScanPage extends LitElement {
     _notice: { state: true },
   }
 
-  static styles = [SCAN_PAGE_STYLES, ROW_ACTION_STYLES]
+  static styles = [SWITCH_STYLES, SCAN_PAGE_STYLES, ROW_ACTION_STYLES]
 
   constructor() {
     super()
@@ -160,9 +154,8 @@ export class ScanPage extends LitElement {
 
   get _scopeFiles() {
     const reason = this._reasonData
-    const modules = reason?.fileModules
     const paths = reason?.filePaths ? new Set(reason.filePaths) : null
-    return (this._bundle?.files ?? []).filter((file) => (modules == null || modules.includes(file.module)) && (paths == null || paths.has(file.path))).toSorted((a, b) => b.bytes - a.bytes)
+    return (this._bundle?.files ?? []).filter((file) => paths == null || paths.has(file.path)).toSorted((a, b) => b.bytes - a.bytes)
   }
 
   get _files() { return codeScanFiles(this._scopeFiles) }
@@ -316,7 +309,7 @@ export class ScanPage extends LitElement {
 
   _toggleFile(file, included) { this._excluded = toggled(this._excluded, file.path, !included) }
 
-  _toggleModule(module) { this._excludedModules = toggled(this._excludedModules, module, !this._excludedModules.has(module)) }
+  _toggleModule(module) { this._excludedModules = toggled(this._excludedModules, module) }
 
   _setOption(key, value) {
     if (this._options[key] === value) return

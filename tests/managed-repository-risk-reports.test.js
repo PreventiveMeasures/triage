@@ -280,13 +280,13 @@ test('an advisory its verdicts cross out wherever it is used is hidden once the 
   page._readReports()
   let text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'shown till the reports are read')
-  assert.doesNotMatch(text, /risk-switch/u)
+  assert.doesNotMatch(text, /class="switch"/u)
   while (!page._reports.proofs) await setImmediate()
   text = templateText(page.render())
   assert.equal(rowOf(text, 'lodash'), '')
   assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: shown')
   assert.match(text, /<span class="result-count">1 of 2 advisories<\/span>/u)
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Dismissed<span class="n">1<\/span><\/label>/u)
+  assert.match(text, /<label class="switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Dismissed<span class="n">1<\/span><\/label>/u)
   page._showCrossed = true
   text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
@@ -294,7 +294,7 @@ test('an advisory its verdicts cross out wherever it is used is hidden once the 
   page._kind = 'production'
   text = templateText(page.render())
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
-  assert.match(text, /<label class="risk-switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
+  assert.match(text, /<label class="switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
 })
 
 test('an advisory is of denial of service alone where a finding or dependencies row on it where it is used says, any saying not overruling, else as the advisory says', () => {
@@ -331,7 +331,7 @@ test('the DoS switch, on, shows advisories of denial of service alone, tagged by
   page._changed()
   const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
   let text = templateText(page.render())
-  assert.match(text, /<label class="risk-switch"><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">2<\/span><\/label>/u)
+  assert.match(text, /<label class="switch"><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">2<\/span><\/label>/u)
   assert.match(rowOf(text, 'lodash'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as a report on it says>DoS<\/span><\/td>/u)
   assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u)
   assert.doesNotMatch(rowOf(text, 'qs'), /risk-dos/u, 'a row saying not overrules its finding')

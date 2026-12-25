@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { defaultScanModels } from '../ui/scan/default-models.js'
+import { defaultScanModels } from '../common/default-scan-models.ts'
 import { modelColumns, modelRows, modelSections } from '../ui/view/scan-model-layout.js'
 import { modelDeveloper, modelName } from '../ui/view/scan-models.js'
 

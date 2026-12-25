@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
 import { state } from '../client/state.ts'
-import { templates } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 
 const invalidations = [], paints = []
 mock.module('../ui/view/render.js', { namedExports: { render: () => paints.push(state.managedIssues.get('finding')) } })
@@ -12,10 +12,10 @@ mock.module('../ui/view/managed-pull-requests.js', { namedExports: { invalidateM
 mock.module('../ui/client-managed.js', { namedExports: { openManagedIssueDialog: props => props } })
 // Exercise the actual lazy proxy; the browser resolves this import to the
 // emitted managed chunk rather than to the proxy's source file.
-const proxyUrl = new URL('../ui/view/client-managed.js', import.meta.url).href
+const entryUrl = new URL('../ui/view/lazy-entry.js', import.meta.url).href
 const chunkUrl = new URL('../ui/client-managed.js', import.meta.url).href
 registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(specifier === './client-managed.js' && context.parentURL === proxyUrl ? chunkUrl : specifier, context)
+  return nextResolve(specifier === './client-managed.js' && context.parentURL === entryUrl ? chunkUrl : specifier, context)
 } })
 const { openManagedIssueDialog } = await import('../ui/view/client-managed.js')
 const { findingCardInnerTemplate } = await import('../ui/view/render-finding.js')
@@ -38,9 +38,9 @@ test('creating an issue repaints the saved issue immediately without waiting for
   dialog.onCreated(url)
   assert.deepEqual(paints, [{ url, autoFix: null, duplicateOf: null }])
   assert.deepEqual(invalidations, ['team'])
-  const card = templates(findingCardInnerTemplate([finding]))
-  assert.equal(card.some(item => item.strings[0].includes('class="mark-issue"')), false)
-  assert.ok(card.some(item => item.strings.join('').includes('Issue:') && item.values.includes(url)))
+  const inner = findingCardInnerTemplate([finding])
+  assert.equal(templates(inner).some(item => item.strings[0].includes('class="mark-issue"')), false)
+  assert.ok(templateText(inner).includes(`Issue:</span> <managed-fix-link .url=${url}>`))
 })
 
 test('an unchanged existing issue keeps its automatic Fix and does not repaint', async () => {

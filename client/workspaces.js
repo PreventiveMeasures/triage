@@ -109,6 +109,8 @@ export function listWorkspaces() {
   return list
 }
 
+export const workspaceById = (id) => listWorkspaces().find((w) => w.id === id)
+
 // Keeps one pasted name from blowing the localStorage quota.
 const MAX_WORKSPACE_NAME_LEN = 200
 

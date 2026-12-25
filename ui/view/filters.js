@@ -135,12 +135,20 @@ export function cloneFilterFields() {
 }
 
 // While set, the predicates read `filter*` values from here instead of
-// `state`. Sticky rather than a callback scope: print holds it across a
+// `state`. Set and cleared by hand by print alone, which holds it across a
 // render and the browser's print dialog.
 let filterOverride = null
 
 export function setFilterOverride(fields) { filterOverride = fields }
 export function clearFilterOverride() { filterOverride = null }
+export function withFilterOverride(fields, fn) {
+  setFilterOverride(fields)
+  try {
+    return fn()
+  } finally {
+    clearFilterOverride()
+  }
+}
 
 // Read once per predicate call, so a pass can't mix two selections.
 export function activeFilters() {
@@ -440,16 +448,19 @@ const SORTERS = {
 }
 const PRIORITY_SORTS = { 'priority-desc': 'desc', 'priority-asc': 'asc' }
 
+// The sort key is resolved once per group, not per comparison: primaryTab
+// re-sorts a multi-tab group's tabs on every call.
+const sortedBy = (groups, key, cmp) => groups.map((g) => ({ p: key(g), g })).toSorted(cmp).map((x) => x.g)
+export const sortByPrimary = (groups, cmp) => sortedBy(groups, primaryTab, (a, b) => cmp(a.p, b.p))
+
 // An unrecognised `state.sortBy` ('file' is grouped elsewhere) keeps
-// insertion order. The sort key is resolved once per group, not per
-// comparison (primaryTab re-sorts a group's tabs).
+// insertion order.
 export function applySorting(groups) {
-  const sortedBy = (key, cmp) => groups.map((g) => ({ p: key(g), g })).toSorted(cmp).map((x) => x.g)
   const dir = Object.hasOwn(PRIORITY_SORTS, state.sortBy) ? PRIORITY_SORTS[state.sortBy] : null
   if (dir) {
     // Valueless rows last.
     const missing = dir === 'desc' ? -1 : 11
-    return sortedBy(priorityForGroup, (a, b) => {
+    return sortedBy(groups, priorityForGroup, (a, b) => {
       const va = a.p ?? missing
       const vb = b.p ?? missing
       return (dir === 'desc' ? vb - va : va - vb)
@@ -457,6 +468,5 @@ export function applySorting(groups) {
     })
   }
   const cmp = SORTERS[state.sortBy]
-  if (!cmp) return [...groups]
-  return sortedBy(primaryTab, (a, b) => cmp(a.p, b.p))
+  return cmp ? sortByPrimary(groups, cmp) : [...groups]
 }

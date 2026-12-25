@@ -10,10 +10,7 @@ import { FILE_ICONS, REPORT_LOGOS, displayName, groupOf } from './file-display.j
 import { displayFindingId, shortFindingId } from './format.js'
 import { groupLinkedReportRows } from './linked-report-rows.js'
 import { TRIAGE_LABELS } from '@preventive/report'
-
-function count(n, singular, plural) {
-  return `${n} ${n === 1 ? singular : plural}`
-}
+import { plainPlural } from './count.js'
 
 function statusTemplate(member, reports) {
   const triage = sharedFindingTriage(member, state.triage.get(member.id))
@@ -67,7 +64,7 @@ function reportRowTemplate(row, linked) {
   }
   return html`<li class="links-report-row">
     <div class="links-report-row-head">
-      <span class="links-row-count">${count(row.members.length, 'finding', 'findings')} in row</span>
+      <span class="links-row-count">${plainPlural(row.members.length, 'finding')} in row</span>
       ${reportChipsTemplate(reports)}
     </div>
     <ul class="links-row-members">${row.members.map((f) => memberTemplate(f, reports, linked.has(f.id)))}</ul>
@@ -80,7 +77,7 @@ function linkGroupTemplate(group, index) {
   return html`<li class="links-group">
     <div class="links-group-head">
       <span class="links-group-index">Link ${index + 1}</span>
-      <span class="links-group-count">${count(group.length, 'finding', 'findings')}</span>
+      <span class="links-group-count">${plainPlural(group.length, 'finding')}</span>
     </div>
     <ul class="links-group-rows">${repeat(rows, (row) => row.key, (row) => reportRowTemplate(row, linked))}</ul>
     ${missing.length > 0 ? html`<div class="links-unlocated">
@@ -111,17 +108,17 @@ export function renderLinksView(badge = nothing) {
         <h1>Links${badge}</h1>
         <div class="meta-row">
           <span class="links-file-name" data-tooltip-truncated data-tooltip=${name}>${appMarkup(FILE_ICONS[groupOf(name)] ?? FILE_ICONS.default)}${displayName(name)}</span>
-          <span>${count(groups.length, 'link', 'links')}</span>
-          <span>${count(linkedIds.size, 'finding', 'findings')}</span>
-          ${holders.size > 0 ? html`<span>found in ${count(holders.size, 'report', 'reports')}</span>` : nothing}
+          <span>${plainPlural(groups.length, 'link')}</span>
+          <span>${plainPlural(linkedIds.size, 'finding')}</span>
+          ${holders.size > 0 ? html`<span>found in ${plainPlural(holders.size, 'report')}</span>` : nothing}
         </div>
       </div>
     </header>
     ${located < linkedIds.size ? html`<p class="links-note">${
-      count(linkedIds.size - located, 'linked finding is', 'linked findings are')
+      plainPlural(linkedIds.size - located, 'linked finding is', 'linked findings are')
     } not in any report you hold. Import the reports they came from and this page fills in.</p>` : nothing}
     ${skipped > 0 ? html`<p class="links-note">${
-      count(skipped, 'entry', 'entries')
+      plainPlural(skipped, 'entry', 'entries')
     } in this file could not be linked — an id the app can't follow (a session-local number, or something that isn't an id at all).</p>` : nothing}
     ${groups.length === 0
       ? html`<p class="links-empty">This file declares no links: every entry in it named fewer than two findings this app can reach.</p>`

@@ -2,14 +2,9 @@
 // main view.js bundle. An unknown language resolves to null: plain text, no download.
 export { langForPath } from '../../common/code-language.js'
 import { utf8ByteLength } from '../../common/utf8.js'
+import { lazyEntry } from './lazy-entry.js'
 
-let loadPromise = null
-
-function loadPrism() {
-  // Through a variable, so esbuild can't resolve it into the main bundle.
-  const path = './prism.js'
-  return (loadPromise ??= import(path))
-}
+const prism = lazyEntry('./prism.js')
 
 // Sources over 1.5 MiB stay plain: Prism tokenizes on the main thread at about a second per
 // MiB, into markup several times the source's size. The length bounds the bytes from below.
@@ -55,7 +50,7 @@ export function langForTag(tag) {
 export async function highlight(code, lang, resolveString = null) {
   if (!lang || !highlightable(code)) return null
   try {
-    const mod = await loadPrism()
+    const mod = await prism.load()
     return mod.highlight(code, lang, resolveString)
   } catch {
     return null

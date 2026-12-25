@@ -4,7 +4,11 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { managedFetch } from '../../client/managed/request.js'
+import { emit } from '../view/emit.js'
+import { REMOVE_ICON } from '../view/lit-icons.js'
+import { toggled } from '../view/toggled.js'
 import { sourceFileIcon, sourceFolderIcon } from '../view/source-file-icon.js'
+import { installPageTooltips } from '../view/tooltip.js'
 import { commitIcon } from '../view/revision-select.js'
 import { defaultBundleConditions } from './bundle-conditions.js'
 import '../view/repository-selector.js'
@@ -53,7 +57,7 @@ function entryPointSuggestions(paths, selected, apply, label, name, limited = fa
 export class ManagedCreateBundle extends LitElement {
   static styles = [unsafeCSS(commonStyles), unsafeCSS(browserStyles), unsafeCSS(styles)]
   static properties = {
-    installTooltips: { attribute: false }, initialRepoId: { attribute: false }, createBundle: { attribute: false },
+    initialRepoId: { attribute: false }, createBundle: { attribute: false },
     _repos: { state: true }, _loadingRepos: { state: true }, _reposError: { state: true },
     _repoId: { state: true }, _refs: { state: true }, _refKind: { state: true }, _refName: { state: true },
     _path: { state: true }, _entries: { state: true }, _commit: { state: true },
@@ -80,11 +84,8 @@ export class ManagedCreateBundle extends LitElement {
     this.showDirectory(null)
   }
 
-  updated(changed) {
-    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
-  }
-
   firstUpdated() {
+    installPageTooltips(this.renderRoot)
     void this.loadRepositories()
   }
 
@@ -287,15 +288,9 @@ export class ManagedCreateBundle extends LitElement {
 
   toggleFile(path) {
     this._suggested.delete(path)
-    const next = new Set(this._selected)
-    if (next.has(path)) {
-      next.delete(path)
-      this._dismissedSuggestions.add(path)
-    } else {
-      next.add(path)
-      this._dismissedSuggestions.delete(path)
-    }
-    this._selected = next
+    if (this._selected.has(path)) this._dismissedSuggestions.add(path)
+    else this._dismissedSuggestions.delete(path)
+    this._selected = toggled(this._selected, path)
   }
 
   clearFiles() {
@@ -325,7 +320,7 @@ export class ManagedCreateBundle extends LitElement {
       if (!request.signal.aborted) {
         // Navigation replaces this form with the bundle as it opens it.
         this._opening = true
-        this.dispatchEvent(new CustomEvent('bundle-created', { detail: bundle, bubbles: true, composed: true }))
+        emit(this, 'bundle-created', bundle)
       }
     } catch (error) {
       if (!request.signal.aborted) this._buildError = error.message
@@ -338,7 +333,7 @@ export class ManagedCreateBundle extends LitElement {
     return html`<div class="source-fields">
         <div class="field"><span>Repository</span><repository-selector label="Repository" ?disabled=${this._loadingRepos} .options=${this._repos.map(item => ({ value: item.repoId, label: item.fullName }))} .value=${this._repoId} @repository-change=${event => this.selectRepository(event.detail.value)}></repository-selector></div>
         <revision-select .refs=${this._refs} .kind=${this._refKind} .name=${this._refName} ?disabled=${!repo || this._loadingRefs}
-          .installTooltips=${this.installTooltips} @revision-change=${this.revisionChanged}></revision-select>
+          @revision-change=${this.revisionChanged}></revision-select>
       </div>
       ${this._reposError ? html`<p class="message" role="alert">${this._reposError} <button type="button" class="text-action" @click=${() => this.loadRepositories()}>Retry</button></p>` : nothing}
       ${this._refsError ? html`<p class="message" role="status">${this._refsError} <button type="button" class="text-action" @click=${() => this.selectRepository(this._repoId)}>Retry</button></p>` : nothing}`
@@ -382,7 +377,7 @@ export class ManagedCreateBundle extends LitElement {
       ${entryPointSuggestions(this._packageEntryPoints, this._selected, select, html`Entry points declared in <code>package.json</code>`, 'Suggested entry points')}
       ${entryPointSuggestions(this._solidityEntryPoints, this._selected, select, 'Suggested Solidity sources', 'Suggested Solidity sources', this._soliditySuggestionsLimited)}
       <section class="entry-points" aria-label="Selected entry points"><div class="selection"><div class="selection-head"><h2>Entry points <span aria-live="polite">${this._selected.size}</span></h2>${this._selected.size > 0 ? html`<button type="button" class="btn clear-selection" @click=${this.clearFiles}>Clear all</button>` : nothing}</div>
-        ${this._selected.size > 0 ? html`<ul>${[...this._selected].map(path => html`<li>${sourceFileIcon(path)}<span data-tooltip-truncated data-tooltip=${path}>${path}</span><button type="button" aria-label=${`Remove ${path}`} @click=${() => this.toggleFile(path)}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></li>`)}</ul>` : html`<p class="note ui-hint">Select files above. You can choose entry points from multiple directories.</p>`}
+        ${this._selected.size > 0 ? html`<ul>${[...this._selected].map(path => html`<li>${sourceFileIcon(path)}<span data-tooltip-truncated data-tooltip=${path}>${path}</span><button type="button" class="icon-btn chip-remove" aria-label=${`Remove ${path}`} @click=${() => this.toggleFile(path)}>${REMOVE_ICON}</button></li>`)}</ul>` : html`<p class="note ui-hint">Select files above. You can choose entry points from multiple directories.</p>`}
         ${config === undefined ? html`<p class="note error" role="alert">Entry points listed in a <code>stasis.config.json</code> are built with its options, alone. Select only those it lists, or only other files.</p>` : nothing}
         </div>
       </section>

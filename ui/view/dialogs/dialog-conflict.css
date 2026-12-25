@@ -1,5 +1,5 @@
 /* `<triage-conflict-dialog>`: the per-property triage conflict resolver,
-   over dialog-base.css and dialog-severity.css. Wide for three columns. */
+   over dialog-base.css, dialog-severity.css and dialog-finding.css. Wide for three columns. */
 dialog { max-width: 720px; width: min(94vw, 720px); }
 
 header h3 { margin: 0 0 .25rem; }
@@ -35,17 +35,6 @@ header p {
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
   padding: .55rem .7rem .6rem;
   background: rgb(from var(--text) r g b / .02);
-}
-.card-head {
-  display: flex; align-items: center; gap: .5rem;
-  flex-wrap: wrap;
-  margin-bottom: .35rem;
-}
-.loc {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: .76rem; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  min-width: 0; flex: 1;
 }
 .id {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

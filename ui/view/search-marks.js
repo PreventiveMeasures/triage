@@ -18,6 +18,13 @@ export function railHitText(text, ranges) {
   return html`${clip.clipped ? html`<span class="bundle-search-clip">…</span>` : nothing}${renderSearchMarks(clip.text, clip.ranges)}`
 }
 
+// The Code rail's results in a mode other than its tree, or why there are none.
+export const railEmpty = text => html`<div class="bundle-code-search-empty">${text}</div>`
+export const railResults = (summary, results, className = '') => html`<div class="bundle-code-search-results${className}">
+    <div class="bundle-code-search-summary">${summary}</div>
+    ${results}
+  </div>`
+
 // Cut `text` to `max` chars starting at `from`, shifting the match
 // ranges into the slice (spans cut by an edge are clamped, spans
 // outside it dropped). `clipped` reports a cut head.

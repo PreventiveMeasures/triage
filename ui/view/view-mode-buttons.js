@@ -1,13 +1,11 @@
 // `<view-mode-buttons>`: the toolbar's View chooser, a button per mode whose
 // glyph previews its layout, in the triage workflow's order. A click emits
 // `view-mode-change`.
-import { classMap } from 'lit/directives/class-map.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { ensureHostAria } from './host-aria.js'
+import { ToolbarControl, pressButton } from './toolbar-control.js'
 import { appMarkup } from './markup.js'
 import { GRAPH_ICON_SVG } from './icons.js'
-import { emit } from './emit.js'
 
 // mode → [icon, title], in button order.
 const MODES = {
@@ -57,7 +55,7 @@ const MODES = {
 }
 const ALL_MODES = Object.keys(MODES)
 
-class ViewModeButtons extends StateElement {
+class ViewModeButtons extends ToolbarControl {
   static properties = {
     // A comma-separated subset of the modes (the Files tab's "table,list").
     modes: { type: String },
@@ -65,8 +63,7 @@ class ViewModeButtons extends StateElement {
     kind: { type: String },
   }
 
-  // Light DOM, for toolbar.css's icon-group chrome.
-  createRenderRoot() { return this }
+  groupLabel = 'View mode'
 
   constructor() {
     super()
@@ -74,26 +71,16 @@ class ViewModeButtons extends StateElement {
     this.kind = 'findings'
   }
 
-  connectedCallback() {
-    super.connectedCallback()
-    ensureHostAria(this, { role: 'group', 'aria-label': 'View mode' })
-  }
-
   render() {
     const current = this.kind === 'files' ? state.filesViewMode : state.viewMode
     const allowed = this.modes.split(',').map((s) => s.trim()).filter((s) => ALL_MODES.includes(s))
     const list = allowed.length > 0 ? allowed : ALL_MODES
-    return html`${list.map((m) => html`<button
-      type="button"
-      class=${classMap({ 'view-mode-btn': true, active: current === m })}
-      aria-label=${MODES[m][1]}
-      aria-pressed=${String(current === m)}
-      @click=${() => this._select(m, current)}
-    >${MODES[m][0]}</button>`)}`
+    return html`${list.map((m) => pressButton('view-mode-btn', current === m, () => this._select(m, current),
+      MODES[m][0], { label: MODES[m][1] }))}`
   }
 
   _select(mode, current) {
-    if (mode !== current) emit(this, 'view-mode-change', { mode, kind: this.kind })
+    if (mode !== current) this.emit('view-mode-change', { mode, kind: this.kind })
   }
 }
 

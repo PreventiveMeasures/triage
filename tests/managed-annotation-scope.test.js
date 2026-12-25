@@ -69,7 +69,7 @@ function annotationScopeTest(publicShare, reportId) {
     const ready = startManagedTeamFeed({ hydrate: async signal => {
       const readAnnotations = createManagedAnnotationRead(state.currentManagedTeam, signal)
       const results = await Promise.all(ids.flatMap(id => [
-        hydrateManagedReportTriage(id, { renderView: false, signal, readAnnotations }),
+        hydrateManagedReportTriage(id, { signal, readAnnotations }),
         loadManagedReportComments(id, { signal, readAnnotations }),
       ]))
       return results.every(Boolean)

@@ -3,19 +3,7 @@
 
 /* Layout is computed and positioned in bundle-treemap.js; these rules only
    paint. Fills are package hues, with contrasting text set inline. */
-.bundles-slide-body > repository-treemap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-.bundles-slide-body > bundle-treemap, repository-treemap > bundle-treemap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  background: var(--bg);
-}
+.bundles-slide-body > bundle-treemap, repository-treemap > bundle-treemap { background: var(--bg); }
 .bundle-treemap-head {
   display: flex;
   align-items: baseline;
@@ -87,29 +75,18 @@
 }
 /* Code | Resources, sized like the compact switches beside it. */
 .bundle-treemap-kind {
-  display: inline-flex;
   flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  overflow: hidden;
 
   & button {
-    margin: 0;
     padding: 2px 8px;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
     font-size: .68rem;
     font-weight: 500;
     line-height: 1.2;
     white-space: nowrap;
-    cursor: default;
 
-    &:not(:last-child) { border-right: 1px solid var(--border); }
     &:hover { color: var(--text); background: rgb(from var(--text) r g b / .04); }
     &[aria-pressed='true'] { color: var(--accent); background: var(--surface-active); }
-    &:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+    &:focus-visible { outline-width: 1px; }
   }
 }
 .bundle-treemap-sub {

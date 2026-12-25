@@ -1,4 +1,4 @@
-import { langForPath } from './code-language.js'
+import { extensionOf, langForPath } from './code-language.js'
 
 const BUNDLE_LANGUAGE_LABELS = Object.freeze({
   javascript: 'JavaScript', jsx: 'JSX', typescript: 'TypeScript', tsx: 'TSX',
@@ -15,9 +15,7 @@ const BUNDLE_EXTENSION_LANGUAGES = Object.freeze({
 })
 
 function bundleLanguageOf(path) {
-  const basename = typeof path === 'string' ? path.slice(path.lastIndexOf('/') + 1) : ''
-  const dot = basename.lastIndexOf('.')
-  const ext = dot > 0 ? basename.slice(dot + 1).trim().toLowerCase() : ''
+  const ext = typeof path === 'string' ? extensionOf(path).trim() : ''
   const lang = langForPath(path) ?? BUNDLE_EXTENSION_LANGUAGES[ext]
   if (lang) return { key: lang, label: BUNDLE_LANGUAGE_LABELS[lang] ?? lang }
   return ext ? { key: `extension:${ext}`, label: `.${ext}` } : { key: 'other', label: 'Other' }

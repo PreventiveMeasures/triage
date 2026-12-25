@@ -7,6 +7,7 @@ import { knowGithubUsers } from './github-users.js'
 import { reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { isRepositoryPath } from '../../common/managed/npm-packages.js'
 import { sessionKept } from './activity-reads.js'
+import { grouped } from './count.js'
 
 const KEEP_MS = 5 * 60_000
 const RETRY_MS = 30_000
@@ -328,10 +329,10 @@ const STASIS_MARK = html`<img class="team-deps-stasis" src="./stasis.svg" alt="b
 export function depsCount(answer, always = false) {
   const { told, toReview, untold: past } = wantedOf(answer), alone = told.filter(pkg => pkg.unreached).length
   if (!always && toReview < 2 && alone === 0) return nothing
-  const n = value => value.toLocaleString('en-US'), reached = toReview - past - alone
-  const said = `${n(reached)} by Stasis, ${n(alone)} only lockfile${past > 0 ? `, ${n(past)} more not listed` : ''}`
-  return html`<span class="team-deps-count">${n(toReview)} ${toReview === 1 ? 'dep' : 'deps'}${alone > 0
-    ? html`<span class="team-deps-reach" data-tooltip=${said}>(${n(reached)}${past > 0 ? '+' : ''} ${STASIS_MARK})</span>`
+  const reached = toReview - past - alone
+  const said = `${grouped(reached)} by Stasis, ${grouped(alone)} only lockfile${past > 0 ? `, ${grouped(past)} more not listed` : ''}`
+  return html`<span class="team-deps-count">${grouped(toReview)} ${toReview === 1 ? 'dep' : 'deps'}${alone > 0
+    ? html`<span class="team-deps-reach" data-tooltip=${said}>(${grouped(reached)}${past > 0 ? '+' : ''} ${STASIS_MARK})</span>`
     : nothing}</span>`
 }
 

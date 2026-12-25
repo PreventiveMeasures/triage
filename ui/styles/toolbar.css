@@ -22,9 +22,7 @@
     &:focus { border-color: var(--accent); outline: none; }
   }
 
-  /* Native select arrows differ wildly across browsers, so the chrome is stripped
-     and the host draws a chevron (below); `min-width` keeps a longer value from
-     shifting its neighbor. */
+  /* `min-width` keeps a longer value from shifting its neighbor. */
   & select.sort-select {
     padding: .3rem 1.7rem .3rem .55rem;
     min-width: 8.5rem;
@@ -34,22 +32,9 @@
     background: transparent;
   }
 
-  /* Chevron on the host's ::after, as pseudo-elements don't apply to a
-     <select>; it lets clicks fall through. */
   & :is(revalidate-filter, findings-sort) {
     position: relative;
     display: inline-block;
-
-    &::after {
-      content: '';
-      position: absolute;
-      right: .7rem; top: 50%;
-      width: .35rem; height: .35rem;
-      border-right: 1.5px solid var(--muted);
-      border-bottom: 1.5px solid var(--muted);
-      transform: translateY(-70%) rotate(45deg);
-      pointer-events: none;
-    }
   }
 
   & repo-filter { display: inline-block; min-width: 0; max-width: 100%; }
@@ -197,6 +182,23 @@
 
   & .result-count { color: var(--muted); margin-left: auto; }
 }
+
+/* Native select arrows differ wildly across browsers, so a select's chrome is
+   stripped and its host draws a chevron, on its ::after as pseudo-elements don't
+   apply to a <select>; it lets clicks fall through. */
+.toolbar :is(revalidate-filter, findings-sort)::after,
+.packages-toolbar entity-sort::after,
+.kanban-detail-side-pick::after {
+  content: '';
+  position: absolute;
+  right: .7rem; top: 50%;
+  width: .35rem; height: .35rem;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.packages-toolbar entity-sort::after { right: .55rem; }
 
 /* A native popover: `inset: auto; margin: 0` undo the UA's centering so the
    component's fixed coordinates apply. */
@@ -395,10 +397,10 @@ view-mode-buttons {
   }
 }
 
-/* Paper rings selected icon controls as its filters; the property also
-   reaches the Findings chooser inside a graph. */
+/* Paper rings selected icon controls and filters; the property also reaches
+   the Findings chooser inside a graph. */
 :is(.revalidation-detail, .revalidation-upstream, .view-mode-btn) { position: relative; }
-:is(.revalidation-detail.on, .revalidation-upstream.on, .view-mode-btn.active,
+:is(.revalidation-detail.on, .revalidation-upstream.on, .view-mode-btn.active, .annotation-chip:is(.sel-with, .sel-without),
     .g2-layout-tabs button[aria-pressed='true'], .activity-views button[aria-pressed='true'])::before {
   content: var(--selected-icon-ring-content, none);
   position: absolute;
@@ -501,7 +503,9 @@ toolbar-search,
   }
 }
 
-.search-negate-btn {
+/* Borderless icon buttons, framed by the border of the field they stand in. */
+.search-negate-btn,
+.bundle-code-search-mode {
   flex-shrink: 0;
   width: 20px; height: 20px;
   display: grid; place-items: center;
@@ -531,13 +535,13 @@ severity-chips > .sev-chip {
   & .sd {
     width: 8px; height: 8px; border-radius: 2px;
     flex-shrink: 0;
-    background: currentcolor;  /* per-severity rule below sets the real color */
+    background: var(--sev);
   }
 }
 
 /* Count bubbles: in flow, so a chip's width follows its digits, lifted to its
    top edge; the mark-color filter's at its buttons' corners. */
-:is(.sev-chip, .triage-state-btn, .team-slide-tab) .n,
+:is(.sev-chip, .triage-state-btn, .team-slide-tab, .history-modes) .n,
 triage-filter .count {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -560,27 +564,9 @@ triage-filter .count {
 /* A tab's, lifted to its top edge, past its padding (report.css). */
 .team-slide-tab .n { margin-top: calc(1px - var(--tab-padding-block)); }
 
-severity-chips > button.sev-chip {
-  &.active { color: var(--text); }
-
-  /* Swatch in the severity's hue; the active chip's wash at .25 alpha, enough
-     to lift the gray tiers (low, bug) into a visible band. */
-  &.critical      .sd { background: var(--critical); }
-  &.high          .sd { background: var(--high); }
-  &.medium        .sd { background: var(--medium); }
-  &.low           .sd { background: var(--low); }
-  &.high_bug      .sd { background: var(--high-bug); }
-  &.bug           .sd { background: var(--bug); }
-  &.informational .sd { background: var(--info); }
-
-  &.critical.active      { background: rgb(from var(--critical) r g b / .25); }
-  &.high.active          { background: rgb(from var(--high)     r g b / .25); }
-  &.medium.active        { background: rgb(from var(--medium)   r g b / .25); }
-  &.low.active           { background: rgb(from var(--low)      r g b / .25); }
-  &.high_bug.active      { background: rgb(from var(--high-bug) r g b / .25); }
-  &.bug.active           { background: rgb(from var(--bug)      r g b / .25); }
-  &.informational.active { background: rgb(from var(--info)     r g b / .25); }
-}
+/* The active chip's wash at .25 alpha, enough to lift the gray tiers (low,
+   bug) into a visible band. */
+severity-chips > button.sev-chip.active { color: var(--text); background: rgb(from var(--sev) r g b / .25); }
 
 /* Circles in the `<color-marker>` palette (theme.css --marker-*). */
 triage-filter {

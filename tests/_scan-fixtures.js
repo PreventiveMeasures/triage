@@ -1,7 +1,7 @@
-import { formatBytes } from './metrics.js'
+import { formatBytes } from '../ui/scan/metrics.js'
 
-// UI-first stand-ins for the managed scan API until its endpoints exist,
-// exercising the same states the real responses will provide.
+// Repositories and their bundles as a host of the Scans page gives them, each
+// scope (`reasons`) holding the files of the packages it names, or all.
 const SCAN_PACKAGE_NAMES = ['@acme/auth', '@acme/billing', '@acme/catalog', '@acme/checkout', '@acme/config', '@acme/crypto', '@acme/data', '@acme/identity', '@acme/notifications', '@acme/payments', '@acme/search', '@acme/storage', '@acme/telemetry', '@acme/ui', '@acme/users', '@acme/webhooks']
 const SCAN_LARGE_BUNDLE_FILES = Array.from({ length: 128 }, (_, index) => {
   const module = SCAN_PACKAGE_NAMES[index % SCAN_PACKAGE_NAMES.length]
@@ -59,6 +59,7 @@ export function cloneScanFixtures() {
   return SCAN_BUNDLE_FIXTURES.map((bundle) => ({
     ...bundle,
     files: bundle.files.map((file) => ({ ...file, size: formatBytes(file.bytes) })),
-    reasons: bundle.reasons.map((reason) => ({ ...reason, fileModules: reason.fileModules ? [...reason.fileModules] : null })),
+    reasons: bundle.reasons.map(({ fileModules, ...reason }) => ({ ...reason,
+      filePaths: fileModules && bundle.files.filter((file) => fileModules.includes(file.module)).map((file) => file.path) })),
   }))
 }

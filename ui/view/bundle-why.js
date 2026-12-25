@@ -2,7 +2,7 @@ import { bundlePackageDirs } from '../../common/bundle-sources.js'
 import { bundlePkgOf } from '../../common/bundle-pkg-of.js'
 import { bundleImportsAsMap, bundleLayerRoots } from './bundle-graph-inputs.js'
 import { bundleScopes } from '../../common/bundle-reasons.js'
-import { stronglyConnected } from './graph/matrix-model.js'
+import { condense } from './graph/strong-components.js'
 import { countsTowardsCycles } from './graph/cycle-imports.js'
 import { WHY_DIALOG_GUTTER, layoutWhyGroup, layoutWhyRow, routeWhyEdges } from './why-layout.js'
 import { routesTo } from './lockfile-why.js'
@@ -96,28 +96,17 @@ export function bundleWhy(details, { packageKey, packageGroup, version, scope = 
 // readable size; larger graphs scroll instead of shrinking names into dots.
 export function layoutWhy(graph, { maxWidth = 1280, expandedCycles = new Set() } = {}) {
   const ids = [...graph.nodes.keys()].toSorted()
-  const { groups, componentOf } = stronglyConnected(ids, graph.imports)
-  const links = groups.map(() => new Set())
+  const { groups, componentOf, next: links, order } = condense(ids, graph.imports)
   const packageEdges = []
   for (const [from, targets] of graph.imports) {
     const a = componentOf.get(from)
     for (const to of targets) {
       const b = componentOf.get(to)
-      if (a === b) continue
-      links[a].add(b)
-      packageEdges.push({ from: a, to: b, fromPackage: from, toPackage: to })
+      if (a !== b) packageEdges.push({ from: a, to: b, fromPackage: from, toPackage: to })
     }
   }
-  const depth = groups.map(() => 0), incoming = groups.map(() => 0)
-  for (const targets of links) for (const to of targets) incoming[to]++
-  const queue = groups.flatMap((_, i) => incoming[i] === 0 ? [i] : [])
-  for (let i = 0; i < queue.length; i++) {
-    const from = queue[i]
-    for (const to of links[from]) {
-      depth[to] = Math.max(depth[to], depth[from] + 1)
-      if (--incoming[to] === 0) queue.push(to)
-    }
-  }
+  const depth = groups.map(() => 0)
+  for (const from of order) for (const to of links[from]) depth[to] = Math.max(depth[to], depth[from] + 1)
   // Reserve the dialog padding, graph margins and shortcut lanes before
   // choosing cycle columns. A large SCC must not overflow its viewport.
   const hasBypasses = links.some((targets, from) => [...targets].some(to => depth[to] !== depth[from] + 1))

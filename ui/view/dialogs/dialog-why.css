@@ -1,19 +1,10 @@
 dialog {
   width: min(94vw, var(--graph-dialog-width)); max-width: 80rem; max-height: 90dvh;
-  margin: auto; padding: 0; overflow: hidden;
+  margin: auto;
 }
-dialog[open] { display: flex; flex-direction: column; }
-header {
-  display: flex; align-items: start; justify-content: space-between; gap: 1rem;
-  flex-shrink: 0; padding: .7rem .9rem; border-bottom: 1px solid var(--border);
-}
+header { padding: .7rem .9rem; }
 header h3 { display: flex; flex-wrap: wrap; gap: .35rem .7rem; min-width: 0; margin: 0; font-size: .92rem; overflow-wrap: anywhere; }
 .heading-version { color: var(--accent); font-family: monospace; }
-header button {
-  flex-shrink: 0; border: 0; background: transparent; color: var(--muted);
-  font-family: inherit; font-size: 1.4rem; line-height: 1; padding: 0 .25rem;
-}
-header button:hover { color: var(--text); }
 .graph-caption {
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem;
   padding: .45rem .9rem; font-size: .68rem; color: var(--muted); flex-shrink: 0; user-select: none;

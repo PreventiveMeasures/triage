@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BEAM_S, FADE_S, FILE_DOT, FILE_STEP, IDLE_S, MAX_GAP, MIN_GAP, REMOVE_S, advanceScene, assignColors, changeFile, clusterRadius, createScene, extensionOf,
+import { extensionOf } from '../common/code-language.js'
+import { BEAM_S, FADE_S, FILE_DOT, FILE_STEP, IDLE_S, MAX_GAP, MIN_GAP, REMOVE_S, advanceScene, assignColors, changeFile, clusterRadius, createScene,
   fileChanges, layoutScene, moveScene, playCommit, playTimes, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from '../ui/view/replay-model.js'
 
 const DAY = 86_400_000

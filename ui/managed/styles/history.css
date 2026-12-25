@@ -101,9 +101,7 @@
 }
 .history {
   overflow-x: auto;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 9px);
-  background: var(--panel);
 }
 .row,
 .history-head {
@@ -120,7 +118,6 @@
   font-size: .7rem;
 }
 .row {
-  border-top: 1px solid var(--border);
   min-height: 2.35rem;
 }
 .row:hover {
@@ -154,19 +151,9 @@
   min-width: 0;
 }
 .activity .avatar {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
   width: 1.35rem;
   height: 1.35rem;
-  overflow: hidden;
-  border-radius: 50%;
   font-size: .6rem;
-  font-weight: 600;
-}
-.activity .avatar img[hidden] {
-  display: none;
 }
 .activity-description,
 .detail {
@@ -180,7 +167,6 @@
   min-width: 0;
 }
 .actor {
-  color: var(--text);
   font-weight: 500;
 }
 .action,

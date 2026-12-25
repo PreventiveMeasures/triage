@@ -11,6 +11,7 @@ import { mixedColor, paletteColor, pkgColor } from './graph/utils.js'
 import { bundlePkgOf, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { treemapGroups } from './treemap-groups.js'
 import './bundle-scope-selector.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 // After single-child collapse, six nested levels is plenty to drill; past
 // them (or once a box is too small) a node aggregates.
@@ -293,8 +294,6 @@ class BundleTreemap extends LitElement {
     }
     this._positionTooltip(e.clientX, e.clientY)
   }
-
-  _onPointerLeave() { this._hideTooltip() }
 
   // 12px down-right of the cursor, flipped where it would overflow the plot
   // and clamped inside it.
@@ -603,13 +602,7 @@ class BundleTreemap extends LitElement {
             .reasons=${scopeOptions(this._reasons)} .value=${this._reason} label="Filter files"
             @scope-change=${this._changeReason}
           ></bundle-scope-selector>` : nothing}
-          ${this._mixedKinds ? html`<span class="bundle-treemap-kind" role="group" aria-label="Show only">
-            ${[['code', 'Code'], ['resources', 'Resources']].map(([kind, label]) => html`<button
-              type="button"
-              aria-pressed=${String(this._kind === kind)}
-              @click=${() => this._toggleKind(kind)}
-            >${label}</button>`)}
-          </span>` : nothing}
+          ${this._mixedKinds ? orderButtons('Show only', [['code', 'Code'], ['resources', 'Resources']], this._kind, kind => this._toggleKind(kind), 'bundle-treemap-kind') : nothing}
           <mode-switch compact
             label="Sunburst" .checked=${sunburst}
             accessible-label="Toggle sunburst view"
@@ -617,7 +610,7 @@ class BundleTreemap extends LitElement {
           ></mode-switch>
         </span>
       </header>
-      <div class="bundle-treemap-plot" @click=${this._onPlotClick} @pointermove=${this._onPointerMove} @pointerleave=${this._onPointerLeave}>
+      <div class="bundle-treemap-plot" @click=${this._onPlotClick} @pointermove=${this._onPointerMove} @pointerleave=${this._hideTooltip}>
         ${this._status === 'loading'
           ? html`<div class="bundle-treemap-empty">Loading…</div>`
           : this._status === 'empty'

@@ -5,6 +5,8 @@ import { NearViewport } from './lazy-render.js'
 import { groupKey } from './group.js'
 import { ROW_HOST_CLASSES, findingCardClasses, findingCardInnerTemplate } from './render-finding.js'
 import { revealCitedLines } from './reveal-cited.js'
+import severityCSS from '../styles/severity.css'
+import proseCSS from '../styles/prose.css'
 import cardCSS from './finding-card.css'
 import quoteCSS from '../styles/md-quote.css'
 import marksCSS from './finding-marks.css'
@@ -20,18 +22,16 @@ const MANAGED_HOST_CLASSES = ['finding', ...ROW_HOST_CLASSES, 'multi-case']
 class FindingCard extends NearViewport(StateElement) {
   static properties = {
     group: { attribute: false },
-    inGroup: { type: Boolean, attribute: 'in-group', reflect: true },
     context: { type: String, reflect: true },
     // Body rendered only near the viewport; eager on single-card surfaces.
     lazy: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(proseCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
 
   constructor() {
     super()
     this.group = null
-    this.inGroup = false
     this.context = null
     this.lazy = false
   }

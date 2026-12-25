@@ -126,10 +126,10 @@ test('a repository\'s dependency review is switched on or off at once, its requi
   page._detail = off
   page._data = { repositories: [off] }
   const whole = templateText(page._detailPage(off))
-  assert.match(whole, /<h1>[^<]+<\/h1><\/div>\s*<p class="intro ui-hint">[^]*<div class="manage-list repository-detail">\s*<section class="section" aria-label="Repository connection">[^]*Permanent removal[^]*<\/section>\s*<\/div>/u,
+  assert.match(whole, /<h1>[^<]+<\/h1><\/div>\s*<p class="intro ui-hint">[^]*<div class="manage-list repository-detail">\s*<section class="section panel" aria-label="Repository connection">[^]*Permanent removal[^]*<\/section>\s*<\/div>/u,
     'its settings in a pane of their own under its title, as a list\'s rows, none under the page\'s header')
   let text = templateText(page._dependencyReviewSection(off))
-  assert.match(text, /<div class="section-head"><h2>Dependency review<\/h2>\s*<mode-switch [^>]*accessible-label="Review dependencies"/u, 'its switch in its heading')
+  assert.match(text, /<div class="section-head panel-head"><h2>Dependency review<\/h2>\s*<mode-switch [^>]*accessible-label="Review dependencies"/u, 'its switch in its heading')
   assert.doesNotMatch(text, /Reviews each version needs|settings-copy/u, 'its terms only once on, and nothing more')
   const told = []
   const changed = () => told.push('changed')
@@ -1191,7 +1191,7 @@ test('history rows show who acted by the name they chose over their avatar, thei
   const row = entry => text(page._row({ id: 'h', kind: 'triage', action: 'updated triage', at: 1, ...entry }))
   const named = row({ actor: 'alice', actorId: 'u1', actorName: 'Alice Example' })
   assert.match(named, /<strong class="actor" data-tooltip=@alice on GitHub>Alice Example<\/strong>/u)
-  assert.match(named, /class="avatar" aria-hidden="true"><span>A<\/span>\s*<img [^>]*src=\/api\/avatar\/u1/u, 'the user\'s avatar over their name\'s letter')
+  assert.match(named, /class=avatar aria-hidden="true">\s*<span>A<\/span>\s*<img [^>]*src=\/api\/avatar\/u1/u, 'the user\'s avatar over their name\'s letter')
   assert.match(named, /data-tooltip=Alice Example updated triage/u)
   for (const actorName of [null, '  ']) {
     const unnamed = row({ actor: 'bob', actorId: 'u2', actorName })

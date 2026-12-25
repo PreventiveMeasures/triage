@@ -58,7 +58,9 @@ dialog {
 header h3 {
   margin: 0 0 .6rem; font-size: 1rem; font-weight: 600;
 }
-.nwd-input {
+/* A text field: `.nwd-input`, or `.dlg-field` where the W95 theme leaves it flat. */
+.nwd-input,
+.dlg-field {
   display: block; width: 100%;
   padding: .5rem .65rem;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
@@ -89,6 +91,9 @@ header h3 {
   border-top: 1px solid var(--border);
 }
 .nwd-spacer { flex: 1; }
+/* A close × in the corner, looking as `.detail-action` (styles/detail-action.css);
+   the top-layer dialog is its containing block. */
+.corner-close { position: absolute; top: 6px; right: 6px; z-index: 1; }
 .nwd-actions button {
   background: transparent; border: 1px solid var(--border);
   color: var(--text); border-radius: var(--ui-radius, 5px);

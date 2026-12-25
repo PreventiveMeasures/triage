@@ -1,11 +1,13 @@
 import { LitElement, html, nothing } from 'lit'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { isPatchHash } from '../../common/managed/npm-packages.js'
+import { plainClick } from './activity-reads.js'
 import { discardDependencyReview, myDependencyReviews, teamDependencyReviews } from './client-managed.js'
 import { openDiscardReviewDialog } from './lazy-dialogs.js'
 import { managedHistory } from './managed-history.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { showToast } from './toast.js'
+import { toggled } from './toggled.js'
 import { discardButton, notesSaid, reviewAuthor, reviewBadge, reviewCoverage, reviewFile, reviewNote, reviewTitle, selectReviewOnOpen, verdictLabel } from './npm-review-presentation.js'
 
 // A review's page: its version against its base, each as patched. A patch
@@ -60,11 +62,7 @@ export class DependencyReviewList extends LitElement {
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
     finally { dismiss(); if (key === this._key) this._loading = false }
   }
-  _toggleDetails(id) {
-    const expanded = new Set(this._expanded)
-    if (!expanded.delete(id)) expanded.add(id)
-    this._expanded = expanded
-  }
+  _toggleDetails(id) { this._expanded = toggled(this._expanded, id) }
   _details(review) {
     const entries = review.entries.filter(entry => entry.status)
     return html`<section id=${`review-details-${review.id}`} class="dependency-review-details" aria-label=${`Details for ${reviewTitle(review)}`}>
@@ -84,7 +82,7 @@ export class DependencyReviewList extends LitElement {
     const others = review.teams.filter(team => team.id !== this.team).map(team => team.name).join(', ')
     const teams = others && this.team ? `also ${others}` : others
     const open = event => {
-      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && managedHistory?.active) {
+      if (plainClick(event) && managedHistory?.active) {
         event.preventDefault(); selectReviewOnOpen(review); void managedHistory.navigate(route)
       }
     }

@@ -10,9 +10,8 @@ let currentData = null
 let currentFileName = ''
 let currentTab = null
 let filterText = ''
-let showTools = true
-let showThinking = true
-let showSystem = false
+// The toolbar's checkboxes, by the end of their ids.
+const show = { tools: true, thinking: true, system: false }
 
 document.addEventListener('dragover', (e) => e.preventDefault())
 document.addEventListener('drop', (e) => e.preventDefault())
@@ -145,11 +144,11 @@ function entryMatchesFilter(blocks, needle) {
 }
 
 function entryVisible(entry, blocks) {
-  if (entry.type === 'system' && !showSystem) return false
+  if (entry.type === 'system' && !show.system) return false
   const onlyTools = blocks.length > 0 && blocks.every((b) => b.kind === 'tool_use' || b.kind === 'tool_result')
-  if (onlyTools && !showTools) return false
+  if (onlyTools && !show.tools) return false
   const onlyThinking = blocks.length > 0 && blocks.every((b) => b.kind === 'thinking')
-  if (onlyThinking && !showThinking) return false
+  if (onlyThinking && !show.thinking) return false
   return true
 }
 
@@ -157,14 +156,14 @@ function renderBlock(block) {
   if (block.kind === 'text') return html`<div class="text-block">${block.text}</div>`
   if (block.kind === 'summary') return html`<div class="text-block summary-text">${block.text}</div>`
   if (block.kind === 'system') return html`<div class="text-block quiet system-text">${block.text}</div>`
-  if (block.kind === 'thinking') return showThinking ? html`<div class="thinking-block">${block.text}</div>` : nothing
+  if (block.kind === 'thinking') return show.thinking ? html`<div class="thinking-block">${block.text}</div>` : nothing
   if (block.kind === 'tool_use') {
-    if (!showTools) return nothing
+    if (!show.tools) return nothing
     const preview = toolInputPreview(block.input)
     return html`<details class="tool"><summary><span class="tool-name">🔧 ${block.name}</span><span class="tool-preview">${preview}</span></summary><pre>${stringifyJSON(block.input)}</pre></details>`
   }
   if (block.kind === 'tool_result') {
-    if (!showTools) return nothing
+    if (!show.tools) return nothing
     const preview = toolResultPreview(block.content)
     const cls = block.isError ? 'tool error' : 'tool'
     const label = block.isError ? '✗ error' : '✓ result'
@@ -211,9 +210,7 @@ function render() {
     <div class="toolbar">
       <input type="text" id="filter-text" .value=${filterText} placeholder="search text, tool names, arguments...">
       <div class="sep"></div>
-      <label><input type="checkbox" id="toggle-tools" .checked=${showTools}> tools</label>
-      <label><input type="checkbox" id="toggle-thinking" .checked=${showThinking}> thinking</label>
-      <label><input type="checkbox" id="toggle-system" .checked=${showSystem}> system</label>
+      ${Object.keys(show).map(key => html`<label><input type="checkbox" id=${`toggle-${key}`} .checked=${show[key]}> ${key}</label>`)}
       <span class="result-count" id="result-count">${shown.length} of ${entries.length}</span>
     </div>
     ${files.length > 1 ? html`<div class="tabs">${files.map(f => html`<button class=${f === currentTab ? 'tab active' : 'tab'} data-tab=${f}>${f}<span class="count">${currentData[f].length}</span></button>`)}</div>` : nothing}
@@ -249,15 +246,10 @@ viewer.addEventListener('click', (e) => {
   if (e.target.closest('#reset-btn')) { resetView() }
 })
 
-const TOGGLES = {
-  'toggle-tools': (on) => { showTools = on },
-  'toggle-thinking': (on) => { showThinking = on },
-  'toggle-system': (on) => { showSystem = on },
-}
 viewer.addEventListener('change', (e) => {
-  const toggle = TOGGLES[e.target.id]
-  if (!toggle) return
-  toggle(e.target.checked)
+  const key = e.target.id.replace('toggle-', '')
+  if (!Object.hasOwn(show, key)) return
+  show[key] = e.target.checked
   render()
 })
 

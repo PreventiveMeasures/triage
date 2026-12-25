@@ -1,4 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { changeWorkspaceShare, listWorkspaceShares } from '../../../client/managed/session.js'
 import { managedAppState } from '../../managed/state.js'
@@ -77,13 +78,11 @@ class ManagedShareDialog extends AppDialog {
       <p class="nwd-note ui-hint">Both options are off for new links.<br>Existing links keep their URL when permissions change.</p>
       ${url ? html`<label class="share-field">Public link<input class="nwd-input" readonly .value=${url} @focus=${event => event.target.select()}></label>` : nothing}
       ${this.message ? html`<p class="nwd-note" role="status">${this.message}</p>` : nothing}
-      <footer class="nwd-actions">
-        ${this.selectedId ? html`<button class="danger" ?disabled=${this.busy} @click=${() => this.change(true)}>Revoke link</button>` : nothing}
-        <span class="nwd-spacer"></span>
-        ${url ? html`<button @click=${() => this.copy()}>Copy link</button>` : nothing}
-        <button class="primary" ?disabled=${this.busy} @click=${() => this.change()}>${this.selectedId ? 'Save changes' : 'Create public link'}</button>
-        <button @click=${() => this._finish(null)}>Close</button>
-      </footer>
+      ${actions(html`
+        ${url ? button('Copy link', () => this.copy()) : nothing}
+        ${button(this.selectedId ? 'Save changes' : 'Create public link', () => this.change(), { kind: 'primary', disabled: this.busy })}
+        ${button('Close', () => this._finish(null))}
+      `, this.selectedId ? button('Revoke link', () => this.change(true), { kind: 'danger', disabled: this.busy }) : nothing)}
       ${this.links.length > 0 ? html`<button class="revoke-all" ?disabled=${this.busy} @click=${() => this.change(true, true)}>Revoke all links for this workspace</button>` : nothing}
     </dialog>`
   }

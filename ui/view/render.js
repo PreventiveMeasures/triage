@@ -5,21 +5,21 @@ import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { FILE_ICONS, PRODUCER_LABELS, REPORT_LOGOS, findingBrand, displayName as reportDisplayName } from './file-display.js'
-import { FOCUS_SPLIT_MAX, FOCUS_SPLIT_MIN, createManagedLocalImportSource, getKind, isManagedUiMode, listBundles, listWorkspaces, managedWorkspaceImportDeps, migrateLoadedIgnores, saveTriage, state } from '#client/index.js'
+import { FOCUS_SPLIT_MAX, FOCUS_SPLIT_MIN, createManagedLocalImportSource, getKind, isManagedUiMode, listBundles, listWorkspaces, managedWorkspaceImportDeps, migrateLoadedIgnores, saveTriage, state, workspaceById } from '#client/index.js'
 import { openLocalContentImportDialog, openLocalTriageImportDialog, openObjstoreRecoveryDialog, openSyncSuggestDialog, openSyncUploadDialog, openTriageComparisonDialog, openWorkspaceUnlockBundleDialog } from './lazy-dialogs.js'
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { resolveTriageConflicts } from './dialogs/triage-conflict-dialog.js'
 import { differingReports, isBundleInRemote, isInRemote, remoteCount, triageSync } from './client-sync.js'
-import { installPageTooltips as installTooltips } from './tooltip.js'
-import { dropZone, replaceReport, report, reportSlot } from './dom.js'
+import { installPageTooltips } from './tooltip.js'
+import { replaceReport, report, reportSlot, showReport } from './dom.js'
 import { SEVERITIES, canDropRevalidation, configureDependencyRepos, configureDepsDir, configureRevalidation, depsDirName, displayedSeverity, fileLink, findingDisplayName, findingTitle, formatRunMeta, hasSeverityCorrection, isHttpUrl, isModule, isRevalidation, lineLink, lineRangeLabel, reachableRevalidateFilters, revalidateKind, revalidationShown, stampUpstreamFindings } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, clearMergedGroups, drawnTabs, findingRepoTarget, getMergedGroups, getRevalidationGroups, groupKey, groupState, primaryTab, triageEntry, triageScope, underlyingFindingsShown } from './group.js'
-import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed } from './filters.js'
+import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed, sortByPrimary } from './filters.js'
 import { reportDuplicateIds } from './report-duplicates.js'
-import { SOURCE_LABELS, revalidateKindOf } from '@preventive/report'
+import { SOURCE_LABELS, TRIAGE_LABELS, revalidateKindOf } from '@preventive/report'
 import { COMBO_FIELDS, buildAnalyzerTags } from './analyzer-tags.js'
-import { COMMENT_ICON, FIX_ICON, FLAG_ICON, badgeLabel } from './render-finding.js'
-import { computeFindingCountsByFile, computeTransitiveCounts, fileHasFindings, mergeReportsTree } from './file-counts.js'
+import { badgeLabel } from './render-finding.js'
+import { computeFindingCountsByFile, computeTransitiveCounts, emptySeverityCounts, fileHasFindings, mergeReportsTree } from './file-counts.js'
 import { renderTreeView } from './render-files.js'
 import { automaticFixFor, cardLinkFor, managedIssueFor } from './managed-issues.js'
 import { graph2 } from './graph/state.js'
@@ -28,7 +28,7 @@ import { attachTerminal } from './terminal-attach.js'
 import { ensureBundleSources } from './bundle-load.js'
 import { bundleNeedsSources } from '../../common/bundle-metadata.js'
 import { packageOf, reportOwnSourceFiles } from './graph/utils.js'
-import { renderPackagesView } from './render-packages.js'
+import { newTriageCounts, renderPackagesView } from './render-packages.js'
 import { renderRepositoriesView } from './render-repositories.js'
 import { renderLinksView } from './render-links.js'
 import { closeLinksPreview, getLinksPreview } from './links-preview.js'
@@ -59,13 +59,7 @@ import { createViewRenderer } from './render-transition.js'
 import { loadManagedTrees } from './managed-trees.js'
 import { managedDetailsFolded, managedDetailsLens, managedDetailsReplacing, managedDetailsWaiting } from './managed-details.js'
 import { withCompare } from './compare-load.js'
-import { NEXT_ICON, PREV_ICON } from './lit-icons.js'
-
-// Bring the report pane up over the landing page.
-function showReport() {
-  report.classList.add('active')
-  dropZone.classList.add('hidden')
-}
+import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon } from './lit-icons.js'
 
 // The graph's raw inputs, or null with no tree (ui/graph.js builds it lazily,
 // keeping graph/data.js out of the main bundle). Groups are split by triage tab
@@ -107,9 +101,7 @@ function buildGraph2Data() {
 export function refreshGraph2Sidebar() {
   const mod = loadedGraphMod()
   const prep = mod && buildGraph2Data()
-  if (!prep) return
-  const isBundleContext = state.currentView === 'bundles'
-  mod.refreshSidebar(prep, { isBundleContext, findingsJump: !(isBundleContext && isManagedUiMode()) })
+  if (prep) mod.refreshSidebar(prep)
 }
 
 export function refreshGraph2TopPkgs() {
@@ -140,7 +132,7 @@ function headerTemplate(mergedGroups, fileNames, repoInputUseful, knownRepo, tre
   const sources = new Set(state.reports.map((r) => r.source))
   const singleSource = sources.size === 1 ? [...sources][0] : null
   // A workspace deleted between switch and render falls through.
-  const ws = state.currentWorkspace ? listWorkspaces().find((w) => w.id === state.currentWorkspace) : null
+  const ws = state.currentWorkspace ? workspaceById(state.currentWorkspace) : null
   const context = workspaceContent(state, ws ? [ws] : [], getKind)
   const titleText = ws ? `Workspace: ${ws.name}` : singleSource ? `${SOURCE_LABELS[singleSource] ?? singleSource} findings` : 'Findings'
 
@@ -238,7 +230,7 @@ function syncBadgeTemplate() {
       : badgeChipButton({ status: 'local', label: 'local', title: 'Local only — click to upload',
         onClick: () => openUploadFromBadge({ workspaceId, items: [{ kind: 'report', identifier: name }] }) })
   }
-  const localBundles = workspaceBundles(listWorkspaces().find((w) => w.id === workspaceId))
+  const localBundles = workspaceBundles(workspaceById(workspaceId))
   const cloudCount = remoteCount(workspaceId)
   const localOnly = [
     ...fileNames.filter((n) => !isInRemote(workspaceId, n)).map((n) => ({ kind: 'report', identifier: n })),
@@ -279,7 +271,7 @@ function syncBadgeTemplate() {
 // download the remote reports NOT listed, so a single report's one-name list
 // would wrongly offer all the others.
 function openRecheckFor(workspaceId, mode, fileNames) {
-  const ws = listWorkspaces().find((w) => w.id === workspaceId)
+  const ws = workspaceById(workspaceId)
   const localFileNames = mode === 'single'
     ? syncableMembers(ws?.reports ?? [], state.storedFiles ?? [], fileNames)
     : fileNames
@@ -393,21 +385,11 @@ function toolbarTemplate({ filteredCount, allCount, triageCounts, counts, colorC
   </div>`
 }
 
-// Sort dedup groups by a comparator over each group's primary tab, resolved
-// once per group: primaryTab re-sorts a multi-tab group's tabs on every
-// call, which dominated large-list renders inside a comparator.
-function sortGroupsByPrimary(groups, cmp) {
-  return groups
-    .map((g) => ({ p: primaryTab(g), g }))
-    .toSorted((a, b) => cmp(a.p, b.p))
-    .map((x) => x.g)
-}
-
 // The flat layouts' order: under the 'file' sort, file → line, as the
 // file-grouped layout reads (applySorting orders lines within a file only
 // for the other sorts).
 const flatOrder = (groups) => state.sortBy === 'file'
-  ? sortGroupsByPrimary(groups, (pa, pb) => pa.file.localeCompare(pb.file) || parseInt(pa.line, 10) - parseInt(pb.line, 10))
+  ? sortByPrimary(groups, (pa, pb) => pa.file.localeCompare(pb.file) || parseInt(pa.line, 10) - parseInt(pb.line, 10))
   : groups
 
 // The table body's sorted groups, for render() to hand the persistent
@@ -496,14 +478,14 @@ function kanbanCardTemplate(g, opts = {}) {
   let action = nothing
   if (isKanban && fix) {
     action = isHttpUrl(fix)
-      ? html`<managed-fix-link class="kanban-action kanban-fix-link" compact .url=${fix}>${FIX_ICON}</managed-fix-link>`
+      ? html`<managed-fix-link class="kanban-action kanban-fix-link" compact .url=${fix}>${fixIcon()}</managed-fix-link>`
       : canEditTriage(activeTab)
-      ? html`<button type="button" class="kanban-action mark-fix" data-tooltip=${`Edit fix link: ${fix}`} aria-label=${`Edit fix link: ${fix}`}>${FIX_ICON}</button>`
-      : html`<span class="kanban-action kanban-fix-note" role="img" data-tooltip=${`Fix: ${fix}`} aria-label=${`Fix: ${fix}`}>${FIX_ICON}</span>`
+      ? html`<button type="button" class="kanban-action mark-fix" data-tooltip=${`Edit fix link: ${fix}`} aria-label=${`Edit fix link: ${fix}`}>${fixIcon()}</button>`
+      : html`<span class="kanban-action kanban-fix-note" role="img" data-tooltip=${`Fix: ${fix}`} aria-label=${`Fix: ${fix}`}>${fixIcon()}</span>`
   } else if (isKanban && (comment || (isManagedUiMode() && canTriageFinding(activeTab)))) {
     // Managed subscriptions stay mounted before the first remote comment;
     // an empty preview hides itself.
-    action = html`<comment-preview class="kanban-action" .finding=${activeTab} .comment=${comment}>${COMMENT_ICON}</comment-preview>`
+    action = html`<comment-preview class="kanban-action" .finding=${activeTab} .comment=${comment}>${commentIcon()}</comment-preview>`
   }
   const inner = html`<div class="kanban-badge-col">
       <span
@@ -511,7 +493,7 @@ function kanbanCardTemplate(g, opts = {}) {
         data-tooltip=${sevCorrected ? `${badgeLabel(kanbanSev)} — corrected from ${badgeLabel(activeTab.severity)}` : nothing}
         aria-label=${sevCorrected ? `Severity ${badgeLabel(kanbanSev)}, corrected from ${badgeLabel(activeTab.severity)}` : `Severity ${badgeLabel(kanbanSev)}`}
       >${SEVERITY_LETTERS[kanbanSev] ?? '?'}${sevCorrected ? '*' : ''}</span>
-      ${activeEntry?.flagged === true ? html`<span class="kanban-flag" aria-label="Flagged">${FLAG_ICON}</span>` : nothing}
+      ${activeEntry?.flagged === true ? html`<span class="kanban-flag" aria-label="Flagged">${flagIcon()}</span>` : nothing}
       ${action}
     </div>
     <span class="kanban-title">${title}</span>
@@ -540,27 +522,18 @@ function kanbanCardTemplate(g, opts = {}) {
 
 // The prev / position / next trio heading the focus queue and the kanban
 // dialog's rail (events.js `data-<stem>-nav`, which ←/→ walk too).
-const FOCUS_NAV = literal`focus`
-const KANBAN_NAV = literal`kanban`
-function navTemplate(stem, count, atStart, atEnd) {
-  return staticHtml`<div class="focus-nav">
-    <button
-      type="button"
-      class="focus-nav-btn"
-      data-${stem}-nav="prev"
-      ?disabled=${atStart}
-      aria-label="Previous finding"
-    >${PREV_ICON}</button>
+const FOCUS_NAV = literal`data-focus-nav`
+const KANBAN_NAV = literal`data-kanban-nav`
+function navTemplate(hook, count, atStart, atEnd) {
+  return html`<div class="focus-nav">
+    ${navButton('focus-nav-btn', hook, 'prev', atStart, 'Previous finding', PREV_ICON)}
     <span class="count">${count}</span>
-    <button
-      type="button"
-      class="focus-nav-btn"
-      data-${stem}-nav="next"
-      ?disabled=${atEnd}
-      aria-label="Next finding"
-    >${NEXT_ICON}</button>
+    ${navButton('focus-nav-btn', hook, 'next', atEnd, 'Next finding', NEXT_ICON)}
   </div>`
 }
+// `hook` is the attribute events.js finds the button by, `way` its value.
+const navButton = (cls, hook, way, disabled, label, icon) =>
+  staticHtml`<button type="button" class=${cls} ${hook}=${way} ?disabled=${disabled} aria-label=${label}>${icon}</button>`
 
 // The Code panel's plain text, kept for the next render of the same file:
 // looking for control characters to box takes a while over a large one.
@@ -650,23 +623,12 @@ function focusMainTemplate(group, corner = nothing, popup = false) {
 // Back / forward through the files the Code panel has shown. The one with
 // nowhere to go is DISABLED, not removed: a vanishing button would move the
 // other out from under a cursor clicking it repeatedly.
-function codeHistoryNav(codeHistory) {
+const CODE_HISTORY = literal`data-code-history`
+function codeHistoryNav({ at, stack }) {
   return html`<div class="focus-code-nav">
-                <button
-                  type="button"
-                  class="focus-code-nav-btn"
-                  data-code-history="back"
-                  ?disabled=${codeHistory.at === 0}
-                  aria-label="Back to the previously shown file"
-                >${PREV_ICON}</button>
-                <button
-                  type="button"
-                  class="focus-code-nav-btn"
-                  data-code-history="forward"
-                  ?disabled=${codeHistory.at === codeHistory.stack.length - 1}
-                  aria-label="Forward to the next shown file"
-                >${NEXT_ICON}</button>
-              </div>`
+    ${navButton('focus-code-nav-btn', CODE_HISTORY, 'back', at === 0, 'Back to the previously shown file', PREV_ICON)}
+    ${navButton('focus-code-nav-btn', CODE_HISTORY, 'forward', at === stack.length - 1, 'Forward to the next shown file', NEXT_ICON)}
+  </div>`
 }
 
 // The backdrop is its own layer so its fade doesn't drag the modal's
@@ -750,7 +712,7 @@ function tableBody(filtered, selectedGroup) {
   return html`<div class=${selectedGroup ? 'findings-table-layout open' : 'findings-table-layout'}>
       <div class="findings-table-list"><div class="finding-table-slot"></div></div>
       ${selectedGroup ? html`<aside class="findings-table-details" id="findings-table-details" aria-label="Finding details">
-        <button type="button" class="findings-table-details-close" data-table-deselect aria-label="Close details">×</button>
+        <button type="button" class="findings-table-details-close detail-action" data-table-deselect aria-label="Close details">×</button>
         <div class="findings-table-details-body">${findingCardPlaceholder(selectedGroup)}</div>
       </aside>` : nothing}
     </div>`
@@ -779,14 +741,7 @@ function focusBody(filtered, selectedGroup) {
     </div>`
 }
 
-const KANBAN_COLUMNS = [
-  { key: 'untriaged',  label: 'Untriaged' },
-  { key: 'inprogress', label: 'In progress' },
-  { key: 'fixed',      label: 'Fixed' },
-  { key: 'invalid',    label: 'Invalid' },
-  { key: 'deleted',    label: 'Deleted' },
-  { key: 'ignored',    label: 'Ignored' },
-]
+const KANBAN_COLUMNS = Object.entries({ untriaged: 'Untriaged', ...TRIAGE_LABELS }).map(([key, label]) => ({ key, label }))
 
 // A column per triage bucket (null = Untriaged); the open card's modal lives
 // in this template, so leaving the view unmounts it. `groupStates` holds the
@@ -842,7 +797,7 @@ function groupedBody(filtered) {
   const fileKeys = state.sortBy === 'file' ? [...byFile.keys()].toSorted() : [...byFile.keys()]
   return html`${repeat(fileKeys, (file) => file, (file) => {
     const items = state.sortBy === 'file'
-      ? sortGroupsByPrimary(byFile.get(file), (pa, pb) => parseInt(pa.line, 10) - parseInt(pb.line, 10))
+      ? sortByPrimary(byFile.get(file), (pa, pb) => parseInt(pa.line, 10) - parseInt(pb.line, 10))
       : byFile.get(file)
     const probe = primaryTab(items[0])
     return html`<div class="file-group">
@@ -1181,10 +1136,7 @@ function renderBundleGraph(details) {
   if (!prep) return
   setCurrentBundleGraphPrep(prep)
   const options = {
-    // Every file always shows, so no "All files" toggle.
-    hideAllFiles: true,
     triageCounts: countBundleTriageBuckets(state.bundleDetails, new Set(prep.strippedToOrig.values())),
-    triageStates: ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'],
     // Per-file graph or one node per package, offered from 3 packages up.
     showPackagesView: prep.canPackagesView,
     showBundleLayouts: true,
@@ -1259,7 +1211,7 @@ function renderImpl() {
       const el = document.createElement('local-scan-page')
       el.selection = state.scanSelection
       slot.append(el)
-      void el.updateComplete.then(() => installTooltips(el.renderRoot))
+      void el.updateComplete.then(() => installPageTooltips(el.renderRoot))
     }
     showReport()
     document.title = 'Triage — scans'
@@ -1268,7 +1220,6 @@ function renderImpl() {
   const adminView = ADMIN_VIEWS[state.currentView]
   if (adminView) {
     const [name, word] = adminView
-    const tag = `managed-admin-${name}`
     const slot = ensureReportSlot(`${state.currentView}-slot`)
     slot.classList.add('managed-page-slot')
     // Another session or role gets a fresh page.
@@ -1284,7 +1235,7 @@ function renderImpl() {
     if (slot.firstElementChild) {
       configure(slot.firstElementChild)
     } else {
-      const el = document.createElement(tag)
+      const el = document.createElement(`managed-admin-${name}`)
       el.localImportSource = createManagedLocalImportSource()
       if (state.currentView === 'manage-import') {
         el.localDeps = managedWorkspaceImportDeps()
@@ -1295,18 +1246,7 @@ function renderImpl() {
         el.showTriageComparison = openTriageComparisonDialog
       }
       configure(el)
-      // Pointer transitions inside nested pickers' shadow roots are trimmed
-      // before reaching this outer one.
-      if (state.currentView === 'manage-bundles') el.installTooltips = installTooltips
       slot.append(el)
-      // The admin bundle is its own esbuild entry (no code splitting), so it
-      // can't import view/tooltip.js without a second `#styled-tooltip`:
-      // wire this bundle's listener once the element has upgraded and painted.
-      void (async () => {
-        await customElements.whenDefined(tag)
-        await el.updateComplete
-        installTooltips(el.renderRoot)
-      })().catch(() => {})
     }
     showReport()
     document.title = `Triage — ${word}`
@@ -1324,7 +1264,7 @@ function renderImpl() {
   // priciest per-group helper) tallies the triage selector's counts too.
   const mergedGroups = getMergedGroups()
   const isKanban = state.viewMode === 'kanban'
-  const triageCounts = { inprogress: 0, fixed: 0, invalid: 0, deleted: 0, ignored: 0 }
+  const triageCounts = newTriageCounts()
   const allGroups = []
   const groupStates = new Map()
   for (const g of mergedGroups) {
@@ -1434,7 +1374,7 @@ function renderImpl() {
 
   // Each surviving row counts once per value its visible tabs hold.
   const selectorGroups = applyScopeFilters(allGroups)
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+  const counts = emptySeverityCounts()
   const colorCounts = { red: 0, blue: 0, green: 0, gray: 0, none: 0 }
   const bump = (tally, key) => { tally[key] = (tally[key] || 0) + 1 }
   for (const g of selectorGroups) {
@@ -1534,7 +1474,6 @@ function renderImpl() {
     attachGraphLayout(document.querySelector('#findings-graph-slot'), g2DataForBody, {
       extraTopRow: html`<view-mode-buttons modes="kanban,focus,table,list,grouped,graph"></view-mode-buttons>`,
       triageCounts,
-      triageStates: ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'],
     }, refreshGraph2Sidebar, refreshGraph2TopPkgs)
   }
 

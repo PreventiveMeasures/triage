@@ -5,13 +5,12 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
-import { compactTime } from './repository-history.js'
-import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, knowAgents, sessionLink } from './repository-tiles.js'
+import { timeAgo } from './repository-history.js'
+import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines, knowAgents, sessionLink } from './repository-tiles.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
-import { RETRY_MS, askedAgain, filtered, modeButtons, number, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
-
-export { sessionLink }
+import { RETRY_MS, askedAgain, filtered, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
+import { grouped, plural } from './count.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
 // An app agent's avatar, as the server serves it: a GitHub App's or account's.
@@ -304,7 +303,7 @@ class RepositoryAgents extends Shown {
           picked, agent => () => this.pick(agent), { kindOf: agent => agent === 'all' ? nothing : `agent-pick is-${agent}`, spaced: true })}<input class="issues-filter" type="search" placeholder="Filter" aria-label="Filter the sessions read" .value=${this._filter}
           @input=${event => { this._filter = event.target.value; this._tiles = TILES }}>
         ${ready ? this.renderStats(entry) : nothing}
-        ${ready ? readGauge(pullsReadShare(pulls), `${number(read)} pull request${read === 1 ? '' : 's'} read${told && updating ? `. ${told}` : ''}`,
+        ${ready ? readGauge(pullsReadShare(pulls), `${plural(read, 'pull request')} read${told && updating ? `. ${told}` : ''}`,
           reading || Boolean(told && updating) || (pulls.asked && olderLeft(pulls))) : nothing}
         ${ready && told && !updating ? html`<span class="activity-updating" role="status">${told}</span>` : nothing}
       </div>
@@ -330,7 +329,7 @@ class RepositoryAgents extends Shown {
       return html`<span class="agent-stats" role="group" aria-label=${agentName(agent)}>
         <span class=${`agent-mark is-${agent}`}>${agentIcon(agent)}</span>
         ${STATS.filter(([kind]) => stats[kind] > 0).map(([kind, glyph, one, many]) => {
-          const count = `${number(stats[kind])}${left[kind] ? '+' : ''}`
+          const count = `${grouped(stats[kind])}${left[kind] ? '+' : ''}`
           const name = `${count} ${stats[kind] === 1 && !left[kind] ? one : many}`
           return html`<span class="agent-stat" role="img" aria-label=${name} data-tooltip=${name}>${glyph}${count}</span>`
         })}
@@ -381,12 +380,10 @@ class RepositoryAgents extends Shown {
   renderSession(session) {
     const repo = this.repo ?? this.repository.repo
     const link = sessionLink(session, repo)
-    const time = session.updatedAt == null ? null : new Date(session.updatedAt)
     const author = session.authors.find(login => !commitAgent(login))
     const tasks = session.pulls.length + session.commits.length
-    const age = time ? html`<time datetime=${time.toISOString()}>${compactTime(session.updatedAt)}</time>` : nothing
-    const size = session.additions || session.deletions ? html`<span class="issue-diff"><span class="is-added">+${number(session.additions)}</span>
-      <span class="is-deleted">−${number(session.deletions)}</span></span>` : nothing
+    const age = timeAgo(session.updatedAt)
+    const size = session.additions || session.deletions ? html`<span class="issue-diff">${changedLines(session)}</span>` : nothing
     const single = tasks === 1
     const meta = [
       author ? html`<span class="issue-author">${githubUser(author)}</span>` : nothing,

@@ -33,8 +33,6 @@ export const graph2 = {
   selectedColors: new Set(),
   // Path / package substring filter, case-insensitive; non-matching nodes dim.
   pathFilter: '',
-  // A package hide-set nothing adds to (ingest.js clears it).
-  hidden: new Set(),
   // The package picked in the Packages list: a filter in the file views, the
   // selection at package altitude.
   solo: null,

@@ -1,15 +1,16 @@
 // A managed bundle's dependency review as a line of its Overview's facts: whether the
 // npm versions it holds pass, as the lockfiles installing it lock them at its commit.
 // Asked once its Overview shows, and kept a while for the session that asked.
-import { html, nothing, svg } from 'lit'
+import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleDependencyReview } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
 import { seedNpmDeltas } from './npm-delta.js'
 import { checked, reviewFailures, unreviewedVersions } from './pull-dependencies.js'
 import { versionRow } from './team-dependencies.js'
-import { CHECKS, icon } from './repository-tiles.js'
+import { CHECKS, disclosureButton } from './repository-tiles.js'
 import { heldAnswers } from './server-asks.js'
+import { grouped, plural } from './count.js'
 
 const reviews = heldAnswers(state)
 
@@ -36,10 +37,8 @@ function checkedBundleReview(answer) {
 
 // Keyed by where the bundle is too, so that one moved is asked again at once.
 const bundleDependencyReview = bundle => reviews.ask(`${bundle.managedId}\0${bundle.repoId}\0${bundle.repoDirectory ?? ''}`,
-  () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }), { refresh: { refreshing: true } })
+  () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }))
 
-const plural = (value, noun) => `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
-const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 const paths = list => list.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
 
 // The line's chip and text, and the versions its details list, those failing it first.
@@ -48,15 +47,15 @@ function told(answer) {
   const failed = reviewFailures(answer)
   const unlocked = answer.unlocked.length + answer.moreUnlocked
   const unread = failed?.unread.flatMap(dir => dir.paths) ?? []
-  const failing = [failed?.count ? `${failed.count.toLocaleString('en-US')} can’t be reviewed` : null,
-    unlocked ? `${unlocked.toLocaleString('en-US')} not locked at its commit` : null,
+  const failing = [failed?.count ? `${grouped(failed.count)} can’t be reviewed` : null,
+    unlocked ? `${grouped(unlocked)} not locked at its commit` : null,
     unread.length > 0 ? `${plural(unread.length, 'lockfile')} unread` : null,
     failed?.unchecked ? `${plural(failed.unchecked, 'version')} past those checked` : null].filter(Boolean)
   const of = `of ${plural(answer.versions, 'npm version')}`
   const chip = failing.length > 0 ? html`<span class="bundle-review-state is-failed">Fails</span>`
-    : wanted > 0 ? html`<span class="bundle-review-state is-wanted">${wanted.toLocaleString('en-US')} to review</span>`
+    : wanted > 0 ? html`<span class="bundle-review-state is-wanted">${grouped(wanted)} to review</span>`
     : html`<span class="bundle-review-state is-passed">${CHECKS.success[1]}Passes</span>`
-  const said = failing.length > 0 ? `${failing.join(', ')}${wanted > 0 ? `; ${wanted.toLocaleString('en-US')} to review` : ''}, ${of}`
+  const said = failing.length > 0 ? `${failing.join(', ')}${wanted > 0 ? `; ${grouped(wanted)} to review` : ''}, ${of}`
     : wanted > 0 ? of : plural(answer.versions, 'npm version')
   const listed = [...failed?.versions ?? [], ...answer.unlocked, ...wanting]
   const more = Math.max(0, (failed?.count ?? 0) - (failed?.versions.length ?? 0)) + answer.moreUnlocked + Math.max(0, wanted - wanting.length)
@@ -76,7 +75,7 @@ function terms(answer, unread) {
     ${unread.length > 0 ? html`<p class="team-deps-quiet" role="alert">Unread, so what ${unread.length === 1 ? 'it locks isn’t' : 'they lock aren’t'} checked: ${paths(unread)}.</p>` : nothing}
     ${baselineError ? html`<p class="team-deps-quiet" role="alert">The versions locked at the commit reviewed since couldn’t be read (${baselineError}), so every version wants its reviews.</p>` : nothing}
     ${baselineUnread.length > 0 ? html`<p class="team-deps-quiet" role="alert">At the commit reviewed since, ${paths(baselineUnread.slice(0, 5))}${baselineUnread.length > 5
-      ? ` and ${(baselineUnread.length - 5).toLocaleString('en-US')} more` : ''} couldn’t be read, so the versions ${baselineUnread.length === 1 ? 'it' : 'they'} locked want reviews.</p>` : nothing}
+      ? ` and ${grouped(baselineUnread.length - 5)} more` : ''} couldn’t be read, so the versions ${baselineUnread.length === 1 ? 'it' : 'they'} locked want reviews.</p>` : nothing}
     ${unasked ? html`<p class="team-deps-quiet" role="alert">The server’s reviewed dependencies didn’t answer for ${plural(unasked, 'version')}, so ${unasked === 1 ? 'it wants' : 'they want'} reviews.</p>` : nothing}
     ${lockfiles ? html`<p class="team-deps-quiet">${lockfiles.mode === 'include' ? 'Only these lockfiles are reviewed: ' : 'These lockfiles aren’t reviewed: '}${lockfiles.paths.length === 0
       ? 'none' : paths(lockfiles.paths)}.</p>` : nothing}`
@@ -96,16 +95,12 @@ export function bundleDependencyReviewFact(entry, onChange) {
   if (!answer) return nothing
   const { chip, said, listed, more, unread } = told(answer)
   const id = entry.managedId, open = reviews.opened.has(id)
-  const toggle = () => {
-    reviews.toggle(id)
-    onChange()
-  }
   return html`<dt>Dependency review</dt><dd class="bundle-review">
     <div class="bundle-review-line">${chip}<span class="bundle-review-said">${said}</span>
-      <button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}<span>Details</span></button></div>
+      ${disclosureButton(open, () => reviews.toggle(id), html`<span>Details</span>`)}</div>
     ${open ? html`<div class="bundle-review-details">${terms(answer, unread)}
       ${listed.length > 0 ? html`<ul class="team-deps-versions bundle-review-versions">${listed.map(pkg => versionRow(pkg, answer.review, { repoId: entry.repoId, head: answer.head ?? null }))}</ul>` : nothing}
-      ${more > 0 ? html`<p class="team-deps-quiet">and ${more.toLocaleString('en-US')} more, not listed</p>` : nothing}
+      ${more > 0 ? html`<p class="team-deps-quiet">and ${grouped(more)} more, not listed</p>` : nothing}
     </div>` : nothing}
   </dd>`
 }

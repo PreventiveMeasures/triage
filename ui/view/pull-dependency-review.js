@@ -6,7 +6,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
 import { loadNpmVersion, loadNpmVersionAhead } from './npm-package.js'
 import { ReviewTab } from './npm-review.js'
-import { patchTag, reviewExtensions, teamOptions, verdictChoices } from './npm-review-view.js'
+import { errorMessage, patchTag, reviewExtensions, savingMessage, teamOptions, verdictChoices } from './npm-review-view.js'
 import { reviewBadge, reviewProgress, reviewTitle, yoursMark } from './npm-review-presentation.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { npmComparisonSource } from './npm-compare-source.js'
@@ -19,10 +19,10 @@ import { publishDependencyReviews } from './client-managed.js'
 import { later, retryWait } from './server-asks.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
+import { plural } from './count.js'
 
 // Versions read at once, each with the one it is against, as the server loads few at once (npm-loads.ts).
 const LOADS_AT_ONCE = 2
-const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 // Versions by name, those only a lockfile asks for (`unreached`, marked !) last, as the Dependencies tab lists them.
 const unitOrder = (a, b) => Number(a.unreached === true) - Number(b.unreached === true) || a.name.localeCompare(b.name)
 
@@ -265,11 +265,11 @@ export class PullDependencyReview extends LitElement {
       return html`<div class="bundle-code-view"><aside class="bundle-code-rail"><div class="bundle-code-rail-body">${this._tree(unit,
         html`<p class="pull-review-package-note" role="status">${note}</p>`)}</div></aside></div>`
     }
-    return html`${unit._error ? html`<p class="npm-review-error" role="alert">${unit._error}</p>` : nothing}
+    return html`${errorMessage(unit)}
       ${renderComparisonViewer({ base: unit._base, other: unit._other, diff: unit._diff, source: unit.source, path: unit._path, seek: null,
         baseName: unit._base.npm ? `${unit._base.npm.name}@${unit._base.npm.version}` : 'Empty package', otherName: `${unit.pkg.name}@${unit.pkg.version}${unit._patch ? ' (patched)' : ''}`,
         select: path => this._select(unit, path), extensions: { ...reviewExtensions(unit), railTree: files => this._tree(unit, files) }, mode: unit._mode })}
-      ${unit._saveBlocked ? html`<div class="npm-review-saving" role="status">Saving changes…</div>` : nothing}`
+      ${savingMessage(unit)}`
   }
 
   _dialog() {
@@ -306,7 +306,7 @@ export class PullDependencyReview extends LitElement {
         ${verdictChoices(`final:${unit.key}`, unit._finalStatus, status => { unit._finalStatus = status }, busy, unit._allowedVerdicts)}
         <textarea aria-label=${`Final comment on ${unit.title}`} rows="2" maxlength="20000" .value=${live(unit._finalComment)} placeholder="Final note (optional)…"
           ?disabled=${busy} @input=${event => { unit._finalComment = event.target.value }}></textarea>`}
-      ${unit._error ? html`<p class="npm-review-error" role="alert">${unit._error}</p>` : nothing}
+      ${errorMessage(unit)}
     </li>`
   }
 }

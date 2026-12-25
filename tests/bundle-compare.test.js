@@ -339,7 +339,7 @@ test('packages list Removed | Added | Changed, each package once with its versio
   )
   const markup = renderText(view._renderPackages(rows, 'Before', 'After'))
   assert.deepEqual([...markup.matchAll(/class=bundle-compare-group bundle-compare-(\w+)/gu)].map(m => m[1]), ['removed', 'added', 'changed'])
-  assert.equal([...markup.matchAll(/aria-label=(?:removed|added|changed) package order/gu)].length, 3, 'each group orders by Name | Size')
+  assert.equal([...markup.matchAll(/aria-label="(?:removed|added|changed) package order"/gu)].length, 3, 'each group orders by Name | Size')
   const changed = markup.slice(markup.indexOf('bundle-compare-group bundle-compare-changed'))
   const row = name => changed.match(new RegExp(`data-tooltip=${name}>${name}</span>[^]*?</li>`, 'u'))[0]
   assert.match(row('lodash'), /4\.17\.20<\/span>[^]*4\.17\.21[^]*↑[^]*data-tooltip=50 B → 60 B>\+10 B</u)
@@ -367,7 +367,7 @@ test('a source\'s dependencies list in place of Packages, each tagged as the sou
   const rows = { removed: [{ key: '\0gone', name: 'gone', kind: null, range: 'github:a/gone' }],
     added: [{ key: '\0plain-crypto-js', name: 'plain-crypto-js', kind: null, range: '^4.2.1', flags: [flag('unimported', 'unimported')] }],
     changed: [{ key: 'optional\0websocket', name: 'websocket', kind: 'optional', from: '^1.0.29', to: 'github:a/websocket', flags: [flag('source', 'non-registry')] }] }
-  const markup = renderText(view._renderDependencies(rows, 'Before', 'After', ['removed', 'added', 'changed']))
+  const markup = renderText(view._renderPackages(rows, 'Before', 'After', ['removed', 'added', 'changed'], true))
   assert.match(markup, /data-tooltip=plain-crypto-js>plain-crypto-js<\/span>\s*<span class=npm-dependency-flag is-unimported data-tooltip=unimported, as said>unimported<\/span>\s*<span class="bundle-compare-dep-ver"/u)
   assert.match(markup, /data-tooltip=websocket>websocket<\/span>\s*<span class=npm-dependency-flag is-source data-tooltip=non-registry, as said>non-registry<\/span><span class="npm-dependency-kind">optional<\/span>/u,
     'before its kind')

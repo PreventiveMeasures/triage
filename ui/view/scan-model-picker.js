@@ -3,8 +3,8 @@ import { styleMap } from './style-map.js'
 import { defaultEffort, effortName, fetchScanModels, modelDeveloper, modelName } from './scan-models.js'
 import { modelColumns, modelRows, modelSections } from './scan-model-layout.js'
 import { providerIcon } from './provider-icons.js'
-
-const CHEVRON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>`
+import { emit } from './emit.js'
+import { CHEVRON_DOWN } from './lit-icons.js'
 
 // `load(signal, apply)`'s answers (a cached one, then the fresh) to `apply`,
 // `first` for the first, until the host's next load (`_controller`): a
@@ -275,7 +275,7 @@ class ScanModelPicker extends LitElement {
 
   _setEffort(effort) {
     this.effort = effort
-    this.dispatchEvent(new CustomEvent('model-change', { detail: { model: this.value, effort }, bubbles: true, composed: true }))
+    emit(this, 'model-change', { model: this.value, effort })
   }
 
   render() {
@@ -293,7 +293,7 @@ class ScanModelPicker extends LitElement {
     return html`${this._error ? html`<p class="message error" role="alert">Couldn’t refresh models: ${this._error}<button class="retry" @click=${() => void this._load()}>Retry</button></p>` : nothing}<div class=${`layout ${this.hasExtra ? 'with-extra' : ''}`}>
       <div class="field"><span class="label" id="model-label">Model</span>
         <div class="model-control"><details @toggle=${this._toggleMenu} @keydown=${(event) => { if (event.key === 'Escape') { this._close(); this.renderRoot.querySelector('summary')?.focus() } }}>
-          <summary aria-labelledby="model-label selected-model" @click=${this._resetMenuPosition}><span class=${`icon ${developer.key}`} aria-hidden="true">${providerIcon(developer.key)}</span><span class="selected-copy"><strong id="selected-model">${modelName(selectedRow.id)}</strong><small>${developer.name}</small></span>${selectedRow.pro ? html`<span class="pro-space" aria-hidden="true"></span>` : nothing}${CHEVRON}</summary>
+          <summary aria-labelledby="model-label selected-model" @click=${this._resetMenuPosition}><span class=${`icon ${developer.key}`} aria-hidden="true">${providerIcon(developer.key)}</span><span class="selected-copy"><strong id="selected-model">${modelName(selectedRow.id)}</strong><small>${developer.name}</small></span>${selectedRow.pro ? html`<span class="pro-space" aria-hidden="true"></span>` : nothing}${CHEVRON_DOWN}</summary>
           <div class="menu"><div class="groups">${columns.map(column => html`<div class="provider-column">${column.map(section => this._modelSection(section))}</div>`)}</div></div>
         </details>${selectedRow.pro ? html`<button type="button" class="pro-toggle" role="switch" aria-label="Pro model" aria-checked=${selected.id === selectedRow.pro.id} @click=${this._togglePro}><span>Pro</span><span class="pro-track" aria-hidden="true"></span></button><label class="pro-checkbox"><input type="checkbox" aria-label="Pro model" .checked=${selected.id === selectedRow.pro.id} @change=${this._togglePro}><span>Pro</span></label>` : nothing}</div>
       </div>

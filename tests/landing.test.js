@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
-import { html, nothing } from 'lit'
+import { html, nothing, svg as svgTag } from 'lit'
 import { templateText as renderText } from './_lit.js'
 
-mock.module('lit', { namedExports: { html, nothing, render: (value, slot) => { slot.value = value } } })
+mock.module('lit', { namedExports: { html, nothing, svg: svgTag, render: (value, slot) => { slot.value = value } } })
 mock.module('lit/directives/repeat.js', { namedExports: { repeat: (items, _key, template) => items.map(template) } })
 mock.module('lit/directives/unsafe-html.js', { namedExports: { unsafeHTML: value => value } })
 mock.module('../client/index.js', { namedExports: {

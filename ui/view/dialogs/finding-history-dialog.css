@@ -1,17 +1,13 @@
 dialog {
   width: min(94vw, 720px); max-width: 720px; max-height: calc(100dvh - 4rem);
-  margin-block: 2rem; padding: 0; overflow: hidden;
+  margin-block: 2rem;
   background: rgb(from var(--surface) r g b / 1);
 }
-dialog[open] { display: flex; flex-direction: column; }
-header {
-  display: flex; align-items: start; justify-content: space-between; gap: 1rem;
-  padding: .75rem 1rem; border-bottom: 1px solid var(--border); flex: none;
-}
+header { padding: .75rem 1rem; }
 .history-heading { min-width: 0; }
 header h3 { display: flex; align-items: center; gap: .55rem; margin: 0; line-height: 1.5; }
 header svg { flex: none; color: var(--muted); }
-header .detail-action { flex: none; width: 1.75rem; height: 1.75rem; }
+header .detail-action { width: 1.75rem; height: 1.75rem; }
 .location {
   margin-top: .4rem; color: var(--muted); font: .76rem/1.5 ui-monospace, monospace;
   overflow-wrap: anywhere;

@@ -3,6 +3,7 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLevel, npmTierLow } from '../../risk/npm/downloads.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 const HEIGHT = 72
 // The plot runs to the card's right edge, as the switch over it does.
@@ -144,11 +145,6 @@ class NpmDownloadsChart extends LitElement {
   }
 
   // `1.2K/week`, in full in its tooltip.
-  _stat(label, figure, per) {
-    return html`<div class="npm-stat"><dt class="sr-only">${label}</dt>
-      <dd data-tooltip=${figure?.tooltip || nothing}>${this._figure(figure, per)}</dd></div>`
-  }
-
   _figure(figure, per) {
     return html`${figure ? compact.format(figure.total) : this.status === 'loading' ? '…' : '—'}<span class="npm-stat-per">/${per}</span>`
   }
@@ -163,10 +159,7 @@ class NpmDownloadsChart extends LitElement {
 
   _controls(at) {
     return html`<div class="npm-downloads-controls">
-      <span class="bundles-overview-sort" role="group" aria-label="Downloads by">
-        ${Object.entries(PERIODS).map(([unit, { label }]) => html`<button type="button" aria-pressed=${String(this._unit === unit)}
-          @click=${() => { this._unit = unit; this._at = null }}>${label}</button>`)}
-      </span>
+      ${orderButtons('Downloads by', Object.entries(PERIODS).map(([unit, { label }]) => [unit, label]), this._unit, unit => { this._unit = unit; this._at = null })}
       <span class="npm-downloads-readout" aria-live="polite">${at ? html`<strong>${whole.format(at.total)}</strong>
         <span>${PERIODS[this._unit].name(at)}</span>` : nothing}</span>
     </div>`
@@ -179,7 +172,8 @@ class NpmDownloadsChart extends LitElement {
     return html`<div class="npm-downloads-head">
       <dl class="npm-stats">
         ${this._latestStat()}
-        ${this._stat('Downloads, last 12 months', this._year, 'year')}
+        <div class="npm-stat"><dt class="sr-only">Downloads, last 12 months</dt>
+          <dd data-tooltip=${this._year?.tooltip || nothing}>${this._figure(this._year, 'year')}</dd></div>
         ${this._tier ? html`<div class="npm-stat"><dt class="sr-only">Popularity</dt>${tierChip(this._tier, this.known)}</div>` : nothing}
       </dl>
       ${charted ? this._controls(at) : nothing}

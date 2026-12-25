@@ -1,15 +1,3 @@
-/* Share the parent graph grid so the panel spans both toolbar and stage. */
-:host { display: contents; }
-* { box-sizing: border-box; }
-button, select {
-  font: inherit;
-  color: var(--text);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: var(--ui-radius, 4px);
-  padding: 4px 7px;
-  cursor: default;
-}
 button:hover, button[aria-pressed='true'] { background: var(--graph-hover-bg); border-color: var(--muted); }
 button:focus-visible, select:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .matrix-layout {
@@ -44,14 +32,7 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
   white-space: nowrap;
   font-size: 11px;
 }
-.matrix-panel {
-  grid-area: right;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
-}
+.matrix-panel { padding: 12px; }
 .matrix-panel-head {
   display: flex;
   align-items: center;

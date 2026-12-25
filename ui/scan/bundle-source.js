@@ -17,10 +17,7 @@ export function storedScanSource(entries, workspaces = []) {
         repoId: scope.id, repo: scope.label, files: null, reasons: [], size: '—' }
     })
   })
-  return {
-    repositories: [...repositories.values()], bundles,
-    reports: [], scans: [],
-  }
+  return { repositories: [...repositories.values()], bundles, scans: [] }
 }
 
 export function storedScanBundle(entry, details) {

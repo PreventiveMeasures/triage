@@ -11,8 +11,7 @@
 //   - two distinct non-null colors conflict; color-only vs no-color
 //     does not
 //   - ignore behaves as its own bucket: it rolls up to
-//     commonTriage 'ignored' but never counts toward anyTriage /
-//     allTriaged
+//     commonTriage 'ignored'
 //   - empty-annotation groups: no conflict, no color, no bucket
 //
 // Plus the write side the rollup drives: `triageActionPlan` (what a
@@ -105,22 +104,22 @@ const CASES = [
   {
     name: 'all tabs unannotated → neutral rollup',
     tabs: [null, null, null],
-    expect: { hasConflict: false, commonColor: null, commonTriage: null, anyTriage: false, allTriaged: false },
+    expect: { hasConflict: false, commonColor: null, commonTriage: null },
   },
   {
     name: 'single colored tab → common color, still live',
     tabs: [{ color: 'green' }],
-    expect: { hasConflict: false, commonColor: 'green', commonTriage: null, anyTriage: false, allTriaged: false },
+    expect: { hasConflict: false, commonColor: 'green', commonTriage: null },
   },
   {
     name: 'A(green, deleted), B(), C() → no conflict, deleted',
     tabs: [{ color: 'green', triage: 'deleted' }, null, null],
-    expect: { hasConflict: false, commonColor: 'green', commonTriage: 'deleted', anyTriage: true, allTriaged: true },
+    expect: { hasConflict: false, commonColor: 'green', commonTriage: 'deleted' },
   },
   {
     name: 'A(green, deleted), B(deleted), C() → no conflict, deleted',
     tabs: [{ color: 'green', triage: 'deleted' }, { triage: 'deleted' }, null],
-    expect: { hasConflict: false, commonColor: 'green', commonTriage: 'deleted', anyTriage: true, allTriaged: true },
+    expect: { hasConflict: false, commonColor: 'green', commonTriage: 'deleted' },
   },
   {
     name: 'A(green, deleted), B(red) → conflict (colors disagree)',
@@ -145,22 +144,22 @@ const CASES = [
   {
     name: 'color-only tab never conflicts with an unannotated sibling',
     tabs: [{ color: 'red' }, null],
-    expect: { hasConflict: false, commonColor: 'red', commonTriage: null, anyTriage: false, allTriaged: false },
+    expect: { hasConflict: false, commonColor: 'red', commonTriage: null },
   },
   {
     name: 'bucket-only consensus without colors',
     tabs: [{ triage: 'fixed' }, { triage: 'fixed' }],
-    expect: { hasConflict: false, commonColor: null, commonTriage: 'fixed', anyTriage: true, allTriaged: true },
+    expect: { hasConflict: false, commonColor: null, commonTriage: 'fixed' },
   },
   {
-    name: 'ignored tab rolls up as its own bucket (not anyTriage / allTriaged)',
+    name: 'ignored tab rolls up as its own bucket',
     tabs: [{ ignored: true }],
-    expect: { hasConflict: false, commonColor: null, commonTriage: 'ignored', anyTriage: false, allTriaged: false },
+    expect: { hasConflict: false, commonColor: null, commonTriage: 'ignored', allIgnored: true },
   },
   {
     name: 'explicit triage beats the ignore list on the same tab',
     tabs: [{ triage: 'invalid', ignored: true }],
-    expect: { hasConflict: false, commonColor: null, commonTriage: 'invalid', anyTriage: true, allTriaged: true },
+    expect: { hasConflict: false, commonColor: null, commonTriage: 'invalid' },
   },
   {
     name: 'inprogress vs ignored siblings → conflict (buckets disagree)',
@@ -178,12 +177,6 @@ describe('groupState rollup', () => {
       for (const [k, v] of Object.entries(c.expect)) {
         assert.equal(st[k], v, `${k}: expected ${v}, got ${st[k]}`)
       }
-      // Convenience flags must track commonTriage exactly.
-      assert.equal(st.isDeleted, st.commonTriage === 'deleted')
-      assert.equal(st.isFixed, st.commonTriage === 'fixed')
-      assert.equal(st.isInvalid, st.commonTriage === 'invalid')
-      assert.equal(st.isInProgress, st.commonTriage === 'inprogress')
-      assert.equal(st.isIgnored, st.commonTriage === 'ignored')
     })
   }
 })
@@ -334,7 +327,6 @@ describe('upstream members keep out of the group verdict', () => {
           assert.equal(isIgnored(dep), allowed && status === 'ignored')
           assert.equal(groupState([dep]).commonTriage, allowed ? status : null)
           assert.equal(scopedTriage([dep]), allowed ? status : null)
-          assert.equal(groupState([dep]).anyTriage, allowed && status !== 'ignored')
           for (const action of ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored', 'restore']) {
             assert.deepEqual(triageActionPlan([dep], action).targets, allowed ? [dep] : [])
           }
@@ -432,7 +424,6 @@ describe('upstream members keep out of the group verdict', () => {
     // still live, and the card is still live with it.
     const group = [tab(null), upstream({ triage: 'fixed' })]
     assert.equal(groupState(group).commonTriage, null)
-    assert.equal(groupState(group).anyTriage, false)
     reset()
     // …and the other way: the app's answer stands whatever the
     // dependency underneath says, with no conflict between them.
@@ -843,14 +834,14 @@ describe('shared ignored triage', () => {
     for (const finding of [own, app]) {
       assert.equal(isIgnored(finding), false)
       assert.equal(tabTriage(finding), undefined)
-      assert.equal(groupState([finding]).isIgnored, false)
+      assert.equal(groupState([finding]).commonTriage, null)
     }
   })
   it('counts shared ignores as regular triage and levels eligible own-code siblings', () => {
     const a = tab({ triage: 'ignored' }, { isApp: false })
     const b = tab(null, { isApp: false })
-    assert.equal(groupState([a]).anyTriage, true)
-    assert.equal(groupState([a]).allTriaged, true)
+    assert.equal(groupState([a]).commonTriage, 'ignored')
+    assert.equal(groupState([a]).allIgnored, true)
     assert.equal(isIgnored(a), true)
     assert.equal(syncGroupTriage([a, b]), true)
     assert.equal(state.triage.get(b.id).triage, 'ignored')

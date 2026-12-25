@@ -2,10 +2,10 @@
 // chunk in a worker (the decoder is synchronous and takes seconds on a multi-MB bundle),
 // else that chunk on the main thread. Init also drops a stale `/brotli-sw.js` worker.
 
+import { lazyEntry } from './lazy-entry.js'
 import { trustedScriptURL } from './trusted-types.js'
 
 let initPromise = null
-let fallbackPromise = null
 
 function nativeAvailable() {
   for (const fmt of ['br', 'brotli']) {
@@ -36,6 +36,7 @@ async function unregisterSW() {
 
 // The worker script, and the module imported when no worker can run it.
 const FALLBACK_PATH = './brotli-fallback.js'
+const fallback = lazyEntry(FALLBACK_PATH)
 
 // The worker didn't take this job (never spawned, refused, or died); unlike a
 // rejection, the decoder throwing on the payload, which would throw again on the main thread.
@@ -46,12 +47,6 @@ let worker = null
 let workerUnusable = false
 let nextJobId = 0
 const jobs = new Map()
-
-function loadFallback() {
-  // Through a variable, so esbuild can't resolve it into view.js.
-  const path = FALLBACK_PATH
-  return (fallbackPromise ??= import(path))
-}
 
 // Gives up on the worker for the session (older browsers ignore `type: 'module'` and
 // choke on its `export`) and hands its jobs back.
@@ -122,8 +117,7 @@ export async function brotliDecompress(bytes, isCurrent = () => true) {
   const decoded = await decompressInWorker(bytes)
   check()
   if (decoded !== WORKER_UNAVAILABLE) return decoded
-  const fallback = await loadFallback()
-  return fallback.brotliDecompress(bytes)
+  return (await fallback.load()).brotliDecompress(bytes)
 }
 
 // Eager detection at load; the worker and the fallback chunk stay on demand.

@@ -16,6 +16,24 @@ function buildAdj(edges) {
   return adj
 }
 
+// One edge per pair (a < b) in `edgeMap`, whichever ends import: fromLo /
+// fromHi say which (both for a bidirectional pair), for arrowheads and hubs.
+// `cross` joins two packages. A new edge raises both nodes' degree.
+function mergeEdge(edgeMap, nodeById, from, to) {
+  const [lo, hi] = from < to ? [from, to] : [to, from]
+  const key = `${lo}\0${hi}`
+  let edge = edgeMap.get(key)
+  if (!edge) {
+    const a = nodeById.get(lo), b = nodeById.get(hi)
+    edge = { a: lo, b: hi, cross: a.pkg !== b.pkg, fromLo: false, fromHi: false }
+    edgeMap.set(key, edge)
+    a.deg++; b.deg++
+  }
+  if (from === lo) edge.fromLo = true
+  else edge.fromHi = true
+  return edge
+}
+
 // The highest severity tier with findings, of all seven the findings tab
 // shows, or null when clean.
 const topIssueOf = (counts) => counts ? SEVERITIES.find((sev) => (counts[sev] ?? 0) > 0) ?? null : null
@@ -61,26 +79,8 @@ export function buildGraph(treeData, files, ownCounts, transitiveCounts, severit
   })
   const nodeByFile = new Map(nodes.map((n) => [n.file, n]))
 
-  // One edge per pair (a < b), whichever ends import: fromLo / fromHi say
-  // which (both for a bidirectional pair), for arrowheads and hubs. `cross`
-  // joins two packages.
   const edgeMap = new Map()
-  for (const f of files) {
-    for (const imp of importsOf.get(f) ?? []) {
-      const [lo, hi] = f < imp ? [f, imp] : [imp, f]
-      const k = `${lo}\0${hi}`
-      let edge = edgeMap.get(k)
-      if (!edge) {
-        const a = nodeByFile.get(lo), b = nodeByFile.get(hi)
-        if (!a || !b) continue
-        edge = { a: lo, b: hi, cross: a.pkg !== b.pkg, fromLo: false, fromHi: false }
-        edgeMap.set(k, edge)
-        a.deg++; b.deg++
-      }
-      if (f === lo) edge.fromLo = true
-      else edge.fromHi = true
-    }
-  }
+  for (const f of files) for (const imp of importsOf.get(f)) mergeEdge(edgeMap, nodeByFile, f, imp)
   const edges = [...edgeMap.values()]
 
   const byPkg = Map.groupBy(nodes, (n) => n.pkg)
@@ -157,20 +157,12 @@ export function buildPackageGraph(graph) {
     const pa = graph.nodeByFile.get(e.a)?.pkg
     const pb = graph.nodeByFile.get(e.b)?.pkg
     if (!pa || !pb || pa === pb) continue
-    const [lo, hi] = pa < pb ? [pa, pb] : [pb, pa]
-    const k = `${lo}\0${hi}`
-    let edge = edgeMap.get(k)
-    if (!edge) {
-      edge = { a: lo, b: hi, cross: true, count: 0, fromLo: false, fromHi: false }
-      edgeMap.set(k, edge)
-      byPkg.get(lo).deg++
-      byPkg.get(hi).deg++
-    }
-    edge.count++
     // The file edge's flags are in file order (e.fromLo: file e.a, of package
     // pa, imports e.b); the packages may sort the other way.
-    if (pa === lo ? e.fromLo : e.fromHi) edge.fromLo = true
-    if (pa === lo ? e.fromHi : e.fromLo) edge.fromHi = true
+    let edge
+    if (e.fromLo) edge = mergeEdge(edgeMap, byPkg, pa, pb)
+    if (e.fromHi) edge = mergeEdge(edgeMap, byPkg, pb, pa)
+    edge.count = (edge.count ?? 0) + 1
   }
   const edges = [...edgeMap.values()]
 
@@ -182,6 +174,21 @@ export function buildPackageGraph(graph) {
 
   return { nodes, byPkg, nodeByFile: byPkg, edges, adj: buildAdj(edges), importsOf,
     ownSourcePackages: graph.ownSourcePackages, entryPackages: graph.entryPackages }
+}
+
+// Adds the imports recorded for app source that isn't bundled to `graph`'s
+// package graph, with a node for the app, named `label`, where it has none.
+export function addAppImports(pg, graph, label) {
+  const appImports = graph.layerRoots?.appImports ?? []
+  if (appImports.length === 0) return
+  if (!pg.byPkg.has('__own__')) {
+    const app = { file: '__own__', pkg: '__own__', label, fileCount: 0, size: null, totalIssues: 0, deg: 0, x: 0, y: 0 }
+    pg.nodes.push(app)
+    pg.byPkg.set(app.pkg, app)
+  }
+  const withApp = links => [...new Set([...(links ?? []), ...appImports])].filter(id => id !== '__own__' && pg.byPkg.has(id))
+  pg.importsOf.set('__own__', withApp(pg.importsOf.get('__own__')))
+  pg.cycleImportsOf?.set('__own__', new Set(withApp(pg.cycleImportsOf.get('__own__'))))
 }
 
 // The graph without the given packages' files and every edge touching them,

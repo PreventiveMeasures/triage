@@ -6,10 +6,11 @@ import { findingHistoryChanges } from '../finding-history-changes.js'
 import { managedCommentAvatar } from '../managed-comment.js'
 import avatarCSS from '../managed-comment.css'
 import detailCSS from '../../styles/detail-action.css'
+import viewerCSS from './dialog-viewer.css'
 import styles from './finding-history-dialog.css'
 
 class FindingHistoryDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(detailCSS), unsafeCSS(avatarCSS), unsafeCSS(styles)]
+  static styles = [...AppDialog.styles, unsafeCSS(viewerCSS), unsafeCSS(detailCSS), unsafeCSS(avatarCSS), unsafeCSS(styles)]
   static properties = { finding: { attribute: false }, teamId: { attribute: false },
     _events: { state: true }, _loading: { state: true }, _error: { state: true } }
 

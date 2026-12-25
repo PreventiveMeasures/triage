@@ -9,7 +9,7 @@ import { AppDialog, openAppDialog } from './app-dialog.js'
 import { fetchRepositoryItem } from '../client-managed.js'
 import { flowText } from '../format.js'
 import { renderHighlighted } from '../render-finding.js'
-import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, agentIcon, agentName, branchOnGithub, issueState, sessionOnGithub, sessionRan } from '../repository-tiles.js'
+import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, agentIcon, agentName, branchOnGithub, changedLines, issueState, sessionOnGithub, sessionRan } from '../repository-tiles.js'
 import { UNSUPPORTED_WHY, isPending, pullDependencies, readsDependencies, reviewFailures, reviewOf, subscribePullDependencies, unreviewedVersions } from '../pull-dependencies.js'
 import { reviewBase } from '../npm-delta.js'
 import '../dependency-review-copy.js'
@@ -20,16 +20,17 @@ import { knowItems, knownChanges, knownItem, readAtOf } from '../repository-item
 import proseCSS from '../../styles/prose.css'
 import quoteCSS from '../../styles/md-quote.css'
 import codeTokensCSS from '../../styles/code-tokens.css'
+import viewerCSS from './dialog-viewer.css'
 import styles from './dialog-repository-item.css'
 import appUserCSS from '../../styles/app-user.css'
+import { grouped, plural } from '../count.js'
 
 const SESSION_STATES = { open: ['open', 'Open'], merged: ['merged', 'Merged'], closed: ['closed', 'Closed'], branch: ['draft', 'A branch alone'] }
 const date = at => at == null ? '' : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 const external = (href, label, primary = false) => href
   ? html`<a class=${primary ? 'primary' : ''} href=${href} target="_blank" rel="noopener noreferrer">${label}</a>` : nothing
 const codes = paths => paths.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
-const andMore = n => n > 0 ? html`<p class="repo-item-quiet">and ${n.toLocaleString('en-US')} more</p>` : nothing
+const andMore = n => n > 0 ? html`<p class="repo-item-quiet">and ${grouped(n)} more</p>` : nothing
 // Where a version is from, but npm's registry; why lockfiles couldn't be read.
 const SOURCES = { mirror: 'mirror', git: 'git', tarball: 'tarball', file: 'file' }
 const LOCKFILE_ERRORS = { 'lockfile-unreadable': 'A lockfile here couldn’t be read', 'lockfile-unsupported': 'Bun’s lockfile here isn’t read', 'github-not-found': 'GitHub has none of a lockfile here at a commit compared' }
@@ -41,7 +42,7 @@ const readItems = new Map()
 const itemKey = (repoId, number) => `${clientState.managedSession?.id}\0${clientState.managedSession?.role}\0${repoId}\0${number}`
 
 class RepositoryItemDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(appUserCSS), unsafeCSS(styles)]
+  static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(appUserCSS), unsafeCSS(viewerCSS), unsafeCSS(styles)]
   static properties = { repository: { attribute: false }, target: { attribute: false }, _trail: { state: true }, _items: { state: true } }
 
   constructor() {
@@ -141,7 +142,7 @@ class RepositoryItemDialog extends AppDialog {
         style=${styleMap(label.color ? { '--label': `#${label.color}` } : {})}>${label.name}</span>`)}${item.moreLabels > 0 ? html`<span class="repo-item-label">+${item.moreLabels}</span>` : nothing}</p>` : nothing}
       ${pulls && item?.head ? html`<p class="repo-item-meta">
         <span><code>${item.head}</code>${item.base ? html` → <code>${item.base}</code>` : nothing}</span>
-        <span><span class="is-added">+${item.additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${item.deletions.toLocaleString('en-US')}</span></span>
+        <span>${changedLines(item)}</span>
         ${full ? html`<span>${plural(full.commits, 'commit')}</span><span>${plural(full.files, 'file')} changed</span>` : nothing}
         ${REVIEWS[item.review] && item.state === 'open' ? marked(REVIEWS[item.review], item.review) : nothing}
         ${CHECKS[item.checks] ? marked(CHECKS[item.checks], item.checks) : nothing}
@@ -186,7 +187,7 @@ class RepositoryItemDialog extends AppDialog {
           : html`<ul>${dir.added.toSorted((a, b) => Number(Boolean(a.was)) - Number(Boolean(b.was))).map(pkg => html`<li>${this.renderPackage(pkg, review, false, entry.head)}</li>`)}</ul>
             ${andMore(dir.more)}`}
       </div>`)}
-      ${others?.count > 0 ? html`<details class="repo-item-unreviewed"><summary>${others.count.toLocaleString('en-US')} on the base branch</summary>
+      ${others?.count > 0 ? html`<details class="repo-item-unreviewed"><summary>${grouped(others.count)} on the base branch</summary>
         <ul>${others.versions.map(pkg => html`<li>${this.renderPackage(pkg, review, true, entry.head)}</li>`)}</ul>
         ${andMore(others.count - others.versions.length)}
       </details>` : nothing}
@@ -200,7 +201,7 @@ class RepositoryItemDialog extends AppDialog {
     const named = baselineUnread.slice(0, 5)
     return html`${baselineError ? html`<p class="repo-item-quiet" role="alert">The versions its lockfiles locked at that commit couldn’t be read (${baselineError}), so every version wants its reviews.</p>` : nothing}
       ${named.length > 0 ? html`<p class="repo-item-quiet" role="alert">At that commit, ${codes(named)}${baselineUnread.length > named.length
-        ? ` and ${(baselineUnread.length - named.length).toLocaleString('en-US')} more` : ''} couldn’t be read, so the versions ${baselineUnread.length === 1 ? 'it' : 'they'} locked want reviews.</p>` : nothing}
+        ? ` and ${grouped(baselineUnread.length - named.length)} more` : ''} couldn’t be read, so the versions ${baselineUnread.length === 1 ? 'it' : 'they'} locked want reviews.</p>` : nothing}
       ${unasked ? html`<p class="repo-item-quiet" role="alert">The server’s reviewed dependencies didn’t answer for ${plural(unasked, 'version')}, so ${unasked === 1 ? 'it wants' : 'they want'} reviews.</p>` : nothing}
       ${commentReviews && !byComments ? html`<p class="repo-item-quiet">Reviews in its comments by ${plural(commentReviews, 'reviewer')} count too while it is open.</p>` : nothing}
       ${commentsFailed ? html`<p class="repo-item-quiet" role="alert">Its comments couldn’t be read for reviews, so none of theirs count.</p>` : nothing}
@@ -271,7 +272,7 @@ class RepositoryItemDialog extends AppDialog {
         <span class=${`repo-item-state is-${stateClass}`} role="img" aria-label=${stateName}>${STATE_ICONS[kind][stateClass]}</span>
         <span class="repo-item-number">#${linked.number}</span><span class="repo-item-title">${linked.title || '(no title)'}</span>
       </button></li>`
-    })}</ul>` : nothing}${more > 0 ? html`<p class="repo-item-quiet">${items?.length ? 'and ' : ''}${more.toLocaleString('en-US')} more, on GitHub</p>` : nothing}</section>`
+    })}</ul>` : nothing}${more > 0 ? html`<p class="repo-item-quiet">${items?.length ? 'and ' : ''}${grouped(more)} more, on GitHub</p>` : nothing}</section>`
   }
 
   renderSession(session) {
@@ -288,8 +289,7 @@ class RepositoryItemDialog extends AppDialog {
         ${session.startedAt == null ? nothing : html`<span>${date(session.startedAt)}${session.updatedAt != null && date(session.updatedAt) !== date(session.startedAt)
           ? ` – ${date(session.updatedAt)}` : ''}</span>`}
         <span>${tasks > 0 ? plural(tasks, 'task') : 'no pull request'}</span>
-        ${session.additions || session.deletions ? html`<span><span class="is-added">+${session.additions.toLocaleString('en-US')}</span>
-          <span class="is-deleted">−${session.deletions.toLocaleString('en-US')}</span></span>` : nothing}
+        ${session.additions || session.deletions ? html`<span>${changedLines(session)}</span>` : nothing}
       </p>
       ${this.renderLinked('Pull requests', 'pulls', session.pulls)}
       ${session.commits.length > 0 ? html`<section class="repo-item-section"><h4>Commits to the default branch</h4><ul>${session.commits.map(commit => html`<li>

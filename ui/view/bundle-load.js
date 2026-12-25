@@ -153,31 +153,28 @@ export function selectBundleTab(tab, { preserveSource = false } = {}) {
 // A local bundle's OPFS bytes parsed into details: a sourcemap's `map` and `json`, or
 // a Stasis bundle's `bundle`. A failed read or parse comes back as `error`.
 async function readBundleDetails(integrity, entry) {
+  // Known once the bytes are read: a failed read's `error` comes without them.
+  let kind, size = 0
   try {
     const bytes = await readBundle(integrity)
     // Mode discovery can end while the read is pending: never send its bytes
     // into the Brotli decoder on the managed surface.
     if (isManagedUiMode()) throw new DOMException('Local bundle closed', 'AbortError')
-    const kind = kindOf(entry)
-    try {
-      if (kind === 'sourcemap') return parseBundleContents(decodeUtf8(bytes), { integrity, kind, size: bytes.byteLength })
-      if (isStasisTgzName(entry.name)) {
-        const { parseStasisTgz } = await import('../../common/stasis-tgz.js')
-        const bundle = await parseStasisTgz(bytes)
-        if (isManagedUiMode()) throw new DOMException('Local bundle closed', 'AbortError')
-        return { integrity, kind, size: bytes.byteLength, bundle }
-      }
-      // A brotli-compressed JSON snapshot; Bundle.parse validates its wrapper.
-      const decoded = decodeUtf8(await brotliDecompress(bytes, () => !isManagedUiMode()))
-      const bundle = Bundle.parse(decoded)
-      return { integrity, kind, size: bytes.byteLength, bundle }
-    } catch (err) {
-      if (err.name === 'AbortError') throw err
-      return { integrity, kind, size: bytes.byteLength, error: err.message }
+    kind = kindOf(entry)
+    size = bytes.byteLength
+    if (kind === 'sourcemap') return parseBundleContents(decodeUtf8(bytes), { integrity, kind, size })
+    if (isStasisTgzName(entry.name)) {
+      const { parseStasisTgz } = await import('../../common/stasis-tgz.js')
+      const bundle = await parseStasisTgz(bytes)
+      if (isManagedUiMode()) throw new DOMException('Local bundle closed', 'AbortError')
+      return { integrity, kind, size, bundle }
     }
+    // A brotli-compressed JSON snapshot; Bundle.parse validates its wrapper.
+    const decoded = decodeUtf8(await brotliDecompress(bytes, () => !isManagedUiMode()))
+    return { integrity, kind, size, bundle: Bundle.parse(decoded) }
   } catch (err) {
     if (err.name === 'AbortError') throw err
-    return { integrity, error: err.message, size: 0 }
+    return { integrity, kind, size, error: err.message }
   }
 }
 

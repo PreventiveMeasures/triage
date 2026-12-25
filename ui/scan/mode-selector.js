@@ -1,4 +1,5 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
+import { emit } from '../view/emit.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
 import { AGENTIC_ICON_SVG, CODE_ICON_SVG, DEPENDENCIES_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
@@ -35,10 +36,6 @@ export class ScanModeSelector extends LitElement {
     this.modes = null
   }
 
-  _choose(event, detail) {
-    this.dispatchEvent(new CustomEvent(event, { detail, bubbles: true, composed: true }))
-  }
-
   render() {
     const code = this.mode === 'code'
     const report = this.mode === 'report'
@@ -50,7 +47,7 @@ export class ScanModeSelector extends LitElement {
       <fieldset class="modes" style=${styleMap({ '--mode-count': String(modes.length) })}><legend class="sr-only">Scan mode</legend>
         ${modes.map(option => html`<label class="mode">
           <input type="radio" name="scan-mode" .checked=${this.mode === option.id} aria-label=${option.label}
-            @change=${() => this._choose('scan-mode-change', { mode: option.id })}>
+            @change=${() => emit(this, 'scan-mode-change', { mode: option.id })}>
           <span class="mode-icon" aria-hidden="true">${appMarkup(option.icon)}</span>
           <span class="mode-copy"><strong>${option.label}</strong><span>${option.detail}</span></span>
           <span class="indicator" aria-hidden="true"></span>
@@ -59,7 +56,7 @@ export class ScanModeSelector extends LitElement {
       ${code || report ? html`<div class="subtype-wrap">
         <fieldset class=${`subtype-options ${report ? 'report-subtypes' : ''}`}><legend class="sr-only">${code ? 'Code subtype' : 'Reports submode'}</legend>
           ${options.map(option => html`<label class="subtype-option"><input type="radio" name="scan-focus" .checked=${value === option.id} aria-label=${option.label}
-            @change=${() => code ? this._choose('scan-analyzer-change', { analyzer: option.id }) : this._choose('scan-report-mode-change', { mode: option.id })}>
+            @change=${() => code ? emit(this, 'scan-analyzer-change', { analyzer: option.id }) : emit(this, 'scan-report-mode-change', { mode: option.id })}>
             <strong>${option.label}</strong><span>${option.detail}</span></label>`)}
         </fieldset>
         ${code ? html`<p class="subtype-help">Focusing controls how effort is spent: while Generic can also find security issues, a focused Security scan is likely to find more.</p>` : nothing}

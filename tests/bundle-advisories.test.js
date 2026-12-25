@@ -85,7 +85,7 @@ test('missing or unsafe upstream URLs never produce synthesized advisory links',
     await ensureBundleAdvisories(details, () => {})
     const text = renderText(renderBundleAdvisoriesTab(details))
     assert.match(text, /Source: npm registry/u)
-    assert.doesNotMatch(text, /<a class="bundle-advisory-ghsa"/u)
+    assert.doesNotMatch(text, /<a class="?bundle-advisory-ghsa/u)
   }
 })
 

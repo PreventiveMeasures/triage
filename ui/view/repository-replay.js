@@ -6,14 +6,16 @@ import { keyed } from 'lit/directives/keyed.js'
 import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { githubOf, rereadHistory, revisionHistory, subjectLinks, unwatchHistories, watchHistories } from './repository-history.js'
-import { modeButtons, number, sessionKept, shownElements } from './activity-reads.js'
+import { modeButtons, sessionKept, shownElements } from './activity-reads.js'
+import { grouped, plural } from './count.js'
 import { appUser, commitAgent, commitAuthors } from './github-users.js'
 import { CLAUDE_MARK_PATH, COPILOT_MARK_PATH, OPENAI_MARK_PATH } from './icons.js'
+import { extensionOf } from '../../common/code-language.js'
 import { GITHUB_AGENTS } from '../../common/managed/github-agents.ts'
 import { readKept, trimKept } from './kept-entries.js'
 import { styleMap } from './style-map.js'
 import { BEAM_S, FADE_S, FILE_DOT, GLOW_S, IDLE_S, MAX_GAP, REMOVE_S, REPLAY_COUNTS, SPACE, advanceScene, assignColors, clusterRadius, createScene,
-  extensionOf, fileChanges, layoutScene, moveScene, playCommit, playTimes, playable, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from './replay-model.js'
+  fileChanges, layoutScene, moveScene, playCommit, playTimes, playable, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from './replay-model.js'
 
 // How fast it plays, as the reader picks; the commits read of the server
 // first, so that it starts soon, and then at a time, as many as it answers.
@@ -317,11 +319,6 @@ class RepositoryReplay extends Shown {
 
   pickCount(count) {
     pickActivitySubtab(this.repository, 'replay', String(count))
-  }
-
-  pickSpeed(speed) {
-    shownSpeed = speed
-    repaint()
   }
 
   // Playing, paused; ended, played again from its first commit.
@@ -685,17 +682,17 @@ class RepositoryReplay extends Shown {
     const start = replay.commits ? startOf(replay) : null
     const inPart = start?.cut || replay.commits?.some(commit => isCut(replay, commit.sha) && treeOf(replay, commit.sha)?.cut)
     const summary = replay.commits && total > 0
-      ? `${number(total)} commit${total === 1 ? '' : 's'} by ${number(people)}, ${day(replay.commits[0].committedAt)} – ${day(replay.commits.at(-1).committedAt)}${
+      ? `${plural(total, 'commit')} by ${grouped(people)}, ${day(replay.commits[0].committedAt)} – ${day(replay.commits.at(-1).committedAt)}${
         inPart ? ', drawn in part: more files than are read' : ''}` : ''
     return html`<div class="history-bar">
-        ${activityPicker('replay')}${modeButtons('Commits played', REPLAY_COUNTS.map(count => [count, html`Last ${number(count)}`]), replay.count, count => () => this.pickCount(count))}${summary ? html`<span class="history-summary">${summary}</span>` : nothing}
+        ${activityPicker('replay')}${modeButtons('Commits played', REPLAY_COUNTS.map(count => [count, html`Last ${grouped(count)}`]), replay.count, count => () => this.pickCount(count))}${summary ? html`<span class="history-summary">${summary}</span>` : nothing}
       </div>
       <div class="replay-stage">
-        <canvas class="replay-canvas" role="img" aria-label=${last ? `The repository’s files as of ${day(last.committedAt)}, ${number(replay.next)} of ${number(total)} commits played`
+        <canvas class="replay-canvas" role="img" aria-label=${last ? `The repository’s files as of ${day(last.committedAt)}, ${grouped(replay.next)} of ${grouped(total)} commits played`
           : 'The repository’s files, as its commits change them'}
           @pointermove=${this.pointer} @pointerleave=${this.pointer}></canvas>
         ${last ? html`<div class="replay-day"><time datetime=${new Date(last.committedAt).toISOString()}>${day(last.committedAt)}</time>
-          <span>${number(replay.next)} of ${number(total)}</span></div>
+          <span>${grouped(replay.next)} of ${grouped(total)}</span></div>
           ${this.renderCommit(last)}` : nothing}
         ${this.renderKey(replay)}
         ${this.renderStatus(replay, history, buffered)}
@@ -740,7 +737,7 @@ class RepositoryReplay extends Shown {
     }
     if (history) {
       const read = history.entry.status === 'ready' ? history.entry.commits.length : 0
-      return html`<div class="replay-status" role="status">${read > 0 ? `Reading commits… ${number(read)} so far` : 'Reading the history…'}</div>`
+      return html`<div class="replay-status" role="status">${read > 0 ? `Reading commits… ${grouped(read)} so far` : 'Reading the history…'}</div>`
     }
     if (replay.commits.length === 0) return html`<div class="replay-status">No commits to play.</div>`
     if (!startOf(replay)) return html`<div class="replay-status" role="status">Reading the files as they were before ${day(replay.commits[0].committedAt)}…</div>`
@@ -760,9 +757,9 @@ class RepositoryReplay extends Shown {
       </button>
       <div class="replay-track" style=${styleMap({ '--buffered': share(buffered), '--played': share(replay.next) })}>
         <input type="range" min="0" max=${total} step="1" .value=${String(replay.next)} aria-label="Commits played" ?disabled=${!ready}
-          aria-valuetext=${`${number(replay.next)} of ${number(total)} commits`} @input=${event => this.seek(Number(event.target.value))}>
+          aria-valuetext=${`${grouped(replay.next)} of ${grouped(total)} commits`} @input=${event => this.seek(Number(event.target.value))}>
       </div>
-      ${modeButtons('Speed', SPEEDS.map(speed => [speed, speedName(speed)]), shownSpeed, speed => () => this.pickSpeed(speed))}
+      ${modeButtons('Speed', SPEEDS.map(speed => [speed, speedName(speed)]), shownSpeed, speed => () => { shownSpeed = speed; repaint() })}
     </div>`
   }
 }

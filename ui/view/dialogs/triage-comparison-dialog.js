@@ -1,18 +1,19 @@
 import { html, nothing, unsafeCSS } from 'lit'
+import { TRIAGE_LABELS } from '@preventive/report'
+import { actions, button } from './actions.js'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
 import comparisonCSS from './dialog-triage-comparison.css'
 
 const labels = { triage: 'Triage state', color: 'Color', fix: 'Fix', flagged: 'Flag', comment: 'Comments', ignoredReports: 'Per-report ignores' }
 const kinds = { 'managed-only': 'Only managed', 'local-only': 'Only local', mismatch: 'Different' }
-const buckets = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 
 function valueTemplate(property, value) {
   if (value === undefined || Array.isArray(value) && value.length === 0) return html`<em class="unset">Not set</em>`
   if (property === 'comment') return value.map(item => html`<div class=${`comment${item.different ? ' changed' : ''}`}>${item.text}</div>`)
   if (property === 'ignoredReports') return html`${value.join('\n')}`
   if (property === 'flagged') return value ? 'Flagged' : 'Not flagged'
-  if (property === 'triage') return buckets[value] ?? value
+  if (property === 'triage') return TRIAGE_LABELS[value] ?? value
   return value
 }
 
@@ -53,7 +54,7 @@ class TriageComparisonDialog extends ConfirmationDialog {
         ${findings.length === 0 ? html`<p class="empty">${matched > 0 ? 'No triage differences in the shared findings.'
           : localFindings === 0 ? 'No findings were found in the readable local reports.' : 'No findings are present in both local and managed reports.'}</p>` : nothing}
       </div>
-      <footer class="nwd-actions"><span class="nwd-spacer"></span><button type="button" data-role="cancel" @click=${this._onCancel}>Close</button></footer>
+      ${actions(button('Close', this._onCancel, { role: 'cancel' }))}
     </dialog>`
   }
 }

@@ -5,24 +5,24 @@ import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
+import { changedLines } from './repository-tiles.js'
+import { limiter } from './server-asks.js'
 
-const READ_AT_ONCE = 2
 const ASKED_TOGETHER = 50
 // The most of its address a request's versions take, lest it be refused as too long.
 const ASKED_LENGTH = 6000
 const RETRY_MS = 60_000
 
 const held = new Map()
-// Asked within this frame, by key; then requests waiting their turn.
+// Asked within this frame, by key; then in requests, two at once.
 const asking = new Map()
-const waiting = []
+const inTurn = limiter(2)
 const listeners = new Set()
-let inFlight = 0
 let framed = false
 // No key where all may have changed.
 const changed = key => { for (const notify of listeners) notify(key) }
 // Forgotten as another session or role reads.
-const sessionHeld = sessionKept(held, asking, { clear: () => { waiting.length = 0 } })
+const sessionHeld = sessionKept(held, asking)
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
@@ -70,33 +70,27 @@ export function seedNpmDeltas(deltas) {
 
 function askTogether() {
   framed = false
+  const requests = []
   let length = 0, request = []
   for (const [key, ask] of asking) {
     const size = encodeURIComponent(JSON.stringify(ask.asked)).length + 3
     if (request.length === ASKED_TOGETHER || (request.length > 0 && length + size > ASKED_LENGTH)) {
-      waiting.push(request)
+      requests.push(request)
       request = []
       length = 0
     }
     request.push({ key, ...ask })
     length += size
   }
-  if (request.length > 0) waiting.push(request)
+  if (request.length > 0) requests.push(request)
   asking.clear()
-  readNext()
-}
-function readNext() {
-  while (inFlight < READ_AT_ONCE && waiting.length > 0) {
-    // Those told meanwhile (seedNpmDeltas) asked no more.
-    const asked = waiting.shift().filter(({ key, loading }) => held.get(key) === loading)
-    if (asked.length === 0) continue
-    inFlight++
-    readOf(asked).finally(readDone)
+  for (const waiting of requests) {
+    void inTurn(() => {
+      // Those told meanwhile (seedNpmDeltas), or of another session, asked no more.
+      const asked = waiting.filter(({ key, loading }) => held.get(key) === loading)
+      return asked.length > 0 ? readOf(asked) : null
+    })
   }
-}
-function readDone() {
-  inFlight--
-  readNext()
 }
 // One aborted is asked again once drawn.
 function readOf(asked) {
@@ -125,8 +119,6 @@ function readOf(asked) {
 export { reviewBase } from '../../common/managed/npm-packages.js'
 
 const fewerToReview = ({ best, additions, deletions }) => !!best && (best.additions !== additions || best.deletions !== deletions)
-const counted = ({ additions, deletions }) =>
-  html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`
 
 // What a delta is of, its defaults filled in; `againstOf` is null for the whole package.
 const deltaOf = ({ name, version, base, baseName, patch }) => ({ name, version, base: base ?? '(empty)', baseName: baseName ?? name, patch: patch ?? null })
@@ -139,8 +131,8 @@ function deltaSection(entry, against) {
   const fewer = entry.status === 'ready' && fewerToReview(entry)
   return html`<div class="compare-tip-head">Lines changed</div>
     <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${against ?? 'none, the whole package'}</span>
-      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(entry.best)}</span>` : nothing}
-      ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${counted(entry)}</span>` : nothing}</div>
+      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${changedLines(entry.best)}</span>` : nothing}
+      ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${changedLines(entry)}</span>` : nothing}</div>
     ${entry.status === 'ready' ? nothing : html`<div class="compare-tip-note">Counting…</div>`}
     ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}`
 }
@@ -233,7 +225,7 @@ class NpmDeltaElement extends LitElement {
     if (entry.status === 'error') return html`<span class="npm-delta is-error" data-tooltip=${tip ? entry.error : nothing} .tooltipContent=${tip}>?</span>`
     const fewer = fewerToReview(entry)
     return html`<span class="npm-delta" data-tooltip=${tip ? `Lines it adds and removes, ${against ? `against ${against}` : 'the whole package'}` : nothing} .tooltipContent=${tip}>${
-      counted(entry.best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
+      changedLines(entry.best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${changedLines(entry)})</span>` : nothing}</span>`
   }
 }
 

@@ -1,0 +1,73 @@
+/* Above everything while the passkey vault is locked: all state below is unreadable. */
+#lock-overlay {
+  position: fixed; inset: 0;
+  z-index: 9999;
+  display: grid; place-items: center;
+  background: rgb(from var(--bg) r g b / .85);
+  backdrop-filter: blur(10px);
+
+  &[hidden] { display: none; }
+
+  & .lock-overlay-card {
+    max-width: 28rem;
+    padding: 2rem 2.5rem;
+    text-align: center;
+    background: var(--surface, #1a1a1a);
+    border: 1px solid var(--border, #333);
+    border-radius: var(--ui-radius, 12px);
+    box-shadow: 0 12px 48px rgb(0 0 0 / .4);
+  }
+
+  & .lock-overlay-icon {
+    color: var(--accent, #58a6ff);
+    margin-bottom: 1rem;
+    display: flex; justify-content: center;
+  }
+
+  & .lock-overlay-title {
+    font-size: 1.25rem; font-weight: 600;
+    margin-bottom: .5rem;
+    color: var(--text);
+  }
+
+  & .lock-overlay-body {
+    font-size: .9rem;
+    color: var(--muted, #999);
+    margin-bottom: 1.5rem;
+    line-height: 1.5;
+  }
+
+  & .lock-overlay-button {
+    padding: .6rem 1.25rem;
+    font-size: .95rem;
+    font-weight: 500;
+    background: var(--accent, #58a6ff);
+    color: var(--bg, #121212);
+    border: 0; border-radius: var(--ui-radius, 6px);
+
+    &:hover { filter: brightness(1.1); }
+    &:focus-visible { outline: 2px solid currentcolor; outline-offset: 3px; }
+    &:disabled { opacity: .6; cursor: default; }
+  }
+
+  & .lock-overlay-error {
+    color: light-dark(#c33, #f87171);
+    font-size: .85rem;
+    margin-bottom: 1rem;
+    line-height: 1.4;
+
+    &[hidden] { display: none; }
+  }
+
+  & .lock-overlay-footer {
+    margin-top: 1.5rem;
+    font-size: .8rem;
+    color: var(--muted, #999);
+
+    & a {
+      color: light-dark(#888, #aaa);
+      text-decoration: underline;
+      &:hover { color: var(--text); }
+    }
+  }
+}

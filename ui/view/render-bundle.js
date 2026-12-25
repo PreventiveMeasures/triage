@@ -17,21 +17,21 @@ import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { FILE_ICONS, REPORT_LOGOS, displayName, groupOf } from './file-display.js'
-import { fileIconFormat, sourcePackageIcon as packageIconFor, sourceFileIcon } from './source-file-icon.js'
+import { fileIconFormat, sourceFileIcon, stasisFormat } from './source-file-icon.js'
 import { LONG_LINE, TEXT_NODE_MAX, sourceText } from './source-text.js'
 import { controlMarkup, hasControls } from './control-chars.js'
 import { bundleFileGithub, githubFileLink } from './bundle-file-github.js'
 import { bundlePackageSourceStats } from './bundle-source-package.js'
-import { VENDORED_ECOSYSTEMS, buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, compareDirectoryOrder, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, shallowestNamed } from './bundle-source-tree.js'
+import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedEntries, shallowestNamed, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
 import { bundleSourceLinkResolver } from '../../common/bundle-source-links.js'
 import { watchSourceWrap } from './source-wrap.js'
 import { PRETTY_ICON, prettyCopy, prettyFolded, prettyFolds, prettyPrintable, prettyTooltip } from './pretty-source.js'
 import { jsonPrinted } from '../../common/pretty-json.js'
 import { bundleFileHistory } from './bundle-code-history.js'
-import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG, REPO_ICON_SVG, SCAN_ICON_SVG, TAG_ICON_SVG } from './icons.js'
+import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, NPM_ICON_SVG, REPO_ICON_SVG, SCAN_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { lockfileFormat, lockfileTooltip, viewedLockfile } from './lockfile-view.js'
 import './lockfile-graph.js'
-import { overviewColumn } from './bundle-overview-column.js'
+import { orderButtons, overviewColumn } from './bundle-overview-column.js'
 import { navigateToNpm, npmDependenciesColumn, npmOverviewExtras, npmOverviewMeta, npmPackageInput, npmPackageRoute, npmVersionList } from './npm-package.js'
 import { NPM_LICENSE_FILE } from './npm-entries.js'
 import { NPM_TABS, REPOSITORY_CODE_TABS, REPOSITORY_FILELESS_TABS } from '../../common/managed/routes.js'
@@ -62,7 +62,7 @@ import { bundleCommitTooltip, bundleOriginLinks } from './bundle-origin-links.js
 import { bundleLineCounts, bundleNeedsSources } from '../../common/bundle-metadata.js'
 import { bundleHasSbomComponents } from './sbom.js'
 import { SEARCH_MAX_TOTAL_HITS, buildSearchMatcher, runBundleSearch } from './bundle-search-scan.js'
-import { railHitText, renderSearchMarks, sliceSearchLine } from './search-marks.js'
+import { railEmpty, railHitText, railResults, renderSearchMarks, sliceSearchLine } from './search-marks.js'
 import { bundlePkgOf, ownSourceFirst, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { bundleWhyQuery } from './bundle-why.js'
 import { openWhyDialog } from './lazy-dialogs.js'
@@ -71,11 +71,11 @@ import { bundleEntryPackages, bundleFlowEntries, bundleImportsAsMap, bundleLayer
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { tabKey } from './group.js'
 import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
-import { computeTransitiveCounts } from './file-counts.js'
+import { computeTransitiveCounts, emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
 import { graph2 } from './graph/state.js'
 import { loadedGraphMod } from './graph-attach.js'
-import { hideTooltip, installPageTooltips, showTooltip } from './tooltip.js'
+import { hideTooltip, showTooltip } from './tooltip.js'
 import { ensureBundleAdvisories, renderBundleAdvisoriesTab, showAdvisoriesTab } from './render-bundle-advisories.js'
 import { bundleDependencyReviewFact } from './bundle-dependency-review.js'
 import { bundleValidationFact } from './bundle-validation.js'
@@ -83,21 +83,16 @@ import { bundleValidationFact } from './bundle-validation.js'
 // hoisted functions are used, and only after init.
 import { renderHighlighted } from './render-finding.js'
 import { render } from './render.js'
-import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, NEXT_ICON, PREV_ICON, TERMINAL_ICON, WRAP_ICON } from './lit-icons.js'
+import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, PREV_ICON, TERMINAL_ICON, WRAP_ICON } from './lit-icons.js'
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
+import { grouped, plainPlural } from './count.js'
+import { keep } from './kept-entries.js'
 
 // The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
 let _currentBundlePrep = null
 
 const triageOf = f => sharedFindingTriage(f, state.triage.get(tabKey(f)))
-// `n` and the noun it counts, `many` its plural.
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-// `cache`'s value for `key`, made by `make` the first time it is asked for.
-const keep = (cache, key, make) => {
-  if (!cache.has(key)) cache.set(key, make())
-  return cache.get(key)
-}
 
 // The bundle as buildGraph (graph/data.js) takes an analyzer's tree dump: keyed by paths with
 // their shared prefix stripped (`origToStripped`), sized by UTF-8 bytes, outside imports dropped.
@@ -174,7 +169,7 @@ export function buildBundleGraphData(details) {
   const colorSets = new Map()
   const fileFindings = new Map()
   for (const [file, findings] of issuesShown ? findingsByFile : []) {
-    const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+    const counts = emptySeverityCounts()
     const ff = findings.map((f) => ({ severity: f.severity, color: state.triage.get(tabKey(f))?.color ?? 'none' }))
     for (const { severity } of ff) counts[severity] = (counts[severity] || 0) + 1
     ownCounts.set(file, counts)
@@ -335,11 +330,6 @@ const reportChip = (name, className, icons = REPORT_LOGOS, after = nothing) => h
 
 const columnEmpty = text => html`<p class="bundles-overview-col-empty">${text}</p>`
 
-// An Overview column head's order buttons, `options` `[value, label]` each.
-const orderButtons = (label, options, value, pick) => html`<span class="bundles-overview-sort" role="group" aria-label="${label}">
-  ${options.map(([option, text]) => html`<button type="button" aria-pressed=${String(value === option)} @click=${() => { pick(option); render() }}>${text}</button>`)}
-</span>`
-
 // The Overview of a bundle's sources or an npm version's files. `sources` and `sizes` are
 // parallel, a size null where unknown. `resources` (Stasis assets, npm binaries) weigh in
 // Packages and list among Files, but count apart from Sources and open no viewer.
@@ -363,7 +353,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   const distContent = renderBundleSizeDistribution(facts.dist, packagesSort, details)
   // The matched findings by severity, and by the OPFS report each came from,
   // a finding counting toward every report it appears in.
-  const issueSummary = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+  const issueSummary = emptySeverityCounts()
   const matched = [...bundleFindingsByFile(state.bundleDetails?.fileHashes, 'issues').values()].flat()
   const reportCounts = new Map()
   for (const f of matched) {
@@ -371,9 +361,6 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
     for (const name of reportsForFinding(f.fileHash, f)) reportCounts.set(name, (reportCounts.get(name) ?? 0) + 1)
   }
   const reports = [...reportCounts.keys()].toSorted()
-  const issueChips = SEVERITIES
-    .filter((s) => issueSummary[s] > 0)
-    .map((s) => html`<span class=${`tree-count-chip ${s}`}>${issueSummary[s]} ${s.replaceAll('_', ' ')}</span>`)
   // A source's row opens the source viewer; a resource's, with no source to show, is plain.
   const filesTpl = sources.length > 0 ? html`<ul class="bundles-sources-list">
     ${listed.map((i) => {
@@ -389,7 +376,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   </ul>` : columnEmpty('No source files in this bundle.')
   const reportsTpl = html`<ul class="bundles-reports-list">
     ${reports.map((name) => html`<li>
-      ${reportChip(name, 'report-chip bundles-report-chip', FILE_ICONS, html`<span class="bundles-report-count">${plural(reportCounts.get(name) ?? 0, 'issue')}</span>`)}
+      ${reportChip(name, 'report-chip bundles-report-chip', FILE_ICONS, html`<span class="bundles-report-count">${plainPlural(reportCounts.get(name) ?? 0, 'issue')}</span>`)}
     </li>`)}
   </ul>`
   // Facts over the columns, each scrolling on its own, so a 2000-file bundle
@@ -402,23 +389,23 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
         <dl class="bundles-detail-meta is-build">
           ${extras}
           <dt>Sources</dt><dd>${lines == null ? sized('files', textCount, textCount)
-            : html`${sized('files', textCount, plural(textCount, 'file'))} · ${sized('lines', lines, `${lines.toLocaleString('en')} LoC`)}`}</dd>
+            : html`${sized('files', textCount, plainPlural(textCount, 'file'))} · ${sized('lines', lines, `${grouped(lines)} LoC`)}`}</dd>
           ${bundleSize == null ? nothing : html`<dt>Size</dt><dd>${formatBytes(bundleSize)}</dd>`}
           ${unpackedSize == null ? nothing : html`<dt>Unpacked</dt><dd>${sized('unpacked', unpackedSize, formatBytes(unpackedSize))}</dd>`}
           ${resources?.size ? html`<dt>Resources</dt><dd>${resources.size}</dd>` : nothing}
         </dl>
         ${exportsCol ?? nothing}
       </div>
-      ${matched.length > 0 ? html`<div class="bundles-issue-summary tree-count-chips">${issueChips}</div>` : nothing}
+      ${matched.length > 0 ? html`<div class="bundles-issue-summary tree-count-chips">${severityCountChips(issueSummary)}</div>` : nothing}
       ${summaryExtra}
     </div>
     <div class="bundles-overview-columns">
       ${leadColumn ?? overviewColumn({ title: 'Packages', count: packages.size,
         body: distContent === nothing ? columnEmpty('No size information for this bundle\'s sources.') : distContent,
-        tools: orderButtons('Package order', [['name', 'Name'], ['size', 'Size']], packagesSort, value => { state.bundleOverviewPackagesSort = value }) })}
+        tools: orderButtons('Package order', [['name', 'Name'], ['size', 'Size']], packagesSort, value => { state.bundleOverviewPackagesSort = value; render() }) })}
       ${overviewColumn({ title: 'Files', count: fileFilter ? `${listed.length} of ${sources.length}` : sources.length, body: filesTpl, list: true,
         extra: fileFilter ? html` <button type="button" class="bundles-overview-filter" aria-label=${`Show every file, not only ${fileFilter.label}`} @click=${fileFilter.clear}>${fileFilter.label}<span aria-hidden="true">×</span></button>` : nothing,
-        tools: orderButtons('File order', [['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []], filesSort, value => { state.bundleOverviewFilesSort = value }) })}
+        tools: orderButtons('File order', [['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []], filesSort, value => { state.bundleOverviewFilesSort = value; render() }) })}
       ${reports.length > 0 ? overviewColumn({ title: 'Reports', count: reports.length, body: reportsTpl, list: true }) : nothing}
       ${trailColumns}
     </div>
@@ -534,7 +521,7 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
   const targetLine = !pretty && target && target.path === path && target.bundle === (details?.integrity ?? null) ? target.line : null
   const targetEnd = targetLine == null ? null : Math.max(target.end ?? targetLine, targetLine)
   const digits = String(lineCount).length
-  const lang = langForPath(path, details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined, content)
+  const lang = langForPath(path, stasisFormat(details, path), content)
   const cacheKey = `${details?.integrity ?? ''}\0${path}${pretty ? '\0pretty' : ''}`
   const kept = _bundleHighlightCache.get(cacheKey)
   const colored = kept?.content === content
@@ -575,7 +562,7 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
                 type="button"
                 class=${classMap({ 'bundle-source-dot': true, [`sev-${sev}`]: true, active: isActive })}
                 data-bundle-source-finding=${entries[0].idx}
-                data-tooltip=${`${entries.length} ${entries.length === 1 ? 'issue' : 'issues'} on line ${ln}`}
+                data-tooltip=${`${plainPlural(entries.length, 'issue')} on line ${ln}`}
                 aria-label=${`${entries.length} issues on line ${ln}`}
               ></button><span class="bundle-source-lineno-num" data-bundle-source-line=${link}>${ln}</span></div>`
       }))}
@@ -688,7 +675,7 @@ export function renderBundleSourceModal() {
   const entry = state.bundles?.find(bundle => bundle.integrity === details?.integrity) ?? (details?.npm ? { npm: details.npm } : null)
   const viewed = loading || error ? null : viewedSource(details, entry, path, bundleSourcesAsMap(details).get(path))
   return html`<div class="bundle-source-overlay">
-    <div class=${classMap({ 'bundle-source-modal': true, 'with-panel': state.bundleSourceFindingIdx != null })}>
+    <div class="bundle-source-modal">
       ${renderBundleSourceBar(path, bundleFileHistory(state.bundleCodeHistory, details?.integrity ?? null, path), viewed?.toggle, bundleSourceCodeTab())}
       <div class="bundle-source-body" aria-busy=${String(loading)}>
         ${error ? html`<div class="bundles-slide-placeholder is-error" role="status">Failed to load source: ${error}</div>`
@@ -710,7 +697,7 @@ let _bundleTreeCurrentPath = null
 let _bundleTreeOpenings = 0
 
 function openBundleTreeAncestors(path, prefix) {
-  const parts = stripPathPrefix(path ?? '', prefix).split('/')
+  const parts = withoutPrefix(path ?? '', prefix).split('/')
   for (let i = 1; i < parts.length; i++) _bundleTreeUserOpen.set(parts.slice(0, i).join('/'), true)
   _bundleTreeOpenings++
 }
@@ -783,8 +770,7 @@ const countChip = (count, sev, tooltip) => html`<span class=${`bundle-code-tree-
 // levels that keep the rail short (`opened`) or holds the selected file; all while a search
 // filters it (`expandAll`).
 function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null, expandAll = false, formats = null, sources = null, opened = null) {
-  const dirs = [...node.dirs.entries()].toSorted(compareDirectoryOrder)
-  const files = [...node.files.entries()].toSorted(([a], [b]) => a.localeCompare(b))
+  const { dirs, files } = orderedEntries(node)
   return html`<ul class=${classMap({ 'bundle-code-tree': true, root: depth === 0 })}
     aria-label=${depth === 0 ? 'Source files' : nothing}
     @keydown=${depth === 0 ? navigateBundleSourceTree : nothing}
@@ -793,9 +779,6 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
       const childPath = child.path
       const compact = compactSourceDirectory(name, child, depth)
       const pkg = child.package
-      const vendored = VENDORED_ECOSYSTEMS.has(pkg?.ecosystem)
-      // A package's ecosystem, or the one a dependency root holds (node_modules).
-      const packageIcon = pkg || child.dependencyRoot ? packageIconFor(pkg?.ecosystem ?? child.dependencyRoot) : nothing
       const tooltip = pkg?.variant ? `${compact.node.sourcePath}\nVariant ${pkg.variant}` : compact.node.sourcePath
       const info = child.packageInfo
       const hasDetails = !!info || !!pkg?.variant
@@ -822,14 +805,8 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
             data-tooltip-commit=${info?.commit ?? nothing}
             data-tooltip=${hasDetails ? tooltip : nothing}
             data-tooltip-placement=${hasDetails ? 'right-start' : nothing}>
-            <span class="bundle-code-tree-chevron" aria-hidden="true"></span>
-            ${packageIcon}
-            <span class=${classMap({ 'bundle-code-tree-dirname': true, 'bundle-code-tree-package': !!pkg, 'bundle-code-tree-package-vendored': vendored })}
-              data-tooltip-truncated data-tooltip=${hasDetails ? nothing : tooltip}>
-              ${pkg ? html`<span class="bundle-code-tree-package-name">${pkg.name}</span>${pkg.version ? html`<span class="bundle-code-tree-package-version">${vendored ? '- ' : '@'}${pkg.version}</span>` : nothing}` : compact.names.map((part, index) => html`${index > 0 ? html`<span class="bundle-code-tree-separator">/</span>` : nothing}${part}`)}
-            </span>
-            ${pkg?.variant ? html`<span class="bundle-code-tree-variant">variant ${pkg.variant}</span>` : nothing}
-            ${stats.count > 0 ? countChip(stats.count, stats.worst, `${plural(stats.count, 'issue')} inside`) : nothing}
+            ${sourceDirectoryName(compact.names, child, hasDetails ? nothing : tooltip)}
+            ${stats.count > 0 ? countChip(stats.count, stats.worst, `${plainPlural(stats.count, 'issue')} inside`) : nothing}
           </summary>
           ${renderBundleSourceTree(compact.node, currentPath, depth + 1, issueIndex, expandAll, formats, sources, opened)}
         </details>
@@ -845,16 +822,11 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
           aria-current=${full === currentPath ? 'true' : nothing}
         >
           ${sourceFileIcon(full, formats?.get(full))}<span class="bundle-code-tree-name" data-tooltip-truncated data-tooltip=${full}>${name}</span>
-          ${findings.length > 0 ? countChip(findings.length, _topSeverityOf(findings), plural(findings.length, 'issue')) : nothing}
+          ${findings.length > 0 ? countChip(findings.length, _topSeverityOf(findings), plainPlural(findings.length, 'issue')) : nothing}
         </button>
       </li>`
     })}
   </ul>`
-}
-
-// A path without the shared `prefix` the rail shows once above its lists.
-function stripPathPrefix(p, prefix) {
-  return prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p
 }
 
 // The rail's Files mode: the tree, or the tree a query filters, kept for the query. Redrawn only
@@ -873,13 +845,6 @@ function renderBundleCodeFilesPanel(tree, currentPath, query, issueIndex, prefix
     ? renderBundleSourceTree(shown, currentPath, 0, issueIndex, Boolean(query), formats, sources, query ? null : defaultOpenDirectories(tree))
     : railEmpty('No files match.'))
 }
-
-// The rail's results in a mode other than its tree, or why there are none.
-const railEmpty = text => html`<div class="bundle-code-search-empty">${text}</div>`
-const railResults = (summary, results) => html`<div class="bundle-code-search-results">
-    <div class="bundle-code-search-summary">${summary}</div>
-    ${results}
-  </div>`
 
 // What the tree's rows show of the matched findings: each file's count and worst severity.
 function bundleIssuesKey(issueIndex) {
@@ -900,7 +865,7 @@ function renderBundleCodeLargestResults(details, sources, query, currentPath, pr
   const ranked = keep(_largestFiles, sources, () => [...sources.keys()].filter(p => sizes.get(p) != null)
     .toSorted((a, b) => sizes.get(b) - sizes.get(a) || a.localeCompare(b)))
   const q = query.toLowerCase()
-  const files = q ? ranked.filter(p => stripPathPrefix(p, prefix).toLowerCase().includes(q)) : ranked
+  const files = q ? ranked.filter(p => withoutPrefix(p, prefix).toLowerCase().includes(q)) : ranked
   if (files.length === 0) return railEmpty('No files match.')
   const shown = files.length > LARGEST_FILES_LIMIT ? files.slice(0, LARGEST_FILES_LIMIT) : files
   return railResults(shown.length < files.length
@@ -911,7 +876,7 @@ function renderBundleCodeLargestResults(details, sources, query, currentPath, pr
         class=${classMap({ 'bundle-code-largest-file': true, current: p === currentPath })}
         data-bundle-view-source=${p}
         aria-current=${p === currentPath ? 'true' : nothing}
-      ><span class="bundle-code-largest-path" data-tooltip-truncated data-tooltip=${p}>${stripPathPrefix(p, prefix)}</span><span class="bundle-code-largest-size">${formatBytes(sizes.get(p))}</span></button></li>`)}
+      ><span class="bundle-code-largest-path" data-tooltip-truncated data-tooltip=${p}>${withoutPrefix(p, prefix)}</span><span class="bundle-code-largest-size">${formatBytes(sizes.get(p))}</span></button></li>`)}
     </ul>`)
 }
 
@@ -960,13 +925,13 @@ function renderBundleCodeContentResults(details, sources, query, currentPath, pr
   if (results.length === 0) {
     return railEmpty('No matches.')
   }
-  return railResults(html`${plural(totalHits, 'hit')} in ${plural(results.length, 'file')}`, results.map(({ path: p, hits }) => html`<div class=${classMap({ 'bundle-code-search-file': true, current: p === currentPath })}>
+  return railResults(html`${plainPlural(totalHits, 'hit')} in ${plainPlural(results.length, 'file')}`, results.map(({ path: p, hits }) => html`<div class=${classMap({ 'bundle-code-search-file': true, current: p === currentPath })}>
       <button
         type="button"
         class="bundle-code-search-file-name"
         data-bundle-view-source=${p}
         data-tooltip-truncated data-tooltip=${p}
-      >${stripPathPrefix(p, prefix)}</button>
+      >${withoutPrefix(p, prefix)}</button>
       <ul class="bundle-code-search-hits">
         ${hits.map((h) => html`<li class="bundle-code-search-hit">
           <button
@@ -995,7 +960,7 @@ function renderBundleCodeIssuesResults(issueIndex, query, currentPath, prefix = 
   if (flat.length === 0) {
     return railEmpty('No matches.')
   }
-  return railResults(plural(flat.length, 'issue'), html`<ul class="bundle-code-search-issues">
+  return railResults(plainPlural(flat.length, 'issue'), html`<ul class="bundle-code-search-issues">
       ${flat.map(({ file, finding, fileIdx }) => {
         const sev = finding.severity
         const isCurrent = file === currentPath && state.bundleSourceFindingIdx === fileIdx
@@ -1009,7 +974,7 @@ function renderBundleCodeIssuesResults(issueIndex, query, currentPath, prefix = 
           >
             <div class="bundle-code-search-issue-row">
               <span class=${`bundle-code-search-issue-sev sev-${sev}`}>${sev.replaceAll('_', ' ')}</span>
-              <span class="bundle-code-search-issue-path mono" data-tooltip-truncated data-tooltip=${file}>${stripPathPrefix(file, prefix)}${finding.line ? `:${finding.line}` : ''}</span>
+              <span class="bundle-code-search-issue-path mono" data-tooltip-truncated data-tooltip=${file}>${withoutPrefix(file, prefix)}${finding.line ? `:${finding.line}` : ''}</span>
             </div>
             <div class="bundle-code-search-issue-desc">${renderHighlighted(titledDescription(finding), { paragraphs: false })}</div>
           </button>
@@ -1039,7 +1004,7 @@ const _bundleCodeTrees = new WeakMap()
 const bundleCodeTree = (details, sources, allPaths) => keep(_bundleCodeTrees, sources, () => {
   const packageModules = details.kind === 'stasis' ? details.bundle.modules : null
   const prefix = bundleSourceTreePrefix(stripCommonPathPrefix(allPaths).prefix, packageModules, allPaths)
-  return { prefix, tree: buildBundleSourceTree(allPaths.map(p => stripPathPrefix(p, prefix)), allPaths, packageModules) }
+  return { prefix, tree: buildBundleSourceTree(allPaths.map(p => withoutPrefix(p, prefix)), allPaths, packageModules) }
 })
 
 // The file the Code tab opens on where none is picked: an npm version's or repository's entry, a
@@ -1156,7 +1121,7 @@ function renderBundleCodeView(details, entry = null) {
     <bundle-code-splitter role="separator" tabindex="0" aria-orientation="vertical"
       aria-label="Resize file tree" data-tooltip="Drag to resize · double-click to reset"
     ></bundle-code-splitter>
-    <div class=${classMap({ 'bundle-code-main': true, 'with-panel': state.bundleSourceFindingIdx != null })}>
+    <div class="bundle-code-main">
       ${path
         ? renderBundleCodeMain(details, path, sources.get(path), entry, issueIndex)
         : html`<div class="bundle-code-placeholder">Pick a file from the tree to view its source.</div>`}
@@ -1224,7 +1189,7 @@ function renderBundleCodeMain(details, path, sourceContent, entry = null, byFile
         class="bundle-code-main-issues"
         data-bundle-code-issue-order=${JSON.stringify(issueOrder)}
       >
-        ${countChip(fileFindings.length, _topSeverityOf(fileFindings), `${plural(fileFindings.length, 'issue')} in this file`)}
+        ${countChip(fileFindings.length, _topSeverityOf(fileFindings), `${plainPlural(fileFindings.length, 'issue')} in this file`)}
         <button
           type="button"
           class="bundle-code-issue-step"
@@ -1335,8 +1300,8 @@ function renderSearchFile(fileResult, prefix, radius) {
         data-bundle-view-line=${hits[0].ln}
         data-bundle-view-scroll-block="center"
         data-tooltip-truncated data-tooltip=${path}
-      >${stripPathPrefix(path, prefix)}</button>
-      <span class="bundle-search-file-count">${plural(hits.length, 'match', 'matches')}</span>
+      >${withoutPrefix(path, prefix)}</button>
+      <span class="bundle-search-file-count">${plainPlural(hits.length, 'match', 'matches')}</span>
     </header>
     <div class="bundle-search-snippets">
       ${windows.map((w, i) => renderSearchSnippet(path, lines, w, hitRanges, i > 0))}
@@ -1481,7 +1446,7 @@ const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['s
 function repositoryFilelessTab(repository, tab) {
   if (tab === 'risk') {
     return canScanRepositoryRisk(state.managedSession) ? keyed(repository.repoId, html`<managed-admin-repo-risk class="repository-risk" .repo=${repository.repoId}
-      .riskView=${state.riskView} .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)
+      .riskView=${state.riskView}></managed-admin-repo-risk>`)
       : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
   }
   prefetchActivityView(repository.repoId, tab)
@@ -1675,7 +1640,6 @@ function renderBundleIssuesEmpty(primary, hint) {
 
 // The Issues tab: the findings matched to the bundle's files by hash, else why there are none.
 function renderBundleIssuesList(details) {
-  if (details.managedId) return renderBundleIssuesEmpty('Open a report to review its findings.', 'Bundle metadata includes source hashes; reports are available through your teams.')
   if (!details.fileHashes) {
     return renderBundleIssuesEmpty(
       'Computing file hashes…',
@@ -1705,7 +1669,7 @@ function renderBundleIssuesList(details) {
   if (matchedAll > 0) {
     return renderBundleIssuesEmpty(
       'All matching issues are dismissed.',
-      `${plural(matchedAll, 'finding matches', 'findings match')} this bundle's files, but every one is triaged invalid or deleted.`,
+      `${plainPlural(matchedAll, 'finding matches', 'findings match')} this bundle's files, but every one is triaged invalid or deleted.`,
     )
   }
   return renderBundleIssuesEmpty(
@@ -1732,8 +1696,8 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
   const totalCount = [...findingsByFile.values()].reduce((n, fs) => n + fs.length, 0)
   return html`<div class="bundle-issues">
     <div class="bundle-issues-summary">
-      ${totalCount} ${totalCount === 1 ? 'issue' : 'issues'} across
-      ${findingsByFile.size} ${findingsByFile.size === 1 ? 'file' : 'files'}
+      ${plainPlural(totalCount, 'issue')} across
+      ${plainPlural(findingsByFile.size, 'file')}
       ${prefix ? html` <span class="mono">${prefix}</span>` : nothing}
     </div>
     <ul class="bundle-issues-list">
@@ -1751,7 +1715,7 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
               : repoFileUrl
                 ? html`<a class="bundle-issues-file-name bundle-issues-file-name-link mono" href=${repoFileUrl} target="_blank" rel="noopener" data-tooltip-truncated data-tooltip=${file}>${bare}</a>`
                 : html`<span class="bundle-issues-file-name bundle-issues-file-name-static mono" data-tooltip-truncated data-tooltip=${file}>${bare}</span>`}
-            <span class="bundle-issues-file-count">${plural(findings.length, 'issue')}</span>
+            <span class="bundle-issues-file-count">${plainPlural(findings.length, 'issue')}</span>
           </header>
           <ul class="bundle-issues-findings">
             ${repeat(sortedFindings, (finding) => JSON.stringify([finding.id ?? `${file}\0${finding.line ?? ''}\0${finding.severity ?? ''}\0${finding.description ?? ''}`, usesReportIgnore(finding)]), (finding) => {
@@ -1924,7 +1888,7 @@ function renderBundleDetails(entry, details) {
     <dt>Name</dt><dd>${entry.name}</dd>
     ${entry.managedId ? html`<dt>Repository</dt><dd>${entry.repoFullName || 'Unattached'}</dd>${entry.repoId == null ? nothing : html`<dt>Directory</dt><dd class="mono">/${entry.repoDirectory ?? ''}</dd>`}` : nothing}
     ${bundleOriginLinks(origin, prefix, entry.commitInfo).map(link => html`<dt>${link.label}</dt><dd class="bundle-origin-row">
-      <a class="bundle-origin-link" href=${link.href} target="_blank" rel="noopener noreferrer">${link.label === 'GitHub' ? appMarkup(GITHUB_ICON_SVG) : nothing}<span>${link.text}</span></a>
+      <a class="bundle-origin-link" href=${link.href} target="_blank" rel="noopener noreferrer">${link.label === 'GitHub' ? GITHUB_ICON : nothing}<span>${link.text}</span></a>
       ${link.commit ? html`<a class="bundle-origin-link bundle-commit-link" href=${link.commit.href} data-tooltip=${link.commit.hash} data-tooltip-icon="commit" data-tooltip-commit-info=${bundleCommitTooltip(entry.commitInfo, link.commit.hash) ?? nothing} target="_blank" rel="noopener noreferrer">${appMarkup(COMMIT_ICON_SVG)}<span>${link.commit.text}</span></a>` : nothing}
       ${link.commit?.tags ? html`<span class="bundle-origin-tags">${link.commit.tags.map(tag => html`<a class="bundle-origin-link bundle-tag-link" href=${tag.href} target="_blank" rel="noopener noreferrer">${appMarkup(TAG_ICON_SVG)}<span>${tag.name}</span></a>`)}</span>` : nothing}
     </dd>`)}
@@ -1933,7 +1897,7 @@ function renderBundleDetails(entry, details) {
     <dt>Integrity</dt><dd class="mono bundle-integrity">${entry.integrity}</dd>
     ${prefix ? html`<dt>Prefix</dt><dd class="mono">${prefix}</dd>` : nothing}
     ${origin?.entries?.size > 0 ? html`<dt>${origin.entries.size === 1 ? 'Entry' : 'Entries'}</dt><dd class="mono"><ul class="bundles-entry-points">
-      ${[...origin.entries].map(file => html`<li><button type="button" class="bundle-entry-point" data-bundle-view-source=${file}>${stripPathPrefix(file, prefix)}</button></li>`)}
+      ${[...origin.entries].map(file => html`<li><button type="button" class="bundle-entry-point" data-bundle-view-source=${file}>${withoutPrefix(file, prefix)}</button></li>`)}
     </ul></dd>` : nothing}
     ${includeSize && Number.isSafeInteger(size) ? html`<dt>Size</dt><dd>${formatBytes(size)}</dd>` : nothing}
   </dl>`

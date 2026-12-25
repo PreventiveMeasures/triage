@@ -9,7 +9,7 @@ export function createNodePicker(nodes) {
     if (!column.has(y)) column.set(y, [])
     column.get(y).push({ node, index })
   }
-  return (sx, sy, viewport, maxRadius, radius, visible) => {
+  return (sx, sy, viewport, maxRadius, radius) => {
     const { k, tx, ty } = viewport
     // Small slack only broadens the candidate search; the final distance
     // comparison is the original screen-space test, including strict edges.
@@ -23,7 +23,6 @@ export function createNodePicker(nodes) {
       if (!column) continue
       for (let y = y0; y <= y1; y++) {
         for (const { node, index } of column.get(y) ?? []) {
-          if (!visible(node)) continue
           const dx = node.x * k + tx - sx, dy = node.y * k + ty - sy
           const d = dx * dx + dy * dy, r = radius(node) + 6
           // Equal distances still favor original node order, regardless of

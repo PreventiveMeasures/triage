@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { chooseProfileAccounts, fetchProfile, getPreviewRole, unlinkGithubAccount } from './client-managed.js'
 import { knowProfile } from './github-users.js'
+import { avatarImage, letterAvatar } from './user-avatar.js'
 
 // A top-level navigation to GitHub and back to this page.
 const LINK_PATH = '/api/oauth/github/link'
@@ -26,32 +27,28 @@ export class ManagedProfile extends LitElement {
   disconnectedCallback() { super.disconnectedCallback(); this._controller.abort(); this._key = null }
   // An admin viewing as this user, and the console preview, change nothing.
   get _readOnly() { return Boolean(this.session?.viewer) || getPreviewRole() !== null }
-  async _load() {
+  // `work`'s answer to `done`, or its failure shown, while the page is still the same user's.
+  async _request(work, done) {
     const key = this._key
     this._busy = true
     this._error = null
     try {
-      const profile = await fetchProfile({ signal: this._controller.signal })
-      if (key === this._key) this._profile = profile
+      const profile = await work({ signal: this._controller.signal })
+      if (key === this._key) done(profile)
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
-    finally { if (key === this._key) this._busy = false }
+    finally { if (key === this._key) { this._busy = false; this._pending = null } }
   }
+  _load() { return this._request(fetchProfile, profile => { this._profile = profile }) }
   // `unlinked`, the account the change unlinks, by its login and GitHub id.
   async _change(work, unlinked = null) {
     if (this._busy || this._readOnly) return
-    const key = this._key
-    this._busy = true
-    this._error = null
-    try {
-      const profile = await work(this.session.csrfToken, { signal: this._controller.signal })
-      if (key !== this._key) return
+    await this._request(options => work(this.session.csrfToken, options), profile => {
       const avatarChanged = profile.avatarAccount !== this._profile?.avatarAccount
       if (avatarChanged) this._avatarRevision++
       this._profile = profile
       knowProfile(this.session.id, profile, avatarChanged, unlinked)
       document.dispatchEvent(new CustomEvent('managed-profile-change', { detail: { userId: this.session.id, name: profile.name, avatarChanged } }))
-    } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
-    finally { if (key === this._key) { this._busy = false; this._pending = null } }
+    })
   }
   // The choice shows as made while it saves, and reverts if it fails.
   _choose(kind, id) {
@@ -65,10 +62,8 @@ export class ManagedProfile extends LitElement {
   // The avatar a user id serves is the chosen one; `own` asks for the sign-in
   // account's. The revision refetches the chosen one once it changes.
   _avatar(id, { own = false, initial, large = false } = {}) {
-    const src = `/api/avatar/${encodeURIComponent(id)}${own ? '?own' : this._avatarRevision ? `?v=${this._avatarRevision}` : ''}`
-    return html`<span class=${`managed-profile-avatar${large ? ' is-large' : ''}`} aria-hidden="true">
-      <span>${(initial[0] ?? '?').toUpperCase()}</span>
-      ${getPreviewRole() ? nothing : html`<img alt="" src=${src} @error=${e => e.currentTarget.classList.add('broken')}>`}</span>`
+    return letterAvatar(`managed-profile-avatar${large ? ' is-large' : ''}`, initial,
+      getPreviewRole() ? nothing : avatarImage(id, own ? '?own' : this._avatarRevision ? `?v=${this._avatarRevision}` : ''))
   }
   _account({ id, githubId, login, name, linkedAt }, profile) {
     const own = id === null

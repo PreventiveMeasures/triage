@@ -5,7 +5,8 @@ import { html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { diffRows, lineDiff } from './bundle-compare-code-model.js'
 import { fileContents, fileEntries } from './bundle-compare-files.js'
-import { BundleCompareCode, diffCounts, importerText, isLargeDiff, modelKey, prettyToggle, readsAsSource } from './bundle-compare-code.js'
+import { isLargeDiff } from '../../common/line-diff.js'
+import { BundleCompareCode, diffCounts, importerText, modelKey, prettyToggle, readsAsSource } from './bundle-compare-code.js'
 import { emit } from './emit.js'
 
 export const COMBINED_DIFF_MAX = 25_000

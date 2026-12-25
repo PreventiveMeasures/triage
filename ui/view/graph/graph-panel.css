@@ -1,0 +1,14 @@
+/* <size-flow> and <dependency-matrix> share the parent graph grid, so their
+   panel spans both toolbar and stage. */
+:host { display: contents; }
+* { box-sizing: border-box; }
+button, select {
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--ui-radius, 4px);
+  padding: 4px 7px;
+  cursor: default;
+}
+aside { grid-area: right; overflow: auto; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }

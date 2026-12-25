@@ -9,11 +9,12 @@ import './regime-editor.js'
 import './schedule-lockfiles.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
+import { SWITCH_STYLES } from './switch-styles.js'
 import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, lastRunSummary, localTime, nextRun, promptDraft, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
+import { plainPlural } from '../view/count.js'
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 const errorText = err => err?.code || err?.status ? scheduleErrorMessage(err.code, err.status) : String(err?.message ?? err)
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`
 const CHEVRON = html`<svg class="chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>`
 
 // `host` is the page host's `schedules` (ui/scan/README.md). Only the owner
@@ -26,7 +27,7 @@ export class ScanSchedules extends LitElement {
     _saving: { state: true }, _saveError: { state: true }, _busy: { state: true }, _notice: { state: true },
   }
 
-  static styles = [SCAN_PAGE_STYLES, ROW_ACTION_STYLES, css`
+  static styles = [SWITCH_STYLES, SCAN_PAGE_STYLES, ROW_ACTION_STYLES, css`
     .list-head { align-items: center; }
     .list .scan-row { grid-template-columns: minmax(0, 1fr) auto; }
     .scan-meta.targets { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .66rem; }
@@ -121,10 +122,10 @@ export class ScanSchedules extends LitElement {
     const next = schedule.enabled && schedule.nextRunAt != null ? `Next run ${localTime(schedule.nextRunAt)}` : 'Paused'
     return html`<div class="scan-row"><div class="scan-main">
         <div class="scan-title"><strong data-tooltip-truncated data-tooltip=${schedule.name}>${schedule.name}</strong><span class=${`status ${schedule.enabled ? 'running' : 'stopped'}`}>${schedule.enabled ? 'Active' : 'Paused'}</span></div>
-        <span class="scan-meta">${cadenceLabel(schedule.cadence)}${schedule.onlyChanged ? ' · when changed' : ''} · ${count(schedule.targets.length, 'lockfile', 'lockfiles')} · ${count(schedule.scans.length, 'scan', 'scans')} · ${next}${schedule.mine ? '' : ` · Owner ${schedule.owner.login}`}</span>
+        <span class="scan-meta">${cadenceLabel(schedule.cadence)}${schedule.onlyChanged ? ' · when changed' : ''} · ${plainPlural(schedule.targets.length, 'lockfile')} · ${plainPlural(schedule.scans.length, 'scan')} · ${next}${schedule.mine ? '' : ` · Owner ${schedule.owner.login}`}</span>
         ${targets.length > 0 ? html`<span class="scan-meta targets" data-tooltip-truncated data-tooltip=${targets.join('\n')}>${targets.join(', ')}</span>` : nothing}
         ${this._lastRun(schedule, targets)}
-        ${schedule.hiddenTargets > 0 ? html`<span class="scan-meta warn">${count(schedule.hiddenTargets, 'lockfile is', 'lockfiles are')} in a repository or directory you can no longer read.</span>` : nothing}
+        ${schedule.hiddenTargets > 0 ? html`<span class="scan-meta warn">${plainPlural(schedule.hiddenTargets, 'lockfile is', 'lockfiles are')} in a repository or directory you can no longer read.</span>` : nothing}
       </div>
       <span class="scan-actions">
         <button type="button" class="action" ?disabled=${busy} @click=${() => void this._setEnabled(schedule, !schedule.enabled)}>${schedule.enabled ? 'Pause' : 'Resume'}</button>
@@ -164,7 +165,7 @@ export class ScanSchedules extends LitElement {
           </div>
         </div>
       </section>
-      ${draft.hiddenTargets > 0 ? html`<p class="notice" role="status">${count(draft.hiddenTargets, 'lockfile', 'lockfiles')} of this schedule ${draft.hiddenTargets === 1 ? 'is' : 'are'} in a repository or directory you can no longer read, and will be removed when you save.</p>` : nothing}
+      ${draft.hiddenTargets > 0 ? html`<p class="notice" role="status">${plainPlural(draft.hiddenTargets, 'lockfile')} of this schedule ${draft.hiddenTargets === 1 ? 'is' : 'are'} in a repository or directory you can no longer read, and will be removed when you save.</p>` : nothing}
       <scan-schedule-lockfiles .repositories=${this.repositories} .load=${this._lockfiles} .value=${draft.targets} ?loading-repositories=${this.loadingRepositories} @targets-change=${e => this._change({ targets: e.detail.value })}></scan-schedule-lockfiles>
       <section class="panel scans"><div class="panel-head scans-head"><h2>Scans</h2><button type="button" class="row-action" aria-label="Add scan" ?disabled=${!canAddScan(draft)} @click=${() => this._addScan()}>${ADD_ROW_ICON}</button></div>
         ${draft.scans.length === 0 ? html`<p class="empty">Add a scan to run on each build.</p>` : repeat(draft.scans, scan => scan.id, (scan, index) => this._scan(scan, index, draft.scans.length))}
@@ -172,7 +173,7 @@ export class ScanSchedules extends LitElement {
       <section class="panel"><div class="footer">
         <button type="button" class="run" ?disabled=${!input || this._saving} @click=${() => void this._save(input)}>${this._saving ? 'Saving…' : draft.id ? 'Save schedule' : 'Create schedule'}</button>
         <button type="button" class="action" ?disabled=${this._saving} @click=${() => this._close()}>Cancel</button>
-        <span class="summary">${missing ?? `${count(draft.targets.length, 'lockfile', 'lockfiles')} × ${count(draft.scans.length, 'scan', 'scans')}: ${count(runs, 'scan', 'scans')} a run`}</span>
+        <span class="summary">${missing ?? `${plainPlural(draft.targets.length, 'lockfile')} × ${plainPlural(draft.scans.length, 'scan')}: ${plainPlural(runs, 'scan')} a run`}</span>
         ${this._saveError ? html`<p class="error" role="alert">Couldn’t save: ${this._saveError}</p>` : nothing}
       </div></section>
     </div>`

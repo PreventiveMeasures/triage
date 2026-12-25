@@ -1,5 +1,6 @@
 // What a team's Repositories tab reads per repository path, shared by its rows. A few reads at
 // once: a team may link many repositories, and each read may ask GitHub.
+import { LitElement } from 'lit'
 import { sessionKept } from './activity-reads.js'
 
 const KEEP_MS = 2 * 60_000
@@ -15,11 +16,6 @@ let inFlight = 0
 const sessionHeld = sessionKept(held)
 const changed = () => { for (const notify of listeners) notify() }
 const next = () => { (waiting.soon.shift() ?? waiting.later.shift())?.() }
-
-export function onRowReads(notify) {
-  listeners.add(notify)
-  return () => { listeners.delete(notify) }
-}
 
 function queued(ask, live, later) {
   return new Promise((resolve, reject) => {
@@ -71,7 +67,7 @@ async function read(data, key, entry, kind, repoId, path) {
 
 // `kind`: { name, fetch, valueOf(answer), seed(told), later }. A `told` value never replaces one
 // held: the catalog's can be older than what this page read.
-export function heldRead(kind, repoId, path, told = {}) {
+function heldRead(kind, repoId, path, told) {
   const data = sessionHeld()
   const key = `${kind.name}\0${repoId}\0${path}`
   let entry = data.get(key)
@@ -79,4 +75,31 @@ export function heldRead(kind, repoId, path, told = {}) {
   if (entry.value === undefined && Object.hasOwn(told, path)) entry.value = told[path] === null ? null : kind.seed(told[path])
   if (!entry.reading && entry.until <= Date.now()) void read(data, key, entry, kind, repoId, path)
   return entry.value
+}
+
+// `heldRead` of each of a repository's paths, all of it where none are named.
+export const heldReads = (kind, repoId, paths, told = {}) => (paths.length > 0 ? paths : ['']).map(path => heldRead(kind, repoId, path, told))
+
+// A row's element drawn from these reads, again as each is told.
+export class RowReadsElement extends LitElement {
+  static properties = { repoId: { attribute: false }, paths: { attribute: false }, told: { attribute: false } }
+
+  createRenderRoot() { return this }
+
+  constructor() {
+    super()
+    this.paths = []
+    this.told = {}
+    this._changed = () => this.requestUpdate()
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    listeners.add(this._changed)
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    listeners.delete(this._changed)
+  }
 }

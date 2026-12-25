@@ -1,31 +1,10 @@
-.report-logo.brand-deepview { --brand-bg: #2563eb; --brand-fg: #fff; }
-.report-logo.brand-claude { --brand-bg: #d97757; --brand-fg: #fff; }
-.report-logo.brand-codex { --brand-bg: #fff; --brand-fg: #000; }
-.report-logo.brand-vercel { --brand-bg: #000; --brand-fg: #fff; }
-.report-logo.brand-markdown { --brand-bg: #374151; --brand-fg: #fff; }
-.report-logo.brand-piolium { --brand-bg: #fbb829; --brand-fg: #1c1b19; }
-.report-logo .fg {
-  fill: var(--brand-fg);
-}
-.report-logo .bg {
-  fill: var(--brand-bg);
-}
-.report-logo.brand-codex .bg,
-.report-logo.brand-vercel .bg {
-  stroke: var(--brand-fg);
-  stroke-width: .5;
-}
+/* The logos' colors are file-icon.css's. */
 .report-list {
   overflow-x: auto;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 9px);
-  background: var(--panel);
 }
 .reports {
   min-width: 63rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .report-list-head,
 .report-main {
@@ -39,8 +18,6 @@
   min-width: 63rem;
   min-height: 2.25rem;
   color: var(--muted);
-  background: rgb(from var(--text) r g b / .025);
-  border-bottom: 1px solid var(--border);
   font-size: .7rem;
 }
 .report-heading {
@@ -49,9 +26,6 @@
 .actions-heading {
   text-align: right;
   padding-right: .25rem;
-}
-.report + .report {
-  border-top: 1px solid var(--border);
 }
 /* Table cells, not text fields: no I-beam over them (still selectable).
    The preview <pre> keeps its text cursor from common.css. */
@@ -62,20 +36,17 @@
   background: var(--panel-hover);
 }
 .report-logo {
-  display: grid;
-  place-items: center;
   width: 1.5rem;
   height: 1.5rem;
+  border-right: 0;
   border-radius: 5px;
   overflow: hidden;
-  background: var(--brand-bg);
 }
 .report-logo svg {
   width: 1.1rem;
   height: 1.1rem;
 }
 .report-name {
-  color: var(--text);
   font-size: .8rem;
   font-weight: 500;
 }
@@ -156,7 +127,6 @@
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 6px);
   background: var(--bg);
-  color: var(--text);
   font:
     .75rem/1.6 ui-monospace,
     SFMono-Regular,

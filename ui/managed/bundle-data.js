@@ -9,28 +9,13 @@ const sessionChanged = () => new DOMException('Managed session changed', 'AbortE
 const json = response => response.json()
 
 export async function fetchManagedBundleCatalog({ signal } = {}) {
-  signal = sessionSignal(signal)
-  signal.throwIfAborted()
-  const response = await managedFetch('/api/admin/bundles', { credentials: 'same-origin', signal })
-  signal.throwIfAborted()
-  if (!response.ok) throw Object.assign(new Error(`Bundle catalogue request failed (${response.status})`), { status: response.status })
-  const data = await response.json()
-  signal.throwIfAborted()
-  return data.bundles ?? []
+  return (await request('/api/admin/bundles', { failed: 'Bundle catalogue request failed' }, json, signal)).bundles ?? []
 }
 
 // Metadata may survive navigation in managed app memory. Source bodies belong
 // only to the active view; neither is persisted to browser storage.
-async function requestBundle(id, part, signal) {
-  const generation = managedAppState.generation
-  const response = await managedFetch(`/api/bundles/${encodeURIComponent(id)}/${part}`, { credentials: 'same-origin', signal })
-  signal?.throwIfAborted()
-  if (!response.ok) throw Object.assign(new Error(`Bundle ${part} request failed (${response.status})`), { status: response.status })
-  const data = part === 'contents' ? await response.text() : await response.json()
-  signal?.throwIfAborted()
-  if (generation !== managedAppState.generation) throw sessionChanged()
-  return data
-}
+const requestBundle = (id, part, signal, read = json) =>
+  request(`/api/bundles/${encodeURIComponent(id)}/${part}`, { failed: `Bundle ${part} request failed` }, read, signal)
 export function fetchBundleMetadata(id, { signal } = {}) {
   return managedAppState.load(`bundle-metadata:${id}`, 'bundle metadata', requestSignal => requestBundle(id, 'metadata', requestSignal), { signal, retryInvalidated: true })
 }
@@ -38,7 +23,6 @@ export function fetchBundleMetadata(id, { signal } = {}) {
 // The location editor handles failures inline. Its reference read must stop
 // with that editor instead of leaving a shared request that can raise a toast.
 export async function fetchBundleOrigin(id, { signal } = {}) {
-  signal = sessionSignal(signal)
   const data = await requestBundle(id, 'metadata', signal)
   const repo = data?.bundle?.repo ?? null
   const github = reportRepoGithub({ repo })
@@ -49,18 +33,13 @@ export async function fetchBundleOrigin(id, { signal } = {}) {
   const unsized = new Set(data.unsized ?? [])
   const filePrefix = commonFileDirectory((data.files ?? []).filter(([path, size]) => size != null || unsized.has(path)).map(([path]) => path))
   if (filePrefix) params.set('filePrefix', filePrefix)
-  const response = await managedFetch(`/api/admin/repositories/resolve?${params}`, { credentials: 'same-origin', cache: 'no-store', signal })
-  signal.throwIfAborted()
-  if (!response.ok) throw new Error(`Repository suggestion request failed (${response.status})`)
-  const { location } = await response.json()
-  signal.throwIfAborted()
+  const { location } = await request(`/api/admin/repositories/resolve?${params}`, { failed: 'Repository suggestion request failed' }, json, signal)
   if (!location) return repo
   return { ...repo, github: location.github, ...(location.mapped ? { directory: location.directory } : {}), repoId: location.repoId }
 }
 
 export async function fetchBundleContents(id, { signal } = {}) {
-  signal = sessionSignal(signal)
-  try { return await requestBundle(id, 'contents', signal) }
+  try { return await requestBundle(id, 'contents', signal, response => response.text()) }
   catch (err) {
     if (err.name !== 'AbortError') managedAppState.notify(`Couldn't load bundle contents: ${err.message}`)
     throw err
@@ -73,7 +52,7 @@ export function fetchBundleAdvisories(id, teamId, scope = '', repoAdvisories = f
   const asked = scope ? `${scope.startsWith('entry:') ? 'entry' : 'reason'}=${encodeURIComponent(scope.slice(scope.indexOf(':') + 1))}` : ''
   const params = [teamId ? `team=${encodeURIComponent(teamId)}` : '', asked, repoAdvisories ? 'repoAdvisories=true' : '', details ? 'details=true' : ''].filter(Boolean).join('&')
   const part = `advisories${params ? `?${params}` : ''}`
-  return requestBundle(id, part, managedAppState.sessionController.signal)
+  return requestBundle(id, part)
 }
 
 // Why a pnpm patch couldn't be read from its repository, or applied (server-managed/npm-patch.ts).
@@ -139,7 +118,7 @@ const abortable = (promise, signal) => new Promise((resolve, reject) => {
 })
 
 // A read that a session change aborts, its failures named by `errors` (by
-// error code, else status); a prefetched answer is taken for a GET.
+// error code, else status, else as `failed`); a prefetched answer is taken for a GET.
 export async function request(url, errors, read, signal, init = {}) {
   signal = sessionSignal(signal)
   const generation = managedAppState.generation
@@ -152,7 +131,7 @@ export async function request(url, errors, read, signal, init = {}) {
     const body = await response.json().catch(() => null)
     const code = body?.error ?? null
     // A failure naming the commit it was read at (a directory too large) keeps it.
-    throw Object.assign(new Error(errors[code] ?? errors[response.status] ?? `Request failed (${response.status})`), { status: response.status, code,
+    throw Object.assign(new Error(errors[code] ?? errors[response.status] ?? `${errors.failed ?? 'Request failed'} (${response.status})`), { status: response.status, code,
       ...typeof body?.commit === 'string' ? { commit: body.commit } : {} })
   }
   const data = await read(response)
@@ -226,20 +205,14 @@ export function fetchRepositoryHistory(repoId, ref, path, { page = 1, all = fals
     ...from ? { from: from.join(',') } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
 }
 
-// A team's Repositories tab's row: the default branch's latest commit within
-// `path` ('' the whole repository), as the server kept it (`kept`), else read
-// now; `fresh` reads it now.
-export function fetchRepositoryLastCommit(repoId, path, { fresh = false, signal } = {}) {
-  return requestRepository('last-commit', { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
-}
-
-export function fetchRepositoryCommitWeeks(repoId, path, { fresh = false, signal } = {}) {
-  return requestRepository('commit-weeks', { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
-}
-
-export function fetchRepositoryStasisConfigs(repoId, path, { fresh = false, signal } = {}) {
-  return requestRepository('stasis-configs', { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
-}
+// What a team's Repositories tab's row shows of the default branch within `path`
+// ('' the whole repository), as the server kept it (`kept`), else read now;
+// `fresh` reads it now.
+const keptRead = part => (repoId, path, { fresh = false, signal } = {}) =>
+  requestRepository(part, { repoId, path, ...fresh ? { fresh: 'true' } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
+export const fetchRepositoryLastCommit = keptRead('last-commit')
+export const fetchRepositoryCommitWeeks = keptRead('commit-weeks')
+export const fetchRepositoryStasisConfigs = keptRead('stasis-configs')
 
 const REPOSITORY_CHANGES_ERRORS = {
   ...REPOSITORY_HISTORY_ERRORS,
@@ -458,33 +431,19 @@ export function fetchNpmPackage(name, version, { signal, patch = null } = {}) {
 // Read ahead for a later fetchNpmPackage, as a review does the version it compares against.
 export const prefetchNpmPackage = (name, version) => { prefetch(npmUrl('package', { name, version })) }
 
-export function fetchNpmVersions(name, { signal } = {}) {
-  return requestNpm('versions', { name }, signal)
-}
-
-export function fetchNpmStats(name, { signal } = {}) {
-  return requestNpm('stats', { name }, signal)
-}
-
-export function fetchNpmAdvisories(name, { signal } = {}) {
-  return requestNpm('advisories', { name }, signal)
-}
-
-export function fetchNpmTags(name, version, { signal } = {}) {
-  return requestNpm('tags', { name, version }, signal)
-}
-
-export function fetchNpmSocket(name, version, { signal } = {}) {
-  return requestNpm('socket', { name, version }, signal)
-}
+// What is asked by a package's name alone, and what of one version.
+const byName = part => (name, { signal } = {}) => requestNpm(part, { name }, signal)
+const byVersion = part => (name, version, { signal } = {}) => requestNpm(part, { name, version }, signal)
+export const fetchNpmVersions = byName('versions')
+export const fetchNpmStats = byName('stats')
+export const fetchNpmAdvisories = byName('advisories')
+export const fetchNpmTags = byVersion('tags')
+export const fetchNpmSocket = byVersion('socket')
+export const fetchNpmProvenance = byVersion('provenance')
 
 // A version's risk, against `otherVersion` where given (server-managed/npm-risk.ts).
 export function fetchNpmRisk(name, version, otherVersion = null, { signal } = {}) {
   return requestNpm('risk', { name, version, ...otherVersion === null ? {} : { otherVersion } }, signal)
-}
-
-export function fetchNpmProvenance(name, version, { signal } = {}) {
-  return requestNpm('provenance', { name, version }, signal)
 }
 
 const PRETTY_ERRORS = {

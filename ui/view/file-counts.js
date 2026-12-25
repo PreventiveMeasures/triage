@@ -1,5 +1,6 @@
 // Per-file finding counts for the Files tab and the graph's data prep; not in
 // `graph/`, as the main bundle assembles the prep before the lazy module loads.
+import { html, nothing } from 'lit'
 import { SEVERITIES, displayedSeverity } from './format.js'
 
 // Paths carry `/` `.` `@`, none valid in an anchor id.
@@ -7,14 +8,14 @@ export function treeAnchor(file) {
   return 'tree-' + file.replaceAll(/[^\w-]+/gu, '_')
 }
 
-const emptyCounts = () => Object.fromEntries(SEVERITIES.map((s) => [s, 0]))
+export const emptySeverityCounts = () => Object.fromEntries(SEVERITIES.map((s) => [s, 0]))
 
 // file → { critical, high, … }, counting individual findings, not groups.
 export function computeFindingCountsByFile(allGroups, mode) {
   const counts = new Map()
   for (const g of allGroups) {
     for (const f of g) {
-      if (!counts.has(f.file)) counts.set(f.file, emptyCounts())
+      if (!counts.has(f.file)) counts.set(f.file, emptySeverityCounts())
       const c = counts.get(f.file)
       const sev = displayedSeverity(f, mode)
       if (c[sev] !== undefined) c[sev]++
@@ -61,7 +62,7 @@ function mergeTrees(reports) {
 export function computeTransitiveCounts(tree, ownCounts) {
   const files = Object.keys(tree)
   const index = new Map(files.map((file, i) => [file, i]))
-  const sums = files.map(() => emptyCounts())
+  const sums = files.map(() => emptySeverityCounts())
   const importers = files.map(() => [])
   for (const [i, file] of files.entries()) {
     for (const target of tree[file].imports ?? []) {
@@ -89,6 +90,17 @@ export function computeTransitiveCounts(tree, ownCounts) {
     }
   }
   return new Map(files.map((file, i) => [file, sums[i]]))
+}
+
+// A chip per severity among `counts`, null with none; `compact` leaves the
+// severity's name to its tooltip.
+export function severityCountChips(counts, { compact = false } = {}) {
+  const present = SEVERITIES.filter((s) => (counts?.[s] ?? 0) > 0)
+  if (present.length === 0) return null
+  return present.map((s) => {
+    const name = s.replaceAll('_', ' ')
+    return html`<span class=${`tree-count-chip ${s}`} data-tooltip=${compact ? name : nothing}>${compact ? counts[s] : `${counts[s]} ${name}`}</span>`
+  })
 }
 
 export function fileHasFindings(file, ownCounts, transitiveCounts) {

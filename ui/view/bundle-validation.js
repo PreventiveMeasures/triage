@@ -1,11 +1,12 @@
 // A managed Stasis bundle's validation as a line of its Overview's facts, with its
 // Validate button and details; the last one asked once and kept a while.
 import { FILE_REASONS, LOCKFILE_ERRORS, OWN_REASONS, noteOf } from '@exodus/stasis/validate-notes'
-import { html, nothing, svg } from 'lit'
+import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleValidation, runBundleValidation } from './client-managed.js'
-import { icon } from './repository-tiles.js'
+import { disclosureButton } from './repository-tiles.js'
 import { KEEP_MS, aborted, heldAnswers } from './server-asks.js'
+import { grouped, plural } from './count.js'
 
 const validations = heldAnswers(state)
 
@@ -37,8 +38,6 @@ async function validate(bundle) {
   validations.settle(key, running, next)
 }
 
-const plural = (value, noun) => `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
-const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // Why own code wasn't checked: Stasis's reasons, and the app's own where its reader may read only part of its repository.
 const OWN_UNCHECKED = { ...OWN_REASONS, 'no-access': 'you may read only part of its repository' }
 const STATUS_LABELS = { valid: 'Valid', invalid: 'Invalid', incomplete: 'Incomplete' }
@@ -49,7 +48,7 @@ const PACKAGES_SAID = [['lockFailures', 'failing its lockfile', 'failing their l
 
 const when = time => time === null ? '' : new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 function said({ counts, own }) {
-  const told = SAID.filter(([kind]) => counts[kind]).map(([kind, word]) => `${counts[kind].toLocaleString('en-US')} ${word}`)
+  const told = SAID.filter(([kind]) => counts[kind]).map(([kind, word]) => `${grouped(counts[kind])} ${word}`)
   const packages = PACKAGES_SAID.filter(([kind]) => counts[kind]).map(([kind, one, more]) => `${plural(counts[kind], 'package')} ${counts[kind] === 1 ? one : more}`)
   return `${told.length > 0 ? `${told.join(', ')}, of ` : ''}${plural(counts.files, 'file')}${packages.map(text => `; ${text}`).join('')}${own.checked ? '' : '; own code not checked'}`
 }
@@ -68,7 +67,7 @@ function details(validation) {
     <p class="team-deps-quiet">${own.checked ? html`Own code held to <code>${own.repository}</code> at <code>${own.commit.slice(0, 7)}</code>${ref}${own.directory
       ? html` under <code>${own.directory}</code>` : nothing}${counts.eol ? `, ${plural(counts.eol, 'file')} with a checkout’s CRLF line endings` : ''}${own.cut
       ? '; its tree was too large to list whole' : ''}.` : nothing}
-    ${counts.packages ? ` ${plural(counts.validPackages, 'package')} of ${counts.packages.toLocaleString('en-US')} as published.` : ''}
+    ${counts.packages ? ` ${plural(counts.validPackages, 'package')} of ${grouped(counts.packages)} as published.` : ''}
     ${lockfiles?.length ? html` Dependencies held to ${lockfiles.map((path, at) => html`${at ? ', ' : ''}<code>${path}</code>`)}.` : nothing}</p>
     ${problems.length > 0 ? html`<ul class="bundle-validation-list">${problems.map(problem => html`<li class="bundle-validation-row">
       <span class="team-deps-review is-${TONE[problem.kind]}">${problem.kind}</span>
@@ -89,10 +88,6 @@ export function bundleValidationFact(entry, onChange) {
   if (read.status === 'loading') return nothing
   const { validation } = read
   const id = keyOf(entry), open = validations.opened.has(id)
-  const toggle = () => {
-    validations.toggle(id)
-    onChange()
-  }
   const chip = read.running ? html`<span class="bundle-review-state" role="status">Validating…</span>`
     : validation ? html`<span class="bundle-review-state is-${TONE[validation.status]}">${STATUS_LABELS[validation.status]}</span>`
     : html`<span class="bundle-review-state">Not validated</span>`
@@ -100,7 +95,7 @@ export function bundleValidationFact(entry, onChange) {
     <div class="bundle-review-line">${chip}
       ${validation ? html`<span class="bundle-review-said">${said(validation)}${validation.validatedAt ? ` · ${when(validation.validatedAt)}` : ''}</span>` : nothing}
       <button type="button" class="bundles-download-btn bundle-validate-btn" ?disabled=${Boolean(read.running)} @click=${() => void validate(entry)}>${validation ? 'Validate again' : 'Validate'}</button>
-      ${validation ? html`<button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}<span>Details</span></button>` : nothing}</div>
+      ${validation ? disclosureButton(open, () => validations.toggle(id), html`<span>Details</span>`) : nothing}</div>
     ${validation && !validation.own.checked ? html`<p class="bundle-validation-warning" role="alert">Own code couldn’t be verified: ${OWN_UNCHECKED[validation.own.reason] ?? validation.own.reason}.</p>` : nothing}
     ${validation?.lockfileError && validation.counts.packages ? html`<p class="bundle-validation-warning" role="alert">Dependencies held to no lockfile,
       each to its registry’s integrity alone: ${LOCKFILE_ERRORS[validation.lockfileError] ?? validation.lockfileError}.</p>` : nothing}

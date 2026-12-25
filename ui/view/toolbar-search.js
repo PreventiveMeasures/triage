@@ -2,17 +2,11 @@
 // tab, with a negate toggle for findings while it has a query. The value binds
 // through `live()`, as resetFilters() can rewrite it after the user typed.
 import { nothing } from 'lit'
-import { classMap } from 'lit/directives/class-map.js'
 import { live } from 'lit/directives/live.js'
-import { StateElement, html } from '@rray/frontend/state-element'
+import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
-import { kindConfig } from './kind-config.js'
-import { emit } from './emit.js'
-
-const SEARCH_ICON = html`<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-  <circle cx="11" cy="11" r="7"/>
-  <path d="m20 20-3.5-3.5"/>
-</svg>`
+import { KindControl, pressButton } from './toolbar-control.js'
+import { SEARCH_ICON } from './lit-icons.js'
 
 // The logic-NOT sign (¬), which reads as "negate the query" where a
 // circle-slash would read as "clear the field".
@@ -20,33 +14,19 @@ const NEGATE_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="n
   <path d="M3 6h10v4"/>
 </svg>`
 
-const KIND = {
-  findings: { stateKey: 'filterInclude', placeholder: 'Search findings…' },
-  files:    { stateKey: 'filesSearch',   placeholder: 'Search files…' },
-}
-
-class ToolbarSearch extends StateElement {
-  static properties = {
-    kind: { type: String },
+class ToolbarSearch extends KindControl {
+  static kinds = {
+    findings: { stateKey: 'filterInclude', placeholder: 'Search findings…' },
+    files:    { stateKey: 'filesSearch',   placeholder: 'Search files…' },
   }
 
-  createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    // No default: a missing kind warns (kindConfig) rather than routing to one.
-    this.kind = ''
-  }
-
-  render() {
-    const config = kindConfig('toolbar-search', KIND, this.kind)
-    if (!config) return nothing
-    const value = state[config.stateKey]
+  draw({ stateKey, placeholder }) {
+    const value = state[stateKey]
     return html`${SEARCH_ICON}
       <input
         type="text"
-        aria-label=${config.placeholder}
-        placeholder=${config.placeholder}
+        aria-label=${placeholder}
+        placeholder=${placeholder}
         .value=${live(value)}
         @input=${this._onInput}
       >
@@ -57,19 +37,11 @@ class ToolbarSearch extends StateElement {
   // variant's autorun never tracks it.
   _negateToggle() {
     const negate = state.filterIncludeNegate
-    return html`<button
-      type="button"
-      class=${classMap({ 'search-negate-btn': true, active: negate })}
-      data-tooltip=${negate ? 'Negation on — click to undo' : 'Negate: show non-matching findings'}
-      aria-label="Negate search"
-      aria-pressed=${String(negate)}
-      @click=${this._onToggleNegate}
-    >${NEGATE_ICON}</button>`
+    return pressButton('search-negate-btn', negate, () => this.emit('search-negate-toggle'), NEGATE_ICON,
+      { label: 'Negate search', tooltip: negate ? 'Negation on — click to undo' : 'Negate: show non-matching findings' })
   }
 
-  _onInput = (e) => { emit(this, 'search-input', { kind: this.kind, value: e.target.value }) }
-
-  _onToggleNegate = () => { emit(this, 'search-negate-toggle') }
+  _onInput = (e) => { this.emit('search-input', { kind: this.kind, value: e.target.value }) }
 }
 
 customElements.define('toolbar-search', ToolbarSearch)

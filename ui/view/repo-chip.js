@@ -4,9 +4,10 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { live } from 'lit/directives/live.js'
 import chipCSS from './repo-chip.css'
+import { Copied } from './copied.js'
+import { emit } from './emit.js'
 import { prettyRepoLabel } from './format.js'
-
-const GITHUB_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>`
+import { GITHUB_ICON } from './lit-icons.js'
 
 const PENCIL_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.082-.286.235-.547.445-.758l8.61-8.61z"/></svg>`
 
@@ -15,17 +16,17 @@ class RepoChip extends LitElement {
     url:      { type: String },
     editable: { type: Boolean, reflect: true },
     editing:  { type: Boolean, reflect: true },
-    _copied:  { state: true },
   }
 
   static styles = unsafeCSS(chipCSS)
+
+  _copied = new Copied(this, 1000)
 
   constructor() {
     super()
     this.url = ''
     this.editable = false
     this.editing = false
-    this._copied = false
     // The value the input opened with (`_onFocus`), which Escape restores.
     this._opener = ''
   }
@@ -53,7 +54,7 @@ class RepoChip extends LitElement {
     if (this.editable) {
       // Empty, the whole pill opens the input (`Set repo` IS the
       // affordance); with a URL only the pencil does, the slug copying.
-      const cls = hasUrl ? (this._copied ? 'chip copied' : 'chip') : 'chip empty'
+      const cls = hasUrl ? (this._copied.state === 'done' ? 'chip copied' : 'chip') : 'chip empty'
       return html`<span class=${cls} @click=${hasUrl ? null : this._onEdit}>
         ${GITHUB_ICON}
         ${hasUrl ? this._slugLabel(label) : html`<span class="label">${label}</span>`}
@@ -66,7 +67,7 @@ class RepoChip extends LitElement {
       </span>`
     }
     if (!hasUrl) return nothing
-    return html`<span class=${this._copied ? 'chip readonly copied' : 'chip readonly'}>
+    return html`<span class=${this._copied.state === 'done' ? 'chip readonly copied' : 'chip readonly'}>
         ${GITHUB_ICON}
         ${this._slugLabel(label)}
       </span>`
@@ -92,48 +93,37 @@ class RepoChip extends LitElement {
   // Stopping the bubble keeps the pencil's click off the chip's handler.
   _onEdit = (e) => {
     e?.stopPropagation()
-    this._emit('repo-edit-start')
+    emit(this, 'repo-edit-start')
   }
 
   // A silent no-op without clipboard access (an insecure context).
   _onCopyLabel = (e) => {
     e?.stopPropagation()
     const text = prettyRepoLabel(this.url)
-    if (!text) return
-    try {
-      navigator.clipboard.writeText(text).then(() => {
-        this._copied = true
-        setTimeout(() => { this._copied = false }, 1000)
-        return null
-      }).catch(() => {})
-    } catch {}
+    if (text) void this._copied.copy(text)
   }
 
   _onFocus = (e) => { this._opener = e.target.value }
 
   _onInput = (e) => {
     this.url = e.target.value
-    this._emit('repo-input', { url: this.url })
+    emit(this, 'repo-input', { url: this.url })
   }
 
   _onKeydown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      this._emit('repo-commit', { url: this.url })
+      emit(this, 'repo-commit', { url: this.url })
     } else if (e.key === 'Escape') {
       e.preventDefault()
       this.url = this._opener
-      this._emit('repo-cancel', { url: this._opener })
+      emit(this, 'repo-cancel', { url: this._opener })
     }
   }
 
   // Not after a keydown already committed or cancelled.
   _onBlur = () => {
-    if (this.editing) this._emit('repo-commit', { url: this.url })
-  }
-
-  _emit(name, detail) {
-    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }))
+    if (this.editing) emit(this, 'repo-commit', { url: this.url })
   }
 }
 

@@ -2,8 +2,9 @@
 // the active filters show, so it restates them, each droppable from this export
 // alone (on a clone). Ctrl+P can't wait on an async confirm, so never comes here.
 import { html, nothing, unsafeCSS } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
-import { dialogTabs } from '../header-tabs.js'
+import { dialogTabs, tabPanel } from '../header-tabs.js'
 import { MARKDOWN_ICON, PRINT_ICON } from '../export-icons.js'
 import { exportSelectionSummary } from '../export-summary.js'
 import exportConfirmCSS from './dialog-export-confirm.css'
@@ -140,6 +141,7 @@ class ExportConfirmDialog extends AppDialog {
 
   render() {
     const isPrint = this.mode === 'print'
+    const disabled = this.included === 0
     const intro = this._focusedOnly
       ? "You're in focus mode — printing outputs just the finding you're focused on."
       : isPrint
@@ -148,12 +150,7 @@ class ExportConfirmDialog extends AppDialog {
     // Flipping tabs recounts nothing: both exports run over the same selection.
     return html`<dialog @close=${this._onClose}>
       <header>${dialogTabs({ tabs: TABS, current: this.mode, prefix: 'ecd', select: (id) => { this.mode = id } })}</header>
-      <div
-        role="tabpanel"
-        id=${`ecd-panel-${this.mode}`}
-        aria-labelledby=${`ecd-tab-${this.mode}`}
-      >
-      <p class="nwd-intro">${intro}</p>
+      ${tabPanel('ecd', this.mode, html`<p class="nwd-intro">${intro}</p>
       ${this._countSection()}
       ${this.bucketLabel
         ? html`<p class="nwd-note">Scoped to the <strong>${this.bucketLabel}</strong> list — live findings are not included.</p>`
@@ -163,14 +160,12 @@ class ExportConfirmDialog extends AppDialog {
         <input type="checkbox" .checked=${this.oneSamplePerGroup}
           @change=${(event) => { this.oneSamplePerGroup = event.target.checked }}>
         <span>One sample per group<span class="ecd-samples-hint">Include only the currently selected sample from each group.</span></span>
-      </label>
-      </div>
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" data-role="cancel" @click=${this._onCancel}>Cancel</button>
-        ${isPrint ? nothing : html`<button type="button" data-role="view" ?disabled=${this.included === 0} @click=${this._onView}>View</button>`}
-        <button type="button" class="primary" ?disabled=${this.included === 0} @click=${this._onConfirm}>${isPrint ? 'Print' : 'Download'}</button>
-      </footer>
+      </label>`)}
+      ${actions(html`
+        ${button('Cancel', this._onCancel, { role: 'cancel' })}
+        ${isPrint ? nothing : button('View', this._onView, { role: 'view', disabled })}
+        ${button(isPrint ? 'Print' : 'Download', this._onConfirm, { kind: 'primary', disabled })}
+      `)}
     </dialog>`
   }
 }

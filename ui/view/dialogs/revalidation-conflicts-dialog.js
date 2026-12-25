@@ -1,5 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { appMarkup } from '../markup.js'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { severityBadge } from './shared.js'
 import { REPORT_LOGOS, displayName, groupOf } from '../file-display.js'
@@ -42,7 +43,7 @@ class RevalidationConflictsDialog extends AppDialog {
           </dd>`)}
         `)}</dl>
       </li>`)}</ul>
-      <footer class="nwd-actions"><span class="nwd-spacer"></span><button type="button" @click=${this._onClose}>Close</button></footer>
+      ${actions(button('Close', this._onClose))}
     </dialog>`
   }
 }

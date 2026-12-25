@@ -1,12 +1,11 @@
 // Which of a comparison's files changed in types alone (or but for the lines
 // that run), as the server proves it (server-managed/type-only.ts): asked once
 // per comparison, when one of its TypeScript files is first drawn.
-import { computeFileHash } from '@preventive/report'
 import { prettyExtension, runRangeList } from '../../common/pretty-print.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleTypeOnly, fetchNpmTypeOnly } from './client-managed.js'
-import { renameDiffable } from './rename-diff.js'
-import { aborted, evict, retrier, retryable, touch } from './server-asks.js'
+import { fileHash, renameDiffable } from './rename-diff.js'
+import { droppedAborted, evict, retrier, retryable, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 const KEPT_COMPARISONS = 2
@@ -30,7 +29,7 @@ const retried = retrier()
 async function named(details, path, hash) {
   if (path === null) return hash === null
   const text = typeof path === 'string' ? bundleFilesAsMap(details).get(path) : undefined
-  return typeof text === 'string' && hash === await (details.fileHashes?.get(path) ?? computeFileHash(text))
+  return typeof text === 'string' && hash === await fileHash(details, path, text)
 }
 
 // Whether `told` reads as lines (runRangeList); none for a side not there.
@@ -51,10 +50,7 @@ async function load(key, comparison, base, other, scope) {
       : emptyBase(base) ? fetchNpmTypeOnly(other.npm.name, other.npm.version, '(empty)', line)
       : fetchBundleTypeOnly(base.managedId, other.managedId, line, { scope }))
   } catch (err) {
-    if (aborted(err)) {
-      if (comparisons.get(key) === comparison) comparisons.delete(key)
-      return
-    }
+    if (droppedAborted(err, comparisons, key, comparison)) return
     failed = provingMayPass(err?.status)
   }
   Object.assign(comparison, { files, ended: true })

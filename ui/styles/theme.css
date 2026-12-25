@@ -65,12 +65,11 @@
   --graph-hover-bg: rgb(255 255 255 / .04);
   --graph-divider: rgb(60 60 60 / .5);
 
-  /* For the finding shadow DOMs, which light-DOM class rules can't reach. The
-     `-tab-border` companion lets pale themes outline a tab darker than its fill. */
-  --mark-red-bg: #6b1820;   --mark-red-tab-border: #6b1820;
-  --mark-blue-bg: #1a2f5a;  --mark-blue-tab-border: #1a2f5a;
-  --mark-green-bg: #1a4a2a; --mark-green-tab-border: #1a4a2a;
-  --mark-gray-bg: #2a2f37;  --mark-gray-tab-border: #2a2f37;
+  /* For the finding shadow DOMs, which light-DOM class rules can't reach. */
+  --mark-red-bg: #6b1820;
+  --mark-blue-bg: #1a2f5a;
+  --mark-green-bg: #1a4a2a;
+  --mark-gray-bg: #2a2f37;
   /* Low-severity badge text, crossing the shadow boundary the same way: black
      on the dark themes' gray `--low`, white on the pale themes' slate. */
   --badge-low-text: #000;
@@ -112,10 +111,10 @@ body:is(.theme-light, .theme-paper, .theme-pink) {
   --graph-hover-bg: rgb(0 0 0 / .04);
   /* Pastel marker fills for dark text. The small mark / stat dots keep the
      dark palette: indicators, not text containers. */
-  --mark-red-bg: #ffc1bd;   --mark-red-tab-border: #ff8182;
-  --mark-blue-bg: #a5d6ff;  --mark-blue-tab-border: #54aeff;
-  --mark-green-bg: #aceebb; --mark-green-tab-border: #4ac26b;
-  --mark-gray-bg: #d0d7de;  --mark-gray-tab-border: #8c959f;
+  --mark-red-bg: #ffc1bd;
+  --mark-blue-bg: #a5d6ff;
+  --mark-green-bg: #aceebb;
+  --mark-gray-bg: #d0d7de;
   --badge-low-text: #fff;
 }
 
@@ -144,7 +143,6 @@ body.theme-paper {
   --theme-bar: #fff;
   --surface: #fff;
   --surface-active: #fff;
-  --surface-raised: #fff;
   --text: #000;
   --muted: #000;
   --search-limit-text: #000;
@@ -165,10 +163,10 @@ body.theme-paper {
   --selected-icon-ring-content: '';
   --selected-icon-background: transparent;
   --kanban-column-bg: #fff;
-  --mark-red-bg: #fff; --mark-red-tab-border: #000;
-  --mark-blue-bg: #fff; --mark-blue-tab-border: #000;
-  --mark-green-bg: #fff; --mark-green-tab-border: #000;
-  --mark-gray-bg: #fff; --mark-gray-tab-border: #000;
+  --mark-red-bg: #fff;
+  --mark-blue-bg: #fff;
+  --mark-green-bg: #fff;
+  --mark-gray-bg: #fff;
   --shadow-glass: none;
   /* Inherits into shadow roots; each control keeps its own fallback corner
      elsewhere. */
@@ -270,17 +268,6 @@ body.theme-paper {
   & .kanban-column-header .count { background: none; }
   /* A rail's selected card keeps only its leading edge. */
   & .focus-side-card.active { background: none; }
-  & .annotation-chip:is(.sel-with, .sel-without)::before {
-    content: '';
-    position: absolute;
-    left: 50%; top: 50%;
-    width: 22px; height: 22px;
-    box-sizing: border-box;
-    border: 1px solid currentcolor;
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-  }
 }
 
 body.theme-green {
@@ -346,8 +333,6 @@ body.theme-pink {
 }
 
 body {
-  /* Resolve against the body's active theme before inheriting into cards. */
-  --surface-raised: color-mix(in srgb, var(--bg) 94%, var(--text));
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
   /* Radial gradients over --bg for the glass blur to refract, fixed to the
      viewport so the same gradient blurs through every card as content scrolls. */

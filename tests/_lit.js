@@ -11,7 +11,7 @@ const LIVE = live(null)['_$litDirective$']
 const KEYED = keyed(null, null)['_$litDirective$']
 
 // What a `keyed` draws, its key aside; null for any other value.
-const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.values[1] : null
+export const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.values[1] : null
 
 // Whether a value is a `guard`'s result, and what it draws: its function's.
 export const isGuard = value => value?.['_$litDirective$'] === GUARD

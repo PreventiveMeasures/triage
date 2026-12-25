@@ -10,11 +10,12 @@ import { fetchNpmPackage, fetchNpmTags, fetchNpmVersions, prefetchNpmPackage } f
 import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
 import { cleanupGraph2 } from './graph/state.js'
-import { COMMIT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG, TAG_ICON_SVG } from './icons.js'
+import { COMMIT_ICON_SVG, NPM_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { setPrettySource } from './pretty-source.js'
 import { managedHistory } from './managed-history.js'
+import { showOpenedView, showView } from './open-view.js'
 import { render } from './render.js'
 import { bundleOriginLinks, githubTagHref } from './bundle-origin-links.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
@@ -24,6 +25,7 @@ import { npmInstallScripts } from '../../risk/npm/install-scripts.js'
 import { DEFAULT_MINIMUM_RELEASE_AGE, npmTooNew } from '../../risk/npm/release.js'
 import { DAY_MS } from '../../risk/npm/downloads.js'
 import { fullDate } from './npm-downloads-chart.js'
+import { timeAgo } from './count.js'
 import { npmEntryFile, npmEntryPath, npmLicenseParts } from './npm-entries.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { npmDependencies, npmDependencyChanges } from '../../risk/npm/dependencies.js'
@@ -33,6 +35,7 @@ import { sessionKept as keptForSession } from './activity-reads.js'
 
 import './bundle-selector.js'
 import { currentViewSignal } from './view-navigation.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 const NPM_PACKAGE_URL = /^https?:\/\/(?:www\.)?npmjs\.(?:com|org)\/package\/((?:@[^/]+\/)?[^/?#]+)(?:\/v\/([^/?#]+))?\/?(?:[?#].*)?$/u
 
@@ -216,11 +219,7 @@ export function npmPublished(time, now = Date.now()) {
   return `${fullDate(Date.parse(time))} · ${age}`
 }
 
-const since = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
-export function npmAge(time, now = Date.now()) {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(time)) / 60_000))
-  return minutes < 60 ? since.format(-minutes, 'minute') : minutes < 24 * 60 ? since.format(-Math.floor(minutes / 60), 'hour') : since.format(-Math.floor(minutes / (24 * 60)), 'day')
-}
+export const npmAge = (time, now = Date.now()) => timeAgo(now - Date.parse(time))
 export const npmPublishedDay = time => fullDate(Date.parse(time))
 export const npmPublishedOn = time => `Published on ${npmPublishedDay(time)}`
 
@@ -257,10 +256,7 @@ function showNpmPage(lookup, opening = null) {
   state.currentView = 'npm'
   state.npmLookup = lookup
   state.npmOpening = opening
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
+  showView()
 }
 
 // Not a dist-tag; none has build metadata, which npm's publish strips.
@@ -336,13 +332,7 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
   state.bundleDetails = details
   state.npmLookup = { input: entry.name, error: null }
   state.npmOpening = null
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  state.reports = []
-  document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
-  renderSidebar()
-  document.querySelector('#main-content')?.scrollTo({ top: 0 })
+  showOpenedView(renderSidebar)
   return npmPackageRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 
@@ -519,7 +509,7 @@ export function npmOverviewMeta(entry, { prefix = '', githubFigures = nothing, p
     ${published ? html`<dt>Published</dt><dd>${npmRecentRelease(list, published)
       ? html`<span class="npm-recent">${npmPublished(published)}</span>` : npmPublished(published)}</dd>` : nothing}
     ${origin ? html`<dt>GitHub</dt><dd class="bundle-origin-row">
-      <a class="bundle-origin-link" href=${origin.href} target="_blank" rel="noopener noreferrer">${appMarkup(GITHUB_ICON_SVG)}<span>${origin.text}</span></a>
+      <a class="bundle-origin-link" href=${origin.href} target="_blank" rel="noopener noreferrer">${GITHUB_ICON}<span>${origin.text}</span></a>
       ${githubFigures}
     </dd>
     <dt>Commit</dt><dd class="bundle-origin-row">${origin.commit

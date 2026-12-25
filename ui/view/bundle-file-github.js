@@ -1,13 +1,12 @@
 import { html, nothing } from 'lit'
-import { appMarkup } from './markup.js'
 import { repoDirectory, reportRepoGithub } from '@preventive/report'
 import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { bundleCommitTooltip, encodePath } from './bundle-origin-links.js'
 import { bundleSourcePackageInfo } from './bundle-source-package.js'
 import { moduleEcosystem } from './bundle-source-tree.js'
 import { isOwnSourcePath } from '../../common/bundle-pkg-of.js'
-import { GITHUB_ICON_SVG } from './icons.js'
 import { sourcePackageIcon } from './source-file-icon.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 function fileLink(github, directory, file, commit, pkg) {
   const path = [directory, file].filter(Boolean).join('/')
@@ -69,5 +68,5 @@ export function githubFileLink(github, commitInfo = null) {
     data-tooltip-commit-info=${bundleCommitTooltip(commitInfo, github.commit, github.github) ?? nothing}
     data-tooltip-package=${github.package?.name ?? nothing} data-tooltip-ecosystem=${github.package?.ecosystem ?? nothing}
     data-tooltip-version=${github.package?.version ?? nothing}
-  >${appMarkup(GITHUB_ICON_SVG)}${github.package ? html`<span hidden data-tooltip-package-icon>${sourcePackageIcon(github.package.ecosystem)}</span>` : nothing}</a>`
+  >${GITHUB_ICON}${github.package ? html`<span hidden data-tooltip-package-icon>${sourcePackageIcon(github.package.ecosystem)}</span>` : nothing}</a>`
 }

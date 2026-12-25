@@ -308,35 +308,6 @@ span:is(.advisory-id, .advisory-cwe) { color: var(--muted); }
   margin-top: .1rem;
 }
 
-/* Paragraphs in the `pre-wrap` prose boxes are real elements
-   (proseTemplate), so the blank line between them becomes half a line. */
-.para + .para { margin-top: .5lh; }
-/* Markdown lists (listTemplate), indented in `em` to track the type;
-   items closer than paragraphs, as one thought in steps. */
-.md-list {
-  margin: 0;
-  padding-inline-start: 1.2em;
-}
-.md-list li + li { margin-top: .25lh; }
-.para + .md-list,
-.md-list + .para,
-.md-list + .md-list { margin-top: .5lh; }
-/* Muted markers off `currentcolor`, so they follow the block (green under
-   `.recommendation`). */
-.md-list li::marker { color: rgb(from currentcolor r g b / .45); }
-/* A task item's box where the bullet would be, out of flow so a nested
-   list keeps it beside its first line. */
-.md-list li.md-task { list-style: none; position: relative; }
-.md-task > input {
-  position: absolute; inset-inline-start: -1.2em; top: calc((1lh - .9em) / 2);
-  width: .9em; height: .9em; margin: 0; font: inherit;
-}
-/* `##` headings (the top two levels a step larger) and `---` rules. */
-.md-heading { font-weight: 600; }
-.md-heading:is([aria-level='1'], [aria-level='2']) { font-size: 1.15em; }
-.md-heading:not(:first-child) { margin-top: .75lh; }
-.md-heading + * { margin-top: .25lh; }
-.md-rule { margin: .75lh 0; border: 0; border-top: 1px solid var(--border); }
 /* The fix carries its own color, header included. */
 .recommendation .section-label,
 .recommendation .section-body { color: var(--green); }
@@ -425,55 +396,11 @@ span.evidence-ref:not([role]) { color: var(--muted); }
   &:hover { text-decoration: underline; }
 }
 
-/* Inline highlights: `"quoted"` keeps its marks; `` `code` `` drops its
-   backticks (render-finding.js) and the padding stands in for them. */
-.inline-quote {
-  background: rgb(from var(--accent) r g b / .1);
-  padding: 1px; border-radius: 3px;
-  color: var(--text);
-}
-.inline-code {
-  background: var(--surface-active);
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  padding: 0 .25em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: .9em;
-  color: var(--text);
-}
-
-/* `normal` on the wrapper so the template's newlines don't print inside the
-   `pre-wrap` `.desc`. `:not(.token)` keeps Prism's Markdown
-   `.token.code-block` out. */
+/* A snippet in a card, against prose.css's: more air, smaller type. */
 .code-block:not(.token) {
-  white-space: normal;
   margin: .5rem 0;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 4px);
-  /* Not `--surface-active`, the light themes' saturated active fill. */
-  background: rgb(from var(--text) r g b / .05);
-  overflow: hidden;
-  /* Sized to the widest line; longer ones scroll in the `<pre>`. */
-  width: fit-content;
-  max-width: 100%;
 
-  & .code-block-lang {
-    padding: .15rem .5rem;
-    border-bottom: 1px solid var(--border);
-    color: var(--muted);
-    font-size: .62rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: .06em;
-  }
-  & pre {
-    margin: 0;
-    padding: .45rem .6rem;
-    overflow-x: auto;
-    white-space: pre;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: .85em; line-height: 1.5;
-    color: var(--text);
-  }
-  & code { font: inherit; }
+  & pre { padding: .45rem .6rem; font-size: .85em; }
 }
 
 .line-row {
@@ -536,10 +463,9 @@ span.evidence-ref:not([role]) { color: var(--muted); }
 }
 
 /* Confidence arc (table side panel and focus view; confTemplate): the arc
-   length comes from stroke-dasharray, `--col` follows the severity, and
-   the SVG is turned so 0% starts at 12 o'clock. */
+   length comes from stroke-dasharray, its color from the severity, and the
+   SVG is turned so 0% starts at 12 o'clock. */
 .conf-ring {
-  --col: var(--muted);
   position: relative;
   width: 3rem; height: 3rem;
   margin: .7rem auto .15rem;
@@ -556,7 +482,7 @@ span.evidence-ref:not([role]) { color: var(--muted); }
   }
   & .conf-ring-track { stroke: var(--border); }
   & .conf-ring-arc {
-    stroke: var(--col);
+    stroke: var(--sev, var(--muted));
     stroke-linecap: round;
   }
   & span {
@@ -567,14 +493,6 @@ span.evidence-ref:not([role]) { color: var(--muted); }
   & small {
     font-size: .55rem; color: var(--muted); font-weight: 500;
   }
-
-  &.critical      { --col: var(--critical); }
-  &.high          { --col: var(--high); }
-  &.medium        { --col: var(--medium); }
-  &.low           { --col: var(--low); }
-  &.high_bug      { --col: var(--high-bug); }
-  &.bug           { --col: var(--bug); }
-  &.informational { --col: var(--info); }
 }
 
 .value-label {

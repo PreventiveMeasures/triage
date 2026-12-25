@@ -11,6 +11,7 @@ import { factFile, npmAge, npmDeprecation, npmPackageData, npmPublishedDay, npmP
 import { NPM_LICENSE_FILE } from './npm-entries.js'
 import { ISSUE_ICON_SVG, PULL_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
+import { emit } from './emit.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { render } from './render.js'
 import { state } from '#client/index.js'
@@ -27,6 +28,7 @@ import { npmExfiltrationNames, npmExfiltrationSaid, npmExfiltrationTag, npmFileE
 import { HOST_TAGS, npmHostSeverity, npmHostTags } from '../../risk/files/hosts.js'
 import { npmHostFinding } from '../../risk/npm/held.js'
 import { npmReviewVerdictLimit, npmTakenDown } from '../../common/dependency-reviews.js'
+import { grouped } from './count.js'
 
 // Most severe first.
 const SEVERITY_ORDER = ['critical', 'high', 'moderate', 'low', 'unknown']
@@ -167,7 +169,7 @@ export function npmGithubFigures(entry) {
   const github = stats.status === 'ready' ? stats.github : null
   if (!github) return nothing
   const figure = (icon, count, noun, path) => html`<a class="bundle-origin-link npm-github-figure" href=${`https://github.com/${encodePath(github.repo)}/${path}`}
-    data-tooltip=${`${count.toLocaleString('en')} ${noun}`} target="_blank" rel="noopener noreferrer">${icon}<span>${compact.format(count)}</span></a>`
+    data-tooltip=${`${grouped(count)} ${noun}`} target="_blank" rel="noopener noreferrer">${icon}<span>${compact.format(count)}</span></a>`
   // GitHub counts open pull requests among open issues: apart where it says
   // how many there are, together where it doesn't.
   const pulls = typeof github.openPulls === 'number' ? github.openPulls : null
@@ -342,7 +344,7 @@ export function npmFilesFilter(entry) {
 function filterChip(entry, chip, content, count, { classes = '', tooltip = nothing } = {}) {
   const pressed = shownChip(entry)?.id === chip.id
   return html`<li><button type="button" class=${`npm-extension npm-category${classes}`} aria-pressed=${String(pressed)} data-tooltip=${tooltip}
-    @click=${() => { filesShown = { key: shownKey(entry), chip: pressed ? null : chip }; render() }}>${content}<span class="npm-extension-count">${count.toLocaleString('en')}</span></button></li>`
+    @click=${() => { filesShown = { key: shownKey(entry), chip: pressed ? null : chip }; render() }}>${content}<span class="npm-extension-count">${grouped(count)}</span></button></li>`
 }
 
 function categoryChip(entry, details, category) {
@@ -358,7 +360,7 @@ function readabilityWarning({ counts, marks, unreadable }, total, files, chip) {
   if (present.length === 0) return nothing
   const warn = present.some(category => marks.get(category) === 'warn')
   return html`<div class=${`npm-readability-warning${warn ? ' is-warn' : ''}`} role="note">
-    <span class="npm-readability-warning-text"><strong>${unreadable.toLocaleString('en')} of ${total.toLocaleString('en')} ${files}</strong>
+    <span class="npm-readability-warning-text"><strong>${grouped(unreadable)} of ${grouped(total)} ${files}</strong>
       can be hard to review by reading them:</span>
     <ul class="npm-extensions">${present.map(chip)}</ul>
   </div>`
@@ -431,7 +433,7 @@ export const npmCompareFiles = {
     const { counts, marks } = read
     return readabilityWarning(read, paths.length, paths.length === 1 ? 'file added or changed' : 'files added or changed', category => {
       const { name } = READABILITY.get(category), mark = marks.get(category)
-      return html`<li><span class=${`npm-extension is-${mark}`}><span>${name}</span><span class="npm-extension-count">${counts.get(category).toLocaleString('en')}</span></span></li>`
+      return html`<li><span class=${`npm-extension is-${mark}`}><span>${name}</span><span class="npm-extension-count">${grouped(counts.get(category))}</span></span></li>`
     })
   },
 }
@@ -451,12 +453,9 @@ function scoreBadge(risk) {
   const said = raised.map(({ id, severity }) => [FINDING_LABELS.get(id) ?? id, severity])
   const note = lowered && said.length > 0 ? `Lowered by ${Math.round(lowered.by * 100)}%: out ${outFor(lowered.days)}${lowered.tier === null ? '' : `, its package npm's ${npmTierName(lowered.tier)} by downloads`}` : null
   const tooltip = [`Risk ${value} of 100`, ...said.length === 0 ? ['Nothing found that calls for a look'] : said.map(([label, severity]) => `${label}, ${severity}`), ...note ? [note] : []].join('\n')
-  return html`<li><span class=${`npm-extension npm-risk-score ${SCORE_TINTS[level]}`} data-tooltip=${tooltip} .tooltipContent=${html`<div class="compare-tip">
-      <div class="compare-tip-head">Risk ${value} of 100</div>
-      ${said.length === 0 ? html`<span class="compare-tip-none">Nothing found that calls for a look</span>`
-        : html`<div class="compare-tip-rows">${said.map(([label, severity]) => html`<span class="npm-risk-finding">${label}</span><span class=${`compare-tip-said npm-risk-severity sev-${severity}`}>${severity}</span>`)}</div>`}
-      ${note ? html`<div class="compare-tip-note">${note}</div>` : nothing}
-    </div>`}>${socketGauge(value)}<span>Risk</span><span class="npm-extension-count">${value}</span></span></li>`
+  const tip = tipBox(`Risk ${value} of 100`, said.length === 0 ? html`<span class="compare-tip-none">Nothing found that calls for a look</span>`
+    : html`<div class="compare-tip-rows">${said.map(([label, severity]) => html`<span class="npm-risk-finding">${label}</span><span class=${`compare-tip-said npm-risk-severity sev-${severity}`}>${severity}</span>`)}</div>`, note)
+  return tipChip(`npm-risk-score ${SCORE_TINTS[level]}`, tooltip, tip, html`${socketGauge(value)}<span>Risk</span><span class="npm-extension-count">${value}</span>`)
 }
 
 // Alike in the Overview and Compare: `sides` its versions (the one compared
@@ -494,7 +493,7 @@ export function npmOverviewBadges(entry) {
 
 function unreadableBadge(finding) {
   const rows = finding?.files ?? []
-  const said = row => [`${row.was.toLocaleString('en')} → ${row.now.toLocaleString('en')} characters`,
+  const said = row => [`${grouped(row.was)} → ${grouped(row.now)} characters`,
     ...row.rebuilt ? ['its source map rebuilt with it'] : [], ...finding.major ? ['in a major release'] : []]
   const tint = finding?.severity === 'critical' || !finding ? 'npm-compare-file' : `${SEVERITY_CHIPS[finding.severity]} npm-held-file`
   return listBadge(`${tint} npm-compare-unreadable`, 'Now unreadable', rows, said)
@@ -557,10 +556,9 @@ function publisherBadge([from, to], finding) {
 // As a version published by hand with a stolen token wouldn't have.
 function provenanceBadge([from, to], finding) {
   if (!finding) return nothing
-  return html`<li><span class="npm-extension npm-compare-provenance"
-    data-tooltip=${`npm lists provenance for ${from.version}, none for ${to.version}`}
-    .tooltipContent=${compareTip('npm provenance', [from, to], ['Listed by npm', html`<span class="compare-tip-none">None</span>`],
-      'The open version was published without the provenance the one compared with has')}>Provenance lost</span></li>`
+  return tipChip('npm-compare-provenance', `npm lists provenance for ${from.version}, none for ${to.version}`,
+    compareTip('npm provenance', [from, to], ['Listed by npm', html`<span class="compare-tip-none">None</span>`],
+      'The open version was published without the provenance the one compared with has'), 'Provenance lost')
 }
 
 // The install scripts npm runs: the package's own, then those of the packages
@@ -578,16 +576,16 @@ function installScriptsBadge(sides, finding) {
     : tipLines([...list.map(([script, command]) => [script, command, marked.includes(script)]), ...rest])
   const brought = bundled.filter(row => row.added).length
   const summary = [...scripts.map(([script]) => flagged.includes(script) ? `${script} ${before.has(script) ? 'changed' : 'added'}` : script),
-    ...bundled.length > 0 ? [`${bundled.length.toLocaleString('en')} bundled${brought > 0 ? `, ${brought.toLocaleString('en')} new` : ''}`] : [],
-    ...gyp.length > 0 ? [`${gyp.length.toLocaleString('en')} new in its build`] : []].join(', ')
+    ...bundled.length > 0 ? [`${grouped(bundled.length)} bundled${brought > 0 ? `, ${grouped(brought)} new` : ''}`] : [],
+    ...gyp.length > 0 ? [`${grouped(gyp.length)} new in its build`] : []].join(', ')
   const told = (list, rest) => [...list.map(([script, command]) => `${script}: ${command}`), ...rest.map(([name, command]) => `${name}: ${command}`)].join('; ') || 'none'
   const notes = [bundled.length > 0 ? 'npm runs the install scripts of the packages a version bundles too' : null,
     gyp.length > 0 ? 'node-gyp runs a gyp file\'s commands as it builds' : null, major ? 'In a major release' : null].filter(Boolean)
-  return html`<li><span class=${`npm-extension ${severity === 'critical' ? 'is-critical' : 'is-warn'} npm-compare-install`}
-    data-tooltip=${shown.map(({ version }, i) => `${version}: ${told(lists[i], i === lists.length - 1 ? inside : [])}`).join(' · ')}
-    .tooltipContent=${compareTip('Install scripts', shown, lists.map((list, i) => i === lists.length - 1 ? said(list, flagged, inside) : said(list, [])),
-      notes.length > 0 ? notes.join('; ') : null)}>
-    <span>${scripts.length + bundled.length === 1 ? 'Install script' : 'Install scripts'}</span><span class="npm-extension-count">${summary}</span></span></li>`
+  return tipChip(`${severity === 'critical' ? 'is-critical' : 'is-warn'} npm-compare-install`,
+    shown.map(({ version }, i) => `${version}: ${told(lists[i], i === lists.length - 1 ? inside : [])}`).join(' · '),
+    compareTip('Install scripts', shown, lists.map((list, i) => i === lists.length - 1 ? said(list, flagged, inside) : said(list, [])),
+      notes.length > 0 ? notes.join('; ') : null),
+    html`<span>${scripts.length + bundled.length === 1 ? 'Install script' : 'Install scripts'}</span><span class="npm-extension-count">${summary}</span>`)
 }
 
 // The install scripts its own package.json holds that npm's registry lists
@@ -630,12 +628,12 @@ function hostsBadge(finding) {
   const hosts = finding?.hosts ?? []
   const rows = hosts.map(({ host, places }) => {
     const shown = places.slice(0, TIP_FILES).map(({ path, line }) => `${path}, line ${line}`)
-    return { path: host, at: places.length > shown.length ? [...shown, `and ${(places.length - shown.length).toLocaleString('en')} more files`] : shown }
+    return { path: host, at: places.length > shown.length ? [...shown, `and ${grouped(places.length - shown.length)} more files`] : shown }
   })
   const [only] = hosts
   const place = hosts.length === 1 && only.places.length === 1 ? { path: only.path, line: only.line, query: only.host } : null
   return listBadge('is-warn npm-compare-hosts', rows.length === 1 ? 'New host' : 'New hosts', rows, row => row.at, rows.length === 1 ? rows[0].path : null,
-    place && (event => event.currentTarget.dispatchEvent(new CustomEvent('compare-open-line', { detail: place, bubbles: true, composed: true }))))
+    place && (event => emit(event.currentTarget, 'compare-open-line', place)))
 }
 
 // A chip counting `rows` (or saying `value`), each row in its tooltip with what
@@ -643,13 +641,13 @@ function hostsBadge(finding) {
 function listBadge(classes, label, rows, said, value = null, open = null, labelled = true) {
   if (rows.length === 0) return nothing
   const shown = rows.slice(0, TIP_FILES)
-  const more = rows.length > shown.length ? `and ${(rows.length - shown.length).toLocaleString('en')} more` : null
+  const more = rows.length > shown.length ? `and ${grouped(rows.length - shown.length)} more` : null
   const lines = row => [said(row)].flat()
   const tooltip = `${label}: ${[...shown.map(row => `${row.path} (${lines(row).join('; ')})`), ...more ? [more] : []].join(', ')}`
   const content = tipBox(label, tipFiles(shown.map(row => [row.path, lines(row).length > 1
     ? html`<span class="compare-tip-lines">${lines(row).map(line => html`<span>${line}</span>`)}</span>` : said(row)])), more)
   const inner = html`${labelled ? html`<span>${label}</span>` : html`<span class="sr-only">${label}</span>`}${value !== null || rows.length > 1
-    ? html`<span class="npm-extension-count">${value ?? rows.length.toLocaleString('en')}</span>` : nothing}`
+    ? html`<span class="npm-extension-count">${value ?? grouped(rows.length)}</span>` : nothing}`
   return tipChip(open ? `is-open ${classes}` : classes, tooltip, content, inner, open)
 }
 
@@ -683,7 +681,7 @@ function dependencyBadges(sides, found) {
     chips.push(tipChip('is-warn npm-compare-registry', `From elsewhere than npm's registry: ${fetched.map(row => `${row.name} ${row.now}`).join(', ')}${anew(fetched)}`,
       compareTip('From elsewhere than npm\'s registry', [sides.at(-1)], [tipLines(fetched.map(row => [row.name, row.now, row.added]))],
         was.length > 0 ? `New since ${sides[0].version}: ${was.join(', ')}` : null), html`
-      <span>Non-registry deps</span><span class="npm-extension-count">${fetched.length.toLocaleString('en')}</span>`))
+      <span>Non-registry deps</span><span class="npm-extension-count">${grouped(fetched.length)}</span>`))
   }
   if (unimported.length > 0) {
     const [it, its] = unimported.length === 1 ? ['it', 'its'] : ['them', 'their']
@@ -692,7 +690,7 @@ function dependencyBadges(sides, found) {
       `Imported by nothing of ${version}: ${unimported.map(row => `${row.name} ${row.range}${unusedSaid(sides, row) ? ` (${unusedSaid(sides, row)})` : ''}`).join(', ')}${anew(unimported)}`,
       compareTip(`Nothing imports ${it}`, [sides.at(-1)], [tipLines(unimported.map(row => [[named(row), unusedSaid(sides, row)].filter(Boolean).join(', '), row.range, row.added]))],
         `No code file of ${version} names ${it} as an import would, nor does an install script; npm installs ${it} all the same, running ${its} install scripts`), html`
-      <span>Unused deps</span><span class="npm-extension-count">${unimported.length.toLocaleString('en')}</span>`))
+      <span>Unused deps</span><span class="npm-extension-count">${grouped(unimported.length)}</span>`))
   }
   const brought = found.get('new-deps'), fresh = brought?.dependencies ?? []
   if (fresh.length > 0) {
@@ -701,7 +699,7 @@ function dependencyBadges(sides, found) {
       `New since ${sides[0].version}: ${fresh.map(row => `${row.name} ${row.range}${unusedSaid(sides, row) ? ` (${unusedSaid(sides, row)})` : ''}`).join(', ')}`,
       compareTip(`New since ${sides[0].version}`, [sides.at(-1)], [tipLines(fresh.map(row => [[named(row), unusedSaid(sides, row)].filter(Boolean).join(', '), row.range, true]))],
         `npm installs ${fresh.length === 1 ? 'it' : 'them'} with ${version}, whether or not its code imports ${fresh.length === 1 ? 'it' : 'them'}`), html`
-      <span>${fresh.length === 1 ? 'New dep' : 'New deps'}</span><span class="npm-extension-count">${fresh.length.toLocaleString('en')}</span>`))
+      <span>${fresh.length === 1 ? 'New dep' : 'New deps'}</span><span class="npm-extension-count">${grouped(fresh.length)}</span>`))
   }
   return chips
 }
@@ -727,7 +725,7 @@ function advisoriesBadge(sides, affecting) {
   const content = html`<span>Advisories</span><span class="npm-extension-count">${fromTo(was.length, now.length)}</span>`
   return sides.length > 1 ? html`<li><button type="button" class=${`npm-extension npm-compare-advisories ${tint}`} aria-haspopup="dialog"
     data-tooltip=${text} .tooltipContent=${tooltip} @click=${() => openCompareAdvisories(sides, affecting)}>${content}</button></li>`
-    : html`<li><span class=${`npm-extension npm-compare-advisories ${tint}`} data-tooltip=${text} .tooltipContent=${tooltip}>${content}</span></li>`
+    : tipChip(`npm-compare-advisories ${tint}`, text, tooltip, content)
 }
 
 // `[name, value, flagged]` lines, bold where flagged, muted where none.
@@ -791,7 +789,7 @@ function knownNote({ known, scope, account } = {}) {
 
 function tierTag(finding, last = null, chip = false) {
   const { tier, level, severity } = finding
-  const total = last?.total.toLocaleString('en')
+  const total = last && grouped(last.total)
   const kind = chip ? `npm-extension npm-popularity npm-downloads-tier ${POPULARITY_LEVELS[severity] ?? 'is-low'}` : `npm-downloads-tier ${level}`
   const note = chip ? knownNote(finding) : null
   const tooltip = [last && `${total} downloads/month, ${last.month}`, note].filter(Boolean).join(' · ')
@@ -828,7 +826,7 @@ function newPackageTag({ compared }, { created, gap }) {
   const lines = [`First published on ${npmPublishedDay(created)}`, `${span} ${gap >= 0 ? 'before' : 'after'} ${open.version} was`]
   const note = `npm had no package by its name when ${gap >= 0 ? base.version : 'either version'} was published`
   return html`<span class="npm-dependency-flag is-new" data-tooltip=${[...lines, note].join(' · ')}
-    .tooltipContent=${html`<div class="compare-tip"><div class="compare-tip-head">New package</div>${lines.map(line => html`<div>${line}</div>`)}<div class="compare-tip-note">${note}</div></div>`}
+    .tooltipContent=${tipBox('New package', lines.map(line => html`<div>${line}</div>`), note)}
     >${gap >= 0 ? `${span} old` : 'published later'}</span>`
 }
 
@@ -888,7 +886,7 @@ export function npmFileTypes(paths, sizes, lines = new Map()) {
   }
 }
 
-const typeNote = ({ bytes, lines }) => lines === null ? formatBytes(bytes) : `${formatBytes(bytes)} · ${lines.toLocaleString('en')} LoC`
+const typeNote = ({ bytes, lines }) => lines === null ? formatBytes(bytes) : `${formatBytes(bytes)} · ${grouped(lines)} LoC`
 
 function npmFileTypesRow(entry, details) {
   const { types, extensions } = npmFilesRead(details)
@@ -909,24 +907,19 @@ export function npmContents(entry, languages, details) {
   return html`<dl class="npm-contents" aria-label="Contents">${rows.map(([key, label, body]) => html`<div class=${`npm-contents-${key}`}><dt>${label}</dt><dd>${body}</dd></div>`)}</dl>`
 }
 
-// `links`: sorted, path to target.
-export function npmSymlinkColumn(links) {
-  if (links.size === 0) return nothing
-  return overviewColumn({ title: 'Symlinks', count: links.size, list: true, body: html`<ul class="bundles-sources-list">${[...links].map(([path, link]) => html`<li>
+// `rows`: each file's path, icon, label and what is told beside it, null for nothing.
+const resourceColumn = (title, rows) => rows.length === 0 ? nothing
+  : overviewColumn({ title, count: rows.length, list: true, body: html`<ul class="bundles-sources-list">${rows.map(([path, kind, label, said]) => html`<li>
       <div class="bundles-source-row is-resource">
-        ${sourceFileIcon(path, 'symlink')}<span class="bundles-source-path" data-tooltip-truncated data-tooltip=${`${path} → ${link}`}>${path} → ${link}</span>
-        ${symlinkTarget(path, link) === null ? html`<span class="bundles-source-size">out of the package</span>` : nothing}
+        ${sourceFileIcon(path, kind)}<span class="bundles-source-path" data-tooltip-truncated data-tooltip=${label}>${label}</span>
+        ${said === null ? nothing : html`<span class="bundles-source-size">${said}</span>`}
       </div>
     </li>`)}</ul>` })
-}
+
+// `links`: sorted, path to target.
+export const npmSymlinkColumn = links => resourceColumn('Symlinks', [...links].map(([path, link]) =>
+  [path, 'symlink', `${path} → ${link}`, symlinkTarget(path, link) === null ? 'out of the package' : null]))
 
 // `paths`: sorted; not UTF-8, or holding a NUL.
-export function npmBinaryColumn(paths, sizes) {
-  if (paths.size === 0) return nothing
-  return overviewColumn({ title: 'Binary files', count: paths.size, list: true, body: html`<ul class="bundles-sources-list">${[...paths].map(path => html`<li>
-      <div class="bundles-source-row is-resource">
-        ${sourceFileIcon(path, 'binary')}<span class="bundles-source-path" data-tooltip-truncated data-tooltip=${path}>${path}</span>
-        ${sizes.has(path) ? html`<span class="bundles-source-size">${formatBytes(sizes.get(path))}</span>` : nothing}
-      </div>
-    </li>`)}</ul>` })
-}
+export const npmBinaryColumn = (paths, sizes) => resourceColumn('Binary files', [...paths].map(path =>
+  [path, 'binary', path, sizes.has(path) ? formatBytes(sizes.get(path)) : null]))

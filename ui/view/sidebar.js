@@ -3,7 +3,7 @@ import { openManagedShareDialog } from './client-managed.js'
 import { LitElement, html, render as litRender, nothing, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, writeCachedServerInfo } from '#client/index.js'
+import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, workspaceById, writeCachedServerInfo } from '#client/index.js'
 import { deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
 import { clearPreviewRole, fetchManagedBundleCatalog, getPreviewRole, loadManagedBundle, logout as managedLogout, probeSession as managedProbeSession, probeTeams as managedProbeTeams, resetManagedAppState, setManagedAppSession, setManagedReportCatalog, stopViewing } from './client-managed.js'
 import { resetManagedFixes } from './managed-pull-requests.js'
@@ -21,6 +21,7 @@ import { currentViewSignal } from './view-navigation.js'
 import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedListedReports, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { TEAM_ICON, teamIcon } from './team-icon.js'
+import { avatarImage } from './user-avatar.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
 import { applyLinkedFilters } from './filters.js'
@@ -35,6 +36,8 @@ import fileIconCSS from '../styles/file-icon.css'
 import teamAvatarCSS from '../styles/team-avatar.css'
 import { initEncryptionToggle, refreshEncryptionToggle } from './encryption-toggle.js'
 import { initStorageStatus, scheduleStorageStatusRefresh } from './storage-status.js'
+import { showView } from './open-view.js'
+import { emit } from './emit.js'
 import { render } from './render.js'
 import { renderLandingWorkspaces } from './landing-workspaces.js'
 import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
@@ -53,6 +56,7 @@ import { openBundle, selectBundle } from './bundle-load.js'
 import { installGlobalTooltipListener, installShadowTooltipListener } from './tooltip.js'
 import { bundleCommitTooltip } from './bundle-origin-links.js'
 import { revealFinding } from './finding-link-nav.js'
+import { searchIcon } from './lit-icons.js'
 
 // Set on mount: the `<app-sidebar>` host (where the collapse class lives), its
 // shadow root (where delegates listen, so `e.target` isn't retargeted) and `#file-list`.
@@ -474,7 +478,7 @@ export function showStoredBundle(integrity, tab, options) {
 
 const workspaceOf = (el) => {
   const row = el.closest('[data-workspace-id]')
-  return row ? listWorkspaces().find((w) => w.id === row.dataset.workspaceId) : null
+  return row ? workspaceById(row.dataset.workspaceId) : null
 }
 
 // An OPFS error refuses the dialog rather than show it over a wrong count.
@@ -773,10 +777,9 @@ document.addEventListener('managed-profile-change', (event) => {
 // The avatar over a fallback initial, shown where the image 404s. The id in
 // the path keys the browser cache per user, lest a switch show the last one's.
 function avatarTemplate(initial, userId, large = false) {
-  const src = `/api/avatar/${encodeURIComponent(userId)}${avatarRevision ? `?v=${avatarRevision}` : ''}`
   return html`<span class=${large ? 'user-avatar user-avatar-lg' : 'user-avatar'}>
     <span class="user-avatar-fallback">${initial}</span>
-    ${getPreviewRole() || state.managedSession?.role === 'none' ? nothing : html`<img alt="" src=${src} @error=${(e) => e.currentTarget.classList.add('broken')}>`}
+    ${getPreviewRole() || state.managedSession?.role === 'none' ? nothing : avatarImage(userId, avatarRevision ? `?v=${avatarRevision}` : '')}
   </span>`
 }
 
@@ -899,7 +902,7 @@ function onSidebarDblclick(e) {
   const labelSpan = wsRow.querySelector('.file-label')
   if (!labelSpan || labelSpan.querySelector('input')) return
   const id = wsRow.dataset.workspaceId
-  const ws = listWorkspaces().find((w) => w.id === id)
+  const ws = workspaceById(id)
   if (!ws) return
   e.preventDefault()
   const input = document.createElement('input')
@@ -920,7 +923,7 @@ function onSidebarDblclick(e) {
       alert(`Failed to rename workspace: ${err.message}`)
     } finally {
       // Restored explicitly: Lit skips an unchanged `.textContent` binding.
-      if (labelSpan.contains(input)) labelSpan.textContent = listWorkspaces().find((w) => w.id === id)?.name ?? ws.name
+      if (labelSpan.contains(input)) labelSpan.textContent = workspaceById(id)?.name ?? ws.name
       renderSidebar()
     }
   }
@@ -1013,7 +1016,7 @@ const MOVES = {
 
 async function moveDragged(id, sourceWsId, targetId, { name, inRemote, confirmDetach, deleteRemoteCopy, add, remove }) {
   if (sourceWsId && sourceWsId !== targetId && inRemote(sourceWsId, id)) {
-    const sourceWs = listWorkspaces().find((w) => w.id === sourceWsId)
+    const sourceWs = workspaceById(sourceWsId)
     const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '' })
     if (!confirmed) return false
     try { await deleteRemoteCopy(sourceWsId, id) }
@@ -1184,7 +1187,7 @@ function applyServerInfo(info, { runtime = true } = {}) {
     }).catch((err) => console.warn('sync: resume failed', err))
   }
   if (changed) renderSidebar()
-  if (labelsChanged) render({ animate: false })
+  if (labelsChanged) render()
   if (isManagedUiMode()) void refreshManagedSession()
 }
 
@@ -1242,7 +1245,7 @@ async function revalidateManagedSession({ keepTeams = false } = {}) {
       managedHistory.reset()
       void goHome({ history: false })
     } else if (Object.hasOwn(MANAGED_PAGES, state.currentView) && canAccessManagedPage(state.currentView)) {
-      render({ animate: false })
+      render()
     }
     renderAuthStatus()
     // A no-op unless the session's role can write triage.
@@ -1316,7 +1319,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
       accessible = await refreshManagedBundleView(state, teams, {
         fetchCatalog: () => fetchManagedBundleCatalog({ signal: AbortSignal.any([signal, currentViewSignal()]) }),
         isCurrent: bundleIsCurrent,
-        render: () => render({ animate: false }),
+        render,
         replaceRoute: route => managedHistory.replaceRoute(route),
       })
     } catch (err) {
@@ -1354,7 +1357,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
   if (!managedNavigationPending && WORKSPACE_CONTENT_VIEWS.includes(state.currentView) && !teams.some(team => team.id === state.currentManagedTeam)) {
     return leaveForHome()
   }
-  if (!managedNavigationPending && (state.currentWorkspace || state.bundleDetails?.npm || previousTeamName !== teams.find(team => team.id === state.currentManagedTeam)?.name)) render({ animate: false })
+  if (!managedNavigationPending && (state.currentWorkspace || state.bundleDetails?.npm || previousTeamName !== teams.find(team => team.id === state.currentManagedTeam)?.name)) render()
   renderSidebar()
   return true
 }
@@ -1445,10 +1448,7 @@ async function restoreManagedPageContent(route, isCurrent) {
     cleanupGraph2()
     state.currentView = route.view
     state.profileLinkError = route.linkError ?? null
-    state.currentManagedTeam = null
-    state.currentManagedReport = null
-    document.body.classList.remove('report-fullscreen')
-    render({ animate: false })
+    showView()
     renderSidebar()
     return route
   }
@@ -1474,7 +1474,7 @@ async function restoreManagedPageContent(route, isCurrent) {
   state.currentView = state.currentLinks ? 'links' : route.view
   document.body.classList.remove('report-fullscreen')
   // Synchronously with its URL: in a background window a transition may wait for a paint.
-  render({ animate: false })
+  render()
   readyManagedView = currentViewGeneration()
   startManagedTeamFeed()
   renderSidebar()
@@ -1543,18 +1543,14 @@ export async function navigateToAdminPage(view, options = {}) {
     : options.bundleId ? { bundleId: options.bundleId, ...(options.scanMode === 'dependencies' ? { mode: 'dependencies' } : {}) } : null : null
   state.bundleCreationRepoId = view === 'manage-bundles' ? options.createRepoId ?? null : null
   state.riskSelection = view === 'manage-repo-risk' ? riskRoute(view, options) : null
-  render({ animate: false })
+  render()
   renderSidebar()
   // The session is asked each time, as another tab may have changed the cookie;
   // the teams only where it changed or the feed isn't live.
   void refreshManagedSession({ keepTeams: true })
   // Manage pages share the main scroll container: start each at its header.
   document.querySelector('#main-content')?.scrollTo({ top: 0 })
-  if (view === 'manage-history') {
-    document.dispatchEvent(new CustomEvent('managed-history-filter', {
-      detail: { actor: options.actor ?? '' }, bubbles: true, composed: true,
-    }))
-  }
+  if (view === 'manage-history') emit(document, 'managed-history-filter', { actor: options.actor ?? '' })
   return true
 }
 
@@ -1735,10 +1731,7 @@ class AppSidebar extends LitElement {
         </svg>
       </button>
       <div class="sidebar-search">
-        <svg class="sidebar-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <circle cx="6.5" cy="6.5" r="4.5"/>
-          <path d="M9.7 9.7L13 13" stroke-linecap="round"/>
-        </svg>
+        ${searchIcon('sidebar-search-icon')}
         <input id="sidebar-search-input" type="search" placeholder="Search reports…" aria-label="Search reports" autocomplete="off">
         <sidebar-view-button kind="packages"></sidebar-view-button>
         <sidebar-view-button kind="repositories"></sidebar-view-button>

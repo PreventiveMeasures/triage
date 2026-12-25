@@ -10,15 +10,13 @@ export function createRenderCache(graph) {
   return { nodes, edges, graph, selected: undefined, neighbors: new Set() }
 }
 
-export function updateRenderCache(cache, { viewport, selected, visible, dimmed, radius, color, paintKey }) {
+export function updateRenderCache(cache, { viewport, selected, dimmed, radius, color, paintKey }) {
   // Hover and file selection don't change these values. The caller's key
   // includes viewport, sizing, theme, and every filter (including Set contents).
   if (paintKey === undefined || cache.paintKey !== paintKey) {
     const colors = new Map()
     for (const entry of cache.nodes) {
       const n = entry.node
-      entry.visible = visible(n)
-      if (!entry.visible) continue
       entry.x = n.x * viewport.k + viewport.tx
       entry.y = n.y * viewport.k + viewport.ty
       entry.radius = radius(n)

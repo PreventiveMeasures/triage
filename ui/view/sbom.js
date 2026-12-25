@@ -47,15 +47,18 @@ export function bundleSbomComponents(details) {
   return out
 }
 
-// The render path's cheap check (the Overview's SBOM buttons), without
-// building the component list.
-export function bundleHasSbomComponents(details) {
+// Whether a parsed Stasis bundle has a module `test(dir, info)` takes; sourcemaps have none.
+export function someModule(details, test) {
   if (details?.kind !== 'stasis' || !details.bundle?.modules) return false
-  for (const [, info] of details.bundle.modules) {
-    if (named(info)) return true
+  for (const [dir, info] of details.bundle.modules) {
+    if (test(dir, info)) return true
   }
   return false
 }
+
+// The render path's cheap check (the Overview's SBOM buttons), without
+// building the component list.
+export const bundleHasSbomComponents = details => someModule(details, (dir, info) => named(info))
 
 // The workspace root (the `.` module) and the rest. Without one (a
 // `scope: node_modules` bundle) the root is made from the bundle's name,

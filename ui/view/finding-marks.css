@@ -17,14 +17,7 @@
 .badge {
   display: inline-block; font-size: .7rem; font-weight: 600; text-transform: uppercase;
   padding: .15rem .45rem; border-radius: 3px; letter-spacing: .03em; line-height: 1;
-
-  &.critical      { background: var(--critical); color: #fff; }
-  &.high          { background: var(--high); color: #fff; }
-  &.medium        { background: var(--medium); color: #000; }
-  &.low           { background: var(--low); color: var(--badge-low-text); }
-  &.high_bug      { background: var(--high-bug); color: #fff; }
-  &.bug           { background: var(--bug); color: #fff; }
-  &.informational { background: var(--info); color: #fff; }
+  background: var(--sev); color: var(--sev-text);
 }
 
 /* The companion badge adds a ▲/▼ glyph, so the distinction never rests on
@@ -44,13 +37,7 @@
   background: transparent; color: var(--muted); border: 1px solid var(--border);
 
   &.struck { text-decoration: line-through; text-decoration-thickness: 1px; }
-  &.critical      { border-color: rgb(from var(--critical) r g b / .55); }
-  &.high          { border-color: rgb(from var(--high) r g b / .55); }
-  &.medium        { border-color: rgb(from var(--medium) r g b / .55); }
-  &.low           { border-color: rgb(from var(--low) r g b / .55); }
-  &.high_bug      { border-color: rgb(from var(--high-bug) r g b / .55); }
-  &.bug           { border-color: rgb(from var(--bug) r g b / .55); }
-  &.informational { border-color: rgb(from var(--info) r g b / .55); }
+  &:is(.critical, .high, .medium, .low, .high_bug, .bug, .informational) { border-color: rgb(from var(--sev) r g b / .55); }
 }
 
 /* "varies across reports": a deduped finding whose correction differs

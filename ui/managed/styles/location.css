@@ -12,11 +12,6 @@
   gap: .35rem;
   min-width: 0;
 }
-.location-field > span,
-.location-field label {
-  color: var(--muted);
-  font-size: .75rem;
-}
 .location-field input {
   width: 100%;
 }
@@ -58,7 +53,6 @@
   border: 0;
   color: inherit;
   background: none;
-  font: inherit;
 }
 .location-metadata > .ui-hint { flex-shrink: 0; }
 .location-metadata-value {
@@ -82,5 +76,4 @@ button.location-metadata:hover:not(:disabled) { color: var(--text); }
   border: 0;
   background: none;
   color: var(--accent);
-  font: inherit;
 }

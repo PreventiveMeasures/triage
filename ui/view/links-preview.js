@@ -3,10 +3,10 @@
 import { computeLinkHint, ensureTriageLoaded, isManagedUiMode, loadRepoUrlFor, readFile, reportRowsForFindingIds, state, workspacesHoldingReport } from '#client/index.js'
 import { securityStampOptions } from './security-stamp.js'
 import { reportCommit } from '../../common/repo-commit.js'
-import { dropForeignRepo } from '../../common/finding-repo.js'
 import { managedReportRows } from '../../client/managed/workspace.js'
+import { stampReportFinding } from '../../client/stamp-report-finding.js'
 import { store } from '@rray/frontend/state-management'
-import { inheritReportMeta, isAppFinding, loadFindings, repoDirectory, reportEntries, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
+import { loadFindings, repoDirectory, reportEntries, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
 
 let preview = null
 let generation = 0
@@ -67,23 +67,9 @@ export async function openLinksPreview(id, reportName, rowIndex, managedReportId
     const row = includesFinding(rows[rowIndex]) ? rows[rowIndex] : rows.find(includesFinding)
     if (!row) throw new Error('This finding is no longer in the report.')
     const { data } = parsed
-    const repoFallback = reportRepoGithub(data) ?? loadRepoUrlFor(reportName)
-    const group = row.filter((f) => f?.id).map((finding) => {
-      const filled = {
-        ...dropForeignRepo(finding, repoFallback),
-        _reportName: reportName,
-        _repoFallback: repoFallback,
-        _repoDirectory: repoDirectory(data?.repo),
-        _repoCommit: reportCommit(data, reportRepoGithub(data)),
-        _bundleHashes: data.bundleHashes ?? [],
-        _source: finding.source ?? data.source ?? null,
-      }
-      inheritReportMeta(filled, data)
-      filled._analyzer = filled._source ?? filled.type ?? null
-      // The card's tab strip splits on it, as for a loaded report.
-      if (!('isApp' in filled)) filled.isApp = isAppFinding(filled, filled._source)
-      return filled
-    })
+    const github = reportRepoGithub(data)
+    const repo = { github: github ?? loadRepoUrlFor(reportName), directory: repoDirectory(data?.repo), commit: reportCommit(data, github) }
+    const group = row.filter((f) => f?.id).map((finding) => stampReportFinding(finding, data, reportName, repo))
     // Prime the same hints as report navigation for the card's Copy link.
     await Promise.all([
       ensureTriageLoaded(),

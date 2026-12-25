@@ -4,9 +4,12 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
+import { emit } from './emit.js'
+import { CHEVRON_DOWN } from './lit-icons.js'
+import { toggled } from './toggled.js'
+import { installShadowTooltipListener } from './tooltip.js'
 
 export const commitIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/></svg>`
-const chevronIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>`
 
 const REVISION_TYPES = [
   { kind: 'branch', label: 'Branch', icon: html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="3" r="1.5"/><path d="M4 4.5v7m0-3h3a5 5 0 0 0 5-4"/></svg>` },
@@ -61,7 +64,6 @@ function groupBranches(names, expanded, defaultBranch) {
 export class RevisionSelect extends LitElement {
   static properties = {
     refs: { attribute: false }, kind: { type: String }, name: { type: String }, disabled: { type: Boolean },
-    installTooltips: { attribute: false },
     _open: { state: true }, _query: { state: true }, _active: { state: true }, _expanded: { state: true }, _keyboard: { state: true },
   }
 
@@ -182,8 +184,9 @@ export class RevisionSelect extends LitElement {
     super.disconnectedCallback()
   }
 
+  firstUpdated() { installShadowTooltipListener(this.renderRoot) }
+
   updated(changed) {
-    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
     // A commit has no suggestions: switching to it closes those of the kind
     // before, as focusing the name again may have opened them.
     if (changed.has('kind') && this.kind === 'commit' && this._open) this.close()
@@ -191,7 +194,7 @@ export class RevisionSelect extends LitElement {
   }
 
   change(how, kind, name) {
-    this.dispatchEvent(new CustomEvent('revision-change', { detail: { how, kind, name }, bubbles: true, composed: true }))
+    emit(this, 'revision-change', { how, kind, name })
   }
 
   suggestions(kind = this.kind) {
@@ -210,11 +213,7 @@ export class RevisionSelect extends LitElement {
       ? groupBranches(names, expanded, this.refs?.defaultBranch) : names.map(name => ({ name }))
   }
 
-  toggleGroup(prefix) {
-    const expanded = new Set(this._expanded)
-    if (!expanded.delete(prefix)) expanded.add(prefix)
-    this._expanded = expanded
-  }
+  toggleGroup(prefix) { this._expanded = toggled(this._expanded, prefix) }
 
   // Runs of like branches (release lines, other versions, the rest, each open
   // group) lay out as separate grids, each sized to its own names. The default
@@ -355,11 +354,11 @@ export class RevisionSelect extends LitElement {
         @focus=${() => this.show()} @click=${() => this.show()} @keydown=${this.keyDown}
         @input=${event => { this.change('input', this.kind, event.target.value); this.show({ query: event.target.value }) }}></span>
       ${listed ? html`<button type="button" class="revision-expand" aria-label=${`Show ${this.kind} suggestions`} aria-expanded=${this._open} ?disabled=${this.disabled}
-        @mousedown=${event => event.preventDefault()} @click=${() => { if (this._open) this.close(); else { this.focusName(); this.show() } }}>${chevronIcon}</button>` : nothing}
+        @mousedown=${event => event.preventDefault()} @click=${() => { if (this._open) this.close(); else { this.focusName(); this.show() } }}>${CHEVRON_DOWN}</button>` : nothing}
       <div class="revision-menu" id="revisions" popover="auto" role="listbox" aria-label=${`${label} suggestions`}
         @beforetoggle=${event => { this._open = event.newState === 'open'; delete event.target.dataset.positioned; if (!this._open) this._active = -1 }}>
         <div class="revision-options">${this.sections(choices).map(({ header, index: headerIndex, items }) => header
-          ? html`<button type="button" role="option" class="revision-group" id=${`revision-${headerIndex}`} aria-selected="false" aria-expanded=${header.expanded} ?data-active=${headerIndex === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => { this._active = -1; this.toggleGroup(header.prefix) }}>${chevronIcon}<span>${header.prefix}/</span><span class="count" aria-label=${`${header.count} branches`}>${header.count}</span></button>`
+          ? html`<button type="button" role="option" class="revision-group" id=${`revision-${headerIndex}`} aria-selected="false" aria-expanded=${header.expanded} ?data-active=${headerIndex === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => { this._active = -1; this.toggleGroup(header.prefix) }}>${CHEVRON_DOWN}<span>${header.prefix}/</span><span class="count" aria-label=${`${header.count} branches`}>${header.count}</span></button>`
           : html`<div class="revision-section" role="none">${items.map(({ entry, index }) => html`<button type="button" role="option" id=${`revision-${index}`} aria-label=${ifDefined(entry.label === undefined ? undefined : entry.name)} aria-selected=${entry.name === this.name} ?data-active=${index === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => this.pick(entry.name)}><span data-tooltip-truncated data-tooltip=${entry.name}>${entry.label ?? entry.name}</span></button>`)}</div>`)}</div>
         ${choices.length > 0 ? nothing : html`<p class="revision-empty">${this._query ? 'No matching suggestions. Enter a revision name to browse.' : `No ${this.kind} suggestions available.`}</p>`}
       </div>

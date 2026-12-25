@@ -1,5 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
+import { limiter } from '../view/server-asks.js'
+import { emit } from '../view/emit.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 
 // Each listing is a GitHub tree read; keep the burst small.
@@ -78,11 +80,8 @@ export class ScheduleLockfiles extends LitElement {
     this._controller ??= new AbortController()
     const { signal } = this._controller
     this._found = new Map([...this._found, ...waiting.map(repo => [repo.id, { status: 'loading', lockfiles: [], cut: false, error: null }])])
-    let next = 0
-    const worker = async () => {
-      while (next < waiting.length && !signal.aborted) await this._list(waiting[next++].id, signal)
-    }
-    for (let i = 0; i < Math.min(LISTED_TOGETHER, waiting.length); i++) void worker()
+    const inTurn = limiter(LISTED_TOGETHER)
+    for (const repo of waiting) void inTurn(() => signal.aborted ? null : this._list(repo.id, signal))
   }
 
   async _list(repoId, signal) {
@@ -105,7 +104,7 @@ export class ScheduleLockfiles extends LitElement {
 
   _change(value) {
     this.value = value
-    this.dispatchEvent(new CustomEvent('targets-change', { detail: { value }, bubbles: true, composed: true }))
+    emit(this, 'targets-change', { value })
   }
 
   _toggle(repo, paths, on) {

@@ -4,7 +4,7 @@ import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { bundlesForFileHash, duplicatesOf, encodeFindingRef, isLinkableFindingId, isManagedUiMode, isPlaceholderNpmPackage, reportRowsForFindingIds, reportsForFindingId, state } from '#client/index.js'
 import { publicSharePath } from '../../client/managed/public-share.js'
-import { reportRepoGithub } from '@preventive/report'
+import { TRIAGE_LABELS, reportRepoGithub } from '@preventive/report'
 import { newIssueLabels } from '../../common/github-issue-labels.js'
 import { NESTING_DEPTH, SEVERITY_ORDER, codeBlockSegments, commitUrl, correctedVariants, descriptionSections, displayFindingId, displayedSeverity, effectiveSeverity, evidenceMarkdown, evidenceNote, evidenceUrl, findingDisplayName, findingTitle, findingUrl, flowText, formatRunMeta, githubIssueUrl, githubRefLabel, hasSeverityCorrection, isHttpUrl, lineBlockSegments, lineRange, listSegments, locationLabel, markdownLinkToken, quoteSegments, revalidateStamp, revalidationShown, shortFindingId, snippetWindow, splitDescription, stripExportMarker, unquotedText } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, findingRepo, findingRepoTarget, groupKey, groupState, groupTabsByLevel, scopedTriage, sortTabs, tabKey, tabTriage, triageEntry, triageScope, triageTabs } from './group.js'
@@ -12,16 +12,18 @@ import { highlightedCode } from './code-highlight.js'
 import { attachedBundle, bundleDependencyRepo, bundleSource, findingSourcePath, focusCodePosition } from './focus-code.js'
 import { samePos } from './focus-code-history.js'
 import { FILE_ICONS, PRODUCER_LABELS, REPORT_LOGOS, displayName, findingBrand, groupOf } from './file-display.js'
-import { CLAUDE_MARK_PATH, GITHUB_ICON_SVG } from './icons.js'
+import { CLAUDE_MARK_PATH } from './icons.js'
 import { findingLinkFor } from './finding-link.js'
 import { managedCommentsFor } from './managed-comments.js'
 import { automaticFixFor, managedIssueFor } from './managed-issues.js'
+import { bundleCodeButton } from './render-files.js'
 import { createIssueDraft } from './issue-draft.js'
 import { findingAdvisorySection } from './advisory-parts.js'
+import { placeOnOpen } from './place-popover.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
 import { managedCommentTemplate } from './managed-comment.js'
 import { renderCommentText } from './comment-text.js'
-import { COPY_ICON } from './lit-icons.js'
+import { COPY_ICON, GITHUB_ICON, MENU_CHEVRON, commentIcon, fixIcon, flagIcon, issueIcon } from './lit-icons.js'
 
 export { renderCommentText } from './comment-text.js'
 
@@ -147,8 +149,8 @@ function listTemplate({ ordered, start, items }, depth) {
     : html`<ul class="md-list">${entries}</ul>`
 }
 
-// A description body. Also drawn in light DOM by the bundle views, so report.css copies
-// finding-card.css's .inline-* / .code-block / .md-list rules. `paragraphs: false` renders one
+// A description body, in a card's shadow root or, by the bundle views, in light DOM: either way
+// prose.css has its .inline-* / .code-block / .md-list rules. `paragraphs: false` renders one
 // inline flow, for compact surfaces: no paragraphs, lists or quotes.
 export function renderHighlighted(raw, { paragraphs = true } = {}) {
   return markdownBody(raw, 0, { paragraphs, alerts: true })
@@ -348,15 +350,6 @@ function commitLinkTemplate(githubRepo, hash) {
   return html`<a href=${url} target="_blank" rel="noopener" data-tooltip=${hash}>${short}</a>`
 }
 
-// The comment, fix-link and flag glyphs, outlined, filled by their `has-*` / `flagged` classes.
-export const COMMENT_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-  <path class="bubble" d="M2.5 3h11a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H8.4l-3 2.6V10.5H2.5a.5.5 0 0 1-.5-.5V3.5a.5.5 0 0 1 .5-.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-</svg>`
-
-export const FIX_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-  <path class="wrench" d="M10.4 2.6a3 3 0 0 0-3.6 4.5L2 12l2 2 4.9-4.8a3 3 0 0 0 4.5-3.6l-1.8 1.8-1.5-.4-.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-</svg>`
-
 const LINK_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
   <g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
     <path d="M6.2 11.2H4.8a3.2 3.2 0 0 1 0-6.4h1.4"/>
@@ -375,7 +368,6 @@ const CODE_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidd
 
 // The GitHub mark beside a location, saying where its link goes, as the same `src/a.ts:42` may
 // be in any of a card's repositories; none where the URL isn't a GitHub blob.
-const GITHUB_ICON = appMarkup(GITHUB_ICON_SVG)
 function githubRef(url) {
   const label = githubRefLabel(url)
   if (!label) return nothing
@@ -473,13 +465,6 @@ function codePreview(f, site, bundle, path, line) {
 const CLAUDE_ICON = html`<svg viewBox="4 5 8 8" width="11" height="11" fill="currentColor" aria-hidden="true">
   <path d="${CLAUDE_MARK_PATH}"/>
 </svg>`
-const ISSUE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-  <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.2"/>
-  <circle cx="8" cy="8" r="1.7" fill="currentColor"/>
-</svg>`
-export const FLAG_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-  <path class="flag-cloth" d="M5 1.5h6v13l-3-2.7-3 2.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-</svg>`
 
 // The attention flag's toggle (events.js walks unset → true → false, the tombstone that syncs a removal).
 function flagButtonTemplate(f, isFocus = false) {
@@ -492,7 +477,7 @@ function flagButtonTemplate(f, isFocus = false) {
     ?disabled=${!canEditTriage(f)}
     aria-label=${title}
     aria-pressed=${String(flagged)}
-  >${FLAG_ICON}${isFocus ? html`<span class="mark-btn-label">${flagged ? 'Flagged' : 'Flag'}</span>` : nothing}</button>`
+  >${flagIcon()}${isFocus ? html`<span class="mark-btn-label">${flagged ? 'Flagged' : 'Flag'}</span>` : nothing}</button>`
 }
 
 // Capped for `?title=`.
@@ -545,8 +530,8 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   const label = text => showActionLabels ? html`<span class="mark-btn-label">${text}</span>` : nothing
   const commentLabel = isManagedUiMode() ? 'Comments' : activeComment ? 'Edit comment' : 'Comment'
   const fixLabel = activeFix ? 'Edit fix link' : 'Fix link'
-  const commentBtn = html`<button type="button" ?disabled=${disabled} class=${classMap({ 'mark-comment': true, 'has-comment': activeComment })} data-tooltip=${activeComment && !isManagedUiMode() ? commentTitle : nothing} aria-label=${commentTitle}>${COMMENT_ICON}${label(commentLabel)}</button>`
-  const fixBtn = html`<button type="button" ?disabled=${readOnly} class=${classMap({ 'mark-fix': true, 'has-fix': activeFix })} data-tooltip=${activeFix ? fixTitle : nothing} aria-label=${fixTitle}>${FIX_ICON}${label(fixLabel)}</button>`
+  const commentBtn = html`<button type="button" ?disabled=${disabled} class=${classMap({ 'mark-comment': true, 'has-comment': activeComment })} data-tooltip=${activeComment && !isManagedUiMode() ? commentTitle : nothing} aria-label=${commentTitle}>${commentIcon()}${label(commentLabel)}</button>`
+  const fixBtn = html`<button type="button" ?disabled=${readOnly} class=${classMap({ 'mark-fix': true, 'has-fix': activeFix })} data-tooltip=${activeFix ? fixTitle : nothing} aria-label=${fixTitle}>${fixIcon()}${label(fixLabel)}</button>`
   const flagBtn = flagButtonTemplate(activeTab, showActionLabels)
   const copyBtn = html`<button type="button" class="mark-copy" aria-label="Copy finding details to clipboard">${COPY_ICON}${label('Copy')}</button>`
   // None for a session-local id, which the next load hands out again.
@@ -563,7 +548,7 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   const issueHref = managedIssueFor(activeTab) ? null : githubIssueUrl(findingRepoId, { title: issueTitle(activeTab),
     body: managedIssue ? '' : createIssueDraft(activeTab, { ...issueDraftOptions(activeTab), allSections: true }).body,
     labels: newIssueLabels(activeTab, state.githubNewIssueLabels) })
-  const issueContent = html`${ISSUE_ICON}${label('Issue')}`
+  const issueContent = html`${issueIcon()}${label('Issue')}`
   const issueBtn = issueHref
     ? managedIssue
       ? html`<button type="button" class="mark-issue" data-issue-form=${issueHref} data-tooltip=${showActionLabels ? nothing : 'Create a GitHub issue for this finding'} aria-label="Create a GitHub issue for this finding">${issueContent}</button>`
@@ -584,31 +569,8 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
   return html`<div class="finding-actions">${reportChip}<div class="finding-action-controls"><span class="mark-action-group">${commentBtn}${fixBtn}${flagBtn}</span><span class="mark-action-group">${copyBtn}${linkBtn}${issueBtn}${claudeBtn}</span>${picker}${triageMenuTemplate(group, menuTitle, context, groupSt, activeTab)}</div></div>`
 }
 
-// A triage popover under its button, right edges aligned, above it where the viewport's
-// bottom would clip. Bound on the popover itself, as `beforetoggle` doesn't bubble.
-function positionTriagePopover(e) {
-  if (e.newState !== 'open') return
-  const popover = e.currentTarget
-  const root = popover.getRootNode()
-  const btn = root.querySelector?.(`[popovertarget="${popover.id}"]`)
-  if (!btn) return
-  const btnRect = btn.getBoundingClientRect()
-  // Still display:none before the open paint: a typical menu's size.
-  const menuW = popover.offsetWidth || 110
-  const menuH = popover.offsetHeight || 100
-  const gap = 4
-  let left = btnRect.right - menuW
-  if (left < 4) left = 4
-  if (left + menuW > window.innerWidth - 4) left = window.innerWidth - menuW - 4
-  let top = btnRect.bottom + gap
-  if (top + menuH > window.innerHeight - 4 && btnRect.top > menuH + gap) {
-    top = btnRect.top - menuH - gap
-  }
-  popover.style.top = `${top}px`
-  popover.style.left = `${left}px`
-}
+const placeTriageMenu = placeOnOpen({ end: true, width: 110, height: 100 })
 
-const TRIAGE_STATES = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 const TRIAGE_ACTIONS = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Delete', ignored: 'Ignore' }
 
 // The triage menu: a native `popover="auto"`, in the top layer so no `overflow: hidden` row
@@ -625,12 +587,10 @@ function triageMenuTemplate(group, title, context, groupSt, activeTab) {
   const popId = `triage-menu-${gid.replaceAll(/[^A-Za-z0-9_-]/gu, '_')}`
   return html`<div class="triage-menu-wrap">
     <button type="button" class=${shown ? `mark-triage-menu with-label triage-state-${shown}` : 'mark-triage-menu'} popovertarget=${popId} popovertargetaction="toggle" aria-label=${title} ?disabled=${disabled}>
-      ${shown && TRIAGE_STATES[shown] ? html`<span class="mark-triage-label">${TRIAGE_STATES[shown]}</span>` : nothing}
-      <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-        <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      ${shown && TRIAGE_LABELS[shown] ? html`<span class="mark-triage-label">${TRIAGE_LABELS[shown]}</span>` : nothing}
+      ${MENU_CHEVRON}
     </button>
-    <div popover="auto" id=${popId} class="triage-menu" data-gid=${gid} role="menu" @beforetoggle=${positionTriagePopover}>
+    <div popover="auto" id=${popId} class="triage-menu" data-gid=${gid} role="menu" @beforetoggle=${placeTriageMenu}>
       ${actions.map(([key, label]) => html`<button
         type="button"
         class=${classMap({ 'triage-menu-item': true, [`triage-menu-${key}`]: true, active: current === key })}
@@ -644,8 +604,8 @@ function triageMenuTemplate(group, title, context, groupSt, activeTab) {
 
 // A tab's comment, fix and flag, as inert marks at its end.
 function tabMarksTemplate(entry, finding) {
-  const marks = [[entry?.comment, 'has-comment', 'Has a comment', COMMENT_ICON], [entry?.fix || automaticFixFor(finding), 'has-fix', 'Has a fix link', FIX_ICON],
-    [entry?.flagged === true, 'flagged', 'Flagged', FLAG_ICON]].filter(([shown]) => shown)
+  const marks = [[entry?.comment, 'has-comment', 'Has a comment', commentIcon()], [entry?.fix || automaticFixFor(finding), 'has-fix', 'Has a fix link', fixIcon()],
+    [entry?.flagged === true, 'flagged', 'Flagged', flagIcon()]].filter(([shown]) => shown)
   if (marks.length === 0) return nothing
   return html`<span class="tab-marks">${marks.map(([, cls, label, glyph]) => html`<span class=${cls} role="img" aria-label=${label}>${glyph}</span>`)}</span>`
 }
@@ -719,6 +679,10 @@ function npmChipTemplate(npm) {
   >npm: ${hasVersion ? `${name}@${version}` : name}</a></span>`
 }
 
+// A typed Fix may be plain text in place of a link.
+const fixBlock = (label, url) => url ? html`<div class="fix-block"><span class="fix-label">${label}:</span> ${isHttpUrl(url)
+  ? html`<managed-fix-link .url=${url}></managed-fix-link>` : url}</div>` : nothing
+
 // One tab's body. Only the active one shows on screen; print stacks them all, each "N of M".
 function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
   const key = tabKey(f)
@@ -756,16 +720,7 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
     void state.bundleHashTick
     const allowed = new Set(f._bundleHashes)
     const match = bundlesForFileHash(f.fileHash).find(({ integrity }) => allowed.has(integrity))
-    if (match) {
-      codeButton = html`<button
-        type="button"
-        class="finding-code-btn"
-        data-finding-code-bundle=${match.integrity}
-        data-finding-code-file=${match.file}
-        data-finding-code-line=${f.line ?? ''}
-        data-tooltip=${`Open ${match.file} in bundle source viewer`}
-      >Code</button>`
-    }
+    if (match) codeButton = bundleCodeButton('finding-code-btn', match, f.line ?? '')
   }
   const { title: descTitle, body: descBody } = splitDescription(f)
   // The prose leading the body, then the evidence, then the labelled sections, as a
@@ -824,14 +779,10 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
       ${isManagedUiMode() ? managedCommentsFor(f).map(item => html`<div class="comment-block">
         ${managedCommentTemplate(item, renderCommentText(item.body))}
       </div>`) : comment ? html`<div class="comment-block"><span class="comment-label">Comment:</span> ${renderCommentText(comment)}</div>` : nothing}
-      ${issue ? html`<div class="fix-block"><span class="fix-label">Issue:</span> <managed-fix-link .url=${issue.url}></managed-fix-link></div>` : nothing}
-      ${issue?.duplicateOf ? html`<div class="fix-block"><span class="fix-label">Duplicate of:</span> <managed-fix-link .url=${issue.duplicateOf}></managed-fix-link></div>` : nothing}
-      ${fix
-        ? html`<div class="fix-block"><span class="fix-label">Fix:</span> ${isHttpUrl(fix)
-          ? html`<managed-fix-link .url=${fix}></managed-fix-link>`
-          : fix}</div>`
-        : nothing}
-      ${automaticFix && automaticFix !== fix ? html`<div class="fix-block"><span class="fix-label">Fix from issue:</span> <managed-fix-link .url=${automaticFix}></managed-fix-link></div>` : nothing}
+      ${fixBlock('Issue', issue?.url)}
+      ${fixBlock('Duplicate of', issue?.duplicateOf)}
+      ${fixBlock('Fix', fix)}
+      ${automaticFix === fix ? nothing : fixBlock('Fix from issue', automaticFix)}
     </div>
   </div>`
 }

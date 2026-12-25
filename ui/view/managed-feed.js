@@ -3,6 +3,7 @@ import { store } from '@rray/frontend/state-management'
 import { watchTeamFeed } from './client-managed.js'
 import { loadManagedReportComments } from './managed-comments.js'
 import { createManagedAnnotationRead, refreshManagedReportTriage } from './managed-triage.js'
+import { unlessAborted } from './unless-aborted.js'
 import { currentViewSignal } from './view-navigation.js'
 
 let active = null
@@ -66,18 +67,6 @@ function initialHydration(hydrate, signal, current) {
   signal.addEventListener('abort', abort, { once: true })
   if (signal.aborted) abort()
   return { promise, start }
-}
-
-// The connection watchdog cancels only its wait; initial HTTP hydration still
-// belongs to the view and must not be repeated by a reconnect while in flight.
-function waitForHydration(promise, signal) {
-  if (signal.aborted) return Promise.resolve(false)
-  return new Promise(resolve => {
-    const finish = success => { signal.removeEventListener('abort', abort); resolve(success) }
-    const abort = () => finish(false)
-    signal.addEventListener('abort', abort, { once: true })
-    promise.then(finish, () => finish(false))
-  })
 }
 
 // The connection belongs to the account and team, its annotation consumer to
@@ -226,7 +215,7 @@ async function refreshTarget(subscription, target, requestSignal) {
   const abort = () => job.controller.abort()
   requestSignal.addEventListener('abort', abort, { once: true })
   let success
-  try { success = await waitForHydration(job.promise, signal) }
+  try { success = await unlessAborted(job.promise, signal) }
   finally { requestSignal.removeEventListener('abort', abort) }
   if (!subscription.current(requestSignal)) return false
   if (!target.current()) return true
@@ -237,7 +226,9 @@ async function refreshTarget(subscription, target, requestSignal) {
 }
 
 async function readTargetUpdates(subscription, target, signal) {
-  if (target.hydration && !(await waitForHydration(target.hydration.start(), signal))) return false
+  // The connection watchdog cancels only its wait; initial HTTP hydration still
+  // belongs to the view and must not be repeated by a reconnect while in flight.
+  if (target.hydration && !(await unlessAborted(target.hydration.start(), signal))) return false
   while (target.current() && !signal.aborted && target.version < subscription.version) {
     const version = subscription.version
     // The feed's latest revision is the one this view last read at: nothing

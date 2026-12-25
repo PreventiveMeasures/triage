@@ -32,7 +32,8 @@ mock.module('../ui/view/lazy-render.js', { exports: {
   watchNearViewport(target, cb) { watching.set(target, cb) },
   unwatchNearViewport(target) { watching.delete(target) },
 } })
-const { commentCount, filterIssues, issueState } = await import('../ui/view/repository-issues.js')
+const { commentCount, filterIssues } = await import('../ui/view/repository-issues.js')
+const { issueState } = await import('../ui/view/repository-tiles.js')
 const { knowGithubUsers } = await import('../ui/view/github-users.js')
 const Issues = customElements.get('repository-issues')
 

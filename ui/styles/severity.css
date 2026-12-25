@@ -1,0 +1,15 @@
+/* By an element's severity class, its color and the text readable on a fill of
+   it. For the document and the shadow roots listing this sheet, whose rules
+   read the two; a severity with no color of its own sets neither. */
+:is(.critical, .sev-critical, .tab-severity-critical) { --sev: var(--critical); --sev-text: #fff; }
+:is(.high, .sev-high, .tab-severity-high) { --sev: var(--high); --sev-text: #fff; }
+:is(.medium, .sev-medium, .tab-severity-medium) { --sev: var(--medium); --sev-text: #000; }
+:is(.low, .sev-low, .tab-severity-low) { --sev: var(--low); --sev-text: var(--badge-low-text); }
+:is(.high_bug, .sev-high_bug, .tab-severity-high_bug) { --sev: var(--high-bug); --sev-text: #fff; }
+:is(.bug, .sev-bug, .tab-severity-bug) { --sev: var(--bug); --sev-text: #fff; }
+:is(.informational, .sev-informational, .tab-severity-informational) { --sev: var(--info); --sev-text: #fff; }
+/* The names advisories and alerts have for two of them; a finding's stay plain. */
+:is(.bundle-advisory-severity, .npm-socket-file-alert, .compare-tip-severity, .conflict-sev) {
+  &.sev-moderate { --sev: var(--medium); --sev-text: #000; }
+  &.sev-info { --sev: var(--info); --sev-text: #fff; }
+}

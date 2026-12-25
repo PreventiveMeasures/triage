@@ -33,6 +33,7 @@ const shownLabel = option => option.displayLabel ?? option.label
 // With `versions`, the options keep the order given (newest first) and sit
 // several to a row. Options come from `bundles` (bundleOptions) or as `options`.
 class BundleSelector extends SearchableSelector {
+  static nouns = ['bundle', 'bundles']
   static properties = { bundles: { attribute: false }, noun: {}, versions: { type: Boolean, reflect: true } }
   static styles = [SearchableSelector.styles, css`
     .bundle-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 1.05rem; width: 1.05rem; height: 1.05rem; color: var(--muted); }
@@ -63,14 +64,11 @@ class BundleSelector extends SearchableSelector {
 
   constructor() {
     super()
-    this.bundles = null; this.noun = 'bundle'; this.versions = false; this.label = 'Choose bundle'; this.placeholder = 'Choose bundle'
+    this.bundles = null; this.noun = 'bundle'; this.versions = false
   }
 
-  get searchLabel() { return `Search ${this.noun}s` }
-  get optionsLabel() { return `${this.noun[0].toUpperCase()}${this.noun.slice(1)}s` }
-  get noMatchesLabel() { return `No matching ${this.noun}s` }
-  get emptyLabel() { return this.noun === 'bundle' ? 'No stored bundles' : `No other ${this.noun}s` }
-  get changeEvent() { return 'bundle-change' }
+  get many() { return `${this.noun}s` }
+  get emptyLabel() { return this.noun === 'bundle' ? 'No stored bundles' : `No other ${this.many}` }
   get menuWidth() { return this.versions ? 500 : super.menuWidth }
   willUpdate(changed) {
     if (changed.has('bundles') && this.bundles) this.options = bundleOptions(this.bundles)

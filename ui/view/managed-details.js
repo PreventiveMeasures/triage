@@ -6,6 +6,7 @@ import { FINDING_DETAIL_FIELDS } from '../../common/managed/finding-detail.js'
 import { forgetFindingText } from './format.js'
 import { clearMergedGroups, getRevalidationConflicts } from './group.js'
 import { showToast } from './toast.js'
+import { unlessAborted } from './unless-aborted.js'
 
 // A team's board is drawn from `lite` reports while the whole ones load.
 // Once in, each finding is filled in where it is, or, where the board's copy
@@ -41,15 +42,6 @@ export function managedDetailsLens() {
   return managedDetailsFolded() ? current.lens ?? null : null
 }
 
-// Settles true once `shown`, the view standing, false once `signal` aborts.
-function standing(shown, signal) {
-  return new Promise(resolve => {
-    if (signal?.aborted) { resolve(false); return }
-    signal?.addEventListener('abort', () => resolve(false), { once: true })
-    shown.then(resolve, () => resolve(false))
-  })
-}
-
 // Fills the loaded findings from `request`'s whole reports, then `loaded()`.
 // Whole reports holding other findings (a `folded` copy) are ingested by
 // `replace(workspace)` once the view is `shown`; a failure keeps the board.
@@ -61,7 +53,7 @@ export function awaitManagedDetails(teamId, request, loaded, { folded = false, l
     const fill = loadedStill() && workspace && detailsFill(entry.reports, workspace)
     if (fill) fill()
     else if (loadedStill() && workspace && replace) {
-      if (!await standing(shown, signal) || !loadedStill()) { entry.done = true; return false }
+      if (!await unlessAborted(shown, signal) || !loadedStill()) { entry.done = true; return false }
       entry.replacing = true
       try { entry.ok = await replace(workspace) } catch { entry.ok = false } finally { entry.replacing = false }
       if (entry.ok) entry.reports = store(state.reports)

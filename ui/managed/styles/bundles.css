@@ -5,17 +5,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: .75rem;
-  color: var(--muted);
-  font-size: .75rem;
-  font-variant-numeric: tabular-nums;
 }
 .unassigned {
   color: var(--high);
-}
-.bundles {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .bundle-group-head strong {
   min-width: 0;
@@ -26,9 +18,6 @@
 .bundle-group-head span {
   color: var(--muted);
   font-size: .75rem;
-}
-.bundle-row + .bundle-row {
-  border-top: 1px solid var(--border);
 }
 .bundle-icon svg,
 .bundle-icon img {
@@ -61,9 +50,7 @@
 }
 .bundle-group {
   overflow: auto hidden;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 10px);
-  background: var(--panel);
 }
 .bundle-group-head,
 .bundles {
@@ -80,10 +67,7 @@
   cursor: default;
 }
 .bundle-location {
-  display: block;
   min-width: 0;
-  grid-column: auto;
-  padding-left: 0;
   color: var(--muted);
   font-size: .75rem;
   overflow: hidden;
@@ -94,8 +78,6 @@
   display: flex;
   justify-content: flex-end;
   gap: .2rem;
-  grid-column: auto;
-  grid-row: auto;
 }
 .bundle-group-head {
   display: flex;
@@ -103,8 +85,6 @@
   justify-content: space-between;
   gap: .75rem;
   padding: .5rem .85rem;
-  border-bottom: 1px solid var(--border);
-  background: rgb(from var(--text) r g b / .025);
 }
 .bundle-groups {
   display: grid;
@@ -122,16 +102,10 @@
   width: 1.6rem;
   height: 1.6rem;
   flex-shrink: 0;
-  border: 0;
-  border-radius: var(--ui-radius, 7px);
-  background: transparent;
   color: var(--muted);
 }
 .filename {
   min-width: 0;
-  font-size: .8rem;
-  font-weight: 500;
-  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -140,7 +114,6 @@
   min-width: 0;
   color: var(--muted);
   font-size: .65rem;
-  line-height: 1.5;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -163,9 +136,7 @@
 }
 
 .bundle-actions { display: flex; align-items: center; gap: .5rem; }
-.bundle-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.bundle-open { padding: 0; border: 0; background: none; color: inherit; text-align: left; }
 .bundle-open:hover { color: var(--accent); }
 
 .bundle-row > .location-editor { grid-column: 1 / -1; }
-
-.breadcrumb { flex-wrap: wrap; }

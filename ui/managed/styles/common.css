@@ -41,12 +41,10 @@ h3,
 .bundle-group-head,
 .drop-copy,
 .local-import-copy,
-.location-field > span,
 .empty:not(.error, [role='alert']),
 .msg:not(.error, [role='alert']),
 .local-import-message:not(.error, [role='status']),
-.data-empty,
-.revision-empty {
+.data-empty {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
@@ -168,6 +166,11 @@ input,
 select {
   font: inherit;
 }
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 button,
 a,
 input,
@@ -276,10 +279,73 @@ input[type=checkbox] {
   color: var(--critical);
   background: rgb(from var(--critical) r g b / .1);
 }
+/* The button removing a chip, within it. */
+.chip-remove {
+  width: 1.3rem;
+  height: 1.3rem;
+  border: 0;
+  border-radius: var(--ui-radius, 3px);
+}
+.chip-remove:hover:not(:disabled) {
+  color: var(--critical);
+  background: color-mix(in srgb, var(--critical) 12%, transparent);
+}
+/* A choice between the buttons in it, the one pressed or selected lit. */
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 6px);
+  background: var(--bg);
+}
+.segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .3rem .65rem;
+  border: 0;
+  border-radius: var(--ui-radius, 3px);
+  background: transparent;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.segmented button:hover:where(:not(:disabled)) {
+  background: var(--surface-active);
+  color: var(--text);
+}
+.segmented button:is([aria-pressed=true], [aria-selected=true]) {
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg));
+  color: var(--accent);
+}
+.segmented button:focus-visible {
+  outline-offset: -1px;
+}
+/* A list's or table's box, the head of one, and its rows with a line between
+   them. Pages set the box's corners and how it scrolls. */
+.panel {
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+.panel-head {
+  border-bottom: 1px solid var(--border);
+  background: rgb(from var(--text) r g b / .025);
+}
+.rows > * + * {
+  border-top: 1px solid var(--border);
+}
+/* Its size is the page's. */
 .avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  border-radius: 50%;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  font-weight: 600;
 }
 .avatar img {
   position: absolute;
@@ -288,12 +354,10 @@ input[type=checkbox] {
   height: 100%;
   object-fit: cover;
 }
-.avatar img.broken {
-  display: none;
-}
 .breadcrumb {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   flex-basis: 100%;
   gap: .4rem;
   margin-bottom: .8rem;
@@ -485,9 +549,6 @@ a { cursor: default; }
   gap: .6rem;
   min-height: 4.25rem;
   padding: .85rem 1rem;
-}
-.loading-row + .loading-row {
-  border-top: 1px solid var(--border);
 }
 .loading-row span {
   width: 40%;

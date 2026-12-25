@@ -2,43 +2,19 @@
 // Dismissable: the app stays usable, and view.js keeps the locked banner up.
 import { html, nothing, unsafeCSS } from 'lit'
 import { unlockEncryption } from '#client/index.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { actions, button } from './actions.js'
+import { openAppDialog } from './app-dialog.js'
+import { AttemptDialog } from './shared.js'
 import shareCSS from './dialog-share.css'
 
-class PasskeyUnlockDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(shareCSS)]
+class PasskeyUnlockDialog extends AttemptDialog {
+  static styles = [...AttemptDialog.styles, unsafeCSS(shareCSS)]
 
-  static properties = { _busy: { state: true }, _error: { state: true } }
+  _onClose = () => this._finish(false)
 
-  constructor() {
-    super()
-    this._busy = false
-    this._error = ''
-    this._abortController = null
-  }
-
-  // Resolves whether it unlocked. Aborts a ceremony in flight, or the OS prompt
-  // would stay up after a cancel.
-  _finish(success) {
-    if (this._settled) return
-    try { this._abortController?.abort() } catch {}
-    super._finish(Boolean(success))
-  }
-
-  _onUnlock = async () => {
-    if (this._busy) return
-    this._busy = true
-    this._error = ''
-    this._abortController = new AbortController()
-    try {
-      // False only for a user cancel, which stays quiet so they can retry.
-      if (await unlockEncryption({ signal: this._abortController.signal })) this._finish(true)
-    } catch (err) {
-      this._error = err?.message ?? String(err)
-    } finally {
-      this._busy = false
-      this._abortController = null
-    }
+  _onUnlock = () => {
+    // Not unlocked only for a user cancel, which stays quiet so they can retry.
+    if (!this._busy) void this._attempt((signal) => unlockEncryption({ signal }), (unlocked) => { if (unlocked) this._finish(true) })
   }
 
   render() {
@@ -51,22 +27,15 @@ class PasskeyUnlockDialog extends AppDialog {
         on this device. Unlock to load them.
       </p>
       ${this._error ? html`<p class="wsl-error">${this._error}</p>` : nothing}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" @click=${this._onCancel}>${this._busy ? 'Cancel' : 'Later'}</button>
-        <button
-          type="button"
-          class="primary"
-          ?disabled=${this._busy}
-          @click=${this._onUnlock}
-        >${this._busy ? 'Waiting…' : 'Unlock with passkey'}</button>
-      </footer>
+      ${actions(html`${button(this._busy ? 'Cancel' : 'Later', this._onCancel)}
+        ${button(this._busy ? 'Waiting…' : 'Unlock with passkey', this._onUnlock, { kind: 'primary', disabled: this._busy })}`)}
     </dialog>`
   }
 }
 
 customElements.define('passkey-unlock-dialog', PasskeyUnlockDialog)
 
+// Resolves whether it unlocked.
 export function openPasskeyUnlockDialog() {
   return openAppDialog('passkey-unlock-dialog')
 }

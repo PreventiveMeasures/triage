@@ -1,8 +1,11 @@
 // Display paths may omit a common prefix; leaf values always retain the
 // original bundle key used to open the source and look up findings.
+import { html, nothing } from 'lit'
+import { classMap } from 'lit/directives/class-map.js'
 import { bundleSourcePackageInfo } from './bundle-source-package.js'
+import { sourcePackageIcon } from './source-file-icon.js'
 
-export const VENDORED_ECOSYSTEMS = new Set(['cargo', 'composer', 'soldeer'])
+const VENDORED_ECOSYSTEMS = new Set(['cargo', 'composer', 'soldeer'])
 
 export function moduleEcosystem(dir, info, sourcePaths) {
   if (info?.ecosystem !== undefined) return info.ecosystem
@@ -12,6 +15,9 @@ export function moduleEcosystem(dir, info, sourcePaths) {
   const sources = Object.entries(info.files ?? {}).filter(([path, content]) => typeof content === 'string' && (!sourcePaths || sourcePaths.has(`${dir}/${path}`)))
   return sources.length > 0 && sources.every(([path]) => /\.(?:php|phtml)$/iu.test(path)) ? 'composer' : undefined
 }
+
+// `path` without the display `prefix` its rows drop.
+export const withoutPrefix = (path, prefix) => prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path
 
 export function buildBundleSourceTree(paths, originals = paths, modules = null) {
   const root = { path: '', files: new Map(), dirs: new Map() }
@@ -155,6 +161,21 @@ export function sourceDirectoryLabel(name, node) {
   return pkg ? `${pkg.name}${pkg.version ? `${VENDORED_ECOSYSTEMS.has(pkg.ecosystem) ? ' - ' : '@'}${pkg.version}` : ''}` : name
 }
 
+// A directory's row in a tree up to its counts: its chevron, the icon of its package's
+// ecosystem or of the one a dependency root holds (node_modules), and its name, `names` being
+// the directories folded into it (compactSourceDirectory). `classes` go on the name.
+export function sourceDirectoryName(names, { package: pkg, dependencyRoot }, tooltip, classes = {}) {
+  const vendored = VENDORED_ECOSYSTEMS.has(pkg?.ecosystem)
+  return html`<span class="bundle-code-tree-chevron" aria-hidden="true"></span>
+    ${pkg || dependencyRoot ? sourcePackageIcon(pkg?.ecosystem ?? dependencyRoot) : nothing}
+    <span class=${classMap({ 'bundle-code-tree-dirname': true, 'bundle-code-tree-package': !!pkg, 'bundle-code-tree-package-vendored': vendored, ...classes })}
+      data-tooltip-truncated data-tooltip=${tooltip}>
+      ${pkg ? html`<span class="bundle-code-tree-package-name">${pkg.name}</span>${pkg.version ? html`<span class="bundle-code-tree-package-version">${vendored ? '- ' : '@'}${pkg.version}</span>` : nothing}`
+        : names.map((part, index) => html`${index > 0 ? html`<span class="bundle-code-tree-separator">/</span>` : nothing}${part}`)}
+    </span>
+    ${pkg?.variant ? html`<span class="bundle-code-tree-variant">variant ${pkg.variant}</span>` : nothing}`
+}
+
 // Filter the presentation built from ALL files: a search must not make an
 // unsafe pnpm wrapper look safe or renumber variants as siblings disappear.
 // Match both the original path and the package name/version shown in the rail.
@@ -162,9 +183,8 @@ export function filterBundleSourceTree(tree, query, prefix = '', accept = null) 
   const q = query.toLowerCase()
   const filter = (node, displayPath, hiddenSrcParent = null) => {
     const files = new Map([...node.files].filter(([name, full]) => {
-      const path = prefix && full.startsWith(prefix) ? full.slice(prefix.length) : full
       const displayedName = hiddenSrcParent?.srcNameConflicts.has(name) ? `src/${name}` : name
-      return (!accept || accept(full)) && (path.toLowerCase().includes(q) || `${displayPath}/${displayedName}`.toLowerCase().includes(q))
+      return (!accept || accept(full)) && (withoutPrefix(full, prefix).toLowerCase().includes(q) || `${displayPath}/${displayedName}`.toLowerCase().includes(q))
     }))
     const dirs = new Map()
     for (const [name, child] of node.dirs) {
@@ -278,14 +298,17 @@ export function navigateBundleSourceTree(event) {
   next?.focus()
 }
 
-export function compareDirectoryOrder([a, an], [b, bn]) {
-  return sourceDirectoryLabel(a, an).localeCompare(sourceDirectoryLabel(b, bn)) || an.path.localeCompare(bn.path)
-}
+// A directory's entries, `[name, …]` each, in the order the tree shows them.
+export const orderedEntries = node => ({
+  dirs: [...node.dirs].toSorted(([a, an], [b, bn]) => sourceDirectoryLabel(a, an).localeCompare(sourceDirectoryLabel(b, bn)) || an.path.localeCompare(bn.path)),
+  files: [...node.files].toSorted(([a], [b]) => a.localeCompare(b)),
+})
 
 // Files in the order the tree shows them, for the default pick and for
 // stepping between files.
 export function orderedComparisonFiles(node, depth = 0, out = []) {
-  for (const [name, child] of [...node.dirs.entries()].toSorted(compareDirectoryOrder)) orderedComparisonFiles(compactSourceDirectory(name, child, depth).node, depth + 1, out)
-  for (const [, full] of [...node.files.entries()].toSorted(([a], [b]) => a.localeCompare(b))) out.push(full)
+  const { dirs, files } = orderedEntries(node)
+  for (const [name, child] of dirs) orderedComparisonFiles(compactSourceDirectory(name, child, depth).node, depth + 1, out)
+  for (const [, full] of files) out.push(full)
   return out
 }

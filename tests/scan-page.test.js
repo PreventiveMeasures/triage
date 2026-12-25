@@ -11,7 +11,7 @@ import { appFindingCount, linkableReport, localReportSources, managedReportSourc
 import { ReportInputs } from '../ui/scan/report-inputs.js'
 import { ScanPage } from '../ui/scan/page.js'
 import { templateText as renderText } from './_lit.js'
-import { cloneScanFixtures } from '../ui/scan/fixtures.js'
+import { cloneScanFixtures } from './_scan-fixtures.js'
 import { bundleOptions } from '../ui/view/bundle-selector.js'
 import { createBundleMetadata, parseBundleMetadata } from '../common/bundle-metadata.js'
 import { createBundleSummary } from '../common/bundle-metadata.js'

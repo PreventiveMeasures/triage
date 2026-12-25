@@ -3,14 +3,17 @@ import { classMap } from 'lit/directives/class-map.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../style-map.js'
 import { appMarkup } from '../markup.js'
+import { emit } from '../emit.js'
 import { DEPENDENCIES_ICON_SVG, GRAPH_ICON_SVG, LAYERS_ICON_SVG, MATRIX_ICON_SVG, PACKAGE_FLOW_ICON_SVG } from '../icons.js'
 import { SEVERITIES, formatBytes } from '../format.js'
+import { severityCountChips } from '../file-counts.js'
 import { graph2 } from './state.js'
 import { pkgColor } from './utils.js'
 import { graphTerms, packageVersions } from './data.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { pkgRelative } from './file-label.js'
 import { dependencyFilesOn, dependencyNetwork, packageNetwork } from './package-network.js'
+import { SEARCH_ICON } from '../lit-icons.js'
 
 // The bundle layouts, in their selector's order: id, label, icon.
 const BUNDLE_LAYOUTS = [
@@ -26,19 +29,12 @@ const BUNDLE_LAYOUTS = [
 // The triage filter's mark colors, as in the findings tab.
 const COLORS = ['none', 'red', 'blue', 'green', 'gray']
 
-// `options.layouts` narrows the bundle layouts offered: a lockfile's graph has
-// no bytes for Layers and Size flow. `placement.issuesWrapped` moves the Issues
-// switch into the issue row when it would wrap onto a line of its own.
+// `options.showBundleLayouts` marks a bundle graph (or a lockfile's), else it is the
+// findings tab's, under `options.extraTopRow`. `options.layouts` narrows the bundle
+// layouts offered: a lockfile's graph has no bytes for Layers and Size flow.
+// `placement.issuesWrapped` moves the Issues switch into the issue row when it
+// would wrap onto a line of its own.
 export function renderTopBar(graph, options, extraControls = null, placement = {}) {
-  const layout = options.showBundleLayouts && BUNDLE_LAYOUTS.some(([id]) => id === graph2.bundleLayout) ? graph2.bundleLayout : 'graph'
-  const [layers, matrix, dependencies, flow, packageFlow] = ['layers', 'matrix', 'dependencies', 'flow', 'package-flow'].map((id) => layout === id)
-  const layoutSelector = options.showBundleLayouts ? html`<div class="g2-layout-tabs" role="group" aria-label="Bundle layout">
-    ${BUNDLE_LAYOUTS.filter(([id]) => options.layouts?.includes(id) ?? true).map(([id, label, icon]) =>
-      html`<button type="button" data-g2-layout=${id} aria-label=${label} aria-pressed=${String(id === layout)}>${icon}</button>`)}
-  </div>` : null
-  const extraTopRow = options.extraTopRow
-  const triageCounts = options.triageCounts ?? { inprogress: 0, fixed: 0, invalid: 0, deleted: 0, ignored: 0 }
-  const triageStates = options.triageStates ?? ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored']
   // Chips count files toward every severity and color among their findings,
   // as the findings tab's toolbar does. A chip with no files still shows while
   // selected, so it can be deselected.
@@ -52,35 +48,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   const colorCounts = countFiles(COLORS, 'colorSet')
   const hasAnyColor = COLORS.some((c) => colorCounts[c] > 0 || graph2.selectedColors.has(c))
 
-  const triageBtn = html`<triage-selector variant="graph" .counts=${triageCounts} .states=${triageStates}></triage-selector>`
-
-  // "All files" picks the file set (off: files with issues and their
-  // dependencies), so flipping it rebuilds the graph.
-  const allFilesBtn = options.hideAllFiles ? null : html`<mode-switch
-    label="All files" .checked=${graph2.showAll}
-    data-g2-show-all
-  ></mode-switch>`
-
-  // "Packages": in the bundle Graph layout when the caller offers it (3+
-  // packages), in Size flow, and in Dependencies up to 100 files. A graph of
-  // packages alone has nothing to flip to, nor has Package flow.
-  const showPackagesView = !graph.packagesOnly && !packageFlow
-    && (flow || (dependencies ? graph.nodes.length <= 100 : !layers && !matrix && (options.showPackagesView ?? false)))
-  const packagesViewBtn = showPackagesView ? html`<mode-switch
-    label="Packages" .checked=${flow ? graph2.flowPackagesView : dependencies ? graph2.dependencyPackagesView : graph2.packagesView}
-    data-g2-packages-view
-  ></mode-switch>` : null
-
-  // The bundle scope (reason or entry point) selector the Advisories, Treemap
-  // and Scan views use. The main bundle defines it (render-bundle-advisories.js):
-  // importing it here would bundle a second Lit into this lazy chunk.
-  const reasonFilter = graph.reasons?.length > 0 ? html`<bundle-scope-selector class="g2-reason-scope"
-    .reasons=${graph.reasons} .value=${graph2.bundleReason ?? ''} label="Filter files"
-    @scope-change=${(e) => e.currentTarget.dispatchEvent(new CustomEvent('bundle-graph-reason-change', {
-      detail: { reason: e.detail.value || null }, bubbles: true, composed: true,
-    }))}
-  ></bundle-scope-selector>` : null
-
+  const triageBtn = html`<triage-selector .counts=${options.triageCounts ?? {}}></triage-selector>`
   const severityChips = hasAnyVisible ? html`<severity-chips
     .counts=${issueCounts}
     .selected=${[...graph2.selectedSeverities]}
@@ -95,10 +63,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   // rendered and hidden by CSS while empty, so typing redraws the canvas
   // without re-rendering the topbar.
   const pathFilter = html`<div class="toolbar-search g2-path-filter-wrap">
-    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="7"/>
-      <path d="m20 20-3.5-3.5"/>
-    </svg>
+    ${SEARCH_ICON}
     <input
       type="text"
       class="g2-path-filter"
@@ -110,59 +75,76 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   // Toggles body.report-fullscreen.
   const fullscreenBtn = html`<button type="button" class="g2-icon-btn" id="g2-fullscreen" aria-label="Toggle fullscreen">⛶</button>`
 
-  // Bundle graphs: fullscreen stays pinned top-right even when the controls
-  // wrap. While Issues is on, an issue row carries the severity, mark and
-  // status filters.
-  if (options.showBundleLayouts) {
-    const issuesOn = (options.hasIssues ?? false) && graph2.bundleIssues
-    const issuesSwitch = options.hasIssues ? html`<mode-switch
-      class="g2-issues-switch"
-      label="Issues" .checked=${graph2.bundleIssues}
-      data-g2-bundle-issues
-    ></mode-switch>` : null
-    const switchInIssueRow = issuesSwitch && placement.issuesWrapped
+  // The findings tab's graph: its view modes, All files and the status
+  // selector lead, over the filters. "All files" picks the file set (off:
+  // files with issues and their dependencies), so flipping it rebuilds the graph.
+  if (!options.showBundleLayouts) {
     return html`<div class="graph2-topbar">
-      <div class="graph2-topbar-row graph2-topbar-row-main graph2-topbar-row-pinned toolbar-row">
-        <div class="g2-topbar-controls">
-          ${layoutSelector}
-          ${pathFilter}
-          ${packagesViewBtn}
-          ${extraControls}
-          ${reasonFilter}
-          ${switchInIssueRow ? null : issuesSwitch}
-        </div>
+      <div class="graph2-topbar-row graph2-topbar-row-extra toolbar-row">
+        ${options.extraTopRow}
+        <mode-switch label="All files" .checked=${graph2.showAll} data-g2-show-all></mode-switch>
+        <div class="g2-spacer"></div>
+        ${triageBtn}
+      </div>
+      <div class="graph2-topbar-row graph2-topbar-row-main toolbar-row sev-row">
+        ${severityChips}
+        ${markFilter}
+        ${pathFilter}
+        <div class="g2-spacer"></div>
         ${fullscreenBtn}
       </div>
-      ${issuesOn || switchInIssueRow ? html`<div class="graph2-topbar-row graph2-topbar-row-issues toolbar-row sev-row">
-        ${switchInIssueRow ? issuesSwitch : null}
-        ${issuesOn ? html`${severityChips}${markFilter}${triageBtn}` : null}
-      </div>` : null}
     </div>`
   }
 
-  // With an extra row (the Findings-tab embed), All files, Packages and the
-  // status selector join it; the main row keeps the filters.
+  const layout = BUNDLE_LAYOUTS.some(([id]) => id === graph2.bundleLayout) ? graph2.bundleLayout : 'graph'
+  // "Packages": in the Graph layout when the caller offers it (3+ packages),
+  // in Size flow, and in Dependencies up to 100 files. A graph of packages
+  // alone has nothing to flip to.
+  const [offersPackages, showsPackages] = {
+    graph: [options.showPackagesView, graph2.packagesView],
+    dependencies: [graph.nodes.length <= 100, graph2.dependencyPackagesView],
+    flow: [true, graph2.flowPackagesView],
+  }[layout] ?? []
+  const packagesViewBtn = offersPackages && !graph.packagesOnly ? html`<mode-switch
+    label="Packages" .checked=${showsPackages}
+    data-g2-packages-view
+  ></mode-switch>` : null
+
+  // The bundle scope (reason or entry point) selector the Advisories, Treemap
+  // and Scan views use, defined by render-bundle-advisories.js.
+  const reasonFilter = graph.reasons?.length > 0 ? html`<bundle-scope-selector class="g2-reason-scope"
+    .reasons=${graph.reasons} .value=${graph2.bundleReason ?? ''} label="Filter files"
+    @scope-change=${(e) => emit(e.currentTarget, 'bundle-graph-reason-change', { reason: e.detail.value || null })}
+  ></bundle-scope-selector>` : null
+
+  // Fullscreen stays pinned top-right even when the controls wrap. While
+  // Issues is on, an issue row carries the severity, mark and status filters.
+  const issuesOn = (options.hasIssues ?? false) && graph2.bundleIssues
+  const issuesSwitch = options.hasIssues ? html`<mode-switch
+    class="g2-issues-switch"
+    label="Issues" .checked=${graph2.bundleIssues}
+    data-g2-bundle-issues
+  ></mode-switch>` : null
+  const switchInIssueRow = issuesSwitch && placement.issuesWrapped
   return html`<div class="graph2-topbar">
-    ${extraTopRow ? html`<div class="graph2-topbar-row graph2-topbar-row-extra toolbar-row">
-      ${extraTopRow}
-      ${allFilesBtn}
-      ${packagesViewBtn}
-      <div class="g2-spacer"></div>
-      ${triageBtn}
-    </div>` : null}
-    <div class="graph2-topbar-row graph2-topbar-row-main toolbar-row sev-row">
-    ${layoutSelector}
-    ${reasonFilter}
-    ${severityChips}
-    ${markFilter}
-    ${pathFilter}
-    ${extraTopRow ? null : allFilesBtn}
-    ${extraTopRow ? null : packagesViewBtn}
-    ${extraControls}
-    <div class="g2-spacer"></div>
-    ${extraTopRow ? null : triageBtn}
-    ${fullscreenBtn}
+    <div class="graph2-topbar-row graph2-topbar-row-main graph2-topbar-row-pinned toolbar-row">
+      <div class="g2-topbar-controls">
+        <div class="g2-layout-tabs" role="group" aria-label="Bundle layout">
+          ${BUNDLE_LAYOUTS.filter(([id]) => options.layouts?.includes(id) ?? true).map(([id, label, icon]) =>
+            html`<button type="button" data-g2-layout=${id} aria-label=${label} aria-pressed=${String(id === layout)}>${icon}</button>`)}
+        </div>
+        ${pathFilter}
+        ${packagesViewBtn}
+        ${extraControls}
+        ${reasonFilter}
+        ${switchInIssueRow ? null : issuesSwitch}
+      </div>
+      ${fullscreenBtn}
     </div>
+    ${issuesOn || switchInIssueRow ? html`<div class="graph2-topbar-row graph2-topbar-row-issues toolbar-row sev-row">
+      ${switchInIssueRow ? issuesSwitch : null}
+      ${issuesOn ? html`${severityChips}${markFilter}${triageBtn}` : null}
+    </div>` : null}
   </div>`
 }
 
@@ -180,12 +162,16 @@ function shorterPath(file, referenceDir) {
   return rel.length < file.length ? rel : file
 }
 
+const cardSection = (label, body) => html`<div class="g2-sel-section">
+  <div class="g2-sel-section-label">${label}</div>
+  ${body}
+</div>`
+
 function renderFileList(graph, label, files, referenceDir) {
   const items = files.map((f) => ({ file: f, display: shorterPath(f, referenceDir) }))
   items.sort((a, b) => a.display.localeCompare(b.display))
-  return html`<div class="g2-sel-section">
-    <div class="g2-sel-section-label">${label} (${files.length})</div>
-    ${files.length === 0 ? html`<div class="g2-sel-section-empty">none</div>` : html`<ul class="g2-sel-file-list">
+  return cardSection(`${label} (${files.length})`, files.length === 0 ? html`<div class="g2-sel-section-empty">none</div>`
+    : html`<ul class="g2-sel-file-list">
       ${items.map(({ file: f, display }) => {
         const node = graph.nodeByFile.get(f)
         const c = node ? pkgColor(node.pkg) : '#666'
@@ -194,16 +180,12 @@ function renderFileList(graph, label, files, referenceDir) {
           <span class="g2-sel-file-path" data-tooltip-truncated data-tooltip=${f}>${display}</span>
         </button></li>`
       })}
-    </ul>`}
-  </div>`
+    </ul>`)
 }
 
 export function renderSevChips(counts) {
-  const present = SEVERITIES.filter((s) => (counts?.[s] ?? 0) > 0)
-  if (present.length === 0) return html`<div class="g2-sel-section-empty">none</div>`
-  return html`<div class="tree-count-chips">
-    ${present.map((s) => html`<span class=${`tree-count-chip ${s}`}>${counts[s]} ${s.replaceAll('_', ' ')}</span>`)}
-  </div>`
+  const chips = severityCountChips(counts)
+  return chips ? html`<div class="tree-count-chips">${chips}</div>` : html`<div class="g2-sel-section-empty">none</div>`
 }
 
 // Filters dim rather than hide, so the stats count every node.
@@ -338,14 +320,8 @@ function renderFileCard(graph, n, file, ctx) {
     </div>
     <div class="g2-sel-fullpath" data-tooltip-truncated data-tooltip=${file}>${file}</div>
     ${formatBytes(n.size) ? html`<div class="g2-sel-size">${formatBytes(n.size)}</div>` : null}
-    <div class="g2-sel-section">
-      <div class="g2-sel-section-label">Own findings</div>
-      ${renderSevChips(n.own)}
-    </div>
-    <div class="g2-sel-section">
-      <div class="g2-sel-section-label">Subtree findings</div>
-      ${renderSevChips(n.subtree)}
-    </div>
+    ${cardSection('Own findings', renderSevChips(n.own))}
+    ${cardSection('Subtree findings', renderSevChips(n.subtree))}
     <div class="g2-sel-jumps">
       ${n.totalIssues > 0 && ctx.findingsJump !== false ? html`<button type="button" class="g2-sel-jump" data-g2-jump-findings=${file}>Findings →</button>` : null}
       ${ctx.isBundleContext
@@ -386,15 +362,10 @@ function renderPackageCard(graph, pkg) {
       <span class="g2-sel-grp">package</span>
     </div>
     <div class="g2-sel-body">
-      <div class="g2-sel-row"><span class="k">Files</span><span class="v">${filesInPkg.length}</span></div>
-      <div class="g2-sel-row"><span class="k">Hubs</span><span class="v">${filesInPkg.filter((n) => n.isHub).length}</span></div>
-      <div class="g2-sel-row"><span class="k">Intra edges</span><span class="v">${intraEdges}</span></div>
-      <div class="g2-sel-row"><span class="k">Cross edges</span><span class="v">${crossEdges}</span></div>
+      ${[['Files', filesInPkg.length], ['Hubs', filesInPkg.filter((n) => n.isHub).length], ['Intra edges', intraEdges], ['Cross edges', crossEdges]]
+        .map(([label, value]) => html`<div class="g2-sel-row"><span class="k">${label}</span><span class="v">${value}</span></div>`)}
     </div>
-    <div class="g2-sel-section">
-      <div class="g2-sel-section-label">Findings</div>
-      ${renderSevChips(ownAgg)}
-    </div>
+    ${cardSection('Findings', renderSevChips(ownAgg))}
     ${renderFileList(graph, 'Imported by', [...importers])}
   </div>`
 }
@@ -486,17 +457,9 @@ function renderDependencyCard(graph, pg, id) {
       <span class="g2-sel-id">${n.label}</span>
     </div>
     ${n.totalIssues ? html`<div class="g2-sel-section">${renderSevChips(n.own)}</div>` : null}
-    ${versions.length > 0 ? html`<div class="g2-sel-section">
-      <div class="g2-sel-section-label">${versions.length === 1 ? 'Version' : `Versions (${versions.length})`}</div>
-      <div class="g2-sel-versions">${versions.join(', ')}</div>
-    </div>` : null}
-    <div class="g2-sel-section">
-      <div class="g2-sel-section-label">${terms.incoming} (${importers.length})</div>
-      ${renderDependencyList(pg, importers.toSorted())}
-    </div>
-    <div class="g2-sel-section">
-      <div class="g2-sel-section-label">Dependencies (${imports.length})</div>
-      ${renderDependencyList(pg, imports.toSorted())}
-    </div>
+    ${versions.length > 0 ? cardSection(versions.length === 1 ? 'Version' : `Versions (${versions.length})`,
+      html`<div class="g2-sel-versions">${versions.join(', ')}</div>`) : null}
+    ${cardSection(`${terms.incoming} (${importers.length})`, renderDependencyList(pg, importers.toSorted()))}
+    ${cardSection(`Dependencies (${imports.length})`, renderDependencyList(pg, imports.toSorted()))}
   </div>`
 }

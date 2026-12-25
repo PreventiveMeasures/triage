@@ -11,11 +11,15 @@ import { bundleKind } from './ingest.js'
 import { bundlePackageVersions } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { isDirectoryEcosystem, malformedDirectoryPackage } from '../../common/managed/directory-packages.ts'
-import { GITHUB_ICON_SVG, SCAN_ICON_SVG } from './icons.js'
+import { SCAN_ICON_SVG } from './icons.js'
 import { styleMap } from './style-map.js'
 import { advisoryRow } from './advisory-parts.js'
 import './bundle-scope-selector.js'
 import { openAdvisoryDetailsDialog, openWhyDialog } from './lazy-dialogs.js'
+import { GITHUB_ICON } from './lit-icons.js'
+import { grouped, plainPlural, plural } from './count.js'
+import { someModule } from './sbom.js'
+import { keep } from './kept-entries.js'
 
 const localCache = new Map()
 let managedCache = new Map(), managedScope = []
@@ -33,10 +37,7 @@ function advisoryCache(details) {
   return managedCache
 }
 const scopes = new WeakMap()
-function advisoryScope(details) {
-  if (!scopes.has(details)) scopes.set(details, { reasons: bundleScopes(details), selected: '' })
-  return scopes.get(details)
-}
+const advisoryScope = details => keep(scopes, details, () => ({ reasons: bundleScopes(details), selected: '' }))
 function cacheKey(details, reason = advisoryScope(details).selected) { return JSON.stringify([details.managedId ?? details.integrity, reason]) }
 
 // Local/e2e bundles are private from the server. Ask before sending their
@@ -50,15 +51,6 @@ function hasConsent() {
 
 export function grantAdvisoriesProxyConsent() {
   try { localStorage.setItem(CONSENT_KEY, '1') } catch {}
-}
-
-// Whether a parsed Stasis bundle has a module `test(dir, info)` takes; sourcemaps have none.
-function someModule(details, test) {
-  if (details?.kind !== 'stasis' || !details.bundle) return false
-  for (const [dir, info] of details.bundle.modules) {
-    if (test(dir, info)) return true
-  }
-  return false
 }
 
 // A module under node_modules with a name and a version (v0 bundles' are
@@ -284,7 +276,6 @@ function renderRepositoryRecheck(details, entry, renderFn) {
 
 // Repositories named at most in the progress bar's tooltip, of each kind.
 const REPOSITORIES_NAMED = 5
-const formatCount = new Intl.NumberFormat('en-US')
 
 // How fresh the bundle's packages' repositories' advisories are, drawn as team-dependencies.js
 // stasisProgress draws Stasis's builds: a bar of those fresh, then cached, the rest unknown.
@@ -295,15 +286,15 @@ function renderRepositoryProgress(entry) {
   const total = fresh + cached.length + unknown.length
   const named = (repos, what) => {
     const more = repos.length - REPOSITORIES_NAMED
-    return repos.length === 0 ? [] : [`${formatCount.format(repos.length)} ${what} (${repos.slice(0, REPOSITORIES_NAMED).join(', ')}${more > 0 ? ` and ${formatCount.format(more)} more` : ''})`]
+    return repos.length === 0 ? [] : [`${grouped(repos.length)} ${what} (${repos.slice(0, REPOSITORIES_NAMED).join(', ')}${more > 0 ? ` and ${grouped(more)} more` : ''})`]
   }
-  const said = `Advisories of ${formatCount.format(total)} ${total === 1 ? 'repository' : 'repositories'} on GitHub: ${
-    [`${formatCount.format(fresh)} fresh`, ...named(cached, 'cached, as last known'), ...named(unknown, 'unknown, never had yet')].join('; ')}.`
+  const said = `Advisories of ${plural(total, 'repository', 'repositories')} on GitHub: ${
+    [`${grouped(fresh)} fresh`, ...named(cached, 'cached, as last known'), ...named(unknown, 'unknown, never had yet')].join('; ')}.`
   const width = count => ({ width: `${count / total * 100}%` })
-  return html`<span class="bundle-advisories-github" role="status" data-tooltip=${said}>${appMarkup(GITHUB_ICON_SVG)}<span class="bundle-advisories-progress"
+  return html`<span class="bundle-advisories-github" role="status" data-tooltip=${said}>${GITHUB_ICON}<span class="bundle-advisories-progress"
     role="progressbar" aria-label="Repositories’ advisories fresh from GitHub" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${fresh}><span
     class="is-fresh" style=${styleMap(width(fresh))}></span><span class="is-cached" style=${styleMap(width(cached.length))}></span></span><span
-    class="bundle-advisories-progress-n">${formatCount.format(fresh)}/${formatCount.format(total)}</span></span>`
+    class="bundle-advisories-progress-n">${grouped(fresh)}/${grouped(total)}</span></span>`
 }
 
 function renderAdvisoriesSummary(details, entry) {
@@ -313,8 +304,8 @@ function renderAdvisoriesSummary(details, entry) {
   if (packagesWithAdvisories === 0) return nothing
   const totalAdvisories = [...entry.byPackage.values()].reduce((n, list) => n + list.length, 0)
   return html`<div class="bundle-advisories-summary">
-    ${totalAdvisories} ${totalAdvisories === 1 ? 'advisory' : 'advisories'}
-    across ${packagesWithAdvisories} of ${totalPackagesQueried} ${totalPackagesQueried === 1 ? 'package' : 'packages'}
+    ${plainPlural(totalAdvisories, 'advisory', 'advisories')}
+    across ${packagesWithAdvisories} of ${plainPlural(totalPackagesQueried, 'package')}
   </div>`
 }
 

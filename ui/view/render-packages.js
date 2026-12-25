@@ -5,15 +5,18 @@ import { html, nothing } from 'lit'
 import { literal, html as staticHtml } from 'lit/static-html.js'
 import { classMap } from 'lit/directives/class-map.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { TRIAGE_LABELS } from '@preventive/report'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { compareVersionsDesc, ensureBundleFindingsIndexed, getPackagesIndex, state } from '#client/index.js'
 import { sharedFindingTriage } from '../../client/ignored-triage.js'
 import { tabKey } from './group.js'
-import { SEVERITIES, displayedSeverity } from './format.js'
+import { displayedSeverity } from './format.js'
+import { emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
 import { renderIssuesGroupedByFile } from './render-bundle.js'
+import { plainPlural } from './count.js'
 
 // Each view's words and the stems of its event-delegate attributes (events.js), which a
 // template can only vary as static parts.
@@ -23,9 +26,8 @@ const KINDS = {
 }
 
 // Shared App/own-code ignores count; per-report dependency ignores stay live.
-const TRIAGE_STATES = ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored']
+const TRIAGE_STATES = Object.keys(TRIAGE_LABELS)
 
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const triageOf = (f) => sharedFindingTriage(f, state.triage.get(tabKey(f))) ?? null
 const pushTo = (map, key, value) => {
   if (!map.has(key)) map.set(key, [])
@@ -63,23 +65,23 @@ function findingsByFile(files, mode, keyOf = (file) => file) {
 }
 
 const countOf = (byFile) => [...byFile.values()].reduce((n, fs) => n + fs.length, 0)
-const countsLine = (bucket) => `${plural(bucket.files.size, 'file')} · ${plural(bucket.reports.size, 'report')}`
+const countsLine = (bucket) => `${plainPlural(bucket.files.size, 'file')} · ${plainPlural(bucket.reports.size, 'report')}`
 const githubUrl = (slug) => /^https?:/iu.test(slug) ? slug : `https://github.com/${slug}`
 
-function severityCounts(findings) {
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+function severityChips(findings, options) {
+  const counts = emptySeverityCounts()
   for (const f of findings) {
     const sev = displayedSeverity(f, state.severityMode)
     if (counts[sev] !== undefined) counts[sev]++
   }
-  return { counts, present: SEVERITIES.filter((s) => counts[s] > 0) }
+  return severityCountChips(counts, options)
 }
 
 // One list row: a click selects it, `Issues →` opens the slide directly. A package's `version`
 // is `''` for the unknown one.
 export function entityRow(kind, { classes, key, version = nothing, name, label, bucket }) {
   const { stem } = KINDS[kind]
-  const { counts, present } = severityCounts(bucket.findings)
+  const chips = severityChips(bucket.findings, { compact: true })
   return staticHtml`<li
     class=${classes}
     data-select-${stem}=${key}
@@ -87,11 +89,9 @@ export function entityRow(kind, { classes, key, version = nothing, name, label, 
   >
     <span class="packages-dot" style=${styleMap({ background: pkgColor(key) })}></span>
     <div class="packages-row-text">
-      ${name}${kind === 'repository' ? ' ' : nothing}<span class="packages-row-meta">${plural(bucket.findings.length, 'finding')} · ${countsLine(bucket)}</span>
+      ${name}${kind === 'repository' ? ' ' : nothing}<span class="packages-row-meta">${plainPlural(bucket.findings.length, 'finding')} · ${countsLine(bucket)}</span>
     </div>
-    ${present.length > 0 ? html`<div class="packages-row-chips">
-      ${present.map((s) => html`<span class=${`tree-count-chip ${s}`} data-tooltip=${s.replaceAll('_', ' ')}>${counts[s]}</span>`)}
-    </div>` : nothing}
+    ${chips ? html`<div class="packages-row-chips">${chips}</div>` : nothing}
     <button
       type="button"
       class="packages-row-issues"
@@ -115,7 +115,7 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
   sortEntities(visible, state[`${many}SortBy`], labelOf)
   const totalFindings = filtered.reduce((n, [, bucket]) => n + bucket.findings.length, 0)
   const totalReports = new Set(filtered.flatMap(([, bucket]) => [...bucket.reports]))
-  const count = plural(filtered.length, one, many)
+  const count = plainPlural(filtered.length, one, many)
   const empty = (text) => html`<p style=${styleMap({ color: 'var(--muted)' })}>${text}</p>`
   return html`<div class=${classMap({ 'packages-view': true, 'with-details': !!details })}>
     <header class="page-head">
@@ -123,13 +123,13 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
         <h1>${title}</h1>
         <div class="meta-row">
           <span>${visible.length === filtered.length ? count : `${visible.length} of ${count}`}</span>
-          ${totalFindings > 0 ? html`<span>${plural(totalFindings, 'finding')} across ${plural(totalReports.size, 'report')}</span>` : nothing}
+          ${totalFindings > 0 ? html`<span>${plainPlural(totalFindings, 'finding')} across ${plainPlural(totalReports.size, 'report')}</span>` : nothing}
         </div>
       </div>
       <div class="packages-toolbar">
         <entity-search kind=${many}></entity-search>
         <entity-sort kind=${many}></entity-sort>
-        <triage-selector variant="packages" .counts=${triageCounts} .states=${TRIAGE_STATES}></triage-selector>
+        <triage-selector .counts=${triageCounts}></triage-selector>
       </div>
     </header>
     ${filtered.length === 0
@@ -159,7 +159,7 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
 export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) => file }) {
   const issuesCount = countOf(findingsByFile(files, 'live'))
   const { stem } = KINDS[kind]
-  const { counts, present } = severityCounts(bucket.findings)
+  const chips = severityChips(bucket.findings)
   const sortedFiles = [...bucket.files.entries()].toSorted(([fa, a], [fb, b]) => b.length - a.length || fa.localeCompare(fb))
   return staticHtml`<div class="bundles-tabs" role="tablist">
     <button
@@ -182,9 +182,7 @@ export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) =>
     <dt>Files</dt><dd>${bucket.files.size}</dd>
     <dt>Reports</dt><dd>${bucket.reports.size}</dd>
   </dl>
-  ${present.length > 0 ? html`<div class="packages-detail-chips">
-    ${present.map((s) => html`<span class=${`tree-count-chip ${s}`}>${counts[s]} ${s.replaceAll('_', ' ')}</span>`)}
-  </div>` : nothing}
+  ${chips ? html`<div class="packages-detail-chips">${chips}</div>` : nothing}
   <h3 class="packages-detail-section">Reports</h3>
   <ul class="packages-detail-reports">
     ${[...bucket.reports].toSorted((a, b) => a.localeCompare(b)).map((r) => html`<li>
@@ -221,7 +219,7 @@ export function entitySlide(kind, { name, key, files, bucket, keyOf }) {
       >← Back</button>
       <div class="bundles-slide-title">
         <div class="bundles-slide-name" data-tooltip-truncated data-tooltip=${name}>${name}</div>
-        <div class="bundles-slide-integrity">${plural(total, mode === 'live' ? 'issue' : `${mode} issue`)} · ${countsLine(bucket)}</div>
+        <div class="bundles-slide-integrity">${plainPlural(total, mode === 'live' ? 'issue' : `${mode} issue`)} · ${countsLine(bucket)}</div>
       </div>
       <slide-triage-tabs kind=${kind} .counts=${counts}></slide-triage-tabs>
     </header>
@@ -309,7 +307,6 @@ function renderPackageRow({ kind, pkg, version, bucket, others, expanded }, sele
   const label = version === null ? pkg : `${pkg}@${version}`
   const classes = classMap({
     selected: pkg === selectedPkg && (kind === 'single' || version === selectedVer),
-    'packages-row-latest': kind === 'latest',
     'packages-row-other': kind === 'other',
   })
   return entityRow('package', { classes, key: pkg, version: version ?? '', label, bucket, name: html`<div class="packages-name-line">
@@ -331,7 +328,7 @@ function renderExpandButton(pkg, expanded, otherCount) {
     data-tooltip=${expanded ? 'Hide older versions' : `Show older versions (${otherCount})`}
   >
     <span class="packages-row-expand-chevron" aria-hidden="true"></span>
-    <span class="packages-row-expand-label">${expanded ? 'Hide' : `+${plural(otherCount, 'version')}`}</span>
+    <span class="packages-row-expand-label">${expanded ? 'Hide' : `+${plainPlural(otherCount, 'version')}`}</span>
   </button>`
 }
 

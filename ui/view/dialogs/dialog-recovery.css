@@ -1,7 +1,7 @@
 /* Objstore recovery dialog: the per-object status list, over dialog-base.css
-   and dialog-list.css. The corner × takes `.detail-action`'s look; the
-   top-layer dialog is its containing block. */
-.rec-close { position: absolute; top: 6px; right: 6px; z-index: 1; }
+   and dialog-list.css. */
+
+/* The corner ×'s berth. */
 header { padding-right: 1.5rem; }
 .rec-list {
   margin: .2rem 0 .55rem;

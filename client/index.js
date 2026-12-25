@@ -223,6 +223,7 @@ export {
   setBundleWorkspace,
   setReportWorkspace,
   syncObservedAfterHydrate,
+  workspaceById,
 } from './workspaces.js'
 
 export { cacheWorkspaceAppMetadata, getWorkspaceAppMetadata, getWorkspaceAppModeHint, onWorkspaceAppMetadataChanged, workspaceAppCacheToken, workspaceAppReportsCurrent } from './workspace-app-cache.js'

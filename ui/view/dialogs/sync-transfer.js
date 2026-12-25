@@ -2,6 +2,7 @@
 // moving them one after another, and listing what failed once done.
 import { html, nothing, unsafeCSS } from 'lit'
 import { isLinksFile } from '../file-display.js'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import listCSS from './dialog-list.css'
 
@@ -92,18 +93,10 @@ export class TransferDialog extends AppDialog {
       ${this._errors.length === 0 ? nothing : html`<ul class="lwd-list" role="alert">
         ${this._errors.map((e) => html`<li><strong>${e.label}</strong> — ${e.reason}</li>`)}
       </ul>`}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" data-role="cancel" @click=${this._onCancel} ?disabled=${this._running}>
-          ${failedOut ? 'Close' : 'Cancel'}
-        </button>
-        ${failedOut ? nothing : html`<button
-          type="button"
-          data-role=${verb.toLowerCase()}
-          @click=${this._onRun}
-          ?disabled=${this._running || count === 0}
-        >${action}</button>`}
-      </footer>
+      ${actions(html`
+        ${button(failedOut ? 'Close' : 'Cancel', this._onCancel, { role: 'cancel', disabled: this._running })}
+        ${failedOut ? nothing : button(action, this._onRun, { role: verb.toLowerCase(), disabled: this._running || count === 0 })}
+      `)}
     </dialog>`
   }
 }

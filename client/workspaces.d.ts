@@ -12,6 +12,7 @@ export interface Workspace {
 export type WorkspaceListener = (workspaceId: string) => void
 
 export function listWorkspaces(): Workspace[]
+export function workspaceById(id: string | null): Workspace | undefined
 export function createWorkspace(name: string): Promise<Workspace | null>
 export function onWorkspaceCreated(cb: WorkspaceListener): () => void
 export function onWorkspaceDeleted(cb: WorkspaceListener): () => void

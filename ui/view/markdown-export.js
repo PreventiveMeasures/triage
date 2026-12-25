@@ -1,7 +1,7 @@
 // The viewer's facts handed to @preventive/report's markdown writer. The set
 // is the on-screen one (bucket, filters, merged groups, sort), described as
 // export-summary.js does, so the file, its header and the dialog agree.
-import { listWorkspaces, state } from '#client/index.js'
+import { state, workspaceById } from '#client/index.js'
 import { downloadBlob } from './dom.js'
 import { activeFilterDescriptions, exportBucketGroups, exportBucketLabel } from './export-summary.js'
 import { activeFilters, applyFilters, applySorting } from './filters.js'
@@ -58,11 +58,6 @@ function stripReportExtension(name) {
   return name.replace(/\.(?:json|md|codex)$/iu, '')
 }
 
-function currentWorkspace() {
-  if (!state.currentWorkspace) return null
-  return listWorkspaces().find((w) => w.id === state.currentWorkspace) ?? null
-}
-
 // The print button's title heuristic.
 function documentTitle(reports, workspace) {
   if (workspace) return workspace.name
@@ -81,7 +76,7 @@ export function reportsToMarkdown({ oneSamplePerGroup = false, shipped = null } 
   const fields = activeFilters()
   const bucket = exportBucketGroups()
   const groups = visibleGroups(bucket, oneSamplePerGroup)
-  const workspace = currentWorkspace()
+  const workspace = workspaceById(state.currentWorkspace)
   // The lens and the layer are named only where they change the document.
   const loaded = reports.flatMap((r) => r.groups ?? [])
   const hasCorrections = loaded.some((g) => g.some(hasSeverityCorrection))
@@ -111,7 +106,7 @@ export function reportsToMarkdown({ oneSamplePerGroup = false, shipped = null } 
 // The print button's heuristic, so a PDF and a markdown of one view share a
 // name; characters no filesystem takes become hyphens.
 export function targetFilename() {
-  const workspace = currentWorkspace()
+  const workspace = workspaceById(state.currentWorkspace)
   const names = state.reports.map((r) => r.fileName)
   let base = ''
   if (workspace) base = workspace.name

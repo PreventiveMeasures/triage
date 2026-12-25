@@ -21,10 +21,10 @@ mock.module('../client/index.js', { namedExports: {
 } })
 // The browser loads an emitted managed chunk beside view.js. Route that lazy
 // import to its real bundle APIs, keeping the navigation proxy under test.
-const proxyUrl = new URL('../ui/view/client-managed.js', import.meta.url).href
+const entryUrl = new URL('../ui/view/lazy-entry.js', import.meta.url).href
 const bundleDataUrl = new URL('../ui/managed/bundle-data.js', import.meta.url).href
 registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(specifier === './client-managed.js' && context.parentURL === proxyUrl ? bundleDataUrl : specifier, context)
+  return nextResolve(specifier === './client-managed.js' && context.parentURL === entryUrl ? bundleDataUrl : specifier, context)
 } })
 mock.module('../ui/view/render.js', { namedExports: { render() {} } })
 mock.module('../ui/view/toast.js', { namedExports: { showToast() {} } })

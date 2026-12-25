@@ -5,6 +5,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { isHttpUrl } from '../format.js'
 import { AppDialog, openAppDialog, rejectStacked } from './app-dialog.js'
 import severityCSS from './dialog-severity.css'
+import findingCSS from './dialog-finding.css'
 import conflictCSS from './dialog-conflict.css'
 import { findingLocation, severityBadge } from './shared.js'
 
@@ -56,7 +57,7 @@ const DEFAULT_LABELS = {
 }
 
 class TriageConflictDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(conflictCSS)]
+  static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(findingCSS), unsafeCSS(conflictCSS)]
 
   // No initial focus of ours: showModal's lands on the first bulk button (the
   // base's would take the first radio).

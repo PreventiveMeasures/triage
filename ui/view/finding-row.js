@@ -2,10 +2,12 @@
 // viewport: thousands of rows built up front made a mode switch take seconds.
 import { unsafeCSS } from 'lit'
 import { StateElement, html } from '@rray/frontend/state-element'
+import { emit } from './emit.js'
 import { installShadowTooltipListener } from './tooltip.js'
 import { NearViewport } from './lazy-render.js'
 import { groupKey } from './group.js'
 import { ROW_HOST_CLASSES, tableRowClasses, tableRowInnerTemplate } from './render-finding.js'
+import severityCSS from '../styles/severity.css'
 import rowCSS from './finding-row.css'
 import marksCSS from './finding-marks.css'
 import tabsCSS from './finding-tabs.css'
@@ -22,7 +24,7 @@ class FindingRow extends NearViewport(StateElement) {
     selected: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
 
   lazy = true
 
@@ -70,7 +72,7 @@ class FindingRow extends NearViewport(StateElement) {
   _onClick = (e) => {
     if (e.composedPath().some((el) => el?.matches?.('a, button, label'))) return
     if (!this.dataset.gid) return
-    this.dispatchEvent(new CustomEvent('row-select', { detail: { gid: this.dataset.gid }, bubbles: true, composed: true }))
+    emit(this, 'row-select', { gid: this.dataset.gid })
   }
 }
 

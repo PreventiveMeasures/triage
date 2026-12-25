@@ -2,6 +2,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { requestGithubIssue } from '../../../client/managed/issues.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { createIssueDraft, editIssueDraft, toggleIssueDraftSection } from '../issue-draft.js'
+import { toggled } from '../toggled.js'
 import quoteCSS from '../../styles/md-quote.css'
 import styles from './managed-issue-dialog.css'
 
@@ -48,12 +49,7 @@ class ManagedIssueDialog extends AppDialog {
   // The proposed labels left checked; those unchecked are kept by name, so a
   // check's labels after it (once authorized, say) keep the reader's choice.
   chosenLabels() { return (this.prepared?.labels ?? []).filter(label => !this.uncheckedLabels.has(label)) }
-  toggleLabel(label, checked) {
-    const unchecked = new Set(this.uncheckedLabels)
-    if (checked) unchecked.delete(label)
-    else unchecked.add(label)
-    this.uncheckedLabels = unchecked
-  }
+  toggleLabel(label, checked) { this.uncheckedLabels = toggled(this.uncheckedLabels, label, !checked) }
   current() {
     return !this._settled && this.isCurrent()
   }

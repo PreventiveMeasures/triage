@@ -5,6 +5,7 @@ import { parseBundleMetadata } from '../../common/bundle-metadata.js'
 import { selectBundle, takeHandedOffBundle } from './bundle-load.js'
 import { bundleComparisonCandidates } from './bundle-comparison-candidates.js'
 import { cleanupGraph2 } from './graph/state.js'
+import { showOpenedView } from './open-view.js'
 import { render } from './render.js'
 import { showToast } from './toast.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
@@ -30,13 +31,7 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
       ? bundleComparisonCandidates(entries, entry.integrity).find(bundle => bundle.managedId === compareId) : null
     if (compared) state.bundleCompare = { bundle: entry.integrity, target: compared.integrity, mode: compareModeOf(compareMode) }
     state.bundleDetails = handed ?? kept
-    state.currentManagedTeam = teamId
-    state.currentManagedReport = null
-    state.reports = []
-    document.body.classList.remove('report-fullscreen')
-    render({ animate: false })
-    renderSidebar()
-    document.querySelector('#main-content')?.scrollTo({ top: 0 })
+    showOpenedView(renderSidebar, teamId)
   } catch (err) {
     if (isCurrent() && err.name !== 'AbortError') showToast(`Couldn't open bundle: ${err.message}`, { kind: 'error' })
     return false
@@ -80,7 +75,7 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
         : indexed
       details.managedId = id
       state.bundleDetails = details
-      render({ animate: false })
+      render()
     }
     return isCurrent() && generation === currentViewGeneration() && state.bundleDetails?.managedId === id && state.selectedBundle === entry.integrity
   } catch (err) { return failed(err, true) }

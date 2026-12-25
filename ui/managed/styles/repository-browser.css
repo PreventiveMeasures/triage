@@ -30,7 +30,7 @@ button:disabled, input:disabled { opacity: .5; }
   border: 1px solid var(--border); border-radius: var(--ui-radius, 5px); background: var(--bg); color: var(--text); font-size: .75rem;
 }
 .file-tile > span:not(.arrow) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.file-tile input { width: .85rem; height: .85rem; margin: 0; accent-color: var(--accent); flex: none; }
+.file-tile input { width: .85rem; height: .85rem; margin: 0; flex: none; }
 .file-tile:hover, .file-tile:focus-within { border-color: var(--accent); }
 .file-tile.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 .directory { color: var(--muted); }

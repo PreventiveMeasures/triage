@@ -4,7 +4,6 @@ import { openAdminPage } from './navigation.js'
 import { jsonEndpoint } from './admin-api.js'
 import { uploadFiles } from './file-uploads.js'
 import commonStyles from './styles/common.css'
-import reportsStyles from './styles/reports.css'
 import linksStyles from './styles/links.css'
 
 const request = jsonEndpoint('/api/admin/deduplication', {
@@ -17,7 +16,7 @@ const FAMILIES = ['deduplication', 'reports', 'teams']
 class ManagedAdminDeduplication extends ManagedPage {
   static view = 'manage-deduplication'
   static properties = { _busy: { state: true } }
-  static styles = [unsafeCSS(commonStyles), unsafeCSS(reportsStyles), unsafeCSS(linksStyles)]
+  static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles)]
   static collection = ['deduplication', 'deduplication reports', signal => request('', { signal })]
 
   constructor() {

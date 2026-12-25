@@ -4,9 +4,7 @@
 .package-suggestions > div { flex: 1; min-width: 0; }
 .package-suggestions p { margin: 0 0 .4rem; }
 .package-suggestions .suggestions-note { margin: .4rem 0 0; }
-.package-suggestions ul {
-  display: flex; flex-wrap: wrap; gap: .4rem .8rem; padding: 0; margin: 0; list-style: none; max-height: 6rem; overflow: auto;
-}
+.package-suggestions ul { display: flex; flex-wrap: wrap; gap: .4rem .8rem; max-height: 6rem; overflow: auto; }
 .package-suggestions li { min-width: 0; max-width: 100%; }
 .package-suggestions li code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .package-suggestions .btn { flex: none; font-size: .72rem; }
@@ -17,18 +15,10 @@
 .btn.clear-selection { min-height: 1.65rem; padding: .2rem .5rem; font-size: .72rem; }
 h2 { margin: 0; font-size: .8rem; font-weight: 500; }
 h2 span { color: var(--muted); margin-left: .4rem; }
-.entry-points ul {
-  padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; max-height: 7rem; overflow: auto; margin: .6rem 0 0;
-}
+.entry-points ul { display: flex; flex-wrap: wrap; gap: .4rem; max-height: 7rem; overflow: auto; margin-top: .6rem; }
 .entry-points li {
   display: flex; align-items: center; gap: .4rem; min-width: 0; max-width: 100%; padding: .2rem .4rem;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 4px); background: var(--bg); font-size: .72rem;
 }
 .entry-points li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.entry-points li button {
-  display: grid; place-items: center; flex: none; width: 1.3rem; height: 1.3rem; padding: 0;
-  border: 0; border-radius: var(--ui-radius, 3px); background: transparent; color: var(--muted); cursor: default;
-}
-.entry-points li button svg { width: 1rem; height: 1rem; }
-.entry-points li button:hover { color: var(--critical); background: color-mix(in srgb, var(--critical) 12%, transparent); }
-.entry-points li button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.chip-remove:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }

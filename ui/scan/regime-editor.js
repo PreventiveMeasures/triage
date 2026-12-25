@@ -1,10 +1,11 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { emit } from '../view/emit.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import { effortName, modelName } from '../view/scan-models.js'
-import { REGIME_MODES, duplicateRegimes, normalizeAppModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
+import { REGIME_MODES, duplicateRegimes, normalizeModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
 
 export class RegimeEditor extends LitElement {
   static properties = {
@@ -43,13 +44,11 @@ export class RegimeEditor extends LitElement {
     if (!this._loading) this._syncAppModel()
     const ready = !this._loading && !this._error && this._resolvedAppModel != null && value.length > 0 && !duplicateRegimes(value).includes(true)
     this._lastEmitted = value
-    this.dispatchEvent(new CustomEvent('regimes-change', {
-      detail: { value, ready, appModel: this._resolvedAppModel ?? this.appModel, appModelAutomatic: this.appModelAutomatic }, bubbles: true, composed: true,
-    }))
+    emit(this, 'regimes-change', { value, ready, appModel: this._resolvedAppModel ?? this.appModel, appModelAutomatic: this.appModelAutomatic })
   }
   _syncAppModel() {
     const shared = sharedRegimeModel(this._rows)
-    const selection = normalizeAppModel((this.appModelAutomatic ? shared : null) ?? this.appModel ?? this._rows[0], this._catalogue)
+    const selection = normalizeModel((this.appModelAutomatic ? shared : null) ?? this.appModel ?? this._rows[0], this._catalogue)
     if (this.appModel?.model !== selection?.model || this.appModel?.effort !== selection?.effort) this.appModel = selection
     this._resolvedAppModel = this.appModel
     const agree = !!shared && shared.model === selection?.model && shared.effort === selection?.effort

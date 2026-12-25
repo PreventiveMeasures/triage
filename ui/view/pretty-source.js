@@ -10,8 +10,9 @@ import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize, runRangeList } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
-import { renameDiffable } from './rename-diff.js'
-import { aborted, evict, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
+import { keep } from './kept-entries.js'
+import { fileHash, renameDiffable } from './rename-diff.js'
+import { aborted, droppedAborted, evict, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 // The pretty-print toggles' icon, for the Code tab's bar and Compare's.
@@ -77,8 +78,7 @@ const comparisons = new Map()
 const viewerFiles = new WeakMap()
 
 function viewerFile(details, kind, path, content) {
-  let files = viewerFiles.get(details)
-  if (!files) viewerFiles.set(details, files = new Map())
+  const files = keep(viewerFiles, details, () => new Map())
   let file = files.get(path)
   if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), copies: new Map(), folds: null })
   return file
@@ -89,14 +89,13 @@ function viewerFile(details, kind, path, content) {
 function viewerCopy(details, kind, path, content, layout = kind.layouts ? state.bundleSourcePretty : 'listed') {
   const file = viewerFile(details, kind, path, content)
   if (!file.printable) return null
-  if (!file.copies.has(layout)) {
+  return keep(file.copies, layout, () => {
     try {
-      file.copies.set(layout, { status: 'ready', text: kind.copy(content, layout) })
+      return { status: 'ready', text: kind.copy(content, layout) }
     } catch (err) {
-      file.copies.set(layout, { status: 'error', message: err?.message ?? String(err), retry: false })
+      return { status: 'error', message: err?.message ?? String(err), retry: false }
     }
-  }
-  return file.copies.get(layout)
+  })
 }
 
 // A JSON file's copies' texts, `[indented, folded]`; null where it isn't JSON, or either can't be made.
@@ -129,17 +128,14 @@ export function prettyPrintable(details, entry, path, content) {
   const kind = viewerKind(path)
   if (kind) return viewerFile(details, kind, path, content).printable
   if (!(entry?.managedId || entry?.npm)) return false
-  let files = formattable.get(details)
-  if (!files) formattable.set(details, files = new Map())
-  if (!files.has(path)) files.set(path, needsPrettyPrint(path, content, () => npmFileReadabilityRead(details, path, content)))
-  return files.get(path)
+  return keep(keep(formattable, details, () => new Map()), path, () => needsPrettyPrint(path, content, () => npmFileReadabilityRead(details, path, content)))
 }
 
 // Copies asked for in the task now running and the last one that asked, kept past
 // KEPT_COPIES with those still coming, so a view showing more never drops and re-asks one.
 let asking = false, wanted = new Set(), wantedBefore = new Set()
 
-function keep(key, copy) {
+function keepCopy(key, copy) {
   copies.delete(key)
   copies.set(key, copy)
   if (!asking) {
@@ -211,10 +207,7 @@ async function loadVersion(key, version, details, { npm }) {
     })
     rest = { status: 'error', message: UNLISTED, retry: false }
   } catch (err) {
-    if (aborted(err)) {
-      if (versions.get(key) === version) versions.delete(key)
-      return
-    }
+    if (droppedAborted(err, versions, key, version)) return
     rest = failureOf(err)
   }
   version.rest = rest
@@ -254,7 +247,7 @@ function fileCopy(details, path, content, notify, entry = details) {
   const key = copyKey(details, path)
   const asked = copies.get(key)
   const copy = asked ?? { status: 'loading' }
-  keep(key, copy)
+  keepCopy(key, copy)
   if (copy.status === 'loading' || copy.retry) notifiers.set(key, notify)
   if (!asked) load(key, copy, entry, path, content, details.fileHashes?.get(path))
   return copy
@@ -272,7 +265,7 @@ async function loadComparison(key, comparison, base, other) {
       if (typeof text !== 'string' && retryable(status)) return
       const details = Object.hasOwn(sides, side) ? sides[side] : null
       const file = details && bundleFilesAsMap(details).get(path)
-      const own = typeof text === 'string' && typeof file === 'string' && source === (details.fileHashes?.get(path) ?? await computeFileHash(file))
+      const own = typeof text === 'string' && typeof file === 'string' && source === await fileHash(details, path, file)
       comparison.copies.set(`${side}\0${path}`, await received(own, told))
       settled++
       tell(comparison.notify)
@@ -280,10 +273,7 @@ async function loadComparison(key, comparison, base, other) {
     await (base.npm ? fetchPrettyNpmChanges(base.npm.name, base.npm.version, other.npm.version, line)
       : fetchPrettyBundleChanges(base.managedId, other.managedId, line))
   } catch (err) {
-    if (aborted(err)) {
-      if (comparisons.get(key) === comparison) comparisons.delete(key)
-      return
-    }
+    if (droppedAborted(err, comparisons, key, comparison)) return
     rest = failureOf(err)
   }
   Object.assign(comparison, { ended: true, rest })

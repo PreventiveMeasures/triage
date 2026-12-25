@@ -1,8 +1,8 @@
 // The legacy view hosts redirect to triage.space: silently with no local data, else through
-// a modal to migrate or keep editing while they export. Light DOM, so styles/dialogs.css
-// `.origin-migration-dialog` applies.
-import { LitElement, html } from 'lit'
+// a modal to migrate or keep editing while they export.
 import { hasAnyBundles, listFiles, listWorkspaces } from '#client/index.js'
+import { openOriginMigrationDialog } from './lazy-dialogs.js'
+import { showToast } from './toast.js'
 
 const TARGET_URL = 'https://triage.space/'
 
@@ -47,110 +47,6 @@ async function hasLocalData() {
   try { return await hasAnyBundles() } catch { return true }
 }
 
-class OriginMigrationDialog extends LitElement {
-  static properties = {
-    supportsSync: { attribute: false },
-  }
-
-  createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.supportsSync = false
-  }
-
-  firstUpdated() {
-    this.querySelector('dialog')?.showModal()
-    // A stray Enter mustn't navigate away from the user's data.
-    this.querySelector('button.om-stay')?.focus()
-  }
-
-  _finish(result) {
-    if (this._settled) return
-    this._settled = true
-    this.querySelector('dialog')?.close()
-    this.dispatchEvent(new CustomEvent('resolve', { detail: result }))
-  }
-
-  // Also the dialog's `close` (Esc, backdrop).
-  _onStay = () => this._finish(false)
-  _onMigrate = () => this._finish(true)
-
-  render() {
-    // A new-tab link, so the new page opens without losing current edits.
-    const target = () => html`<a class="om-link" href=${TARGET_URL} target="_blank" rel="noopener noreferrer">${TARGET_URL}</a>`
-    return html`<dialog class="origin-migration-dialog" @close=${this._onStay}>
-      <header class="om-head">
-        <h3>This deepview build has moved</h3>
-        <p>
-          <code>${location.host}${location.pathname}</code> has moved to ${target()}.
-        </p>
-      </header>
-
-      <section class="om-body">
-        <p>
-          Workspaces and reports don't migrate automatically — they live in this origin's
-          browser storage (OPFS where available, localStorage as a fallback) and have to
-          be re-imported on ${target()}.
-        </p>
-        ${this.supportsSync
-          ? html`
-            <p>
-              For each workspace, use the <strong>Export workspace</strong> button in the
-              sidebar to download a <code>.gz</code> bundle (workspace + its reports + its
-              triage), then drop that file on ${target()}. Workspaces that had sync
-              configured will pick their triage state back up from the sync server once
-              you re-import them with the same key.
-            </p>
-            <p>
-              For triage attached to loose reports (or as a top-up after re-importing
-              workspaces), call <code>DeepView.export()</code> in the browser console —
-              that downloads just the triage entries plus saved repo URLs, no reports
-              or workspaces.
-            </p>
-          `
-          : html`
-            <p>
-              This build has no sync layer. For each workspace, use the
-              <strong>Export workspace</strong> button in the sidebar to download a
-              <code>.gz</code> bundle (workspace + its reports + its triage), then drop
-              that file on ${target()}.
-            </p>
-            <p>
-              For triage attached to loose reports, call <code>DeepView.export()</code>
-              in the browser console — that downloads just the triage entries plus saved
-              repo URLs, no reports or workspaces. Reports themselves need to be
-              re-dropped from their original JSON on the new origin.
-            </p>
-          `}
-      </section>
-
-      <footer class="om-actions">
-        <button type="button" class="om-stay" @click=${this._onStay}>
-          Keep editing on ${location.host}
-        </button>
-        <button type="button" class="primary om-go" @click=${this._onMigrate}>
-          Switch to triage.space
-        </button>
-      </footer>
-    </dialog>`
-  }
-}
-
-customElements.define('origin-migration-dialog', OriginMigrationDialog)
-
-function openMigrationDialog(host) {
-  return new Promise((resolve) => {
-    const el = document.createElement('origin-migration-dialog')
-    el.supportsSync = host.supportsSync
-    el.addEventListener('resolve', (e) => {
-      el.remove()
-      resolve(Boolean(e.detail))
-    })
-    document.body.append(el)
-  })
-}
-
 export async function runLegacyOriginCheck() {
   const host = matchedHost()
   if (!host) return false
@@ -158,7 +54,16 @@ export async function runLegacyOriginCheck() {
     location.replace(TARGET_URL)
     return true
   }
-  if (!(await openMigrationDialog(host))) return false
+  try {
+    const { confirmed } = await openOriginMigrationDialog({ target: TARGET_URL, supportsSync: host.supportsSync })
+    if (!confirmed) return false
+  } catch (err) {
+    // The dialog didn't load: leaving unasked would strand the data, so boot on
+    // here. The next load asks again.
+    console.warn('origin migration:', err)
+    showToast(`This deepview build has moved to ${TARGET_URL}`)
+    return false
+  }
   location.assign(TARGET_URL)
   return true
 }

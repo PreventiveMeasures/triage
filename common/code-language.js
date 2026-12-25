@@ -60,6 +60,14 @@ function objectText(content) {
   return start < end && content[start] === '{' && content[end] === '}'
 }
 
+// A path's extension, lowercased; '' for a name with no dot past its first
+// character.
+export function extensionOf(path) {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
 // `content`, where the caller has it, settles what the name alone cannot: a
 // `.map` file is a source map, JSON, when its text is an object.
 export function langForPath(path, format, content) {
@@ -70,9 +78,7 @@ export function langForPath(path, format, content) {
   const basename = path.slice(path.lastIndexOf('/') + 1)
   const named = NAME_TO_LANG[basename.toLowerCase()]
   if (named) return named
-  const dot = basename.lastIndexOf('.')
-  if (dot <= 0) return null
-  const ext = basename.slice(dot + 1).toLowerCase()
+  const ext = extensionOf(path)
   if (ext === 'map') return objectText(content) ? 'json' : null
   return EXT_TO_LANG[ext] ?? null
 }
