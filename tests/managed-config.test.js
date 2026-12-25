@@ -86,6 +86,15 @@ test('upstream keeps its records on disk at its default location, but nowhere on
   assert.equal(loadManagedConfig().upstreamCacheDir, null)
 })
 
+test('the deployment has a name on Vercel alone, where it exposes one', t => {
+  useEnv(t, { VERCEL_DEPLOYMENT_ID: 'dpl_1' })
+  assert.equal(loadManagedConfig().deploymentId, null)
+  Object.assign(process.env, { VERCEL: '1', DATABASE_URL: 'postgres://fixture', BLOB_READ_WRITE_TOKEN: 'fixture' })
+  assert.equal(loadManagedConfig().deploymentId, 'dpl_1')
+  delete process.env.VERCEL_DEPLOYMENT_ID
+  assert.equal(loadManagedConfig().deploymentId, null)
+})
+
 test('managed storage encryption is opt-in and validates its key before opening storage', t => {
   useEnv(t, {})
   assert.equal(loadManagedConfig().storageEncryptionKey, null)

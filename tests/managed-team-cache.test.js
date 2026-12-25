@@ -189,8 +189,9 @@ test('oversized visibility stays usable for annotation and source authorization 
   assert.equal(h.reads, 1)
   assert.deepEqual([...await h.ids('large')], ['finding'])
   assert.equal(h.reads, 2, 'an oversized workspace is served without caching its visibility')
-  await h.load('large') // That build ends, still shared while its bodies are encoded.
-  assert.equal(h.reads, 2)
+  await h.load('large')
+  assert.equal(h.reads, 2, 'the whole reports kept from the first build are still held')
+  for (let i = 0; i < 10; i++) await setImmediate() // That build is shared till its bodies are encoded.
   const paths = await h.paths('large')
   assert.equal(paths.size, 250_000)
   assert.ok(paths.has('src/249999.js'))

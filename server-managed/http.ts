@@ -81,6 +81,8 @@ import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, runView
 import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
+import { shareTeamWorkspaces } from './team-workspace-cache.ts'
+import type { TeamWorkspaceStorage } from './team-workspace-storage.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
 import { lookupFixes, storedFixUrls, workspaceFixUrls } from './github-pulls.ts'
 import { countedTeams, keptProgress, keptProgressFor, teamProgress } from './team-progress.ts'
@@ -379,6 +381,8 @@ export interface ManagedHttpDeps {
   // Where the code viewer keeps the default branch's head's directories
   // (repository-code.ts repositoryCodeKept).
   repositoryCodeStorage?: CacheStorage
+  // Where a deployment's instances share the team workspaces they build.
+  teamWorkspaceStorage?: TeamWorkspaceStorage
   uploadStore?: BlobStore
   originGate: OriginGate
   isShuttingDown: () => boolean
@@ -5684,6 +5688,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
   const repositoryDiscovery = new RepositoryDiscovery(config)
   // Tracked so the database outlives them, and on serverless they outlive the answer.
   ownKeptPrunes(db, prune => { trackBehind(deps, prune) })
+  if (deps.teamWorkspaceStorage) shareTeamWorkspaces(db, deps.teamWorkspaceStorage, write => { trackBehind(deps, write) })
   // Persisted so a fresh instance can still ask If-None-Match (github-requests.ts).
   const tags = githubTagStore<TaggedRead>(db, config.debug)
   keepTaggedReadsIn({ read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) })
