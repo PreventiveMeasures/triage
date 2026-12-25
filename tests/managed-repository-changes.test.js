@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { CHANGES_ASKED, FILES_PAGE, MAX_FILES, MAX_TREE_FILES, changesAsked, changesWithin, commitChanges, directoryFiles, repositoryChanges, repositoryTree }
+import { CHANGES_ASKED, FILES_PAGE, MAX_FILES, MAX_TREE_FILES, changesAsked, changesWithin, commitChanges, directoryFiles, repositoryChanges, repositoryTree, scopeFiles }
   from '../server-managed/repository-changes.ts'
 import { createSession } from '../server-managed/session.ts'
 
@@ -182,6 +182,33 @@ test('a directory of a commit whose whole tree is cut short is read itself, kept
   asked.length = 0
   assert.deepEqual(await directoryFiles('org/repo', null, b, 'x/y', store), { files: ['x/y/a.js'], sizes: [3], cut: false })
   assert.deepEqual(asked, ['b:1'])
+})
+
+test('what a scan of a directory reads of a commit whose whole tree is cut: its files and those directly above it, read a level at a time', async t => {
+  const kept = new Map()
+  const store = { read: sha => Promise.resolve(kept.get(sha) ?? null), write: (sha, tree) => { kept.set(sha, tree); return Promise.resolve() } }
+  const [x, y, z] = ['5', '6', '7'].map(digit => digit.repeat(40))
+  // The root's own stasis.config.json sorts past the files kept, as do all of x's.
+  const trees = {
+    [`${a}:1`]: { tree: [...Array.from({ length: MAX_TREE_FILES }, (_, at) => ({ path: `f${at}`, type: 'blob', size: 1 })),
+      { path: 'stasis.config.json', type: 'blob', size: 2 }, { path: 'x/stasis.config.json', type: 'blob', size: 3 }], truncated: false },
+    [`${a}:`]: { tree: [{ path: 'stasis.config.json', type: 'blob', size: 2 }, { path: 'x', type: 'tree', sha: x }], truncated: false },
+    [`${x}:`]: { tree: [{ path: 'stasis.config.json', type: 'blob', size: 3 }, { path: 'y', type: 'tree', sha: y }, { path: 'z', type: 'tree', sha: z }], truncated: false },
+    [`${y}:1`]: { tree: [{ path: 'lib/stasis.config.json', type: 'blob', size: 4 }], truncated: false },
+  }
+  const asked = []
+  t.mock.method(globalThis, 'fetch', input => {
+    const url = new URL(typeof input === 'string' ? input : input.url)
+    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
+    asked.push(`${key.slice(0, 1)}${key.slice(40)}`)
+    return Promise.resolve(trees[key] ? Response.json(trees[key]) : Response.json({ message: 'Not Found' }, { status: 404 }))
+  })
+  assert.deepEqual(await scopeFiles('org/repo', null, a, 'x/y', store),
+    { files: ['stasis.config.json', 'x/stasis.config.json', 'x/y/lib/stasis.config.json'], sizes: [2, 3, 4], cut: false })
+  assert.deepEqual(asked, ['a:1', 'a:', '5:', '6:1'], 'the whole, then a level at a time down to it, then it whole')
+  // A directory the commit has none at answers those above it and the whole's within it.
+  assert.deepEqual((await scopeFiles('org/repo', null, a, 'x/nowhere', store)).files, ['stasis.config.json', 'x/stasis.config.json'])
+  assert.equal((await scopeFiles('org/repo', null, a, '', store)).cut, true, 'the whole repository answers its whole tree')
 })
 
 test('a tree GitHub lists cut short, as a large repository\'s, is read a tree at a time: each tree\'s own entries, and each tree in it whole', async t => {

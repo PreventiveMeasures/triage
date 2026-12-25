@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
+import { MAX_TREE_FILES } from '../server-managed/repository-changes.ts'
 import { createSession } from '../server-managed/session.ts'
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
@@ -14,18 +15,21 @@ const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchR
 const FILES = ['stasis.config.json', 'src/allowed/stasis.config.json', 'src/allowed/lib/stasis.config.json', 'src/other/stasis.config.json',
   'src/allowed/node_modules/dep/stasis.config.json', 'src/allowed/index.js']
 
-// GitHub, its default branch at `head` holding `files`; `asked` the trees listed. `gone` refuses the repository.
-function github(t, files = FILES) {
+// GitHub, its default branch at `head` holding `files`, each tree in `levels` listing its own entries;
+// `asked` the trees listed. `gone` refuses the repository.
+function github(t, files = FILES, levels = {}) {
   const asked = []
   t.mock.method(globalThis, 'fetch', (input, options = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url)
     if (url.pathname === '/repos/org/repo') {
       return Promise.resolve(asked.gone ? Response.json({ message: 'Not Found' }, { status: 404 }) : Response.json(publicMetadata))
     }
-    if (url.pathname === `/repos/org/repo/git/trees/${head}`) {
+    const tree = url.pathname.match(/^\/repos\/org\/repo\/git\/trees\/(\w+)$/u)?.[1]
+    if (tree === head && url.searchParams.has('recursive')) {
       asked.push(url.pathname)
       return Promise.resolve(Response.json({ tree: files.map(path => ({ path, type: 'blob', size: 10 })), truncated: false }))
     }
+    if (levels[tree]) return Promise.resolve(Response.json({ tree: levels[tree], truncated: false }))
     if (url.pathname !== '/graphql') return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
     const { query } = JSON.parse(options.body)
     if (query.includes('pushedAt')) return Promise.resolve(Response.json({ data: stamped }))
@@ -94,4 +98,17 @@ test('the catalog comes with those its reader was told, forgotten once GitHub re
   asked.gone = true
   assert.equal((await request({ repoId: '1', path: 'src/allowed', fresh: 'true' })).status, 404)
   assert.equal((await request.repos())[0].stasisConfigs, undefined)
+})
+
+test('of a repository too large for its whole tree to be answered, those its cut listing leaves out are read', async t => {
+  const request = await fixture(t)
+  const [src, allowed] = ['5', '6'].map(digit => digit.repeat(40))
+  // Past the root's files kept, every config is left out of the whole.
+  github(t, [...Array.from({ length: MAX_TREE_FILES }, (_, at) => `f${at}`), ...FILES], {
+    [head]: [{ path: 'stasis.config.json', type: 'blob' }, { path: 'src', type: 'tree', sha: src }],
+    [src]: [{ path: 'allowed', type: 'tree', sha: allowed }, { path: 'other', type: 'tree', sha: '7'.repeat(40) }],
+    [allowed]: [{ path: 'stasis.config.json', type: 'blob' }, { path: 'lib/stasis.config.json', type: 'blob' }],
+  })
+  assert.deepEqual((await request({ repoId: '1', path: 'src/allowed' })).body.configs,
+    ['src/allowed/lib/stasis.config.json', 'src/allowed/stasis.config.json', 'stasis.config.json'])
 })

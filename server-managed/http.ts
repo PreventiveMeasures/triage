@@ -107,7 +107,7 @@ import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersi
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
-import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree } from './repository-changes.ts'
+import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree, scopeFiles } from './repository-changes.ts'
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
@@ -1854,7 +1854,7 @@ async function handleRepositoryStasisConfigs(res: ServerResponse, deps: ManagedH
     const read = await keptAnswer(deps, `${repoId}\0stasis-configs\0${STASIS_CONFIGS_READ}\0${path}`, async () => {
       // Current, not kept: rereading after a push must not list the previous head's files.
       const head = (await defaultTip(deps, repoId, fullName, token, true)).sha
-      const tree = head ? await repositoryTree(fullName, token, head, commitTreeKept(deps, repoId)) : null
+      const tree = head ? await scopeFiles(fullName, token, head, path, commitTreeKept(deps, repoId)) : null
       return { configs: (tree?.files ?? []).filter(file => isStasisConfig(file) && lockfileOf(file, path ? [path] : undefined)) }
     }, undefined, fresh, stampOf(deps, repoId, fullName, token))
     return { path, kept: read.kept, at: read.at, configs: read.value.configs }
