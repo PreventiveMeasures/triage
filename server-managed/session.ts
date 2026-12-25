@@ -67,27 +67,19 @@ export async function createSession(
 }
 
 // Only a request's first session read records presence (last_seen_at); later
-// ones only read. The router gate's read is handed, once, to the next read that
-// asks for it (`handed`), unless another read came between.
+// ones only read.
 type SessionRead = { session: ManagedSession; user: StoredUser }
-const requests = new AsyncLocalStorage<{ seen: boolean; handed: { cookieHeader: string | undefined; read: SessionRead } | null }>()
+const requests = new AsyncLocalStorage<{ seen: boolean }>()
 export function runRequestPresence<T>(work: () => T): T {
-  return requests.run({ seen: false, handed: null }, work)
-}
-export function handOverSession(cookieHeader: string | undefined, read: SessionRead): void {
-  const request = requests.getStore()
-  if (request) request.handed = { cookieHeader, read }
+  return requests.run({ seen: false }, work)
 }
 
 // A view cookie resolves only to that admin's view as another user: an ended
 // view never falls back to the admin's own session. `own` skips the view.
 export async function readSession(
-  config: ManagedConfig, db: ManagedDb, cookieHeader: string | undefined, now: number, { own = false, handed = false } = {},
+  config: ManagedConfig, db: ManagedDb, cookieHeader: string | undefined, now: number, { own = false } = {},
 ): Promise<SessionRead | null> {
   const request = requests.getStore()
-  const given = request?.handed
-  if (request) request.handed = null
-  if (handed && !own && given && given.cookieHeader === cookieHeader) return given.read
   const ids = sessionIds(config, cookieHeader, { own })
   if (!ids) return null
   const seen = request?.seen === true
