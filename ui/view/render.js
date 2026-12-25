@@ -1181,10 +1181,7 @@ function renderBundleGraph(details) {
   if (!prep) return
   setCurrentBundleGraphPrep(prep)
   const options = {
-    // Every file always shows, so no "All files" toggle.
-    hideAllFiles: true,
     triageCounts: countBundleTriageBuckets(state.bundleDetails, new Set(prep.strippedToOrig.values())),
-    triageStates: ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'],
     // Per-file graph or one node per package, offered from 3 packages up.
     showPackagesView: prep.canPackagesView,
     showBundleLayouts: true,
@@ -1534,7 +1531,6 @@ function renderImpl() {
     attachGraphLayout(document.querySelector('#findings-graph-slot'), g2DataForBody, {
       extraTopRow: html`<view-mode-buttons modes="kanban,focus,table,list,grouped,graph"></view-mode-buttons>`,
       triageCounts,
-      triageStates: ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'],
     }, refreshGraph2Sidebar, refreshGraph2TopPkgs)
   }
 

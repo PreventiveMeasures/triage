@@ -86,7 +86,7 @@ class LockfileGraph extends LitElement {
     if (attachment !== this._attachment || !this.isConnected) return
     // The module loaded, the mount completes in this task: nothing else
     // mounts meanwhile, so the graph state it leaves is this graph's.
-    const options = { showBundleLayouts: true, layouts: LOCKFILE_LAYOUTS, hideAllFiles: true }
+    const options = { showBundleLayouts: true, layouts: LOCKFILE_LAYOUTS }
     await attachGraphLayout(slot, this._prep, options, () => this._refreshSidebar(), () => this._refreshTopPkgs())
     this._graphState = graph2.graphState
   }

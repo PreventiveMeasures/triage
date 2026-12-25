@@ -1,4 +1,4 @@
-import { buildPackageGraph } from './data.js'
+import { addAppImports, buildPackageGraph } from './data.js'
 import { cycleImportsOf } from './cycle-imports.js'
 import { MAX_FILE_EDGES, MAX_PACKAGE_EDGES, crowdedPackages } from './crowded-packages.js'
 
@@ -43,15 +43,7 @@ export function packageNetwork(graph) {
   if (cache.has(graph)) return cache.get(graph)
   let pg = buildPackageGraph(graph)
   pg.cycleImportsOf = cycleImportsOf(graph, node => node.pkg)
-  if (graph.layerRoots?.appImports?.length > 0) {
-    if (!pg.byPkg.has('__own__')) {
-      const node = { file: '__own__', pkg: '__own__', label: 'own source', fileCount: 0, size: null, totalIssues: 0, deg: 0, x: 0, y: 0 }
-      pg.nodes.push(node); pg.byPkg.set(node.pkg, node)
-    }
-    const withApp = links => [...new Set([...(links ?? []), ...graph.layerRoots.appImports])].filter(id => id !== '__own__' && pg.byPkg.has(id))
-    pg.importsOf.set('__own__', withApp(pg.importsOf.get('__own__')))
-    pg.cycleImportsOf.set('__own__', new Set(withApp(pg.cycleImportsOf.get('__own__'))))
-  }
+  addAppImports(pg, graph, 'own source')
   pg = withoutCrowded(pg, MAX_PACKAGE_EDGES, pkg => pkg)
   pg.byPkg = pg.nodeByFile
   pg.importedBy = new Map(pg.nodes.map((n) => [n.pkg, []]))

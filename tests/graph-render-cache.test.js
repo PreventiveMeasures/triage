@@ -25,29 +25,28 @@ it('resolves endpoints once without changing node or edge painter order', () => 
 
 it('refreshes geometry, filters, and theme colors without stale cached node state', () => {
   const cache = createRenderCache(fixture())
-  const hidden = new Set(), muted = new Set()
+  const muted = new Set()
   const viewport = { k: 1.4, tx: 20, ty: -15 }
   let colorCalls = 0, dimCalls = 0, palette = 'dark'
-  const options = { viewport, selected: null, visible: (n) => !hidden.has(n.file), dimmed: (n) => { dimCalls++; return muted.has(n.file) },
+  const options = { viewport, selected: null, dimmed: (n) => { dimCalls++; return muted.has(n.file) },
     radius: () => 3.5, color: (pkg) => { colorCalls++; return `${palette}:${pkg}` } }
   updateRenderCache(cache, options)
   assert.equal(colorCalls, 2, 'one color lookup per package, not per node or edge')
-  assert.equal(dimCalls, 4, 'one filter evaluation per visible node')
+  assert.equal(dimCalls, 4, 'one filter evaluation per node')
   for (const entry of cache.nodes) {
     assert.equal(entry.x, entry.node.x * viewport.k + viewport.tx)
     assert.equal(entry.y, entry.node.y * viewport.k + viewport.ty)
     assert.equal(entry.color, `dark:${entry.node.pkg}`)
     assert.equal(entry.dimmed, false)
   }
-  hidden.add('a'); muted.add('b'); palette = 'light'; viewport.k = 5
+  muted.add('b'); palette = 'light'; viewport.k = 5
   updateRenderCache(cache, options)
-  assert.equal(cache.nodes[0].visible, false)
+  assert.equal(cache.nodes[0].dimmed, false)
   assert.equal(cache.nodes[1].dimmed, true)
   assert.equal(cache.nodes[1].color, 'light:app')
   assert.equal(cache.nodes[1].x, -3 * 5 + 20)
-  hidden.clear(); muted.clear()
+  muted.clear()
   updateRenderCache(cache, options)
-  assert.equal(cache.nodes[0].visible, true)
   assert.equal(cache.nodes[0].color, 'light:app')
   assert.equal(cache.nodes[1].dimmed, false)
 })
@@ -55,7 +54,7 @@ it('refreshes geometry, filters, and theme colors without stale cached node stat
 it('matches the original adjacency scan for every selection and clears old neighbors', () => {
   const graph = fixture()
   const cache = createRenderCache(graph)
-  const options = { viewport: { k: 1, tx: 0, ty: 0 }, visible: () => true, dimmed: () => false, radius: () => 3.5, color: () => '#fff' }
+  const options = { viewport: { k: 1, tx: 0, ty: 0 }, dimmed: () => false, radius: () => 3.5, color: () => '#fff' }
   for (const selected of ['a', 'b', 'c', 'd', null, 'a']) {
     updateRenderCache(cache, { ...options, selected })
     for (const node of graph.nodes) {
@@ -68,7 +67,7 @@ it('matches the original adjacency scan for every selection and clears old neigh
 it('reuses node paint data for hover/selection and refreshes it when the paint key changes', () => {
   const cache = createRenderCache(fixture())
   let calls = 0
-  const options = { viewport: { k: 1, tx: 0, ty: 0 }, selected: null, paintKey: 'initial', visible: () => true,
+  const options = { viewport: { k: 1, tx: 0, ty: 0 }, selected: null, paintKey: 'initial',
     dimmed: () => { calls++; return false }, radius: () => 3.5, color: () => '#aabbcc' }
   updateRenderCache(cache, options)
   assert.equal(calls, 4)
@@ -101,7 +100,7 @@ it('evaluates filters per node even for a densely connected selection', () => {
   const graph = { nodes, edges, adj: new Map([['0', edges.map((_, i) => i)]]) }
   const cache = createRenderCache(graph)
   let checks = 0
-  updateRenderCache(cache, { viewport: { k: 1, tx: 0, ty: 0 }, selected: '0', visible: () => true,
+  updateRenderCache(cache, { viewport: { k: 1, tx: 0, ty: 0 }, selected: '0',
     dimmed: () => { checks++; return false }, radius: () => 3.5, color: () => '#fff' })
   assert.equal(checks, count)
   assert.equal(cache.neighbors.size, count)
@@ -109,7 +108,7 @@ it('evaluates filters per node even for a densely connected selection', () => {
 
 it('keeps edge gradients in graph coordinates through pan/zoom and refreshes layout/theme changes', () => {
   const cache = createRenderCache(fixture())
-  const options = { viewport: { k: 1, tx: 0, ty: 0 }, selected: null, visible: () => true, dimmed: () => false, radius: () => 3.5, color: () => '#aabbcc' }
+  const options = { viewport: { k: 1, tx: 0, ty: 0 }, selected: null, dimmed: () => false, radius: () => 3.5, color: () => '#aabbcc' }
   const gradient = (...coordinates) => ({ coordinates, stops: [], addColorStop(...stop) { this.stops.push(stop) } })
   const ctx = { createLinearGradient: gradient, createRadialGradient: gradient }
   updateRenderCache(cache, options)

@@ -99,7 +99,7 @@ describe('lockfileGraphPrep', () => {
 })
 
 describe('a graph of packages alone in the bundle graph viewer', () => {
-  const options = { showBundleLayouts: true, layouts: LOCKFILE_LAYOUTS, hideAllFiles: true }
+  const options = { showBundleLayouts: true, layouts: LOCKFILE_LAYOUTS }
 
   it('offers only the layouts a lockfile can fill, and no altitude switch or Issues', t => {
     keep(t, 'bundleLayout')

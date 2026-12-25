@@ -15,7 +15,7 @@ const graph = {
   nodes: [{ file: 'src/a.js', pkg: '__own__', totalIssues: 1, severitySet: new Set(['high']), colorSet: new Set(['none']) }],
   edges: [], packages: ['__own__'], reasons: [],
 }
-const bundle = { showBundleLayouts: true, hideAllFiles: true }
+const bundle = { showBundleLayouts: true }
 // Each top-level row of the topbar, by its row class.
 const rows = markup => [...markup.matchAll(/<div class="graph2-topbar-row graph2-topbar-row-(\w+)[^"]*">/gu)].map((m, i, all) =>
   [m[1], markup.slice(m.index, all[i + 1]?.index ?? markup.length)])
@@ -62,10 +62,12 @@ test('a bundle Issues switch that does not fit in the first row leads the issue 
   }
 })
 
-test('the findings graph keeps its single toolbar row with issue controls', () => {
-  const markup = renderText(renderTopBar(graph, {}))
-  assert.deepEqual(rows(markup).map(([name]) => name), ['main'])
-  assert.match(markup, /<severity-chips[\s\S]*<triage-filter[\s\S]*<triage-selector[\s\S]*id="g2-fullscreen"/u)
+test('the findings graph leads with its view modes, All files and the status selector, over the other issue controls', () => {
+  const markup = renderText(renderTopBar(graph, { extraTopRow: '<view-mode-buttons>' }))
+  const [extra, main] = rows(markup)
+  assert.deepEqual(rows(markup).map(([name]) => name), ['extra', 'main'])
+  assert.match(extra[1], /<view-mode-buttons>[\s\S]*data-g2-show-all[\s\S]*<triage-selector/u)
+  assert.match(main[1], /<severity-chips[\s\S]*<triage-filter[\s\S]*g2-path-filter-wrap[\s\S]*id="g2-fullscreen"/u)
   assert.doesNotMatch(markup, /data-g2-bundle-issues/u)
 })
 

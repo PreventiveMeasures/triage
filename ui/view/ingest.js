@@ -96,7 +96,6 @@ function resetGraph2() {
   graph2.focusedPkg = null
   graph2.layoutCache = null
   graph2.solo = null
-  graph2.hidden.clear()
   graph2.pathFilter = ''
   cleanupGraph2()
 }

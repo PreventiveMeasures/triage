@@ -3,7 +3,7 @@ import { styleMap } from '../style-map.js'
 import { cleanupGraph2, graph2 } from './state.js'
 import { layoutFilesVogel, layoutSpiral } from './layout.js'
 import { renderSevChips } from './render.js'
-import { buildPackageGraph, graphTerms, packageVersions, withoutPackages } from './data.js'
+import { addAppImports, buildPackageGraph, graphTerms, packageVersions, withoutPackages } from './data.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { pkgRelative } from './file-label.js'
 import { pkgColor } from './utils.js'
@@ -115,10 +115,6 @@ function directed(e, na, nb) {
   return !bidi && e.fromHi ? { a: nb, b: na, bidi } : { a: na, b: nb, bidi }
 }
 
-// Nothing hides nodes: the render cache and picker take an always-true
-// visibility predicate.
-const shown = () => true
-
 // `refreshSidebar` rebuilds the selection card after a click; `refreshTopPkgs`
 // (optional) repaints the Packages list when a click changes the solo'd package.
 export function attachGraph2Interaction(container, graph, refreshSidebar, refreshTopPkgs) {
@@ -184,16 +180,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     if (pkgGraph) return pkgGraph
     const crowded = crowdedGraphPackages(buildPackageGraph(graph), MAX_PACKAGE_EDGES)
     pkgGraph = buildPackageGraph(withoutPackages(graph, crowded))
-    if (layersOn() && graph.layerRoots?.appImports.length > 0) {
-      if (!pkgGraph.byPkg.has('__own__')) {
-        const app = { file: '__own__', pkg: '__own__', label: 'App (source not bundled)', size: null, fileCount: 0, totalIssues: 0 }
-        pkgGraph.nodes.push(app)
-        pkgGraph.byPkg.set('__own__', app)
-      }
-      pkgGraph.importsOf.set('__own__', [...new Set([
-        ...(pkgGraph.importsOf.get('__own__') ?? []), ...graph.layerRoots.appImports.filter((pkg) => !crowded.has(pkg)),
-      ])])
-    }
+    if (layersOn()) addAppImports(pkgGraph, graph, 'App (source not bundled)')
     return pkgGraph
   }
   const activeGraph = () => pkgViewOn() ? getPkgGraph() : fileGraph
@@ -337,6 +324,13 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.stroke()
+  }
+
+  // Drawn last, so neighbors never hide it.
+  function drawSelectionRing(T, sel, radius, gap, width) {
+    if (!sel) return
+    const [sx, sy] = worldToScreen(sel.x, sel.y)
+    strokeCircle(sx, sy, radius(sel) + gap, T.selectRing, width)
   }
 
   function drawIssueRing(sx, sy, r, issue, dim) {
@@ -589,7 +583,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     const frame = renderCaches.get(G)
     const paintKey = JSON.stringify([viewport.k, viewport.tx, viewport.ty, T.bg,
       graph2.solo, graph2.pathFilter, [...graph2.selectedSeverities], [...graph2.selectedColors]])
-    updateRenderCache(frame, { viewport, selected, paintKey, visible: shown, dimmed: nodeIsDimmed, radius: nodeRadius, color: pkgColor })
+    updateRenderCache(frame, { viewport, selected, paintKey, dimmed: nodeIsDimmed, radius: nodeRadius, color: pkgColor })
 
     // ── Edges (back layer): cross-package ones a gradient between the
     // package hues, intra-package ones the theme's neutral gray.
@@ -602,7 +596,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     ctx.scale(viewport.k, viewport.k)
     for (const entry of frame.edges) {
       const { edge: e, a, b } = entry
-      if (!a.visible || !b.visible || edgeOutside(a, b, W, H)) continue
+      if (edgeOutside(a, b, W, H)) continue
       if (outsideDamage(damage, Math.min(a.x, b.x) - 2, Math.min(a.y, b.y) - 2, Math.max(a.x, b.x) + 2, Math.max(a.y, b.y) + 2)) continue
 
       const touches = focus && (e.a === focus || e.b === focus)
@@ -630,7 +624,6 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
     // ── Halos: hubs, hover and selection, though not on filtered-out hubs.
     for (const entry of frame.nodes) {
-      if (!entry.visible) continue
       const n = entry.node
       const isHov = n.file === hovered
       const isSel = n.file === selected
@@ -645,7 +638,6 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
     // ── Nodes ───────────────────────────────────────────────────
     for (const entry of frame.nodes) {
-      if (!entry.visible) continue
       const n = entry.node
       const r = entry.radius, sx = entry.x, sy = entry.y
       // Includes the widest severity ring and its stroke.
@@ -671,11 +663,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
     if (viewport.k > 1.4) drawDotLabels(T, G, selected)
 
-    // Selection ring on top so neighbors never hide it.
-    if (sel) {
-      const [sx, sy] = worldToScreen(sel.x, sel.y)
-      strokeCircle(sx, sy, nodeRadius(sel) + 5, T.selectRing, 1.5)
-    }
+    drawSelectionRing(T, sel, nodeRadius, 5, 1.5)
   }
 
   // Dot labels past 140% zoom: hubs only below 240%, every node from there,
@@ -782,10 +770,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       (n) => n.file === selected ? 3 : n.file === hovered ? 2 : (n.isHub ? 1 : 0),
       (n) => active && !connected.has(n.file) && n.file !== selected ? 0.2 : 1)
 
-    if (sel) {
-      const [sx, sy] = worldToScreen(sel.x, sel.y)
-      strokeCircle(sx, sy, focusNodeRadius(sel) + 4, T.selectRing, 1.8)
-    }
+    drawSelectionRing(T, sel, focusNodeRadius, 4, 1.8)
   }
 
   // One node per package, the focused view's chrome in per-package hues:
@@ -848,10 +833,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       (p) => p.file === selected ? Infinity : p.file === hovered ? 1e9 : p.fileCount,
       (p) => Math.max(0.25, dimOf(p)))
 
-    if (sel) {
-      const [sx, sy] = worldToScreen(sel.x, sel.y)
-      strokeCircle(sx, sy, pkgNodeRadius(sel) + 4, T.selectRing, 1.8)
-    }
+    drawSelectionRing(T, sel, pkgNodeRadius, 4, 1.8)
   }
 
   // ── Hit test ──────────────────────────────────────────────────
@@ -875,7 +857,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     const G = activeGraph()
     if (G.nodes.length > 50) {
       nodePicker ??= createNodePicker(G.nodes)
-      return nodePicker(sx, sy, viewport, nodeRadius({ isHub: true }), nodeRadius, shown)
+      return nodePicker(sx, sy, viewport, nodeRadius({ isHub: true }), nodeRadius)
     }
     const radius = pkgViewOn() ? pkgNodeRadius : nodeRadius
     let best = null, bestD = Infinity
@@ -889,45 +871,36 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     return best
   }
 
-  // Lit escapes the report's paths.
-  function showTooltip(n, cx, cy) {
-    if (!tooltip) return
-    render(html`
-      <div class="g2-tt-path">${pkgRelative(n.file, n.pkg)}</div>
-      <div class="g2-tt-head">
-        <span class="g2-tt-dot" style=${styleMap({ background: pkgColor(n.pkg) })}></span>
-        <span class="g2-tt-pkg">${pkgLabel(n.pkg)}</span>
-      </div>
-      ${n.totalIssues > 0 ? renderSevChips(n.own) : null}
-    `, tooltip)
-    placeTooltip(cx, cy)
-  }
+  const showTooltip = (n, cx, cy) => drawTooltip(n, cx, cy, { title: pkgRelative(n.file, n.pkg), subject: pkgLabel(n.pkg) })
 
   // A package's file count and bytes, its finding chips; for a graph of
   // packages alone, whose members are installed copies, their versions.
   function showPkgTooltip(p, cx, cy) {
-    if (!tooltip) return
     const sizeText = formatBytes(p.size)
     const versions = graph.packagesOnly ? packageVersions(graph, p.pkg) : []
     const members = graph.packagesOnly
       ? versions.length > 1 ? `${versions.length} versions` : versions[0] ?? ''
       : `${p.fileCount} ${p.fileCount === 1 ? 'file' : 'files'}${sizeText ? ` · ${sizeText}` : ''}`
-    render(html`
-      <div class="g2-tt-path">${layersOn() ? layerLabel(p.pkg) : p.label}</div>
+    drawTooltip(p, cx, cy, { title: layersOn() ? layerLabel(p.pkg) : p.label, subject: members, notes: html`
       ${dependenciesOn() || graph.packagesOnly ? html`<div class="g2-tt-pkg">${getDependencyGraph().importedBy.get(p.pkg)?.length ?? 0} ${graphTerms(graph).importers} · ${getDependencyGraph().importsOf.get(p.pkg)?.length ?? 0} dependencies</div>` : null}
       ${layersOn() ? html`<div class="g2-tt-pkg">${layers.depth.has(p.pkg)
         ? `Level ${layers.depth.get(p.pkg)} · shortest import distance from App`
-        : 'No known import path from App'}</div>` : null}
-      <div class="g2-tt-head">
-        <span class="g2-tt-dot" style=${styleMap({ background: pkgColor(p.pkg) })}></span>
-        <span class="g2-tt-pkg">${members}</span>
-      </div>
-      ${p.totalIssues > 0 ? renderSevChips(p.own) : null}
-    `, tooltip)
-    placeTooltip(cx, cy)
+        : 'No known import path from App'}</div>` : null}` })
   }
 
-  function placeTooltip(cx, cy) {
+  // A node's tooltip beside the pointer: its `title`, any `notes`, then its
+  // package's color beside `subject`. Lit escapes the report's paths.
+  function drawTooltip(n, cx, cy, { title, notes = null, subject }) {
+    if (!tooltip) return
+    render(html`
+      <div class="g2-tt-path">${title}</div>
+      ${notes}
+      <div class="g2-tt-head">
+        <span class="g2-tt-dot" style=${styleMap({ background: pkgColor(n.pkg) })}></span>
+        <span class="g2-tt-pkg">${subject}</span>
+      </div>
+      ${n.totalIssues > 0 ? renderSevChips(n.own) : null}
+    `, tooltip)
     const stageRect = stage.getBoundingClientRect()
     // Shown before measuring: a hidden tooltip has no layout.
     tooltip.classList.add('show')
@@ -1036,11 +1009,12 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     zoomAt(viewport.k * factor, sx, sy, fit.k)
   }
 
-  stage.addEventListener('mousedown', onMouseDown)
-  window.addEventListener('mousemove', onMouseMove)
-  window.addEventListener('mouseup', onMouseUp)
-  stage.addEventListener('mouseleave', onMouseLeave)
-  stage.addEventListener('wheel', onWheel, { passive: false })
+  const events = new AbortController(), { signal } = events
+  stage.addEventListener('mousedown', onMouseDown, { signal })
+  window.addEventListener('mousemove', onMouseMove, { signal })
+  window.addEventListener('mouseup', onMouseUp, { signal })
+  stage.addEventListener('mouseleave', onMouseLeave, { signal })
+  stage.addEventListener('wheel', onWheel, { passive: false, signal })
 
   const zIn = root.querySelector('#g2-zoom-in')
   const zOut = root.querySelector('#g2-zoom-out')
@@ -1093,11 +1067,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       cancelAnimationFrame(rafId)
       ro.disconnect()
       fsObserver.disconnect()
-      stage.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
-      stage.removeEventListener('mouseleave', onMouseLeave)
-      stage.removeEventListener('wheel', onWheel)
+      events.abort()
     },
   }
 }
