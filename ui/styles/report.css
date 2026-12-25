@@ -1625,6 +1625,12 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   & > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   & .workspace-content-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0; }
   & .workspace-content-label { grid-column: 2; margin-left: .625rem; }
+  /* Inline, no taller than the name's line, so it arriving late moves nothing. */
+  & .workspace-content-stasis {
+    display: inline-block; margin-left: .375rem; vertical-align: -2px; line-height: 0;
+
+    & img { width: 14px; height: 14px; }
+  }
   & repository-last-commit {
     display: grid; grid-column: 3 / span 3; grid-template-columns: subgrid; align-items: center; margin-left: 1.5rem;
   }

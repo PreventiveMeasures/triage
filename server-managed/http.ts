@@ -107,7 +107,7 @@ import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersi
 import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
-import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree } from './repository-changes.ts'
+import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree, scopeFiles } from './repository-changes.ts'
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
@@ -168,6 +168,7 @@ const REPO_CODE_PATH = '/api/admin/repositories/code'
 const REPO_HISTORY_PATH = '/api/admin/repositories/history'
 const REPO_LAST_COMMIT_PATH = '/api/admin/repositories/last-commit'
 const REPO_COMMIT_WEEKS_PATH = '/api/admin/repositories/commit-weeks'
+const REPO_STASIS_CONFIGS_PATH = '/api/admin/repositories/stasis-configs'
 const REPO_CHANGES_PATH = '/api/admin/repositories/changes'
 const REPO_TREE_PATH = '/api/admin/repositories/tree'
 const REPO_ISSUES_PATH = '/api/admin/repositories/issues'
@@ -1842,12 +1843,31 @@ async function handleRepositoryCommitWeeks(res: ServerResponse, deps: ManagedHtt
   }, toldReader(deps, TOLD_WEEKS, body => ({ weeks: (body as ToldWeeks).weeks })))
 }
 
+const STASIS_CONFIGS_READ = 1
+
+// Those of the path's parents too, as a risk scan of the path reads them (lockfileOf).
+async function handleRepositoryStasisConfigs(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
+  const fresh = query.get('fresh') === 'true'
+  await readForReplay(res, deps, cookie, query, async (fullName, token, repoId, path) => {
+    // The default branch's head is read with GraphQL, which needs a credential.
+    if (!token) return { path, kept: false, at: Date.now(), configs: [] }
+    const read = await keptAnswer(deps, `${repoId}\0stasis-configs\0${STASIS_CONFIGS_READ}\0${path}`, async () => {
+      // Current, not kept: rereading after a push must not list the previous head's files.
+      const head = (await defaultTip(deps, repoId, fullName, token, true)).sha
+      const tree = head ? await scopeFiles(fullName, token, head, path, commitTreeKept(deps, repoId)) : null
+      return { configs: (tree?.files ?? []).filter(file => isStasisConfig(file) && lockfileOf(file, path ? [path] : undefined)) }
+    }, undefined, fresh, stampOf(deps, repoId, fullName, token))
+    return { path, kept: read.kept, at: read.at, configs: read.value.configs }
+  }, toldReader(deps, TOLD_STASIS, body => ({ configs: (body as ToldStasis).configs })))
+}
+
 type LastCommit = { sha: string; subject: string; authorName: string | null; authorLogin: string | null; authorId: number | null; committedAt: number | null }
 type ToldLastCommit = { commit: LastCommit | null }
 type ToldWeeks = { weeks: CommitWeeks | null }
+type ToldStasis = { configs: string[] }
 // An unchanged value is rewritten once a day, not on every read, to outlive the store's expiry.
 const TOLD_RENEWED_MS = 24 * 60 * 60_000
-const TOLD_COMMIT = '', TOLD_WEEKS = '\0weeks'
+const TOLD_COMMIT = '', TOLD_STASIS = '\0stasis', TOLD_WEEKS = '\0weeks'
 const toldKey = (userId: string, repoId: number, path: string, kind: string) => `${userId}\0${repoId}\0${path}${kind}`
 
 // Kept per reader, not per repository: a reader sees only what GitHub let them read.
@@ -1867,16 +1887,19 @@ function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) =>
 const validWeeks = (weeks: CommitWeeks | null | undefined) => weeks === null || (Number.isSafeInteger(weeks?.since) && Array.isArray(weeks?.counts)
   && weeks.counts.length === COMMIT_WEEKS && weeks.counts.every(count => Number.isSafeInteger(count) && count >= 0))
 
-// Awaited before the catalog's final access check, as bundleCommits is. One read for both kinds.
+// Awaited before the catalog's final access check, as bundleCommits is. One read for every kind.
 async function toldRows(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
   const keyOf = (repo: TeamRepoLink, kind: string) => toldKey(userId, repo.repoId, repo.path ?? '', kind)
-  const keys = [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)])))]
+  const keys = [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [TOLD_COMMIT, TOLD_WEEKS, TOLD_STASIS].map(kind => keyOf(repo, kind)))))]
   const kept = keys.length > 0 ? await toldRepositoryStore<object>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: object }>()
-  const commits = new Map<string, LastCommit | null>(), weeks = new Map<string, CommitWeeks | null>()
+  const commits = new Map<string, LastCommit | null>(), stasis = new Map<string, string[]>(), weeks = new Map<string, CommitWeeks | null>()
   for (const [key, { value }] of kept) {
     if (key.endsWith(TOLD_WEEKS)) {
       const told = (value as ToldWeeks | null)?.weeks
       if (validWeeks(told)) weeks.set(key, told!)
+    } else if (key.endsWith(TOLD_STASIS)) {
+      const told = (value as ToldStasis | null)?.configs
+      if (Array.isArray(told) && told.every(config => typeof config === 'string' && isStasisConfig(config))) stasis.set(key, told)
     } else {
       const commit = (value as ToldLastCommit | null)?.commit
       if (commit === null || typeof commit?.sha === 'string') commits.set(key, commit)
@@ -1888,8 +1911,9 @@ async function toldRows(deps: ManagedHttpDeps, userId: string, teams: readonly {
     return commit && { ...commit, users: user && commit.authorLogin ? { [commit.authorLogin]: user } : {} }
   }
   return (repo: TeamRepoLink) => {
-    const [commit, week] = [keyOf(repo, TOLD_COMMIT), keyOf(repo, TOLD_WEEKS)]
-    return { ...commits.has(commit) ? { lastCommit: lastCommit(commits.get(commit)!) } : {}, ...weeks.has(week) ? { commitWeeks: weeks.get(week) } : {} }
+    const [commit, week, configs] = [TOLD_COMMIT, TOLD_WEEKS, TOLD_STASIS].map(kind => keyOf(repo, kind)) as [string, string, string]
+    return { ...commits.has(commit) ? { lastCommit: lastCommit(commits.get(commit)!) } : {}, ...weeks.has(week) ? { commitWeeks: weeks.get(week) } : {},
+      ...stasis.has(configs) ? { stasisConfigs: stasis.get(configs) } : {} }
   }
 }
 
@@ -5512,7 +5536,7 @@ async function handleWorkspaceShare(req: IncomingMessage, res: ServerResponse, d
 // GET routes that take only the query.
 const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams) => Promise<void>>([
   [REPO_RISK_PATH, handleRepositoryRisk], [REPO_RISK_STASIS_PATH, handleRepositoryRiskStasis], [REPO_RISK_LOCKFILE_PATH, handleRepositoryRiskLockfile], [REPO_CODE_PATH, handleRepositoryCode], [REPO_HISTORY_PATH, handleRepositoryHistory],
-  [REPO_LAST_COMMIT_PATH, handleRepositoryLastCommit], [REPO_COMMIT_WEEKS_PATH, handleRepositoryCommitWeeks], [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
+  [REPO_LAST_COMMIT_PATH, handleRepositoryLastCommit], [REPO_COMMIT_WEEKS_PATH, handleRepositoryCommitWeeks], [REPO_STASIS_CONFIGS_PATH, handleRepositoryStasisConfigs], [REPO_CHANGES_PATH, handleRepositoryChanges], [REPO_TREE_PATH, handleRepositoryTree], [REPO_ISSUES_PATH, handleRepositoryIssues],
   [REPO_AGENTS_PATH, handleRepositoryAgents], [REPO_ITEM_PATH, handleRepositoryItem], [REPO_PULL_PATH, handleRepositoryPull], [REPO_PULL_DEPENDENCIES_PATH, handleRepositoryPullDependencies],
   [REPO_BRANCH_DEPENDENCIES_PATH, handleRepositoryBranchDependencies], [REPO_LOCKFILES_PATH, handleRepositoryLockfiles], [SCHEDULE_LOCKFILES_PATH, handleScanScheduleLockfiles],
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],

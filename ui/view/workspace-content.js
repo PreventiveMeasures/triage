@@ -14,6 +14,7 @@ import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
 import { listDate } from './format.js'
 import './repository-last-commit.js'
+import './repository-stasis.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -112,7 +113,8 @@ function repositoryRowTemplate(item) {
   const stats = [item.reports ? `${item.reports.toLocaleString()} report${item.reports === 1 ? '' : 's'}` : null,
     item.bundles ? `${item.bundles.toLocaleString()} bundle${item.bundles === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
   const content = html`<span class="workspace-content-icon">${appMarkup(REPO_ICON_SVG)}</span>
-    <span class="workspace-content-label"><span class="workspace-content-name">${item.name}</span>
+    <span class="workspace-content-label"><span class="workspace-content-name">${item.name}${item.available
+      ? html`<repository-stasis .repoId=${item.repoId} .paths=${item.paths} .told=${item.toldStasis}></repository-stasis>` : nothing}</span>
       ${item.paths.length > 0 ? html`<span class="workspace-content-repo">${item.paths.join(', ')}</span>` : nothing}
     </span>
     ${item.available ? html`<repository-last-commit .repoId=${item.repoId} .paths=${item.paths} .told=${item.told} .toldWeeks=${item.toldWeeks}></repository-last-commit>` : nothing}

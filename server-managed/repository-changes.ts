@@ -120,6 +120,7 @@ interface TreeStore {
 type TreeEntry = { type?: unknown; path?: unknown; sha?: unknown; size?: unknown }
 // A file read: its path and its bytes.
 type Blob = [path: string, size: number]
+const byPath = ([a]: Blob, [b]: Blob) => a < b ? -1 : a > b ? 1 : 0
 type TreeListing = (tree: string, recursive: boolean) => Promise<{ entries: TreeEntry[]; truncated: boolean }>
 // A tree's entries as GitHub lists them, those of every tree under it too
 // where `recursive`, and whether it cut the listing short.
@@ -145,7 +146,6 @@ export async function repositoryTree(fullName: string, token: string | null, com
   if (whole.truncated) cut = await treeByTrees(commit, listing, files)
   else blobsOf(whole.entries, '', files)
   const depth = (path: string) => path.split('/').length
-  const byPath = ([a]: Blob, [b]: Blob) => a < b ? -1 : a > b ? 1 : 0
   const nearest = files.length > MAX_TREE_FILES ? files.toSorted((a, b) => depth(a[0]) - depth(b[0]) || byPath(a, b)).slice(0, MAX_TREE_FILES) : files
   const sorted = nearest.toSorted(byPath)
   const tree = { files: sorted.map(([path]) => path), sizes: sorted.map(([, size]) => size), cut: cut || files.length > MAX_TREE_FILES }
@@ -215,25 +215,46 @@ export async function directoryFiles(fullName: string, token: string | null, com
   fetchImpl: typeof fetch = globalThis.fetch): Promise<CommitTree | null> {
   const whole = await repositoryTree(fullName, token, commit, kept, fetchImpl)
   if (!whole || path === '' || !whole.cut) return whole && treeWithin(whole, path)
-  const id = await directoryTree(fullName, token, commit, path, fetchImpl)
-  const own = id ? await repositoryTree(fullName, token, id, kept, fetchImpl) : null
-  return own ? { ...own, files: own.files.map(file => `${path}/${file}`) } : treeWithin(whole, path)
+  return (await cutDirectory(whole, fullName, token, commit, path, kept, fetchImpl)).within
 }
 
-// The id of the tree at `path` in commit `commit`, read a level at a time
-// (GET /repos/:owner/:repo/git/trees/:tree, its own entries alone); null
-// where it has none there, or GitHub has no such commit.
-async function directoryTree(fullName: string, token: string | null, commit: string, path: string, fetchImpl: typeof fetch): Promise<string | null> {
+// What a scan of `path` reads (repository-risk-read.ts lockfileOf): its files and those directly in
+// each directory above it, which a cut whole tree can leave out too.
+export async function scopeFiles(fullName: string, token: string | null, commit: string, path: string, kept: TreeStore,
+  fetchImpl: typeof fetch = globalThis.fetch): Promise<CommitTree | null> {
+  const whole = await repositoryTree(fullName, token, commit, kept, fetchImpl)
+  if (!whole || path === '' || !whole.cut) return whole
+  const { within, above } = await cutDirectory(whole, fullName, token, commit, path, kept, fetchImpl)
+  const blobs = [...above, ...within.files.map((file, at): Blob => [file, within.sizes[at]!])].toSorted(byPath)
+  return { files: blobs.map(([file]) => file), sizes: blobs.map(([, size]) => size), cut: within.cut }
+}
+
+// A directory of a commit whose whole tree is cut: its own tree read (kept by its id), else the whole's within it.
+async function cutDirectory(whole: CommitTree, fullName: string, token: string | null, commit: string, path: string, kept: TreeStore,
+  fetchImpl: typeof fetch): Promise<{ within: CommitTree; above: Blob[] }> {
+  const dir = await directoryTree(fullName, token, commit, path, fetchImpl)
+  const own = dir?.id ? await repositoryTree(fullName, token, dir.id, kept, fetchImpl) : null
+  return { within: own ? { ...own, files: own.files.map(file => `${path}/${file}`) } : treeWithin(whole, path), above: dir?.above ?? [] }
+}
+
+// The id of the tree at `path` in commit `commit`, read a level at a time (GET /repos/:owner/:repo/git/trees/:tree,
+// its own entries alone), null where it has none there, and the files directly in each directory above it.
+// Null where GitHub has no such commit.
+async function directoryTree(fullName: string, token: string | null, commit: string, path: string,
+  fetchImpl: typeof fetch): Promise<{ id: string | null; above: Blob[] } | null> {
   const listing = treeListing(fullName, token, fetchImpl)
-  let tree = commit
+  const above: Blob[] = []
+  let prefix = '', tree = commit
   for (const name of path.split('/')) {
     const listed = await orNoCommit(listing(tree, false))
     if (!listed) return null
+    blobsOf(listed.entries, prefix, above)
     const entry = listed.entries.find(item => item?.path === name && item.type === 'tree')
-    if (typeof entry?.sha !== 'string' || !SHA.test(entry.sha)) return null
+    if (typeof entry?.sha !== 'string' || !SHA.test(entry.sha)) return { id: null, above }
     tree = entry.sha
+    prefix += `${name}/`
   }
-  return tree
+  return { id: tree, above }
 }
 
 // The files of a tree within the directory `path` ('' the whole repository).

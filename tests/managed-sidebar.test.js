@@ -60,11 +60,13 @@ test('a team\'s repositories, each once with the paths it is linked by, open the
   const repo = (repoId, path = null) => ({ repoId, fullName: `o/${repoId}`, path })
   const told = { sha: 'a'.repeat(40) }
   const weeks = { since: 0, counts: Array.from({ length: 52 }, () => 1) }
-  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), { ...repo(2), lastCommit: told, commitWeeks: weeks }, { ...repo(1, 'y'), lastCommit: null, commitWeeks: null }, repo(3, 'z')] }), [
-    { repoId: 1, name: 'o/1', paths: ['x', 'y'], told: { y: null }, toldWeeks: { y: null }, codePath: '' },
-    { repoId: 2, name: 'o/2', paths: [], told: { '': told }, toldWeeks: { '': weeks }, codePath: '' },
-    { repoId: 3, name: 'o/3', paths: ['z'], told: {}, toldWeeks: {}, codePath: 'z' },
-  ], 'with the last commit and weeks the catalog came with, by path')
+  const configs = ['stasis.config.json']
+  assert.deepEqual(managedTeamRepositories({ repos: [repo(1, 'x'), { ...repo(2), lastCommit: told, commitWeeks: weeks, stasisConfigs: configs },
+    { ...repo(1, 'y'), lastCommit: null, commitWeeks: null, stasisConfigs: [] }, repo(3, 'z')] }), [
+    { repoId: 1, name: 'o/1', paths: ['x', 'y'], told: { y: null }, toldWeeks: { y: null }, toldStasis: { y: [] }, codePath: '' },
+    { repoId: 2, name: 'o/2', paths: [], told: { '': told }, toldWeeks: { '': weeks }, toldStasis: { '': configs }, codePath: '' },
+    { repoId: 3, name: 'o/3', paths: ['z'], told: {}, toldWeeks: {}, toldStasis: {}, codePath: 'z' },
+  ], 'with what the catalog came with, by path')
   assert.deepEqual(managedTeamRepositories({}), [])
 })
 

@@ -25,3 +25,7 @@ export function toldCommitWeeks(value) {
   return Number.isSafeInteger(value?.since) && Array.isArray(value.counts) && value.counts.length === 52 && value.counts.every(count => Number.isSafeInteger(count) && count >= 0)
     ? { commitWeeks: { since: value.since, counts: value.counts } } : {}
 }
+
+export function toldStasisConfigs(value) {
+  return Array.isArray(value) && value.every(path => typeof path === 'string' && path.split('/').at(-1) === 'stasis.config.json') ? { stasisConfigs: value } : {}
+}
