@@ -95,14 +95,14 @@ export async function readSession(
 export function sessionIds(config: ManagedConfig, cookieHeader: string | undefined, { own = false } = {}): { id: string; viewer: string | null } | null {
   const cookies = parseCookies(cookieHeader)
   const token = cookies.get(config.sessionCookieName)
-  if (token == null || token === '') return null
+  if (!token) return null
   const view = own ? undefined : cookies.get(cookieName(config, VIEW_COOKIE))
-  return view != null && view !== '' ? { id: hashToken(view), viewer: hashToken(token) } : { id: hashToken(token), viewer: null }
+  return view ? { id: hashToken(view), viewer: hashToken(token) } : { id: hashToken(token), viewer: null }
 }
 
 // Drop the session named by the request's cookie (logout). The caller also
 // clears the cookie client-side.
 export async function endSession(config: ManagedConfig, db: ManagedDb, cookieHeader: string | undefined): Promise<void> {
   const token = parseCookies(cookieHeader).get(config.sessionCookieName)
-  if (token != null && token !== '') await db.deleteSession(hashToken(token))
+  if (token) await db.deleteSession(hashToken(token))
 }

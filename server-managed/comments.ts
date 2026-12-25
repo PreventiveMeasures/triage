@@ -62,14 +62,12 @@ export function initCommentMethods(db: DatabaseSync): void {
 export function commentMethods(db: ManagedSql): CommentStore {
   // The author's login and name as they are now; one no longer a user keeps
   // the login they wrote it under, and has no name.
-  const fields = `c.id, c.finding_id AS findingId, c.body, c.author_id AS authorId,
+  const comments = `SELECT c.id, c.finding_id AS findingId, c.body, c.author_id AS authorId,
     COALESCE(u.login, c.author_login) AS authorLogin, u.name AS authorName,
-    c.created_at AS createdAt, c.updated_at AS updatedAt, c.version`
-  const select = db.prepare(`SELECT ${fields} FROM managed_finding_comment c
-    LEFT JOIN managed_user u ON u.id = c.author_id WHERE c.id = ?`)
-  const list = db.prepare(`SELECT ${fields} FROM managed_finding_comment c
-    LEFT JOIN managed_user u ON u.id = c.author_id
-    WHERE c.finding_id IN (SELECT value FROM json_each(?)) ORDER BY c.created_at NULLS FIRST, c.id`)
+    c.created_at AS createdAt, c.updated_at AS updatedAt, c.version
+    FROM managed_finding_comment c LEFT JOIN managed_user u ON u.id = c.author_id`
+  const select = db.prepare(`${comments} WHERE c.id = ?`)
+  const list = db.prepare(`${comments} WHERE c.finding_id IN (SELECT value FROM json_each(?)) ORDER BY c.created_at NULLS FIRST, c.id`)
   const insert = db.prepare(`INSERT INTO managed_finding_comment
     (id, finding_id, body, author_id, author_login, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
   const update = db.prepare(`UPDATE managed_finding_comment SET body = ?, updated_at = ?, version = version + 1

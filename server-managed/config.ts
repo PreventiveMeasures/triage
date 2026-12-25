@@ -66,14 +66,12 @@ function fail(msg: string): never {
 }
 
 function requireStr(name: string): string {
-  const v = env[name]
-  if (v == null || v === '') fail(`Missing required env ${name} (managed mode).`)
-  return v
+  return env[name] || fail(`Missing required env ${name} (managed mode).`)
 }
 
 function intEnv(name: string, def: number, min: number, max: number): number {
   const raw = env[name]
-  const n = raw == null || raw === '' ? def : Number(raw)
+  const n = raw ? Number(raw) : def
   if (!Number.isSafeInteger(n) || n < min || n > max) {
     fail(`Invalid ${name}: ${raw} — must be an integer in [${min}, ${max}].`)
   }
@@ -82,16 +80,12 @@ function intEnv(name: string, def: number, min: number, max: number): number {
 
 function optionalGithubId(name: string): number | null {
   const raw = env[name]
-  if (raw == null || raw === '') return null
+  if (!raw) return null
   const id = Number(raw)
   if (!/^[1-9]\d*$/u.test(raw) || !Number.isSafeInteger(id)) {
     fail(`Invalid ${name}: must be a single positive numeric GitHub user ID.`)
   }
   return id
-}
-
-function urlOrFail(name: string, raw: string): URL {
-  try { return new URL(raw) } catch { fail(`${name} is not a valid URL: ${raw}`) }
 }
 
 export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
@@ -106,7 +100,7 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
   if (neonUrl && !blobToken) fail('Managed Neon mode requires BLOB_READ_WRITE_TOKEN.')
   const host = env['HOST'] || '127.0.0.1'
   const oauthCallbackUrl = requireStr('OAUTH_CALLBACK_URL')
-  const callback = urlOrFail('OAUTH_CALLBACK_URL', oauthCallbackUrl)
+  const callback = URL.parse(oauthCallbackUrl) ?? fail(`OAUTH_CALLBACK_URL is not a valid URL: ${oauthCallbackUrl}`)
   const cookieSecure = callback.protocol === 'https:'
   // A `__Host-` cookie mandates `Secure`, so any non-loopback bind must be
   // HTTPS — fail fast (mirrors server-e2e's boot check). Loopback dev over
@@ -154,6 +148,5 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
 // PEM private keys are awkward in env vars; accept a literal multi-line value or
 // one with escaped newlines (`\n`). Empty/absent → null (private repos off).
 function normalizePem(raw: string | undefined): string | null {
-  if (raw == null || raw === '') return null
-  return raw.includes('\\n') ? raw.replaceAll('\\n', '\n') : raw
+  return raw ? raw.replaceAll('\\n', '\n') : null
 }

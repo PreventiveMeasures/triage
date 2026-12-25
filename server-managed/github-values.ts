@@ -2,8 +2,7 @@
 // readers keep them: any other value none.
 
 export const MAX_NAME = 256
-// A login of GitHub's: a user's, an organization's or a GitHub App's bot's.
-export const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}(?:\[bot\])?$/u
+export { LOGIN } from '../common/managed/github-logins.ts'
 // A commit's or a blob's id.
 export const SHA = /^[a-f\d]{40}$/u
 export const isSha = (value: unknown): value is string => typeof value === 'string' && SHA.test(value)
