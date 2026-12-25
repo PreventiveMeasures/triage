@@ -133,7 +133,8 @@ A caller that holds its reads of npm to its own bounds asks for documents and ta
 The managed server does both: its documents stay within the budget they all share, and its tarballs are read as the viewer loads them.
 Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstream's bounds (512 MiB).
 
-With `keptOnly: true`, risk asks npm nothing but by those two, and an assessment that would is an `NpmRiskError` `not-kept`.
+With `keptOnly: true`, risk asks nothing of npm, OSV or GitHub but by those two, and an assessment that would is an `NpmRiskError` `not-kept`.
+That is so of one whose advisories are past their hour, and of one that needs a tarball where no `tarball` is given.
 A `packument` that asks npm only whether the document changed, and a `tarball` that refuses, then assess an unchanged package again for one small request.
 The managed server's repository scan does so for each package whose result is over an hour old (`server-managed/npm-risk.ts` `npmRiskAsKept`).
 

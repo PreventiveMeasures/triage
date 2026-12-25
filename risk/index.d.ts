@@ -63,9 +63,9 @@ export interface AssessNpmOptions {
   // Whether each file's stamps are told (`files`): a scan needs none, and reads a
   // hundredth as much without them. True unless given.
   files?: boolean
-  // Whether to tell only of what `cache` keeps, npm asked nothing but by `packument`
-  // and `tarball`: an NpmRiskError `not-kept` where anything else would be. False
-  // unless given.
+  // Whether to tell only of what `cache` keeps, nothing asked upstream (npm, OSV or
+  // GitHub) but by `packument` and `tarball`: an NpmRiskError `not-kept` where
+  // anything else would be. False unless given.
   keptOnly?: boolean
   // With `advisories`, those the version's GitHub repository publishes count too
   // (kept in `cache`); where GitHub fails, npm's alone. None unless given.
