@@ -2,9 +2,9 @@
 // (npmManifest), and the fields of the document kept for it and the version (npmVersionFields).
 import publishers from '@preventive/publishers/npm.js'
 import { getRepo } from '@preventive/upstream/package.js'
+import { isObject } from '../common/managed/finding-values.js'
 
-export const plainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-export const stringRecord = (value: unknown) => plainObject(value)
+export const stringRecord = (value: unknown) => isObject(value)
   ? Object.fromEntries(Object.entries(value).filter(([, item]) => typeof item === 'string')) as Record<string, string> : undefined
 
 interface NpmPerson { name: string | null; email: string | null }
@@ -17,7 +17,7 @@ const KNOWN_PUBLISHERS = new Set(publishers.map(name => name.toLowerCase()))
 // (url)` in one string.
 function npmPerson(value: unknown): NpmPerson | null {
   const text = (part: unknown) => typeof part === 'string' && part.trim() !== '' ? part.trim() : null
-  if (plainObject(value)) return { name: text(value['name']), email: text(value['email']) }
+  if (isObject(value)) return { name: text(value['name']), email: text(value['email']) }
   if (typeof value !== 'string') return null
   const parts = /^([^<(]*)(?:<([^>]*)>)?\s*(?:\([^)]*\))?\s*$/u.exec(value)
   return parts ? { name: text(parts[1]), email: text(parts[2]) } : { name: text(value), email: null }
@@ -27,7 +27,7 @@ function npmPerson(value: unknown): NpmPerson | null {
 // in any form npm takes (`gitlab:group/project`, `git@gitlab.com:…`, `git+https://gitlab.com/….git`);
 // null for another. Only gitlab.com's, as npm's provenance has them.
 function gitlabProject(repository: unknown): string | null {
-  const url = typeof repository === 'string' ? repository : plainObject(repository) && typeof repository['url'] === 'string' ? repository['url'] : ''
+  const url = typeof repository === 'string' ? repository : isObject(repository) && typeof repository['url'] === 'string' ? repository['url'] : ''
   if (url.length > 2048) return null
   const project = /^(?:gitlab:|git@gitlab\.com:|(?:git\+)?(?:https|ssh|git):\/\/(?:git@)?gitlab\.com\/)([\w.-]+(?:\/[\w.-]+)+)\/?$/u
     .exec(url.split('/-/')[0]!)?.[1]?.replace(/\.git$/u, '')
@@ -54,7 +54,7 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   // (`GitHub Actions`).
   const publisher = npmPerson(json['_npmUser'])?.name
   if (publisher && NPM_ACCOUNT.test(publisher)) pick['publisher'] = publisher
-  else if (publisher && publisher.length <= 64 && plainObject(json['_npmUser']) && plainObject(json['_npmUser']['trustedPublisher'])) pick['trustedPublisher'] = publisher
+  else if (publisher && publisher.length <= 64 && isObject(json['_npmUser']) && isObject(json['_npmUser']['trustedPublisher'])) pick['trustedPublisher'] = publisher
   const same = (a: string | null, b: string | null) => a !== null && b !== null && a.toLowerCase() === b.toLowerCase()
   const account = author && accounts.find(person => same(person.email, author.email) || same(person.name, author.name))
   if (account) pick['authorAccount'] = account.name
@@ -100,10 +100,10 @@ const INSTALL_SCRIPTS = ['preinstall', 'install', 'postinstall']
 const picked = (json: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter(key => Object.hasOwn(json, key)).map(key => [key, json[key]]))
 // Whether a version's `dist` tells of a provenance statement npm keeps for it
 // (npm-provenance.ts).
-const hasProvenance = (dist: unknown) => plainObject(dist) && plainObject(dist['attestations']) && plainObject(dist['attestations']['provenance'])
+const hasProvenance = (dist: unknown) => isObject(dist) && isObject(dist['attestations']) && isObject(dist['attestations']['provenance'])
 
 export function npmVersionFields(json: Record<string, unknown>): Record<string, unknown> {
-  const dist = plainObject(json['dist']) ? json['dist'] : {}
+  const dist = isObject(json['dist']) ? json['dist'] : {}
   const provenance = hasProvenance(dist)
   const scripts = picked(stringRecord(json['scripts']) ?? {}, INSTALL_SCRIPTS)
   return { ...picked(json, VERSION_FIELDS), dist: { ...picked(dist, DIST_FIELDS), ...provenance && { attestations: { provenance: {} } } },

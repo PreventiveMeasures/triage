@@ -2,7 +2,7 @@
 // compareTrees stamps `typeOnly`, proven in a worker; with `runs=1`, also those
 // whose runtime lines changed, with those lines. Access is the caller's to check.
 import { proveTypeOnly } from '@preventive/compare'
-import { pathOrder } from './npm-packages.ts'
+import { byCodeUnit } from './npm-packages.ts'
 import { type ComparedSide, PrettyError, type PrettyRequest } from './pretty-print.ts'
 import { comparedFiles } from './rename-diff.ts'
 import { workerTurns } from './worker-turns.ts'
@@ -82,7 +82,7 @@ export function typeOnlyFiles([base, other]: readonly [ComparedSide, ComparedSid
   const pairs = [...changed.map(({ path, basePath = path }) => [olds.get(basePath), news.get(path)]),
     ...onlyBase.map(({ path, basePath = path }) => [olds.get(basePath), null]), ...onlyOther.map(({ path }) => [null, news.get(path)])]
     .filter((sides): sides is [File | null, File | null] => sides.every(file => file !== undefined) && sides.some(file => file !== null) && sides[0]?.hash !== sides[1]?.hash)
-    .toSorted(([a, b], [c, d]) => pathOrder((b ?? a)!.path, (d ?? c)!.path))
+    .toSorted(([a, b], [c, d]) => byCodeUnit((b ?? a)!.path, (d ?? c)!.path))
   // Thrown before any line is streamed, so that its status is sent.
   if (pairs.length > 0 && proofUnsupported() !== null) throw new PrettyError(501, 'proof-unsupported')
   return (async function* () {

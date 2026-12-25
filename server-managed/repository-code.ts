@@ -3,12 +3,12 @@
 // share a body; the default branch head's bodies are kept in byte storage (repositoryCodeKept).
 import type { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
+import { isObject } from '../common/managed/finding-values.js'
 import { readCachedBytes } from './blob-store.ts'
 import { encodeJson } from './brotli.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { SHA } from './github-values.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { plainObject } from './npm-manifest.ts'
 import { MAX_NPM_JSON_LENGTH, NpmPackageError, npmExecutablePaths, npmFileRows } from './npm-packages.ts'
 import { type NpmLoad, loadPlaces, readTarballFiles, sharedLoad } from './npm-loads.ts'
 import { perOwner } from './queue.ts'
@@ -103,7 +103,7 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
   const warn = (what: string) => (error: unknown) => { if (debug) console.warn(`managed: kept repository code ${what} failed:`, error) }
   const headOf = async (repoId: number): Promise<KeptCodeHead | null> => {
     const kept: unknown = (await heads.read(String(repoId)))?.value
-    return plainObject(kept) && typeof kept['commit'] === 'string' && typeof kept['repo'] === 'string' ? { commit: kept['commit'], repo: kept['repo'] } : null
+    return isObject(kept) && typeof kept['commit'] === 'string' && typeof kept['repo'] === 'string' ? { commit: kept['commit'], repo: kept['repo'] } : null
   }
   // What is kept of repository `repoId`: its head first, so that a body being
   // kept meanwhile removes itself.

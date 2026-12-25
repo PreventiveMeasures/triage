@@ -2,9 +2,10 @@
 // so none asks again on every read, after a restart or on another instance. Each store prunes its own
 // expired rows as it writes (pruneKept). An optimization: a failure reads as a miss, and writes nothing.
 import { createHash } from 'node:crypto'
-import { plainObject } from './npm-manifest.ts'
+import { isObject } from '../common/managed/finding-values.js'
 import { type NpmPublishTimeStore, type NpmVersionStore, VERSION_KEPT_MS } from './npm-packages.ts'
 import type { KeptPatch } from './npm-patch.ts'
+import { perOwner } from './queue.ts'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 
 // A value kept by key, as JSON, `at` when it was.
@@ -22,7 +23,7 @@ export interface KeptStore<T> {
 
 // When each database last had the rows under each prefix removed.
 const PRUNE_EVERY_MS = 60 * 60_000
-const pruned = new WeakMap<UpstreamCacheStore, Map<string, number>>()
+const pruned = perOwner(() => new Map<string, number>())
 // Who sees each database's prunes through (its app, which waits for them before closing it, and on
 // serverless keeps its invocation alive till they settle), as a write doesn't wait for one.
 const pruneOwners = new WeakMap<UpstreamCacheStore, (prune: Promise<unknown>) => void>()
@@ -33,7 +34,7 @@ export function ownKeptPrunes(db: UpstreamCacheStore, own: (prune: Promise<unkno
 // Removes the rows under `prefix` kept `keptMs` before `at`, at most once an hour a database, each
 // run handed to the database's owner. A failure is `warn`ed of, and removes nothing.
 export function pruneKept(db: UpstreamCacheStore, prefix: string, keptMs: number, at: number, warn: (error: unknown) => void): Promise<void> {
-  const times = pruned.get(db) ?? pruned.set(db, new Map()).get(db)!
+  const times = pruned(db)
   if (at - (times.get(prefix) ?? -Infinity) < PRUNE_EVERY_MS) return Promise.resolve()
   times.set(prefix, at)
   const prune = (async () => { try { await db.deleteUpstreamCacheEntries(prefix, at - keptMs) } catch (error) { warn(error) } })()
@@ -50,7 +51,7 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
   const keyOf = (key: string) => `${type}/${createHash('sha256').update(key).digest('hex')}`
   const valueOf = (row: string | null | undefined) => {
     const kept: unknown = JSON.parse(row ?? 'null')
-    return plainObject(kept) && typeof kept['at'] === 'number' && 'value' in kept ? { at: kept['at'], value: kept['value'] as T } : null
+    return isObject(kept) && typeof kept['at'] === 'number' && 'value' in kept ? { at: kept['at'], value: kept['value'] as T } : null
   }
   // Those of `keys` kept among `rows`, by key.
   const found = (keys: string[], rows: Map<string, string>) =>
@@ -118,11 +119,11 @@ export function npmVersionStore(db: UpstreamCacheStore, debug = false): NpmVersi
   return {
     async read(name, version) {
       const hit = await kept.read(`${name}@${version}`)
-      return hit && plainObject(hit.value) ? { at: hit.at, json: hit.value } : null
+      return hit && isObject(hit.value) ? { at: hit.at, json: hit.value } : null
     },
     async readMany(versions) {
       const hits = await kept.readMany(versions.map(({ name, version }) => `${name}@${version}`))
-      return new Map([...hits].flatMap(([key, hit]) => plainObject(hit.value) ? [[key, { at: hit.at, json: hit.value }] as const] : []))
+      return new Map([...hits].flatMap(([key, hit]) => isObject(hit.value) ? [[key, { at: hit.at, json: hit.value }] as const] : []))
     },
     write: (name, version, json) => kept.write(`${name}@${version}`, json, Date.now()),
   }

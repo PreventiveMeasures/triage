@@ -16,7 +16,7 @@ import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import type { ManagedBundle, ManagedDb } from './db.ts'
 import { keptBriefly } from './kept-briefly.ts'
 import { withNpmFiles } from './npm-loads.ts'
-import { type NpmVersionDocument, npmFileText, pathOrder } from './npm-packages.ts'
+import { type NpmVersionDocument, byCodeUnit, npmFileText } from './npm-packages.ts'
 import { eachOf, inTurns, sharedRead } from './queue.ts'
 import { PRETTY_VERSION, type PrettyCopy, copyName, prettyFormat } from './pretty-format.js'
 import { StatusError } from './status-error.ts'
@@ -132,7 +132,7 @@ const npmPrintable = (doc: NpmVersionDocument) => withNpmFiles([doc], async file
     const text = npmFileText(bytes)
     if (text !== null && needsPrettyPrint(path, text)) printable.push({ path, hash: await npmFileHash(bytes), extension, text })
   }
-  return printable.toSorted((a, b) => pathOrder(a.path, b.path))
+  return printable.toSorted((a, b) => byCodeUnit(a.path, b.path))
 })
 
 // A file's line (PrettyLine): the text of its copy and its layout blank lines,
@@ -175,7 +175,7 @@ export function compared(sides: readonly [ComparedSide, ComparedSide]): AsyncGen
   const changed = sides.flatMap((own, i) => {
     const other = sides[1 - i]!.hashes
     return own.files.filter(({ path, hash }) => (other.has(path) ? other.get(path) !== hash : !moved[1 - i]!.has(hash))).map(file => ({ own, file }))
-  }).toSorted((a, b) => pathOrder(a.file.path, b.file.path))
+  }).toSorted((a, b) => byCodeUnit(a.file.path, b.file.path))
   return (async function* () {
     const unkept: typeof changed = []
     for await (const [{ own, file }, line] of readAhead(changed, item => keptLine(item.file, () => item.own.kept(item.file)))) {

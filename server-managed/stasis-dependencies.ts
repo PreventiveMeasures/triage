@@ -2,6 +2,7 @@
 // (bundle-build-worker.js buildStasisLockfile), and those of other ecosystems
 // for their advisories (`advised`), kept by repository, commit and path.
 // A build takes minutes, so none is awaited: one at a time behind answers, by priority.
+import { isObject } from '../common/managed/finding-values.js'
 import { BundleBuildError, type LockfileInput, type StasisAdvised, type StasisDependency, type StasisLockfile, deferredBuild } from './bundle-build.ts'
 import { installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
@@ -9,7 +10,6 @@ import type { LockedPackage } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { plainObject } from './npm-manifest.ts'
 import { type DirectoryDependencies, type PullDependencies, addedBetween, lockedAs } from './pull-dependencies.ts'
 import { directoryOf } from './repo-path.ts'
 
@@ -72,15 +72,15 @@ export const filesKeyOf = (repoId: number, commit: string, config: string) => `$
 // built there, though its commit's own lapsed. Kept before as a commit alone, by read (`read`).
 const lastKeyOf = (repoId: number, branch: string, config: string, read?: number) => `${repoId}\0${read === undefined ? '' : `${read}\0`}last\0${branch}\0${config}`
 const optional = (value: unknown) => value === undefined || typeof value === 'string'
-const counts = (value: unknown) => value === undefined || (plainObject(value) && Object.values(value).every(Number.isSafeInteger))
-const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && typeof one['name'] === 'string'
+const counts = (value: unknown) => value === undefined || (isObject(value) && Object.values(value).every(Number.isSafeInteger))
+const dependenciesOf = (value: unknown) => Array.isArray(value) && value.every(one => isObject(one) && typeof one['name'] === 'string'
   && typeof one['version'] === 'string' && optional(one['integrity']) && optional(one['patch']) && counts(one['reason'])) ? value as StasisDependency[] : null
 const ADVISED = new Set(['cargo', 'composer', 'soldeer', 'github'])
-const advisedOf = (value: unknown) => Array.isArray(value) && value.every(one => plainObject(one) && ADVISED.has(one['ecosystem'] as string) && typeof one['name'] === 'string'
+const advisedOf = (value: unknown) => Array.isArray(value) && value.every(one => isObject(one) && ADVISED.has(one['ecosystem'] as string) && typeof one['name'] === 'string'
   && typeof one['version'] === 'string' && optional(one['github']) && counts(one['reason'])) ? value as StasisAdvised[] : null
 // A build as kept: of read 3 on, its versions with `advised`; before, its versions alone.
 function readyOf(value: unknown): StasisReady | null {
-  if (!plainObject(value)) {
+  if (!isObject(value)) {
     const dependencies = dependenciesOf(value)
     return dependencies && { dependencies }
   }
@@ -195,7 +195,7 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
       const kept = (await store.read(lastKeyOf(repoId, branch, config)))?.value
-      if (plainObject(kept) && typeof kept['commit'] === 'string') {
+      if (isObject(kept) && typeof kept['commit'] === 'string') {
         // Kept before `advised` was: its versions alone.
         const ready = readyOf(kept['advised'] === undefined ? kept['dependencies'] : { dependencies: kept['dependencies'], advised: kept['advised'] })
         if (ready) return { commit: kept['commit'], ...ready }

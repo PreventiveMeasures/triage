@@ -4,7 +4,7 @@ import { getRepo } from '@preventive/upstream/package.js'
 import { USER_AGENT } from './github-requests.ts'
 import { knownListings } from './known-listings.ts'
 import { lru } from './lru.ts'
-import { type NpmVersionStore, pathOrder } from './npm-packages.ts'
+import { type NpmVersionStore, byCodeUnit } from './npm-packages.ts'
 import { untilAborted } from './queue.ts'
 import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
@@ -93,7 +93,7 @@ export function lazyGithubClient(token: () => Promise<string | null>): Client {
 }
 
 // As upstream orders advisories: by ecosystem, then package.
-const byPackage = (a: Advisory, b: Advisory) => pathOrder(a.ecosystem, b.ecosystem) || pathOrder(a.name, b.name)
+const byPackage = (a: Advisory, b: Advisory) => byCodeUnit(a.ecosystem, b.ecosystem) || byCodeUnit(a.name, b.name)
 
 // Repositories' listings are answered as kept (known-listings.ts), however old.
 // With `recheck`, stale ones are asked of GitHub first, for RECHECK_WAIT_MS at

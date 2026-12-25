@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { isObject } from '../common/managed/finding-values.js'
 import { BundleBuildError, buildableEntry } from './bundle-build.ts'
 import { GithubApiError } from './github-errors.ts'
 import { directoryOf, normalizeTeamPath } from './repo-path.ts'
@@ -13,7 +14,7 @@ const MAX_PATTERN_LISTINGS = 20
 // Declared paths, not a Node resolver: never guess defaults, expand export
 // patterns, or execute package code. Keep every suggestion in its package.
 export function packageEntryPoints(manifest: unknown, directory: string): string[] {
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return []
+  if (!isObject(manifest)) return []
   const pkg = manifest as { main?: unknown; exports?: unknown; bin?: unknown }
   const paths = new Set<string>()
   const add = (value: unknown) => {
@@ -35,7 +36,7 @@ export function packageEntryPoints(manifest: unknown, directory: string): string
     }
   }
   if (typeof pkg.bin === 'string') add(pkg.bin)
-  else if (pkg.bin && typeof pkg.bin === 'object' && !Array.isArray(pkg.bin)) Object.values(pkg.bin).forEach(add)
+  else if (isObject(pkg.bin)) Object.values(pkg.bin).forEach(add)
   return [...paths]
 }
 

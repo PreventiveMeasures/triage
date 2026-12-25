@@ -2,6 +2,7 @@
 // content alone (common/workspace-app.js confirmedDefaultOffered). Its bytes never change, so it is
 // read once and kept (managed_report confirmed_offered); older reports are read as they are listed.
 import { backfillFindingIds, reportEntries } from '@preventive/report'
+import { isObject } from '../common/managed/finding-values.js'
 import { readManagedReport } from '../common/managed/report-content.ts'
 import { managedReportConfirmedDefaultOffered } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
@@ -12,8 +13,7 @@ import { eachOf } from './queue.ts'
 // A report whose rows cannot be read this way has no switch to offer.
 export async function confirmedDefaultOffered(filename: string, data: unknown): Promise<boolean> {
   try {
-    const findings = (reportEntries(data) ?? []).flatMap(entry => Array.isArray(entry) ? entry : [entry])
-      .filter((finding): finding is Record<string, unknown> => finding !== null && typeof finding === 'object' && !Array.isArray(finding))
+    const findings = (reportEntries(data) ?? []).flatMap(entry => Array.isArray(entry) ? entry : [entry]).filter(isObject)
     await backfillFindingIds(findings)
     return managedReportConfirmedDefaultOffered(filename, data)
   } catch (error) {

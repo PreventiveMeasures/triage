@@ -5,6 +5,7 @@ import { GithubApiError } from './github-errors.ts'
 import { githubJson, repoApi } from './github-requests.ts'
 import { count, isSha } from './github-values.ts'
 import type { KeptBy, KeptEach } from './npm-kept.ts'
+import { byCodeUnit } from './npm-packages.ts'
 import { eachOf } from './queue.ts'
 
 // Commits an answer tells at most, read of GitHub as many at once as
@@ -115,7 +116,7 @@ type TreeStore = KeptBy<CommitTree>
 type TreeEntry = { type?: unknown; path?: unknown; sha?: unknown; size?: unknown }
 // A file read: its path and its bytes.
 type Blob = [path: string, size: number]
-const byPath = ([a]: Blob, [b]: Blob) => a < b ? -1 : a > b ? 1 : 0
+const byPath = ([a]: Blob, [b]: Blob) => byCodeUnit(a, b)
 type TreeListing = (tree: string, recursive: boolean) => Promise<{ entries: TreeEntry[]; truncated: boolean }>
 // A tree's entries as GitHub lists them, those of every tree under it too
 // where `recursive`, and whether it cut the listing short.

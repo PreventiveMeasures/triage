@@ -12,7 +12,7 @@ import { type ChangeBlock, blocksHold, textLines } from '../common/line-diff.js'
 import type { OpenedBlob } from './blob-store.ts'
 import { decodeBrotli, encodeJson } from './brotli.ts'
 import { type Lru, lru } from './lru.ts'
-import { pathOrder } from './npm-packages.ts'
+import { byCodeUnit } from './npm-packages.ts'
 import { type ComparedSide, PrettyError, type PrettyRequest, opened, prettyText } from './pretty-print.ts'
 import { sharedRead } from './queue.ts'
 import { workerTurns } from './worker-turns.ts'
@@ -179,7 +179,7 @@ export function renamedPairs([base, other]: readonly [ComparedSide, ComparedSide
   const pairs = comparedFiles([base, other]).changed.flatMap(({ path, basePath = path }) => {
     const [from, to] = [olds.get(basePath), news.get(path)]
     return from && to && from.hash !== to.hash && [from, to].every(file => RENAMABLE.has(file.extension) && needsPrettyPrint(file.path, file.text)) ? [[from, to] as const] : []
-  }).toSorted(([, a], [, b]) => pathOrder(a.path, b.path))
+  }).toSorted(([, a], [, b]) => byCodeUnit(a.path, b.path))
   return (async function* () {
     for (const [from, to] of pairs) {
       const request = { base: { path: from.path, hash: from.hash, extension: from.extension }, other: { path: to.path, hash: to.hash, extension: to.extension } }

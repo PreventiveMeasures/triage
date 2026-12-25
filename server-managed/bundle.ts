@@ -7,6 +7,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { createBrotliDecompress, createGunzip } from 'node:zlib'
 import { unpackStream } from '@preventive/archive/tar.js'
 import { parseBundleContents } from '../common/bundle-metadata.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { isStasisBundleName, isStasisTgzName } from '../common/stasis-files.js'
 import { parseStasisTgz } from '../common/stasis-tgz.js'
 import { bundleFilesAsMap } from '../common/bundle-sources.js'
@@ -70,7 +71,7 @@ function headerRepo(text: string): BundleRepo | null | undefined {
   return undefined
 }
 
-const plainRepo = (repo: unknown) => repo != null && typeof repo === 'object' && !Array.isArray(repo) ? repo as BundleRepo : null
+const plainRepo = (repo: unknown) => isObject(repo) ? repo as BundleRepo : null
 
 // A .stasis.tgz's repo, as its stasis.lock.json records it: the first entry
 // of its tar, as Stasis requires one (Bundle.fromTar refuses a tar it isn't

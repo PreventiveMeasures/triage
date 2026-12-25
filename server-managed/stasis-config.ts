@@ -1,4 +1,5 @@
 import { entryGlob, hasNodeModulesSegment, isGlobPattern, sortedByPath } from '@exodus/stasis-core/util'
+import { isObject } from '../common/managed/finding-values.js'
 
 // stasis.config.json's `entries`, read as Stasis reads them (its readConfigEntries
 // is not exported): paths relative to the file's directory, or glob patterns
@@ -6,8 +7,6 @@ import { entryGlob, hasNodeModulesSegment, isGlobPattern, sortedByPath } from '@
 export const STASIS_CONFIG = 'stasis.config.json'
 export const MAX_STASIS_CONFIG_BYTES = 256 * 1024
 
-const plainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // `entry` as a path from `directory` ('.' for itself); null where it leaves it.
 export function configEntryKey(directory: string, entry: string): string | null {
@@ -40,9 +39,9 @@ export function parseStasisConfig(text: string, directory = ''): ConfigEntries |
   const file = directory ? `${directory}/${STASIS_CONFIG}` : STASIS_CONFIG
   let config: unknown
   try { config = JSON.parse(text) } catch (cause) { throw new Error(`${file} is not valid JSON`, { cause }) }
-  const entries = plainObject(config) ? config['entries'] : undefined
+  const entries = isObject(config) ? config['entries'] : undefined
   if (entries === undefined) return null
-  if (!plainObject(entries)) throw new Error(`${file}: entries must be an object of each entry's stasis bundle options`)
+  if (!isObject(entries)) throw new Error(`${file}: entries must be an object of each entry's stasis bundle options`)
   const named = new Map<string, string>()
   const told: ConfigEntry[] = [], unexpanded: string[] = []
   for (const entry of Object.keys(entries)) {
@@ -122,5 +121,5 @@ export async function configEntries({ file, entries }: ConfigEntries, list: (dir
 export function namesLockfiles(text: string): boolean {
   let config: unknown
   try { config = JSON.parse(text) } catch { return false }
-  return plainObject(config) && config['lockfiles'] !== undefined
+  return isObject(config) && config['lockfiles'] !== undefined
 }

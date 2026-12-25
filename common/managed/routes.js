@@ -2,7 +2,7 @@
 import { BUNDLE_TABS } from '../bundle-tabs.js'
 import { MAX_FINDING_ID_LENGTH, isLinkableFindingId } from '../finding-id.js'
 import { isGithubRepoName } from '../github-pr.ts'
-import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
+import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isRepositoryPath } from './npm-packages.js'
 import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath, riskViewQuery, withRiskSearch } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
 import { isActivitySubtab, isPositiveInteger, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
@@ -103,7 +103,7 @@ export function managedRoutePath(route) {
 export const NPM_TABS = new Set(['overview', 'code', 'search', 'compare', 'review', 'treemap'])
 // A patch as the server reads one (server-managed/npm-patch.ts requestedPatch).
 const isPatch = patch => isPatchHash(patch?.hash) && (patch.repoId == null ? patch.commit == null && patch.path == null
-  : (isPositiveInteger(patch.repoId) || typeof patch.repoId === 'string' && isGithubRepoName(patch.repoId)) && COMMIT.test(patch.commit ?? '') && (patch.path == null || isPatchPath(patch.path)))
+  : (isPositiveInteger(patch.repoId) || typeof patch.repoId === 'string' && isGithubRepoName(patch.repoId)) && COMMIT.test(patch.commit ?? '') && (patch.path == null || isRepositoryPath(patch.path)))
 const encodedPath = path => path.split('/').map(encodeURIComponent).join('/')
 const packageSegment = (name, spec) => `/${name}${spec == null ? '' : `@${spec}`}`
 function npmPackagePath(route) {

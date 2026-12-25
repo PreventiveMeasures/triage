@@ -3,11 +3,11 @@
 // (`best`), and whether a binary file changed. Worked out in a worker. Access is the caller's to check.
 import { createHash } from 'node:crypto'
 import { isExactVersion } from '@preventive/upstream/semver.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
 import { isPatchHash, reviewBase } from '../common/managed/npm-packages.js'
 import { type KeptStore, VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } from './npm-kept.ts'
 import { type Lru, lru } from './lru.ts'
-import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, VERSION_KEPT_MS, npmFileText } from './npm-packages.ts'
 import { PRETTY_VERSION, type PrettyCopy } from './pretty-format.js'
 import type { KeptCopies } from './pretty-copies.ts'
@@ -226,7 +226,7 @@ export async function countedDeltas(db: UpstreamCacheStore, answers: object[], d
   const integrity = (name: string, version: string) => {
     const hit = kept.get(`${name}@${version}`)
     const dist = hit && Date.now() - hit.at < VERSION_KEPT_MS ? hit.json['dist'] : null
-    return plainObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
+    return isObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
   }
   // A patched one by its integrity as its patch changes it, as GET deltas keeps it.
   const sides = [...asked].flatMap(([key, one]) => {

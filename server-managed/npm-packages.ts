@@ -7,11 +7,13 @@ import { rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ArchiveError, type Entry, unpack } from '@preventive/archive/tar.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { isNpmPackageName, isNpmPackageSpec, npmPackageScope } from '../common/managed/npm-packages.js'
 import { npmTokenFor } from '../common/npm-token.js'
 import { NPM_SYMLINKS_ABOVE, npmTarLayout } from '../risk/index.js'
 import type { Role } from '../common/managed/roles.ts'
-import { npmManifest, npmVersionFields, plainObject, stringRecord } from './npm-manifest.ts'
+import { npmManifest, npmVersionFields, stringRecord } from './npm-manifest.ts'
+import { lru } from './lru.ts'
 import { untilAborted } from './queue.ts'
 import { keepJson, readKeptJson, upstreamCachePath } from './upstream-cache.ts'
 import { StatusError } from './status-error.ts'
@@ -105,7 +107,7 @@ export async function readLimited(res: Response, limit: number): Promise<Buffer>
 function documentOf(body: Buffer): Record<string, unknown> {
   let json: unknown
   try { json = JSON.parse(body.toString('utf8')) } catch { throw new NpmPackageError(502, 'upstream-invalid') }
-  if (!plainObject(json)) throw new NpmPackageError(502, 'upstream-invalid')
+  if (!isObject(json)) throw new NpmPackageError(502, 'upstream-invalid')
   return json
 }
 
@@ -211,7 +213,7 @@ const count = (value: unknown) => Number.isSafeInteger(value) && (value as numbe
 
 function versionDocument(name: string, json: Record<string, unknown>, isPrivate: boolean): NpmVersionDocument {
   const dist = json['dist']
-  if (json['name'] !== name || typeof json['version'] !== 'string' || !isNpmPackageSpec(json['version']) || !plainObject(dist)
+  if (json['name'] !== name || typeof json['version'] !== 'string' || !isNpmPackageSpec(json['version']) || !isObject(dist)
       || typeof dist['tarball'] !== 'string' || typeof dist['integrity'] !== 'string'
       || (dist['shasum'] !== undefined && typeof dist['shasum'] !== 'string')) throw new NpmPackageError(502, 'upstream-invalid')
   return {
@@ -241,7 +243,7 @@ export function readNpmVersion(name: string, spec: string, privileged: boolean, 
   return withDocumentBudget(VERSION_DOCUMENT_BYTES, async () => {
     const kept = store && isExactVersion(spec) ? await store.read(name, spec) : null
     const keptDist = kept?.json['dist']
-    if (kept && Date.now() - kept.at < VERSION_KEPT_MS && plainObject(keptDist) && typeof keptDist['shasum'] === 'string') {
+    if (kept && Date.now() - kept.at < VERSION_KEPT_MS && isObject(keptDist) && typeof keptDist['shasum'] === 'string') {
       try { return versionDocument(name, kept.json, false) } catch {}
     }
     const found = await readDocument(name, registryUrl(name, spec), privileged, { accept: 'application/json', limit: VERSION_DOCUMENT_BYTES, signal })
@@ -269,7 +271,7 @@ export function readTogether(store: NpmVersionStore, versions: { name: string; v
 // The versions package `name`'s document lists, abbreviated or whole, newest published first; a
 // document of another package, or of no versions, is npm's answer gone wrong.
 export function npmListedVersions(name: string, json: Record<string, unknown>): string[] {
-  if (json['name'] !== name || !plainObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
+  if (json['name'] !== name || !isObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
   return Object.keys(json['versions']).filter(isNpmPackageSpec).toReversed()
 }
 
@@ -290,7 +292,6 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
     const time = stringRecord(json['time']) ?? {}
     const published = Object.fromEntries(versions.filter(version => isPublishTime(time[version])).map(version => [version, time[version]!]))
     for (const [version, at] of Object.entries(published)) publishTimes.set(`${name}@${version}`, at)
-    while (publishTimes.size > PUBLISH_TIMES) publishTimes.delete(publishTimes.keys().next().value!)
     const listedAt = Object.entries(time).filter(([key, at]) => key !== 'modified' && isPublishTime(at)).map(([, at]) => at)
     const created = listedAt.reduce<string | null>((first, at) => first === null || Date.parse(at) < Date.parse(first) ? at : first, null)
     return { ...listed, times: published, created }
@@ -313,10 +314,10 @@ export async function readNpmPackument(name: string, privileged: boolean, signal
 const isPublishTime = (value: string | undefined) => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
 
 // When each version was published, by `name@version`, as whole documents read with `times` said: it
-// never changes, so it's kept while the server runs, oldest first out past the bound, and answered
+// never changes, so it's kept while the server runs, the least recently read out past the bound, and answered
 // only with the version, once its reader's access is.
 const PUBLISH_TIMES = 100_000
-const publishTimes = new Map<string, string>()
+const publishTimes = lru<string>(PUBLISH_TIMES)
 
 // Where public versions' publish times are kept beyond the instance, as the
 // database keeps them (npm-kept.ts npmPublishTimeStore).
@@ -349,7 +350,7 @@ export const npmExecutablePaths = (files: NpmPackageFile[]) => files.flatMap(fil
 
 // Paths in the order a package's files are read in (readNpmTar), and
 // Compare's: by their UTF-16 code units, as a plain sort orders them.
-export const pathOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+export const byCodeUnit = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 // How a tar stream is read (readNpmTar): how far its symlinks may climb above
 // it, and the entries, files and bytes it may hold, a package's unless given;
@@ -368,7 +369,7 @@ export function readNpmTar(tar: Uint8Array, { symlinksAbove = NPM_SYMLINKS_ABOVE
     throw err
   }
   const files = npmTarLayout(entries, { maxFiles, maxBytes, foldPaths }, (code) => { throw new NpmPackageError(code === 'package-too-large' ? 413 : 422, code) })
-  return [...files].map(([path, file]) => ({ path, ...file })).toSorted((a, b) => pathOrder(a.path, b.path))
+  return [...files].map(([path, file]) => ({ path, ...file })).toSorted((a, b) => byCodeUnit(a.path, b.path))
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })

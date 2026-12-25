@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
 import type { CacheStore, Package } from '@preventive/upstream/advisories.js'
-import { plainObject } from './npm-manifest.ts'
+import { isObject } from '../common/managed/finding-values.js'
 import type { ManagedSql } from './sql.ts'
 
 // Records @preventive/upstream would otherwise keep in its disk cache, shared by every instance:
@@ -193,7 +193,7 @@ export async function readKeptJson(path: string, limit: number): Promise<{ etag:
   if (!bytes) return null
   try {
     const kept: unknown = JSON.parse((await gunzipAsync(bytes, { maxOutputLength: limit + 1024 })).toString('utf8'))
-    return plainObject(kept) && typeof kept['etag'] === 'string' && plainObject(kept['json']) ? { etag: kept['etag'], json: kept['json'] } : null
+    return isObject(kept) && typeof kept['etag'] === 'string' && isObject(kept['json']) ? { etag: kept['etag'], json: kept['json'] } : null
   } catch { return null }
 }
 

@@ -5,15 +5,15 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { YamlError, parseYaml } from '@preventive/lockfile/yaml.js'
 import { isGithubRepoName } from '../common/github-pr.ts'
-import { isPatchHash, isPatchPath } from '../common/managed/npm-packages.js'
+import { isObject } from '../common/managed/finding-values.js'
+import { isPatchHash, isRepositoryPath } from '../common/managed/npm-packages.js'
 import { GithubApiError } from './github-errors.ts'
 import { isStasisConfig } from '../common/managed/stasis-config.ts'
 import { SHA, isId } from './github-values.ts'
 import { type LockedPackage, pathFrom } from './locked-packages.ts'
 import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { plainObject } from './npm-manifest.ts'
-import { NpmPackageError, type NpmPackageFile, npmFileText, pathOrder } from './npm-packages.ts'
+import { NpmPackageError, type NpmPackageFile, byCodeUnit, npmFileText } from './npm-packages.ts'
 import { gitPath, isPlainPath, namesBoth, pathClaims, sidePath, unquoted, unreadable } from './npm-patch-paths.ts'
 import { type GithubAsked, type PullDependencies, lockfileFormat, repositoryFile } from './pull-dependencies.ts'
 import { eachOf } from './queue.ts'
@@ -40,7 +40,7 @@ export function requestedPatch({ hash, repoId, commit, path }: { hash: unknown; 
   if ([repoId, commit, path].every(field => field == null)) return hash == null ? null : isPatchHash(hash) ? { hash } : 'invalid'
   const id = typeof repoId === 'string' && /^[1-9]\d{0,15}$/u.test(repoId) ? Number(repoId) : repoId
   if (!isPatchHash(hash) || !(isId(id) || typeof id === 'string' && isGithubRepoName(id)) || typeof commit !== 'string' || !SHA.test(commit)
-    || path != null && !isPatchPath(path)) return 'invalid'
+    || path != null && !isRepositoryPath(path)) return 'invalid'
   return { hash, repoId: id, commit, ...typeof path === 'string' ? { path } : {} }
 }
 
@@ -137,7 +137,7 @@ export function parsePatch(patch: string): PatchedFile[] {
     const rest = head.slice('diff --git '.length)
     const path = sides ? (created ? sides[1] : sides[0]) : gitPath(rest)
     const after = to ?? path, before = from ?? path
-    if (before == null || after == null || ![before, after].every(name => isPatchPath(name) && isPlainPath(name)) || !namesBoth(rest, before, after)
+    if (before == null || after == null || ![before, after].every(name => isRepositoryPath(name) && isPlainPath(name)) || !namesBoth(rest, before, after)
       || (sides && (sides[0] !== (created ? null : before) || sides[1] !== (deleted ? null : after)))) throw unreadable()
     const hunks: PatchHunk[] = []
     while (lines[at]?.startsWith('@@ ')) {
@@ -249,7 +249,7 @@ export function patchedFiles(files: NpmPackageFile[], patch: PatchedFile[]): Npm
     }
     byPath.set(file.path, { path: file.path, bytes: next, ...(file.executable ?? was.executable) ? { executable: true as const } : {} })
   }
-  return [...byPath.values()].toSorted((a, b) => pathOrder(a.path, b.path))
+  return [...byPath.values()].toSorted((a, b) => byCodeUnit(a.path, b.path))
 }
 
 // About the bytes a read patch takes in V8: its paths' and lines' characters, plus LINE_COST a line
@@ -343,8 +343,8 @@ function patchedBy(workspace: string | null): Record<string, unknown> {
   try { settings = workspace === null ? null : parseYaml(workspace, { workflow: true }) } catch (err) {
     if (!(err instanceof YamlError)) throw err
   }
-  const patched = plainObject(settings) ? settings['patchedDependencies'] : null
-  return plainObject(patched) ? patched : {}
+  const patched = isObject(settings) ? settings['patchedDependencies'] : null
+  return isObject(patched) ? patched : {}
 }
 
 // A version pnpm patches by a patch named by a sha256, with its lockfile's

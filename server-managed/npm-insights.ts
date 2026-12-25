@@ -3,6 +3,7 @@
 // figures, tags and advisories only where GitHub says it is public. Kept an hour; failures not at all.
 import type { Advisory, CacheStore } from '@preventive/upstream/advisories.js'
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import { GITHUB_API, USER_AGENT, repoApi } from './github-requests.ts'
@@ -10,7 +11,6 @@ import { count } from './github-values.ts'
 import { kept } from './kept.ts'
 import { lru } from './lru.ts'
 import { type NpmProvenance, keptNpmProvenance } from './npm-provenance.ts'
-import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, askUpstreamJson, readLimited } from './npm-packages.ts'
 
 const DOWNLOADS_API = 'https://api.npmjs.org/downloads/range'
@@ -56,13 +56,13 @@ async function askDownloadRange(range: string, name: string): Promise<NpmDownloa
 }
 
 function readDownloads(json: unknown): NpmDownloads {
-  if (!plainObject(json) || !isDay(json['start']) || !isDay(json['end']) || !Array.isArray(json['downloads'])) throw new NpmPackageError(502, 'upstream-invalid')
+  if (!isObject(json) || !isDay(json['start']) || !isDay(json['end']) || !Array.isArray(json['downloads'])) throw new NpmPackageError(502, 'upstream-invalid')
   const start = Date.parse(json['start'])
   const length = (Date.parse(json['end']) - start) / DAY_MS + 1
   if (!Number.isSafeInteger(length) || length < 1 || length > 400) throw new NpmPackageError(502, 'upstream-invalid')
   const days = Array.from({ length }, () => 0)
   for (const row of json['downloads']) {
-    if (!plainObject(row) || !isDay(row['day'])) continue
+    if (!isObject(row) || !isDay(row['day'])) continue
     const at = (Date.parse(row['day']) - start) / DAY_MS
     if (Number.isSafeInteger(at) && at >= 0 && at < length) days[at] = count(row['downloads'])
   }
@@ -117,11 +117,11 @@ async function askSocket(name: string, version: string): Promise<NpmSocketReport
   const json = await askUpstreamJson(`${SOCKET_API}/${encodeURIComponent(`pkg:npm/${name}@${version}`)}`,
     { headers: { accept: 'application/x-ndjson' }, limit: API_BYTES }, body => JSON.parse(body.split('\n', 1)[0]!))
   if (json === null) return null
-  if (!plainObject(json) || json['version'] !== version || [json['namespace'], json['name']].filter(Boolean).join('/') !== name) throw new NpmPackageError(502, 'upstream-invalid')
+  if (!isObject(json) || json['version'] !== version || [json['namespace'], json['name']].filter(Boolean).join('/') !== name) throw new NpmPackageError(502, 'upstream-invalid')
   // A version Socket hasn't seen is answered with a made-up id and nothing else.
   if (String(json['id']).startsWith('synthetic:')) return null
   const score = json['score']
-  const scores = plainObject(score) && SOCKET_SCORES.every(key => typeof score[key] === 'number' && score[key] >= 0 && score[key] <= 1)
+  const scores = isObject(score) && SOCKET_SCORES.every(key => typeof score[key] === 'number' && score[key] >= 0 && score[key] <= 1)
     ? Object.fromEntries(SOCKET_SCORES.map(key => [key, score[key]])) as NpmSocketReport['scores'] : null
   // The supply chain score as the badge rounds it, at most one more than the
   // score cut to two decimals; lower where the badge is, as when the score
@@ -130,12 +130,12 @@ async function askSocket(name: string, version: string): Promise<NpmSocketReport
   if (scores && typeof shown === 'number') scores.supplyChain = Math.min(Math.round(scores.supplyChain * 100) + 1, shown) / 100
   else if (scores && shown === undefined) unbadged.add(scores)
   const alerts = (Array.isArray(json['alerts']) ? json['alerts'] : [])
-    .filter((alert): alert is Record<string, unknown> => plainObject(alert) && text(alert['type']) !== null && typeof alert['severity'] === 'string' && alert['severity'] in SOCKET_SEVERITY_RANK)
+    .filter((alert): alert is Record<string, unknown> => isObject(alert) && text(alert['type']) !== null && typeof alert['severity'] === 'string' && alert['severity'] in SOCKET_SEVERITY_RANK)
     .slice(0, SOCKET_ALERTS)
     .map(alert => ({
       type: alert['type'] as string, severity: alert['severity'] as string, category: text(alert['category']),
       file: text(text(alert['file'])?.replace(/^[^/]*\//u, '')),
-      note: text(plainObject(alert['props']) ? alert['props']['note'] : null)?.slice(0, SOCKET_NOTE_CHARS) ?? null,
+      note: text(isObject(alert['props']) ? alert['props']['note'] : null)?.slice(0, SOCKET_NOTE_CHARS) ?? null,
     }))
     .toSorted((a, b) => SOCKET_SEVERITY_RANK[a.severity]! - SOCKET_SEVERITY_RANK[b.severity]!)
   return scores === null && alerts.length === 0 ? null : { scores, alerts }
@@ -193,7 +193,7 @@ async function publicRepo(repo: string, token: string | null): Promise<{ json: R
     try { json = await ask(null) }
     catch (retry) { if (retry instanceof HttpError && NONE.has(retry.status)) return null; throw retry }
   }
-  if (!plainObject(json) || json['private'] !== false || json['visibility'] !== 'public' || typeof json['full_name'] !== 'string') return null
+  if (!isObject(json) || json['private'] !== false || json['visibility'] !== 'public' || typeof json['full_name'] !== 'string') return null
   return { json: json as Record<string, unknown> & { full_name: string }, auth }
 }
 
@@ -230,8 +230,8 @@ const TAGS_QUERY = `query($owner: String!, $name: String!, $query: String!) {
 
 function taggedCommit(target: unknown): unknown {
   let at = target
-  for (let depth = 0; depth < 3 && plainObject(at) && at['__typename'] === 'Tag'; depth++) at = at['target']
-  return plainObject(at) && at['__typename'] === 'Commit' ? at['oid'] : null
+  for (let depth = 0; depth < 3 && isObject(at) && at['__typename'] === 'Tag'; depth++) at = at['target']
+  return isObject(at) && at['__typename'] === 'Commit' ? at['oid'] : null
 }
 
 async function askTags(repo: string, sha: string, version: string, token: string): Promise<string[]> {
@@ -241,14 +241,14 @@ async function askTags(repo: string, sha: string, version: string, token: string
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': USER_AGENT },
     body: JSON.stringify({ query: TAGS_QUERY, variables: { owner, name, query: version } }),
   })
-  const data = plainObject(json) ? json['data'] : null
-  const repository = plainObject(data) ? data['repository'] : null
+  const data = isObject(json) ? json['data'] : null
+  const repository = isObject(data) ? data['repository'] : null
   // A repository gone, or not public (private, or internal to an enterprise),
   // has none to show anyone.
-  if (!plainObject(repository) || repository['visibility'] !== 'PUBLIC') return []
+  if (!isObject(repository) || repository['visibility'] !== 'PUBLIC') return []
   const refs = repository['refs']
-  const nodes = plainObject(refs) && Array.isArray(refs['nodes']) ? refs['nodes'] as unknown[] : []
-  return nodes.filter((node): node is { name: string; target: unknown } => plainObject(node) && typeof node['name'] === 'string' && node['name'] !== '')
+  const nodes = isObject(refs) && Array.isArray(refs['nodes']) ? refs['nodes'] as unknown[] : []
+  return nodes.filter((node): node is { name: string; target: unknown } => isObject(node) && typeof node['name'] === 'string' && node['name'] !== '')
     .filter(node => taggedCommit(node.target) === sha).map(node => node.name).toSorted()
 }
 

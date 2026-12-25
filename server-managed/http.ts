@@ -1,5 +1,6 @@
 // HTTP router for the managed auth server. There is no api/sync here: a managed
 // server doesn't speak the e2e sync protocol yet.
+import { isObject } from '../common/managed/finding-values.js'
 import { mergeLinkGroups } from './link-reports.ts'
 import { advisoryLinker } from '../common/advisory-links.js'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
@@ -10,7 +11,6 @@ import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTip
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
   reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore, toldRepositoryStore } from './npm-kept.ts'
-import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
@@ -495,13 +495,13 @@ async function readJsonBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES
 async function readBodyFields(req: IncomingMessage, res: ServerResponse, maxBytes?: number): Promise<Record<string, unknown> | null> {
   let body: unknown
   try { body = await readJsonBody(req, maxBytes) } catch { sendJson(res, 400, { error: 'bad-body' }); return null }
-  return plainObject(body) ? body : {}
+  return isObject(body) ? body : {}
 }
 
 // Null once answered 400 where the body is no object.
 async function readBodyObject(req: IncomingMessage, res: ServerResponse, maxBytes?: number): Promise<Record<string, unknown> | null> {
   const body = await readJsonBody(req, maxBytes).catch(() => null)
-  if (plainObject(body)) return body
+  if (isObject(body)) return body
   sendJson(res, 400, { error: 'bad-body' })
   return null
 }
@@ -597,7 +597,7 @@ async function sendProfile(res: ServerResponse, deps: ManagedHttpDeps, userId: s
 
 // { name?, avatar? }, each a linked account's id or null; at least one.
 function parseProfileChoice(body: unknown): ProfileChoice | null {
-  if (!plainObject(body)) return null
+  if (!isObject(body)) return null
   const choice: ProfileChoice = {}
   for (const key of ['name', 'avatar'] as const) {
     if (!Object.hasOwn(body, key)) continue
@@ -1485,9 +1485,9 @@ const REPOSITORY_LISTINGS_HELD = 256
 const LISTING_READ = 2
 type TreeFiles = Awaited<ReturnType<typeof repositoryTreeFiles>>
 const repositoryTrees = perOwner(() => ({ ids: lru<string>(REPOSITORY_TREES_KEPT), files: lru<TreeFiles>(REPOSITORY_TREES_KEPT), listings: lru<DirectoryListing>(REPOSITORY_LISTINGS_HELD) }))
-const treeFiles = (value: unknown): value is TreeFiles => value === null || (plainObject(value)
+const treeFiles = (value: unknown): value is TreeFiles => value === null || (isObject(value)
   && Number.isSafeInteger(value['files']) && (value['files'] as number) >= 0 && Number.isSafeInteger(value['bytes']) && (value['bytes'] as number) >= 0)
-const directoryListing = (value: unknown): value is DirectoryListing => plainObject(value) && Array.isArray(value['entries']) && typeof value['limited'] === 'boolean'
+const directoryListing = (value: unknown): value is DirectoryListing => isObject(value) && Array.isArray(value['entries']) && typeof value['limited'] === 'boolean'
 function repositoryTreesOf(deps: ManagedHttpDeps) {
   const { ids, files, listings } = repositoryTrees(deps.db)
   return {
@@ -2562,7 +2562,7 @@ async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAcce
   return Promise.all(reading.flatMap(({ access }, at) => {
     const hit = hits.get(keys[at]!)
     const value = hit?.value as Partial<KeptTeamRepository> | undefined
-    if (!hit || !plainObject(value?.branch) || !plainObject(value.pulls) || !Array.isArray(value.dependencies)) return []
+    if (!hit || !isObject(value?.branch) || !isObject(value.pulls) || !Array.isArray(value.dependencies)) return []
     const { branch, pulls, dependencies } = value
     return [withDeltas(deps, [branch, ...dependencies]).then(deltas => ({ repoId: access.repo.repoId, kept: hit.at, branch, pulls, dependencies, ...deltas }))]
   }))
@@ -2573,7 +2573,7 @@ async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAcce
 async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
   const store = keptTeamStore(deps)
   const head = told.find(line => line['branch'] !== undefined || line['error'] !== undefined)
-  if (!head?.['branch'] || !plainObject(head['pulls'])) { await store.remove(key); return }
+  if (!head?.['branch'] || !isObject(head['pulls'])) { await store.remove(key); return }
   const dependencies = told.flatMap(line => Array.isArray(line['dependencies']) ? line['dependencies'] as { error?: unknown }[] : []).filter(answer => answer.error === undefined)
   await store.write(key, { branch: head['branch'] as object, pulls: head['pulls'], dependencies }, began)
 }
@@ -3385,7 +3385,7 @@ async function handleBundleValidation({ req, res, deps, cookie, s, id }: DataAsk
     const read = access ? await store.readFirst([keyOf(true)], [keyOf(false)]) : null
     let kept = read ? [...read.found.values()][0]?.value : (await store.read(keyOf(false)))?.value
     if (read?.first && await lostWhole()) kept = (await store.read(keyOf(false)))?.value
-    await tellOfBundle(res, deps, session, id, record, { validation: plainObject(kept) && typeof kept.status === 'string' ? kept : null })
+    await tellOfBundle(res, deps, session, id, record, { validation: isObject(kept) && typeof kept.status === 'string' ? kept : null })
     return
   }
   const key = keyOf(access !== null)
@@ -3729,7 +3729,7 @@ async function handleReportSources({ req, res, deps, cookie, id, query, s }: Dat
 }
 
 async function reportIds(data: unknown): Promise<Set<string>> {
-  const findings = (reportEntries(data) ?? []).flat().filter(plainObject)
+  const findings = (reportEntries(data) ?? []).flat().filter(isObject)
   await backfillFindingIds(findings)
   return new Set(findings.flatMap(f => typeof f['id'] === 'string' ? [f['id']] : []))
 }
@@ -4062,7 +4062,7 @@ async function handleSetReportTriage({ req, res, deps, cookie, id, query, s }: D
   const body = await readBodyFields(req, res, MAX_TRIAGE_BODY_BYTES)
   if (!body) return
   const raw = body['entries']
-  if (!plainObject(raw)) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if (!isObject(raw)) { sendJson(res, 400, { error: 'bad-request' }); return }
   const pairs = Object.entries(raw)
   if (pairs.length > MAX_TRIAGE_ENTRIES) { sendJson(res, 400, { error: 'too-many-entries' }); return }
   const parsed: [string, TriageEntryPatch | null][] = []
@@ -4114,7 +4114,7 @@ async function handleImportTriage({ req, res, deps, cookie, id, s }: DataAsked):
   if (!body || typeof body !== 'object') { sendJson(res, 400, { error: 'bad-body' }); return }
   const reading = body.entries === undefined
   const raw = body.entries
-  if (!reading && !plainObject(raw)) { sendJson(res, 400, { error: 'bad-entries' }); return }
+  if (!reading && !isObject(raw)) { sendJson(res, 400, { error: 'bad-entries' }); return }
   const ids = reading ? body.findingIds : Object.keys(raw!)
   if (!Array.isArray(ids) || ids.length > MAX_TRIAGE_ENTRIES || ids.some(value => typeof value !== 'string' || !value || value.length > MAX_FINDING_ID)) {
     sendJson(res, 400, { error: 'bad-finding-ids' }); return
@@ -4122,7 +4122,7 @@ async function handleImportTriage({ req, res, deps, cookie, id, s }: DataAsked):
   const parsed: [string, TriageEntryPatch | null][] = []
   const expected = body.expected as Record<string, string> | null
   if (!reading) {
-    if (!plainObject(expected)) { sendJson(res, 400, { error: 'bad-expected' }); return }
+    if (!isObject(expected)) { sendJson(res, 400, { error: 'bad-expected' }); return }
     for (const [findingId, value] of Object.entries(raw!)) {
       const patch = parseTriageEntryPatch(value)
       if (patch === 'invalid' || !/^[a-f\d]{64}$/u.test(expected[findingId] ?? '')) { sendJson(res, 400, { error: 'bad-entry' }); return }
@@ -4554,7 +4554,7 @@ type ChangedFile = { path: string; text: boolean }
 const CHANGES_COUNTED = 2
 const changesKey = (doc: NpmVersionDocument, base: NpmVersionDocument | null, { patchHash, basePatchHash }: ReviewContext) =>
   JSON.stringify([CHANGES_COUNTED, doc.dist.integrity, doc.dist.shasum, patchHash, base?.dist.integrity ?? null, base?.dist.shasum ?? null, basePatchHash])
-const changedFilesOf = (kept: unknown) => Array.isArray(kept) && kept.every(file => plainObject(file) && typeof file['path'] === 'string' && typeof file['text'] === 'boolean')
+const changedFilesOf = (kept: unknown) => Array.isArray(kept) && kept.every(file => isObject(file) && typeof file['path'] === 'string' && typeof file['text'] === 'boolean')
   ? kept as ChangedFile[] : null
 type Turn = <T>(work: () => Promise<T>) => Promise<T>
 interface Turns { read: Turn; limit: Turn; packument: Turn; heavy: Turn }
@@ -4701,7 +4701,7 @@ async function handlePublishNpmReviews({ req, res, deps, cookie, s }: DataAsked)
   if (pull === 'bad') { sendJson(res, 400, { error: 'bad-pull-request' }); return }
   const asked: AskedChange[] = []
   for (const [at, item] of listed.entries()) {
-    const one = plainObject(item) ? askedChange({ ...item, action: 'publish' }) : 'bad-review-context'
+    const one = isObject(item) ? askedChange({ ...item, action: 'publish' }) : 'bad-review-context'
     if (typeof one === 'string') { sendJson(res, 400, { error: one, at }); return }
     asked.push(one)
   }
@@ -4740,7 +4740,7 @@ async function handlePublishNpmReviews({ req, res, deps, cookie, s }: DataAsked)
 
 interface PublishedPull { repoId: number; number: number; remaining: boolean }
 function pullRequestOf(value: unknown): PublishedPull | 'bad' {
-  if (!plainObject(value)) return 'bad'
+  if (!isObject(value)) return 'bad'
   const { repoId, number, remaining = false } = value
   return isId(repoId) && itemNumber(String(number)) === number && typeof remaining === 'boolean'
     ? { repoId, number: number as number, remaining } : 'bad'
@@ -4771,7 +4771,7 @@ const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity:
 async function handleNpmDeltas({ res, deps, cookie, query: params, s }: DataAsked): Promise<void> {
   let asked: unknown = null
   try { asked = JSON.parse(params.get('versions') ?? '') } catch {}
-  const patchOf = (item: unknown[]) => item[3] == null && item.length !== 4 ? null : plainObject(item[3]) ? requestedPatch(item[3] as { hash: unknown }) : 'invalid'
+  const patchOf = (item: unknown[]) => item[3] == null && item.length !== 4 ? null : isObject(item[3]) ? requestedPatch(item[3] as { hash: unknown }) : 'invalid'
   if (!Array.isArray(asked) || asked.length === 0 || asked.length > MAX_ASKED_DELTAS || !asked.every(item => Array.isArray(item) && item.length >= 3 && item.length <= 5
     && isNpmPackageName(item[0]) && isNpmPackageSpec(item[1]) && (item[2] === '(empty)' || isNpmPackageSpec(item[2])) && patchOf(item) !== 'invalid'
     && (item.length < 5 || (isNpmPackageName(item[4]) && item[2] !== '(empty)')))) {

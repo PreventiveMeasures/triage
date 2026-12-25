@@ -10,6 +10,7 @@ import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
 import type { KeptBy } from './npm-kept.ts'
+import { byCodeUnit } from './npm-packages.ts'
 import { eachOf, sharedRead } from './queue.ts'
 import { directoryOf } from './repo-path.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
@@ -156,7 +157,7 @@ function lockfilesChanged(files: ChangedFile[]) {
     take('before', status === 'R' ? from : status === 'A' ? undefined : path)
     take('after', status === 'D' ? undefined : path)
   }
-  const all = [...directories.entries()].toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  const all = [...directories.entries()].toSorted(([a], [b]) => byCodeUnit(a, b))
   return { directories: all.slice(0, MAX_DIRECTORIES).map(([, directory]) => directory), cut: all.length > MAX_DIRECTORIES,
     omitted: all.slice(MAX_DIRECTORIES).flatMap(([, directory]) => [...directory.paths]).toSorted() }
 }
@@ -209,7 +210,7 @@ async function readOf(fullName: string, token: string, ref: string, { path, form
 function byVersion(a: string, b: string) {
   const [exactA, exactB] = [isExactVersion(a), isExactVersion(b)]
   if (exactA && exactB) return compareVersions(b, a)
-  if (exactA === exactB) return a < b ? -1 : a > b ? 1 : 0
+  if (exactA === exactB) return byCodeUnit(a, b)
   return exactA ? -1 : 1
 }
 const byName = (a: AddedPackage, b: AddedPackage) => a.name < b.name ? -1 : a.name > b.name ? 1 : -byVersion(a.version ?? '', b.version ?? '')

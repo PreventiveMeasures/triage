@@ -5,7 +5,7 @@ import { html, nothing } from 'lit'
 import { fetchPullDependencies, fetchPullDependenciesOf } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
 import { reviewBase, seedNpmDeltas } from './npm-delta.js'
-import { isPatchPath } from '../../common/managed/npm-packages.js'
+import { isRepositoryPath } from '../../common/managed/npm-packages.js'
 import { sessionKept } from './activity-reads.js'
 
 const KEEP_MS = 5 * 60_000
@@ -66,7 +66,7 @@ function checkedVersion(pkg) {
     ...VERDICTS.has(yours?.status) ? { yours: { status: yours.status, ...yours.partial === true ? { partial: true } : {} } } : {},
     ...count(draft?.checked) === null ? {} : { draft: { checked: draft.checked } },
     ...typeof base?.name === 'string' && typeof base.version === 'string' ? { base: { name: base.name, version: base.version } } : {},
-    ...typeof patch?.hash === 'string' ? { patch: { hash: patch.hash, ...isPatchPath(patch.path) ? { path: patch.path } : {} } } : {},
+    ...typeof patch?.hash === 'string' ? { patch: { hash: patch.hash, ...isRepositoryPath(patch.path) ? { path: patch.path } : {} } } : {},
     ...unreached === true ? { unreached } : {},
     ...UNSUPPORTED.has(unsupported) ? { unsupported } : baseline === true ? { baseline } : reviewed === true ? { reviewed }
       : count(reviews) === null ? {} : { reviews, ...rejected === true ? { rejected } : {}, ...count(commented) > 0 ? { commented } : {}, ...by.length > 0 ? { reviewers: by } : {} } }]

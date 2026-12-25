@@ -1,7 +1,7 @@
 // The lockfiles a repository's dependency review holds to: all but those `exclude` names,
 // or only those `include` names (a path ending in `/` names every lockfile under it).
 // `include` may also name stasis.config.json files, holding it to the versions their entries reach.
-import { isPatchPath } from '../common/managed/npm-packages.js'
+import { isRepositoryPath } from '../common/managed/npm-packages.js'
 import { isStasisConfig } from '../common/managed/stasis-config.ts'
 
 export { isStasisConfig }
@@ -11,7 +11,7 @@ const MAX_SCOPED_LOCKFILES = 100
 const MAX_PATH = 300
 
 // Relative; no empty, `.` or `..` segments, backslashes or control characters.
-const namedPath = (path: unknown): path is string => typeof path === 'string' && path.length <= MAX_PATH && isPatchPath(path.endsWith('/') ? path.slice(0, -1) : path)
+const namedPath = (path: unknown): path is string => typeof path === 'string' && path.length <= MAX_PATH && isRepositoryPath(path.endsWith('/') ? path.slice(0, -1) : path)
 
 // Paths deduped and sorted. Excluding a stasis.config.json is invalid.
 export function scopeOf(value: unknown): LockfileScope | null {
