@@ -46,14 +46,14 @@ import { MAX_FINDING_ID, MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, MAX_TRIAGE_H
 import { reportRepoGithub, repoDirectory as stampedDirectory } from '@preventive/report'
 import { findingsRepository, loadManagedFindings, ownFileDirectory, readManagedReport } from '../common/managed/report-content.ts'
 import type { ReportSourcesCache } from './report-sources.ts'
-import { normalizeTeamPath } from './repo-path.ts'
+import { directoryOf, normalizeTeamPath } from './repo-path.ts'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { isScheduleLockfile, lockfileDirectory, parseScheduleInput } from '../common/managed/scan-schedule.ts'
 import { CONFIG_PATH, type ManagedSessionInfo, type ServerInfo } from '../common/server-info.ts'
 import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
 import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
-import { SHA, timeOf } from './github-values.ts'
+import { SHA, isId, isSha, timeOf } from './github-values.ts'
 import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.ts'
@@ -103,7 +103,7 @@ import { BundleBuildError, buildRepositoryBundle, buildRepositoryLockfile, build
 import { type RunScheduledTarget, submitScheduledScans } from './scan-schedule-runner.ts'
 import type { ScheduledOutcome, ScheduledTarget } from './scan-schedules.ts'
 import { NpmPackageError, type NpmReader, type NpmVersionDocument, type NpmVersionStore, canReadPrivateNpm, npmExecutablePaths, npmFileRows, npmListedVersions, npmPublishTime, npmScopesCount, npmTarballFilename, readNpmPackument, readNpmVersion, readNpmVersions, readTogether } from './npm-packages.ts'
-import { loadNpmFiles, loadNpmPackageBody, loadNpmTarball } from './npm-loads.ts'
+import { loadNpmPackageBody, loadNpmTarball, withNpmFiles } from './npm-loads.ts'
 import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFiles, readPatch, requestedPatch, withPatchFiles } from './npm-patch.ts'
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
 import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree, scopeFiles } from './repository-changes.ts'
@@ -139,7 +139,7 @@ import { AGENT_MARKS_READ } from './app-agents.ts'
 import { releaseCommits } from './release-commits.ts'
 import { bundleFileMeta, computeBundleDiff } from '../common/bundle-compare-diff.js'
 import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, ReviewedTarballs } from './dependency-reviews.ts'
-import { MAX_PUBLISHED_REVIEWS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
+import { MAX_PUBLISHED_REVIEWS, REVIEW_VERDICTS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, keptNpmAdvisories, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
@@ -364,8 +364,8 @@ function firstHeader(v: string | string[] | undefined): string | null {
 const USER_AVATAR_CACHE = 'private, max-age=300, stale-while-revalidate=86400'
 
 // `key` is the image chosen for `id`; one not cached falls back to `id`'s own.
-async function serveAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, id: string, key: string, cacheControl = USER_AVATAR_CACHE): Promise<void> {
-  sendAvatar(req, res, await avatarStore.get(key) ?? (key === id ? null : await avatarStore.get(id)), cacheControl)
+async function serveAvatar(req: IncomingMessage, res: ServerResponse, avatarStore: AvatarStore, id: string, key: string): Promise<void> {
+  sendAvatar(req, res, await avatarStore.get(key) ?? (key === id ? null : await avatarStore.get(id)), USER_AVATAR_CACHE)
 }
 
 function sendAvatar(req: IncomingMessage, res: ServerResponse, avatar: CachedAvatar | null, cacheControl: string): void {
@@ -833,7 +833,7 @@ async function handleAddPublicRepository({ req, res, deps, cookie, s }: DataAske
 // from the per-user checks required for browsing source.
 async function handleConnectRepositoryApp({ res, deps, cookie, s, body }: Posted): Promise<void> {
   const { repoId } = body
-  if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || repoId <= 0) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if (!isId(repoId)) { sendJson(res, 400, { error: 'bad-request' }); return }
   const repo = (await deps.db.listAllRepos()).find(row => row.repoId === repoId)
   if (repo == null) { sendJson(res, 404, { error: 'repo-not-connected' }); return }
   if (repo.installationId != null) { sendJson(res, 200, { connected: true }); return }
@@ -887,14 +887,14 @@ async function handleRepositoryDependencyReview({ res, deps, cookie, s, body }: 
   const lockfiles = body['lockfiles'] === undefined ? undefined : scopeOf(body['lockfiles'])
   if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || typeof enabled !== 'boolean'
     || typeof required !== 'number' || !Number.isSafeInteger(required) || required < 1 || required > MAX_REQUIRED_REVIEWS
-    || (since !== null && (typeof since !== 'string' || !SHA.test(since))) || lockfiles === null) {
+    || (since !== null && !isSha(since)) || lockfiles === null) {
     sendJson(res, 400, { error: 'bad-request' }); return
   }
   if (since !== null && deps.reviewedDependencies) { sendJson(res, 400, { error: 'since-unsupported' }); return }
   const fullName = await deps.db.getRepoFullName(repoId)
   // A caller can hold the body open while their admin access is revoked.
   if (await sessionAs('admin', res, deps, cookie) == null) return
-  const setting = fullName === null ? null : await deps.db.setRepoDependencyReview(repoId, { enabled, required, ...deps.reviewedDependencies ? {} : { since: since as string | null },
+  const setting = fullName === null ? null : await deps.db.setRepoDependencyReview(repoId, { enabled, required, ...deps.reviewedDependencies ? {} : { since },
     ...lockfiles ? { lockfiles } : {} })
   if (fullName === null || !setting) { sendJson(res, 404, { error: 'no-repository' }); return }
   await activity(deps, s.user, 'repository', enabled ? 'enabled dependency review' : 'disabled dependency review', { repo: fullName })
@@ -920,7 +920,7 @@ async function repositoryImpact(deps: ManagedHttpDeps, repoId: number) {
   const allReports = await deps.db.listReports()
   const reports = allReports.filter((report) => report.repoId === repoId)
   const bundles = await deps.db.listBundlesForRepo(repoId)
-  const triageIds = await repositoryExclusiveTriageIds(deps, reports, allReports.filter((report) => report.repoId !== repoId))
+  const triageIds = await repositoryExclusiveTriageIds(deps, allReports, repoId)
   return {
     reports: reports.map((report) => ({ id: report.id, filename: report.filename, repoDirectory: report.repoDirectory })),
     bundles,
@@ -928,8 +928,8 @@ async function repositoryImpact(deps: ManagedHttpDeps, repoId: number) {
   }
 }
 
-async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id: string, filename: string }[], otherReports: { id: string, filename: string }[], annotationsOnly = true): Promise<string[]> {
-  const targetIds = await repositoryFindingIds(deps, reports)
+async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id: string, filename: string, repoId: number | null }[], repoId: number, annotationsOnly = true): Promise<string[]> {
+  const targetIds = await repositoryFindingIds(deps, reports.filter(report => report.repoId === repoId))
   const triage = annotationsOnly ? await deps.db.listTriage([...targetIds]) : []
   const commentIds = annotationsOnly ? await deps.db.listCommentedFindingIds([...targetIds]) : []
   // Removal includes every exclusive finding, including annotations created
@@ -938,7 +938,7 @@ async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id
   if (annotatedIds.size === 0) return []
   // TODO(managed): index finding IDs per report at upload time, so overlap
   // checks need not fetch and parse every other report blob.
-  const otherIds = await repositoryFindingIds(deps, otherReports)
+  const otherIds = await repositoryFindingIds(deps, reports.filter(report => report.repoId !== repoId))
   return [...annotatedIds].filter((id) => !otherIds.has(id))
 }
 
@@ -964,9 +964,7 @@ async function handleRemoveRepository({ res, deps, s, body }: Posted): Promise<v
   if (repo == null) { sendJson(res, 404, { error: 'no-repo' }); return }
   if (repo.fullName !== fullName) { sendJson(res, 400, { error: 'repo-name-mismatch' }); return }
   const allReports = deleteTriage ? await deps.db.listReports() : []
-  const triageIds = deleteTriage
-    ? await repositoryExclusiveTriageIds(deps, allReports.filter(report => report.repoId === repoId), allReports.filter(report => report.repoId !== repoId), false)
-    : []
+  const triageIds = deleteTriage ? await repositoryExclusiveTriageIds(deps, allReports, repoId, false) : []
   const { reports, bundles, deletedReports, deletedBundles, deletedTriage } = await deps.db.removeRepository(s.session.id, repo,
     deleteTriage ? { reports: reportReferenceSnapshot(allReports), ids: triageIds } : null)
   // Remove metadata first so a blob-store failure leaves an orphaned blob for
@@ -1354,7 +1352,7 @@ async function reviewedConfigContents(deps: ManagedHttpDeps, reader: RepositoryR
   if (!root || holdsConfig(root)) return null
   const configs = stasisConfigs((await deps.db.repoDependencyReview(repoId))?.lockfiles ?? EVERY_LOCKFILE)
   if (configs.length !== 1) return null
-  const path = configs[0]!.includes('/') ? configs[0]!.slice(0, configs[0]!.lastIndexOf('/')) : ''
+  const path = directoryOf(configs[0]!)
   if (!path || !await reachesDirectory(deps, user, repoId, path)) return null
   try {
     const contents = { ...await listed(root.commit, path, () => reader.directory(path, root.commit)), path, commit: root.commit }
@@ -1373,7 +1371,7 @@ function scopeRepositoryContents(contents: RepositoryContents | null, virtualEnt
 
 function askedRepoId(query: URLSearchParams): number | null {
   const repoId = Number(query.get('repoId'))
-  return Number.isSafeInteger(repoId) && repoId > 0 ? repoId : null
+  return isId(repoId) ? repoId : null
 }
 
 // Null once answered 400.
@@ -1585,9 +1583,8 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
     sendBytes(res, bytes)
   } catch (err) {
     if (res.headersSent || res.destroyed) return
-    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
-    if (err instanceof NpmPackageError) { sendJson(res, err.status, { error: err.message }); return }
-    throw err
+    if (err instanceof NpmPackageError) sendJson(res, err.status, { error: err.message })
+    else answerGithubFailure(res, err)
   }
 }
 
@@ -2032,7 +2029,7 @@ async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: strin
   const heads = await repositoryReadStore(deps.db, deps.config.debug).read(`${repoId}\0heads`)
   const all = heads && Date.now() - heads.at < REPOSITORY_READ_FRESH_MS ? heads.value as AllHeads : null
   const tip = all?.heads.find(head => head.name === all.defaultBranch)?.sha
-  if (typeof tip === 'string' && SHA.test(tip)) return { sha: tip, kept: true }
+  if (isSha(tip)) return { sha: tip, kept: true }
   const head = async () => ({ sha: await defaultHead(fullName, token) })
   const stamp = stampOf(deps, repoId, fullName, token)
   const read = await (current ? currentAnswer(deps, `${repoId}\0pulse-head`, head, stamp) : keptAnswer(deps, `${repoId}\0pulse-head`, head, undefined, false, stamp))
@@ -2569,7 +2566,7 @@ async function handleTeamDependencies({ res, deps, cookie, s, id: teamId, query 
   const every = { branch: query.get('branches') === 'all', draft: query.get('drafts') === 'all' }
   const named = query.get('repoIds')
   const only = named === null ? null : new Set(named.split(',').map(Number))
-  if ((only && (only.size === 0 || only.size > 1000 || [...only].some(id => !Number.isSafeInteger(id) || id <= 0))) || !['1', null].includes(query.get('kept'))) {
+  if ((only && (only.size === 0 || only.size > 1000 || [...only].some(id => !isId(id)))) || !['1', null].includes(query.get('kept'))) {
     sendJson(res, 400, { error: 'bad-request' }); return
   }
   const snapshot = await teamSnapshot(deps.db, s.session.id, teamId)
@@ -2719,8 +2716,9 @@ async function teamRepositoryLines(deps: ManagedHttpDeps, access: WholeAccess, s
   }
   return true
 }
+// Only deltas counted already; npm is never asked here.
 const withDeltas = async (deps: ManagedHttpDeps, answers: object[]) => {
-  const deltas = await teamDeltas(deps, answers)
+  const deltas = await countedDeltas(deps.db, answers, deps.config.debug)
   return deltas.length > 0 ? { deltas } : {}
 }
 
@@ -2750,7 +2748,7 @@ async function teamOpenPulls(deps: ManagedHttpDeps, repoId: number, fullName: st
     // After a page answered smaller (GitHub was slow), later pages ask no more.
     if (typeof value.size === 'number' && value.size > 0) size = Math.min(size, value.size)
     if (typeof value.defaultBranch === 'string' && value.defaultBranch) defaultBranch ??= value.defaultBranch
-    items.push(...(Array.isArray(value.items) ? value.items : []).filter(item => Number.isSafeInteger(item?.number) && item.number > 0))
+    items.push(...(Array.isArray(value.items) ? value.items : []).filter(item => isId(item?.number)))
     pageCommits(value, commits)
     if (value.more !== true || typeof value.after !== 'string') return { items, commits, more: false, kept, failed: null, defaultBranch }
     after = value.after
@@ -2761,7 +2759,7 @@ type OpenPullsPage = { items?: unknown; more?: unknown; after?: unknown; commits
 function pageCommits(page: OpenPullsPage, commits: Map<number, PullCommits>) {
   for (const pull of Array.isArray(page.commits) ? page.commits as { number?: unknown; base?: unknown; head?: unknown; baseRef?: unknown; headRef?: unknown; fork?: unknown }[] : []) {
     const { number, base, head, baseRef, headRef, fork } = pull ?? {}
-    if (Number.isSafeInteger(number) && typeof base === 'string' && SHA.test(base) && typeof head === 'string' && SHA.test(head)) {
+    if (Number.isSafeInteger(number) && isSha(base) && isSha(head)) {
       commits.set(number as number, { base, head, ...pullRefs(baseRef, headRef, fork) })
     }
   }
@@ -2782,9 +2780,6 @@ async function keptPullCommits(deps: ManagedHttpDeps, repoId: number, numbers: n
   }
   return commits
 }
-
-// Only deltas counted already; npm is never asked here.
-const teamDeltas = (deps: ManagedHttpDeps, answers: object[]) => countedDeltas(deps.db, answers, deps.config.debug)
 
 // By lowercased login, only users publishing reviews that count for the repository.
 async function repoReviewers(deps: ManagedHttpDeps, repoId: number, accounts: { login: string; githubId: number | null }[]) {
@@ -2953,7 +2948,6 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   if (!head.sha) return { stats: commitStats([], first), reading: null, pulls: null, pending: false, kept: head.kept }
   const store = repositoryReadStore(deps.db, deps.config.debug)
   const key = `${repoId}\0pulse-year\0${PULSE_YEAR_VERSION}\0${head.sha}\0${first}`
-  const lastKey = pulseLastKey(repoId)
   const mergesKey = pulseMergesKey(repoId)
   const last = () => lastPulseYear(deps, repoId, first)
   const sha = head.sha
@@ -2976,16 +2970,14 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       releaseCommits(fullName, token, whole, historyChanges(deps, repoId))])
     return { ...agentMerges(pulls, first), releases }
   }
-  // -∞ once all merged pull requests are read; ∞ while none are.
-  const readTo = (read: Attribution) => pullsReadTo(read)
   // `from` is since when commits, merges and releases are all read (absent
   // when all are); kept by its head and as the year last counted.
   const count = async ({ commits, passed, from }: { commits: HistoryCommit[]; passed: HistoryCommit[]; from: number | null }, read: Attribution, since: number) => {
     const walked = [...commits, ...passed]
-    const whole = Math.max(from ?? Number.NEGATIVE_INFINITY, readTo(read), since > first ? since : Number.NEGATIVE_INFINITY)
+    const whole = Math.max(from ?? Number.NEGATIVE_INFINITY, pullsReadTo(read), since > first ? since : Number.NEGATIVE_INFINITY)
     const stats = { ...commitStats(commits, first, agentCommits(read, walked), new Set(read.releases), directCommits(read, walked, sha)),
       ...Number.isFinite(whole) ? { from: whole } : {} }
-    await Promise.all([store.write(key, stats, Date.now()), store.write(lastKey, { first, stats }, Date.now())])
+    await Promise.all([store.write(key, stats, Date.now()), store.write(pulseLastKey(repoId), { first, stats }, Date.now())])
     return stats
   }
   // A label or tag can change whose the commits are without moving the head:
@@ -2997,8 +2989,8 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     await keptAnswer(deps, mergesKey, async () => {
       const kept = await keptAttribution()
       const read = await attribution(whole)
-      const same = kept && sameMerges(read, kept) && read.releases!.join() === (kept.releases ?? []).join() && readTo(kept) <= readTo(read)
-      if (readTo(read) >= whole || same) return read
+      const same = kept && sameMerges(read, kept) && read.releases!.join() === (kept.releases ?? []).join() && pullsReadTo(kept) <= pullsReadTo(read)
+      if (pullsReadTo(read) >= whole || same) return read
       const year = await walkTo(whole)
       if (year.complete) recounted.stats = await count(year, read, whole)
       return read
@@ -3020,7 +3012,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
     const [year, read] = await Promise.all([walkTo(need, commits => { progress.commits = commits }), attribution(need)])
     await store.write(mergesKey, read, Date.now())
     if (year.complete) {
-      if (readTo(read) >= need) return { stats: await last(), reading: null, pulls: read.next?.read ?? 0, pending: false, kept: false }
+      if (pullsReadTo(read) >= need) return { stats: await last(), reading: null, pulls: read.next?.read ?? 0, pending: false, kept: false }
       return { stats: await count(year, read, need), reading: null, pulls: null, pending: false, kept: false }
     }
     if (!year.tooMany) return { stats: await last(), reading: year.read, pulls: null, pending: false, kept: false }
@@ -3052,11 +3044,11 @@ const REPO_RISK_IDLE_MS = 5 * 60_000
 // last line is `continue` and the page asks again from there.
 const REPO_RISK_PART_MS = 270_000
 
-// Every connected repository, a team's (`team`, within its directories), or one
-// (`repo`). Null for an unknown one, or a query naming both.
-async function riskRepositories(db: ManagedDb, query: URLSearchParams): Promise<(SelectedRepo & { paths?: string[] })[] | null> {
+type RiskRepository = SelectedRepo & { paths?: string[] }
+// Every connected repository, a team's (within its directories), or one. Null for
+// an unknown one, or where both are named.
+async function riskRepositories(db: ManagedDb, teamId: string | null, repoId: string | null = null): Promise<RiskRepository[] | null> {
   const connected = await db.listSelectedRepos()
-  const repoId = query.get('repo'), teamId = query.get('team')
   if (teamId !== null && repoId !== null) return null
   if (repoId !== null) {
     const repo = connected.find(item => String(item.repoId) === repoId)
@@ -3095,10 +3087,8 @@ async function mayReadRisk(db: ManagedDb, user: StoredUser, query: URLSearchPara
   return team !== undefined && !team.hidden && team.members.some(member => member.userId === user.id)
 }
 
-async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: number): Promise<(SelectedRepo & { paths?: string[] }) | null> {
-  const teamId = query.get('team')
-  const repos: (SelectedRepo & { paths?: string[] })[] | null = teamId === null ? await db.listSelectedRepos() : await riskRepositories(db, new URLSearchParams({ team: teamId }))
-  return repos?.find(item => item.repoId === repoId) ?? null
+async function riskRepository(db: ManagedDb, query: URLSearchParams, repoId: number): Promise<RiskRepository | null> {
+  return (await riskRepositories(db, query.get('team')))?.find(item => item.repoId === repoId) ?? null
 }
 
 // The same builds as a dependency review's (stasisReader). One not built yet is
@@ -3151,11 +3141,13 @@ async function handleRepositoryRiskStasis({ res, deps, cookie, query }: Asked): 
   const s = await readRiskSession(res, deps, cookie, query)
   if (!s) return
   const commit = query.get('commit') ?? '', paths = query.getAll('path'), repoId = askedRepoId(query)
-  if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || paths.length === 0 || paths.length > MAX_RISK_STASIS || new Set(paths).size < paths.length
+  if (repoId === null || !SHA.test(commit) || paths.length === 0 || paths.length > MAX_RISK_STASIS || new Set(paths).size < paths.length
     || !paths.every(isStasisConfig)) { sendJson(res, 400, { error: 'bad-request' }); return }
   const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (!paths.every(path => lockfileOf(path, repo.paths))) { sendJson(res, 403, { error: 'forbidden' }); return }
+  // On any close, unlike readerGone: an audit's requests may outlast the answer, and
+  // leave the database alone once aborted (upstreamCache).
   const controller = new AbortController()
   res.on('close', () => { controller.abort() })
   try {
@@ -3177,8 +3169,7 @@ async function handleRepositoryRiskStasis({ res, deps, cookie, query }: Asked): 
     if (controller.signal.aborted) return
     sendJson(res, 200, { configs, ...advisories.length > 0 && { advisories } })
   } catch (err) {
-    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
-    throw err
+    answerGithubFailure(res, err)
   }
 }
 
@@ -3189,7 +3180,7 @@ async function handleRepositoryRiskLockfile({ res, deps, cookie, query }: Asked)
   const s = await readRiskSession(res, deps, cookie, query)
   if (!s) return
   const commit = query.get('commit') ?? '', path = query.get('path') ?? '', repoId = askedRepoId(query)
-  if (repoId === null || !/^[\da-f]{40}$/u.test(commit) || !RISK_LOCKFILE.test(path)) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if (repoId === null || !SHA.test(commit) || !RISK_LOCKFILE.test(path)) { sendJson(res, 400, { error: 'bad-request' }); return }
   const repo = await riskRepository(deps.db, query, repoId)
   if (!repo) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (!lockfileOf(path, repo.paths)) { sendJson(res, 403, { error: 'forbidden' }); return }
@@ -3205,8 +3196,7 @@ async function handleRepositoryRiskLockfile({ res, deps, cookie, query }: Asked)
     const more = yarn ? isYarnBerry(text) && { yarnrc: await beside('.yarnrc.yml') } : isNpmLegacy(text) && { manifest: await beside('package.json') }
     sendJson(res, 200, { text, manifest, ...more })
   } catch (err) {
-    if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
-    throw err
+    answerGithubFailure(res, err)
   }
 }
 
@@ -3226,12 +3216,13 @@ const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' &&
 async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
   if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
   if (!await readRiskSession(res, deps, cookie, query, s)) return
-  const repos = await riskRepositories(deps.db, query)
+  const repos = await riskRepositories(deps.db, query.get('team'), query.get('repo'))
   if (!repos) {
     const both = query.has('team') && query.has('repo')
     sendJson(res, both ? 400 : 404, { error: both ? 'bad-scope' : 'no-repository' })
     return
   }
+  // On any close, unlike readerGone: a part's lookups may outlast its answer.
   const controller = new AbortController()
   res.on('close', () => { controller.abort() })
   res.setTimeout(REPO_RISK_IDLE_MS, () => res.destroy())
@@ -3396,31 +3387,26 @@ async function handleBundleAdvisories({ res, deps, s: { session }, id, query }: 
   if (inventory === null) { sendJson(res, 413, { error: 'payload-too-large' }); return }
   if (inventory === undefined) { sendJson(res, 400, { error: entry ? 'unknown-entry' : 'unknown-reason' }); return }
   if (Buffer.byteLength(JSON.stringify(inventory)) > MAX_PACKAGE_INVENTORY_BYTES) { sendJson(res, 413, { error: 'payload-too-large' }); return }
-  const controller = new AbortController()
-  const onClose = () => { if (!res.writableEnded) controller.abort() }
-  res.on('close', onClose)
+  const late = new AbortController(), signal = AbortSignal.any([readerGone(res), late.signal])
   // A TimeoutError, as AbortSignal.timeout gives, tells the deadline from the reader leaving.
-  const timer = setTimeout(() => controller.abort(new DOMException('advisories took too long', 'TimeoutError')), advisoriesTimeout(repoAdvisories))
+  const timer = setTimeout(() => late.abort(new DOMException('advisories took too long', 'TimeoutError')), advisoriesTimeout(repoAdvisories))
   try {
     if (res.destroyed) return
     const needsGithub = inventory.packages.some(pkg => repoAdvisories || pkg.ecosystem === 'github' || pkg.ecosystem === 'soldeer')
     const githubToken = needsGithub ? await ensureUserAccessToken(deps.config, deps.db, session.userId, Date.now(), (url, init) => fetch(url, {
-      ...init, signal: init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
+      ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
     })) : null
     if (res.destroyed || (needsGithub && !(await authorize()))) return
     // Repository advisories as known, GitHub asked behind the answer;
     // `repoAdvisories` (the reader's recheck) asks GitHub first.
-    const result = await fetchKnownBundleAdvisories(inventory.packages, controller.signal, {
+    const result = await fetchKnownBundleAdvisories(inventory.packages, signal, {
       debug: deps.config.debug, recheck: repoAdvisories, details, db: deps.db, behind: work => { trackBehind(deps, work) },
       githubToken: async () => githubToken ?? await ensureUserAccessToken(deps.config, deps.db, session.userId, Date.now()),
     })
     if (res.destroyed || !(await authorize())) return
     // Return just inventory and public advisories, never source or report data.
     sendJson(res, result.status, result.status === 200 ? { ...inventory, advisories: result.body, repositories: result.repositories } : result.body)
-  } finally {
-    clearTimeout(timer)
-    res.off('close', onClose)
-  }
+  } finally { clearTimeout(timer) }
 }
 
 // Null once answered 401/404; or 403 where its advisories are asked for, of a team
@@ -3554,7 +3540,7 @@ async function bundleValidation(deps: ManagedHttpDeps, cookie: string | undefine
   const plan = details?.bundle ? validationPlan(details.bundle as PlannedBundle) : null
   if (!plan) return refusal(422, 'bundle-unavailable')
   const stamp = (details!.bundle as { repo?: { commit?: unknown; directory?: unknown } } | undefined)?.repo
-  const commit = typeof stamp?.commit === 'string' && SHA.test(stamp.commit) ? stamp.commit : null
+  const commit = isSha(stamp?.commit) ? stamp.commit : null
   const directory = stampedDirectory(typeof stamp?.directory === 'string' ? stamp : { directory: record.repoDirectory })
   const options = { deadline: Date.now() + VALIDATION_MS }
   if (!access || !commit) return validateDependencies(plan, access ? 'no-commit' : record.repoId === null ? 'no-repository' : 'no-access', options)
@@ -3602,9 +3588,7 @@ async function sendUploadedBundle(req: IncomingMessage, res: ServerResponse, dep
 
 async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
   if (!mayMutate(req, res, s, 'manage')) return
-  const controller = new AbortController()
-  const onClose = () => controller.abort()
-  res.on('close', onClose)
+  const gone = readerGone(res)
   try {
     let body: unknown
     try { body = await readJsonBody(req, 128 * 1024) } catch { throw new BundleBuildError(400, 'bad-body') }
@@ -3619,7 +3603,7 @@ async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Pro
     }
     const access = await authorize(input.directory)
     if (!access) return
-    await withBundleBuildLease(deps.db, access.user.id, controller.signal, async signal => {
+    await withBundleBuildLease(deps.db, access.user.id, gone, async signal => {
       const reader = await repositoryReader(deps, access.user.id, access.repo)
       signal.throwIfAborted()
       // Catalogs then show the built bundle's commit details from the cache.
@@ -3639,10 +3623,10 @@ async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Pro
         bundleIntegrity(built.bytes), input.conditions)
     })
   } catch (error) {
-    if (res.destroyed || controller.signal.aborted) return
+    if (res.destroyed || gone.aborted) return
     if (error instanceof BundleBuildError) { sendJson(res, error.status, { error: error.code }); return }
     answerGithubFailure(res, error)
-  } finally { res.off('close', onClose) }
+  }
 }
 
 // A Stasis bundle's embedded repository is a default location, used only
@@ -4610,7 +4594,7 @@ function reviewChange(body: Record<string, unknown>): ReviewChange | string {
     if (!Array.isArray(teamIds) || teamIds.length === 0 || teamIds.length > 100 || teamIds.some(id => typeof id !== 'string' || id.length > 100)) return 'bad-review-teams'
     const finalComment = body['finalComment'] ?? '', finalStatus = body['finalStatus'] ?? null
     if (typeof finalComment !== 'string' || finalComment.length > 20000 || finalStatus !== null
-      && (typeof finalStatus !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(finalStatus))) return 'bad-final-verdict'
+      && (typeof finalStatus !== 'string' || !Object.hasOwn(REVIEW_VERDICTS, finalStatus))) return 'bad-final-verdict'
     return { action, reviewId: reviewId as string, revision: revision as number, teamIds, files: [], nonTextFiles: [],
       final: finalStatus === null ? null : { status: finalStatus as ReviewInput['status'] & string, comment: finalComment } }
   }
@@ -4622,7 +4606,7 @@ function reviewChange(body: Record<string, unknown>): ReviewChange | string {
   if (typeof file !== 'string' || !file || file.length > 4096 || file.includes('\0')
     || (entryId !== null && (typeof entryId !== 'string' || entryId.length === 0 || entryId.length > 100))
     || typeof comment !== 'string' || comment.length > 20000
-    || (status !== null && (typeof status !== 'string' || !['accept', 'accept-with-nits', 'request-changes', 'reject'].includes(status))) || (status === null && entryId === null)) return 'bad-review'
+    || (status !== null && (typeof status !== 'string' || !Object.hasOwn(REVIEW_VERDICTS, status))) || (status === null && entryId === null)) return 'bad-review'
   return { action: 'save', reviewId: reviewId as string | null, revision: revision as number | null, entryId: entryId as string | null,
     entry: { file, comment, status: status as ReviewInput['status'] } }
 }
@@ -4720,24 +4704,21 @@ async function preparedReviewChange(deps: ManagedHttpDeps, cookie: string | unde
       reading && context.basePatchHash ? npmPatchOf(deps, cookie, { hash: context.basePatchHash }) : null])
     if (patchRead && 'error' in patchRead) return patchRead
     if (basePatchRead && 'error' in basePatchRead) return basePatchRead
-    const pair = async (): Promise<ChangedFile[]> => {
-      const loads = docs.map(loadNpmFiles)
-      try {
-        const lists = (await Promise.all(loads.map(load => load.result))).map((list, at) => {
-          const read = [patchRead, basePatchRead][at]
-          return read ? patchedFiles(list, read.files) : list
-        })
-        const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
-        // A file made executable or not is one changed, as Compare shows it.
-        const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
-        const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
-        const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
-        // An added path may be the base's too, its contents renamed away: it has no base side.
-        const added = new Set<object>(files.onlyOther)
-        const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
-        return changed.map(file => ({ path: file.path, text: isReviewableFile(added.has(file) ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
-      } finally { loads.forEach(load => load.release()) }
-    }
+    const pair = () => withNpmFiles(docs, (...unpatched): ChangedFile[] => {
+      const lists = unpatched.map((list, at) => {
+        const read = [patchRead, basePatchRead][at]
+        return read ? patchedFiles(list, read.files) : list
+      })
+      const maps = lists.map(list => new Map<string, unknown>(npmFileRows(list).map(([path, size, text, digest]) => [path, text ?? { format: 'digest', size, digest }])))
+      // A file made executable or not is one changed, as Compare shows it.
+      const modes = lists.map(list => bundleFileMeta({ npmExecutable: new Set(npmExecutablePaths(list)) }))
+      const after = maps[0]!, before = maps[1] ?? new Map<string, unknown>()
+      const { files } = computeBundleDiff(before, after, () => '.', undefined, [modes[1] ?? null, modes[0]!])
+      // An added path may be the base's too, its contents renamed away: it has no base side.
+      const added = new Set<object>(files.onlyOther)
+      const changed: { path: string; basePath?: string }[] = [...files.onlyBase, ...files.onlyOther, ...files.changed]
+      return changed.map(file => ({ path: file.path, text: isReviewableFile(added.has(file) ? undefined : before.get(file.basePath ?? file.path), after.get(file.path)) }))
+    })
     // Kept, they take none of the server's loads.
     let changed: ChangedFile[] = []
     if (reading) {
@@ -4884,8 +4865,8 @@ interface PublishedPull { repoId: number; number: number; remaining: boolean }
 function pullRequestOf(value: unknown): PublishedPull | 'bad' {
   if (!plainObject(value)) return 'bad'
   const { repoId, number, remaining = false } = value
-  return Number.isSafeInteger(repoId) && (repoId as number) > 0 && itemNumber(String(number)) === number && typeof remaining === 'boolean'
-    ? { repoId: repoId as number, number: number as number, remaining } : 'bad'
+  return isId(repoId) && itemNumber(String(number)) === number && typeof remaining === 'boolean'
+    ? { repoId, number: number as number, remaining } : 'bad'
 }
 
 // As GET pull-dependencies?review=1 answers, with whole-repository access
@@ -4905,13 +4886,11 @@ async function publishedPull(deps: ManagedHttpDeps, cookie: string | undefined, 
 
 // Streamed as ndjson. Access is rechecked once each delta is counted. Each is
 // also kept by version names (and patch hash) so a team's Dependencies can
-// show it without asking npm (teamDeltas).
+// show it without asking npm (withDeltas).
 const MAX_ASKED_DELTAS = 50
 const DELTAS_AT_ONCE = 2
-const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity: doc.dist.integrity, copies: npm ? npmCopies(npm, doc) : null, files: async () => {
-  const load = loadNpmFiles(doc)
-  try { return await load.result } finally { load.release() }
-} })
+const deltaSide = (doc: NpmVersionDocument, npm?: CacheStorage) => ({ integrity: doc.dist.integrity, copies: npm ? npmCopies(npm, doc) : null,
+  files: () => withNpmFiles([doc], files => files) })
 async function handleNpmDeltas({ res, deps, cookie, query: params, s }: DataAsked): Promise<void> {
   let asked: unknown = null
   try { asked = JSON.parse(params.get('versions') ?? '') } catch {}
@@ -5096,13 +5075,9 @@ async function handleNpm({ req, res, deps, cookie, path, query: params, s }: Dat
       const oldPatched = otherPatch ? await npmPatchOf(deps, cookie, otherPatch) : null
       if (oldPatched && 'error' in oldPatched) { sendRefusal(res, oldPatched); return }
       dropIdle(res)
-      const loads = [doc, ...old ? [old] : []].map(loadNpmFiles)
-      let body
-      try {
-        const [files, oldFiles] = await Promise.all(loads.map(load => load.result))
-        body = await comparisonBody(old ? npmComparedSide(old.dist.integrity, oldPatched ? patchedFiles(oldFiles!, oldPatched.files) : oldFiles!) : emptySide(),
-          npmComparedSide(doc.dist.integrity, patched ? patchedFiles(files!, patched.files) : files!))
-      } finally { for (const load of loads) load.release() }
+      const body = await withNpmFiles([doc, ...old ? [old] : []], (files, oldFiles) => comparisonBody(
+        old ? npmComparedSide(old.dist.integrity, oldPatched ? patchedFiles(oldFiles, oldPatched.files) : oldFiles) : emptySide(),
+        npmComparedSide(doc.dist.integrity, patched ? patchedFiles(files, patched.files) : files)))
       await replyEncoded(body, doc.private, old?.private)
       return
     }
@@ -5144,9 +5119,7 @@ async function handleNpm({ req, res, deps, cookie, path, query: params, s }: Dat
     if (patch) {
       const patched = await npmPatchOf(deps, cookie, patch)
       if ('error' in patched) { sendRefusal(res, patched); return }
-      const load = loadNpmFiles(doc)
-      let body
-      try { body = await patchedVersionBody(doc, { hash: patch.hash, ...patched.source }, patchedFiles(await load.result, patched.files)) } finally { load.release() }
+      const body = await withNpmFiles([doc], files => patchedVersionBody(doc, { hash: patch.hash, ...patched.source }, patchedFiles(files, patched.files)))
       dropIdle(res)
       await replyEncoded(body, doc.private)
       return
