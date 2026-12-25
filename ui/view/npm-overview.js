@@ -27,6 +27,7 @@ import { npmCredentialsSaid, npmFileRunsCode, npmRunsCodeKinds, npmRunsCodeSaid,
 import { npmExfiltrationNames, npmExfiltrationSaid, npmExfiltrationTag, npmFileExfiltration } from './file-hosts.js'
 import { HOST_TAGS, npmHostSeverity, npmHostTags } from '../../risk/files/hosts.js'
 import { npmHostFinding } from '../../risk/npm/held.js'
+import { CODE_FINDINGS } from '../../risk/files/runs-code.js'
 import { npmReviewVerdictLimit, npmTakenDown } from '../../common/dependency-reviews.js'
 import { grouped } from './count.js'
 
@@ -439,9 +440,12 @@ export const npmCompareFiles = {
 }
 
 const FINDING_LABELS = new Map([['malware', 'Malware'], ['deprecated', 'Deprecated'], ['publisher', 'Publisher'], ['provenance-lost', 'Provenance lost'],
+  ['trusted-publisher-lost', 'Trusted publisher lost'],
   ['held-install-scripts', 'Install scripts'], ['held-unlisted-scripts', 'Unlisted scripts'], ['held-non-registry-deps', 'Non-registry deps'], ['held-unused-deps', 'Unused deps'],
   ['new-deps', 'New deps'], ['held-runs-code', 'Runs code'],
-  ['held-credentials', 'Credentials'], ['held-exfiltration', 'Exfiltration'], ['held-remote', 'Remote'], ['held-ip-lookup', 'IP lookup'], ['held-obfuscated', 'Obfuscated'], ['held-symlinks', 'Symlinks'], ['large-code', 'Large new code'],
+  ['held-credentials', 'Credentials'], ['held-whole-env', 'Whole env'], ['held-publish', 'Publishes'], ['held-shell', 'Shell'], ['held-persistence', 'Persistence'],
+  ['held-exfiltration', 'Exfiltration'], ['held-remote', 'Remote'], ['held-ip-lookup', 'IP lookup'], ['held-obfuscated', 'Obfuscated'], ['held-invisible', 'Invisible characters'],
+  ['held-symlinks', 'Symlinks'], ['large-code', 'Large new code'],
   ['now-unreadable', 'Now unreadable'], ['binary-code', 'Binary code'], ['new-hosts', 'New hosts'], ['popularity', 'Few downloads']])
 const SCORE_TINTS = { critical: 'is-critical', high: 'is-warn', moderate: 'is-moderate', low: 'is-low' }
 const outFor = days => days >= 730 ? `${Math.floor(days / 365)} years` : days >= 60 ? `${Math.floor(days / 30)} months` : `${days} days`
@@ -461,7 +465,7 @@ function scoreBadge(risk) {
 // Alike in the Overview and Compare: `sides` its versions (the one compared
 // with first), `found` its findings by id.
 const riskChips = (sides, found) => [malwareBadge(found.get('malware')), deprecatedBadge(found.get('deprecated')), publisherBadge(sides, found.get('publisher')),
-  provenanceBadge(sides, found.get('provenance-lost')), installScriptsBadge(sides, found.get('held-install-scripts')), unlistedScriptsBadge(sides, found.get('held-unlisted-scripts')),
+  provenanceBadge(sides, found.get('provenance-lost')), trustedPublisherBadge(sides, found.get('trusted-publisher-lost')), installScriptsBadge(sides, found.get('held-install-scripts')), unlistedScriptsBadge(sides, found.get('held-unlisted-scripts')),
   ...dependencyBadges(sides, found),
   ...fileBadges(sides, found), hostsBadge(found.get('new-hosts')), recentBadge(found.get('too-new'))]
 const findingsOf = risk => new Map((risk?.findings ?? []).map(finding => [finding.id, finding]))
@@ -561,6 +565,17 @@ function provenanceBadge([from, to], finding) {
       'The open version was published without the provenance the one compared with has'), 'Provenance lost')
 }
 
+// As one published with a stolen token would show, though both or neither
+// version has provenance.
+function trustedPublisherBadge([from, to], finding) {
+  if (!finding) return nothing
+  const { was, now } = finding
+  return html`<li><span class="npm-extension npm-compare-provenance"
+    data-tooltip=${`Published by ${was} (${from.version}), then by ~${now} (${to.version})`}
+    .tooltipContent=${compareTip('Published by', [from, to], [was, html`<span class="npm-compare-account is-unknown">~${now}</span>`],
+      'A CI npm trusts published the version compared with, an account the open one, as a stolen token would')}>Trusted publisher lost</span></li>`
+}
+
 // The install scripts npm runs: the package's own, then those of the packages
 // it bundles, each under its directory, then the commands new to its gyp
 // files, which node-gyp runs as it builds; red where risk grades what a
@@ -603,6 +618,9 @@ function unlistedScriptsBadge(sides, finding) {
     <span>${scripts.length === 1 ? 'Unlisted script' : 'Unlisted scripts'}</span><span class="npm-extension-count">${scripts.map(([script]) => script).join(', ')}</span>`)
 }
 
+// Code told by what it reaches for rather than what it runs.
+const NAMED_CODE = [...CODE_FINDINGS.keys()].filter(id => id !== 'runs-code')
+
 // Files a chip's styled tooltip lists before counting the rest.
 const TIP_FILES = 8
 
@@ -612,12 +630,14 @@ function fileBadges(sides, found) {
   return [
     listBadge(tinted('held-runs-code', 'npm-files-runs'), 'Runs code', rows('held-runs-code'), row => npmRunsCodeSaid(row.found, row.added),
       npmRunsCodeKinds(rows('held-runs-code').map(row => row.found)), null, false),
-    listBadge(tinted('held-credentials', 'npm-files-credentials'), 'Credentials', rows('held-credentials'), row => npmCredentialsSaid(row.found, row.added)),
+    ...NAMED_CODE.map(id => listBadge(tinted(`held-${id}`, `npm-files-${id}`), FINDING_LABELS.get(`held-${id}`), rows(`held-${id}`), row => npmCredentialsSaid(row.found, row.added))),
     ...hostBadges(found),
     listBadge('npm-compare-file npm-compare-large', 'Large new code', rows('large-code'), row => formatBytes(row.bytes)),
     unreadableBadge(found.get('now-unreadable')),
     listBadge(tinted('held-obfuscated', 'npm-files-obfuscated'), 'Obfuscated', rows('held-obfuscated'),
       row => `${npmObfuscationFound(row.found)}${row.added ? `, new since ${sides[0].version}` : ''}`),
+    listBadge(tinted('held-invisible', 'npm-files-invisible'), 'Invisible characters', rows('held-invisible'),
+      row => `${row.found.toLocaleString('en')}${row.added ? `, new since ${sides[0].version}` : ''}`),
     listBadge('npm-compare-file npm-compare-binary', 'Binary code', rows('binary-code'), row => `${formatBytes(row.bytes)}, not UTF-8 or holding a NUL`),
     listBadge(tinted('held-symlinks', 'npm-files-symlinks'), 'Symlinks', rows('held-symlinks'), row => `→ ${row.link}${row.outside ? ', out of the package' : ''}`),
   ]
@@ -777,6 +797,9 @@ function socketBadges(sides, affecting, malware = null) {
   })
 }
 
+// npm counts downloads from the day after first publish (axios 1.14.1 named
+// plain-crypto-js, published the morning before): as unpopular as can be.
+const UNCOUNTED = 'No downloads counted by npm, which counts a package\'s from the day after it was first published'
 const POPULARITY_LEVELS = { critical: 'is-unpopular', high: 'is-low', moderate: 'is-mid' }
 
 // Why a version's popularity is yellow at most; null where it isn't.
@@ -791,7 +814,7 @@ function tierTag(finding, last = null, chip = false) {
   const { tier, level, severity } = finding
   const total = last && grouped(last.total)
   const kind = chip ? `npm-extension npm-popularity npm-downloads-tier ${POPULARITY_LEVELS[severity] ?? 'is-low'}` : `npm-downloads-tier ${level}`
-  const note = chip ? knownNote(finding) : null
+  const note = [finding.uncounted ? UNCOUNTED : null, chip ? knownNote(finding) : null].filter(Boolean).join(' · ') || null
   const tooltip = [last && `${total} downloads/month, ${last.month}`, note].filter(Boolean).join(' · ')
   return html`<span class=${kind} data-tooltip=${tooltip || nothing}
     .tooltipContent=${last || note ? html`${last ? html`<div><strong>${total}</strong> downloads/month</div><div class="compare-tip-note">${last.month}</div>` : nothing}${
@@ -804,10 +827,7 @@ function popularityBadge(name, finding) {
   return html`<li>${tierTag(finding, stats.status === 'ready' && stats.downloads ? npmLastMonth(stats.downloads) : null, true)}</li>`
 }
 
-// npm counts downloads from the day after first publish (axios 1.14.1 named
-// plain-crypto-js, published the morning before): as unpopular as can be.
-const UNCOUNTED_TAG = html`<span class="npm-downloads-tier is-unpopular"
-  data-tooltip="No downloads counted by npm, which counts a package's from the day after it was first published">unpopular</span>`
+const UNCOUNTED_TAG = html`<span class="npm-downloads-tier is-unpopular" data-tooltip=${UNCOUNTED}>unpopular</span>`
 
 const spanIn = unit => new Intl.NumberFormat('en', { style: 'unit', unit, unitDisplay: 'long' })
 const SPANS = { minute: spanIn('minute'), hour: spanIn('hour'), day: spanIn('day'), month: spanIn('month'), year: spanIn('year') }

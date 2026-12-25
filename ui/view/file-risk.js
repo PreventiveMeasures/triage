@@ -1,6 +1,9 @@
 // What was read of a version's files: an npm version's from the managed
 // server's risk answer, a Stasis bundle's read here, as no server tells them.
 import { npmVersionFileRisk } from '../../risk/npm/files.js'
+import { npmHostFinding } from '../../risk/npm/held.js'
+import { HOST_TAGS } from '../../risk/files/hosts.js'
+import { CODE_FINDINGS } from '../../risk/files/runs-code.js'
 
 // JSON keeps no Maps (or Infinity): the answer's records are restored to the
 // shapes risk itself produces.
@@ -11,13 +14,11 @@ const fileOf = ({ stamps, readability, runsCode, exfiltration, hosts }) => ({
   readability: readability && { ...readability, controls: mapOf(readability.controls, Number) },
 })
 
+// Findings whose files say what was found by its kind or service.
+const FOUND = new Set([...CODE_FINDINGS.keys(), ...[...HOST_TAGS.keys()].map(npmHostFinding)].map(id => `held-${id}`))
 function findingOf(finding) {
-  switch (finding.id) {
-    case 'held-runs-code': case 'held-credentials': case 'held-exfiltration': case 'held-remote': case 'held-ip-lookup':
-      return { ...finding, files: finding.files.map(row => ({ ...row, found: mapOf(row.found), ...row.added ? { added: mapOf(row.added) } : {} })) }
-    case 'popularity': return { ...finding, tier: finding.tier ?? Infinity }
-    default: return finding
-  }
+  if (FOUND.has(finding.id)) return { ...finding, files: finding.files.map(row => ({ ...row, found: mapOf(row.found), ...row.added ? { added: mapOf(row.added) } : {} })) }
+  return finding.id === 'popularity' ? { ...finding, tier: finding.tier ?? Infinity } : finding
 }
 
 // The server's answer (server-managed/npm-risk.ts) as the viewer reads it.

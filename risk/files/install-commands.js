@@ -160,20 +160,65 @@ const WORD_PIECE = new RegExp(String.raw`'(?<single>${stretched(String.raw`[^']`
 // What a shell takes a `\` off in double quotes.
 const QUOTED_ESCAPE = /\\(["\\$\u0060]|\r?\n)/gu
 
+// The shell word at `from`, its quotes and escapes taken off, and where it
+// ends; null where none starts there.
+function wordAt(command, from) {
+  const pieces = []
+  for (let end = from; ;) {
+    WORD_PIECE.lastIndex = end
+    const { groups } = WORD_PIECE.exec(command) ?? {}
+    if (groups === undefined) return pieces.length > 0 ? { word: pieces.join(''), end } : null
+    pieces.push(groups.double === undefined ? groups.single ?? groups.escaped ?? groups.bare : groups.double.replaceAll(QUOTED_ESCAPE, (_, char) => char.endsWith('\n') ? '' : char))
+    end = WORD_PIECE.lastIndex
+  }
+}
+
 // The JavaScript a command hands node to run, each as the shell passes it.
 export function npmCommandEvaluated(command) {
   const codes = []
   for (let from = command.includes('-e') || command.includes('-p') ? 0 : command.length; ;) {
     EVALUATES.lastIndex = from
     if (EVALUATES.exec(command) === null) return codes
-    const pieces = []
-    for (from = EVALUATES.lastIndex; ;) {
-      WORD_PIECE.lastIndex = from
-      const { groups } = WORD_PIECE.exec(command) ?? {}
-      if (groups === undefined) break
-      pieces.push(groups.double === undefined ? groups.single ?? groups.escaped ?? groups.bare : groups.double.replaceAll(QUOTED_ESCAPE, (_, char) => char.endsWith('\n') ? '' : char))
-      from = WORD_PIECE.lastIndex
-    }
-    codes.push(pieces.join(''))
+    const code = wordAt(command, EVALUATES.lastIndex)
+    codes.push(code?.word ?? '')
+    from = code?.end ?? EVALUATES.lastIndex
   }
+}
+
+// What runs the file named after it: node, as JavaScript, or a shell.
+const NODE = /^(?:.*[/\\])?(?:node(?:js)?|bun|tsx|ts-node)(?:\.exe)?$/iu
+const SHELL = /^(?:(?:.*[/\\])?(?:ba|z|da|k|a)?sh(?:\.exe)?|\.|source)$/iu
+// A shell's `-c`, before the command it is handed.
+const COMMAND_NEXT = /^-[a-z]*c$/u
+const SPACES = /[^\S\n]+/uy
+
+// The files a command runs by path (`node ./lib/data.txt`, `sh setup`), `{ path,
+// shell }`, past a `cd`. The word after an option may be its value or the file
+// to run (`-r ./hook`, `-C dev`), so each word is told up to the first that
+// can only be that file.
+export function npmCommandFiles(command) {
+  const files = []
+  // The word before, the directory a `cd` left, and what runs the next file.
+  let before = '', dir = '', runs = null
+  const add = (path, shell) => { if (path !== '') files.push({ path: `${dir}${path}`, shell }) }
+  for (let at = 0; at < command.length;) {
+    SPACES.lastIndex = at
+    if (SPACES.test(command)) at = SPACES.lastIndex
+    const next = wordAt(command, at)
+    at = next?.end ?? at + 1
+    // Not a word: `&&`, `|`, `;` or a line's end, which end the command.
+    if (next === null) runs = null
+    const word = next?.word ?? ''
+    if (before === 'cd' && word !== '') dir = `${dir}${word}/`
+    else if (runs === SHELL && COMMAND_NEXT.test(before)) {
+      for (const { path, shell } of npmCommandFiles(word)) add(path, shell)
+      runs = null
+    } else if (runs !== null && word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
+    else if (runs !== null && word !== '') {
+      add(word.replace(/^</u, ''), runs === SHELL)
+      if (word !== '<' && word !== 'run' && (!before.startsWith('-') || before.includes('='))) runs = null
+    } else runs = [NODE, SHELL].find(of => of.test(word)) ?? null
+    before = word
+  }
+  return files
 }

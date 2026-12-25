@@ -1,5 +1,6 @@
 // Release findings beside a version's files, from its manifest (manifest.js):
-// too new, publisher changed, provenance lost, install scripts added or changed.
+// too new, publisher changed, provenance or a trusted publisher lost, install
+// scripts added or changed.
 import { DAY_MS } from './downloads.js'
 import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts, npmNativeBuild } from './install-scripts.js'
 
@@ -45,6 +46,12 @@ export function npmPublisherChange(from, to, standing = null) {
 
 // A version published by hand with a stolen token has no provenance.
 export const npmProvenanceLost = (from, to) => Boolean(from?.provenance && !to?.provenance)
+
+// An account publishing where a trusted publisher (a CI npm trusts by OIDC, no
+// token to steal) did, `{ was, now }`, as a stolen token does; null for none,
+// or where the provenance lost with it says so already.
+export const npmTrustedPublisherLost = (from, to) => from?.trustedPublisher && to?.publisher && !npmProvenanceLost(from, to)
+  ? { was: from.trustedPublisher, now: to.publisher } : null
 
 // Install scripts `other` adds or changes against `base` (versions):
 // `{ severity, was, now, flagged, bundled, gyp }`, or null. `flagged` its own,

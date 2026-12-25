@@ -21,6 +21,15 @@ test('a version\'s findings raise its score, each less the more there are, none 
   assert.deepEqual(scored([finding('too-new', 'high')]), { score: 0, level: 'low', raised: [] }, 'a version too new is told by its age instead')
 })
 
+test('few downloads raise what else is found by their weight, and nothing alone', () => {
+  assert.deepEqual(scored([finding('popularity', 'critical')]), { score: 0, level: 'low', raised: [] })
+  assert.deepEqual(scored([finding('too-new', 'high'), finding('popularity', 'critical')]).score, 0, 'nor with an age exposure tells of')
+  const raised = [finding('held-runs-code', 'high'), finding('popularity', 'critical')]
+  assert.deepEqual(scored(raised), { score: 28, level: 'moderate', raised }, 'from 20')
+  assert.equal(scored([finding('publisher', 'critical'), finding('popularity', 'critical')]).score, 63, 'from 50')
+  assert.equal(scored([finding('publisher', 'critical'), finding('popularity', 'moderate')]).score, 52, 'a known publisher\'s hardly')
+})
+
 test('malware is all of it, however long the version has been out', () => {
   assert.deepEqual(npmRiskScore([finding('malware', 'critical')]), { score: 100, level: 'critical', raised: [finding('malware', 'critical')] })
   assert.equal(scored([finding('malware', 'critical')], { published: daysAgo(3000), tier: 10 }).score, 100)

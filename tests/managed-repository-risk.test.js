@@ -17,6 +17,7 @@ import { yarn4CatalogLockfile, yarn4Lockfile, yarn4Manifests } from './_yarn4-lo
 import { GithubApiError, githubUnreachable } from '../server-managed/github-errors.ts'
 import { NpmPackageError } from '../server-managed/npm-packages.ts'
 import { NpmRiskError } from '../risk/index.js'
+import { CODE_FINDINGS } from '../risk/files/runs-code.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 
 const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
@@ -1828,6 +1829,10 @@ test('a risk line keeps of each finding what its tooltip says, bounded: the firs
   assert.deepEqual([told.hosts.length, told.count], [TOLD_HOSTS, TOLD_HOSTS + 3], 'more of its hosts than of the rest, short as each is')
   assert.equal(TOLD_HOSTS, 10)
   assert.deepEqual(toldFinding({ id: 'popularity', severity: 'critical', tier: Infinity }), { id: 'popularity', severity: 'critical', tier: null }, 'past the last tier')
+  assert.deepEqual(toldFinding({ id: 'popularity', severity: 'critical', tier: null, level: 'is-unpopular', uncounted: true }), { id: 'popularity', severity: 'critical', tier: null, uncounted: true })
+  for (const id of CODE_FINDINGS.keys()) assert.deepEqual(toldFinding({ id: `held-${id}`, severity: 'high', files: [{ path: 'a.js', found: { env: [3] } }] }).files, [{ path: 'a.js', kinds: ['env'] }], id)
+  assert.deepEqual(toldFinding({ id: 'held-invisible', severity: 'high', files: [{ path: 'a.js', found: 3000, added: 3000 }] }).files, [{ path: 'a.js', characters: 3000 }])
+  assert.deepEqual(toldFinding({ id: 'trusted-publisher-lost', severity: 'critical', was: 'GitHub Actions', now: 'mallory' }), { id: 'trusted-publisher-lost', severity: 'critical', was: 'GitHub Actions', now: 'mallory' })
   assert.deepEqual(toldFinding({ id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasKnown: true, nowKnown: false }),
     { id: 'publisher', severity: 'critical', was: 'a', now: 'b', wasStanding: 'known', nowStanding: 'unknown' })
   assert.deepEqual(toldFinding({ id: 'malware', severity: 'critical', takenDown: true, advisories: [{ id: 'GHSA-x' }] }), { id: 'malware', severity: 'critical', takenDown: true },
