@@ -26,7 +26,7 @@ export interface ManagedSqlDriver extends ManagedSql {
 // that statement an atomic snapshot; an explicit BEGIN/COMMIT adds only trips.
 // Lease and cache writes coordinate through their conditional UPSERT/UPDATE alone.
 const SINGLE_STATEMENTS = new Set(['getReport', 'getBundle', 'getStorageRow', 'getStorageRows', 'getStorageEncryption', 'getTeam', 'getComment',
-  'userCanReadReport', 'userCanReadRepo', 'userCanReadRepoPath', 'userCanReadBundle', 'reportPermissionsFor', 'listComments', 'listManagedIssues',
+  'userCanReadReport', 'userCanReadRepoPath', 'userCanReadBundle', 'reportPermissionsFor', 'listComments', 'listManagedIssues',
   'listTriageHistory', 'listUsers', 'listUserOptions', 'listActivityReports', 'getRepoFullName', 'getUser', 'getSessionWithUser', 'getViewSessionWithUser',
   'listTriageFixes', 'getRepoDependencyReviews', 'listTeamDependencyReviews', 'getNpmReviewReader',
   'listDependencyReviewTeams', 'listDependencyReviewEnabledTeams', 'listUserNpmScopes', 'listTeamNpmScopes', 'hasTeamNpmScope',
@@ -67,6 +67,15 @@ export function sqliteTransaction(db: DatabaseSync, begin: 'BEGIN' | 'BEGIN IMME
     db.exec('ROLLBACK')
     throw err
   }
+}
+
+// Add `column` to `table` if it's missing (a lightweight migration for DBs that
+// predate the column; `table`/`column` are code constants, never user input).
+export function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+  if (cols.some((c) => c.name === column)) return false
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+  return true
 }
 
 export function createSqliteDriver(db: DatabaseSync): ManagedSqlDriver {

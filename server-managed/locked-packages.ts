@@ -7,7 +7,9 @@ import { parseYarn1Lockfile } from '@preventive/lockfile/yarn1.js'
 import { type Yarn4Lockfile, type Yarn4Package, type Yarn4Source, parseYarn4Lockfile } from '@preventive/lockfile/yarn4.js'
 import { parseYaml } from '@preventive/lockfile/yaml.js'
 import type { LockfileFormat } from '@preventive/upstream/github.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { isPatchHash } from '../common/managed/npm-packages.js'
+import { directoryOf } from './repo-path.ts'
 import type { ReviewedLockfile } from './reviewed-dependencies.ts'
 
 export interface LockedPackage {
@@ -89,11 +91,10 @@ export const isNpmLegacy = (text: string) => /"lockfileVersion"\s*:\s*1\s*[,}]/u
 
 // A `.yarnrc.yml`'s catalogs, which Yarn 4's `catalog:` ranges need.
 export type YarnConfig = { catalog?: Record<string, string>; catalogs?: Record<string, Record<string, string>> }
-const strings = (value: unknown): value is Record<string, string> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-  && Object.values(value as object).every(each => typeof each === 'string')
+const strings = (value: unknown): value is Record<string, string> => isObject(value) && Object.values(value).every(each => typeof each === 'string')
 // Null where missing or unparsable; not asked for where a non-empty `files` lacks it.
 export async function yarnConfig(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnConfig | null> {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const dir = directoryOf(path)
   const at = dir ? `${dir}/.yarnrc.yml` : '.yarnrc.yml'
   try {
     const listed = files ? await files() : []
@@ -226,8 +227,8 @@ function workspaceGlob(glob: string) {
 // The package.json beside it plus the workspaces its globs find among `files`,
 // outside node_modules. Null where any is missing, not JSON or unreadable.
 export async function yarnManifests(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnManifests | null> {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0)), from = (at: string) => dir ? `${dir}/${at}` : at
-  const json = (text: string) => { try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null } catch { return null } }
+  const dir = directoryOf(path), from = (at: string) => dir ? `${dir}/${at}` : at
+  const json = (text: string) => { try { const value: unknown = JSON.parse(text); return isObject(value) ? value : null } catch { return null } }
   try {
     const root = json(await file(from('package.json')))
     if (!root) return null
@@ -258,7 +259,7 @@ export function pathFrom(dir: string, path: string): string | null {
 export function patchedIn<T extends LockedPackage>(path: string, pkg: T): T {
   if (pkg.patchHash === undefined) return pkg
   const { patchPath, ...rest } = pkg
-  const patchDir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const patchDir = directoryOf(path)
   const file = patchPath === undefined ? null : pathFrom(patchDir, patchPath)
   return { ...rest, patchDir, ...file === null ? {} : { patchPath: file } } as T
 }

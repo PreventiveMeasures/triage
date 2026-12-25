@@ -1,15 +1,17 @@
 // Reading a directory of a repository at a commit for the managed code viewer: its tree's tarball
 // as GitHub archives it, its files read as the npm viewer reads a package's. Concurrent readers
 // share a body; the default branch head's bodies are kept in byte storage (repositoryCodeKept).
-import { Buffer } from 'node:buffer'
+import type { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
-import { encodeBrotli } from './brotli.ts'
+import { isObject } from '../common/managed/finding-values.js'
+import { readCachedBytes } from './blob-store.ts'
+import { encodeJson } from './brotli.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { SHA } from './github-values.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { plainObject } from './npm-manifest.ts'
 import { MAX_NPM_JSON_LENGTH, NpmPackageError, npmExecutablePaths, npmFileRows } from './npm-packages.ts'
 import { type NpmLoad, loadPlaces, readTarballFiles, sharedLoad } from './npm-loads.ts'
+import { perOwner } from './queue.ts'
 
 // What a directory may hold, bounded apart from a package's (npm-packages.ts),
 // as the viewer holds every file in memory: its files' count and bytes.
@@ -66,7 +68,7 @@ export function loadRepositoryCodeBody(input: RepositoryCodeInput, tarball: (sym
       files = npmFileRows(read, maxLength)
       executable = npmExecutablePaths(read)
     } catch (err) { throw directoryError(err) }
-    return encodeBrotli(Buffer.from(JSON.stringify({ repoId, repo, commit, path, tree, files, executable })))
+    return encodeJson({ repoId, repo, commit, path, tree, files, executable })
   }, 'repository-busy', { places })
 }
 
@@ -89,25 +91,9 @@ const keptKey = ({ repoId, repo, commit, path }: KeptCodeAt) =>
 
 // Bodies being kept, by their storage and key, each kept once; and each
 // storage's own name among the active loads, as its reads are one of them.
-const keeping = new WeakMap<CacheStorage, Set<string>>()
-const storageNames = new WeakMap<CacheStorage, number>()
+const keeping = perOwner(() => new Set<string>())
 let storagesNamed = 0
-
-// A body kept, read whole, where it is one MAX_KEPT_CODE_BYTES keeps.
-async function readKept(storage: CacheStorage, key: string): Promise<Buffer | null> {
-  const { size, stream } = await storage.open(key)
-  try {
-    if (size !== null && size > MAX_KEPT_CODE_BYTES) return null
-    const parts: Buffer[] = []
-    let length = 0
-    for await (const part of stream) {
-      length += (part as Buffer).byteLength
-      if (length > MAX_KEPT_CODE_BYTES) return null
-      parts.push(Buffer.from(part as Buffer))
-    }
-    return Buffer.concat(parts, length)
-  } finally { stream.destroy() }
-}
+const storageName = perOwner(() => ++storagesNamed)
 
 // The directories of repositories' default branch heads (`heads`, as last read), kept in byte
 // storage for any instance to reopen without a tarball. Nothing kept is per reader, and each is read
@@ -117,7 +103,7 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
   const warn = (what: string) => (error: unknown) => { if (debug) console.warn(`managed: kept repository code ${what} failed:`, error) }
   const headOf = async (repoId: number): Promise<KeptCodeHead | null> => {
     const kept: unknown = (await heads.read(String(repoId)))?.value
-    return plainObject(kept) && typeof kept['commit'] === 'string' && typeof kept['repo'] === 'string' ? { commit: kept['commit'], repo: kept['repo'] } : null
+    return isObject(kept) && typeof kept['commit'] === 'string' && typeof kept['repo'] === 'string' ? { commit: kept['commit'], repo: kept['repo'] } : null
   }
   // What is kept of repository `repoId`: its head first, so that a body being
   // kept meanwhile removes itself.
@@ -152,17 +138,18 @@ export function repositoryCodeKept(storage: CacheStorage, heads: KeptStore<KeptC
     // as it holds no more than a package may (MAX_KEPT_CODE_BYTES); concurrent readers share it.
     read(at: KeptCodeAt): NpmLoad<Buffer | null> {
       const key = keptKey(at)
-      const name = storageNames.get(storage) ?? storageNames.set(storage, ++storagesNamed).get(storage)!
-      return sharedLoad(`repository kept ${name} ${key}`, () => readKept(storage, key).catch((error: unknown) => {
-        if (!(error instanceof CacheMissError)) warn('read')(error)
-        return null
-      }), 'repository-busy')
+      return sharedLoad(`repository kept ${storageName(storage)} ${key}`, async () => {
+        try { return await readCachedBytes(await storage.open(key), MAX_KEPT_CODE_BYTES) } catch (error) {
+          if (!(error instanceof CacheMissError)) warn('read')(error)
+          return null
+        }
+      }, 'repository-busy')
     },
     // Keeps the directory's body, behind its answer; removed again with the rest of its commit's
     // where the head kept is another by then (moved on, or the repository renamed or removed).
     keep(at: KeptCodeAt, body: Buffer): void {
       const key = keptKey(at)
-      const kept = keeping.get(storage) ?? keeping.set(storage, new Set()).get(storage)!
+      const kept = keeping(storage)
       if (body.byteLength > MAX_KEPT_CODE_BYTES || kept.has(key)) return
       kept.add(key)
       own((async () => {

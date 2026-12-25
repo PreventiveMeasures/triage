@@ -9,6 +9,8 @@ import { randomToken, safeEqual } from './crypto.ts'
 import { GITHUB_API, githubHeaders } from './github-requests.ts'
 import { STATE_COOKIE, buildCookie, clearCookie, cookieName, createSession, parseCookies } from './session.ts'
 import { isViewing } from './view-as.ts'
+import { sharedRead } from './queue.ts'
+import { StatusError } from './status-error.ts'
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize'
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -19,13 +21,8 @@ export const LOGIN_PATH = '/api/oauth/github/login'
 export const CALLBACK_PATH = '/api/oauth/github/callback'
 
 // A failure with the HTTP status the router should surface.
-export class OAuthError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'OAuthError'
-    this.status = status
-  }
+export class OAuthError extends StatusError {
+  override name = 'OAuthError'
 }
 
 export interface CallbackResult { location: string; setCookies: string[] }
@@ -124,23 +121,22 @@ export function refreshUserToken(config: ManagedConfig, refreshToken: string, no
   }, now, fetchImpl)
 }
 
+// GitHub's JSON answer; an OAuthError(502) naming `what` was asked for where it gives none.
+async function oauthJson(what: 'github-token' | 'github-user', url: string, init: RequestInit, fetchImpl: typeof fetch): Promise<unknown> {
+  let res: Response
+  try { res = await fetchImpl(url, init) } catch { throw new OAuthError(502, `${what}-unreachable`) }
+  if (!res.ok) throw new OAuthError(502, `${what}-status-${res.status}`)
+  try { return await res.json() } catch { throw new OAuthError(502, `${what}-malformed`) }
+}
+
 // Resolves `expires_in` to an absolute ms time.
 async function postToken(payload: Record<string, string>, now: number, fetchImpl: typeof fetch): Promise<UserTokens> {
-  let res: Response
-  try {
-    res = await fetchImpl(GITHUB_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'accept': 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-  } catch { throw new OAuthError(502, 'github-token-unreachable') }
-  if (!res.ok) throw new OAuthError(502, `github-token-status-${res.status}`)
-  let body: unknown
-  try { body = await res.json() } catch { throw new OAuthError(502, 'github-token-malformed') }
-  const tok = (body as { access_token?: unknown }).access_token
+  const { access_token: tok, refresh_token: refresh, expires_in: expiresIn } = await oauthJson('github-token', GITHUB_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'accept': 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  }, fetchImpl) as Record<string, unknown>
   if (typeof tok !== 'string' || tok === '') throw new OAuthError(502, 'github-token-denied')
-  const refresh = (body as { refresh_token?: unknown }).refresh_token
-  const expiresIn = (body as { expires_in?: unknown }).expires_in
   return {
     accessToken: tok,
     refreshToken: typeof refresh === 'string' && refresh !== '' ? refresh : null,
@@ -167,13 +163,8 @@ export async function ensureUserAccessToken(
   if (tokens == null) return null
   if (usableAt(tokens, now)) return tokens.accessToken
   if (tokens.refreshToken == null) return null
-  let pending = refreshing.get(userId)
-  if (pending == null) {
-    pending = refreshStoredToken(config, db, userId, tokens.accessToken, tokens.refreshToken, now, fetchImpl)
-      .finally(() => refreshing.delete(userId))
-    refreshing.set(userId, pending)
-  }
-  return pending
+  const { accessToken, refreshToken } = tokens
+  return sharedRead(refreshing, userId, () => refreshStoredToken(config, db, userId, accessToken, refreshToken, now, fetchImpl))
 }
 
 // A 60s skew margin avoids handing back a token about to expire mid-request.
@@ -204,25 +195,15 @@ async function refreshStoredToken(
 }
 
 export async function fetchIdentity(token: string, fetchImpl: typeof fetch): Promise<ManagedUser> {
-  let res: Response
-  try {
-    res = await fetchImpl(GITHUB_USER_URL, { headers: githubHeaders(token) })
-  } catch { throw new OAuthError(502, 'github-user-unreachable') }
-  if (!res.ok) throw new OAuthError(502, `github-user-status-${res.status}`)
-  let body: unknown
-  try { body = await res.json() } catch { throw new OAuthError(502, 'github-user-malformed') }
-  const user = parseGithubUser(body)
+  const user = parseGithubUser(await oauthJson('github-user', GITHUB_USER_URL, { headers: githubHeaders(token) }, fetchImpl))
   if (user == null) throw new OAuthError(502, 'github-user-invalid')
   return user
 }
 
 function parseGithubUser(body: unknown): ManagedUser | null {
   if (body == null || typeof body !== 'object') return null
-  const id = (body as { id?: unknown }).id
-  const login = (body as { login?: unknown }).login
+  const { id, login, name, avatar_url: avatar } = body as Record<string, unknown>
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof login !== 'string' || login === '') return null
-  const name = (body as { name?: unknown }).name
-  const avatar = (body as { avatar_url?: unknown }).avatar_url
   return {
     githubUserId: id, login,
     name: typeof name === 'string' ? name : null,

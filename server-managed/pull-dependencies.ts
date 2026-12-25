@@ -9,7 +9,9 @@ import { compareVersions, isExactVersion } from '@preventive/upstream/semver.js'
 import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
-import { eachOf } from './queue.ts'
+import type { KeptBy } from './npm-kept.ts'
+import { eachOf, sharedRead } from './queue.ts'
+import { byCodeUnit, directoryOf } from './repo-path.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
 import { mergeBaseOf, readPull } from './repository-pull.ts'
 
@@ -74,10 +76,7 @@ const MAX_OMITTED = 1000
 // What is told of a pull request, by the commits it is of, `${base}...${head}`,
 // read without its merge base apart (pullKey).
 export const pullKey = (commits: string, baseless: boolean) => baseless ? `${commits}\0baseless` : commits
-export interface PullDependencyStore {
-  read(key: string): Promise<PullDependencies | null>
-  write(key: string, value: PullDependencies): Promise<void>
-}
+export type PullDependencyStore = KeptBy<PullDependencies>
 
 // A lockfile's packages, or why its reader refused it, by its repository and
 // readKey, read in this instance; by the packages each holds, as the scan's
@@ -93,10 +92,7 @@ export interface ListedLockfile { path: string; format: Format; sha: string }
 // What a repository's lockfiles read for its dependency review keep beyond this instance, by what
 // never changes: a commit's lockfiles as listed (`listings`), and a lockfile's read (`lockfiles`, by
 // its readKey). A read GitHub failed is kept nowhere.
-export interface LockfileStore {
-  listings: { read(commit: string): Promise<ListedLockfile[] | null>; write(commit: string, listed: ListedLockfile[]): Promise<void> }
-  lockfiles: { read(key: string): Promise<LockfileRead | null>; write(key: string, read: LockfileRead): Promise<void> }
-}
+export interface LockfileStore { listings: KeptBy<ListedLockfile[]>; lockfiles: KeptBy<LockfileRead> }
 // Set where GitHub was asked for what a read reads (`github`), not all of it
 // held in this instance or kept beyond it.
 export interface GithubAsked { github: boolean }
@@ -151,7 +147,7 @@ function lockfilesChanged(files: ChangedFile[]) {
   const take = (side: 'before' | 'after', path: string | undefined) => {
     const format = path ? lockfileFormat(path) : null
     if (!path || !format) return
-    const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+    const dir = directoryOf(path)
     const directory = directories.get(dir) ?? directories.set(dir, { before: [], after: [], paths: new Set() }).get(dir)!
     directory[side].push({ path, format })
     directory.paths.add(path)
@@ -160,7 +156,7 @@ function lockfilesChanged(files: ChangedFile[]) {
     take('before', status === 'R' ? from : status === 'A' ? undefined : path)
     take('after', status === 'D' ? undefined : path)
   }
-  const all = [...directories.entries()].toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  const all = [...directories.entries()].toSorted(([a], [b]) => byCodeUnit(a, b))
   return { directories: all.slice(0, MAX_DIRECTORIES).map(([, directory]) => directory), cut: all.length > MAX_DIRECTORIES,
     omitted: all.slice(MAX_DIRECTORIES).flatMap(([, directory]) => [...directory.paths]).toSorted() }
 }
@@ -183,9 +179,7 @@ export async function readLockfile(fullName: string, token: string, ref: string,
   const key = readKey(ref, lockfile)
   const known = lockfileReads.get(`${fullName}\0${key}`)
   if (known) return known
-  const shared = `${token}\0${fullName}\0${key}`
-  const reading = lockfilesReading.get(shared) ?? readOf(fullName, token, ref, lockfile, key, kept).finally(() => lockfilesReading.delete(shared))
-  lockfilesReading.set(shared, reading)
+  const reading = sharedRead(lockfilesReading, `${token}\0${fullName}\0${key}`, () => readOf(fullName, token, ref, lockfile, key, kept))
   // One failing was asked of GitHub too, though a caller swallows its
   // failure, as a baseline's does: its access is asked again all the same.
   let told
@@ -215,10 +209,10 @@ async function readOf(fullName: string, token: string, ref: string, { path, form
 function byVersion(a: string, b: string) {
   const [exactA, exactB] = [isExactVersion(a), isExactVersion(b)]
   if (exactA && exactB) return compareVersions(b, a)
-  if (exactA === exactB) return a < b ? -1 : a > b ? 1 : 0
+  if (exactA === exactB) return byCodeUnit(a, b)
   return exactA ? -1 : 1
 }
-const byName = (a: AddedPackage, b: AddedPackage) => a.name < b.name ? -1 : a.name > b.name ? 1 : -byVersion(a.version ?? '', b.version ?? '')
+const byName = (a: AddedPackage, b: AddedPackage) => byCodeUnit(a.name, b.name) || -byVersion(a.version ?? '', b.version ?? '')
 // A package as it is installed: its name and version, where from, and its
 // patch, a patched version's new where its patch is; and as it is locked,
 // with what its reviews are held to too.
@@ -264,16 +258,11 @@ export function addedBetween(paths: string[], before: LockedPackage[], after: Lo
     locked: [...locked.values()].slice(0, MAX_LOCKED), moreLocked: Math.max(0, locked.size - MAX_LOCKED) }
 }
 
-// What pull request `number` adds to its lockfiles' packages (PullDependencies),
-// kept by its base's and head's commits, else read of GitHub and kept; none
-// where it changes no lockfile read here.
-export async function pullDependencies(fullName: string, token: string, number: number, kept: PullDependencyStore,
-  fetchImpl: typeof fetch = globalThis.fetch): Promise<PullDependencies> {
-  return (await pullDependenciesAt(fullName, token, number, kept, fetchImpl)).told
-}
-// The same, with the commits it is kept by (`commits`): those `given`, else (or where they are no
-// longer its own) as GitHub has them now; and their branches (PullRefs). One into branch
-// `baselessInto` is read without its merge base's lockfiles (`baseless`).
+// What pull request `number` adds to its lockfiles' packages (`told`), kept by its base's and head's
+// commits, else read of GitHub and kept; none where it changes no lockfile read here. With the
+// commits it is kept by (`commits`): those `given`, else (or where they are no longer its own) as
+// GitHub has them now; and their branches (PullRefs). One into branch `baselessInto` is read
+// without its merge base's lockfiles (`baseless`).
 export async function pullDependenciesAt(fullName: string, token: string, number: number, kept: PullDependencyStore,
   fetchImpl: typeof fetch = globalThis.fetch, given?: PullCommits, baselessInto: string | null = null): Promise<PullRefs & { commits: string; told: PullDependencies }> {
   const { base, head, ...refs } = given ?? await pullCommits(fullName, token, number, fetchImpl)

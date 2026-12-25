@@ -5,7 +5,8 @@ import { oneAgent } from './github-agents.ts'
 // Where answers name a login, each with where the account's id is named
 // beside it.
 const LOGIN_KEYS = new Map([['author', 'authorId'], ['authorLogin', 'authorId'], ['mergedBy', 'mergedById'], ['login', 'id']])
-const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}(?:\[bot\])?$/u
+// A login of GitHub's: a user's, an organization's or a GitHub App's bot's.
+export const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}(?:\[bot\])?$/u
 const MAX_DEPTH = 8
 const accountId = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
 

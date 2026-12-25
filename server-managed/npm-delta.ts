@@ -3,15 +3,15 @@
 // (`best`), and whether a binary file changed. Worked out in a worker. Access is the caller's to check.
 import { createHash } from 'node:crypto'
 import { isExactVersion } from '@preventive/upstream/semver.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { layoutBlankList, prettyExtension } from '../common/pretty-print.js'
 import { isPatchHash, reviewBase } from '../common/managed/npm-packages.js'
 import { type KeptStore, VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } from './npm-kept.ts'
 import { type Lru, lru } from './lru.ts'
-import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, VERSION_KEPT_MS, npmFileText } from './npm-packages.ts'
 import { PRETTY_VERSION, type PrettyCopy } from './pretty-format.js'
 import type { KeptCopies } from './pretty-copies.ts'
-import { eachOf } from './queue.ts'
+import { eachOf, sharedRead } from './queue.ts'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 import { workerTurns } from './worker-turns.ts'
 
@@ -134,11 +134,7 @@ export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelt
   const key = deltaKey(base?.integrity ?? null, other.integrity, alike)
   const known = deltas.get(key)
   if (known) return Promise.resolve(known)
-  const shared = working.get(key)
-  if (shared) return shared
-  const work = worked(key, base, other, kept, { proves: !base || alike, prints: !!base && alike }).finally(() => working.delete(key))
-  working.set(key, work)
-  return work
+  return sharedRead(working, key, () => worked(key, base, other, kept, { proves: !base || alike, prints: !!base && alike }))
 }
 
 // The deltas of those of `sides` (each the integrities of the version it is
@@ -230,7 +226,7 @@ export async function countedDeltas(db: UpstreamCacheStore, answers: object[], d
   const integrity = (name: string, version: string) => {
     const hit = kept.get(`${name}@${version}`)
     const dist = hit && Date.now() - hit.at < VERSION_KEPT_MS ? hit.json['dist'] : null
-    return plainObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
+    return isObject(dist) && typeof dist['integrity'] === 'string' ? dist['integrity'] : null
   }
   // A patched one by its integrity as its patch changes it, as GET deltas keeps it.
   const sides = [...asked].flatMap(([key, one]) => {

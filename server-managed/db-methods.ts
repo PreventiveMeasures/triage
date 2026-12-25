@@ -16,6 +16,7 @@ import { type ActivityStore, activityMethods } from './activity.ts'
 import { type GithubCommitStore, type GithubMetadataStore, githubCommitMethods, githubMetadataMethods } from './github-metadata.ts'
 import { type ManagedIssue, type ManagedIssueStore, managedIssueMethods } from './managed-issues.ts'
 import type { IssueFixUpdate } from './github-issue-links.ts'
+import { isId } from './github-values.ts'
 import { type BundleBuildLeaseStore, bundleBuildLeaseMethods } from './bundle-build-leases.ts'
 import { type UpstreamCacheStore, upstreamCacheMethods } from './upstream-cache.ts'
 import { type TeamAppSummaryStore, teamAppSummaryMethods } from './team-app-summaries.ts'
@@ -49,15 +50,7 @@ export interface StoredUser {
 }
 
 // A user row for the admin users list.
-export interface AdminUser {
-  id: string
-  login: string
-  name: string | null
-  role: Role
-  createdAt: number
-  lastSeenAt: number | null
-  lastActivityAt: number | null
-}
+export type AdminUser = UserOption & { createdAt: number; lastSeenAt: number | null; lastActivityAt: number | null }
 
 // A user's persisted GitHub user-to-server token. `refreshToken` / `expiresAt`
 // are null when the App issues non-expiring tokens.
@@ -163,47 +156,18 @@ export interface ReportAccessSnapshot {
 
 // `bundleIntegrity` is the report's declared primary bundle, kept so a later
 // bundle upload of that integrity re-links it.
-export interface ReportRecordInput {
+export type ReportRecordInput = Omit<ReportRecord, 'slug' | 'uploadedAt' | 'repoEmbedded' | 'confirmedOffered' | 'confirmedDefault'> & {
   dataKey?: string | null
-  id: string
-  filename: string
-  contentType: string
-  byteSize: number
-  sha256: string
-  uploadedBy: string | null
   uploadedByLogin: string | null
-  repoId: number | null
-  repoDirectory: string
   repoEmbedded?: boolean
-  analyzer: string | null
-  visible: boolean
-  bundleId: string | null
   bundleIntegrity: string | null
   // Read of its content as it is uploaded (report-opening.ts); none: not yet.
   confirmedOffered?: boolean | null
 }
 
 // The display joins are null when absent or since removed.
-export interface AdminReport {
-  id: string
-  slug: string
-  filename: string
-  contentType: string
-  byteSize: number
-  sha256: string
-  uploadedByLogin: string | null
-  repoId: number | null
-  repoFullName: string | null
-  repoDirectory: string
-  repoEmbedded: boolean
-  analyzer: string | null
-  visible: boolean
-  bundleId: string | null
-  bundleFilename: string | null
-  bundleIntegrity: string | null
-  uploadedAt: number
-  confirmedOffered: boolean | null
-  confirmedDefault: boolean
+export type AdminReport = Omit<ReportRecord, 'uploadedBy'> & {
+  uploadedByLogin: string | null; repoFullName: string | null; bundleFilename: string | null; bundleIntegrity: string | null
 }
 
 export interface RepoDataItem {
@@ -292,21 +256,7 @@ export interface BundleReuse { provenance: BundleProvenance; filename: string; k
 
 // A bundle row for the "Manage bundles" list — adds the uploader login + repo
 // full name display joins (null when absent / since removed).
-export interface AdminBundle {
-  visible: boolean
-  id: string
-  slug: string
-  integrity: string
-  filename: string
-  kind: string | null
-  byteSize: number
-  uploadedByLogin: string | null
-  repoDirectory: string
-  repoId: number | null
-  repoFullName: string | null
-  uploadedAt: number
-  provenance: BundleProvenance | null
-}
+export type AdminBundle = Omit<ManagedBundle, 'uploadedBy' | 'buildConditions'> & { uploadedByLogin: string | null; repoFullName: string | null }
 
 // A team's repo link (with its optional subpath) and member (with resolved
 // login + visibility permissions), as carried in the AdminTeam detail.
@@ -342,41 +292,18 @@ export interface AdminTeam {
 // A user id + login, for the team-member picker (lighter than the admin users
 // list, and usable by manage — not just admin). A `type` (not interface) so a
 // SQLite row casts straight to it.
-export type UserOption = {
-  id: string
-  login: string
-  name: string | null
-  role: Role
-}
+export type UserOption = Omit<StoredUser, 'avatarUrl'>
 
 // A team as shown in a member's own sidebar: the team name plus the reports and
 // bundles attached to the team's repos (id + filename, newest first). An item
 // shows under a team when its repo is one of the team's linked repos.
-export interface UserTeamReport {
-  visible: boolean
-  id: string
-  slug: string
-  filename: string
-  analyzer: string | null
+export type UserTeamReport = Pick<ReportRecord, 'id' | 'slug' | 'filename' | 'analyzer' | 'visible' | 'repoDirectory'> & {
   repoFullName: string | null
-  repoDirectory: string
   cacheKey: string
   // The bundle it is linked to, where that is one of the team's.
   bundleId?: string
 }
-export interface UserTeamBundle {
-  visible: boolean
-  id: string
-  slug: string
-  integrity: string
-  filename: string
-  kind: string | null
-  byteSize: number
-  repoDirectory: string
-  repoId: number
-  repoFullName: string
-  provenance: BundleProvenance | null
-}
+export type UserTeamBundle = Omit<ManagedBundle, 'uploadedBy' | 'uploadedAt' | 'buildConditions' | 'repoId'> & { repoId: number; repoFullName: string }
 export interface UserTeam {
   id: string
   slug: string
@@ -438,13 +365,11 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   selectRepo(repo: SelectedRepoInput, now: number): Promise<void>
   cacheRepoDefaultBranch(repo: SelectedRepo, branch: string | null): Promise<boolean>
   connectRepoInstallation(repo: SelectedRepo, installationId: number, sessionId: string, now: number): Promise<boolean>
-  deselectRepo(repoId: number): Promise<boolean>
   listSelectedRepos(): Promise<SelectedRepo[]>
   listAllRepos(): Promise<ManagedRepo[]>
   // A selected repository's full name, active or not; null for none.
   getRepoFullName(repoId: number): Promise<string | null>
   deactivateRepo(repoId: number): Promise<boolean>
-  reactivateRepo(repoId: number): Promise<boolean>
   deleteRepo(repoId: number): Promise<boolean>
   listReportsForRepo(repoId: number): Promise<RepoReportItem[]>
   listBundlesForRepo(repoId: number): Promise<RepoDataItem[]>
@@ -492,6 +417,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // A content-free fingerprint of current annotations, read in one snapshot.
   getAnnotationRevision(findingIds: readonly string[]): Promise<string>
   setTriage(findingId: string, entry: TriageEntryPatch | null, updatedBy: string | null, updatedByLogin: string | null, now: number): Promise<void>
+  // Names each finding once: Postgres refuses an upsert that names one row twice.
   setTriageEntries(entries: readonly (readonly [string, TriageEntryPatch | null])[], updatedBy: string | null, updatedByLogin: string | null, now: number, reportId?: string): Promise<void>
   listTriageHistory(findingId: string, limit: number): Promise<TriageEventRow[]>
   // reuseBundle records a repeated upload or build: a build marks the row built and
@@ -510,7 +436,6 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   listBundles(userId?: string): Promise<AdminBundle[]>
   listReadableBundleIds(userId: string, ids: readonly string[]): Promise<string[]>
   userCanReadBundle(userId: string, id: string): Promise<boolean>
-  userCanReadRepo(userId: string, repoId: number): Promise<boolean>
   userCanReadBundleAdvisories(userId: string, bundleId: string, teamId: string | null): Promise<boolean>
   userCanReadRepoPath(userId: string, repoId: number, directory: string): Promise<boolean>
   deleteBundle(id: string): Promise<boolean>
@@ -572,7 +497,9 @@ const viewSession = (row: ViewSessionRow) => {
   return { session: { ...session, viewer: { id: row.viewerId, login: row.viewerLogin, name: row.viewerName } }, user }
 }
 
-type UserRow = { id: string; login: string; name: string | null; role: Role; created: number; lastSeen: number | null; lastActivity: number | null }
+// `T` as its row stores it: the booleans `K` as 0 or 1.
+type Stored<T, K extends keyof T> = Omit<T, K> & { [P in K]: number | Extract<T[P], null> }
+const flag = (value: number | null) => value == null ? null : value === 1
 
 // Whether a write changed any row.
 const anyChanged = (result: { changes: number | bigint }) => Number(result.changes) > 0
@@ -632,7 +559,7 @@ type UserTeamRows = {
     teamId: string; id: string; slug: string; filename: string; analyzer: string | null; sha256: string; bundleId: string | null; repoId: number
     repoDirectory: string; repoFullName: string | null; visible: number; confirmedDefault: number; dependencies: number; security: number; role: string
   }[]
-  bundles: (Omit<UserTeamBundle, 'visible'> & { teamId: string; visible: number })[]
+  bundles: (Stored<UserTeamBundle, 'visible'> & { teamId: string })[]
 }
 
 // Its content, location, whether it opens on Confirmed, and what its reader may
@@ -675,9 +602,9 @@ function userTeams(teams: UserTeamRows['teams'], scopes: UserTeamRows['scopes'],
 }
 
 // A selected repository's row (RepoRow), and a bundle's (BundleRow) of `b`.
-const REPO_COLUMNS = `repo_id AS repoId, full_name AS fullName, is_private AS priv,
-  installation_id AS installId, default_branch AS branch, cached_default_branch AS cachedDefaultBranch, html_url AS htmlUrl,
-  added_by AS addedBy, added_at AS addedAt, active AS active`
+const REPO_COLUMNS = `repo_id AS repoId, full_name AS fullName, is_private AS private,
+  installation_id AS installationId, default_branch AS defaultBranch, cached_default_branch AS cachedDefaultBranch, html_url AS htmlUrl,
+  added_by AS addedBy, added_at AS addedAt`
 const bundleColumns = (b: string) => `${b}.id AS id, ${b}.slug AS slug, ${b}.integrity AS integrity, ${b}.filename AS filename,
   ${b}.kind AS kind, ${b}.byte_size AS byteSize, ${b}.uploaded_by AS uploadedBy, ${b}.repo_id AS repoId, ${b}.repo_directory AS repoDirectory,
   ${b}.visible AS visible, ${b}.uploaded_at AS uploadedAt, ${b}.provenance AS provenance, ${b}.build_conditions AS buildConditions`
@@ -701,11 +628,7 @@ const asManager = (userId?: string) => [userId ?? null, userId ?? null, userId ?
 // Whether a scope of a non-hidden team of `user` holding bundle `b` shows
 // them its advisories, in the team `?` (any, where NULL; both placeholders
 // take it).
-const bundleAdvisories = (user: string) => `EXISTS (SELECT 1 FROM managed_team_repo tr
-  JOIN managed_team_user tu ON tu.team_id = tr.team_id
-  JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
-  WHERE tr.repo_id = b.repo_id AND ${BUNDLE_IN_TEAM_PATH_SQL} AND tu.user_id = ${user} AND tu.view_security = 1
-    AND (? IS NULL OR tr.team_id = ?))`
+const bundleAdvisories = (user: string) => inUserTeamScope(user, 'b', ' AND tu.view_security = 1 AND (? IS NULL OR tr.team_id = ?)')
 
 // Keeps createManagedMethods itself small (one place per query).
 function prepareStatements(db: ManagedSql) {
@@ -769,13 +692,13 @@ function prepareStatements(db: ManagedSql) {
       `DELETE FROM managed_session WHERE viewer_session IN (SELECT id FROM managed_session WHERE user_id = ?)`,
     ),
     selectUsersStmt: db.prepare(
-      `SELECT u.id, u.login, u.name, u.role, u.created_at AS created, u.last_seen_at AS lastSeen,
+      `SELECT u.id, u.login, u.name, u.role, u.created_at AS createdAt, u.last_seen_at AS lastSeenAt,
               (SELECT MAX(at) FROM (
                 SELECT MAX(e.at) AS at FROM managed_finding_triage_event e WHERE e.actor_id = u.id
                 UNION ALL SELECT MAX(a.at) AS at FROM managed_activity a WHERE a.actor_id = u.id
                 UNION ALL SELECT MAX(c.at) AS at FROM managed_finding_comment_event c WHERE c.actor_id = u.id
                 UNION ALL SELECT MAX(r.published_at) AS at FROM managed_dependency_review r WHERE r.user_id = u.id
-              ) AS events) AS lastActivity
+              ) AS events) AS lastActivityAt
          FROM managed_user u ORDER BY u.created_at ASC, u.login ASC`,
     ),
     selectUserStmt: db.prepare(`SELECT id, login, name, avatar_url AS avatarUrl, role FROM managed_user WHERE id = ?`),
@@ -821,7 +744,6 @@ function prepareStatements(db: ManagedSql) {
       WHERE repo_id = ? AND full_name = ? AND added_at = ? AND active = 1`),
     deleteRepoStmt: db.prepare(`DELETE FROM managed_selected_repo WHERE repo_id = ?`),
     deactivateRepoStmt: db.prepare(`UPDATE managed_selected_repo SET active = 0 WHERE repo_id = ? AND active = 1`),
-    reactivateRepoStmt: db.prepare(`UPDATE managed_selected_repo SET active = 1 WHERE repo_id = ? AND active = 0`),
     selectReportsForRepoStmt: db.prepare(`SELECT id, filename, sha256, bundle_id AS bundleId FROM managed_report WHERE repo_id = ? ORDER BY filename ASC`),
     selectBundlesForRepoStmt: db.prepare(`SELECT id, filename FROM managed_bundle WHERE repo_id = ? ORDER BY filename ASC`),
     deleteReportsForRepoStmt: db.prepare(`DELETE FROM managed_report WHERE repo_id = ?`),
@@ -836,7 +758,7 @@ function prepareStatements(db: ManagedSql) {
       UNION SELECT finding_id FROM managed_finding_comment_event WHERE finding_id IN (SELECT value FROM json_each(?))) AS annotations`),
     selectReposStmt: db.prepare(`SELECT ${REPO_COLUMNS} FROM managed_selected_repo WHERE active = 1 ORDER BY full_name ASC`),
     selectRepoFullNameStmt: db.prepare(`SELECT full_name AS fullName FROM managed_selected_repo WHERE repo_id = ?`),
-    selectAllReposStmt: db.prepare(`SELECT ${REPO_COLUMNS} FROM managed_selected_repo ORDER BY full_name ASC`),
+    selectAllReposStmt: db.prepare(`SELECT ${REPO_COLUMNS}, active FROM managed_selected_repo ORDER BY full_name ASC`),
     insertReportStmt: db.prepare(
       `WITH candidate(id, slug) AS (VALUES (?, ?))
        INSERT INTO managed_report (id, slug, filename, content_type, byte_size, sha256, uploaded_by, uploaded_by_login, repo_id, repo_directory, repo_embedded, analyzer, visible, bundle_id, bundle_integrity, uploaded_at, data_key, storage_encrypted, confirmed_offered)
@@ -937,29 +859,6 @@ function prepareStatements(db: ManagedSql) {
     setReportConfirmedDefaultStmt: db.prepare(`UPDATE managed_report SET confirmed_default = ? WHERE id = ? AND confirmed_default <> ?`),
     setReportsConfirmedOfferedStmt: db.prepare(`UPDATE managed_report SET confirmed_offered = ?
       WHERE confirmed_offered IS NULL AND id IN (SELECT value FROM json_each(?))`),
-    upsertTriageStmt: db.prepare(
-      `INSERT INTO managed_finding_triage (finding_id, color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(finding_id) DO UPDATE SET
-         color = excluded.color, triage = excluded.triage, comment = excluded.comment,
-         fix = excluded.fix, flagged = excluded.flagged, updated_by = excluded.updated_by,
-         updated_by_login = excluded.updated_by_login, updated_at = excluded.updated_at`,
-    ),
-    selectTriageStateStmt: db.prepare(
-      `SELECT color, triage, comment, fix, flagged FROM managed_finding_triage WHERE finding_id = ?`,
-    ),
-    insertTriageEventStmt: db.prepare(
-      `INSERT INTO managed_finding_triage_event (finding_id, batch_id, color, triage, comment, fix, flagged, actor_id, actor_login, at, report_id, report, repo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT filename FROM managed_report WHERE id = ?),
-         (SELECT p.full_name FROM managed_report r JOIN managed_selected_repo p ON p.repo_id = r.repo_id WHERE r.id = ?))`,
-    ),
-    // With a retention limit set: keep the newest N events of a finding.
-    trimTriageEventsStmt: db.prepare(
-      `DELETE FROM managed_finding_triage_event
-        WHERE finding_id = ?
-          AND seq NOT IN (SELECT seq FROM managed_finding_triage_event WHERE finding_id = ? ORDER BY seq DESC LIMIT ?)`,
-    ),
     selectTriageHistoryStmt: db.prepare(
       `SELECT e.seq AS seq, e.finding_id AS findingId, e.batch_id AS batchId, e.color AS color, e.triage AS triage,
               e.comment AS comment, e.fix AS fix, e.flagged AS flagged,
@@ -1041,7 +940,7 @@ function prepareStatements(db: ManagedSql) {
     selectBundlesStmt: db.prepare(
       `SELECT b.id AS id, b.slug AS slug, b.integrity AS integrity, b.filename AS filename, b.kind AS kind,
               b.byte_size AS byteSize, COALESCE(u.login, b.uploaded_by_login) AS uploadedByLogin,
-              b.repo_id AS repoId, b.repo_directory AS repoDirectory, b.visible, sr.full_name AS repoFullName, b.uploaded_at AS uploadedAt, b.provenance
+              b.repo_id AS repoId, sr.full_name AS repoFullName, b.repo_directory AS repoDirectory, b.visible, b.uploaded_at AS uploadedAt, b.provenance
          FROM managed_bundle b
          LEFT JOIN managed_user u ON u.id = b.uploaded_by
          LEFT JOIN managed_selected_repo sr ON sr.repo_id = b.repo_id
@@ -1054,17 +953,8 @@ function prepareStatements(db: ManagedSql) {
     selectReadableBundleIdsStmt: db.prepare(
       `SELECT b.id FROM managed_bundle b WHERE b.id IN (SELECT value FROM json_each(?)) AND ${uploadedOrInScope('b')}`,
     ),
-    selectRepoReadableStmt: db.prepare(
-      `SELECT 1 FROM managed_team_repo tr JOIN managed_team_user tu ON tu.team_id = tr.team_id
-         JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
-        WHERE tr.repo_id = ? AND tu.user_id = ? LIMIT 1`,
-    ),
     selectRepoPathReadableStmt: db.prepare(
-      `WITH r(repo_directory) AS (VALUES (?))
-        SELECT 1 FROM r JOIN managed_team_repo tr ON tr.repo_id = ? AND ${REPORT_IN_TEAM_PATH_SQL}
-        JOIN managed_team_user tu ON tu.team_id = tr.team_id
-        JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
-        WHERE tu.user_id = ? LIMIT 1`,
+      `WITH r(repo_directory, repo_id) AS (VALUES (?, CAST(? AS BIGINT))) SELECT 1 FROM r WHERE ${inUserTeamScope('?', 'r')}`,
     ),
     deleteBundleStmt: db.prepare(`DELETE FROM managed_bundle WHERE id = ?`),
     setBundleRepoStmt: db.prepare(`UPDATE managed_bundle SET repo_id = ?, repo_directory = ? WHERE id = ?`),
@@ -1184,24 +1074,13 @@ function prepareStatements(db: ManagedSql) {
   }
 }
 
-type RepoRow = {
-  repoId: number; fullName: string; priv: number; installId: number | null
-  branch: string; cachedDefaultBranch: string | null; htmlUrl: string; addedBy: string | null; addedAt: number; active: number
-}
+type RepoRow = Stored<SelectedRepo, 'private'>
 
 // Split out to keep createManagedMethods within the per-function line budget.
 function selectedRepoMethods(stmts: ReturnType<typeof prepareStatements>) {
-  const { upsertRepoStmt, deleteRepoStmt, deactivateRepoStmt, reactivateRepoStmt, selectReposStmt, selectAllReposStmt,
-    selectReportsForRepoStmt, selectBundlesForRepoStmt, deleteReportsForRepoStmt, deleteBundlesForRepoStmt } = stmts
-  const readRepo = (r: RepoRow): SelectedRepo => ({
-    repoId: r.repoId, fullName: r.fullName, private: r.priv === 1,
-    installationId: r.installId, defaultBranch: r.branch, cachedDefaultBranch: r.cachedDefaultBranch, htmlUrl: r.htmlUrl,
-    addedBy: r.addedBy, addedAt: r.addedAt,
-  })
-  const readManagedRepo = (r: RepoRow): ManagedRepo => ({ ...readRepo(r), active: r.active === 1 })
   return {
     async selectRepo(repo: SelectedRepoInput, now: number): Promise<void> {
-      await upsertRepoStmt.run(
+      await stmts.upsertRepoStmt.run(
         repo.repoId, repo.fullName, repo.private ? 1 : 0, repo.installationId,
         repo.defaultBranch, repo.htmlUrl, repo.addedBy, now, now,
       )
@@ -1209,63 +1088,47 @@ function selectedRepoMethods(stmts: ReturnType<typeof prepareStatements>) {
     async cacheRepoDefaultBranch(repo: SelectedRepo, branch: string | null): Promise<boolean> {
       return anyChanged(await stmts.cacheRepoDefaultBranchStmt.run(branch, repo.repoId, repo.fullName, repo.addedAt))
     },
-    async deselectRepo(repoId: number): Promise<boolean> {
-      return anyChanged(await deleteRepoStmt.run(repoId))
-    },
     async connectRepoInstallation(repo: SelectedRepo, installationId: number, sessionId: string, now: number): Promise<boolean> {
       return anyChanged(await stmts.connectRepoInstallationStmt.run(installationId, now, repo.repoId, repo.fullName, repo.addedAt, sessionId, now))
     },
     async listSelectedRepos(): Promise<SelectedRepo[]> {
-      const rows = (await selectReposStmt.all()) as RepoRow[]
-      return rows.map(readRepo)
+      const rows = (await stmts.selectReposStmt.all()) as RepoRow[]
+      return rows.map(row => ({ ...row, private: row.private === 1 }))
     },
     async listAllRepos(): Promise<ManagedRepo[]> {
-      const rows = (await selectAllReposStmt.all()) as RepoRow[]
-      return rows.map(readManagedRepo)
+      const rows = (await stmts.selectAllReposStmt.all()) as (RepoRow & { active: number })[]
+      return rows.map(row => ({ ...row, private: row.private === 1, active: row.active === 1 }))
     },
     async getRepoFullName(repoId: number): Promise<string | null> {
       return ((await stmts.selectRepoFullNameStmt.get(repoId)) as { fullName: string } | undefined)?.fullName ?? null
     },
     async deactivateRepo(repoId: number): Promise<boolean> {
-      return anyChanged(await deactivateRepoStmt.run(repoId))
-    },
-    async reactivateRepo(repoId: number): Promise<boolean> {
-      return anyChanged(await reactivateRepoStmt.run(repoId))
+      return anyChanged(await stmts.deactivateRepoStmt.run(repoId))
     },
     async deleteRepo(repoId: number): Promise<boolean> {
-      return anyChanged(await deleteRepoStmt.run(repoId))
+      return anyChanged(await stmts.deleteRepoStmt.run(repoId))
     },
     async listReportsForRepo(repoId: number): Promise<RepoReportItem[]> {
-      return (await selectReportsForRepoStmt.all(repoId)) as unknown as RepoReportItem[]
+      return (await stmts.selectReportsForRepoStmt.all(repoId)) as unknown as RepoReportItem[]
     },
     async listBundlesForRepo(repoId: number): Promise<RepoDataItem[]> {
-      return (await selectBundlesForRepoStmt.all(repoId)) as unknown as RepoDataItem[]
+      return (await stmts.selectBundlesForRepoStmt.all(repoId)) as unknown as RepoDataItem[]
     },
     async deleteReportsForRepo(repoId: number): Promise<number> {
-      return Number((await deleteReportsForRepoStmt.run(repoId)).changes)
+      return Number((await stmts.deleteReportsForRepoStmt.run(repoId)).changes)
     },
     async deleteBundlesForRepo(repoId: number): Promise<number> {
-      return Number((await deleteBundlesForRepoStmt.run(repoId)).changes)
+      return Number((await stmts.deleteBundlesForRepoStmt.run(repoId)).changes)
     },
   }
 }
 
-type ReportListRow = {
-  id: string; slug: string; filename: string; contentType: string; byteSize: number
-  sha256: string; uploadedByLogin: string | null
-  repoId: number | null; repoFullName: string | null
-  repoDirectory: string; repoEmbedded: number; analyzer: string | null; visible: number
-  bundleId: string | null; bundleFilename: string | null; bundleIntegrity: string | null
-  uploadedAt: number; confirmedOffered: number | null; confirmedDefault: number
-}
-type ReportRow = {
-  id: string; slug: string; filename: string; contentType: string; byteSize: number
-  sha256: string; uploadedBy: string | null; uploadedAt: number
-  repoId: number | null; repoDirectory: string; repoEmbedded: number; analyzer: string | null; visible: number
-  bundleId: string | null; confirmedOffered: number | null; confirmedDefault: number
-}
-const reportOpening = (row: { confirmedOffered: number | null; confirmedDefault: number }) =>
-  ({ confirmedOffered: row.confirmedOffered == null ? null : row.confirmedOffered === 1, confirmedDefault: row.confirmedDefault === 1 })
+type ReportFlags = 'repoEmbedded' | 'visible' | 'confirmedOffered' | 'confirmedDefault'
+type ReportRow = Stored<ReportRecord, ReportFlags>
+const readReport = <T extends Pick<ReportRow, ReportFlags>>(row: T) => ({
+  ...row, repoEmbedded: row.repoEmbedded === 1, visible: row.visible === 1,
+  confirmedOffered: flag(row.confirmedOffered), confirmedDefault: row.confirmedDefault === 1,
+})
 
 // With every permission where the reader's role sees `whole` reports.
 type AccessRow = Pick<ReportAccessRecord, 'id' | 'filename' | 'byteSize' | 'sha256'> & {
@@ -1300,11 +1163,9 @@ async function uploaderRow(stmts: ReturnType<typeof prepareStatements>, uploaded
 }
 
 function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
-  const { insertReportStmt, selectReportsStmt, selectReportStmt, deleteReportStmt, setReportRepoStmt, setReportVisibleStmt } = stmts
   async function getReport(id: string): Promise<ReportRecord | null> {
-    const row = (await selectReportStmt.get(id)) as ReportRow | undefined
-    if (row == null) return null
-    return { ...row, repoEmbedded: row.repoEmbedded === 1, visible: row.visible === 1, ...reportOpening(row) }
+    const row = (await stmts.selectReportStmt.get(id)) as ReportRow | undefined
+    return row == null ? null : readReport(row)
   }
   async function getReportByHash(sha256: string, analyzer: string | null): Promise<ReportRecord | null> {
     const row = await stmts.selectReportByHashStmt.get(sha256, analyzer) as { id: string } | undefined
@@ -1312,7 +1173,7 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
   }
   async function insertReport(report: ReportRecordInput, now: number): Promise<void> {
     await validateStorageUpload(db, key, 'report', report.id, report.dataKey)
-    await insertReportStmt.run(
+    await stmts.insertReportStmt.run(
       report.id, preferredSlug(report.id), report.filename, report.contentType, report.byteSize,
       report.sha256, report.uploadedBy, report.uploadedByLogin ?? null, report.repoId,
       report.repoDirectory ?? '', report.repoEmbedded ? 1 : 0, report.analyzer ?? null, report.visible ? 1 : 0, report.bundleId ?? null,
@@ -1335,8 +1196,7 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       return (await getReport(report.id))!
     },
     async listReports(userId?: string): Promise<AdminReport[]> {
-      const rows = (await selectReportsStmt.all(...asManager(userId))) as ReportListRow[]
-      return rows.map(r => ({ ...r, repoEmbedded: r.repoEmbedded === 1, visible: r.visible === 1, ...reportOpening(r) }))
+      return ((await stmts.selectReportsStmt.all(...asManager(userId))) as Stored<AdminReport, ReportFlags>[]).map(readReport)
     },
     async listFindingCatalogReports(after: string, limit: number): Promise<Pick<ReportRecord, 'id' | 'byteSize'>[]> {
       return await stmts.findingCatalogReportsStmt.all(after, limit) as Pick<ReportRecord, 'id' | 'byteSize'>[]
@@ -1380,13 +1240,13 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       return rows.map(row => ({ id: row.id, filename: row.filename, bundleId: row.bundleId, readable: Boolean(row.readable) }))
     },
     async deleteReport(id: string): Promise<boolean> {
-      return anyChanged(await deleteReportStmt.run(id))
+      return anyChanged(await stmts.deleteReportStmt.run(id))
     },
     async setReportRepo(id: string, repoId: number | null, repoDirectory = ''): Promise<boolean> {
-      return anyChanged(await setReportRepoStmt.run(repoId, repoId == null ? '' : repoDirectory, id))
+      return anyChanged(await stmts.setReportRepoStmt.run(repoId, repoId == null ? '' : repoDirectory, id))
     },
     async setReportVisible(id: string, visible: boolean): Promise<boolean> {
-      return anyChanged(await setReportVisibleStmt.run(visible ? 1 : 0, id))
+      return anyChanged(await stmts.setReportVisibleStmt.run(visible ? 1 : 0, id))
     },
     async setReportConfirmedDefault(id: string, on: boolean): Promise<boolean> {
       return anyChanged(await stmts.setReportConfirmedDefaultStmt.run(on ? 1 : 0, id, on ? 1 : 0))
@@ -1400,13 +1260,9 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
   }
 }
 
-type TriageDbRow = {
-  findingId: string; color: string | null; triage: string | null
-  comment: string | null; fix: string | null; flagged: number | null
-  updatedByLogin: string | null; updatedAt: number
-}
-const triageRow = (r: TriageDbRow): TriageRow => ({ ...r, flagged: r.flagged == null ? null : r.flagged === 1 })
-type TriageStateDbRow = { color: string | null; triage: string | null; comment: string | null; fix: string | null; flagged: number | null }
+type TriageDbRow = Stored<TriageRow, 'flagged'>
+const triageRow = <T extends { flagged: number | null }>(row: T) => ({ ...row, flagged: flag(row.flagged) })
+type TriageStateDbRow = Pick<TriageDbRow, 'color' | 'triage' | 'comment' | 'fix' | 'flagged'>
 // An entry as its row stores it. `flagged: false` is a real value (the
 // explicit un-flag tombstone), so it is 0 here and only null/absent maps to NULL.
 function triageState(entry: TriageEntryPatch | null): TriageStateDbRow {
@@ -1416,23 +1272,46 @@ function triageState(entry: TriageEntryPatch | null): TriageStateDbRow {
 }
 const sameTriageState = (a: TriageStateDbRow, b: TriageStateDbRow) =>
   a.color === b.color && a.triage === b.triage && a.comment === b.comment && a.fix === b.fix && a.flagged === b.flagged
-type TriageEventDbRow = TriageStateDbRow & {
-  seq: number; findingId: string; batchId: string; actorId: string | null; actorLogin: string | null; actorName: string | null; at: number
-}
 
 // A cleared entry is a stamped tombstone, so readers learn it was cleared rather
 // than never set. A write equal to the current row is skipped, trail included.
 // `historyLimit` > 0 keeps only that many events per finding; 0 keeps everything.
 function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit: number, db: ManagedSql) {
-  const { upsertTriageStmt, selectTriageStmt, selectTriageStateStmt, insertTriageEventStmt, trimTriageEventsStmt, selectTriageHistoryStmt,
-    deleteTriageStmt, deleteTriageHistoryStmt, deleteCommentsStmt, deleteCommentHistoryStmt, countAnnotationsStmt } = stmts
-  async function writeEntry(findingId: string, entry: TriageEntryPatch | null, batchId: string, updatedBy: string | null, updatedByLogin: string | null, now: number, reportId: string | null = null): Promise<void> {
-    const next = triageState(entry)
-    const cur = (await selectTriageStateStmt.get(findingId)) as TriageStateDbRow | undefined
-    if (cur != null && sameTriageState(cur, next)) return
-    await upsertTriageStmt.run(findingId, next.color, next.triage, next.comment, next.fix, next.flagged, updatedBy, updatedByLogin, now)
-    await insertTriageEventStmt.run(findingId, batchId, next.color, next.triage, next.comment, next.fix, next.flagged, updatedBy, updatedByLogin, now, reportId, reportId, reportId)
-    if (historyLimit > 0) await trimTriageEventsStmt.run(findingId, findingId, historyLimit)
+  async function setTriageEntries(entries: readonly (readonly [string, TriageEntryPatch | null])[], updatedBy: string | null, updatedByLogin: string | null, now: number, reportId?: string): Promise<void> {
+    // One transaction, so a batch is never half-applied by a mid-loop error
+    // (and costs one fsync under synchronous = FULL, not one per row); one
+    // batch id groups its rows in the trail.
+    const batchId = randomUUID()
+    const current = new Map((await stmts.selectTriageStmt.all(JSON.stringify(entries.map(([id]) => id))) as TriageDbRow[])
+      .map(row => [row.findingId, row]))
+    const changed = entries.flatMap(([id, entry]) => {
+      const next = triageState(entry), previous = current.get(id)
+      if (previous && sameTriageState(previous, next)) return []
+      return [[id, next.color, next.triage, next.comment, next.fix, next.flagged]]
+    })
+    // Bound SQL parameters while keeping the entire batch/history atomic.
+    for (let offset = 0; offset < changed.length; offset += 200) {
+      const rows = changed.slice(offset, offset + 200), values = rows.flat()
+      const input = `WITH changes(finding_id, color, triage, comment, fix, flagged, ordinal) AS
+        (VALUES ${rows.map((_, index) => `(?, ?, ?, ?, ?, CAST(? AS INTEGER), ${index})`).join(',')})`
+      await db.prepare(`${input}
+        INSERT INTO managed_finding_triage (finding_id, color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at)
+        SELECT finding_id, color, triage, comment, fix, flagged, ?, ?, CAST(? AS BIGINT) FROM changes WHERE TRUE
+        ON CONFLICT(finding_id) DO UPDATE SET color = excluded.color, triage = excluded.triage,
+          comment = excluded.comment, fix = excluded.fix, flagged = excluded.flagged, updated_by = excluded.updated_by,
+          updated_by_login = excluded.updated_by_login, updated_at = excluded.updated_at`).run(...values, updatedBy, updatedByLogin, now)
+      await db.prepare(`${input}
+        INSERT INTO managed_finding_triage_event (finding_id, batch_id, color, triage, comment, fix, flagged, actor_id, actor_login, at, report_id, report, repo)
+        SELECT c.finding_id, ?, c.color, c.triage, c.comment, c.fix, c.flagged, ?, ?, CAST(? AS BIGINT), ?, r.filename, p.full_name
+        FROM changes c LEFT JOIN managed_report r ON r.id = ? LEFT JOIN managed_selected_repo p ON p.repo_id = r.repo_id ORDER BY c.ordinal`)
+        .run(...values, batchId, updatedBy, updatedByLogin, now, reportId ?? null, reportId ?? null)
+      if (historyLimit > 0) {
+        await db.prepare(`DELETE FROM managed_finding_triage_event WHERE seq IN (
+        SELECT seq FROM (SELECT seq, ROW_NUMBER() OVER (PARTITION BY finding_id ORDER BY seq DESC) AS position
+          FROM managed_finding_triage_event WHERE finding_id IN (SELECT value FROM json_each(?))) ranked WHERE position > ?)`)
+        .run(JSON.stringify(rows.map(row => row[0])), historyLimit)
+      }
+    }
   }
   return {
     async getAnnotationRevision(findingIds: readonly string[]): Promise<string> {
@@ -1445,16 +1324,15 @@ function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit
     async deleteTriage(findingIds: readonly string[]): Promise<number> {
       if (findingIds.length === 0) return 0
       const ids = JSON.stringify(findingIds)
-      const { total: deleted } = (await countAnnotationsStmt.get(ids, ids, ids)) as { total: number }
-      await deleteTriageStmt.run(ids)
-      await deleteTriageHistoryStmt.run(ids)
-      await deleteCommentsStmt.run(ids)
-      await deleteCommentHistoryStmt.run(ids)
+      const { total: deleted } = (await stmts.countAnnotationsStmt.get(ids, ids, ids)) as { total: number }
+      await stmts.deleteTriageStmt.run(ids)
+      await stmts.deleteTriageHistoryStmt.run(ids)
+      await stmts.deleteCommentsStmt.run(ids)
+      await stmts.deleteCommentHistoryStmt.run(ids)
       return deleted
     },
     async listTriageHistory(findingId: string, limit: number): Promise<TriageEventRow[]> {
-      const rows = (await selectTriageHistoryStmt.all(findingId, limit)) as TriageEventDbRow[]
-      return rows.map(r => ({ ...r, flagged: r.flagged == null ? null : r.flagged === 1 }))
+      return ((await stmts.selectTriageHistoryStmt.all(findingId, limit)) as Stored<TriageEventRow, 'flagged'>[]).map(triageRow)
     },
     async listTriageFixes(findingIds: readonly string[]): Promise<string[]> {
       if (findingIds.length === 0) return []
@@ -1462,68 +1340,16 @@ function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit
     },
     async listTriage(findingIds: readonly string[]): Promise<TriageRow[]> {
       if (findingIds.length === 0) return []
-      return ((await selectTriageStmt.all(JSON.stringify(findingIds))) as TriageDbRow[]).map(triageRow)
+      return ((await stmts.selectTriageStmt.all(JSON.stringify(findingIds))) as TriageDbRow[]).map(triageRow)
     },
     async setTriage(findingId: string, entry: TriageEntryPatch | null, updatedBy: string | null, updatedByLogin: string | null, now: number): Promise<void> {
-      // A single write is its own batch. The row and its event go together.
-      await writeEntry(findingId, entry, randomUUID(), updatedBy, updatedByLogin, now)
+      await setTriageEntries([[findingId, entry]], updatedBy, updatedByLogin, now)
     },
-    async setTriageEntries(entries: readonly (readonly [string, TriageEntryPatch | null])[], updatedBy: string | null, updatedByLogin: string | null, now: number, reportId?: string): Promise<void> {
-      // One transaction, so a batch is never half-applied by a mid-loop error
-      // (and costs one fsync under synchronous = FULL, not one per row); one
-      // batch id groups its rows in the trail.
-      const batchId = randomUUID()
-      if (new Set(entries.map(([id]) => id)).size !== entries.length) {
-        // Preserve the ordered history of callers that supply repeated IDs.
-        for (const [id, entry] of entries) await writeEntry(id, entry, batchId, updatedBy, updatedByLogin, now, reportId)
-        return
-      }
-      const current = new Map((await selectTriageStmt.all(JSON.stringify(entries.map(([id]) => id))) as TriageDbRow[])
-        .map(row => [row.findingId, row]))
-      const changed = entries.flatMap(([id, entry]) => {
-        const next = triageState(entry), previous = current.get(id)
-        if (previous && sameTriageState(previous, next)) return []
-        return [[id, next.color, next.triage, next.comment, next.fix, next.flagged]]
-      })
-      // Bound SQL parameters while keeping the entire batch/history atomic.
-      for (let offset = 0; offset < changed.length; offset += 200) {
-        const rows = changed.slice(offset, offset + 200), values = rows.flat()
-        const input = `WITH changes(finding_id, color, triage, comment, fix, flagged, ordinal) AS
-          (VALUES ${rows.map((_, index) => `(?, ?, ?, ?, ?, CAST(? AS INTEGER), ${index})`).join(',')})`
-        await db.prepare(`${input}
-          INSERT INTO managed_finding_triage (finding_id, color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at)
-          SELECT finding_id, color, triage, comment, fix, flagged, ?, ?, CAST(? AS BIGINT) FROM changes WHERE TRUE
-          ON CONFLICT(finding_id) DO UPDATE SET color = excluded.color, triage = excluded.triage,
-            comment = excluded.comment, fix = excluded.fix, flagged = excluded.flagged, updated_by = excluded.updated_by,
-            updated_by_login = excluded.updated_by_login, updated_at = excluded.updated_at`).run(...values, updatedBy, updatedByLogin, now)
-        await db.prepare(`${input}
-          INSERT INTO managed_finding_triage_event (finding_id, batch_id, color, triage, comment, fix, flagged, actor_id, actor_login, at, report_id, report, repo)
-          SELECT c.finding_id, ?, c.color, c.triage, c.comment, c.fix, c.flagged, ?, ?, CAST(? AS BIGINT), ?, r.filename, p.full_name
-          FROM changes c LEFT JOIN managed_report r ON r.id = ? LEFT JOIN managed_selected_repo p ON p.repo_id = r.repo_id ORDER BY c.ordinal`)
-          .run(...values, batchId, updatedBy, updatedByLogin, now, reportId ?? null, reportId ?? null)
-        if (historyLimit > 0) {
-          await db.prepare(`DELETE FROM managed_finding_triage_event WHERE seq IN (
-          SELECT seq FROM (SELECT seq, ROW_NUMBER() OVER (PARTITION BY finding_id ORDER BY seq DESC) AS position
-            FROM managed_finding_triage_event WHERE finding_id IN (SELECT value FROM json_each(?))) ranked WHERE position > ?)`)
-          .run(JSON.stringify(rows.map(row => row[0])), historyLimit)
-        }
-      }
-    },
+    setTriageEntries,
   }
 }
 
-type BundleRow = {
-  visible: number
-  id: string; slug: string; integrity: string; filename: string; kind: string | null; byteSize: number
-  uploadedBy: string | null; repoId: number | null; repoDirectory: string; uploadedAt: number; provenance: BundleProvenance | null
-  buildConditions: string | null
-}
-type BundleListRow = {
-  visible: number
-  id: string; slug: string; integrity: string; filename: string; kind: string | null; byteSize: number
-  uploadedByLogin: string | null; repoId: number | null; repoFullName: string | null; repoDirectory: string; uploadedAt: number
-  provenance: BundleProvenance | null
-}
+type BundleRow = Stored<Omit<ManagedBundle, 'buildConditions'>, 'visible'> & { buildConditions: string | null }
 
 function mapBundle(r: BundleRow): ManagedBundle {
   return {
@@ -1534,19 +1360,15 @@ function mapBundle(r: BundleRow): ManagedBundle {
 }
 
 function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql, key: StorageKey | null) {
-  const {
-    insertBundleStmt, selectBundleByIntegrityStmt, selectBundleStmt,
-    selectBundlesStmt, deleteBundleStmt, setBundleRepoStmt, linkReportsToBundleStmt, selectBundleReadableStmt, selectRepoReadableStmt, selectRepoPathReadableStmt,
-  } = stmts
   async function getBundleByIntegrity(integrity: string): Promise<ManagedBundle | null> {
-    const row = (await selectBundleByIntegrityStmt.get(integrity)) as BundleRow | undefined
+    const row = (await stmts.selectBundleByIntegrityStmt.get(integrity)) as BundleRow | undefined
     return row == null ? null : mapBundle(row)
   }
   return {
     async insertBundle(bundle: BundleInput, now: number, by?: string | BundleUploader): Promise<void> {
       await authorizeUpload(stmts, by, bundle)
       await validateStorageUpload(db, key, 'bundle', bundle.id, bundle.dataKey)
-      await insertBundleStmt.run(
+      await stmts.insertBundleStmt.run(
         bundle.id, preferredSlug(bundle.id), bundle.integrity, bundle.filename, bundle.kind,
         bundle.byteSize, bundle.uploadedBy, bundle.uploadedByLogin ?? null, bundle.repoId, bundle.repoId == null ? '' : bundle.repoDirectory ?? '', bundle.visible === false ? 0 : 1, now, bundle.dataKey ?? null, bundle.dataKey ? 1 : 0,
         bundle.provenance ?? null, bundle.buildConditions == null ? null : JSON.stringify(bundle.buildConditions),
@@ -1560,7 +1382,7 @@ function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
     // The distinct method name selects a writer-locked reconciliation scope.
     resolveBundleUpload: getBundleByIntegrity,
     async getBundle(id: string): Promise<ManagedBundle | null> {
-      const row = (await selectBundleStmt.get(id)) as BundleRow | undefined
+      const row = (await stmts.selectBundleStmt.get(id)) as BundleRow | undefined
       return row == null ? null : mapBundle(row)
     },
     async getBundleAccessSnapshot(sessionId: string, now: number, id: string, advisoriesTeamId?: string | null) {
@@ -1577,38 +1399,31 @@ function bundleMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       return { bundle: mapBundle(row), canReadAdvisories: manager || Boolean(row.security) }
     },
     async listBundles(userId?: string): Promise<AdminBundle[]> {
-      const rows = (await selectBundlesStmt.all(...asManager(userId))) as BundleListRow[]
-      return rows.map((r) => ({
-        id: r.id, slug: r.slug, integrity: r.integrity, filename: r.filename, kind: r.kind, byteSize: r.byteSize,
-        uploadedByLogin: r.uploadedByLogin, repoId: r.repoId, repoFullName: r.repoFullName, repoDirectory: r.repoDirectory, visible: r.visible === 1,
-        uploadedAt: r.uploadedAt, provenance: r.provenance,
-      }))
+      const rows = (await stmts.selectBundlesStmt.all(...asManager(userId))) as Stored<AdminBundle, 'visible'>[]
+      return rows.map(row => ({ ...row, visible: row.visible === 1 }))
     },
     async userCanReadBundle(userId: string, id: string): Promise<boolean> {
-      return (await selectBundleReadableStmt.get(id, userId, userId)) != null
+      return (await stmts.selectBundleReadableStmt.get(id, userId, userId)) != null
     },
     async listReadableBundleIds(userId: string, ids: readonly string[]): Promise<string[]> {
       if (ids.length === 0) return []
       const rows = await stmts.selectReadableBundleIdsStmt.all(JSON.stringify([...new Set(ids)]), userId, userId) as { id: string }[]
       return rows.map(row => row.id)
     },
-    async userCanReadRepo(userId: string, repoId: number): Promise<boolean> {
-      return (await selectRepoReadableStmt.get(repoId, userId)) != null
-    },
     async userCanReadRepoPath(userId: string, repoId: number, directory: string): Promise<boolean> {
-      return (await selectRepoPathReadableStmt.get(directory, repoId, userId)) != null
+      return (await stmts.selectRepoPathReadableStmt.get(directory, repoId, userId)) != null
     },
     async deleteBundle(id: string): Promise<boolean> {
-      return anyChanged(await deleteBundleStmt.run(id))
+      return anyChanged(await stmts.deleteBundleStmt.run(id))
     },
     async setBundleVisible(id: string, visible: boolean): Promise<boolean> {
       return anyChanged(await stmts.setBundleVisibleStmt.run(visible ? 1 : 0, id))
     },
     async setBundleRepo(id: string, repoId: number | null, directory?: string): Promise<boolean> {
-      return anyChanged(await setBundleRepoStmt.run(repoId, repoId == null ? '' : directory ?? '', id))
+      return anyChanged(await stmts.setBundleRepoStmt.run(repoId, repoId == null ? '' : directory ?? '', id))
     },
     async linkReportsToBundle(integrity: string, bundleId: string, userId?: string): Promise<void> {
-      await linkReportsToBundleStmt.run(bundleId, integrity, ...asManager(userId))
+      await stmts.linkReportsToBundleStmt.run(bundleId, integrity, ...asManager(userId))
     },
   }
 }
@@ -1620,49 +1435,43 @@ type TeamMemberRow = { teamId: string; userId: string; login: string; viewDepend
 // listTeams reads the three tables in full and groups in JS (3 queries, not N+1),
 // fine for the handful of teams a managed workspace has.
 function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql) {
-  const {
-    insertTeamStmt, selectTeamByNameStmt, renameTeamStmt, setTeamHiddenStmt, setTeamIconStmt, selectUserTeamIconStmt, deleteTeamStmt, selectTeamStmt,
-    selectUserRepoScopesStmt, selectTeamsStmt, selectTeamsForUserStmt, selectUserTeamReportsStmt, selectUserTeamBundlesStmt, selectReportReadableStmt,
-    selectReportPermsStmt, selectUserOptionsStmt, selectTeamReposStmt, selectTeamMembersStmt,
-    upsertTeamRepoStmt, deleteTeamRepoStmt, deleteTeamRepoPathStmt, upsertTeamMemberStmt, deleteTeamMemberStmt,
-  } = stmts
   return {
     async createTeam(id: string, name: string, now: number): Promise<boolean> {
-      return anyChanged(await insertTeamStmt.run(id, preferredSlug(id), name, now, now))
+      return anyChanged(await stmts.insertTeamStmt.run(id, preferredSlug(id), name, now, now))
     },
     async renameTeam(id: string, name: string, now: number): Promise<'ok' | 'name-taken' | 'not-found'> {
       // The operation transaction serializes the existence/name checks and rename.
-      if ((await selectTeamStmt.get(id)) == null) return 'not-found'
-      const clash = (await selectTeamByNameStmt.get(name)) as { id: string } | undefined
+      if ((await stmts.selectTeamStmt.get(id)) == null) return 'not-found'
+      const clash = (await stmts.selectTeamByNameStmt.get(name)) as { id: string } | undefined
       if (clash != null && clash.id !== id) return 'name-taken'
-      await renameTeamStmt.run(name, now, id)
+      await stmts.renameTeamStmt.run(name, now, id)
       return 'ok'
     },
     async deleteTeam(id: string): Promise<boolean> {
-      return anyChanged(await deleteTeamStmt.run(id))
+      return anyChanged(await stmts.deleteTeamStmt.run(id))
     },
     async setTeamHidden(id: string, hidden: boolean, now: number): Promise<boolean> {
-      return anyChanged(await setTeamHiddenStmt.run(hidden ? 1 : 0, now, id))
+      return anyChanged(await stmts.setTeamHiddenStmt.run(hidden ? 1 : 0, now, id))
     },
     async setTeamIcon(id: string, icon: TeamIcon | null, now: number): Promise<boolean> {
-      return anyChanged(await setTeamIconStmt.run(icon?.id ?? null, icon?.login ?? null, now, id))
+      return anyChanged(await stmts.setTeamIconStmt.run(icon?.id ?? null, icon?.login ?? null, now, id))
     },
     async userCanReadTeamIcon(userId: string, githubId: number): Promise<boolean> {
-      return (await selectUserTeamIconStmt.get(userId, githubId)) != null
+      return (await stmts.selectUserTeamIconStmt.get(userId, githubId)) != null
     },
     async getTeam(id: string): Promise<{ id: string; slug: string; name: string; hidden: boolean; icon?: TeamIcon } | null> {
-      const row = (await selectTeamStmt.get(id)) as TeamRow | undefined
+      const row = (await stmts.selectTeamStmt.get(id)) as TeamRow | undefined
       return row == null ? null : { id: row.id, slug: row.slug, name: row.name, hidden: row.hidden === 1, ...teamIcon(row) }
     },
     async listUserOptions(): Promise<UserOption[]> {
-      return ((await selectUserOptionsStmt.all()) as UserOption[]).map((u) => ({ id: u.id, login: u.login, name: u.name, role: u.role }))
+      return ((await stmts.selectUserOptionsStmt.all()) as UserOption[]).map(row => ({ ...row }))
     },
     async listRepoScopesForUser(userId: string): Promise<{ repoId: number; path: string | null }[]> {
-      return (await selectUserRepoScopesStmt.all(userId)) as { repoId: number; path: string | null }[]
+      return (await stmts.selectUserRepoScopesStmt.all(userId)) as { repoId: number; path: string | null }[]
     },
     async listTeamsForUser(userId: string): Promise<UserTeam[]> {
-      return userTeams(await selectTeamsForUserStmt.all(userId) as UserTeamRows['teams'], await stmts.selectUserTeamScopesStmt.all(userId) as UserTeamRows['scopes'],
-        await linkRevision(db), await selectUserTeamReportsStmt.all(userId) as UserTeamRows['reports'], await selectUserTeamBundlesStmt.all(userId) as UserTeamRows['bundles'])
+      return userTeams(await stmts.selectTeamsForUserStmt.all(userId) as UserTeamRows['teams'], await stmts.selectUserTeamScopesStmt.all(userId) as UserTeamRows['scopes'],
+        await linkRevision(db), await stmts.selectUserTeamReportsStmt.all(userId) as UserTeamRows['reports'], await stmts.selectUserTeamBundlesStmt.all(userId) as UserTeamRows['bundles'])
     },
     async getFeedState(sessionId: string, now: number) {
       const row = await db.prepare(`SELECT u.id, u.role, r.catalog, r.annotations FROM managed_session s
@@ -1680,7 +1489,7 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
       return { user: { id: row.id, role: row.role }, catalog: row.catalog, teams, revision: teamCatalogRevision(teams), progress: row.progress ?? null }
     },
     async userCanReadReport(userId: string, reportId: string): Promise<boolean> {
-      return (await selectReportReadableStmt.get(reportId, userId)) != null
+      return (await stmts.selectReportReadableStmt.get(reportId, userId)) != null
     },
     async getReportView(userId: string, reportId: string) {
       const row = await stmts.selectReportViewStmt.get(userId, reportId) as { uploadedBy: string | null; visible: number; readable: unknown } | undefined
@@ -1690,13 +1499,13 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
       return (await stmts.selectBundleSecurityStmt.get(bundleId, userId, teamId, teamId)) != null
     },
     async reportPermissionsFor(userId: string, reportId: string): Promise<TeamUserPermissions> {
-      const row = (await selectReportPermsStmt.get(userId, reportId)) as { dependencies: number | null; security: number | null } | undefined
+      const row = (await stmts.selectReportPermsStmt.get(userId, reportId)) as { dependencies: number | null; security: number | null } | undefined
       return { dependencies: row?.dependencies === 1, security: row?.security === 1 }
     },
     async listTeams(): Promise<AdminTeam[]> {
-      const teams = (await selectTeamsStmt.all()) as TeamRow[]
-      const reposByTeam = Map.groupBy((await selectTeamReposStmt.all()) as TeamRepoRow[], r => r.teamId)
-      const membersByTeam = Map.groupBy((await selectTeamMembersStmt.all()) as TeamMemberRow[], m => m.teamId)
+      const teams = (await stmts.selectTeamsStmt.all()) as TeamRow[]
+      const reposByTeam = Map.groupBy((await stmts.selectTeamReposStmt.all()) as TeamRepoRow[], r => r.teamId)
+      const membersByTeam = Map.groupBy((await stmts.selectTeamMembersStmt.all()) as TeamMemberRow[], m => m.teamId)
       return teams.map((t) => ({
         id: t.id, slug: t.slug, name: t.name,
         hidden: t.hidden === 1,
@@ -1709,18 +1518,18 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
     async setTeamRepo(teamId: string, repoId: number, path: string | null): Promise<void> {
       // A whole-repository grant supersedes all its path grants atomically.
       // Adding a redundant path to an existing whole-repo grant is a no-op.
-      if (path == null || path === '') await deleteTeamRepoStmt.run(teamId, repoId)
-      await upsertTeamRepoStmt.run(teamId, repoId, path ?? '', teamId, repoId)
+      if (path == null || path === '') await stmts.deleteTeamRepoStmt.run(teamId, repoId)
+      await stmts.upsertTeamRepoStmt.run(teamId, repoId, path ?? '', teamId, repoId)
     },
     async removeTeamRepo(teamId: string, repoId: number, path?: string | null): Promise<boolean> {
-      const result = path === undefined ? (await deleteTeamRepoStmt.run(teamId, repoId)) : (await deleteTeamRepoPathStmt.run(teamId, repoId, path ?? ''))
+      const result = path === undefined ? (await stmts.deleteTeamRepoStmt.run(teamId, repoId)) : (await stmts.deleteTeamRepoPathStmt.run(teamId, repoId, path ?? ''))
       return anyChanged(result)
     },
     async setTeamMember(teamId: string, userId: string, perms: TeamUserPermissions): Promise<void> {
-      await upsertTeamMemberStmt.run(teamId, userId, perms.dependencies ? 1 : 0, perms.security ? 1 : 0)
+      await stmts.upsertTeamMemberStmt.run(teamId, userId, perms.dependencies ? 1 : 0, perms.security ? 1 : 0)
     },
     async removeTeamMember(teamId: string, userId: string): Promise<boolean> {
-      return anyChanged(await deleteTeamMemberStmt.run(teamId, userId))
+      return anyChanged(await stmts.deleteTeamMemberStmt.run(teamId, userId))
     },
   }
 }
@@ -1739,11 +1548,6 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
   const stmts = prepareStatements(db)
   const reports = reportMethods(stmts, db, key)
   const triage = triageMethods(stmts, options.triageHistoryLimit ?? 0, db)
-  const {
-    upsertUserStmt, selectLinkedStmt, selectUserIdStmt, promoteInitialAdminStmt, selectGithubIdStmt, insertSessionStmt, selectOwnSessionStmt, selectUsersStmt,
-    selectUserStmt, touchOwnSessionStmt, touchUserSeenStmt, updateRoleStmt, updateTokensStmt, ensureUploadKeyStmt, deleteSessionStmt, deleteExpiredStmt,
-    selectViewSessionStmt, deleteOtherViewsStmt, insertViewSessionStmt, deleteDemotedViewsStmt,
-  } = stmts
 
   // Claimed at every automatic reap: prepared once.
   const claimLeaseStmt = db.prepare(`INSERT INTO managed_maintenance_lease (id, owner, expires_at) VALUES (?, ?, ?)
@@ -1771,72 +1575,70 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
       await finishLeaseStmt.run(until, owner)
     },
     async upsertUser(user, now, initialAdminGithubId = null) {
-      if (await selectLinkedStmt.get(user.githubUserId)) return null
+      if (await stmts.selectLinkedStmt.get(user.githubUserId)) return null
       // New row → a fresh id; ON CONFLICT(github_user_id) keeps an existing
       // user's id (DO UPDATE leaves it untouched), so re-read to return it.
-      await upsertUserStmt.run(randomUUID(), user.githubUserId, user.login, user.name, user.name, user.avatarUrl, now, now)
-      const row = (await selectUserIdStmt.get(user.githubUserId)) as { id: string; role: Role }
+      await stmts.upsertUserStmt.run(randomUUID(), user.githubUserId, user.login, user.name, user.name, user.avatarUrl, now, now)
+      const row = (await stmts.selectUserIdStmt.get(user.githubUserId)) as { id: string; role: Role }
       // Avoid the population check unless this login matches the configured
       // identity and still needs approval. NOT EXISTS stops at any other user.
-      if (initialAdminGithubId != null && Number.isSafeInteger(initialAdminGithubId) && initialAdminGithubId > 0
-        && user.githubUserId === initialAdminGithubId && row.role === 'none') {
-        await promoteInitialAdminStmt.run(row.id, row.id)
+      if (isId(initialAdminGithubId) && user.githubUserId === initialAdminGithubId && row.role === 'none') {
+        await stmts.promoteInitialAdminStmt.run(row.id, row.id)
       }
       return row.id
     },
     async createSession(session, now) {
-      await insertSessionStmt.run(session.id, session.userId, session.csrfToken, now, session.expiresAt)
-      await touchUserSeenStmt.run(now, session.userId, now)
+      await stmts.insertSessionStmt.run(session.id, session.userId, session.csrfToken, now, session.expiresAt)
+      await stmts.touchUserSeenStmt.run(now, session.userId, now)
     },
     async sessionWithUser(id, now) {
-      const row = (await touchOwnSessionStmt.get(now, now, id, now, id, id, id, id)) as SessionRow | undefined
+      const row = (await stmts.touchOwnSessionStmt.get(now, now, id, now, id, id, id, id)) as SessionRow | undefined
       return row == null ? null : ownSession(row)
     },
     async getSessionWithUser(id, now) {
-      const row = (await selectOwnSessionStmt.get(id, now)) as SessionRow | undefined
+      const row = (await stmts.selectOwnSessionStmt.get(id, now)) as SessionRow | undefined
       return row == null ? null : ownSession(row)
     },
     async createViewSession(view, now) {
-      if (!anyChanged(await insertViewSessionStmt.run(view.id, view.csrfToken, now, view.userId, view.viewerSessionId, now))) return false
-      await deleteOtherViewsStmt.run(view.viewerSessionId, view.id)
+      if (!anyChanged(await stmts.insertViewSessionStmt.run(view.id, view.csrfToken, now, view.userId, view.viewerSessionId, now))) return false
+      await stmts.deleteOtherViewsStmt.run(view.viewerSessionId, view.id)
       return true
     },
     async viewSessionWithUser(id, viewerSessionId, now) {
-      const row = (await selectViewSessionStmt.get(id, viewerSessionId, now, now)) as ViewSessionRow | undefined
+      const row = (await stmts.selectViewSessionStmt.get(id, viewerSessionId, now, now)) as ViewSessionRow | undefined
       if (row == null) return null
-      await touchUserSeenStmt.run(now, row.viewerId, now)
+      await stmts.touchUserSeenStmt.run(now, row.viewerId, now)
       return viewSession(row)
     },
     async getViewSessionWithUser(id, viewerSessionId, now) {
-      const row = (await selectViewSessionStmt.get(id, viewerSessionId, now, now)) as ViewSessionRow | undefined
+      const row = (await stmts.selectViewSessionStmt.get(id, viewerSessionId, now, now)) as ViewSessionRow | undefined
       return row == null ? null : viewSession(row)
     },
     async ensureSessionUploadKey(id, candidate) {
-      const row = (await ensureUploadKeyStmt.get(candidate, id)) as { uploadKey: string } | undefined
+      const row = (await stmts.ensureUploadKeyStmt.get(candidate, id)) as { uploadKey: string } | undefined
       return row?.uploadKey ?? null
     },
     async deleteSession(id) {
-      await deleteSessionStmt.run(id)
+      await stmts.deleteSessionStmt.run(id)
     },
     async deleteExpiredSessions(now) {
-      return Number((await deleteExpiredStmt.run(now)).changes)
+      return Number((await stmts.deleteExpiredStmt.run(now)).changes)
     },
     async listUsers() {
-      const rows = (await selectUsersStmt.all()) as UserRow[]
-      return rows.map((r) => ({ id: r.id, login: r.login, name: r.name, role: r.role, createdAt: r.created, lastSeenAt: r.lastSeen, lastActivityAt: r.lastActivity }))
+      return ((await stmts.selectUsersStmt.all()) as AdminUser[]).map(row => ({ ...row }))
     },
     async getUser(id) {
-      const row = (await selectUserStmt.get(id)) as StoredUser | undefined
-      return row == null ? null : { id: row.id, login: row.login, name: row.name, avatarUrl: row.avatarUrl, role: row.role }
+      const row = (await stmts.selectUserStmt.get(id)) as StoredUser | undefined
+      return row == null ? null : { ...row }
     },
     async setUserRole(id, role) {
-      if (role !== 'admin') await deleteDemotedViewsStmt.run(id)
-      return anyChanged(await updateRoleStmt.run(role, Date.now(), id))
+      if (role !== 'admin') await stmts.deleteDemotedViewsStmt.run(id)
+      return anyChanged(await stmts.updateRoleStmt.run(role, Date.now(), id))
     },
     async setUserTokens(id, tokens) {
       const state = await storageState(db, key)
       const value = state ? encodeStorageTokens(key!, id, tokens.accessToken, tokens.refreshToken) : { access: tokens.accessToken, refresh: tokens.refreshToken }
-      await updateTokensStmt.run(value.access, value.refresh, tokens.expiresAt, state ? 1 : 0, Date.now(), id)
+      await stmts.updateTokensStmt.run(value.access, value.refresh, tokens.expiresAt, state ? 1 : 0, Date.now(), id)
     },
     async getUserTokens(id) {
       // The tokens and the storage encryption state they were kept under, in
@@ -1850,7 +1652,7 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
       return { accessToken: value.access!, refreshToken: value.refresh, expiresAt: read.exp }
     },
     async getUserGithubId(id) {
-      const row = (await selectGithubIdStmt.get(id)) as { githubId: number } | undefined
+      const row = (await stmts.selectGithubIdStmt.get(id)) as { githubId: number } | undefined
       return row?.githubId ?? null
     },
     ...githubMetadataMethods(db),

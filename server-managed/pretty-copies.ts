@@ -1,7 +1,7 @@
 // A public version's pretty-printed copies as Compare keeps them (pretty-print.ts), by its files'
 // paths and bytes, for a delta to read and keep (npm-delta.ts); none for a private version.
 import { prettyExtension } from '../common/pretty-print.js'
-import { encodeBrotli } from './brotli.ts'
+import { encodeJson } from './brotli.ts'
 import type { CacheStorage } from './cache-storage.ts'
 import type { NpmVersionDocument } from './npm-packages.ts'
 import type { PrettyCopy } from './pretty-format.js'
@@ -17,6 +17,6 @@ export function npmCopies(npm: CacheStorage, doc: NpmVersionDocument): KeptCopie
       const copy = await kept(async () => npm.open(await file(path, bytes)))
       return copy && prettyCopy(copy)
     },
-    keep: (path, bytes, copy) => keep(async () => npm.put(await file(path, bytes), await encodeBrotli(Buffer.from(JSON.stringify(copy))))),
+    keep: (path, bytes, copy) => keep(async () => npm.put(await file(path, bytes), await encodeJson(copy))),
   }
 }

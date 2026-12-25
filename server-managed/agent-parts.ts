@@ -3,9 +3,9 @@
 // agentPartAnswer). Pull requests and commits come from what the Pulse keeps too, a whole year of them at once.
 import { type AgentPull, agentBranch } from '../common/managed/agent-tasks.ts'
 import { AGENT_BRANCH_PREFIXES } from './app-agents.ts'
-import { type AuthoredCommits, type CommitPulls, authoredCommits, directCommits, frontier, positionOf, readFrom, searchedPulls, shownPull } from './repository-agents.ts'
+import { type AuthoredCommits, type CommitPulls, authoredCommits, directCommits, frontier, positionOf, pullsReadTo, readFrom, searchedPulls, shownPull, yearUnread } from './repository-agents.ts'
 import type { HistoryCommit } from './repository-history.ts'
-import { type PullList, pullsReadTo, yearUnread } from './repository-pulls.ts'
+import type { PullList } from './repository-pulls.ts'
 
 // None named, an answer holds all of them, a page at a time (repositoryAgents), as clients before these asked.
 export const AGENT_PARTS = ['pulls', 'commits', 'branches', 'issues'] as const

@@ -13,12 +13,10 @@ import { ensureUserAccessToken } from './github-oauth.ts'
 import { GITHUB_API, encodedPath, githubHeaders } from './github-requests.ts'
 import { isId } from './github-values.ts'
 import { TeamReportsError, loadTeamReports, recheckTeam, teamSnapshot } from './team-reports.ts'
+import { StatusError } from './status-error.ts'
 
 export const MAX_ISSUE_BODY_BYTES = 512_000
-export class IssueError extends Error {
-  status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
-}
+export class IssueError extends StatusError {}
 
 type Context = { reportId: string; findingId: string; repository: string }
 export function parseIssueContext(raw: unknown): Context {

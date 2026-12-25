@@ -4,7 +4,7 @@
 import { MAX_TEAM_NPM_SCOPES, normalizeNpmScope } from '../common/managed/npm-packages.js'
 import type { Role } from '../common/managed/roles.ts'
 import { reviewsIn } from './dependency-reviews.ts'
-import { ManagedMutationError, sessionAdmin } from './management.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 import { type ManagedSql, jsonRows } from './sql.ts'
 
 export const TEAM_NPM_SCOPE_SCHEMA = `
@@ -55,7 +55,7 @@ export function teamNpmScopeMethods(db: ManagedSql): TeamNpmScopeStore {
       return result
     },
     async setTeamNpmScopes(sessionId, teamId, input) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       const scopes = parseTeamNpmScopes(input)
       if (!await db.prepare('SELECT id FROM managed_team WHERE id = ?').get(teamId)) return null
       const current = (await db.prepare('SELECT scope FROM managed_team_npm_scope WHERE team_id = ?').all(teamId) as { scope: string }[]).map(row => row.scope)

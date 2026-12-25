@@ -20,11 +20,11 @@ export const withinTeamPath = (path: string) => `(tr.path IS NULL OR tr.path = '
   OR substr(${path}, 1, length(tr.path) + 1) = tr.path || '/')`
 
 // `user` is a placeholder or a column; `row` the alias of a row with repo_id and
-// repo_directory.
-export const inUserTeamScope = (user: string, row: string) => `EXISTS (SELECT 1 FROM managed_team_repo tr
+// repo_directory; `also` further conditions on the scope (tr) or membership (tu).
+export const inUserTeamScope = (user: string, row: string, also = '') => `EXISTS (SELECT 1 FROM managed_team_repo tr
   JOIN managed_team_user tu ON tu.team_id = tr.team_id
   JOIN managed_team t ON t.id = tu.team_id AND t.hidden = 0
-  WHERE tu.user_id = ${user} AND tr.repo_id = ${row}.repo_id AND ${withinTeamPath(`${row}.repo_directory`)})`
+  WHERE tu.user_id = ${user} AND tr.repo_id = ${row}.repo_id AND ${withinTeamPath(`${row}.repo_directory`)}${also})`
 
 // A team's icon (team-icons.ts), added to databases created before it.
 export const TEAM_ICON_COLUMNS = [['icon_github_id', 'INTEGER'], ['icon_login', 'TEXT']] as const

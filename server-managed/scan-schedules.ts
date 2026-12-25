@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { type ScheduleCadence, type ScheduleInput, type ScheduleScan, type ScheduleTarget, lockfileDirectory, nextScheduleRun } from '../common/managed/scan-schedule.ts'
 import { inUserTeamScope, withinTeamPath } from './db-schema.ts'
-import { ManagedMutationError } from './management.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 import type { ManagedSql } from './sql.ts'
 
 // `repo_directory` is kept so targets are checked against grants as a bundle's location is.
@@ -133,13 +133,9 @@ type ScheduleRow = { id: string; name: string; ownerId: string; ownerLogin: stri
 type TargetRow = { scheduleId: string; repoId: number; path: string; fullName: string; readable: number
   state: ScheduleResultState | null; runAt: number | null; at: number | null; commitSha: string | null; error: string | null; scanStatus: string | null }
 
-// Read inside the caller's transaction, so the role can't change mid-write.
 async function sessionManager(db: ManagedSql, sessionId: string): Promise<Manager> {
-  const user = await db.prepare(`SELECT u.id, u.login, u.role FROM managed_session s JOIN managed_user u ON u.id = s.user_id
-    WHERE s.id = ? AND s.expires_at > ?`).get(sessionId, Date.now()) as { id: string; login: string; role: string } | undefined
-  if (!user) throw new ManagedMutationError(401, 'unauthenticated')
-  if (user.role !== 'admin' && user.role !== 'manage') throw new ManagedMutationError(403, 'forbidden')
-  return { id: user.id, login: user.login, admin: user.role === 'admin' }
+  const { id, login, role } = await sessionUser(db, sessionId, 'manage')
+  return { id, login, admin: role === 'admin' }
 }
 
 const SCHEDULE_COLUMNS = `s.id, s.name, s.owner_id AS ownerId, u.login AS ownerLogin, s.enabled, s.cadence, s.only_changed AS onlyChanged, s.scans,

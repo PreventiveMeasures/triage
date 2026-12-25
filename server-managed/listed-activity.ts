@@ -1,10 +1,7 @@
 // The Pulse's period activity (repository-pulse.ts repositoryActivity), counted
 // from the pull requests and issues the repository's tabs keep rather than searched for.
-import { LISTED, type PulseNarrowing, pulseSince } from './repository-pulse.ts'
+import { DAY_MS, LISTED, type PulseNarrowing, WEEK_MS, pulseSince } from './repository-pulse.ts'
 import type { KeptIssue, KeptPull } from './repository-pulls.ts'
-
-const DAY_MS = 24 * 60 * 60_000
-const WEEK_MS = 7 * DAY_MS
 
 // Counted by UTC day, as a search counts them, with the latest LISTED of each listed.
 export function listedActivity(pulls: KeptPull[], issues: KeptIssue[], weeks: number, now: number = Date.now(), narrowing: PulseNarrowing | null = null) {

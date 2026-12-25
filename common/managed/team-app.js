@@ -2,40 +2,17 @@ import { inheritReportMeta, isAppFinding, reportEntries, revalidateKindOf } from
 import { collectDuplicates } from '../../client/linked-findings.js'
 import { dependencyDirectory, isDependencyFile } from '../../client/dependency-paths.js'
 import { hasRevalidateStamp } from '../finding-filters.js'
-import { confirmedDefaultOffered, linkedWorkspaceRows, workspaceApp, workspaceAppMetadata, workspaceAppRows } from '../workspace-app.js'
+import { confirmedDefaultOffered, linkedWorkspaceRows, workspaceApp, workspaceAppMetadata } from '../workspace-app.js'
 import { mergeReportGroups } from '../workspace-groups.js'
 
-// The same classification as local workspaces, of the complete server-filtered
-// published workspace (a team response's reports and `links`), so the sidebar
-// opens a team collapsed to its App findings at once.
-export function managedTeamAppMetadata(workspace, options = {}) {
-  const { reports, duplicatesOf } = viewReports(workspace)
-  return workspaceAppMetadata(reports, duplicatesOf, options)
-}
-
-// Whether copies of one finding disagree on what the revalidation pass said,
-// which takes the App lens off a view of any of the workspace's reports.
-export function managedTeamRevalidationConflicted(workspace) {
-  return mergeReportGroups(viewReports(workspace).reports).conflicts.size > 0
-}
-
-// The IDs of the findings the workspace's basic App view can show, or null.
-export function managedTeamAppRows(workspace) {
-  const { reports, duplicatesOf } = viewReports(workspace)
-  return workspaceAppRows(reports, duplicatesOf)
-}
-
-// What a view of the whole workspace offers beside the App view: whether the
-// revalidation layer can come off (`drop`), whether its detail stop has rows to
-// unfold (`detail`), and whether an upstream lens has ground (`upstream`).
-export function managedTeamLens(workspace) {
-  const { reports } = viewReports(workspace)
-  return lensOf(reports, mergeReportGroups(reports).groups)
-}
-
-// One reading of a team's published workspace for all that is asked of it as
-// its reports are built, each worked out of the same rows; the costlier answers
-// only where asked. `opensAsApp` tells, by index, which reports open as App alone.
+// One reading of a team's complete server-filtered published workspace (its
+// reports and `links`) for all that is asked of it as its reports are built,
+// each worked out of the same rows; the costlier answers only where asked.
+// `app`: the same classification as local workspaces, so the sidebar opens a team
+// collapsed to its App findings at once. `rows`: the IDs of the findings its basic
+// App view can show, or null. `conflicted`: whether copies of one finding disagree
+// on what the revalidation pass said, which takes the App lens off a view of any
+// of its reports. `opensAsApp` tells, by index, which reports open as App alone.
 export function managedTeamView(workspace) {
   const { reports, duplicatesOf, opensAsApp } = viewReports(workspace)
   const { metadata, rows } = workspaceApp(reports, duplicatesOf, { countFindings: true })
@@ -51,6 +28,9 @@ const RULED_OUT = new Set(['refuted', 'unreachable'])
 // Whether a finding is upstream code, as ui/view/format.js stampUpstreamFindings stamps it.
 const isUpstreamIn = directory => f => f.isUpstream === true || f.isApp === false && !('isUpstream' in f) && isDependencyFile(f.file, directory)
 
+// What a view of the whole workspace offers beside the App view: whether the
+// revalidation layer can come off (`drop`), whether its detail stop has rows to
+// unfold (`detail`), and whether an upstream lens has ground (`upstream`).
 function lensOf(reports, groups) {
   const rows = reports.flatMap(report => report.groups.flat())
   const detail = groups.some(group => {

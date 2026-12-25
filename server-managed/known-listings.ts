@@ -4,8 +4,8 @@
 import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
 import type { Client } from '@preventive/upstream/github.js'
 import { databaseOf } from './batched-cache.ts'
-import { type Lru, lru } from './lru.ts'
-import { inTurns } from './queue.ts'
+import { lru } from './lru.ts'
+import { inTurns, perOwner } from './queue.ts'
 import { LISTINGS, type UpstreamCacheStore, upstreamCache } from './upstream-cache.ts'
 
 // Upstream's github.js LISTING_TTL_MS and record VERSION.
@@ -16,7 +16,7 @@ const RECHECKED_MS = 10 * 60_000
 // A repository asked behind an answer isn't again for AGAIN_MS, per database,
 // whatever came of it. A recheck or wait asks its own FIRST_AT_ONCE ahead of those.
 const AGAIN_MS = 10 * 60_000
-const askedAt = new WeakMap<UpstreamCacheStore, Lru<number>>()
+const askedAt = perOwner(() => lru<number>(10_000))
 type Turns = ReturnType<typeof inTurns>
 const behindTurn = inTurns(4)
 const FIRST_AT_ONCE = 8
@@ -75,9 +75,7 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
   const states = new Map<string, ListingState>(), unchecked = new Set<string>()
   const read = new Map<string, Promise<{ listing: unknown; answered: boolean }>>()
   const firstTurn = inTurns(FIRST_AT_ONCE)
-  const database = databaseOf(db)
-  let behindAt = askedAt.get(database)
-  if (!behindAt) askedAt.set(database, behindAt = lru<number>(10_000))
+  const behindAt = askedAt(databaseOf(db))
   // A `recheck` or `wait` asks GitHub first instead, waiting until it aborts at most.
   const by = recheck ?? wait
   const until = by && new Promise<false>(resolve => {

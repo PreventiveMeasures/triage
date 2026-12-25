@@ -1,7 +1,9 @@
+import { isPositiveInteger } from './repository-routes.js'
+
 // A team's Dependencies: its sub-tabs, `/team/<slug>/dependencies[/<tab>]`, and a pull request's
 // versions reviewed together, `/team/<slug>/dependencies/review/<repo id>/<number>` (`pullReview`).
 export const DEPENDENCY_TABS = new Set(['pulls', 'versions', 'branch', 'reviews'])
-const isPullReview = pull => [pull?.repoId, pull?.number].every(id => Number.isSafeInteger(id) && id > 0)
+const isPullReview = pull => [pull?.repoId, pull?.number].every(isPositiveInteger)
 
 export function dependencyFields(route) {
   if (route.view !== 'workspace-dependencies') return {}

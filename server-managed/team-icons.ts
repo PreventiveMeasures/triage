@@ -22,7 +22,7 @@ const GITHUB_REQUESTS_AT_ONCE = 4
 // Owners are read as GitHub tells them now, so renamed or transferred
 // repositories count under their current owner (currentMetadata).
 export async function teamOrganizations(config: ManagedConfig, repos: readonly SelectedRepo[], fetchImpl: typeof fetch): Promise<TeamIconChoices> {
-  const told = await eachOf([...repos], GITHUB_REQUESTS_AT_ONCE, async (repo) => {
+  const told = await eachOf(repos, GITHUB_REQUESTS_AT_ONCE, async (repo) => {
     try {
       const token = await repoAccessToken(config, repo.installationId, fetchImpl)
       const { owner } = await currentMetadata({ ...repo }, url => githubJson(url, token, fetchImpl), undefined)

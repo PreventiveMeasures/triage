@@ -2,8 +2,6 @@
 // unchanged Stasis uploads or sourcemaps compressed once at upload. A
 // .stasis.tgz's are its bundle's JSON, made from it once and cached as Brotli.
 import { Buffer } from 'node:buffer'
-import { brotliDecompress } from 'node:zlib'
-import { promisify } from 'node:util'
 import { bundleEdges } from '@preventive/sourcemap/edges.js'
 import { BUNDLE_METADATA_VERSION, type BundleDetails, createBundleMetadata, createBundleSummary, parseBundleContents, parseBundleMetadata } from '../common/bundle-metadata.js'
 import { bundleReasons, bundleScopes, scopeLabel } from '../common/bundle-reasons.js'
@@ -12,14 +10,14 @@ import { type BundleAdvisoryInventory, bundleAdvisoryInventory } from './bundle-
 import { decodeUtf8 } from '../common/utf8.js'
 import { isStasisTgzName } from '../common/stasis-files.js'
 import { readStasisTgz } from '../common/stasis-tgz.js'
-import { type OpenedBlob, readBytes } from './blob-store.ts'
+import { type OpenedBlob, readBytes, readCachedBytes } from './blob-store.ts'
 import type { BundleStore } from './bundle-store.ts'
-import { encodeBrotli } from './brotli.ts'
+import { decodeBrotli, encodeBrotli, encodeJson } from './brotli.ts'
 import type { ManagedBundle, ManagedDb } from './db.ts'
 import { CacheMissError } from './cache-storage.ts'
-import { SUMMARY_FILENAME, createBundleSummaryCache, readCachedBytes } from './bundle-summary-cache.ts'
+import { SUMMARY_FILENAME, createBundleSummaryCache } from './bundle-summary-cache.ts'
+import { inTurns, sharedRead } from './queue.ts'
 
-const decompress = promisify(brotliDecompress)
 const MAX_DECODED_BYTES = 512 * 1024 * 1024
 export const MAX_PACKAGE_INVENTORY_BYTES = 1024 * 1024
 export type BundleCachePart = 'metadata' | 'contents'
@@ -38,7 +36,7 @@ export async function readSizedBundleDetails(record: BundleCacheRecord, store: B
     const { bundle, size } = await readStasisTgz(bytes, { limit: MAX_DECODED_BYTES })
     return { details: { integrity: record.integrity, kind: record.kind, size: record.byteSize, bundle } as BundleDetails, decodedBytes: size, tgz: true }
   }
-  const decoded = record.kind === 'stasis' || record.kind === 'sourcemap' ? await decompress(bytes, { maxOutputLength: MAX_DECODED_BYTES }) : bytes
+  const decoded = record.kind === 'stasis' || record.kind === 'sourcemap' ? await decodeBrotli(bytes, { maxOutputLength: MAX_DECODED_BYTES }) : bytes
   if (decoded.length > MAX_DECODED_BYTES) throw new Error('Decoded bundle too large')
   return { details: parseBundleContents(decodeUtf8(decoded), { integrity: record.integrity, kind: record.kind, size: record.byteSize }), decodedBytes: decoded.length, tgz: false }
 }
@@ -146,7 +144,7 @@ async function build(record: BundleCacheRecord, storage: BundleCacheStorage, db:
   const { details, tgz } = await storedDetails(record, store)
   readSourcemapEdges(details)
   const metadata = { ...await createBundleMetadata(details), id: record.id, filename: record.filename }
-  const body = await encodeBrotli(Buffer.from(JSON.stringify(metadata)))
+  const body = await encodeJson(metadata)
   if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
   const summary = bundleSummary(details, metadata)
   // Written together, each settled before the row is looked at again: one
@@ -168,42 +166,22 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
   // The database deduplicates by integrity, so each hash has one persistent
   // bundle/cache directory, shared across teams and repeated uploads.
   const summaries = createBundleSummaryCache(storage, async record => bundleSummary((await storedDetails(record, store)).details), id => db.getBundle(id))
-  let queue = Promise.resolve()
-  async function ensure(record: BundleCacheRecord): Promise<void> {
-    const existing = pending.get(record.id)
-    if (existing) return existing
-    const job = (async () => {
-      if (await storage.exists(record.id, filename) && (record.kind !== 'stasis' || await storage.exists(record.id, packagesFilename))) return
-      const work = queue.then(async () => summaries.remember(record, await build(record, storage, db, store)))
-      queue = work.catch(() => {})
-      await work
-    })()
-    pending.set(record.id, job)
-    try { await job } finally { if (pending.get(record.id) === job) pending.delete(record.id) }
-  }
-  // Made once at a time where not cached yet.
-  async function openContents(record: BundleCacheRecord) {
-    try { return await storage.open(record.id, contentsFilename) }
-    catch (error) { if (!(error instanceof CacheMissError)) throw error }
-    const key = `${record.id}\0contents`
-    let job = pending.get(key)
-    if (!job) {
-      job = (async () => {
-        const body = await encodeContents((await storedDetails(record, store)).details)
-        if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
-        await storage.put(record.id, contentsFilename, body)
-        await reconcile(record, storage, db)
-      })()
-      pending.set(key, job)
-      job.finally(() => { if (pending.get(key) === job) pending.delete(key) }).catch(() => {})
-    }
-    await job
-    return storage.open(record.id, contentsFilename)
-  }
-  async function openCached(record: BundleCacheRecord, file: string) {
+  const inTurn = inTurns(1)
+  const ensure = (record: BundleCacheRecord) => sharedRead(pending, record.id, async () => {
+    if (await storage.exists(record.id, filename) && (record.kind !== 'stasis' || await storage.exists(record.id, packagesFilename))) return
+    await inTurn(async () => summaries.remember(record, await build(record, storage, db, store)))
+  })
+  const makeContents = (record: BundleCacheRecord) => sharedRead(pending, `${record.id}\0contents`, async () => {
+    const body = await encodeContents((await storedDetails(record, store)).details)
+    if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
+    await storage.put(record.id, contentsFilename, body)
+    await reconcile(record, storage, db)
+  })
+  // A file as cached, made first (by `make`) where it isn't yet.
+  async function openCached(record: BundleCacheRecord, file: string, make = ensure) {
     try { return await storage.open(record.id, file) }
     catch (error) { if (!(error instanceof CacheMissError)) throw error }
-    await ensure(record)
+    await make(record)
     return storage.open(record.id, file)
   }
   return {
@@ -214,7 +192,7 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     async open(record: ManagedBundle, part: BundleCachePart) {
       if (part === 'contents') {
         if (record.kind !== 'stasis' && record.kind !== 'sourcemap') throw new Error('Unsupported bundle')
-        if (record.kind === 'stasis' && isStasisTgzName(record.filename)) return openContents(record)
+        if (record.kind === 'stasis' && isStasisTgzName(record.filename)) return openCached(record, contentsFilename, makeContents)
         const stored = await store.open(record.id, record.kind)
         if (!stored) throw new Error('Bundle bytes unavailable')
         return stored
@@ -224,15 +202,13 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     // As the metadata keeps them, for derivatives reading the bundle itself
     // (report previews).
     async sourcemapEdges(record: ManagedBundle): Promise<BundleDetails['edges']> {
-      const decoded = await decompress(await readBytes(await openCached(record, filename)), { maxOutputLength: MAX_DECODED_BYTES })
+      const decoded = await decodeBrotli(await readBytes(await openCached(record, filename)), { maxOutputLength: MAX_DECODED_BYTES })
       return parseBundleMetadata(JSON.parse(decodeUtf8(decoded)), record.integrity).edges
     },
     // The whole bundle's, one `reason`'s, or one `entry` point's: undefined for one it has none of.
     async advisoryInventory(record: ManagedBundle, reason = '', entry = ''): Promise<BundleAdvisoryInventory | null | undefined> {
       if (record.kind !== 'stasis') return { packages: [], skipped: [] }
-      const cached = await openCached(record, packagesFilename)
-      if (cached.size != null && cached.size > MAX_PACKAGE_INVENTORY_BYTES) { cached.stream.destroy(); return null }
-      const bytes = await readCachedBytes(cached, MAX_PACKAGE_INVENTORY_BYTES)
+      const bytes = await readCachedBytes(await openCached(record, packagesFilename), MAX_PACKAGE_INVENTORY_BYTES)
       if (!bytes) return null
       const inventory = JSON.parse(decodeUtf8(bytes))
       if (inventory === null || (entry && !inventory.entries)) return null

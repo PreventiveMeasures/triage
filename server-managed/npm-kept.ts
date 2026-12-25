@@ -2,10 +2,11 @@
 // so none asks again on every read, after a restart or on another instance. Each store prunes its own
 // expired rows as it writes (pruneKept). An optimization: a failure reads as a miss, and writes nothing.
 import { createHash } from 'node:crypto'
+import { isObject } from '../common/managed/finding-values.js'
 import { databaseOf } from './batched-cache.ts'
-import { plainObject } from './npm-manifest.ts'
 import { type NpmPublishTimeStore, type NpmVersionStore, VERSION_KEPT_MS } from './npm-packages.ts'
 import type { KeptPatch } from './npm-patch.ts'
+import { perOwner } from './queue.ts'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 
 // A value kept by key, as JSON, `at` when it was.
@@ -23,7 +24,7 @@ export interface KeptStore<T> {
 
 // When each database last had the rows under each prefix removed.
 const PRUNE_EVERY_MS = 60 * 60_000
-const pruned = new WeakMap<UpstreamCacheStore, Map<string, number>>()
+const pruned = perOwner(() => new Map<string, number>())
 // Who sees each database's prunes through (its app, which waits for them before closing it, and on
 // serverless keeps its invocation alive till they settle), as a write doesn't wait for one.
 const pruneOwners = new WeakMap<UpstreamCacheStore, (prune: Promise<unknown>) => void>()
@@ -34,7 +35,7 @@ export function ownKeptPrunes(db: UpstreamCacheStore, own: (prune: Promise<unkno
 // Removes the rows under `prefix` kept `keptMs` before `at`, at most once an hour a database, each
 // run handed to the database's owner. A failure is `warn`ed of, and removes nothing.
 export function pruneKept(db: UpstreamCacheStore, prefix: string, keptMs: number, at: number, warn: (error: unknown) => void): Promise<void> {
-  const database = databaseOf(db), times = pruned.get(database) ?? pruned.set(database, new Map()).get(database)!
+  const database = databaseOf(db), times = pruned(database)
   if (at - (times.get(prefix) ?? -Infinity) < PRUNE_EVERY_MS) return Promise.resolve()
   times.set(prefix, at)
   const prune = (async () => { try { await db.deleteUpstreamCacheEntries(prefix, at - keptMs) } catch (error) { warn(error) } })()
@@ -51,7 +52,7 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
   const keyOf = (key: string) => `${type}/${createHash('sha256').update(key).digest('hex')}`
   const valueOf = (row: string | null | undefined) => {
     const kept: unknown = JSON.parse(row ?? 'null')
-    return plainObject(kept) && typeof kept['at'] === 'number' && 'value' in kept ? { at: kept['at'], value: kept['value'] as T } : null
+    return isObject(kept) && typeof kept['at'] === 'number' && 'value' in kept ? { at: kept['at'], value: kept['value'] as T } : null
   }
   // Those of `keys` kept among `rows`, by key.
   const found = (keys: string[], rows: Map<string, string>) =>
@@ -83,16 +84,47 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
   }
 }
 
+// What is kept by key, one read at a time, or as many as are asked in one read of the database.
+export interface KeptBy<T> { read(key: string): Promise<T | null>; write(key: string, value: T): Promise<void> }
+export interface KeptEach<T> { read(keys: string[]): Promise<Map<string, T>>; write(key: string, value: T): Promise<void> }
+
+// What `store` keeps by keys starting with `prefix`, each named without it. One of a shape
+// `valid` refuses, as another version may have kept, reads as none.
+export function keptUnder<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean) {
+  const keyOf = (key: string) => `${prefix}${key}`
+  const told = (keys: string[], kept: Map<string, { value: T }>) => new Map(keys.flatMap(key => {
+    const hit = kept.get(keyOf(key))
+    return hit && valid(hit.value) ? [[key, hit.value] as const] : []
+  }))
+  return {
+    read: async (key: string) => {
+      const hit = await store.read(keyOf(key))
+      return hit && valid(hit.value) ? hit.value : null
+    },
+    readMany: async (keys: string[]) => told(keys, await store.readMany(keys.map(keyOf))),
+    readFirst: async (first: string[], then: string[]) => {
+      const kept = await store.readFirst(first.map(keyOf), then.map(keyOf))
+      return { first: kept.first, found: told(kept.first ? first : then, kept.found) }
+    },
+    write: (key: string, value: T) => store.write(keyOf(key), value, Date.now()),
+  }
+}
+// The same, for a reader of many at a time.
+export function keptEach<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean): KeptEach<T> {
+  const { readMany: read, write } = keptUnder(store, prefix, valid)
+  return { read, write }
+}
+
 export function npmVersionStore(db: UpstreamCacheStore, debug = false): NpmVersionStore {
   const kept = keptStore<Record<string, unknown>>(db, 'npm/version-documents', VERSION_KEPT_MS, debug)
   return {
     async read(name, version) {
       const hit = await kept.read(`${name}@${version}`)
-      return hit && plainObject(hit.value) ? { at: hit.at, json: hit.value } : null
+      return hit && isObject(hit.value) ? { at: hit.at, json: hit.value } : null
     },
     async readMany(versions) {
       const hits = await kept.readMany(versions.map(({ name, version }) => `${name}@${version}`))
-      return new Map([...hits].flatMap(([key, hit]) => plainObject(hit.value) ? [[key, { at: hit.at, json: hit.value }] as const] : []))
+      return new Map([...hits].flatMap(([key, hit]) => isObject(hit.value) ? [[key, { at: hit.at, json: hit.value }] as const] : []))
     },
     write: (name, version, json) => kept.write(`${name}@${version}`, json, Date.now()),
   }
@@ -121,8 +153,8 @@ export const riskLineStore = <T>(db: UpstreamCacheStore, keptMs: number, debug =
 // files by commit, and others' actions they name, resolved (public repositories alone).
 export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'config-lockfiles' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository-risk/${type}`, keptMs, debug)
-// What the code viewer read of a repository (http.ts readWholeRepository), by
-// its id and what was asked, each kept REPOSITORY_READ_KEPT_MS.
+// What the code viewer read of a repository (http.ts keptAnswer), by its id
+// and what was asked, each kept REPOSITORY_READ_KEPT_MS.
 export const REPOSITORY_READ_KEPT_MS = 24 * 60 * 60_000
 export const repositoryReadStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
   keptStore<object>(db, 'repository/reads', REPOSITORY_READ_KEPT_MS, debug)

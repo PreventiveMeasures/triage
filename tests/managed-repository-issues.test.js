@@ -313,7 +313,8 @@ test('a page none kept asked for by several readers at once is read once, with t
   let held = Promise.withResolvers()
   const asked = github(t, () => held.promise.then(() => page([{ number: 2, title: 'Shared', state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null,
     author: null, comments: { totalCount: 0 }, labels: labels() }])))
-  const request = await fixture(t)
+  const tracked = []
+  const request = await fixture(t, { tracked })
   const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: 'other' }), request({ repoId: '1', kind: 'pulls' })])
   while (asked.length < 2) await setImmediate()
   for (let turn = 0; turn < 50; turn++) await setImmediate()
@@ -326,7 +327,8 @@ test('a page none kept asked for by several readers at once is read once, with t
   held.resolve()
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 60 * 60_000 })
   await request({ repoId: '1', kind: 'issues' })
-  assert.equal(asked.length, 3, 'a day on, read again')
+  await Promise.all(tracked)
+  assert.equal(asked.length, 4, 'a day on, its stamp and the page asked again behind it')
 })
 
 test('an item is one issue or pull request as its popup shows it: as its tile, with its description\'s Markdown and what it closes or what closes it', async t => {

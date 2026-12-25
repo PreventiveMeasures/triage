@@ -3,17 +3,16 @@
 // a nonpublic repository's App reads pull requests only with their own permission.
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
 import { GithubApiError } from './github-errors.ts'
-import { type GraphqlError, githubGraphql } from './github-graphql.ts'
-import { SHA, count, nameOf, timeOf } from './github-values.ts'
+import { type GraphqlError, repositoryGraphql } from './github-graphql.ts'
+import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
 import { pullRefs, touchesLockfile } from './pull-dependencies.ts'
 import { ITEM_THREADS, type ReviewNode, TILE_THREADS, pullReviews, reviewFields, reviewsRefused } from './pull-reviews.ts'
-import { type Connection, nextCursor } from './repository-history.ts'
+import { type Connection, nextCursor, shorter } from './repository-history.ts'
 
 const ISSUES_PAGE = 50
 // What a kept page or item was read as: kept ones read before differ.
 export const ISSUES_READ_VERSION = 4
 const MAX_LABELS = 20
-const MAX_TITLE = 1000
 const COLOR = /^[a-f\d]{6}$/iu
 // GitHub's opaque page cursor (base64 or base64url now), passed back to GitHub
 // alone: any printable one, none with spaces or control characters.
@@ -55,7 +54,7 @@ type Node = ReviewNode & { number?: unknown; title?: unknown; createdAt?: unknow
   isDraft?: unknown; reviewDecision?: unknown; additions?: unknown; deletions?: unknown; headRefName?: unknown; baseRefName?: unknown; baseRefOid?: unknown; isCrossRepository?: unknown
   commits?: { nodes?: { commit?: { statusCheckRollup?: { state?: unknown } | null } | null }[] }
   files?: { totalCount?: unknown; nodes?: ({ path?: unknown } | null)[] } | null }
-type Page = { repository?: { open?: { totalCount?: unknown }; closed?: { totalCount?: unknown }; page?: Connection<Node>; defaultBranchRef?: { name?: unknown } | null } | null }
+type Page = { open?: { totalCount?: unknown }; closed?: { totalCount?: unknown }; page?: Connection<Node>; defaultBranchRef?: { name?: unknown } | null }
 
 const REVIEWS: Record<string, string> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' }
 const CHECKS: Record<string, string> = { SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' }
@@ -64,9 +63,9 @@ export const ISSUE_REASONS: Record<string, IssueReason> = { COMPLETED: 'complete
 
 // Null for one GitHub names no number for.
 export function itemOf(node: { number?: unknown; title?: unknown; author?: GraphAccount } | null) {
-  if (!node || !Number.isSafeInteger(node.number) || (node.number as number) <= 0) return null
+  if (!node || !isId(node.number)) return null
   const author = actorOf(node.author)
-  return { number: node.number as number, title: nameOf(node.title, MAX_TITLE) ?? '', author: author.login, authorId: author.id }
+  return { number: node.number, title: titleOf(node.title), author: author.login, authorId: author.id }
 }
 export const issueState = (state: unknown, reason: unknown) => ({ state: state === 'OPEN' ? 'open' : 'closed', reason: ISSUE_REASONS[String(reason)] ?? null })
 export const pullState = (state: unknown, draft: unknown) => ({ state: state === 'MERGED' ? 'merged' : state === 'OPEN' ? 'open' : 'closed', draft: draft === true })
@@ -130,9 +129,7 @@ const linked = (kind: IssuesKind, nodes: Linked[] | undefined) => (nodes ?? []).
 })
 
 export async function repositoryItem(fullName: string, token: string, number: number, fetchImpl: typeof fetch = globalThis.fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(ITEM_QUERY, { owner, name, number }, token, fetchImpl, partRefused) as { repository?: { item?: ItemNode | null } | null }
-  const node = data?.repository?.item
+  const node = (await repositoryGraphql<{ item?: ItemNode | null }>(fullName, ITEM_QUERY, { number }, token, fetchImpl, partRefused))?.item
   const kind: IssuesKind | null = node?.__typename === 'Issue' ? 'issues' : node?.__typename === 'PullRequest' ? 'pulls' : null
   const tile = kind && node ? item(kind, { ...node, state: kind === 'issues' ? node.issueState : node.pullState }) : null
   if (!kind || !node || !tile) throw new GithubApiError(404, 'github-not-found')
@@ -151,7 +148,7 @@ export async function repositoryItem(fullName: string, token: string, number: nu
 // An open pull request's base and head commits (REST's `base.sha`, `head.sha`)
 // with their branches, the head's only where it is no fork's; none where either isn't a commit id.
 const commitsOf = (number: number, { baseRefOid: base, headRefOid: head, baseRefName, headRefName, isCrossRepository }: Node) =>
-  typeof base === 'string' && SHA.test(base) && typeof head === 'string' && SHA.test(head)
+  isSha(base) && isSha(head)
     ? [{ number, base, head, ...pullRefs(baseRefName, isCrossRepository === false ? headRefName : undefined, isCrossRepository) }] : []
 
 // The label the pull requests changing a repository's dependencies carry,
@@ -163,18 +160,15 @@ const labelRefused = (error: GraphqlError) => error?.type === 'FORBIDDEN' && Arr
 
 // The label as the repository spells it; null where it has none or GitHub refuses.
 export async function repositoryLabel(fullName: string, token: string, label: string, fetchImpl: typeof fetch = globalThis.fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(LABEL_QUERY, { owner, name, label }, token, fetchImpl, labelRefused) as { repository?: { label?: { name?: unknown } | null } | null }
-  const named = data?.repository?.label?.name
+  const repository = await repositoryGraphql<{ label?: { name?: unknown } | null }>(fullName, LABEL_QUERY, { label }, token, fetchImpl, labelRefused)
+  const named = repository?.label?.name
   return { label: typeof named === 'string' && named !== '' ? named : null }
 }
 
 // Open pull requests' `commits` are never told to the code viewer (http.ts
 // handleRepositoryIssues).
 export async function repositoryIssues(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, fetchImpl: typeof fetch = globalThis.fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(pageQuery(kind, state), { owner, name, after }, token, fetchImpl, partRefused) as Page
-  const repository = data?.repository
+  const repository = await repositoryGraphql<Page>(fullName, pageQuery(kind, state), { after }, token, fetchImpl, partRefused)
   if (!repository) throw new GithubApiError(404, 'github-not-found')
   const next = pageCursor(repository.page?.pageInfo)
   const open = kind === 'pulls' && state === 'open'
@@ -210,25 +204,16 @@ export const OPEN_PULLS_SIZES = [ISSUES_PAGE, 20, 5]
 // GitHub not answering a query in its time: its gateway's 502 or 504, the
 // timeout it tells of itself, or ours of it. Fewer asked for may be answered.
 const SLOW = new Set(['github-status-502', 'github-status-504', 'github-timeout', 'github-unreachable'])
-const tooSlow = (err: unknown) => err instanceof GithubApiError && SLOW.has(err.message)
 
 // Asks `size`, then each smaller of OPEN_PULLS_SIZES while GitHub is too slow;
 // the `size` answered is told so the pages after it ask no more.
-export async function repositoryOpenPulls(fullName: string, token: string, after: string | null, label: string | null, size: number = ISSUES_PAGE,
+export function repositoryOpenPulls(fullName: string, token: string, after: string | null, label: string | null, size: number = ISSUES_PAGE,
   fetchImpl: typeof fetch = globalThis.fetch) {
   const fitting = OPEN_PULLS_SIZES.filter(one => one <= size)
-  const sizes = fitting.length > 0 ? fitting : OPEN_PULLS_SIZES.slice(-1)
-  for (const first of sizes.slice(0, -1)) {
-    try { return await openPullsPage(fullName, token, after, label, first, fetchImpl) } catch (err) {
-      if (!tooSlow(err)) throw err
-    }
-  }
-  return openPullsPage(fullName, token, after, label, sizes.at(-1)!, fetchImpl)
+  return shorter(first => openPullsPage(fullName, token, after, label, first, fetchImpl), fitting.length > 0 ? fitting : OPEN_PULLS_SIZES.slice(-1), SLOW)
 }
 async function openPullsPage(fullName: string, token: string, after: string | null, label: string | null, first: number, fetchImpl: typeof fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(openPullsQuery(label !== null), { owner, name, first, after, ...label === null ? {} : { labels: [label] } }, token, fetchImpl, checksRefused) as Page
-  const repository = data?.repository
+  const repository = await repositoryGraphql<Page>(fullName, openPullsQuery(label !== null), { first, after, ...label === null ? {} : { labels: [label] } }, token, fetchImpl, checksRefused)
   if (!repository) throw new GithubApiError(404, 'github-not-found')
   const next = pageCursor(repository.page?.pageInfo)
   const pulls = (repository.page?.nodes ?? []).flatMap(node => {

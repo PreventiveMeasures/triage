@@ -21,7 +21,7 @@ import { TEAM_PROGRESS_SCHEMA } from './team-progress-store.ts'
 import { SCAN_SCHEDULE_RESULT_SCHEMA, SCAN_SCHEDULE_SCHEMA } from './scan-schedules.ts'
 import { managedTableRenames } from './db-table-names.ts'
 import { type ManagedDb, type ManagedDbOptions, createManagedMethods } from './db-methods.ts'
-import { createSqliteDriver, scopeManagedMethods, sqliteTransaction } from './sql.ts'
+import { createSqliteDriver, ensureColumn, scopeManagedMethods, sqliteTransaction } from './sql.ts'
 export type * from './db-methods.ts'
 
 function migrateManagedTableNames(db: DatabaseSync): void {
@@ -50,15 +50,6 @@ function migrateTeamRepoPaths(db: DatabaseSync): void {
     DROP TABLE managed_team_repo;
     ALTER TABLE managed_team_repo_paths RENAME TO managed_team_repo;
     CREATE INDEX team_repo_repo_idx ON managed_team_repo(repo_id);`))
-}
-
-// Add `column` to `table` if it's missing (a lightweight migration for DBs that
-// predate the column; `table`/`column` are code constants, never user input).
-function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): boolean {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
-  if (cols.some((c) => c.name === column)) return false
-  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
-  return true
 }
 
 export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}): ManagedDb {

@@ -7,12 +7,17 @@ import { rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ArchiveError, type Entry, unpack } from '@preventive/archive/tar.js'
 import { isExactVersion } from '@preventive/upstream/semver.js'
+import { isObject } from '../common/managed/finding-values.js'
 import { isNpmPackageName, isNpmPackageSpec, npmPackageScope } from '../common/managed/npm-packages.js'
 import { npmTokenFor } from '../common/npm-token.js'
 import { NPM_SYMLINKS_ABOVE, npmTarLayout } from '../risk/index.js'
 import type { Role } from '../common/managed/roles.ts'
-import { npmManifest, npmVersionFields, plainObject, stringRecord } from './npm-manifest.ts'
+import { npmManifest, npmVersionFields, stringRecord } from './npm-manifest.ts'
+import { lru } from './lru.ts'
+import { untilAborted } from './queue.ts'
 import { keepJson, readKeptJson, upstreamCachePath } from './upstream-cache.ts'
+import { StatusError } from './status-error.ts'
+import { byCodeUnit } from './repo-path.ts'
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 const VERSION_DOCUMENT_BYTES = 8 * 1024 * 1024
@@ -33,10 +38,7 @@ export const MAX_NPM_TAR_ENTRIES = 2 * MAX_NPM_PACKAGE_FILES
 // six times (a control character becomes `\u0001`), so it is counted before
 // anything is serialized.
 export const MAX_NPM_JSON_LENGTH = 96 * 1024 * 1024
-export class NpmPackageError extends Error {
-  status: number
-  constructor(status: number, code: string) { super(code); this.status = status }
-}
+export class NpmPackageError extends StatusError {}
 
 // Who reads, as the session has it now: the role, and the scopes of the
 // visible teams they are a member of, where those count (npmScopesCount).
@@ -106,7 +108,7 @@ export async function readLimited(res: Response, limit: number): Promise<Buffer>
 function documentOf(body: Buffer): Record<string, unknown> {
   let json: unknown
   try { json = JSON.parse(body.toString('utf8')) } catch { throw new NpmPackageError(502, 'upstream-invalid') }
-  if (!plainObject(json)) throw new NpmPackageError(502, 'upstream-invalid')
+  if (!isObject(json)) throw new NpmPackageError(502, 'upstream-invalid')
   return json
 }
 
@@ -154,8 +156,8 @@ async function publicWholeDocument(name: string, url: string, { limit, signal, e
 type Answer = Tagged | 'unchanged' | null
 const wholeAsks = new Map<string, { asked: Promise<Answer>; controller: AbortController; readers: number }>()
 
-function sharedWholeDocument(name: string, url: string, { limit, signal, etag }: Omit<DocumentOptions, 'accept'>): Promise<Answer> {
-  if (signal.aborted) return Promise.reject(signal.reason)
+async function sharedWholeDocument(name: string, url: string, { limit, signal, etag }: Omit<DocumentOptions, 'accept'>): Promise<Answer> {
+  signal.throwIfAborted()
   const key = `${url} ${limit} ${etag ?? ''}`
   let ask = wholeAsks.get(key)
   if (!ask) {
@@ -167,28 +169,13 @@ function sharedWholeDocument(name: string, url: string, { limit, signal, etag }:
   }
   const held = ask
   held.readers++
-  return new Promise((answer, fail) => {
-    let left = false
-    const leave = () => {
-      if (left) return false
-      left = true
-      held.readers--
-      signal.removeEventListener('abort', onAbort)
-      return true
+  try { return await untilAborted(held.asked, signal) } finally {
+    held.readers--
+    if (held.readers === 0 && signal.aborted) {
+      if (wholeAsks.get(key) === held) wholeAsks.delete(key)
+      held.controller.abort(signal.reason)
     }
-    const onAbort = () => {
-      if (!leave()) return
-      if (held.readers === 0) {
-        if (wholeAsks.get(key) === held) wholeAsks.delete(key)
-        held.controller.abort(signal.reason)
-      }
-      fail(signal.reason)
-    }
-    const answered = (json: Answer) => { if (leave()) answer(json) }
-    const failed = (err: unknown) => { if (leave()) fail(err) }
-    signal.addEventListener('abort', onAbort, { once: true })
-    held.asked.then(answered, failed)
-  })
+  }
 }
 
 // Asked anonymously first, unless the caller knows npm has none for anyone (`anonymous` false), then
@@ -227,7 +214,7 @@ const count = (value: unknown) => Number.isSafeInteger(value) && (value as numbe
 
 function versionDocument(name: string, json: Record<string, unknown>, isPrivate: boolean): NpmVersionDocument {
   const dist = json['dist']
-  if (json['name'] !== name || typeof json['version'] !== 'string' || !isNpmPackageSpec(json['version']) || !plainObject(dist)
+  if (json['name'] !== name || typeof json['version'] !== 'string' || !isNpmPackageSpec(json['version']) || !isObject(dist)
       || typeof dist['tarball'] !== 'string' || typeof dist['integrity'] !== 'string'
       || (dist['shasum'] !== undefined && typeof dist['shasum'] !== 'string')) throw new NpmPackageError(502, 'upstream-invalid')
   return {
@@ -257,7 +244,7 @@ export function readNpmVersion(name: string, spec: string, privileged: boolean, 
   return withDocumentBudget(VERSION_DOCUMENT_BYTES, async () => {
     const kept = store && isExactVersion(spec) ? await store.read(name, spec) : null
     const keptDist = kept?.json['dist']
-    if (kept && Date.now() - kept.at < VERSION_KEPT_MS && plainObject(keptDist) && typeof keptDist['shasum'] === 'string') {
+    if (kept && Date.now() - kept.at < VERSION_KEPT_MS && isObject(keptDist) && typeof keptDist['shasum'] === 'string') {
       try { return versionDocument(name, kept.json, false) } catch {}
     }
     const found = await readDocument(name, registryUrl(name, spec), privileged, { accept: 'application/json', limit: VERSION_DOCUMENT_BYTES, signal })
@@ -285,7 +272,7 @@ export function readTogether(store: NpmVersionStore, versions: { name: string; v
 // The versions package `name`'s document lists, abbreviated or whole, newest published first; a
 // document of another package, or of no versions, is npm's answer gone wrong.
 export function npmListedVersions(name: string, json: Record<string, unknown>): string[] {
-  if (json['name'] !== name || !plainObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
+  if (json['name'] !== name || !isObject(json['versions'])) throw new NpmPackageError(502, 'upstream-invalid')
   return Object.keys(json['versions']).filter(isNpmPackageSpec).toReversed()
 }
 
@@ -306,7 +293,6 @@ export function readNpmVersions(name: string, privileged: boolean, signal: Abort
     const time = stringRecord(json['time']) ?? {}
     const published = Object.fromEntries(versions.filter(version => isPublishTime(time[version])).map(version => [version, time[version]!]))
     for (const [version, at] of Object.entries(published)) publishTimes.set(`${name}@${version}`, at)
-    while (publishTimes.size > PUBLISH_TIMES) publishTimes.delete(publishTimes.keys().next().value!)
     const listedAt = Object.entries(time).filter(([key, at]) => key !== 'modified' && isPublishTime(at)).map(([, at]) => at)
     const created = listedAt.reduce<string | null>((first, at) => first === null || Date.parse(at) < Date.parse(first) ? at : first, null)
     return { ...listed, times: published, created }
@@ -329,10 +315,10 @@ export async function readNpmPackument(name: string, privileged: boolean, signal
 const isPublishTime = (value: string | undefined) => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
 
 // When each version was published, by `name@version`, as whole documents read with `times` said: it
-// never changes, so it's kept while the server runs, oldest first out past the bound, and answered
+// never changes, so it's kept while the server runs, the least recently read out past the bound, and answered
 // only with the version, once its reader's access is.
 const PUBLISH_TIMES = 100_000
-const publishTimes = new Map<string, string>()
+const publishTimes = lru<string>(PUBLISH_TIMES)
 
 // Where public versions' publish times are kept beyond the instance, as the
 // database keeps them (npm-kept.ts npmPublishTimeStore).
@@ -363,10 +349,6 @@ export interface NpmPackageFile { path: string; bytes: Uint8Array; link?: string
 // The paths of `files` that are executable, as the viewer gets them beside their rows.
 export const npmExecutablePaths = (files: NpmPackageFile[]) => files.flatMap(file => file.executable ? [file.path] : [])
 
-// Paths in the order a package's files are read in (readNpmTar), and
-// Compare's: by their UTF-16 code units, as a plain sort orders them.
-export const pathOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
-
 // How a tar stream is read (readNpmTar): how far its symlinks may climb above
 // it, and the entries, files and bytes it may hold, a package's unless given;
 // and whether two paths one on macOS or Windows conflict (`foldPaths`), as they do unless given.
@@ -384,7 +366,7 @@ export function readNpmTar(tar: Uint8Array, { symlinksAbove = NPM_SYMLINKS_ABOVE
     throw err
   }
   const files = npmTarLayout(entries, { maxFiles, maxBytes, foldPaths }, (code) => { throw new NpmPackageError(code === 'package-too-large' ? 413 : 422, code) })
-  return [...files].map(([path, file]) => ({ path, ...file })).toSorted((a, b) => pathOrder(a.path, b.path))
+  return [...files].map(([path, file]) => ({ path, ...file })).toSorted((a, b) => byCodeUnit(a.path, b.path))
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })

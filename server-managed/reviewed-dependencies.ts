@@ -2,8 +2,10 @@
 // (server.ts): `lookup` says whether a locked dependency is reviewed there;
 // `base`, `parseComments` and `formatDependencyReviews` are optional extras.
 import { isExactVersion } from '@preventive/upstream/semver.js'
+import type { ReviewVerdict } from '../common/dependency-reviews.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
-import { type Lru, lru } from './lru.ts'
+import { lru } from './lru.ts'
+import { eachOf, perOwner } from './queue.ts'
 
 export type ReviewedLockfile = 'npm' | 'pnpm' | 'yarn1'
 // A dependency as a lockfile locks it: its integrity where it has one, Yarn 1's
@@ -17,7 +19,7 @@ export interface ReviewedDependency {
   shasum?: string
   patchHash?: string
 }
-export type ReviewVerdict = 'accept' | 'accept-with-nits' | 'request-changes' | 'reject'
+export type { ReviewVerdict }
 // An open pull request's comment: on the pull request (`comment`), a review's
 // body in any state (`review`), or on a diff line (`review-comment`).
 export interface ReviewComment {
@@ -74,7 +76,7 @@ const KEPT_MS = 60_000
 
 let registered: ReviewedDependencies | null = null
 let assembled = false
-const answers = new WeakMap<object, Lru<{ at: number; value: unknown }>>()
+const answers = perOwner(() => lru<{ at: number; value: unknown }>(100_000))
 
 // Once, before init(): a server already assembled keeps what it was given.
 export function registerReviewedDependencies(reviewed: ReviewedDependencies): void {
@@ -98,22 +100,18 @@ export function assembledReviewedDependencies(): ReviewedDependencies | null {
 // unreviewed and counted `unasked`, or without base) and logged.
 async function askEach<T>(method: (dependency: ReviewedDependency) => Promise<T>, dependencies: Map<string, ReviewedDependency>, what: string): Promise<Map<string, T>> {
   const told = new Map<string, T>()
-  const pending = [...dependencies]
-  const kept = answers.get(method) ?? answers.set(method, lru(100_000)).get(method)!
-  await Promise.all(Array.from({ length: Math.min(ASK_AT_ONCE, pending.length) }, async () => {
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      const [key, dependency] = next
-      const known = kept.get(key)
-      if (known && Date.now() - known.at < KEPT_MS) { told.set(key, known.value as T); continue }
-      try {
-        const value = await method({ ...dependency })
-        kept.set(key, { at: Date.now(), value })
-        told.set(key, value)
-      } catch (error) {
-        console.warn(`reviewed dependencies: failed to ${what}`, `${dependency.name}@${dependency.version}`, error instanceof Error ? error.message : error)
-      }
+  const kept = answers(method)
+  await eachOf([...dependencies], ASK_AT_ONCE, async ([key, dependency]) => {
+    const known = kept.get(key)
+    if (known && Date.now() - known.at < KEPT_MS) { told.set(key, known.value as T); return }
+    try {
+      const value = await method({ ...dependency })
+      kept.set(key, { at: Date.now(), value })
+      told.set(key, value)
+    } catch (error) {
+      console.warn(`reviewed dependencies: failed to ${what}`, `${dependency.name}@${dependency.version}`, error instanceof Error ? error.message : error)
     }
-  }))
+  })
   return told
 }
 

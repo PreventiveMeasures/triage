@@ -1,6 +1,7 @@
 // Agents' sessions and tasks, rebuilt from GitHub: a task is a pull request an
 // agent opened, or a commit it pushed to the default branch without one. Only an
 // artifact's own texts are read for marks, never others' comments on it.
+import { disjointSets } from '../disjoint-sets.ts'
 import { githubAgent } from './github-agents.ts'
 
 // 'claude', 'codex', or an app agent's id.
@@ -129,17 +130,7 @@ type Group = { agents: Set<Agent>; keys: string[] }
 // `session:<id>`, `task:<id>`) by the sessions and tasks they link and the
 // branches pull requests are from, each set with the agents marked on them.
 function artifactGroups({ pulls = [], commits = [], branches = [] }: Artifacts): Group[] {
-  const parent = new Map<string, string>()
-  const find = (key: string): string => {
-    let root = key
-    while (parent.has(root) && parent.get(root) !== root) root = parent.get(root)!
-    parent.set(key, root)
-    return root
-  }
-  const join = (a: string, b: string) => {
-    const [x, y] = [find(a), find(b)]
-    if (x !== y) parent.set(y, x)
-  }
+  const { find, join, keys } = disjointSets<string>()
   const agentsOf = new Map<string, Set<Agent>>()
   const mark = (key: string, agents: Agent[]) => { for (const agent of agents) agentsOf.set(key, new Set([...agentsOf.get(key) ?? [], agent])) }
   const linked = (key: string, signals: AgentSignals) => {
@@ -182,7 +173,7 @@ function artifactGroups({ pulls = [], commits = [], branches = [] }: Artifacts):
   for (const commit of commits) linked(`commit:${commit.oid}`, commit.signals)
 
   const groups = new Map<string, Group>()
-  for (const key of parent.keys()) {
+  for (const key of keys()) {
     const root = find(key)
     const group = groups.get(root) ?? { agents: new Set(), keys: [] }
     group.keys.push(key)

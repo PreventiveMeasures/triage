@@ -1,6 +1,9 @@
 // Shared by the server and the Schedules tab so both validate the same way.
 // Run by server-managed/scan-schedule-runner.ts; see doc/bundles.md#scheduled-scans.
 
+import { isObject } from './finding-values.js'
+import { isRepositoryPath } from './npm-packages.js'
+
 export const SCHEDULE_LOCKFILE = 'stasis.lock.json'
 export const MAX_SCHEDULE_NAME = 100
 export const MAX_SCHEDULE_TARGETS = 100
@@ -13,7 +16,6 @@ export const MAX_SCHEDULE_PROMPT = 4000
 export const SCHEDULE_SCAN_MODES = ['code', 'dependencies', 'agentic'] as const
 export const SCHEDULE_ANALYZERS = ['generic', 'security', 'correctness', 'advanced'] as const
 export const SCAN_REGIME_MODES = ['security', 'generic', 'correctness'] as const
-export type ScheduleScanMode = typeof SCHEDULE_SCAN_MODES[number]
 export type ScheduleAnalyzer = typeof SCHEDULE_ANALYZERS[number]
 export type ScanRegimeMode = typeof SCAN_REGIME_MODES[number]
 
@@ -41,8 +43,6 @@ export interface ScheduleInput {
 export type ScheduleModels = readonly { id: string; efforts: readonly string[] }[]
 export type ScheduleError = 'bad-schedule' | 'bad-name' | 'bad-cadence' | 'bad-targets' | 'bad-scans'
 
-const plainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 const among = <T extends string>(values: readonly T[], value: unknown): value is T => typeof value === 'string' && (values as readonly string[]).includes(value)
 const integerIn = (value: unknown, min: number, max: number): value is number => Number.isInteger(value) && (value as number) >= min && (value as number) <= max
 
@@ -53,13 +53,13 @@ export function lockfileDirectory(path: string): string {
 
 // A lockfile inside node_modules belongs to an installed package, not the repository.
 export function isScheduleLockfile(path: unknown): path is string {
-  if (typeof path !== 'string' || path.length > 1024 || /[\\\p{Cc}]/u.test(path)) return false
+  if (!isRepositoryPath(path)) return false
   const parts = path.split('/')
-  return parts.at(-1) === SCHEDULE_LOCKFILE && parts.every(part => part !== '' && part !== '.' && part !== '..') && !parts.includes('node_modules')
+  return parts.at(-1) === SCHEDULE_LOCKFILE && !parts.includes('node_modules')
 }
 
 export function parseScheduleCadence(value: unknown): ScheduleCadence | null {
-  if (!plainObject(value) || !integerIn(value['hour'], 0, 23)) return null
+  if (!isObject(value) || !integerIn(value['hour'], 0, 23)) return null
   const hour = value['hour']
   if (value['every'] === 'day') return { every: 'day', hour }
   return value['every'] === 'week' && integerIn(value['weekday'], 0, 6) ? { every: 'week', weekday: value['weekday'], hour } : null
@@ -70,7 +70,7 @@ export function parseScheduleTargets(value: unknown): ScheduleTarget[] | null {
   if (!Array.isArray(value) || value.length === 0) return null
   const targets = new Map<string, ScheduleTarget>()
   for (const target of value) {
-    if (!plainObject(target) || !Number.isSafeInteger(target['repoId']) || (target['repoId'] as number) <= 0 || !isScheduleLockfile(target['path'])) return null
+    if (!isObject(target) || !Number.isSafeInteger(target['repoId']) || (target['repoId'] as number) <= 0 || !isScheduleLockfile(target['path'])) return null
     const repoId = target['repoId'] as number
     const path = target['path']
     targets.set(`${repoId}\0${path}`, { repoId, path })
@@ -87,15 +87,15 @@ function scheduleModel(value: Record<string, unknown>, models: ScheduleModels): 
 
 // Repeated Advanced regimes are refused, as Run scan refuses them (duplicateRegimes).
 export function parseScheduleScan(value: unknown, models: ScheduleModels): ScheduleScan | null {
-  if (!plainObject(value) || !among(SCHEDULE_SCAN_MODES, value['mode'])) return null
+  if (!isObject(value) || !among(SCHEDULE_SCAN_MODES, value['mode'])) return null
   const mode = value['mode']
   if (mode === 'code' && value['analyzer'] === 'advanced') {
     const { regimes } = value
-    const appModel = plainObject(value['appModel']) ? scheduleModel(value['appModel'], models) : null
+    const appModel = isObject(value['appModel']) ? scheduleModel(value['appModel'], models) : null
     if (!appModel || !Array.isArray(regimes) || regimes.length === 0 || regimes.length > MAX_SCHEDULE_REGIMES) return null
     const parsed: ScheduleRegime[] = []
     for (const regime of regimes) {
-      const model = plainObject(regime) ? scheduleModel(regime, models) : null
+      const model = isObject(regime) ? scheduleModel(regime, models) : null
       if (!model || !among(SCAN_REGIME_MODES, regime['mode']) || typeof regime['isolate'] !== 'boolean') return null
       parsed.push({ mode: regime['mode'], ...model, isolate: regime['isolate'] })
     }
@@ -133,7 +133,7 @@ export function parseScheduleName(value: unknown): string | null {
 
 // Reports the first wrong part only, in field order.
 export function parseScheduleInput(value: unknown, models: ScheduleModels): { ok: true; schedule: ScheduleInput } | { ok: false; error: ScheduleError } {
-  if (!plainObject(value) || typeof value['enabled'] !== 'boolean' || typeof value['onlyChanged'] !== 'boolean') return { ok: false, error: 'bad-schedule' }
+  if (!isObject(value) || typeof value['enabled'] !== 'boolean' || typeof value['onlyChanged'] !== 'boolean') return { ok: false, error: 'bad-schedule' }
   const name = parseScheduleName(value['name'])
   if (name === null) return { ok: false, error: 'bad-name' }
   const cadence = parseScheduleCadence(value['cadence'])

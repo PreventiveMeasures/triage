@@ -1,5 +1,5 @@
 import { findingTitle, reportEntries, revalidateKindOf } from '@preventive/report'
-import { managedTeamView } from './team-app.js'
+import { entriesKey, isObject } from './finding-values.js'
 import { liteName } from './lite-name.js'
 
 // A finding's detail: what its popup, the views besides the board and an
@@ -15,7 +15,7 @@ const DETAIL = new Set(FINDING_DETAIL_FIELDS)
 // A finding without its detail. One without a title of its own keeps as its
 // description as much of its findingTitle as a card shows.
 function liteFinding(finding) {
-  if (!finding || typeof finding !== 'object' || Array.isArray(finding)) return finding
+  if (!isObject(finding)) return finding
   const lite = Object.fromEntries(Object.entries(finding).filter(([key]) => !DETAIL.has(key)))
   const titled = typeof finding.title === 'string' && finding.title.trim() !== ''
   const title = titled ? '' : findingTitle(finding)
@@ -27,9 +27,9 @@ const isPass = finding => revalidateKindOf(finding) === 'revalidation'
 
 // A report's data, its findings without their detail. With `fold`, an entry
 // holding the revalidation pass's row is sent as the pass's rows alone, as App
-// mode shows it; with `shown` (workspaceAppRows' IDs), those alone are sent.
+// mode shows it; with `shown` (managedTeamView's `rows`), those alone are sent.
 export function liteReportData(data, { fold = false, shown = null } = {}) {
-  const key = Array.isArray(data?.findings) ? 'findings' : Array.isArray(data?.groups) ? 'groups' : null
+  const key = entriesKey(data)
   if (!key) return data
   if (shown) {
     const kept = entry => (Array.isArray(entry) ? entry : [entry]).filter(finding => shown.has(finding?.id))
@@ -45,10 +45,11 @@ export function liteReportData(data, { fold = false, shown = null } = {}) {
 
 const rows = data => (reportEntries(data) ?? []).flat().length
 
-// A team's reports as its board is first sent them: where the App view locks
-// Confirmed, only its rows (`folded: 'app'`); else, where nothing contradicts
-// the revalidation pass, entries folded under their App rows (`folded: 'rows'`).
-export function liteWorkspace(reports, links, view = managedTeamView(Object.assign(reports.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links }))) {
+// A team's reports, and their managedTeamView, as its board is first sent them:
+// where the App view locks Confirmed, only its rows (`folded: 'app'`); else, where
+// nothing contradicts the revalidation pass, entries folded under their App rows
+// (`folded: 'rows'`).
+export function liteWorkspace(reports, view) {
   const shown = view.rows
   const fold = shown !== null || !view.conflicted()
   const lite = reports.map(report => ({ ...report, data: liteReportData(report.data, { fold, shown }) }))

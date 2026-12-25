@@ -6,6 +6,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { BlobStore } from './blob-store.ts'
 import { isBlobId } from './object-storage.ts'
+import { eachOf } from './queue.ts'
 import { maxSealedBytes, openUpload } from '../common/managed/upload-seal.ts'
 
 export const UPLOAD_CHUNK_BYTES = 3 * 1024 * 1024
@@ -32,12 +33,9 @@ export function validUpload(id: string, count: number): boolean {
 // even if the request advertises an enormous count or the limit was lowered.
 export async function deleteUpload(store: BlobStore, session: string, kind: UploadKind, id: string, count: number): Promise<void> {
   if (!validUpload(id, count)) throw new Error('bad-upload')
-  const end = Math.min(count, MAX_UPLOAD_PARTS), errors = []
-  for (let start = 0; start < end; start += 8) {
-    const results = await Promise.allSettled(Array.from({ length: Math.min(8, end - start) },
-      (_, index) => store.delete(partId(session, kind, id, start + index))))
-    for (const result of results) if (result.status === 'rejected') errors.push(result.reason)
-  }
+  const parts = Array.from({ length: Math.min(count, MAX_UPLOAD_PARTS) }, (_, index) => partId(session, kind, id, index))
+  const errors: unknown[] = []
+  await eachOf(parts, 8, part => store.delete(part).catch((err: unknown) => { errors.push(err) }))
   if (errors.length > 0) throw new AggregateError(errors, 'Upload cleanup failed')
 }
 

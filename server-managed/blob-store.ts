@@ -16,10 +16,19 @@ export interface BlobStore {
   delete(id: string): Promise<void>
 }
 
-export async function readBytes(stored: OpenedBlob): Promise<Buffer> {
-  const parts: Buffer[] = []
+// Null past `max` bytes.
+export async function readCachedBytes(stored: OpenedBlob, max: number): Promise<Buffer | null> {
   try {
-    for await (const part of stored.stream) parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part))
+    if (stored.size != null && stored.size > max) return null
+    const parts: Buffer[] = []
+    let size = 0
+    for await (const part of stored.stream) {
+      size += part.length
+      if (size > max) return null
+      parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part))
+    }
     return Buffer.concat(parts)
   } finally { stored.stream.destroy() }
 }
+
+export const readBytes = async (stored: OpenedBlob): Promise<Buffer> => (await readCachedBytes(stored, Infinity))!

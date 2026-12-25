@@ -16,8 +16,7 @@ function viewCookieName(config: ManagedConfig): string {
 
 // The raw view token, or null when the request carries no view.
 export function viewToken(config: ManagedConfig, cookieHeader: string | undefined): string | null {
-  const token = parseCookies(cookieHeader).get(viewCookieName(config))
-  return token || null
+  return parseCookies(cookieHeader).get(viewCookieName(config)) || null
 }
 
 export function clearViewCookie(config: ManagedConfig): string {

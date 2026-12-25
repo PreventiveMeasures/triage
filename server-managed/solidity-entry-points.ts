@@ -1,3 +1,4 @@
+import { alone } from './queue.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 
 const MAX_SUGGESTIONS = 100
@@ -50,8 +51,7 @@ export async function readSolidityEntryPoints(directory: string, listing: unknow
     if (entry.type === 'file' && sourcePath(entry.path) && addSoliditySuggestion(paths, entry.path)) limited = true
   }
   // Both roots' listings asked together, then read in order.
-  const listings = roots.map(root => Promise.resolve().then(() => (sourcePath(`${root.path}/Contract.sol`) ? read(`/git/trees/${root.sha}?recursive=1`) : null)))
-  for (const listed of listings) listed.catch(() => {})
+  const listings = roots.map(root => alone(Promise.resolve().then(() => (sourcePath(`${root.path}/Contract.sol`) ? read(`/git/trees/${root.sha}?recursive=1`) : null))))
   for (const [i, root] of roots.entries()) {
     try {
       const data = await listings[i] as { tree?: unknown; truncated?: unknown } | null

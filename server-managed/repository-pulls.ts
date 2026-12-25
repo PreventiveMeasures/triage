@@ -5,8 +5,8 @@ import { type AgentIssue, type AgentPull, labelAgents } from '../common/managed/
 import { GITHUB_AGENTS, agentOperated } from '../common/managed/github-agents.ts'
 import { AGENT_BRANCH_PREFIXES } from './app-agents.ts'
 import { AGENT_ISSUE_FIELDS, AGENT_PULL_FIELDS, type IssueNode, type PullNode, issue, pull } from './repository-agents.ts'
-import { githubGraphql } from './github-graphql.ts'
-import { SHA, count, timeOf } from './github-values.ts'
+import { repositoryGraphql } from './github-graphql.ts'
+import { count, isSha, timeOf } from './github-values.ts'
 import { type Connection, nextCursor } from './repository-history.ts'
 import { ISSUE_REASONS, type IssueReason } from './repository-issues.ts'
 
@@ -38,12 +38,6 @@ export interface Listed<Row> { rows: Row[]; since: number; through: number | nul
 export type PullList = Listed<KeptPull>
 export type IssueList = Listed<KeptIssue>
 
-// Since when every one updated is read: all of them since the year's
-// start, -∞; none yet, ∞.
-export const pullsReadTo = (list: Pick<Listed<unknown>, 'next' | 'reach'>) => list.next ? list.next.to ?? Number.POSITIVE_INFINITY : list.reach ?? Number.NEGATIVE_INFINITY
-// Whether the year is yet to be read as far back as its start.
-export const yearUnread = (list: Listed<unknown>) => pullsReadTo(list) > list.since
-
 const PULLS_QUERY = `query($owner: String!, $name: String!, $after: String, $first: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -66,7 +60,6 @@ const ISSUES_QUERY = `query($owner: String!, $name: String!, $after: String, $fi
 }`
 type ClosedNode = IssueNode & { stateReason?: unknown; closedAt?: unknown; author?: IssueNode['author'] & { __typename?: unknown } }
 const botOf = (author: { __typename?: unknown } | null | undefined) => author?.__typename === 'Bot' ? { bot: true as const } : {}
-type ListPage<Node> = { repository?: Record<string, Connection<Node> | null> | null }
 
 const agentBranch = (name: unknown) => typeof name === 'string' && AGENT_BRANCH_PREFIXES.some(prefix => name.startsWith(prefix))
 // An agent committing as whoever ran it leaves no mark on its commits: its
@@ -77,7 +70,7 @@ const agentPull = ({ headRefName, labels, author }: MergedNode) => agentBranch(h
 
 function mergedOf(node: MergedNode): Merged | null {
   const [at, sha] = [timeOf(node.mergedAt), node.mergeCommit?.oid]
-  if (at === null || typeof sha !== 'string' || !SHA.test(sha)) return null
+  if (at === null || !isSha(sha)) return null
   const commits = (node.commits?.nodes ?? []).map(item => item?.commit)
   const merging = count(node.mergeCommit?.parents?.totalCount) > 1
   const copied = commits.filter(commit => commit?.changedFilesIfAvailable !== 0)
@@ -86,7 +79,7 @@ function mergedOf(node: MergedNode): Merged | null {
   const subjects = !merging && (copied.length > 1 || more > 0) && copied.length > 0 && copied.every(commit => typeof commit?.messageHeadline === 'string')
     ? copied.map(commit => commit!.messageHeadline as string) : null
   const agent = agentPull(node)
-  const own = agent && merging ? commits.flatMap(commit => typeof commit?.oid === 'string' && SHA.test(commit.oid) ? [commit.oid] : []) : []
+  const own = agent && merging ? commits.flatMap(commit => isSha(commit?.oid) ? [commit.oid] : []) : []
   return { sha, at, agent, ...own.length > 0 ? { own } : {}, ...subjects ? { subjects, ...more > 0 ? { more } : {} } : {} }
 }
 
@@ -117,7 +110,6 @@ export const readIssues = (fullName: string, token: string, since: number, kept:
 // those updated since read first, or, where it kept no cursor, from the newest.
 async function readList<Node extends { updatedAt?: unknown }, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
   fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
-  const [owner, name] = fullName.split('/') as [string, string]
   // On from where it stopped, once those updated since are read (`topped`).
   if (kept?.below !== undefined && !kept.next && kept.through !== null && kept.reach !== undefined && kept.reach > need) {
     const list = topped ? kept : await readList(spec, fullName, token, since, kept, fetchImpl, kept.reach)
@@ -138,7 +130,7 @@ async function readList<Node extends { updatedAt?: unknown }, Row extends { numb
   let { after = null, from = null, read = 0, to = null }: { after?: string | null; from?: number | null; read?: number; to?: number | null } = kept?.next ?? {}
   for (let queries = 0; queries < LIST_QUERIES; queries++) {
     const first = topping && queries === 0 ? TOP_UP_PAGE : LIST_PAGE
-    const page = (await githubGraphql(spec.query, { owner, name, after, first }, token, fetchImpl) as ListPage<Node> | null)?.repository?.[spec.connection]
+    const page = (await repositoryGraphql<Record<string, Connection<Node> | null>>(fullName, spec.query, { after, first }, token, fetchImpl))?.[spec.connection]
     const cursor = nextCursor(page?.pageInfo), end = cursor === null
     let crossed = false
     for (const node of page?.nodes ?? []) {

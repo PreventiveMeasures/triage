@@ -4,6 +4,7 @@
 import { Buffer } from 'node:buffer'
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { ManagedDb } from './db.ts'
+import { perOwner, sharedRead } from './queue.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
 import type { StoredWorkspacePart, TeamWorkspaceStorage } from './team-workspace-storage.ts'
 
@@ -19,13 +20,26 @@ export type WorkspaceBuild = { opening: Promise<WorkspaceOpening>; bodies: Promi
 export type RetainedWorkspace = Partial<Pick<WorkspaceOpening, 'lite' | 'summary'> & WorkspaceBodies>
 
 const VISIBILITY_CACHE_MAX_ITEMS = 250_000
-const VISIBILITY_CACHE_MAX_SNAPSHOTS = 32
+const CACHE_MAX_SNAPSHOTS = 32
 const REPORT_CACHE_BYTES = 64 * 1024 * 1024
-const visibilityCaches = new WeakMap<ManagedDb, Map<string, Visibility>>()
-const workspaceCaches = new WeakMap<ManagedDb, Map<string, RetainedWorkspace>>()
+const visibilityCaches = perOwner(() => new Map<string, Visibility>())
+const workspaceCaches = perOwner(() => new Map<string, RetainedWorkspace>())
 
-export const keptVisibility = (db: ManagedDb, key: string): Visibility | undefined => visibilityCaches.get(db)?.get(key)
-export const keptWorkspace = (db: ManagedDb, key: string): RetainedWorkspace | undefined => workspaceCaches.get(db)?.get(key)
+export const keptVisibility = (db: ManagedDb, key: string): Visibility | undefined => visibilityCaches(db).get(key)
+export const keptWorkspace = (db: ManagedDb, key: string): RetainedWorkspace | undefined => workspaceCaches(db).get(key)
+
+// The oldest go first; one kept again is counted once, and evicts no peer.
+function retain<V>(cache: Map<string, V>, key: string, value: V, weight: (value: V) => number, limit: number): void {
+  cache.delete(key)
+  if (weight(value) > limit) return
+  let total = [...cache.values()].reduce((sum, entry) => sum + weight(entry), weight(value))
+  for (const [oldest, entry] of cache) {
+    if (total <= limit && cache.size < CACHE_MAX_SNAPSHOTS) break
+    cache.delete(oldest)
+    total -= weight(entry)
+  }
+  cache.set(key, value)
+}
 
 const encodedBytes = ({ reports, lite, trees }: RetainedWorkspace) => (reports?.length ?? 0) + (lite?.length ?? 0) + (trees?.length ?? 0)
 // Beside the parts kept already. Whole reports, by far the largest part, are left out where they
@@ -34,36 +48,14 @@ export function retainWorkspace(db: ManagedDb, key: string, parts: RetainedWorks
   const encoded = { ...keptWorkspace(db, key), ...parts }
   const { reports: _reports, ...treed } = encoded, { trees: _trees, ...opening } = treed
   const kept = [encoded, treed, opening].find(workspace => encodedBytes(workspace) <= REPORT_CACHE_BYTES)
-  if (!kept) return
-  let cache = workspaceCaches.get(db)
-  if (!cache) { cache = new Map(); workspaceCaches.set(db, cache) }
-  cache.delete(key)
-  let total = encodedBytes(kept) + [...cache.values()].reduce((sum, value) => sum + encodedBytes(value), 0)
-  for (const [oldest, value] of cache) {
-    if (total <= REPORT_CACHE_BYTES && cache.size < VISIBILITY_CACHE_MAX_SNAPSHOTS) break
-    cache.delete(oldest); total -= encodedBytes(value)
-  }
-  cache.set(key, kept)
+  if (kept) retain(workspaceCaches(db), key, kept, encodedBytes, REPORT_CACHE_BYTES)
 }
 function visibilityWeight(visible: Visibility): number {
   return [...visible.reports.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
     + visible.rows.reduce((sum, row) => sum + row.ids.length, 0)
 }
 export function retainVisibility(db: ManagedDb, key: string, visible: Visibility): void {
-  let cache = visibilityCaches.get(db)
-  // Replacement contributes its weight once and does not evict a peer merely
-  // because the cache already holds the maximum number of snapshots.
-  cache?.delete(key)
-  const incoming = visibilityWeight(visible)
-  if (incoming > VISIBILITY_CACHE_MAX_ITEMS) return
-  if (!cache) { cache = new Map(); visibilityCaches.set(db, cache) }
-  let total = incoming + [...cache.values()].reduce((sum, entry) => sum + visibilityWeight(entry), 0)
-  for (const [oldest, entry] of cache) {
-    if (cache.size < VISIBILITY_CACHE_MAX_SNAPSHOTS && total <= VISIBILITY_CACHE_MAX_ITEMS) break
-    cache.delete(oldest)
-    total -= visibilityWeight(entry)
-  }
-  cache.set(key, visible)
+  retain(visibilityCaches(db), key, visible, visibilityWeight, VISIBILITY_CACHE_MAX_ITEMS)
 }
 
 // What each database's instances share, and who sees their writes through (its app, which waits for
@@ -96,16 +88,10 @@ export function storeWorkspace(db: ManagedDb, key: string, reports: Reports, bui
 function readStored(db: ManagedDb, key: string, reports: Reports, part: StoredWorkspacePart): Promise<Buffer | null> {
   const sharing = shared.get(db)
   if (!sharing) return Promise.resolve(null)
-  const { storage, reads } = sharing, name = `${part} ${key}`
-  let read = reads.get(name)
-  if (!read) {
-    read = storage.read(key, idsOf(reports), part).catch((error: unknown) => {
-      console.warn('managed: reading a stored team workspace failed:', error)
-      return null
-    }).finally(() => { reads.delete(name) })
-    reads.set(name, read)
-  }
-  return read
+  return sharedRead(sharing.reads, `${part} ${key}`, () => sharing.storage.read(key, idsOf(reports), part).catch((error: unknown) => {
+    console.warn('managed: reading a stored team workspace failed:', error)
+    return null
+  }))
 }
 
 // A stored body, or what the workspace's readers see and its summary, kept in

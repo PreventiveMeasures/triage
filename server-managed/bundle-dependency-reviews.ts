@@ -5,13 +5,12 @@ import { type CommitLockfiles, lockedIn } from './commit-lockfiles.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import { MAX_LOCKED, type PullDependencies, lockedWith, lockfileFormat } from './pull-dependencies.ts'
 import { MAX_UNREVIEWED, hashesOf } from './pull-dependency-reviews.ts'
+import { directoryOf } from './repo-path.ts'
 
 // `integrity` and `patch` (pnpm's patch hash) tell how it was installed, where
 // a Stasis lockfile tells it (stasis-dependencies.ts).
 export interface BundledVersion { name: string; version: string; integrity?: string; patch?: string }
 
-// The directory a file at `path` is in, '' for the repository's root.
-export const directoryOf = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
 const bundleDirectory = (directory: string) => directory.replaceAll(/^\/+|\/+$/gu, '')
 const depth = (dir: string) => dir === '' ? 0 : dir.split('/').length
 

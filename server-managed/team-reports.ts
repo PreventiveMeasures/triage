@@ -12,31 +12,29 @@ import { advisoryLinks } from '../common/advisory-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
-import { teamReportPacker, unpackTeamReport } from '../common/managed/finding-values.js'
+import { isObject, teamReportPacker, unpackTeamReport } from '../common/managed/finding-values.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
 import { type ReportVisibility, type Visibility, type WorkspaceBuild, keptVisibility, keptWorkspace, retainVisibility, retainWorkspace, storeWorkspace, storedBody, storedOpening } from './team-workspace-cache.ts'
-import { plainObject } from './npm-manifest.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
+import { perOwner } from './queue.ts'
+import { StatusError } from './status-error.ts'
 import { ourRepoSlugs, withoutStrayRepos } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
 // `confirmedDefault` where a manager switched the report to open on Confirmed;
 // `opensAsApp` where it opens as an App view on its own (common/managed/team-app.js).
 type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true; opensAsApp?: true }
-export type TeamResponsePart = 'reports' | 'lite' | 'trees'
-export const teamResponsePart = (route: string, url: URL): TeamResponsePart =>
-  route === 'trees' ? 'trees' : url.searchParams.get('lite') === '1' ? 'lite' : 'reports'
+type TeamResponsePart = 'reports' | 'lite' | 'trees'
+export const teamResponsePart = (route: string, query: URLSearchParams): TeamResponsePart =>
+  route === 'trees' ? 'trees' : query.get('lite') === '1' ? 'lite' : 'reports'
 // Sizes are bounded together before any read and each report is held parsed
 // till the build ends, so more at once costs only the raw bytes in flight.
 const WORKSPACE_READS_AT_ONCE = 64
-export class TeamReportsError extends Error {
-  status: number
-  constructor(status: number, error: string) { super(error); this.status = status }
-}
+export class TeamReportsError extends StatusError {}
 export function teamSnapshotKey(snapshot: TeamReportAccessSnapshot): string {
   return JSON.stringify([snapshot.user.id, snapshot.user.role, snapshot.teamId, snapshot.hiddenReportId ?? null, snapshot.reports, snapshot.repositories, snapshot.linkRevision])
 }
@@ -56,9 +54,7 @@ export async function recheckTeam(db: ManagedDb, sessionId: string, snapshot: Te
   if (teamSnapshotKey(await teamSnapshot(db, sessionId, snapshot.teamId!, snapshot.reportId)) !== teamSnapshotKey(snapshot)) throw new TeamReportsError(404, 'workspace-changed')
 }
 function groupsOf(data: unknown): Finding[][] {
-  return (reportEntries(data) ?? []).map(entry => (Array.isArray(entry) ? entry : [entry]).filter(
-    (finding): finding is Finding => finding !== null && typeof finding === 'object' && !Array.isArray(finding),
-  ))
+  return (reportEntries(data) ?? []).map(entry => (Array.isArray(entry) ? entry : [entry]).filter(isObject))
 }
 // A links document counts by its links, every other report by its findings.
 function hasContent(data: unknown): boolean {
@@ -78,18 +74,18 @@ function linksOf(data: unknown): string[][] | null {
 type ReportTree = { id: string; tree: Finding }
 function takeTree(report: TeamReport): ReportTree | null {
   const tree = (report.data as { tree?: unknown } | null)?.tree
-  if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return null
+  if (!isObject(tree)) return null
   const { tree: _tree, ...data } = report.data as Finding
   const named = treeDependencyDirectory(tree)
   report.data = { ...data, treeFiles: Object.keys(tree).length, ...(named ? { treeDependencies: named } : {}) }
-  return { id: report.id, tree: tree as Finding }
+  return { id: report.id, tree }
 }
 // No team view reads `treeHash`, so JSON leaves it out.
 async function encodeTrees(trees: readonly ReportTree[]): Promise<Buffer> {
   const parts: Buffer[] = []
   for (const { id, tree } of trees) {
     await setImmediate()
-    for (const entry of Object.values(tree)) if (plainObject(entry) && entry['treeHash'] !== undefined) entry['treeHash'] = undefined
+    for (const entry of Object.values(tree)) if (isObject(entry) && entry['treeHash'] !== undefined) entry['treeHash'] = undefined
     parts.push(Buffer.from(`${parts.length > 0 ? ',' : '{"trees":{'}${JSON.stringify(id)}:${JSON.stringify(tree)}`))
   }
   return Buffer.concat([...parts, Buffer.from(parts.length > 0 ? '}}' : '{"trees":{}}')])
@@ -170,10 +166,10 @@ async function openTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Team
   const links = mergeLinkGroups(globalLinks, allIds)
   // Rows read once for both the catalog entry and the board's copy
   // (common/managed/finding-detail.js).
-  const view = managedTeamView(Object.assign(reports.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links }))
+  const view = managedTeamView(Object.assign([...reports], { links }))
   // As the reader's own grants leave each report, which they would open alone.
   view.opensAsApp.forEach((opens, index) => { if (opens) reports[index]!.opensAsApp = true })
-  const board = liteWorkspace(reports, links, view)
+  const board = liteWorkspace(reports, view)
   const lite = await encodeReports(board.reports, links, 0, { folded: board.folded, lens: board.lens })
   const restricted = snapshot.reports.some(report => !report.permissions.dependencies || !report.permissions.security)
   // Its App classification, the reports a restricted reader finds nothing
@@ -229,12 +225,10 @@ async function encodeReports(reports: readonly TeamReport[], links: readonly str
   parts.push(suffix)
   return Buffer.concat(parts)
 }
-const pendingWorkspaces = new WeakMap<ManagedDb, Map<string, WorkspaceBuild>>()
+const pendingWorkspaces = perOwner(() => new Map<string, WorkspaceBuild>())
 // One build at a time of each workspace, shared till its bodies are encoded.
 function teamWorkspace(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): WorkspaceBuild {
-  let pending = pendingWorkspaces.get(db)
-  if (!pending) { pending = new Map(); pendingWorkspaces.set(db, pending) }
-  const key = workspaceKey(snapshot)
+  const key = workspaceKey(snapshot), pending = pendingWorkspaces(db)
   const existing = pending.get(key)
   if (existing) return existing
   const build = buildTeamWorkspace(db, store, snapshot), forget = () => { pending.delete(key) }
@@ -252,7 +246,7 @@ async function workspacePart<T>(db: ManagedDb, store: BlobStore, snapshot: TeamR
   const key = workspaceKey(snapshot)
   const kept = held(key)
   if (kept !== undefined) return kept
-  if (!pendingWorkspaces.get(db)?.has(key)) {
+  if (!pendingWorkspaces(db).has(key)) {
     // One built here while storage was asked is held by now.
     const found = await stored(key) ?? held(key)
     if (found !== undefined) return found

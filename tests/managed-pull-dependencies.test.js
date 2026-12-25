@@ -7,9 +7,10 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { MAX_ADDED, MAX_DIRECTORIES, lockfileFormat, pullDependencies, pullDependenciesAt, pullRefs, touchesLockfile } from '../server-managed/pull-dependencies.ts'
+import { MAX_ADDED, MAX_DIRECTORIES, lockfileFormat, pullDependenciesAt, pullRefs, touchesLockfile } from '../server-managed/pull-dependencies.ts'
 import { createSession } from '../server-managed/session.ts'
 
+const pullDependencies = async (...args) => (await pullDependenciesAt(...args)).told
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
 const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }

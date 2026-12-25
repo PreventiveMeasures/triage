@@ -2,10 +2,10 @@
 import { BUNDLE_TABS } from '../bundle-tabs.js'
 import { MAX_FINDING_ID_LENGTH, isLinkableFindingId } from '../finding-id.js'
 import { isGithubRepoName } from '../github-pr.ts'
-import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isPatchPath } from './npm-packages.js'
+import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isRepositoryPath } from './npm-packages.js'
 import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath, riskViewQuery, withRiskSearch } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
-import { isActivitySubtab, isRepoId, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
+import { isActivitySubtab, isPositiveInteger, isRepositoryDirectory, parseRepositoryPullRoute, repositoryPullPath } from './repository-routes.js'
 import { dependenciesPath, dependencyFields, parseDependenciesRoute } from './dependency-routes.js'
 import { filtersOf, filtersQuery } from './team-filters.js'
 
@@ -68,7 +68,7 @@ export function managedRoutePath(route) {
     const parent = route.teamSlug ? `/team/${route.teamSlug}` : '/manage'
     // Code names its file by 1-based number in the bundle's sorted sources, which
     // its content hash fixes, never by a path from the bundle.
-    const file = tab === 'code' && isLineNumber(route.file) ? `/${route.file}` : ''
+    const file = tab === 'code' && isPositiveInteger(route.file) ? `/${route.file}` : ''
     const lines = file && linesFragment(route)
     const compare = tab === 'compare' && route.compareSlug != null
       ? `/${route.compareSlug}${compareModeSuffix(route.compareMode)}` : ''
@@ -78,7 +78,7 @@ export function managedRoutePath(route) {
   if (Object.hasOwn(MANAGED_PAGES, route.view)) {
     const path = MANAGED_PAGES[route.view]
     if (route.view === 'manage-deduplication' && route.linkId) return `${path}?report=${encodeURIComponent(route.linkId)}`
-    if (route.view === 'manage-bundles' && Number.isSafeInteger(route.createRepoId) && route.createRepoId > 0) return `${path}?createRepo=${route.createRepoId}`
+    if (route.view === 'manage-bundles' && isPositiveInteger(route.createRepoId)) return `${path}?createRepo=${route.createRepoId}`
     if (route.view === 'manage-scans' && route.scanMode === 'link') return `${path}?mode=link`
     if (route.view === 'manage-scans' && route.bundleId) {
       return `${path}?bundle=${encodeURIComponent(route.bundleId)}${route.scanMode === 'dependencies' ? '&mode=dependencies' : ''}`
@@ -103,7 +103,9 @@ export function managedRoutePath(route) {
 export const NPM_TABS = new Set(['overview', 'code', 'search', 'compare', 'review', 'treemap'])
 // A patch as the server reads one (server-managed/npm-patch.ts requestedPatch).
 const isPatch = patch => isPatchHash(patch?.hash) && (patch.repoId == null ? patch.commit == null && patch.path == null
-  : (isRepoId(patch.repoId) || typeof patch.repoId === 'string' && isGithubRepoName(patch.repoId)) && COMMIT.test(patch.commit ?? '') && (patch.path == null || isPatchPath(patch.path)))
+  : (isPositiveInteger(patch.repoId) || typeof patch.repoId === 'string' && isGithubRepoName(patch.repoId)) && COMMIT.test(patch.commit ?? '') && (patch.path == null || isRepositoryPath(patch.path)))
+const encodedPath = path => path.split('/').map(encodeURIComponent).join('/')
+const packageSegment = (name, spec) => `/${name}${spec == null ? '' : `@${spec}`}`
 function npmPackagePath(route) {
   if (route.packageName == null) return '/npm'
   const tab = route.bundleTab ?? 'overview'
@@ -112,16 +114,16 @@ function npmPackagePath(route) {
   if (tab === 'review') {
     if (route.reviewPackage != null && !isNpmPackageName(route.reviewPackage) || route.reviewSpec != null && !isNpmPackageSpec(route.reviewSpec)
       || route.patch != null && !isPatch(route.patch) || route.basePatch != null && (!isPatchHash(route.basePatch) || route.reviewPackage == null)) return null
-    const base = route.reviewPackage == null ? '' : `/${route.reviewPackage}${route.reviewSpec == null ? '' : `@${route.reviewSpec}`}`
+    const base = route.reviewPackage == null ? '' : packageSegment(route.reviewPackage, route.reviewSpec)
     const { patch } = route
     const query = [...patch == null ? [] : [`patch=${patch.hash}`], ...patch?.repoId == null ? [] : [`repo=${patch.repoId}&commit=${patch.commit}`],
-      ...patch?.path == null ? [] : [`path=${patch.path.split('/').map(encodeURIComponent).join('/')}`], ...route.basePatch == null ? [] : [`basePatch=${route.basePatch}`], ...reviewViewQuery(route)].join('&')
-    return `/npm/${route.packageName}${route.packageSpec == null ? '' : `@${route.packageSpec}`}/review${base}${query ? `?${query}` : ''}`
+      ...patch?.path == null ? [] : [`path=${encodedPath(patch.path)}`], ...route.basePatch == null ? [] : [`basePatch=${route.basePatch}`], ...reviewViewQuery(route)].join('&')
+    return `/npm${packageSegment(route.packageName, route.packageSpec)}/review${base}${query ? `?${query}` : ''}`
   }
-  const file = tab === 'code' && isLineNumber(route.file) ? `/${route.file}` : ''
+  const file = tab === 'code' && isPositiveInteger(route.file) ? `/${route.file}` : ''
   const lines = file && linesFragment(route)
   const compare = tab === 'compare' && route.compareSpec != null ? `/${route.compareSpec}${compareModeSuffix(route.compareMode)}` : ''
-  return `/npm/${route.packageName}${route.packageSpec == null ? '' : `@${route.packageSpec}`}${tab === 'overview' ? '' : `/${tab}`}${file}${compare}${lines}`
+  return `/npm${packageSegment(route.packageName, route.packageSpec)}${tab === 'overview' ? '' : `/${tab}`}${file}${compare}${lines}`
 }
 
 function parseNpmRoute(path, hash, search) {
@@ -149,9 +151,7 @@ function parseNpmRoute(path, hash, search) {
   if (route.bundleTab === 'compare') {
     return isNpmPackageSpec(match[4]) && (match[5] == null || COMPARE_MODES.has(match[5])) ? { ...route, compareSpec: match[4], ...compareModeField(match[5]) } : null
   }
-  if (route.bundleTab !== 'code') return null
-  const file = Number(match[4])
-  return !match[5] && /^[1-9]\d*$/u.test(match[4]) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(hash) } : null
+  return route.bundleTab === 'code' && !match[5] ? codeFileRoute(route, match[4], hash) : null
 }
 
 // `/repo/<repo id>/<commit>[/<tab>…][?path=<directory>]`, its tabs as a bundle's
@@ -167,15 +167,15 @@ const COMMIT = /^[a-f\d]{40}$/u
 function repositoryCodePath(route) {
   const tab = route.bundleTab ?? 'code'
   const path = route.path ?? ''
-  if (!isRepoId(route.repoId) || (route.commit != null && !COMMIT.test(route.commit)) || !isRepositoryDirectory(path) || !REPOSITORY_CODE_TABS.has(tab)
+  if (!isPositiveInteger(route.repoId) || (route.commit != null && !COMMIT.test(route.commit)) || !isRepositoryDirectory(path) || !REPOSITORY_CODE_TABS.has(tab)
       || (route.compareCommit != null && !COMMIT.test(route.compareCommit))) return null
-  const directory = path ? `?path=${path.split('/').map(encodeURIComponent).join('/')}` : ''
+  const directory = path ? `?path=${encodedPath(path)}` : ''
   if (route.commit == null) return `/repo/${route.repoId}${directory}`
   const query = [directory.slice(1), tab === 'risk' ? riskViewQuery(route) : ''].filter(Boolean).join('&')
-  const file = tab === 'code' && isLineNumber(route.file) ? `/code/${route.file}` : tab === 'code' ? '' : `/${tab}`
+  const file = tab === 'code' && isPositiveInteger(route.file) ? `/code/${route.file}` : tab === 'code' ? '' : `/${tab}`
   const compare = tab === 'compare' && route.compareCommit != null ? `/${route.compareCommit}${compareModeSuffix(route.compareMode)}` : ''
   const subtab = isActivitySubtab(tab, route.subtab) ? `/${route.subtab}` : tab === 'risk' ? riskViewPath(route) : ''
-  const lines = tab === 'code' && isLineNumber(route.file) ? linesFragment(route) : ''
+  const lines = tab === 'code' && isPositiveInteger(route.file) ? linesFragment(route) : ''
   return `/repo/${route.repoId}/${route.commit}${file}${compare}${subtab}${query ? `?${query}` : ''}${lines}`
 }
 
@@ -189,7 +189,7 @@ function parseRepositoryCodeRoute(url) {
   const path = url.searchParams.get('path') ?? ''
   // Commits' tab was History's, `/history`, which links still name.
   const tab = match[3] === 'history' ? 'commits' : match[3] ?? 'code'
-  if (!isRepoId(repoId) || !isRepositoryDirectory(path)) return null
+  if (!isPositiveInteger(repoId) || !isRepositoryDirectory(path)) return null
   const route = { view: 'repository-code', repoId, commit: match[2] ?? null, path, bundleTab: tab }
   if (match[4] == null) return route
   if (tab === 'compare') {
@@ -197,21 +197,23 @@ function parseRepositoryCodeRoute(url) {
   }
   if (tab === 'risk') return parseRiskView(match[4], match[5], route, match[6])
   if (REPOSITORY_FILELESS_TABS.has(tab)) return match[5] == null && isActivitySubtab(tab, match[4]) ? { ...route, subtab: match[4] } : null
-  const file = Number(match[4])
-  return tab === 'code' && match[5] == null && /^[1-9]\d*$/u.test(match[4]) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(url.hash) } : null
+  return tab === 'code' && match[5] == null ? codeFileRoute(route, match[4], url.hash) : null
 }
 
-function isLineNumber(value) {
-  return Number.isSafeInteger(value) && value > 0
+// `route` at the file its Code names by number and the lines `hash` marks;
+// null where `name` is no number.
+function codeFileRoute(route, name, hash) {
+  const file = Number(name)
+  return /^[1-9]\d*$/u.test(name) && Number.isSafeInteger(file) ? { ...route, file, ...codeLines(hash) } : null
 }
 
-const linesFragment = ({ line, endLine }) => isLineNumber(line) ? `#L${line}${isLineNumber(endLine) && endLine > line ? `-L${endLine}` : ''}` : ''
+const linesFragment = ({ line, endLine }) => isPositiveInteger(line) ? `#L${line}${isPositiveInteger(endLine) && endLine > line ? `-L${endLine}` : ''}` : ''
 
 // `#L42` or `#L42-L69`, in either order; anything else marks no lines.
 function codeLines(hash) {
   const match = /^#L([1-9]\d*)(?:-L([1-9]\d*))?$/u.exec(hash)
   const [first, last] = match ? [Number(match[1]), Number(match[2] ?? match[1])] : []
-  if (!isLineNumber(first) || !isLineNumber(last)) return {}
+  if (!isPositiveInteger(first) || !isPositiveInteger(last)) return {}
   return first === last ? { line: first } : { line: Math.min(first, last), endLine: Math.max(first, last) }
 }
 
@@ -233,7 +235,7 @@ function routeOf(url) {
     const createRepoId = Number(url.searchParams.get('createRepo'))
     return { view,
       ...(view === 'manage-deduplication' && url.searchParams.get('report') ? { linkId: url.searchParams.get('report') } : {}),
-      ...(view === 'manage-bundles' && Number.isSafeInteger(createRepoId) && createRepoId > 0 ? { createRepoId } : {}),
+      ...(view === 'manage-bundles' && isPositiveInteger(createRepoId) ? { createRepoId } : {}),
       ...(view === 'manage-history' && url.searchParams.get('actor') ? { actor: url.searchParams.get('actor') } : {}),
       ...(view === 'manage-scans' ? url.searchParams.get('mode') === 'link' ? { scanMode: 'link' }
         : url.searchParams.get('bundle') ? { bundleId: url.searchParams.get('bundle'),
@@ -247,9 +249,7 @@ function routeOf(url) {
     const route = { view: 'bundles', teamSlug: bundle[1] ?? null, bundleSlug: bundle[2], bundleTab }
     if (bundle[4] == null) return route
     if (bundleTab === 'compare') return bundle[5] == null || COMPARE_MODES.has(bundle[5]) ? { ...route, compareSlug: bundle[4], ...compareModeField(bundle[5]) } : null
-    const file = Number(bundle[4])
-    if (bundleTab !== 'code' || bundle[5] || !/^[1-9]\d*$/u.test(bundle[4]) || !Number.isSafeInteger(file)) return null
-    return { ...route, file, ...codeLines(url.hash) }
+    return bundleTab === 'code' && !bundle[5] ? codeFileRoute(route, bundle[4], url.hash) : null
   }
   const npm = parseNpmRoute(path, url.hash, url.searchParams)
   if (npm !== undefined) return npm

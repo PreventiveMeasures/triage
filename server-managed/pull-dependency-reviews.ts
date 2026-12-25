@@ -6,6 +6,7 @@ import { GithubApiError } from './github-errors.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import { EVERY_LOCKFILE, type LockfileScope, heldTo, isEvery, reviewedIn } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
+import type { KeptBy } from './npm-kept.ts'
 import { type AddedPackage, type DirectoryDependencies, type GithubAsked, type LockfileStore, MAX_ADDED, type PullDependencies, lockedAs, lockedWith } from './pull-dependencies.ts'
 import type { DraftReview, PublishedReview, RepoReviewState, ReviewedVersionKey } from './repository-dependency-reviews.ts'
 import { type ReviewedBase, type ReviewedDependencies, type ReviewedDependency, askBases, askReviewed } from './reviewed-dependencies.ts'
@@ -18,10 +19,7 @@ export const MAX_UNREVIEWED = 200
 // The versions a commit's lockfiles lock, and the lockfiles there that
 // couldn't be read (`unread`), whose versions want reviews all the same.
 export interface Baseline { versions: Set<string>; unread: string[] }
-export interface ReviewBaselineStore {
-  read(key: string): Promise<{ versions: string[]; unread: string[] } | null>
-  write(key: string, value: { versions: string[]; unread: string[] }): Promise<void>
-}
+export type ReviewBaselineStore = KeptBy<{ versions: string[]; unread: string[] }>
 const baselines: Lru<Baseline> = lru(500_000, baseline => baseline.versions.size + baseline.unread.length + 1)
 
 // Why a version can't be reviewed: from git, of a tarball not npm's

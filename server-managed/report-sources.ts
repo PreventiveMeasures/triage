@@ -18,6 +18,7 @@ import { inTurns } from './queue.ts'
 import { ourRepositoryNames } from './repository-aliases.ts'
 
 const compress = promisify(gzip)
+const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const reportFormat = (filename: string) => extname(filename).toLowerCase()
 
 function bundleDirectory(id: string) {
@@ -25,15 +26,15 @@ function bundleDirectory(id: string) {
   return id
 }
 function reportDirectory(bundleId: string, sha256: string) {
-  return `${bundleDirectory(bundleId)}/v1-${createHash('sha256').update(sha256).digest('hex')}`
+  return `${bundleDirectory(bundleId)}/v1-${hash(sha256)}`
 }
 function formatDirectory(bundleId: string, sha256: string, name: string) {
-  return `${reportDirectory(bundleId, sha256)}/${createHash('sha256').update(reportFormat(name)).digest('hex')}`
+  return `${reportDirectory(bundleId, sha256)}/${hash(reportFormat(name))}`
 }
 function sourceCacheFilename(report: ReportRecord, bundle: ManagedBundle, permissions: ViewerPermissions, repo: { github: string | null }, sourcePaths?: Set<string>) {
-  const key = createHash('sha256').update(JSON.stringify([
+  const key = hash(JSON.stringify([
     'finding-access-v11', sourcePaths ? [...sourcePaths].toSorted() : null, bundle.integrity, bundle.kind, permissions.dependencies, permissions.security, repo,
-  ])).digest('hex')
+  ]))
   return `${formatDirectory(bundle.id, report.sha256, report.filename)}/${key}.json.gz`
 }
 

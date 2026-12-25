@@ -2,9 +2,9 @@
 // Only a statement naming this version's tarball (name, version and sha512 digest) is read; its
 // signature isn't checked here, as npm checks it at publish. npm is asked without the server's token.
 import { Buffer } from 'node:buffer'
-import { SHA } from './github-values.ts'
+import { isObject } from '../common/managed/finding-values.js'
+import { isSha } from './github-values.ts'
 import { kept } from './kept.ts'
-import { plainObject } from './npm-manifest.ts'
 import { NPM_REGISTRY, askUpstreamJson } from './npm-packages.ts'
 
 const ATTESTATIONS_API = `${NPM_REGISTRY}/-/npm/v1/attestations`
@@ -26,10 +26,7 @@ const https = (value: unknown) => {
   const url = text(value)
   try { return url && new URL(url).protocol === 'https:' ? url : null } catch { return null }
 }
-const commitOf = (value: unknown) => {
-  const commit = text(value)
-  return commit && SHA.test(commit) ? commit : null
-}
+const commitOf = (value: unknown) => isSha(value) ? value : null
 // `git+https://github.com/org/repo@refs/heads/main` → the repository and
 // ref; GitLab's names no ref (`git+https://gitlab.com/group/project`).
 function sourceOf(uri: unknown) {
@@ -38,7 +35,7 @@ function sourceOf(uri: unknown) {
 }
 // What `keys` lead to in `value`, through objects and arrays.
 const field = (value: unknown, ...keys: string[]): unknown =>
-  keys.reduce<unknown>((at, key) => plainObject(at) || Array.isArray(at) ? (at as Record<string, unknown>)[key] : undefined, value)
+  keys.reduce<unknown>((at, key) => isObject(at) || Array.isArray(at) ? (at as Record<string, unknown>)[key] : undefined, value)
 // The list they lead to, none where it is none.
 const listAt = (value: unknown, ...keys: string[]): unknown[] => {
   const list = field(value, ...keys)

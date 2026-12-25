@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises'
 import { CacheMissError } from './cache-storage.ts'
 import { decodeUtf8 } from '../common/utf8.js'
 import { bundleCommitHash } from '../common/bundle-commit.js'
-import type { OpenedBlob } from './blob-store.ts'
+import { readCachedBytes } from './blob-store.ts'
 import type { BundleCacheRecord, BundleCacheStorage, BundleSummary } from './bundle-cache.ts'
 
 // v5 adds a Stasis bundle's format version and versioned package count. Until
@@ -22,20 +22,6 @@ async function readCurrentSummary(storage: BundleCacheStorage, id: string): Prom
     const previous = await readSummary(storage, id, PREVIOUS_SUMMARY_FILENAME)
     return 'retryAt' in previous ? previous : { previous }
   }
-}
-
-// Null past `max` bytes.
-export async function readCachedBytes(cached: OpenedBlob, max: number): Promise<Buffer | null> {
-  try {
-    const chunks: Buffer[] = []
-    let size = 0
-    for await (const chunk of cached.stream) {
-      size += chunk.length
-      if (size > max) return null
-      chunks.push(Buffer.from(chunk))
-    }
-    return Buffer.concat(chunks)
-  } finally { cached.stream.destroy() }
 }
 
 async function readSummary(storage: BundleCacheStorage, id: string, file: string): Promise<BundleSummary | { retryAt: number }> {

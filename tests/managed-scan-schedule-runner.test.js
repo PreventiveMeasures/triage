@@ -141,7 +141,7 @@ test('the owner\'s access is checked again before a lockfile is built and before
   await f.db.deactivateRepo(1)
   f.clock.now += DAY
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, skipped: 1 }), 'nor is a disconnected repository built')
-  await f.db.reactivateRepo(1)
+  await f.db.selectRepo((await f.db.listAllRepos()).find(repo => repo.repoId === 1), f.clock.now)
   await f.db.setUserTokens(f.users.manager.userId, { accessToken: null, refreshToken: null, expiresAt: null })
   assert.deepEqual(await run(), ['skipped', 'github-token-required'])
   await f.db.setUserRole(f.users.manager.userId, 'triage')

@@ -5,11 +5,9 @@
 import { Buffer } from 'node:buffer'
 import { createHash, hkdfSync } from 'node:crypto'
 import { Readable } from 'node:stream'
-import { promisify } from 'node:util'
-import { brotliDecompress } from 'node:zlib'
 import { type StorageKey, decryptStorageStream, encryptStorageStream } from '../server-common/storage-crypto.ts'
 import { readBytes } from './blob-store.ts'
-import { encodeBrotli } from './brotli.ts'
+import { decodeBrotli, encodeBrotli } from './brotli.ts'
 import { ENCRYPTED_CACHE_PREFIX, type RawObjectStorage, deleteObjects } from './object-storage.ts'
 import { type StorageDb, unwrapDataKey } from './storage-db.ts'
 
@@ -21,8 +19,6 @@ const REAP_MS = 150_000
 // Decoded this much at a time: each part is a trip to zlib's thread, and the
 // whole reports run to tens of megabytes.
 const DECODED_CHUNK_BYTES = 1024 * 1024
-
-const decompress = promisify(brotliDecompress)
 
 // `opening`: what a workspace's readers may see, and its catalog summary
 // (team-workspace-cache.ts); the others as they are answered.
@@ -54,7 +50,7 @@ export function createTeamWorkspaceStorage(raw: RawObjectStorage, db: Pick<Stora
     read: (key, ids, part) => withKey(ids, async dataKey => {
       const path = pathOf(key, part), stored = await raw.open(path)
       if (!stored) return null
-      return decompress(await readBytes(await decryptStorageStream(stored.stream, dataKey, path)), { chunkSize: DECODED_CHUNK_BYTES })
+      return decodeBrotli(await readBytes(await decryptStorageStream(stored.stream, dataKey, path)), { chunkSize: DECODED_CHUNK_BYTES })
     }),
     async write(key, ids, parts) {
       await withKey(ids, async dataKey => {

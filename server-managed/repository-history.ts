@@ -7,9 +7,9 @@ import { AGENT_MARKS_READ, APP_AGENTS } from './app-agents.ts'
 import { type CommitFacts, MAX_COAUTHORS, type Maker, coauthorFacts, coauthorTrailers } from './commit-coauthors.ts'
 import { GithubApiError } from './github-errors.ts'
 import { type GraphActor, accountOf, commitAccount, linkNoreplyUsers } from './github-accounts.ts'
-import { githubGraphql } from './github-graphql.ts'
+import { repositoryGraphql } from './github-graphql.ts'
 import { githubJson, repoApi } from './github-requests.ts'
-import { MAX_NAME, SHA, nameOf, timeOf } from './github-values.ts'
+import { MAX_NAME, isId, isSha, nameOf, refCommits, timeOf } from './github-values.ts'
 import { inTurns } from './queue.ts'
 
 export const HISTORY_PAGE = 100
@@ -66,13 +66,13 @@ const zoneOf = (value: unknown) => {
 // and author time; `listed`, its co-authors as GraphQL lists them.
 function historyCommit(sha: unknown, parents: unknown[], message: unknown, author: Maker, committedAt: unknown,
   stats: { additions?: unknown; deletions?: unknown; authoredAt?: unknown } | null = null, listed: Maker[] | null = null): HistoryCommit | null {
-  if (typeof sha !== 'string' || !SHA.test(sha)) return null
+  if (!isSha(sha)) return null
   const lines = stats ? { additions: lineCount(stats.additions), deletions: lineCount(stats.deletions), authoredAt: timeOf(stats.authoredAt),
     authorZone: zoneOf(stats.authoredAt) } : { additions: null, deletions: null, authoredAt: null, authorZone: null }
   const marks = messageMarks(message)
   return {
     sha,
-    parents: parents.filter((parent): parent is string => typeof parent === 'string' && SHA.test(parent)).slice(0, MAX_PARENTS),
+    parents: parents.filter(isSha).slice(0, MAX_PARENTS),
     subject: typeof message === 'string' ? message.replaceAll('\r\n', '\n').split('\n', 1)[0]!.trim().slice(0, MAX_SUBJECT) : '',
     authorName: nameOf(author.name),
     authorEmail: nameOf(author.email),
@@ -125,9 +125,7 @@ export async function repositoryLastCommit(fullName: string, token: string | nul
 // The commits the repository's branches and tags point at, as GitHub's
 // first page of each lists them, to name commits by.
 export async function repositoryRefTips(fullName: string, token: string | null, fetchImpl: typeof fetch = globalThis.fetch) {
-  const tips = (list: unknown): HistoryRef[] => Array.isArray(list) ? list.flatMap((item: { name?: unknown; commit?: { sha?: unknown } }) =>
-    typeof item?.name === 'string' && item.name && typeof item.commit?.sha === 'string' && SHA.test(item.commit.sha)
-      ? [{ name: item.name.slice(0, MAX_NAME), sha: item.commit.sha }] : []) : []
+  const tips = (list: unknown): HistoryRef[] => Array.isArray(list) ? refCommits(list).map(({ name, sha }) => ({ name: name.slice(0, MAX_NAME), sha })) : []
   const [branches, tags] = await Promise.all(['branches', 'tags'].map(kind => githubJson(`${repoApi(fullName)}/${kind}?per_page=${REF_TIPS}`, token, fetchImpl)))
   return { branches: tips(branches), tags: tips(tags) }
 }
@@ -195,26 +193,25 @@ export type GraphCommit = { oid?: unknown; message?: unknown; committedDate?: un
   parents?: { nodes?: { oid?: unknown }[] } }
 type GraphTarget = { __typename?: unknown; oid?: unknown; committedDate?: unknown; target?: GraphTarget | null }
 type GraphRef = { name?: unknown; target?: GraphTarget | null }
-type HeadsPage = { repository?: { defaultBranchRef?: GraphRef | null; branches?: Connection<GraphRef>; tags?: { nodes?: GraphRef[] } } | null }
-type Histories = { repository?: Record<string, { history?: { pageInfo?: { hasNextPage?: unknown }; nodes?: GraphCommit[] } } | null> | null }
+type HeadsPage = { defaultBranchRef?: GraphRef | null; branches?: Connection<GraphRef>; tags?: { nodes?: GraphRef[] } }
+type Histories = Record<string, { history?: { pageInfo?: { hasNextPage?: unknown }; nodes?: GraphCommit[] } } | null>
 
 export type Connection<T> = { pageInfo?: { hasNextPage?: unknown; endCursor?: unknown }; nodes?: (T | null)[] }
 export const nextCursor = (page: { hasNextPage?: unknown; endCursor?: unknown } | null | undefined) =>
   page?.hasNextPage === true && typeof page.endCursor === 'string' ? page.endCursor : null
 
 // `cut` where branches past MAX_HEAD_PAGES are left out.
-async function repositoryHeads(owner: string, name: string, token: string, fetchImpl: typeof fetch) {
+async function repositoryHeads(fullName: string, token: string, fetchImpl: typeof fetch) {
   const heads: (HistoryRef & { at: number | null })[] = []
-  let first: HeadsPage['repository'] = null
+  let first: HeadsPage | null = null
   let after: string | null = null
   for (let page = 0; page < MAX_HEAD_PAGES; page++) {
-    const data = await githubGraphql(HEADS_QUERY, { owner, name, after, tags: ALL_TAGS, first: page === 0 }, token, fetchImpl) as HeadsPage
-    const repository = data?.repository
+    const repository = await repositoryGraphql<HeadsPage>(fullName, HEADS_QUERY, { after, tags: ALL_TAGS, first: page === 0 }, token, fetchImpl)
     if (!repository) throw new GithubApiError(404, 'github-not-found')
     first ??= repository
     for (const ref of repository.branches?.nodes ?? []) {
       const sha = ref?.target?.oid
-      if (typeof ref?.name === 'string' && ref.name && typeof sha === 'string' && SHA.test(sha)) heads.push({ name: ref.name.slice(0, MAX_NAME), sha, at: timeOf(ref.target?.committedDate) })
+      if (typeof ref?.name === 'string' && ref.name && isSha(sha)) heads.push({ name: ref.name.slice(0, MAX_NAME), sha, at: timeOf(ref.target?.committedDate) })
     }
     after = nextCursor(repository.branches?.pageInfo)
     if (after === null) return { heads, repository: first, cut: false }
@@ -237,11 +234,10 @@ async function readPages(fullName: string, token: string | null, tops: string[],
     await Promise.all(tops.map(async top => got(top, (await repositoryHistory(fullName, null, top, '', 1, fetchImpl)).commits)))
     return read
   }
-  const [owner, name] = fullName.split('/') as [string, string]
   await inBatches(tops, PAGES_PER_QUERY, PAGES_PARALLEL, async batch => {
-    const ask = async (depth: number) => await githubGraphql(historiesQuery(batch.length, depth), { owner, name, ...commitIds(batch) }, token, fetchImpl) as Histories
-    const data = batch.length === 1 ? await shorter(ask) : await ask(ALL_DEPTH)
-    const nodes = batch.map((_, at) => data?.repository?.[`b${at}`]?.history?.nodes ?? [])
+    const ask = (depth: number) => repositoryGraphql<Histories>(fullName, historiesQuery(batch.length, depth), commitIds(batch), token, fetchImpl)
+    const repository = batch.length === 1 ? await shorter(ask) : await ask(ALL_DEPTH)
+    const nodes = batch.map((_, at) => repository?.[`b${at}`]?.history?.nodes ?? [])
     await linkNoreplyUsers(nodes.flat().flatMap(commitActors), token, fetchImpl)
     await Promise.all(batch.map((top, at) => got(top, nodes[at]!.flatMap(node => graphCommit(node) ?? []))))
   })
@@ -298,12 +294,11 @@ export type AllHeads = { heads: (HistoryRef & { at: number | null })[]; defaultB
 // `--all`'s branches, the default one among them wherever its name sorts, and
 // the latest tags, each by the commit it tags.
 export async function repositoryAllHeads(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<AllHeads> {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const { heads, repository, cut } = await repositoryHeads(owner, name, token, fetchImpl)
+  const { heads, repository, cut } = await repositoryHeads(fullName, token, fetchImpl)
   const defaultBranch = nameOf(repository?.defaultBranchRef?.name)
   // The default branch, where its name sorts past the heads read.
   const defaultTip = repository?.defaultBranchRef?.target?.oid
-  if (defaultBranch && typeof defaultTip === 'string' && SHA.test(defaultTip) && !heads.some(head => head.name === defaultBranch)) {
+  if (defaultBranch && isSha(defaultTip) && !heads.some(head => head.name === defaultBranch)) {
     heads.push({ name: defaultBranch, sha: defaultTip, at: timeOf(repository?.defaultBranchRef?.target?.committedDate) })
   }
   // A tag by the commit it tags, through the annotated tags between; one
@@ -312,7 +307,7 @@ export async function repositoryAllHeads(fullName: string, token: string, fetchI
     let target = ref?.target
     while (target?.__typename === 'Tag') target = target.target
     const sha = target?.__typename === 'Commit' ? target.oid : null
-    return typeof ref?.name === 'string' && typeof sha === 'string' && SHA.test(sha) ? [{ name: ref.name.slice(0, MAX_NAME), sha }] : []
+    return typeof ref?.name === 'string' && isSha(sha) ? [{ name: ref.name.slice(0, MAX_NAME), sha }] : []
   })
   return { heads, defaultBranch, tags, cut }
 }
@@ -339,12 +334,13 @@ const SLOW = new Set(['github-timeout', 'github-status-502', 'github-status-504'
 // A page GitHub stops past its time even alone is asked shallower in turn:
 // counting a commit's lines is what takes long, as for one changing many large files.
 const SHORTER_PAGES = [50, 20, 5, 1]
-async function shorter<T>(ask: (depth: number) => Promise<T>, depths = [ALL_DEPTH, ...SHORTER_PAGES]): Promise<T> {
+// Asks for each of `sizes` in turn while GitHub fails with a code of `slow`.
+export async function shorter<T>(ask: (size: number) => Promise<T>, sizes = [ALL_DEPTH, ...SHORTER_PAGES], slow: ReadonlySet<string> = SLOW): Promise<T> {
   try {
-    return await ask(depths[0]!)
+    return await ask(sizes[0]!)
   } catch (err) {
-    if (depths.length === 1 || !(err instanceof GithubApiError && SLOW.has(err.message))) throw err
-    return await shorter(ask, depths.slice(1))
+    if (sizes.length === 1 || !(err instanceof GithubApiError && slow.has(err.message))) throw err
+    return await shorter(ask, sizes.slice(1), slow)
   }
 }
 
@@ -383,11 +379,8 @@ const OPEN_PULLS_QUERY = `query($owner: String!, $name: String!) {
   }
 }`
 export async function openPullHeads(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(OPEN_PULLS_QUERY, { owner, name }, token, fetchImpl) as
-    { repository?: { pullRequests?: { nodes?: ({ number?: unknown; headRefOid?: unknown } | null)[] } } | null }
-  return { pulls: (data?.repository?.pullRequests?.nodes ?? []).flatMap(node => Number.isSafeInteger(node?.number) && (node!.number as number) > 0
-    && typeof node!.headRefOid === 'string' && SHA.test(node!.headRefOid) ? [{ number: node!.number as number, sha: node!.headRefOid }] : []) }
+  const repository = await repositoryGraphql<{ pullRequests?: { nodes?: ({ number?: unknown; headRefOid?: unknown } | null)[] } }>(fullName, OPEN_PULLS_QUERY, {}, token, fetchImpl)
+  return { pulls: (repository?.pullRequests?.nodes ?? []).flatMap(node => isId(node?.number) && isSha(node.headRefOid) ? [{ number: node.number, sha: node.headRefOid }] : []) }
 }
 
 // Where `--all` reads on from, as a request names them (`from`): as many
@@ -395,5 +388,5 @@ export async function openPullHeads(fullName: string, token: string, fetchImpl: 
 // for one that isn't a commit id.
 export function historyStarts(from: string): string[] | null {
   const starts = [...new Set(from.split(','))]
-  return starts.length <= ALL_BRANCHES && starts.every(sha => SHA.test(sha)) ? starts : null
+  return starts.length <= ALL_BRANCHES && starts.every(isSha) ? starts : null
 }

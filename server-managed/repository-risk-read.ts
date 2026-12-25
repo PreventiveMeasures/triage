@@ -8,10 +8,11 @@ import { GithubApiError } from './github-errors.ts'
 import type { AlertsRead } from './dependabot-access.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { npmMalwareAdvisory } from '../risk/index.js'
-import { type LockedPackage, type YarnConfig, type YarnManifests, isTestFixture, lockedPackages, yarnConfig, yarnManifests } from './locked-packages.ts'
+import { type LockedPackage, type YarnConfig, type YarnManifests, isTestFixture, lockedPackages, pathFrom, yarnConfig, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { inTurns } from './queue.ts'
+import { alone, eachOf, type inTurns } from './queue.ts'
+import { directoryOf } from './repo-path.ts'
 import { type WorkflowsRead, lastingRead, readActions } from './repository-actions.ts'
 import { type RiskFailure, failureOf } from './repository-risk-assess.ts'
 import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk-lines.ts'
@@ -120,17 +121,18 @@ export interface RepositoryRead {
 // Whether a lockfile at `path` is of `paths` (RepositoryRiskRepo), as a
 // stasis.config.json is.
 export function lockfileOf(path: string, paths: readonly string[] | undefined) {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const dir = directoryOf(path)
   return !paths || paths.some(scope => dir === '' || dir === scope || dir.startsWith(`${scope}/`) || scope.startsWith(`${dir}/`))
 }
 
-// What is kept by `key`: in this instance's memory, else in `store` within
-// SCAN_READ_KEPT_MS, else `read` and kept in both, where it is to be.
-async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key: string, read: () => Promise<T>, keep = (_value: T) => true) {
+// What is kept by `key`: in this instance's memory, else in `store` where it is `fit` to be
+// read (kept within SCAN_READ_KEPT_MS), else `read` and kept in both, where it is to be.
+export async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key: string, read: () => Promise<T>, keep = (_value: T) => true,
+  fit = (_value: T, at: number) => Date.now() - at < SCAN_READ_KEPT_MS) {
   const known = memory.get(key)
   if (known !== undefined) return known
   const kept = await store?.read(key)
-  if (kept && Date.now() - kept.at < SCAN_READ_KEPT_MS) { memory.set(key, kept.value); return kept.value }
+  if (kept && fit(kept.value, kept.at)) { memory.set(key, kept.value); return kept.value }
   const value = await read()
   if (!keep(value)) return value
   memory.set(key, value)
@@ -213,14 +215,8 @@ export const namedLockfiles = (path: string) => (text: string): string[] | null 
   let named: unknown
   try { named = (JSON.parse(text) as { lockfiles?: unknown } | null)?.lockfiles } catch { return null }
   if (!Array.isArray(named) || named.length === 0 || !named.every(each => typeof each === 'string' && each !== '')) return null
-  const resolved = (named as string[]).map(each => {
-    const parts = path.split('/').slice(0, -1)
-    for (const part of each.split('/')) {
-      if (part === '..') { if (parts.pop() === undefined) return null } else if (part !== '' && part !== '.') parts.push(part)
-    }
-    return parts.join('/')
-  })
-  return resolved.every(Boolean) ? resolved as string[] : null
+  const resolved = (named as string[]).map(each => pathFrom(directoryOf(path), each))
+  return resolved.every(each => each !== null) ? resolved : null
 }
 
 // A test fixture its reader refuses (isTestFixture) is left out, as a test may
@@ -232,11 +228,10 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
   const dependabot = reading.alerting(() => (reading.signal.aborted ? Promise.resolve(null) : readDependabot(opened, repo.paths)))
   const reaching = readStasis(reading, opened, repo)
   const { workflows } = opened
-  const acting = workflows ? keptRead(reading.caches.actionFiles, reading.source.actionFiles, `${repo.repoId}@${opened.commit}`,
-    () => readActions({ workflows, file: path => opened.file(path) }), lastingRead) : Promise.resolve(null)
-  acting.catch(() => {})
-  const inTurn = inTurns(LOCKFILES_AT_ONCE)
-  const lines = await Promise.all(listed.lockfiles.map(lockfile => inTurn(() => (reading.signal.aborted ? Promise.resolve(null) : readLockfile(reading, repo.repoId, opened, lockfile)))))
+  const acting = workflows ? alone(keptRead(reading.caches.actionFiles, reading.source.actionFiles, `${repo.repoId}@${opened.commit}`,
+    () => readActions({ workflows, file: path => opened.file(path) }), lastingRead)) : null
+  const lines = await eachOf(listed.lockfiles, LOCKFILES_AT_ONCE,
+    lockfile => reading.signal.aborted ? Promise.resolve(null) : readLockfile(reading, repo.repoId, opened, lockfile))
   const lockfiles: RepositoryRead['lockfiles'] = []
   for (const read of lines) {
     if (!read) return null

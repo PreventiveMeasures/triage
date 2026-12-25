@@ -7,7 +7,8 @@ import type { ManagedDb, TeamReportAccessSnapshot, UserTeam } from './db.ts'
 import type { WorkspaceShareSnapshot } from './workspace-shares.ts'
 import { TeamReportsError, loadTeamSummary } from './team-reports.ts'
 import { teamAppSummaryKey } from './team-app-summaries.ts'
-import { eachOf } from './queue.ts'
+import { lru } from './lru.ts'
+import { eachOf, perOwner, sharedRead } from './queue.ts'
 
 export type { TeamAppMetadata }
 // `empty`: reports a -deps or -security reader would find nothing in, left out of
@@ -21,8 +22,8 @@ const NO_APP: TeamWorkspaceSummary = { app: { appMode: false }, empty: [] }
 const CACHE_MAX_ENTRIES = 4096
 // Each workspace build already reads four reports at a time.
 export const CLASSIFY_CONCURRENCY = 2
-const caches = new WeakMap<ManagedDb, Map<string, TeamWorkspaceSummary>>()
-const pendingJobs = new WeakMap<ManagedDb, Map<string, Promise<TeamWorkspaceSummary | null>>>()
+const caches = perOwner(() => lru<TeamWorkspaceSummary>(CACHE_MAX_ENTRIES))
+const pendingJobs = perOwner(() => new Map<string, Promise<TeamWorkspaceSummary | null>>())
 
 // Published reports with their content keys, and the team's own key (access,
 // scopes and links). Equal keys describe the same filtered workspace, whoever
@@ -36,14 +37,7 @@ function published(team: UserTeam) {
 }
 
 function remember(db: ManagedDb, key: string, summary: TeamWorkspaceSummary): TeamWorkspaceSummary {
-  let cache = caches.get(db)
-  if (!cache) { cache = new Map(); caches.set(db, cache) }
-  cache.delete(key)
-  cache.set(key, summary)
-  for (const oldest of cache.keys()) {
-    if (cache.size <= CACHE_MAX_ENTRIES) break
-    cache.delete(oldest)
-  }
+  caches(db).set(key, summary)
   return summary
 }
 
@@ -88,17 +82,13 @@ async function settle(db: ManagedDb, key: string, summary: TeamWorkspaceSummary)
 // and unreadable workspaces never have an App view, so are remembered as such.
 async function classify(db: ManagedDb, store: BlobStore, key: string, team: UserTeam,
   snapshot: () => Promise<TeamReportAccessSnapshot | null>, read = true): Promise<TeamWorkspaceSummary | null> {
-  const cached = caches.get(db)?.get(key)
-  if (cached) return remember(db, key, cached)
+  const cached = caches(db).get(key)
+  if (cached) return cached
   const keys = new Map(published(team).map(report => [report.id, report.cacheKey]))
   if (keys.size === 0) return remember(db, key, NO_APP)
   const stored = read ? (await storedSummaries(db, [key])).get(key) : undefined
   if (stored) return remember(db, key, stored)
-  let jobs = pendingJobs.get(db)
-  if (!jobs) { jobs = new Map(); pendingJobs.set(db, jobs) }
-  const existing = jobs.get(key)
-  if (existing) return existing
-  const job = (async () => {
+  return sharedRead(pendingJobs(db), key, () => (async () => {
     const access = await snapshot()
     // A catalog read before a concurrent change names other reports, or
     // other content or access of them: what is read now is no workspace of
@@ -109,9 +99,7 @@ async function classify(db: ManagedDb, store: BlobStore, key: string, team: User
     if (error instanceof TeamReportsError && [413, 422].includes(error.status)) return settle(db, key, NO_APP)
     if (!(error instanceof TeamReportsError)) console.warn('managed: team App classification failed:', error)
     return null
-  })
-  jobs.set(key, job)
-  try { return await job } finally { jobs.delete(key) }
+  }))
 }
 
 // The catalog's view of a classified team: its App classification, and its
@@ -131,7 +119,7 @@ export async function teamAppStates(db: ManagedDb, store: BlobStore, sessionId: 
   const states = new Map(known)
   const missing = [...new Map(teams.map(team => [teamAppKey(team), team])).entries()].filter(([key]) => !states.has(key))
   // Every key not in this instance's memory is read in one statement.
-  const unknown = missing.filter(([key, team]) => !caches.get(db)?.has(key) && published(team).length > 0).map(([key]) => key)
+  const unknown = missing.filter(([key, team]) => !caches(db).get(key) && published(team).length > 0).map(([key]) => key)
   for (const [key, summary] of unknown.length > 0 ? await storedSummaries(db, unknown) : []) remember(db, key, summary)
   await eachOf(missing, CLASSIFY_CONCURRENCY, async ([key, team]) => {
     states.set(key, await classify(db, store, key, team, () => db.getTeamReportAccessSnapshot(sessionId, Date.now(), team.id), false))

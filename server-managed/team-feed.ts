@@ -51,46 +51,42 @@ export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDe
   let ids: string[] = [], visibilityKey: string | undefined
   let focused: TeamReportAccessSnapshot | undefined
   let previousState: { catalog: number; annotations: number } | undefined
-  const checkUser = (current: { user: Pick<StoredUser, 'id' | 'role'> } | null) => {
+  const checked = <T extends { user: Pick<StoredUser, 'id' | 'role'> }>(current: T | null): T => {
     if (!current) throw new TeamReportsError(401, 'unauthenticated')
     if (current.user.id !== user.id || current.user.role !== user.role || current.user.role === 'none') {
       throw new TeamReportsError(403, 'access-changed')
     }
+    return current
   }
+  const feedState = async () => checked(await deps.db.getFeedState(sessionId, Date.now()))
   await serveFeed(res, deps, async publish => {
-    const state = await deps.db.getFeedState(sessionId, Date.now())
-    checkUser(state)
-    if (state!.catalog === previousState?.catalog && (!teamId || state!.annotations === previousState?.annotations)) return
-    if (teamId && focused !== undefined && state!.catalog === previousState?.catalog) {
+    const state = await feedState()
+    if (state.catalog === previousState?.catalog && (!teamId || state.annotations === previousState.annotations)) return
+    if (teamId && focused !== undefined && state.catalog === previousState?.catalog) {
       // Annotation changes cannot change visibility. Read only this workspace's
       // IDs, then fence against concurrent access/content changes before sending.
       const triage = await teamAnnotationRevision(deps.db, focused, ids)
-      const after = await deps.db.getFeedState(sessionId, Date.now())
-      checkUser(after)
-      if (after!.catalog !== state!.catalog) return
+      const after = await feedState()
+      if (after.catalog !== state.catalog) return
       publish('triage', triage)
-      if (after!.annotations === state!.annotations) previousState = state!
+      if (after.annotations === state.annotations) previousState = state
       return
     }
-    const catalog = await deps.db.getUserTeamFeedSnapshot(sessionId, Date.now())
-    checkUser(catalog)
+    const catalog = checked(await deps.db.getUserTeamFeedSnapshot(sessionId, Date.now()))
     // The session read again after the catalog, as the catalog is published
     // next: one statement, as the poll's own check is.
-    checkUser(await deps.db.getFeedState(sessionId, Date.now()))
+    await feedState()
     // Publish catalog state before loading any report blobs. A slow or broken
     // focused report must not hide membership/content changes from the client.
-    if (!publish('teams', catalog!.revision)) return
+    if (!publish('teams', catalog.revision)) return
     if (!teamId) {
       // A mutation during the snapshot must cause a fresh read next poll.
-      const current = await deps.db.getFeedState(sessionId, Date.now())
-      checkUser(current)
-      if (current!.catalog === state!.catalog) previousState = state!
+      if ((await feedState()).catalog === state.catalog) previousState = state
       return
     }
     let triage: string | undefined
-    const snapshot = await deps.db.getTeamReportAccessSnapshot(sessionId, Date.now(), teamId, options.reportId)
-    if (!snapshot) throw new TeamReportsError(401, 'unauthenticated')
-    checkUser(snapshot)
+    const access = async () => checked(await deps.db.getTeamReportAccessSnapshot(sessionId, Date.now(), teamId, options.reportId))
+    const snapshot = await access()
     const key = teamSnapshotKey(snapshot)
     if (key !== visibilityKey) {
       try {
@@ -106,15 +102,12 @@ export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDe
     // As GET /api/teams/:id/annotations answers it, so that a client holding
     // that answer knows this tells nothing new.
     if (snapshot.teamId) triage = await teamAnnotationRevision(deps.db, snapshot, ids)
-    const current = await deps.db.getTeamReportAccessSnapshot(sessionId, Date.now(), teamId, options.reportId)
     // A concurrent access/content change discards only the annotation read.
-    checkUser(current)
-    if (!current || teamSnapshotKey(current) !== key) return
+    if (teamSnapshotKey(await access()) !== key) return
     publish('triage', triage)
     focused = snapshot.teamId ? snapshot : undefined
-    const after = await deps.db.getFeedState(sessionId, Date.now())
-    checkUser(after)
-    if (after!.catalog === state!.catalog && after!.annotations === state!.annotations) previousState = state!
+    const after = await feedState()
+    if (after.catalog === state.catalog && after.annotations === state.annotations) previousState = state
   }, { ...options, triageRevision: true })
 }
 

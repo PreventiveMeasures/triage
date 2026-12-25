@@ -28,7 +28,7 @@ export function isPatchHash(value) {
 
 // A path as GitHub's contents API takes it: no empty, `.` or `..` segment,
 // nor control characters or backslashes.
-export function isPatchPath(value) {
+export function isRepositoryPath(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\p{Cc}\\]/u.test(value)
     && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }

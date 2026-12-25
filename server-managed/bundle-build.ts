@@ -4,10 +4,13 @@ import { tmpdir, totalmem } from 'node:os'
 import { join, posix } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { Package } from '@preventive/upstream/advisories.js'
+import { isObject } from '../common/managed/finding-values.js'
+import { isRepositoryPath } from '../common/managed/npm-packages.js'
 import { isNpmTokenName } from '../common/npm-token.js'
 import { BUNDLE_BUILD_TIMEOUT_MS, type BundleBuildLeaseStore } from './bundle-build-leases.ts'
 import { type BundleBuildDiagnostic, type BundleBuildStage, bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
 import type { BundleBuildConditions } from './db-methods.ts'
+import { isId, isSha } from './github-values.ts'
 
 export class BundleBuildError extends Error {
   status: number
@@ -38,25 +41,19 @@ export function branchName(value: unknown): value is string {
     && !/[\p{Cc}\s~^:?*[\\]|\.\.|@\{|\/\/|^-|^\/|\/$|\.$|^@$|(?:^|\/)\.|\.lock(?:\/|$)/u.test(value)
 }
 
-function path(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\\\p{Cc}]/u.test(value)
-    && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
-}
-
 const isScript = (entry: string) => /\.[cm]?[tj]sx?$/iu.test(entry)
 
 // Whether a build takes `value` as an entry point, with others in its language.
 export function buildableEntry(value: unknown): value is string {
-  return path(value) && (isScript(value) || value.endsWith('.sol'))
+  return isRepositoryPath(value) && (isScript(value) || value.endsWith('.sol'))
 }
 
 export function parseBundleBuild(value: unknown): BundleBuildInput {
   const fail = (code = 'bad-request'): never => { throw new BundleBuildError(400, code) }
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) return fail()
-  const { repoId, commit, entries, conditions, branch } = value as Record<string, unknown>
-  if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || repoId <= 0
-    || typeof commit !== 'string' || !/^[a-f\d]{40}$/u.test(commit)
-    || !Array.isArray(entries) || entries.length === 0 || entries.length > 100 || !entries.every(path)
+  if (!isObject(value)) return fail()
+  const { repoId, commit, entries, conditions, branch } = value
+  if (!isId(repoId) || !isSha(commit)
+    || !Array.isArray(entries) || entries.length === 0 || entries.length > 100 || !entries.every(isRepositoryPath)
     || (branch != null && !branchName(branch))) return fail()
   const selected = [...new Set(entries as string[])]
   const scripts = selected.every(isScript)
@@ -71,8 +68,8 @@ export function parseBundleBuild(value: unknown): BundleBuildInput {
   const options: BundleBuildInput['options'] = scripts ? {} : { packageManager: 'soldeer' }
   let recorded: BundleBuildConditions | null = null
   if (scripts && conditions != null) {
-    if (typeof conditions !== 'object' || Array.isArray(conditions)) return fail('bad-conditions')
-    const { preset, conditions: names, platforms } = conditions as Record<string, unknown>
+    if (!isObject(conditions)) return fail('bad-conditions')
+    const { preset, conditions: names, platforms } = conditions
     if (typeof preset !== 'string' || !['node', 'browser', 'metro'].includes(preset) || !Array.isArray(names) || names.length > 16
       || !names.every(name => typeof name === 'string' && name.length > 0 && name.length <= 64
         && !/^\.|^\d+$|[\s,/\\\p{Cc}]/u.test(name) && !['default', 'import', 'require'].includes(name))) return fail('bad-conditions')

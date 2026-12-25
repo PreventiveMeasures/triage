@@ -1,3 +1,4 @@
+import { disjointSets } from './disjoint-sets.ts'
 import { revalidateKindOf } from '@preventive/report'
 import { mergeReportDuplicateFields } from './finding-duplicates.js'
 import { splitRevalidationInputs } from './revalidation-input-groups.js'
@@ -27,18 +28,12 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
       if (group.length > 0) rows.push({ group, sourceGroup: original, reportIndex, reportName: report.fileName ?? '', hasApp: group.some((f) => f.isApp) })
     }
   }
-  const parent = rows.map((_, i) => i)
   const hasApp = rows.map((r) => r.hasApp)
-  const find = (i) => {
-    let root = i
-    while (parent[root] !== root) root = parent[root]
-    while (parent[i] !== root) { const next = parent[i]; parent[i] = root; i = next }
-    return root
-  }
+  const { find, join } = disjointSets()
   const union = (a, b) => {
     a = find(a); b = find(b)
     if (a === b) return
-    parent[b] = a
+    join(a, b)
     hasApp[a] ||= hasApp[b]
   }
   const byId = new Map()
@@ -79,12 +74,7 @@ export function mergeReportGroups(reports, { showRevalidation = true, upstreamOn
       }
     }
   }
-  const components = new Map()
-  for (let i = 0; i < rows.length; i++) {
-    const root = find(i)
-    if (!components.has(root)) components.set(root, [])
-    components.get(root).push(rows[i])
-  }
+  const components = Map.groupBy(rows, (_, i) => find(i))
   const conflicts = new Map(), groups = []
   for (const component of components.values()) {
     const original = component[0].group

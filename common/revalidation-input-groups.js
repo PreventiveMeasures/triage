@@ -1,3 +1,5 @@
+import { disjointSets } from './disjoint-sets.ts'
+
 // Recover source-level row boundaries before hiding the App layer: App
 // deduplication alone does not make the underlying code findings equivalent.
 // Only split when every source ID is covered and every input exists in this row.
@@ -24,22 +26,8 @@ export function splitRevalidationInputs(group, appFindings = null) {
   }
   if (covered.size !== sourceIds.size) return [group]
 
-  const parent = new Map([...sourceIds].map((id) => [id, id]))
-  const find = (id) => {
-    let root = id
-    while (parent.get(root) !== root) root = parent.get(root)
-    while (parent.get(id) !== root) {
-      const next = parent.get(id)
-      parent.set(id, root)
-      id = next
-    }
-    return root
-  }
-  for (const inputs of inputsByApp.values()) {
-    if (inputs.length === 0) continue
-    const root = find(inputs[0])
-    for (const id of inputs) parent.set(find(id), root)
-  }
+  const { find, join } = disjointSets()
+  for (const inputs of inputsByApp.values()) for (const id of inputs) join(inputs[0], id)
 
   const components = new Map()
   for (const f of group) {

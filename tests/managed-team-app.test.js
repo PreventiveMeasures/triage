@@ -8,24 +8,30 @@ import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { loadTeamReports } from '../server-managed/team-reports.ts'
-import { managedTeamAppMetadata } from '../common/managed/team-app.js'
+import { managedTeamView } from '../common/managed/team-app.js'
 
 const app = id => ({ id, severity: 'high', confidence: 9, file: 'app.js', revalidate: 'revalidation', isApp: true })
 const source = id => ({ id, severity: 'high', confidence: 9, file: 'app.js', isApp: false })
 const report = (id, ...findings) => ({ id, filename: `${id}.json`, data: { findings } })
 
+// A team's App classification, without what one not App counts beside it.
+const teamApp = workspace => {
+  const told = managedTeamView(workspace).app
+  return told.appMode ? told : { appMode: false }
+}
+
 test('managed teams use workspace App coverage, conflicting verdicts and linked finding counts', () => {
   const reports = [report('source', source('S')), report('app', [app('A'), { ...source('S'), revalidate: 'confirmed' }], app('B'))]
-  assert.deepEqual(managedTeamAppMetadata(reports), { appMode: true, appFindings: 2 })
+  assert.deepEqual(teamApp(reports), { appMode: true, appFindings: 2 })
   const links = { id: 'links', filename: 'links.json', data: { source: 'links', links: [['A', 'B']] } }
-  assert.deepEqual(managedTeamAppMetadata([...reports, links]), { appMode: true, appFindings: 1 })
+  assert.deepEqual(teamApp([...reports, links]), { appMode: true, appFindings: 1 })
   const globalLinks = [...reports]
   Object.defineProperty(globalLinks, 'links', { value: [['A', 'B']] })
-  assert.deepEqual(managedTeamAppMetadata(globalLinks), { appMode: true, appFindings: 1 }, 'global links count just like local link reports')
-  assert.deepEqual(managedTeamAppMetadata([...reports, report('uncovered', source('U'))]), { appMode: false })
-  assert.deepEqual(managedTeamAppMetadata([...reports, report('conflict', [app('A'), { ...source('S'), revalidate: 'partial' }])]), { appMode: false })
-  assert.deepEqual(managedTeamAppMetadata([]), { appMode: false })
-  assert.deepEqual(managedTeamAppMetadata([report('source', source('S'))]), { appMode: false })
+  assert.deepEqual(teamApp(globalLinks), { appMode: true, appFindings: 1 }, 'global links count just like local link reports')
+  assert.deepEqual(teamApp([...reports, report('uncovered', source('U'))]), { appMode: false })
+  assert.deepEqual(teamApp([...reports, report('conflict', [app('A'), { ...source('S'), revalidate: 'partial' }])]), { appMode: false })
+  assert.deepEqual(teamApp([]), { appMode: false })
+  assert.deepEqual(teamApp([report('source', source('S'))]), { appMode: false })
 })
 
 for (const format of ['JSON', 'Markdown']) {
@@ -48,8 +54,8 @@ for (const format of ['JSON', 'Markdown']) {
     assert.equal(findings.length, 4)
     assert.ok(findings.every(f => typeof f.id === 'string' && f.id.length > 0))
     assert.equal(new Set(findings.map(f => f.id)).size, 4, 'unrelated ID-less findings must remain distinct')
-    assert.deepEqual(managedTeamAppMetadata(loaded.slice(0, 2)), { appMode: true, appFindings: 3 })
-    assert.deepEqual(managedTeamAppMetadata(loaded), { appMode: false }, 'App findings must not cover unrelated source rows')
+    assert.deepEqual(teamApp(loaded.slice(0, 2)), { appMode: true, appFindings: 3 })
+    assert.deepEqual(teamApp(loaded), { appMode: false }, 'App findings must not cover unrelated source rows')
   })
 }
 
@@ -64,7 +70,7 @@ test('a team whose security restriction leaves only other analyzers\' findings s
     const loaded = await loadTeamReports({}, { get: id => Promise.resolve(Buffer.from(JSON.stringify(bodies[Number(id)]))) }, {
       user: { id: 'user', role: 'view' }, teamId: `restricted-${security}`, repositories: [], reports,
     })
-    return { app: managedTeamAppMetadata(loaded), ids: loaded.flatMap(r => reportEntries(r.data).flat().map(f => f.id)) }
+    return { app: teamApp(loaded), ids: loaded.flatMap(r => reportEntries(r.data).flat().map(f => f.id)) }
   }
   assert.deepEqual(await classify(true), { app: { appMode: true, appFindings: 2 }, ids: ['pass', 'code', 'import'] })
   assert.deepEqual(await classify(false), { app: { appMode: true, appFindings: 1 }, ids: ['import'] })

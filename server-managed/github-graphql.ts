@@ -30,3 +30,10 @@ export async function githubGraphql(query: string, variables: Record<string, unk
   }
   return body?.data
 }
+
+// What a query of repository `fullName` (its `$owner` and `$name`) answers of it.
+export async function repositoryGraphql<T>(fullName: string, query: string, variables: Record<string, unknown>, token: string, fetchImpl: typeof fetch,
+  tolerated?: (error: GraphqlError) => boolean): Promise<T | null | undefined> {
+  const [owner, name] = fullName.split('/')
+  return (await githubGraphql(query, { owner, name, ...variables }, token, fetchImpl, tolerated) as { repository?: T | null } | null)?.repository
+}

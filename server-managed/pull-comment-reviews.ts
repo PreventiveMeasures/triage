@@ -3,10 +3,11 @@
 // user publishes reviews to a team counting for the repository; never stored.
 import { createHash } from 'node:crypto'
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
-import { githubGraphql } from './github-graphql.ts'
+import { githubGraphql, repositoryGraphql } from './github-graphql.ts'
 import { type Lru, lru } from './lru.ts'
 import type { CommentReviews } from './pull-dependency-reviews.ts'
 import type { PublishedReview } from './repository-dependency-reviews.ts'
+import { nextCursor } from './repository-history.ts'
 import type { CommentReview, ParseCommentsInput, ReviewComment, ReviewVerdict, ReviewedDependencies } from './reviewed-dependencies.ts'
 
 const MAX_COMMENTS = 1000
@@ -45,17 +46,15 @@ function authored(node: Node, kind: ReviewComment['kind']): Authored[] {
     createdAt: node.createdAt, ...typeof node.lastEditedAt === 'string' ? { editedAt: node.lastEditedAt } : {}, url: typeof node.url === 'string' ? node.url : '' } }]
 }
 const nodes = (list: unknown): Node[] => Array.isArray(list) ? list as Node[] : []
-// The cursor a page ends at, where more follow it.
-const next = (page: Page | undefined) => page?.pageInfo?.hasNextPage === true && typeof page.pageInfo.endCursor === 'string' ? page.pageInfo.endCursor : null
 
 // Review `review`'s comments on lines of its diff: the page read with it,
 // then those after it read of GitHub, till as many as `room` are.
 async function inlineComments(review: Node, room: number, token: string, fetchImpl: typeof fetch): Promise<Authored[]> {
   const read = nodes(review.comments?.nodes).flatMap(inline => authored(inline, 'review-comment'))
-  for (let after = typeof review.id === 'string' ? next(review.comments) : null; after !== null && read.length < room;) {
+  for (let after = typeof review.id === 'string' ? nextCursor(review.comments?.pageInfo) : null; after !== null && read.length < room;) {
     const data = await githubGraphql(REVIEW_COMMENTS, { id: review.id, after }, token, fetchImpl) as { node?: { comments?: Page } | null } | null
     read.push(...nodes(data?.node?.comments?.nodes).flatMap(inline => authored(inline, 'review-comment')))
-    after = next(data?.node?.comments)
+    after = nextCursor(data?.node?.comments?.pageInfo)
   }
   return read
 }
@@ -67,7 +66,6 @@ async function pullComments(fullName: string, token: string, number: number, fet
   const key = `${fullName}\0${number}`
   const known = comments.get(key)
   if (known && Date.now() - known.at < KEPT_MS) return known
-  const [owner, name] = fullName.split('/') as [string, string]
   const read: Authored[] = []
   let open: boolean | null = null
   // Each connection read on from its cursor till it has no more, the other
@@ -75,9 +73,8 @@ async function pullComments(fullName: string, token: string, number: number, fet
   let cursors: { comments: string | null; reviews: string | null } = { comments: null, reviews: null }
   let reading = { comments: true, reviews: true }
   while ((reading.comments || reading.reviews) && read.length < MAX_COMMENTS) {
-    const data = await githubGraphql(QUERY, { owner, name, number, ...cursors, readComments: reading.comments, readReviews: reading.reviews }, token, fetchImpl) as
-      { repository?: { pullRequest?: { state?: unknown; comments?: Page; reviews?: Page } | null } | null } | null
-    const pull = data?.repository?.pullRequest
+    const pull = (await repositoryGraphql<{ pullRequest?: { state?: unknown; comments?: Page; reviews?: Page } | null }>(fullName, QUERY,
+      { number, ...cursors, readComments: reading.comments, readReviews: reading.reviews }, token, fetchImpl))?.pullRequest
     if (!pull) break
     open ??= pull.state === 'OPEN'
     for (const node of nodes(pull.comments?.nodes)) read.push(...authored(node, 'comment'))
@@ -85,7 +82,7 @@ async function pullComments(fullName: string, token: string, number: number, fet
       read.push(...authored(node, 'review'))
       read.push(...await inlineComments(node, MAX_COMMENTS - read.length, token, fetchImpl))
     }
-    cursors = { comments: reading.comments ? next(pull.comments) : null, reviews: reading.reviews ? next(pull.reviews) : null }
+    cursors = { comments: reading.comments ? nextCursor(pull.comments?.pageInfo) : null, reviews: reading.reviews ? nextCursor(pull.reviews?.pageInfo) : null }
     reading = { comments: cursors.comments !== null, reviews: cursors.reviews !== null }
   }
   const kept = { open: open === true, read: read.slice(0, MAX_COMMENTS) }

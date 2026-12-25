@@ -1,5 +1,12 @@
 const MAX_TEAM_PATH = 500
 
+// Paths, names and the like by their UTF-16 code units, as a plain sort orders
+// them: a package's files as they are read (npm-packages.ts readNpmTar), and Compare's.
+export const byCodeUnit = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+// The directory a file is in, '' at the root.
+export const directoryOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+
 // Canonicalize only equivalent Git paths ('/' separates; empty or '.' components are no-ops)
 // and reject ambiguous input rather than alter directory names used for authorization.
 // `{ ok:false }` makes the handler 400; `{ path:null }` means the whole repo.

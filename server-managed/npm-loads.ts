@@ -6,11 +6,13 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CompressionError, decompress } from '@preventive/archive/compression.js'
 import { npmTokenFor } from '../common/npm-token.js'
-import { encodeBrotli } from './brotli.ts'
+import { encodeJson } from './brotli.ts'
+import { SHA } from './github-values.ts'
 import { keptBriefly } from './kept-briefly.ts'
 import { MAX_NPM_PACKAGE_BYTES, MAX_NPM_PACKAGE_FILES, NPM_REGISTRY, NpmPackageError, type NpmPackageFile, type NpmVersionDocument, type TarReading,
   askUpstream, npmExecutablePaths, npmFileRows, npmPublishTime, readNpmTar } from './npm-packages.ts'
 import { keepFile, readKeptFile, upstreamCachePath } from './upstream-cache.ts'
+import { sharedRead } from './queue.ts'
 
 // The tar stream a package's files may come in, headers and padding included.
 // A tarball larger than that cannot unpack within it, so it is refused as it
@@ -150,7 +152,7 @@ async function downloadTarball(url: string, token: string | null): Promise<Buffe
 async function readTarball(doc: NpmVersionDocument): Promise<Uint8Array> {
   const expected = sha512Of(doc.dist.integrity), shasum = doc.dist.shasum, url = doc.dist.tarball
   if (!url.startsWith(`${NPM_REGISTRY}/${doc.name}/-/`) || URL.parse(url)?.href !== url || expected === null
-    || (shasum !== null && !/^[\da-f]{40}$/u.test(shasum))) throw new NpmPackageError(502, 'upstream-invalid')
+    || (shasum !== null && !SHA.test(shasum))) throw new NpmPackageError(502, 'upstream-invalid')
   const kept = tarballCache === null ? null : upstreamCachePath(tarballCache, 'npm/tarballs', `${doc.name}@${doc.version}.tgz`)
   if (kept !== null) {
     for (const path of [kept, npmCachePath(expected)]) {
@@ -169,15 +171,6 @@ async function readTarball(doc: NpmVersionDocument): Promise<Uint8Array> {
 // those each one's own document names.
 const reading = new Map<string, Promise<Uint8Array>>()
 const unpacking = new Map<string, Promise<Unpacked>>()
-
-function sharedRead<T>(pending: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
-  let job = pending.get(key)
-  if (!job) {
-    const started = read().finally(() => { if (pending.get(key) === started) pending.delete(key) })
-    pending.set(key, job = started)
-  }
-  return job
-}
 
 const sharedTarball = (doc: NpmVersionDocument) => sharedRead(reading, tarballKey(doc), () => readTarball(doc))
 
@@ -224,6 +217,12 @@ export function loadNpmFiles(doc: NpmVersionDocument): NpmLoad<NpmPackageFile[]>
   return shared('files', doc, async () => (await unpackedOf(doc)).files)
 }
 
+// What `use` makes of versions' files, their loads released once it has.
+export async function withNpmFiles<T>(docs: NpmVersionDocument[], use: (...lists: NpmPackageFile[][]) => T | Promise<T>): Promise<T> {
+  const taken = docs.map(loadNpmFiles)
+  try { return await use(...await Promise.all(taken.map(load => load.result))) } finally { for (const load of taken) load.release() }
+}
+
 // The version as the viewer reads it, as brotli-encoded JSON, with what is kept about its package
 // (`known`, npm-insights.ts npmKnown) so the viewer need not ask. Encoding is where a load holds
 // the most, so it holds its place until the body is done; concurrent readers share the first's body.
@@ -231,9 +230,9 @@ export function loadNpmPackageBody(doc: NpmVersionDocument, known: () => object 
   published: () => Promise<string | null> = npmPublishTime(doc).read): NpmLoad<Buffer> {
   return shared('package', doc, async () => {
     const { files, tarballSize } = await unpackedOf(doc)
-    return encodeBrotli(Buffer.from(JSON.stringify({
+    return encodeJson({
       name: doc.name, version: doc.version, private: doc.private, integrity: doc.dist.integrity, tarballSize,
       published: await published(), manifest: doc.manifest, files: npmFileRows(files), executable: npmExecutablePaths(files), known: known(),
-    })))
+    })
   })
 }

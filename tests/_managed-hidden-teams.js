@@ -50,7 +50,6 @@ export async function checkHiddenTeams(db) {
     assert.equal(await db.createWorkspaceShare('session', 10, 'team', `share-${role}`), false)
   }
   assert.deepEqual(await db.listRepoScopesForUser(user), [])
-  assert.equal(await db.userCanReadRepo(user, 1), false)
   assert.equal(await db.userCanReadRepoPath(user, 1, 'app/src'), false)
   assert.equal(await db.userCanReadReport(user, 'report'), false)
   assert.equal(await db.userCanReadBundle(user, 'bundle'), false)
@@ -74,7 +73,6 @@ export async function checkHiddenTeams(db) {
   assert.equal(await db.setTeamHidden('team', false, 3), true)
   assert.deepEqual(await db.listTeams(), [team])
   assert.equal((await db.listTeamsForUser(user)).length, 1)
-  assert.equal(await db.userCanReadRepo(user, 1), true)
   assert.equal(await db.userCanReadRepoPath(user, 1, 'app/src'), true)
   assert.equal(await db.userCanReadReport(user, 'report'), true)
   assert.equal(await db.userCanReadBundle(user, 'bundle'), true)

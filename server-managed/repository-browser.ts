@@ -5,19 +5,16 @@ import type { SelectedRepo } from './db.ts'
 import { type GithubIdentity, READ_PERMISSIONS, githubRepoPermission, githubUserIdentity, publicRepositoryName, repoAccessToken } from './github-app.ts'
 import { GithubApiError, isGithubMoved } from './github-errors.ts'
 import { GITHUB_API, encodedPath, githubJson, onTokenRejected, repoApi } from './github-requests.ts'
-import { SHA } from './github-values.ts'
+import { isSha, refCommits } from './github-values.ts'
+import { perOwner } from './queue.ts'
 import { MAX_PACKAGE_BYTES, readConfigEntryPoints, readPackageEntryPoints } from './package-entry-points.ts'
 import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG } from './stasis-config.ts'
+import { treeListing } from './repository-changes.ts'
 import { readSolidityEntryPoints } from './solidity-entry-points.ts'
 import { parseGithubCommit } from './bundle-commits.ts'
 import { appDependabotAlerts } from './dependabot-access.ts'
 
 const REFS_PAGE = 100
-
-// Each branch or tag GitHub lists, by its name and commit, those it names
-// one for.
-const refCommits = (items: { name?: unknown; commit?: { sha?: unknown } }[]) => items.flatMap(item => typeof item?.name === 'string' && item.name
-  && typeof item.commit?.sha === 'string' && SHA.test(item.commit.sha) ? [{ name: item.name, sha: item.commit.sha }] : [])
 
 // Each branch GitHub lists, by its name and commit. Branches are listed by
 // name, a full page of them leaving the default branch out where many come
@@ -26,7 +23,7 @@ async function branchCommits(read: (suffix: string) => Promise<unknown>, branche
   const listed = refCommits(branches)
   if (!defaultBranch || branches.length < REFS_PAGE || listed.some(item => item.name === defaultBranch)) return listed
   const ref = await read(`/git/ref/heads/${encodedPath(defaultBranch)}`).catch(() => null) as { object?: { sha?: unknown } } | null
-  return typeof ref?.object?.sha === 'string' && SHA.test(ref.object.sha) ? [...listed, { name: defaultBranch, sha: ref.object.sha }] : listed
+  return isSha(ref?.object?.sha) ? [...listed, { name: defaultBranch, sha: ref.object.sha }] : listed
 }
 
 export interface RepositoryEntry { name: string; path: string; type: 'dir' | 'file' | 'symlink' | 'submodule' }
@@ -75,11 +72,10 @@ type AccessVerdict = { until: number; data: RepoMetadata; credential: 'user' | '
 type VerdictCache = { get(): AccessVerdict | undefined; set(verdict: Omit<AccessVerdict, 'until' | 'userToken'>): void }
 const MAX_ACCESS_VERDICTS = 1000
 // By the fetch reading GitHub, as installation tokens are: a test's own.
-const accessVerdicts = new WeakMap<typeof fetch, Map<string, AccessVerdict>>()
+const accessVerdicts = perOwner(() => new Map<string, AccessVerdict>())
 const hashed = (token: string) => createHash('sha256').update(token).digest('hex')
 onTokenRejected((token, fetchImpl) => {
-  const kept = accessVerdicts.get(fetchImpl)
-  if (!kept) return
+  const kept = accessVerdicts(fetchImpl)
   const rejected = hashed(token)
   for (const [key, verdict] of kept) if (verdict.userToken === rejected) kept.delete(key)
 })
@@ -87,8 +83,7 @@ onTokenRejected((token, fetchImpl) => {
 function verdictCache(config: ManagedConfig, user: RepositoryBrowserUser, repo: SelectedRepo, fetchImpl: typeof fetch): VerdictCache | null {
   const keepMs = config.repositoryAccessCacheMs
   if (!(keepMs > 0)) return null
-  const kept = accessVerdicts.get(fetchImpl) ?? new Map<string, AccessVerdict>()
-  accessVerdicts.set(fetchImpl, kept)
+  const kept = accessVerdicts(fetchImpl)
   // The token hashed with the rest, never kept as it is; the repository by
   // its name as the reader names it now (currentMetadata).
   const keyed = () => createHash('sha256').update(JSON.stringify([user.githubUserId, user.token, repo.repoId, repo.fullName.toLowerCase(), repo.installationId,
@@ -155,13 +150,11 @@ export function createRepositoryBrowser(config: ManagedConfig, user: RepositoryB
 // How many files the tree `tree` and every tree under it hold, and their bytes, as GitHub lists them
 // at once with a reader's `token`; null where GitHub cuts the listing short (past 100,000 entries).
 export async function repositoryTreeFiles(fullName: string, token: string | null, tree: string, fetchImpl: typeof fetch = globalThis.fetch) {
-  if (!SHA.test(tree)) throw new GithubApiError(400, 'bad-tree')
-  const url = `${repoApi(fullName)}/git/trees/${tree}?recursive=1`
-  const data = await githubJson(url, token, fetchImpl) as { tree?: unknown; truncated?: unknown }
-  if (!Array.isArray(data?.tree)) throw new GithubApiError(502, 'github-malformed')
-  if (data.truncated === true) return null
+  if (!isSha(tree)) throw new GithubApiError(400, 'bad-tree')
+  const { entries, truncated } = await treeListing(fullName, token, fetchImpl)(tree, true)
+  if (truncated) return null
   let bytes = 0, files = 0
-  for (const item of data.tree as { type?: unknown; size?: unknown }[]) {
+  for (const item of entries) {
     if (item?.type !== 'blob') continue
     files++
     if (typeof item.size === 'number' && item.size > 0) bytes += item.size
@@ -317,7 +310,7 @@ async function repositoryReader(repo: SelectedRepo, userToken: string | null, in
     // The first commit a listing from `sha` returns is that commit, without
     // the files GET /commits/:sha adds.
     async commitDetails(sha: string) {
-      return SHA.test(sha) ? parseGithubCommit(sha, await read(`/commits?sha=${sha}&per_page=1`)) : null
+      return isSha(sha) ? parseGithubCommit(sha, await read(`/commits?sha=${sha}&per_page=1`)) : null
     },
     // `strict`, for a build: only stasis.config.json's entries are read, all of
     // them or the listing fails (readConfigEntryPoints), as does one GitHub

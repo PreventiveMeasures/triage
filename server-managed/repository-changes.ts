@@ -3,7 +3,9 @@
 // changes, so each is kept by the commit, read of GitHub once.
 import { GithubApiError } from './github-errors.ts'
 import { githubJson, repoApi } from './github-requests.ts'
-import { SHA } from './github-values.ts'
+import { count, isSha } from './github-values.ts'
+import type { KeptBy, KeptEach } from './npm-kept.ts'
+import { byCodeUnit } from './repo-path.ts'
 import { eachOf } from './queue.ts'
 
 // Commits an answer tells at most, read of GitHub as many at once as
@@ -22,10 +24,7 @@ export type ChangedFile = [path: string, status: Exclude<ChangeStatus, 'R'>] | [
 export interface CommitChanges { files: ChangedFile[]; more: boolean }
 
 // What each commit changes kept, by the commit.
-export interface ChangesStore {
-  read(shas: string[]): Promise<Map<string, CommitChanges>>
-  write(sha: string, changes: CommitChanges): Promise<void>
-}
+export type ChangesStore = KeptEach<CommitChanges>
 
 const pathOf = (value: unknown) => typeof value === 'string' && value !== '' && value.length <= MAX_PATH && !/\p{Cc}/u.test(value) ? value : null
 // No such commit: GitHub's 404, or its 422 for an id naming none.
@@ -88,7 +87,7 @@ async function commitFiles(url: string, token: string | null, fetchImpl: typeof 
 // for one GitHub has no commit of (as one of another repository is).
 export async function repositoryChanges(fullName: string, token: string | null, shas: string[], kept: ChangesStore,
   fetchImpl: typeof fetch = globalThis.fetch): Promise<Map<string, CommitChanges | null>> {
-  const asked = [...new Set(shas)].filter(sha => SHA.test(sha))
+  const asked = [...new Set(shas)].filter(isSha)
   const found = new Map<string, CommitChanges | null>(await kept.read(asked))
   const repo = repoApi(fullName)
   await eachOf(asked.filter(sha => !found.has(sha)), CHANGES_PARALLEL, async sha => {
@@ -112,19 +111,16 @@ export const TREES_READ = 3
 const MAX_TREE_READS = 400
 const TREES_PARALLEL = 6
 export interface CommitTree { files: string[]; sizes: number[]; cut: boolean }
-interface TreeStore {
-  read(commit: string): Promise<CommitTree | null>
-  write(commit: string, tree: CommitTree): Promise<void>
-}
+type TreeStore = KeptBy<CommitTree>
 
 type TreeEntry = { type?: unknown; path?: unknown; sha?: unknown; size?: unknown }
 // A file read: its path and its bytes.
 type Blob = [path: string, size: number]
-const byPath = ([a]: Blob, [b]: Blob) => a < b ? -1 : a > b ? 1 : 0
+const byPath = ([a]: Blob, [b]: Blob) => byCodeUnit(a, b)
 type TreeListing = (tree: string, recursive: boolean) => Promise<{ entries: TreeEntry[]; truncated: boolean }>
 // A tree's entries as GitHub lists them, those of every tree under it too
 // where `recursive`, and whether it cut the listing short.
-const treeListing = (fullName: string, token: string | null, fetchImpl: typeof fetch): TreeListing => {
+export const treeListing = (fullName: string, token: string | null, fetchImpl: typeof fetch): TreeListing => {
   const repo = repoApi(fullName)
   return async (tree, recursive) => {
     const data = await githubJson(`${repo}/git/trees/${tree}${recursive ? '?recursive=1' : ''}`, token, fetchImpl) as { tree?: unknown; truncated?: unknown }
@@ -135,7 +131,7 @@ const treeListing = (fullName: string, token: string | null, fetchImpl: typeof f
 
 export async function repositoryTree(fullName: string, token: string | null, commit: string, kept: TreeStore,
   fetchImpl: typeof fetch = globalThis.fetch): Promise<CommitTree | null> {
-  if (!SHA.test(commit)) return null
+  if (!isSha(commit)) return null
   const held = await kept.read(commit)
   if (held) return held
   const listing = treeListing(fullName, token, fetchImpl)
@@ -158,7 +154,7 @@ export async function repositoryTree(fullName: string, token: string | null, com
 function blobsOf(entries: TreeEntry[], prefix: string, files: Blob[]) {
   for (const item of entries) {
     if (item?.type !== 'blob' || !pathOf(item.path)) continue
-    files.push([`${prefix}${item.path as string}`, Number.isSafeInteger(item.size) && (item.size as number) > 0 ? item.size as number : 0])
+    files.push([`${prefix}${item.path as string}`, count(item.size)])
   }
 }
 
@@ -186,8 +182,7 @@ async function treeByTrees(commit: string, listing: TreeListing, files: Blob[]):
     const asked = round.filter(({ prefix }) => prefix.split('/').length - 1 < kept).slice(0, Math.max(0, MAX_TREE_READS - reads))
     cut ||= asked.length < round.length
     reads += asked.length
-    const listed: Awaited<ReturnType<TreeListing>>[] = []
-    await eachOf([...asked.keys()], TREES_PARALLEL, async at => { listed[at] = await listing(asked[at]!.tree, asked[at]!.recursive) })
+    const listed = await eachOf(asked, TREES_PARALLEL, ({ tree, recursive }) => listing(tree, recursive))
     const next: typeof round = []
     for (const [at, { tree, prefix, recursive }] of asked.entries()) {
       const { entries, truncated } = listed[at]!
@@ -200,7 +195,7 @@ async function treeByTrees(commit: string, listing: TreeListing, files: Blob[]):
       if (recursive) continue
       for (const item of entries) {
         const path = pathOf(item?.path)
-        if (item?.type === 'tree' && path && typeof item.sha === 'string' && SHA.test(item.sha)) next.push({ tree: item.sha, prefix: `${prefix}${path}/`, recursive: true })
+        if (item?.type === 'tree' && path && isSha(item.sha)) next.push({ tree: item.sha, prefix: `${prefix}${path}/`, recursive: true })
       }
     }
     round = next
@@ -250,7 +245,7 @@ async function directoryTree(fullName: string, token: string | null, commit: str
     if (!listed) return null
     blobsOf(listed.entries, prefix, above)
     const entry = listed.entries.find(item => item?.path === name && item.type === 'tree')
-    if (typeof entry?.sha !== 'string' || !SHA.test(entry.sha)) return { id: null, above }
+    if (!isSha(entry?.sha)) return { id: null, above }
     tree = entry.sha
     prefix += `${name}/`
   }
@@ -269,5 +264,5 @@ function treeWithin({ files, sizes, cut }: CommitTree, path: string): CommitTree
 export function changesAsked(shas: string | null): string[] | null {
   if (!shas) return null
   const asked = [...new Set(shas.split(','))]
-  return asked.length <= CHANGES_ASKED && asked.every(sha => SHA.test(sha)) ? asked : null
+  return asked.length <= CHANGES_ASKED && asked.every(isSha) ? asked : null
 }

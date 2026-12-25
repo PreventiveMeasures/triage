@@ -121,17 +121,13 @@ export function riskLine(pkg: AssessedPackage, { published, findings, score }: A
 export async function assessPackage(source: AssessingSource, signal: AbortSignal, pkg: AssessedPackage, teamScoped: boolean): Promise<RiskLine | null> {
   const at = { type: 'risk', ...pkg } as const
   let doc: NpmVersionDocument | NpmPackageError | undefined
-  for (let attempt = 0; ; attempt++) {
-    try {
+  try {
+    return await notBusy(async (): Promise<RiskLine> => {
       const read = doc ??= await documentOf(source, pkg, signal)
       if (!(read instanceof NpmPackageError) && pkg.integrity !== undefined && !pkg.integrity.split(/\s+/u).includes(read.dist.integrity)) return { ...at, error: 'integrity-mismatch' }
       return riskLine(pkg, read instanceof NpmPackageError ? await removedOf(source, pkg, teamScoped, signal, read) : await assessedOf(source, pkg, teamScoped, signal, read))
-    } catch (error) {
-      if (signal.aborted) return null
-      if (!isBusy(error) || attempt >= BUSY_RETRIES) return { ...at, ...failureOf(error) }
-      try { await delay(BUSY_WAIT_MS * Math.min(attempt + 1, 5), undefined, { signal }) } catch { return null }
-    }
-  }
+    }, signal)
+  } catch (error) { return signal.aborted ? null : { ...at, ...failureOf(error) } }
 }
 
 async function documentOf(source: AssessingSource, pkg: AssessedPackage, signal: AbortSignal): Promise<NpmVersionDocument | NpmPackageError> {

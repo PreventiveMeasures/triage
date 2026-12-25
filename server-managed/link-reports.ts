@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { type StorageKey, unwrapStorageValue, wrapStorageValue } from '../server-common/storage-crypto.ts'
 import { parseLinkedFindings } from '../client/linked-findings.js'
 import type { ManagedSql } from './sql.ts'
-import { ManagedMutationError, sessionAdmin } from './management.ts'
+import { disjointSets } from '../common/disjoint-sets.ts'
+import { ManagedMutationError, sessionUser } from './management.ts'
 
 export const LINK_REPORT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS managed_link_report (
@@ -87,7 +88,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       return (await db.prepare(`SELECT ${columns} FROM managed_link_report ORDER BY uploaded_at DESC, id`).all() as Parameters<typeof map>[0][]).map(map)
     },
     async getLinkReport(sessionId, id) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       const row = await db.prepare(`SELECT ${columns}, encrypted_groups AS payload FROM managed_link_report WHERE id = ?`).get(id) as (Parameters<typeof map>[0] & { payload: string }) | undefined
       if (!row) throw new ManagedMutationError(404, 'no-link-report')
       const { payload, ...report } = row
@@ -101,7 +102,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       return rows.flatMap(row => decryptGroups(key, row.id, row.payload))
     },
     async importLinkReport(sessionId, filename, content) {
-      const user = await sessionAdmin(db, sessionId)
+      const user = await sessionUser(db, sessionId, 'admin')
       if (!key) throw new ManagedMutationError(503, 'storage-encryption-required')
       const parsed = parseLinkReport(content)
       if (!parsed || parsed.skipped) throw new ManagedMutationError(400, 'invalid-link-report')
@@ -119,7 +120,7 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
       } finally { plain.fill(0) }
     },
     async setLinkReportEnabled(sessionId, id, enabled) {
-      await sessionAdmin(db, sessionId)
+      await sessionUser(db, sessionId, 'admin')
       if (!(await db.prepare('UPDATE managed_link_report SET enabled = ? WHERE id = ?').run(+enabled, id)).changes) throw new ManagedMutationError(404, 'no-link-report')
     },
   }
@@ -128,21 +129,8 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
 // Merge complete components BEFORE projecting them onto the response. An ID
 // absent from every returned report can still bridge two visible findings.
 export function mergeLinkGroups(groups: readonly string[][], present?: ReadonlySet<string>): string[][] {
-  const parents = new Map<string, string>()
-  const root = (id: string): string => {
-    if (!parents.has(id)) parents.set(id, id)
-    let value = id
-    while (parents.get(value) !== value) {
-      parents.set(value, parents.get(parents.get(value)!)!)
-      value = parents.get(value)!
-    }
-    return value
-  }
-  for (const ids of groups) {
-    if (ids.length === 0) continue
-    const first = root(ids[0]!)
-    for (const id of ids.slice(1)) { const other = root(id); if (other !== first) parents.set(other, first) }
-  }
-  const shown = [...parents.keys()].filter(id => !present || present.has(id))
-  return [...Map.groupBy(shown, root).values()].filter(ids => ids.length >= 2)
+  const { find, join, keys } = disjointSets<string>()
+  for (const ids of groups) for (const id of ids) join(ids[0]!, id)
+  const shown = [...keys()].filter(id => !present || present.has(id))
+  return [...Map.groupBy(shown, find).values()].filter(ids => ids.length >= 2)
 }
