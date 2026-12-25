@@ -154,9 +154,8 @@ export class ScanPage extends LitElement {
 
   get _scopeFiles() {
     const reason = this._reasonData
-    const modules = reason?.fileModules
     const paths = reason?.filePaths ? new Set(reason.filePaths) : null
-    return (this._bundle?.files ?? []).filter((file) => (modules == null || modules.includes(file.module)) && (paths == null || paths.has(file.path))).toSorted((a, b) => b.bytes - a.bytes)
+    return (this._bundle?.files ?? []).filter((file) => paths == null || paths.has(file.path)).toSorted((a, b) => b.bytes - a.bytes)
   }
 
   get _files() { return codeScanFiles(this._scopeFiles) }

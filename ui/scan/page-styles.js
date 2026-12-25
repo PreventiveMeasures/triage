@@ -41,7 +41,7 @@ export const SCAN_PAGE_STYLES = css`
   .create-bundle-button { display: inline-flex; align-items: center; flex: none; height: 1.25rem; padding: 0 calc(.4rem + 1px); border: 0; border-radius: var(--ui-radius, 4px); color: var(--muted); background: transparent; font-size: .65rem; white-space: nowrap; }
   .create-bundle-button:hover { color: var(--text); background: var(--surface-active); }
   .create-bundle-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .field label, .scope-field > span { color: var(--muted); font-size: .68rem; }
+  .field label { color: var(--muted); font-size: .68rem; }
   select { min-width: 0; height: 2rem; padding: .28rem .5rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 5px); color: var(--text); background: var(--bg); font-size: .76rem; }
   .bundle-stats { display: grid; grid-template-columns: repeat(4, max-content); align-items: center; gap: .45rem 1.1rem; min-width: 0; }
   .metric { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; white-space: nowrap; }
@@ -82,7 +82,6 @@ export const SCAN_PAGE_STYLES = css`
   .package-name { font-size: .7rem; }
   .package-size { color: var(--muted); font-size: .64rem; font-variant-numeric: tabular-nums; }
   .package-row.excluded .package-name { color: var(--muted); text-decoration: line-through; }
-  .file-panel { min-width: 0; }
   .file-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 22rem; overflow: auto; overscroll-behavior: none; }
   .file { display: flex; align-items: center; gap: .45rem; min-width: 0; padding: .35rem .75rem; border-bottom: 1px solid var(--border); }
   .file input { flex: 0 0 auto; }

@@ -11,7 +11,8 @@ export function sharedRegimeModel(regimes) {
     ? { model: first.model, effort: first.effort } : null
 }
 
-export function normalizeAppModel(selection, catalogue) {
+// `selection`'s model and effort where `catalogue` has them, else its defaults; null where it has no model.
+export function normalizeModel(selection, catalogue) {
   const model = catalogue.models.find(candidate => candidate.id === selection?.model)
     ?? catalogue.models.find(candidate => candidate.id === catalogue.defaultModel) ?? catalogue.models[0]
   if (!model) return null
@@ -19,13 +20,9 @@ export function normalizeAppModel(selection, catalogue) {
 }
 
 export function normalizeRegimes(regimes, catalogue) {
-  const fallback = catalogue.models.find(model => model.id === catalogue.defaultModel) ?? catalogue.models[0]
-  if (!fallback) return []
-  return (regimes.length > 0 ? regimes : [{ mode: 'generic', isolate: false }]).map(regime => {
-    const model = catalogue.models.find(candidate => candidate.id === regime.model) ?? fallback
-    return { ...regime, mode: REGIME_MODES.includes(regime.mode) ? regime.mode : 'generic', model: model.id,
-      effort: model.efforts.includes(regime.effort) ? regime.effort : defaultEffort(model), isolate: !!regime.isolate }
-  })
+  if (catalogue.models.length === 0) return []
+  return (regimes.length > 0 ? regimes : [{ mode: 'generic', isolate: false }]).map(regime => ({ ...regime,
+    mode: REGIME_MODES.includes(regime.mode) ? regime.mode : 'generic', ...normalizeModel(regime, catalogue), isolate: !!regime.isolate }))
 }
 
 export function duplicateRegimes(regimes) {

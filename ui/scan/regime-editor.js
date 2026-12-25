@@ -4,7 +4,7 @@ import { repeat } from 'lit/directives/repeat.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import { effortName, modelName } from '../view/scan-models.js'
-import { REGIME_MODES, duplicateRegimes, normalizeAppModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
+import { REGIME_MODES, duplicateRegimes, normalizeModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
 
 export class RegimeEditor extends LitElement {
   static properties = {
@@ -49,7 +49,7 @@ export class RegimeEditor extends LitElement {
   }
   _syncAppModel() {
     const shared = sharedRegimeModel(this._rows)
-    const selection = normalizeAppModel((this.appModelAutomatic ? shared : null) ?? this.appModel ?? this._rows[0], this._catalogue)
+    const selection = normalizeModel((this.appModelAutomatic ? shared : null) ?? this.appModel ?? this._rows[0], this._catalogue)
     if (this.appModel?.model !== selection?.model || this.appModel?.effort !== selection?.effort) this.appModel = selection
     this._resolvedAppModel = this.appModel
     const agree = !!shared && shared.model === selection?.model && shared.effort === selection?.effort

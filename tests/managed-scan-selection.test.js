@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './_polyfills.js'
 import '../ui/scan/page.js'
-import { SCAN_REPOSITORY_FIXTURES, cloneScanFixtures } from '../ui/scan/fixtures.js'
+import { SCAN_REPOSITORY_FIXTURES, cloneScanFixtures } from './_scan-fixtures.js'
 import { storedScanSource } from '../ui/scan/bundle-source.js'
 
 const Scans = customElements.get('deepview-scan-page')

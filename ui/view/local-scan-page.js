@@ -7,6 +7,7 @@ import { currentScanServer } from './scan-navigation.js'
 import { ScanAccess } from '../scan/access.js'
 import { detectTokenProvider } from '../scan/provider-token.js'
 import { providerIcon } from './provider-icons.js'
+import { loadLatest } from './scan-model-picker.js'
 import '../scan/page.js'
 import { loadLocalReportSources, loadLocalScanBundle, loadLocalScanSource } from './scan-local-source.js'
 import { showToast } from './toast.js'
@@ -47,11 +48,8 @@ class LocalScanPage extends LitElement {
     this._resetAccess()
   }
   async _loadSource() {
-    this._controller?.abort()
-    const controller = this._controller = new AbortController()
     this._error = null
-    try { this._source = await withLoadingToast('Loading bundles…', controller.signal, () => loadLocalScanSource(controller.signal)) }
-    catch (err) { if (!controller.signal.aborted) this._error = String(err?.message ?? err) }
+    await loadLatest(this, signal => withLoadingToast('Loading bundles…', signal, () => loadLocalScanSource(signal)), source => { this._source = source })
   }
   _resetAccess() {
     this._access.reset(this._server)
