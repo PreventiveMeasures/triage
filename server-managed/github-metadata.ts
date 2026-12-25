@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS managed_github_tag_listing (
 ) STRICT;
 `
 
+// The rows `statement` reads for `keys`, its JSON array; without any it isn't run.
+async function rowsOf<T extends object>(statement: ReturnType<ManagedSql['prepare']>, keys: readonly unknown[]): Promise<T[]> {
+  if (keys.length === 0) return []
+  return (await statement.all(JSON.stringify(keys)) as T[]).map(row => ({ ...row }))
+}
+
 export function githubMetadataMethods(db: ManagedSql): GithubMetadataStore {
   const list = db.prepare(`SELECT cache_key AS key, title, description, status, state_reason AS stateReason, fetched_at AS fetchedAt, attempted_at AS attemptedAt
     FROM managed_github_metadata WHERE cache_key IN (SELECT value FROM json_each(?))`)
@@ -132,11 +138,7 @@ export function githubMetadataMethods(db: ManagedSql): GithubMetadataStore {
       OR (managed_github_repository_visibility.checked_at = excluded.checked_at
         AND (managed_github_repository_visibility.is_public = 1 OR excluded.is_public = 0))`)
   return {
-    async listGithubMetadata(keys) {
-      if (keys.length === 0) return []
-      const rows = await list.all(JSON.stringify(keys)) as GithubMetadata[]
-      return rows.map(row => ({ ...row }))
-    },
+    listGithubMetadata: keys => rowsOf(list, keys),
     async setGithubMetadata(entries) {
       if (entries.length > 0) await set.run({ contexts: JSON.stringify(entries) })
     },
@@ -144,8 +146,7 @@ export function githubMetadataMethods(db: ManagedSql): GithubMetadataStore {
       if (keys.length > 0) await attempt.run(attemptedAt, JSON.stringify(keys), attemptedAt)
     },
     async listGithubRepositoryVisibility(repoIds) {
-      if (repoIds.length === 0) return []
-      const rows = await visibility.all(JSON.stringify(repoIds)) as (Omit<GithubRepositoryVisibility, 'public'> & { public: number })[]
+      const rows = await rowsOf<Omit<GithubRepositoryVisibility, 'public'> & { public: number }>(visibility, repoIds)
       return rows.map(row => ({ ...row, public: row.public === 1 }))
     },
     async setGithubRepositoryVisibility(entries) {
@@ -182,19 +183,11 @@ export function githubCommitMethods(db: ManagedSql): GithubCommitStore {
     ON CONFLICT (repo_id, name) DO UPDATE SET commit_key = excluded.commit_key, observed_us = excluded.observed_us
     WHERE managed_github_tag.observed_us < excluded.observed_us`)
   return {
-    async listGithubCommits(keys) {
-      if (keys.length === 0) return []
-      const rows = await commits.all(JSON.stringify(keys)) as GithubCommit[]
-      return rows.map(row => ({ ...row }))
-    },
+    listGithubCommits: keys => rowsOf(commits, keys),
     async setGithubCommits(entries) {
       if (entries.length > 0) await setCommits.run({ contexts: JSON.stringify(entries) })
     },
-    async listGithubCommitTags(keys) {
-      if (keys.length === 0) return []
-      const rows = await commitTags.all(JSON.stringify(keys)) as { key: string; name: string }[]
-      return rows.map(row => ({ ...row }))
-    },
+    listGithubCommitTags: keys => rowsOf(commitTags, keys),
     async refreshGithubTags(repoId, tags, complete, observedUs) {
       // Writes hold the store's writer lock: the listing read stays current.
       const last = (await lastListing.get(repoId) as { observedUs: number } | undefined)?.observedUs

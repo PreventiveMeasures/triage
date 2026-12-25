@@ -937,7 +937,7 @@ test('the dropdown rechecks local team access and omits deactivated repositories
   assert.equal((await request({ repoId: '1' }, { route: 'refs' })).status, 404)
   await db.setUserRole(userId, 'admin')
   assert.equal((await request({}, { route: 'browsable' })).body.repos.length, 1)
-  await db.deselectRepo(1)
+  await db.deleteRepo(1)
   assert.deepEqual((await request({}, { route: 'browsable' })).body.repos, [])
   assert.equal((await request({ repoId: '1' }, { route: 'refs' })).status, 404)
 })

@@ -651,7 +651,7 @@ test('listUserRepos: paginates GET /user/repos, dedupes + sorts (read-only)', as
   assert.ok(calls.every((c) => c.startsWith('GET')))
 })
 
-test('db: selectRepo upserts (keeps added_at/by), listSelectedRepos reads, deselectRepo removes', async () => {
+test('db: selectRepo upserts (keeps added_at/by), listSelectedRepos reads, deleteRepo removes', async () => {
   const db = openSqliteManagedDb(':memory:')
   const uid = await db.upsertUser({ githubUserId: 1, login: 'alice', name: null, avatarUrl: null }, 1000)
   await db.selectRepo({ repoId: 42, fullName: 'o/repo', private: true, installationId: 7, defaultBranch: 'main', htmlUrl: 'https://github.com/o/repo', addedBy: uid }, 2000)
@@ -663,8 +663,8 @@ test('db: selectRepo upserts (keeps added_at/by), listSelectedRepos reads, desel
   rows = await db.listSelectedRepos()
   assert.equal(rows.length, 1)
   assert.deepEqual([rows[0].fullName, rows[0].private, rows[0].installationId, rows[0].addedAt], ['o/renamed', false, null, 2000])
-  assert.equal(await db.deselectRepo(42), true)
-  assert.equal(await db.deselectRepo(42), false) // already gone → false
+  assert.equal(await db.deleteRepo(42), true)
+  assert.equal(await db.deleteRepo(42), false) // already gone → false
   assert.deepEqual(await db.listSelectedRepos(), [])
   await db.close()
 })
@@ -1680,7 +1680,7 @@ test('db: teams — create/list/delete, repo (+path) & member (+perms) links, FK
   assert.deepEqual([t.members[0].dependencies, t.members[0].security], [true, true])
 
   // Deselecting the repo cascades the managed_team_repo link away.
-  await db.deselectRepo(7)
+  await db.deleteRepo(7)
   ;[t] = await db.listTeams()
   assert.deepEqual(t.repos, [])
 

@@ -291,7 +291,7 @@ for (const change of ['role', 'logout', 'team', 'repository', 'github', 'root'])
       if (change === 'role') await f.db.setUserRole(f.session.userId, 'view')
       if (change === 'logout') await endSession(config, f.db, f.session.setCookie.split(';')[0])
       if (change === 'team') await f.db.removeTeamMember('team', f.session.userId)
-      if (change === 'repository') await f.db.deselectRepo(1)
+      if (change === 'repository') await f.db.deleteRepo(1)
       if (change === 'github') Object.assign(f.metadata, { private: true, visibility: 'private' })
       if (change === 'root') { await f.db.removeTeamRepo('team', 1); await f.db.setTeamRepo('team', 1, 'src') }
       return result
