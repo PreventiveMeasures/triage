@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { createSyncSuggester, hasOpenModal } from '../ui/view/sync-suggest.js'
-import { hasOpenModal as sharedHasOpenModal } from '../ui/view/open-modal.js'
+import { createSyncSuggester } from '../ui/view/sync-suggest.js'
 
 // Deterministic scheduler: queued callbacks run on `flush()`.
 function harness(results, modals = []) {
@@ -99,9 +98,5 @@ describe('sync suggestion (auto-opened "Reports out of sync")', () => {
     await h.flush()
     assert.equal(retries, 1)
     assert.deepEqual(h.opened, [['a.json']], 'opened once the other dialog is gone')
-  })
-
-  it('re-exports the shared hasOpenModal', () => {
-    assert.equal(hasOpenModal, sharedHasOpenModal)
   })
 })

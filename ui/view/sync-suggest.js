@@ -3,8 +3,6 @@
 // and never over another modal (`showModal()` stacks), retrying a little later.
 import { hasOpenModal } from './open-modal.js'
 
-export { hasOpenModal }
-
 const RETRY_AFTER_CONFLICT_MS = 1500
 
 // `open(names)` → `{ shown, sync }`; `later` and `modalOpen` injectable for tests.
