@@ -4,6 +4,7 @@ import { tmpdir, totalmem } from 'node:os'
 import { join, posix } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { Package } from '@preventive/upstream/advisories.js'
+import { isPatchPath } from '../common/managed/npm-packages.js'
 import { isNpmTokenName } from '../common/npm-token.js'
 import { BUNDLE_BUILD_TIMEOUT_MS, type BundleBuildLeaseStore } from './bundle-build-leases.ts'
 import { type BundleBuildDiagnostic, type BundleBuildStage, bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
@@ -38,16 +39,11 @@ export function branchName(value: unknown): value is string {
     && !/[\p{Cc}\s~^:?*[\\]|\.\.|@\{|\/\/|^-|^\/|\/$|\.$|^@$|(?:^|\/)\.|\.lock(?:\/|$)/u.test(value)
 }
 
-function path(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\\\p{Cc}]/u.test(value)
-    && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
-}
-
 const isScript = (entry: string) => /\.[cm]?[tj]sx?$/iu.test(entry)
 
 // Whether a build takes `value` as an entry point, with others in its language.
 export function buildableEntry(value: unknown): value is string {
-  return path(value) && (isScript(value) || value.endsWith('.sol'))
+  return isPatchPath(value) && (isScript(value) || value.endsWith('.sol'))
 }
 
 export function parseBundleBuild(value: unknown): BundleBuildInput {
@@ -56,7 +52,7 @@ export function parseBundleBuild(value: unknown): BundleBuildInput {
   const { repoId, commit, entries, conditions, branch } = value as Record<string, unknown>
   if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || repoId <= 0
     || typeof commit !== 'string' || !/^[a-f\d]{40}$/u.test(commit)
-    || !Array.isArray(entries) || entries.length === 0 || entries.length > 100 || !entries.every(path)
+    || !Array.isArray(entries) || entries.length === 0 || entries.length > 100 || !entries.every(isPatchPath)
     || (branch != null && !branchName(branch))) return fail()
   const selected = [...new Set(entries as string[])]
   const scripts = selected.every(isScript)

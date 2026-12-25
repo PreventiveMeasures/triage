@@ -1,6 +1,8 @@
 // Shared by the server and the Schedules tab so both validate the same way.
 // Run by server-managed/scan-schedule-runner.ts; see doc/bundles.md#scheduled-scans.
 
+import { isPatchPath } from './npm-packages.js'
+
 export const SCHEDULE_LOCKFILE = 'stasis.lock.json'
 export const MAX_SCHEDULE_NAME = 100
 export const MAX_SCHEDULE_TARGETS = 100
@@ -53,9 +55,9 @@ export function lockfileDirectory(path: string): string {
 
 // A lockfile inside node_modules belongs to an installed package, not the repository.
 export function isScheduleLockfile(path: unknown): path is string {
-  if (typeof path !== 'string' || path.length > 1024 || /[\\\p{Cc}]/u.test(path)) return false
+  if (!isPatchPath(path)) return false
   const parts = path.split('/')
-  return parts.at(-1) === SCHEDULE_LOCKFILE && parts.every(part => part !== '' && part !== '.' && part !== '..') && !parts.includes('node_modules')
+  return parts.at(-1) === SCHEDULE_LOCKFILE && !parts.includes('node_modules')
 }
 
 export function parseScheduleCadence(value: unknown): ScheduleCadence | null {

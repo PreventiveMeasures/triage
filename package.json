@@ -299,6 +299,7 @@
     "common/bundle-tabs.js",
     "common/code-language.js",
     "common/default-scan-models.ts",
+    "common/disjoint-sets.ts",
     "common/dependency-reviews.js",
     "common/dependency-reviews.d.ts",
     "common/finding-id.js",

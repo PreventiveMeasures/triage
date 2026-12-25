@@ -18,6 +18,7 @@ import type { TeamWorkspaceSummary } from './team-app.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
+import { perOwner, sharedRead } from './queue.ts'
 import { ourRepoSlugs, withoutStrayRepos } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
@@ -28,8 +29,8 @@ type ReportVisibility = { ids: Set<string>; sourcePaths: Set<string> }
 // `rows`: as the findings view merges them (common/managed/team-app.js).
 type Visibility = { reports: Map<string, ReportVisibility>; rows: readonly FindingRow[] }
 const VISIBILITY_CACHE_MAX_ITEMS = 250_000
-const VISIBILITY_CACHE_MAX_SNAPSHOTS = 32
-const caches = new WeakMap<ManagedDb, Map<string, Visibility>>()
+const CACHE_MAX_SNAPSHOTS = 32
+const caches = perOwner(() => new Map<string, Visibility>())
 const REPORT_CACHE_BYTES = 16 * 1024 * 1024
 // `lite`: the reports without their findings' detail, for the board.
 type EncodedWorkspace = { reports: Buffer; lite: Buffer; trees: Buffer; summary: TeamWorkspaceSummary }
@@ -37,46 +38,31 @@ type RetainedWorkspace = Omit<EncodedWorkspace, 'reports'> & { reports?: Buffer 
 export type TeamResponsePart = 'reports' | 'lite' | 'trees'
 export const teamResponsePart = (route: string, query: URLSearchParams): TeamResponsePart =>
   route === 'trees' ? 'trees' : query.get('lite') === '1' ? 'lite' : 'reports'
-const reportCaches = new WeakMap<ManagedDb, Map<string, RetainedWorkspace>>()
+const reportCaches = perOwner(() => new Map<string, RetainedWorkspace>())
 const encodedBytes = ({ reports, lite, trees }: RetainedWorkspace) => (reports?.length ?? 0) + lite.length + trees.length
 // Sizes are bounded together before any read and each report is held parsed
 // till the build ends, so more at once costs only the raw bytes in flight.
 const WORKSPACE_READS_AT_ONCE = 16
+// The oldest go first; one built again is counted once, and evicts no peer.
+function retain<V>(cache: Map<string, V>, key: string, value: V, weight: (value: V) => number, limit: number): void {
+  cache.delete(key)
+  if (weight(value) > limit) return
+  let total = [...cache.values()].reduce((sum, entry) => sum + weight(entry), weight(value))
+  for (const [oldest, entry] of cache) {
+    if (total <= limit && cache.size < CACHE_MAX_SNAPSHOTS) break
+    cache.delete(oldest)
+    total -= weight(entry)
+  }
+  cache.set(key, value)
+}
 // Whole reports, by far the largest part, are left out where they don't fit:
 // the board's copy and the trees, which a team's view opens on, are kept anyway.
-function retainReports(db: ManagedDb, key: string, encoded: EncodedWorkspace) {
-  let kept: RetainedWorkspace = encoded
-  if (encodedBytes(kept) > REPORT_CACHE_BYTES) { const { reports: _reports, ...rest } = encoded; kept = rest }
-  if (encodedBytes(kept) > REPORT_CACHE_BYTES) return
-  let cache = reportCaches.get(db)
-  if (!cache) { cache = new Map(); reportCaches.set(db, cache) }
-  cache.delete(key)
-  let total = encodedBytes(kept) + [...cache.values()].reduce((sum, value) => sum + encodedBytes(value), 0)
-  for (const [oldest, value] of cache) {
-    if (total <= REPORT_CACHE_BYTES && cache.size < VISIBILITY_CACHE_MAX_SNAPSHOTS) break
-    cache.delete(oldest); total -= encodedBytes(value)
-  }
-  cache.set(key, kept)
+function retainable({ reports, ...rest }: EncodedWorkspace): RetainedWorkspace {
+  return encodedBytes({ reports, ...rest }) > REPORT_CACHE_BYTES ? rest : { reports, ...rest }
 }
 function visibilityWeight(visible: Visibility): number {
   return [...visible.reports.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
     + visible.rows.reduce((sum, row) => sum + row.ids.length, 0)
-}
-function retainVisibility(db: ManagedDb, key: string, visible: Visibility): void {
-  let cache = caches.get(db)
-  // Replacement contributes its weight once and does not evict a peer merely
-  // because the cache already holds the maximum number of snapshots.
-  cache?.delete(key)
-  const incoming = visibilityWeight(visible)
-  if (incoming > VISIBILITY_CACHE_MAX_ITEMS) return
-  if (!cache) { cache = new Map(); caches.set(db, cache) }
-  let total = incoming + [...cache.values()].reduce((sum, entry) => sum + visibilityWeight(entry), 0)
-  for (const [oldest, entry] of cache) {
-    if (cache.size < VISIBILITY_CACHE_MAX_SNAPSHOTS && total <= VISIBILITY_CACHE_MAX_ITEMS) break
-    cache.delete(oldest)
-    total -= visibilityWeight(entry)
-  }
-  cache.set(key, visible)
 }
 export class TeamReportsError extends Error {
   status: number
@@ -230,8 +216,8 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
       })) },
   }
   const kept: Visibility = { reports: visible, rows: view.findingRows() }
-  retainVisibility(db, workspaceKey(snapshot), kept)
-  retainReports(db, workspaceKey(snapshot), encoded)
+  retain(caches(db), workspaceKey(snapshot), kept, visibilityWeight, VISIBILITY_CACHE_MAX_ITEMS)
+  retain(reportCaches(db), workspaceKey(snapshot), retainable(encoded), encodedBytes, REPORT_CACHE_BYTES)
   return { ...encoded, visible: kept }
 }
 // `spent` bytes are already counted against the bound. Repeated values and
@@ -254,26 +240,18 @@ function encodeReports(reports: readonly TeamReport[], links: readonly string[][
   parts.push(suffix)
   return Buffer.concat(parts)
 }
-const pendingWorkspaces = new WeakMap<ManagedDb, Map<string, ReturnType<typeof buildTeamWorkspace>>>()
-async function loadTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot) {
-  let pending = pendingWorkspaces.get(db)
-  if (!pending) { pending = new Map(); pendingWorkspaces.set(db, pending) }
-  const key = workspaceKey(snapshot)
-  const existing = pending.get(key)
-  if (existing) return existing
-  const job = buildTeamWorkspace(db, store, snapshot)
-  pending.set(key, job)
-  try { return await job } finally { pending.delete(key) }
-}
+const pendingWorkspaces = perOwner(() => new Map<string, ReturnType<typeof buildTeamWorkspace>>())
+const loadTeamWorkspace = (db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot) =>
+  sharedRead(pendingWorkspaces(db), workspaceKey(snapshot), () => buildTeamWorkspace(db, store, snapshot))
 // Treat the encoded body as immutable and recheck access before sending it.
 // Warm HTTP reads need neither a parsed copy nor another serialization pass.
 export async function loadTeamReportsResponse(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot,
   part: TeamResponsePart = 'reports'): Promise<Buffer> {
-  const cached = reportCaches.get(db)?.get(workspaceKey(snapshot))
+  const cached = reportCaches(db).get(workspaceKey(snapshot))
   return cached?.[part] ?? (await loadTeamWorkspace(db, store, snapshot))[part]
 }
 export async function loadTeamSummary(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamWorkspaceSummary> {
-  return reportCaches.get(db)?.get(workspaceKey(snapshot))?.summary ?? (await loadTeamWorkspace(db, store, snapshot)).summary
+  return reportCaches(db).get(workspaceKey(snapshot))?.summary ?? (await loadTeamWorkspace(db, store, snapshot)).summary
 }
 export async function loadTeamReports(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamReport[]> {
   // Object consumers get their own copy, including when sharing a cold load.
@@ -283,7 +261,7 @@ export async function loadTeamReports(db: ManagedDb, store: BlobStore, snapshot:
 async function teamVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<Visibility> {
   // A large snapshot may deliberately remain uncached, or be evicted by
   // another request. Authorization uses this load's result in either case.
-  return caches.get(db)?.get(workspaceKey(snapshot)) ?? (await loadTeamWorkspace(db, store, snapshot)).visible
+  return caches(db).get(workspaceKey(snapshot)) ?? (await loadTeamWorkspace(db, store, snapshot)).visible
 }
 // The findings `reports` show, each once.
 const findingIdsOf = (reports: Visibility['reports']) => new Set([...reports.values()].flatMap(report => [...report.ids]))
@@ -315,7 +293,7 @@ export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snap
 // is read again after it; a kept one is answered with no read in between.
 async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility> {
   const snapshot = await teamSnapshot(db, sessionId, teamId, reportId)
-  const kept = caches.get(db)?.get(workspaceKey(snapshot))?.reports.get(reportId)
+  const kept = caches(db).get(workspaceKey(snapshot))?.reports.get(reportId)
   if (kept) return kept
   const visible = await teamReportVisibility(db, store, snapshot, reportId)
   await recheckTeam(db, sessionId, snapshot)

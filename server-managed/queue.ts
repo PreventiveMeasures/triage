@@ -49,3 +49,20 @@ export async function eachOf<T, R>(items: readonly T[], parallel: number, run: (
   }))
   return results
 }
+
+// The job under way for `key`, else `make`'s, shared by all asking until it settles.
+export function sharedRead<T>(pending: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
+  let job = pending.get(key)
+  if (!job) pending.set(key, job = make().finally(() => pending.delete(key)))
+  return job
+}
+
+// Made once for each owner (a database, a fetch) and dropped with it.
+export function perOwner<T>(make: () => T): (owner: object) => T {
+  const made = new WeakMap<object, T>()
+  return owner => {
+    let one = made.get(owner)
+    if (one === undefined) made.set(owner, one = make())
+    return one
+  }
+}

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { type StorageKey, unwrapStorageValue, wrapStorageValue } from '../server-common/storage-crypto.ts'
 import { parseLinkedFindings } from '../client/linked-findings.js'
 import type { ManagedSql } from './sql.ts'
+import { disjointSets } from '../common/disjoint-sets.ts'
 import { ManagedMutationError, sessionAdmin } from './management.ts'
 
 export const LINK_REPORT_SCHEMA = `
@@ -128,21 +129,8 @@ export function linkReportMethods(db: ManagedSql, key: StorageKey | null): LinkR
 // Merge complete components BEFORE projecting them onto the response. An ID
 // absent from every returned report can still bridge two visible findings.
 export function mergeLinkGroups(groups: readonly string[][], present?: ReadonlySet<string>): string[][] {
-  const parents = new Map<string, string>()
-  const root = (id: string): string => {
-    if (!parents.has(id)) parents.set(id, id)
-    let value = id
-    while (parents.get(value) !== value) {
-      parents.set(value, parents.get(parents.get(value)!)!)
-      value = parents.get(value)!
-    }
-    return value
-  }
-  for (const ids of groups) {
-    if (ids.length === 0) continue
-    const first = root(ids[0]!)
-    for (const id of ids.slice(1)) { const other = root(id); if (other !== first) parents.set(other, first) }
-  }
-  const shown = [...parents.keys()].filter(id => !present || present.has(id))
-  return [...Map.groupBy(shown, root).values()].filter(ids => ids.length >= 2)
+  const { find, join, keys } = disjointSets<string>()
+  for (const ids of groups) for (const id of ids) join(ids[0]!, id)
+  const shown = [...keys()].filter(id => !present || present.has(id))
+  return [...Map.groupBy(shown, find).values()].filter(ids => ids.length >= 2)
 }

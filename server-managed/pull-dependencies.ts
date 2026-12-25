@@ -9,7 +9,7 @@ import { compareVersions, isExactVersion } from '@preventive/upstream/semver.js'
 import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
-import { eachOf } from './queue.ts'
+import { eachOf, sharedRead } from './queue.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
 import { mergeBaseOf, readPull } from './repository-pull.ts'
 
@@ -183,9 +183,7 @@ export async function readLockfile(fullName: string, token: string, ref: string,
   const key = readKey(ref, lockfile)
   const known = lockfileReads.get(`${fullName}\0${key}`)
   if (known) return known
-  const shared = `${token}\0${fullName}\0${key}`
-  const reading = lockfilesReading.get(shared) ?? readOf(fullName, token, ref, lockfile, key, kept).finally(() => lockfilesReading.delete(shared))
-  lockfilesReading.set(shared, reading)
+  const reading = sharedRead(lockfilesReading, `${token}\0${fullName}\0${key}`, () => readOf(fullName, token, ref, lockfile, key, kept))
   // One failing was asked of GitHub too, though a caller swallows its
   // failure, as a baseline's does: its access is asked again all the same.
   let told

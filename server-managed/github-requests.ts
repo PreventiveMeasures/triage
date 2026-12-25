@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { GithubApiError, githubUnreachable, throwGithubResponseError } from './github-errors.ts'
 import { timed } from './request-timing.ts'
+import { perOwner } from './queue.ts'
 
 export const GITHUB_API = 'https://api.github.com'
 export const API_VERSION = '2022-11-28'
@@ -16,7 +17,7 @@ export const githubHeaders = (token: string | null) => ({
 // full, new reads proceed normally rather than waiting for an unrelated one.
 const MAX_PENDING_READS = 1000
 type PendingRead = { promise: Promise<unknown>; shared: boolean }
-const pendingReads = new WeakMap<typeof fetch, Map<string, PendingRead>>()
+const pendingReads = perOwner(() => new Map<string, PendingRead>())
 const requestKey = (request: string) => createHash('sha256').update(request).digest('hex')
 
 // Invalidate installation credentials and access verdicts when GitHub rejects
@@ -30,8 +31,7 @@ function tokenRejected(token: string, fetchImpl: typeof fetch): void {
 }
 
 export async function shareGithubRead<T>(fetchImpl: typeof fetch, request: string, read: () => Promise<T>): Promise<T> {
-  let pending = pendingReads.get(fetchImpl)
-  if (!pending) { pending = new Map(); pendingReads.set(fetchImpl, pending) }
+  const pending = pendingReads(fetchImpl)
   // The request includes credentials and query variables. Retain only its hash.
   const key = requestKey(request)
   const held = pending.get(key)
@@ -58,12 +58,7 @@ const MAX_TAGGED_BYTES = 32 * 1024 * 1024
 const MAX_TAGGED_READ_BYTES = 1024 * 1024
 const MAX_STORED_READ_BYTES = 256 * 1024
 export type TaggedRead = { etag: string; text: string }
-const taggedReads = new WeakMap<typeof fetch, { reads: Map<string, TaggedRead>; bytes: number }>()
-const taggedOf = (fetchImpl: typeof fetch) => {
-  let tagged = taggedReads.get(fetchImpl)
-  if (!tagged) taggedReads.set(fetchImpl, tagged = { reads: new Map(), bytes: 0 })
-  return tagged
-}
+const taggedOf = perOwner(() => ({ reads: new Map<string, TaggedRead>(), bytes: 0 }))
 // Installation tokens share one key since the App mints them anew every few
 // minutes; GitHub still checks access.
 const taggedRequest = (url: string, token: string | null) => JSON.stringify([url, token?.startsWith('ghs_') ? { installation: true } : token])

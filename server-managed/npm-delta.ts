@@ -11,7 +11,7 @@ import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, VERSION_KEPT_MS, npmFileText } from './npm-packages.ts'
 import { PRETTY_VERSION, type PrettyCopy } from './pretty-format.js'
 import type { KeptCopies } from './pretty-copies.ts'
-import { eachOf } from './queue.ts'
+import { eachOf, sharedRead } from './queue.ts'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 import { workerTurns } from './worker-turns.ts'
 
@@ -134,11 +134,7 @@ export function npmDelta(base: Side | null, other: Side, kept: KeptStore<NpmDelt
   const key = deltaKey(base?.integrity ?? null, other.integrity, alike)
   const known = deltas.get(key)
   if (known) return Promise.resolve(known)
-  const shared = working.get(key)
-  if (shared) return shared
-  const work = worked(key, base, other, kept, { proves: !base || alike, prints: !!base && alike }).finally(() => working.delete(key))
-  working.set(key, work)
-  return work
+  return sharedRead(working, key, () => worked(key, base, other, kept, { proves: !base || alike, prints: !!base && alike }))
 }
 
 // The deltas of those of `sides` (each the integrities of the version it is

@@ -18,6 +18,7 @@ import { encodeBrotli } from './brotli.ts'
 import type { ManagedBundle, ManagedDb } from './db.ts'
 import { CacheMissError } from './cache-storage.ts'
 import { SUMMARY_FILENAME, createBundleSummaryCache, readCachedBytes } from './bundle-summary-cache.ts'
+import { sharedRead } from './queue.ts'
 
 const decompress = promisify(brotliDecompress)
 const MAX_DECODED_BYTES = 512 * 1024 * 1024
@@ -169,35 +170,22 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
   // bundle/cache directory, shared across teams and repeated uploads.
   const summaries = createBundleSummaryCache(storage, async record => bundleSummary((await storedDetails(record, store)).details), id => db.getBundle(id))
   let queue = Promise.resolve()
-  async function ensure(record: BundleCacheRecord): Promise<void> {
-    const existing = pending.get(record.id)
-    if (existing) return existing
-    const job = (async () => {
-      if (await storage.exists(record.id, filename) && (record.kind !== 'stasis' || await storage.exists(record.id, packagesFilename))) return
-      const work = queue.then(async () => summaries.remember(record, await build(record, storage, db, store)))
-      queue = work.catch(() => {})
-      await work
-    })()
-    pending.set(record.id, job)
-    try { await job } finally { if (pending.get(record.id) === job) pending.delete(record.id) }
-  }
+  const ensure = (record: BundleCacheRecord) => sharedRead(pending, record.id, async () => {
+    if (await storage.exists(record.id, filename) && (record.kind !== 'stasis' || await storage.exists(record.id, packagesFilename))) return
+    const work = queue.then(async () => summaries.remember(record, await build(record, storage, db, store)))
+    queue = work.catch(() => {})
+    await work
+  })
   // Made once at a time where not cached yet.
   async function openContents(record: BundleCacheRecord) {
     try { return await storage.open(record.id, contentsFilename) }
     catch (error) { if (!(error instanceof CacheMissError)) throw error }
-    const key = `${record.id}\0contents`
-    let job = pending.get(key)
-    if (!job) {
-      job = (async () => {
-        const body = await encodeContents((await storedDetails(record, store)).details)
-        if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
-        await storage.put(record.id, contentsFilename, body)
-        await reconcile(record, storage, db)
-      })()
-      pending.set(key, job)
-      job.finally(() => { if (pending.get(key) === job) pending.delete(key) }).catch(() => {})
-    }
-    await job
+    await sharedRead(pending, `${record.id}\0contents`, async () => {
+      const body = await encodeContents((await storedDetails(record, store)).details)
+      if (!(await db.getBundle(record.id))) throw new Error('Bundle deleted')
+      await storage.put(record.id, contentsFilename, body)
+      await reconcile(record, storage, db)
+    })
     return storage.open(record.id, contentsFilename)
   }
   async function openCached(record: BundleCacheRecord, file: string) {

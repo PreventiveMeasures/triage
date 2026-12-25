@@ -1,12 +1,10 @@
+import { disjointSets } from './disjoint-sets.ts'
+
 // Explicit links combine already-resolved workspace App rows: a view grouping,
 // not report deduplication, so links never create report conflicts.
 // `visibleTabs` decides which tabs may bridge two rows; `retainedTabs` which the combined row keeps.
 export function mergeLinkedWorkspaceGroups(groups, duplicatesOf, visibleTabs, retainedTabs = visibleTabs) {
-  const parent = groups.map((_, i) => i)
-  const find = (i) => {
-    while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i] }
-    return i
-  }
+  const { find, join } = disjointSets()
   const tabs = groups.map(visibleTabs)
   const byId = new Map()
   for (let i = 0; i < tabs.length; i++) {
@@ -20,19 +18,11 @@ export function mergeLinkedWorkspaceGroups(groups, duplicatesOf, visibleTabs, re
     for (const other of duplicatesOf(id)) {
       if (other === id) continue
       for (const a of rows) {
-        for (const b of byId.get(other) ?? []) {
-          const left = find(a), right = find(b)
-          if (left !== right) parent[right] = left
-        }
+        for (const b of byId.get(other) ?? []) join(a, b)
       }
     }
   }
-  const components = new Map()
-  for (let i = 0; i < groups.length; i++) {
-    const root = find(i)
-    if (!components.has(root)) components.set(root, [])
-    components.get(root).push(i)
-  }
+  const components = Map.groupBy(groups.keys(), find)
   if (components.size === groups.length) return groups
   const key = (f) => f.id ?? String(f._id)
   const merged = [...components.values()].map((indices) => {

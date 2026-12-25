@@ -1,6 +1,7 @@
 // A connected repository's pages, as their routes name them past routes.js:
 // its id, its directories and its Activity views' sub-tabs, as its code's
 // routes name them; and a pull request's changes.
+import { isPatchPath } from './npm-packages.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
 
 export const isRepoId = value => Number.isSafeInteger(value) && value > 0
@@ -21,8 +22,7 @@ const MAX_DIRECTORY = 500
 // canonical form: `''` the root, else names with no empty, `.` or `..` one
 // among them, nor control characters, backslashes or spaces around one.
 export function isRepositoryDirectory(path) {
-  return typeof path === 'string' && (path === '' || path.length <= MAX_DIRECTORY && !/[\p{Cc}\\]/u.test(path)
-    && path.split('/').every(part => part !== '' && part !== '.' && part !== '..' && part === part.trim()))
+  return path === '' || isPatchPath(path) && path.length <= MAX_DIRECTORY && path.split('/').every(part => part === part.trim())
 }
 
 // A pull request's changes, from its merge base to its head, as GitHub's

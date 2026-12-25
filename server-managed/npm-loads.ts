@@ -11,6 +11,7 @@ import { keptBriefly } from './kept-briefly.ts'
 import { MAX_NPM_PACKAGE_BYTES, MAX_NPM_PACKAGE_FILES, NPM_REGISTRY, NpmPackageError, type NpmPackageFile, type NpmVersionDocument, type TarReading,
   askUpstream, npmExecutablePaths, npmFileRows, npmPublishTime, readNpmTar } from './npm-packages.ts'
 import { keepFile, readKeptFile, upstreamCachePath } from './upstream-cache.ts'
+import { sharedRead } from './queue.ts'
 
 // The tar stream a package's files may come in, headers and padding included.
 // A tarball larger than that cannot unpack within it, so it is refused as it
@@ -169,15 +170,6 @@ async function readTarball(doc: NpmVersionDocument): Promise<Uint8Array> {
 // those each one's own document names.
 const reading = new Map<string, Promise<Uint8Array>>()
 const unpacking = new Map<string, Promise<Unpacked>>()
-
-function sharedRead<T>(pending: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
-  let job = pending.get(key)
-  if (!job) {
-    const started = read().finally(() => { if (pending.get(key) === started) pending.delete(key) })
-    pending.set(key, job = started)
-  }
-  return job
-}
 
 const sharedTarball = (doc: NpmVersionDocument) => sharedRead(reading, tarballKey(doc), () => readTarball(doc))
 

@@ -9,6 +9,7 @@ import { randomToken, safeEqual } from './crypto.ts'
 import { GITHUB_API, githubHeaders } from './github-requests.ts'
 import { STATE_COOKIE, buildCookie, clearCookie, cookieName, createSession, parseCookies } from './session.ts'
 import { isViewing } from './view-as.ts'
+import { sharedRead } from './queue.ts'
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize'
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -167,13 +168,8 @@ export async function ensureUserAccessToken(
   if (tokens == null) return null
   if (usableAt(tokens, now)) return tokens.accessToken
   if (tokens.refreshToken == null) return null
-  let pending = refreshing.get(userId)
-  if (pending == null) {
-    pending = refreshStoredToken(config, db, userId, tokens.accessToken, tokens.refreshToken, now, fetchImpl)
-      .finally(() => refreshing.delete(userId))
-    refreshing.set(userId, pending)
-  }
-  return pending
+  const { accessToken, refreshToken } = tokens
+  return sharedRead(refreshing, userId, () => refreshStoredToken(config, db, userId, accessToken, refreshToken, now, fetchImpl))
 }
 
 // A 60s skew margin avoids handing back a token about to expire mid-request.

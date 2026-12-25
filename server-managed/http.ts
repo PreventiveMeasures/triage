@@ -118,7 +118,7 @@ import { repositoryPull } from './repository-pull.ts'
 import { type DirectoryDependencies, type GithubAsked, type ListedLockfile, type LockfileRead, type LockfileStore, MAX_LOCKED, PULL_DEPENDENCIES_READ, type PullCommits,
   type PullDependencies,
   type PullDependencyStore, type PullRefs, lockfileFormat, pullDependenciesAt, pullKey, pullRefs } from './pull-dependencies.ts'
-import { eachOf, inTurns } from './queue.ts'
+import { eachOf, inTurns, perOwner, sharedRead } from './queue.ts'
 import { isBusy, notBusy } from './repository-risk-assess.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
@@ -1488,15 +1488,13 @@ const REPOSITORY_LISTINGS_HELD = 256
 // 2: listings GitHub failed a suggestion's read for are no longer kept.
 const LISTING_READ = 2
 type TreeFiles = Awaited<ReturnType<typeof repositoryTreeFiles>>
-const repositoryTrees = new WeakMap<ManagedDb, { ids: Lru<string>; files: Lru<TreeFiles>; listings: Lru<DirectoryListing> }>()
+const repositoryTrees = perOwner(() => ({ ids: lru<string>(REPOSITORY_TREES_KEPT), files: lru<TreeFiles>(REPOSITORY_TREES_KEPT), listings: lru<DirectoryListing>(REPOSITORY_LISTINGS_HELD) }))
 const treeId = (value: unknown): value is string => typeof value === 'string' && SHA.test(value)
 const treeFiles = (value: unknown): value is TreeFiles => value === null || (plainObject(value)
   && Number.isSafeInteger(value['files']) && (value['files'] as number) >= 0 && Number.isSafeInteger(value['bytes']) && (value['bytes'] as number) >= 0)
 const directoryListing = (value: unknown): value is DirectoryListing => plainObject(value) && Array.isArray(value['entries']) && typeof value['limited'] === 'boolean'
 function repositoryTreesOf(deps: ManagedHttpDeps) {
-  let held = repositoryTrees.get(deps.db)
-  if (!held) repositoryTrees.set(deps.db, held = { ids: lru(REPOSITORY_TREES_KEPT), files: lru(REPOSITORY_TREES_KEPT), listings: lru(REPOSITORY_LISTINGS_HELD) })
-  const { ids, files, listings } = held
+  const { ids, files, listings } = repositoryTrees(deps.db)
   return {
     id: (key: string, read: () => Promise<string>) => keptTree(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, treeId, read),
     files: (key: string, read: () => Promise<TreeFiles>) => keptTree(files, codeTreeStore<TreeFiles>(deps.db, 'tree-files', deps.config.debug), key, treeFiles, read),
@@ -1916,14 +1914,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
     }
     return readKept()
   }
-  const reread = () => {
-    let reading = repositoryRereads.get(key)
-    if (!reading) {
-      reading = refresh().finally(() => repositoryRereads.delete(key))
-      repositoryRereads.set(key, reading)
-    }
-    return reading as Promise<{ value: T; at: number; kept: boolean }>
-  }
+  const reread = () => sharedRead(repositoryRereads, key, refresh) as Promise<{ value: T; at: number; kept: boolean }>
   const age = held ? Date.now() - held.at : Infinity
   const now = fresh && age >= REPOSITORY_READ_FLOOR_MS
   if (held && !now) {
@@ -2887,10 +2878,9 @@ const PULSE_YEAR_HELD_MS = 60_000
 const PULSE_YEAR_PARTS = 200
 type PulseYear = Awaited<ReturnType<typeof pulseCommits>>
 type PulseYearRead = { reading: Promise<PulseYear>; progress: { commits: number }; began: number }
-const pulseYearReads = new WeakMap<ManagedDb, Map<string, PulseYearRead>>()
+const pulseYearReads = perOwner(() => new Map<string, PulseYearRead>())
 function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number) {
-  let reads = pulseYearReads.get(deps.db)
-  if (!reads) pulseYearReads.set(deps.db, reads = new Map())
+  const reads = pulseYearReads(deps.db)
   const key = `${repoId}\0${weeks}`
   const held = reads.get(key)
   if (held && Date.now() - held.began < PULSE_YEAR_HELD_MS) return held
@@ -4203,7 +4193,7 @@ async function canTriageReport(deps: ManagedHttpDeps, user: StoredUser, reportId
 // workspace. Privileged users retain report-scoped access and the same stable
 // ID derivation. Both paths store/read annotations by finding ID alone.
 const VISIBLE_IDS_CACHE_MAX = 256
-const visibleIdsCaches = new WeakMap<ManagedHttpDeps, Lru<Set<string>>>()
+const visibleIdsCaches = perOwner(() => lru<Set<string>>(VISIBLE_IDS_CACHE_MAX))
 async function visibleFindingIds(deps: ManagedHttpDeps, user: StoredUser, reportId: string, sessionId: string, teamId: string | null): Promise<Set<string>> {
   if (!roleAtLeast(user.role, 'manage')) {
     if (!teamId) throw new TeamReportsError(404, 'no-team')
@@ -4215,8 +4205,7 @@ async function visibleFindingIds(deps: ManagedHttpDeps, user: StoredUser, report
 }
 async function reportFindingIds(deps: ManagedHttpDeps, rec: { id: string; sha256: string; filename: string }, github: string | null): Promise<Set<string>> {
   const key = JSON.stringify([rec.id, rec.sha256, rec.filename, { github }])
-  let cache = visibleIdsCaches.get(deps)
-  if (cache == null) { cache = lru(VISIBLE_IDS_CACHE_MAX); visibleIdsCaches.set(deps, cache) }
+  const cache = visibleIdsCaches(deps)
   const hit = cache.get(key)
   if (hit != null) return hit
   const bytes = await deps.reportStore.get(rec.id)
