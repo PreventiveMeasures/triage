@@ -22,8 +22,9 @@ import './mode-switch.js'
 import { managedHistory } from './managed-history.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { plainClick, sessionKept } from './activity-reads.js'
-import { grouped, plural } from './count.js'
+import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { toggled } from './toggled.js'
 
 const KEEP_MS = 2 * 60_000
 const RETRY_MS = 30_000
@@ -242,14 +243,8 @@ function untold(repoId, entry, failure) {
   return failure ? failedRead(failure) : unreviewed()
 }
 
-// How long ago `at` was, as the tab says when what it shows was read.
-function ago(at, now = Date.now()) {
-  const minutes = Math.floor((now - at) / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${plural(minutes, 'minute')} ago`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${plural(hours, 'hour')} ago` : `${plural(Math.floor(hours / 24), 'day')} ago`
-}
+// As the tab says when what it shows was read.
+const ago = ms => ms < 60_000 ? 'just now' : timeAgo(ms)
 const pullName = ({ repo, item }) => `${repo.name}#${item.number}`
 // `map`'s entry for `key`, made first where it has none.
 const entryOf = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key)
@@ -494,11 +489,7 @@ class TeamDependencies extends StateElement {
     }
   }
 
-  toggle(key) {
-    const open = new Set(this._open)
-    if (!open.delete(key)) open.add(key)
-    this._open = open
-  }
+  toggle(key) { this._open = toggled(this._open, key) }
 
   connectedCallback() {
     super.connectedCallback()
@@ -694,7 +685,7 @@ class TeamDependencies extends StateElement {
     // When what is shown as kept was read, else that it is read, or how far Stasis is.
     const status = keptAt === null ? reading ? html`<p class="team-deps-quiet" role="status">Reading pull requests…</p>`
       : building ? stasisProgress([...pulls.map(({ repo, entry }) => [repo.repoId, entry]), ...reviewed.map(({ repo, read }) => [repo.repoId, read.branch])]) : nothing
-      : html`<p class="team-deps-quiet" role="status" data-tooltip=${`As read ${new Date(keptAt).toLocaleString('en-US')}`}>Shown as read ${ago(keptAt)};
+      : html`<p class="team-deps-quiet" role="status" data-tooltip=${`As read ${new Date(keptAt).toLocaleString('en-US')}`}>Shown as read ${ago(Date.now() - keptAt)};
         reading pull requests again…</p>`
     // The bar above the lists stays whatever it says, lest what is under it move.
     return html`<div class="team-deps">

@@ -15,8 +15,8 @@ import { managedTabLocation } from './managed-bundle-navigation.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { setPrettySource } from './pretty-source.js'
 import { managedHistory } from './managed-history.js'
+import { showOpenedView, showView } from './open-view.js'
 import { render } from './render.js'
-import { leaveReport, showOpenedPage } from './leave-report.js'
 import { bundleOriginLinks, githubTagHref } from './bundle-origin-links.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
 import { overviewColumn } from './bundle-overview-column.js'
@@ -25,6 +25,7 @@ import { npmInstallScripts } from '../../risk/npm/install-scripts.js'
 import { DEFAULT_MINIMUM_RELEASE_AGE, npmTooNew } from '../../risk/npm/release.js'
 import { DAY_MS } from '../../risk/npm/downloads.js'
 import { fullDate } from './npm-downloads-chart.js'
+import { timeAgo } from './count.js'
 import { npmEntryFile, npmEntryPath, npmLicenseParts } from './npm-entries.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { npmDependencies, npmDependencyChanges } from '../../risk/npm/dependencies.js'
@@ -218,11 +219,7 @@ export function npmPublished(time, now = Date.now()) {
   return `${fullDate(Date.parse(time))} · ${age}`
 }
 
-const since = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
-export function npmAge(time, now = Date.now()) {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(time)) / 60_000))
-  return minutes < 60 ? since.format(-minutes, 'minute') : minutes < 24 * 60 ? since.format(-Math.floor(minutes / 60), 'hour') : since.format(-Math.floor(minutes / (24 * 60)), 'day')
-}
+export const npmAge = (time, now = Date.now()) => timeAgo(now - Date.parse(time))
 export const npmPublishedDay = time => fullDate(Date.parse(time))
 export const npmPublishedOn = time => `Published on ${npmPublishedDay(time)}`
 
@@ -259,8 +256,7 @@ function showNpmPage(lookup, opening = null) {
   state.currentView = 'npm'
   state.npmLookup = lookup
   state.npmOpening = opening
-  leaveReport()
-  render({ animate: false })
+  showView()
 }
 
 // Not a dist-tag; none has build metadata, which npm's publish strips.
@@ -336,7 +332,7 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
   state.bundleDetails = details
   state.npmLookup = { input: entry.name, error: null }
   state.npmOpening = null
-  showOpenedPage(renderSidebar)
+  showOpenedView(renderSidebar)
   return npmPackageRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 

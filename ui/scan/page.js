@@ -18,14 +18,7 @@ import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.
 import { SWITCH_STYLES } from './switch-styles.js'
 import { codeScanFiles, formatBytes, sourceMetrics, sourceStats } from './metrics.js'
 import '../view/bundle-scope-selector.js'
-
-// `set` with `key` (`on`) or without it.
-const toggled = (set, key, on) => {
-  const next = new Set(set)
-  if (on) next.add(key)
-  else next.delete(key)
-  return next
-}
+import { toggled } from '../view/toggled.js'
 
 const SCAN_MODE_ICONS = {
   code: appMarkup(CODE_ICON_SVG),
@@ -317,7 +310,7 @@ export class ScanPage extends LitElement {
 
   _toggleFile(file, included) { this._excluded = toggled(this._excluded, file.path, !included) }
 
-  _toggleModule(module) { this._excludedModules = toggled(this._excludedModules, module, !this._excludedModules.has(module)) }
+  _toggleModule(module) { this._excludedModules = toggled(this._excludedModules, module) }
 
   _setOption(key, value) {
     if (this._options[key] === value) return

@@ -6,24 +6,23 @@ import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
 import { changedLines } from './repository-tiles.js'
+import { limiter } from './server-asks.js'
 
-const READ_AT_ONCE = 2
 const ASKED_TOGETHER = 50
 // The most of its address a request's versions take, lest it be refused as too long.
 const ASKED_LENGTH = 6000
 const RETRY_MS = 60_000
 
 const held = new Map()
-// Asked within this frame, by key; then requests waiting their turn.
+// Asked within this frame, by key; then in requests, two at once.
 const asking = new Map()
-const waiting = []
+const inTurn = limiter(2)
 const listeners = new Set()
-let inFlight = 0
 let framed = false
 // No key where all may have changed.
 const changed = key => { for (const notify of listeners) notify(key) }
 // Forgotten as another session or role reads.
-const sessionHeld = sessionKept(held, asking, { clear: () => { waiting.length = 0 } })
+const sessionHeld = sessionKept(held, asking)
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
@@ -71,33 +70,27 @@ export function seedNpmDeltas(deltas) {
 
 function askTogether() {
   framed = false
+  const requests = []
   let length = 0, request = []
   for (const [key, ask] of asking) {
     const size = encodeURIComponent(JSON.stringify(ask.asked)).length + 3
     if (request.length === ASKED_TOGETHER || (request.length > 0 && length + size > ASKED_LENGTH)) {
-      waiting.push(request)
+      requests.push(request)
       request = []
       length = 0
     }
     request.push({ key, ...ask })
     length += size
   }
-  if (request.length > 0) waiting.push(request)
+  if (request.length > 0) requests.push(request)
   asking.clear()
-  readNext()
-}
-function readNext() {
-  while (inFlight < READ_AT_ONCE && waiting.length > 0) {
-    // Those told meanwhile (seedNpmDeltas) asked no more.
-    const asked = waiting.shift().filter(({ key, loading }) => held.get(key) === loading)
-    if (asked.length === 0) continue
-    inFlight++
-    readOf(asked).finally(readDone)
+  for (const waiting of requests) {
+    void inTurn(() => {
+      // Those told meanwhile (seedNpmDeltas), or of another session, asked no more.
+      const asked = waiting.filter(({ key, loading }) => held.get(key) === loading)
+      return asked.length > 0 ? readOf(asked) : null
+    })
   }
-}
-function readDone() {
-  inFlight--
-  readNext()
 }
 // One aborted is asked again once drawn.
 function readOf(asked) {

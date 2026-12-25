@@ -5,6 +5,7 @@ import { LitElement, css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
+import { toggled } from './toggled.js'
 
 export const commitIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/></svg>`
 
@@ -210,11 +211,7 @@ export class RevisionSelect extends LitElement {
       ? groupBranches(names, expanded, this.refs?.defaultBranch) : names.map(name => ({ name }))
   }
 
-  toggleGroup(prefix) {
-    const expanded = new Set(this._expanded)
-    if (!expanded.delete(prefix)) expanded.add(prefix)
-    this._expanded = expanded
-  }
+  toggleGroup(prefix) { this._expanded = toggled(this._expanded, prefix) }
 
   // Runs of like branches (release lines, other versions, the rest, each open
   // group) lay out as separate grids, each sized to its own names. The default

@@ -6,6 +6,7 @@ import { NEXT_ICON } from './lit-icons.js'
 import { compareSourceOptions, renderComparisonHeader, renderComparisonPicker, renderComparisonSummary } from './bundle-compare-picker.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { unifiedDiff } from './bundle-compare-unified.js'
+import { toggled } from './toggled.js'
 import { discardButton, reviewAuthor, reviewBadge, reviewCoverage, reviewDate, reviewFile, reviewFileStates, reviewNote, reviewProgress, reviewTitle, sameReviewContext, verdictIcon,
   verdictLabel, verdictLabels } from './npm-review-presentation.js'
 
@@ -112,12 +113,7 @@ export function renderReviewEditor(page, file = page._file, inline = false) {
 
 export function teamOptions(page, title, teams, selected, change, footer) {
   return html`<fieldset class="npm-review-team-options"><legend>${title}</legend>${teams.map(team => html`<mode-switch label=${team.name}
-    .checked=${selected.has(team.id)} .disabled=${busy(page)} @click=${() => {
-      if (busy(page)) return
-      const next = new Set(selected)
-      if (!next.delete(team.id)) next.add(team.id)
-      change(next)
-    }}></mode-switch>`)}${footer}</fieldset>`
+    .checked=${selected.has(team.id)} .disabled=${busy(page)} @click=${() => { if (!busy(page)) change(toggled(selected, team.id)) }}></mode-switch>`)}${footer}</fieldset>`
 }
 
 export function renderReviewConfirmation(page, review) {

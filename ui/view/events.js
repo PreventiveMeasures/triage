@@ -38,6 +38,7 @@ import { BUNDLE_TABS, goHome, persistLastBundle, switchToFile, switchToManagedTe
 import { treeAnchor } from './file-counts.js'
 import { cleanupGraph2, graph2 } from './graph/state.js'
 import { hideToast, showToast } from './toast.js'
+import { toggled } from './toggled.js'
 import { managedDetailsReady } from './managed-details.js'
 
 // Click delegates are tables of [matcher, handler]: the first match runs unless
@@ -455,9 +456,7 @@ const REPORT_CLICKS = [
   [deep('[data-code-history]'), (el) => { stepFocusCode(el.dataset.codeHistory === 'forward' ? 1 : -1) }],
   // Replaced, not mutated, so the autorun reading the Set sees the change.
   [deep('[data-code-preview]'), (el) => {
-    const next = new Set(state.codePreviews)
-    toggleIn(next, el.dataset.codePreview)
-    state.codePreviews = next
+    state.codePreviews = toggled(state.codePreviews, el.dataset.codePreview)
     render()
   }],
   [deep('[data-finding-code-report]'), (el) => {

@@ -13,8 +13,8 @@ import { cleanupGraph2 } from './graph/state.js'
 import { COMMIT_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { managedHistory } from './managed-history.js'
+import { showOpenedView, showView } from './open-view.js'
 import { render } from './render.js'
-import { leaveReport, showOpenedPage } from './leave-report.js'
 import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
 import { prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
@@ -148,8 +148,7 @@ const openRevision = ({ repoId, repo, path }, revision, tab) => openDirectory({ 
 function showOpening(opening) {
   state.currentView = 'repository-code'
   state.repositoryCodeOpening = opening
-  leaveReport()
-  render({ animate: false })
+  showView()
 }
 
 // The directory opening in place of `entry`, the one shown, while it loads
@@ -364,7 +363,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   }
   state.bundleDetails = details
   state.repositoryCodeOpening = null
-  showOpenedPage(renderSidebar)
+  showOpenedView(renderSidebar)
   return repositoryCodeRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 

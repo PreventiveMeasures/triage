@@ -618,7 +618,7 @@ test('Compare\'s badges flag the advisories affecting either version, Socket\'s 
   // Provenance the open version lost.
   const attested = provenance => ({ manifest: { provenance } })
   const lost = await badges(side('lost', '1.0.0', attested(true)), side('lost', '1.1.0', attested(undefined)))
-  assert.match(lost, /<li><span class="npm-extension npm-compare-provenance"[^]*compare-tip-head">npm provenance<[^]*>Listed by npm<[^]*compare-tip-none">None<[^]*>Provenance lost<\/span><\/li>/u)
+  assert.match(lost, /<li><span class=npm-extension npm-compare-provenance\s[^]*compare-tip-head">npm provenance<[^]*>Listed by npm<[^]*compare-tip-none">None<[^]*>Provenance lost<\/span><\/li>/u)
   assert.doesNotMatch(await badges(side('gained', '1.0.0', attested(undefined)), side('gained', '1.1.0', attested(true))), /npm-compare-provenance/u, 'not one it gained')
   assert.doesNotMatch(await badges(side('kept-attested', '1.0.0', attested(true)), side('kept-attested', '1.1.0', attested(true))), /npm-compare-provenance/u)
 
@@ -797,7 +797,7 @@ test('a dependency Compare lists new is tagged as the server\'s risk tells of it
   const axios = [{ name: 'axios', version: '1.14.0' }, { name: 'axios', version: '1.14.1' }]
   const uncounted = tags({ name: 'crypto', opens: 'crypto', tier: null, level: 'is-unpopular', uncounted: true, created: '2026-03-30T05:57:32.867Z', gap: 66_265_133, compared: axios })
   assert.match(uncounted, /<span class="npm-downloads-tier is-unpopular"\s+data-tooltip="No downloads counted by npm, which counts a package's from the day after it was first published">unpopular<\/span>/u)
-  assert.match(uncounted, /<span class="npm-dependency-flag is-new" data-tooltip=First published on Mar 30, 2026 · 18 hours before 1\.14\.1 was · npm had no package by its name when 1\.14\.0 was published\s+\.tooltipContent=<div class="compare-tip"><div class="compare-tip-head">New package<\/div><div>First published on Mar 30, 2026<\/div><div>18 hours before 1\.14\.1 was<\/div><div class="compare-tip-note">npm had no package by its name when 1\.14\.0 was published<\/div><\/div>\s+>18 hours old<\/span>$/u,
+  assert.match(uncounted, /<span class="npm-dependency-flag is-new" data-tooltip=First published on Mar 30, 2026 · 18 hours before 1\.14\.1 was · npm had no package by its name when 1\.14\.0 was published\s+\.tooltipContent=<div class="compare-tip">\s*<div class="compare-tip-head">New package<\/div>\s*<div>First published on Mar 30, 2026<\/div><div>18 hours before 1\.14\.1 was<\/div><div class="compare-tip-note">npm had no package by its name when 1\.14\.0 was published<\/div>\s*<\/div>\s+>18 hours old<\/span>$/u,
     'a line each in its tooltip')
   assert.match(tags({ name: 'taken-later', opens: 'taken-later', tier: null, level: 'is-unpopular', month: month(0, '2026-08-01'), created: '2026-04-02T06:00:00.000Z', gap: -192_482_000, compared: axios }),
     /<span class="npm-dependency-flag is-new" data-tooltip=First published on Apr 2, 2026 · 2 days after 1\.14\.1 was · npm had no package by its name when either version was published[^]*>published later<\/span>$/u)
@@ -1124,7 +1124,7 @@ test('malware told of a version is its first chip after its score, all of it, in
   const settled = async render => { render(); await new Promise(resolve => { setImmediate(resolve) }); return rendered(render()) }
   const overview = entry => { held(entry); return settled(() => npmOverviewBadges(entry)) }
   const compare = (...sides) => { sides.filter(entry => entry.npm).forEach(held); return settled(() => npmCompareBadges(...sides)) }
-  const first = /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-critical data-tooltip=Risk 100 of 100\nMalware, critical [^]*?<span>Risk<\/span><span class="npm-extension-count">100<\/span><\/span><\/li><li><span class="npm-extension npm-malware" data-tooltip=Taken down by npm\nGHSA-c2m4-w5hm-vqjw: taken is malware>Malware<\/span><\/li>/u
+  const first = /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-critical\s+data-tooltip=Risk 100 of 100\nMalware, critical\s[^]*?<span>Risk<\/span><span class="npm-extension-count">100<\/span><\/span><\/li><li><span class="npm-extension npm-malware" data-tooltip=Taken down by npm\nGHSA-c2m4-w5hm-vqjw: taken is malware>Malware<\/span><\/li>/u
   for (const [where, shown] of [['Overview', await overview(side('taken', '2.0.0'))], ['Compare', await compare(side('taken', '1.0.0'), side('taken', '2.0.0'))]]) {
     assert.match(shown, first, `${where}: first, each of what tells of it a line`)
     assert.doesNotMatch(shown, /npm-socket-score/u, `${where}: none of Socket's scores beside it, supply chain, quality or any`)
@@ -1182,7 +1182,7 @@ test('the Overview flags what the version holds with Compare\'s chips, none only
   held(plain)
   npmOverviewBadges(clean); await new Promise(resolve => { setImmediate(resolve) })
   const calm = rendered(npmOverviewBadges(clean))
-  assert.match(calm, /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-low data-tooltip=Risk 0 of 100\nNothing found that calls for a look [^]*<span class="npm-extension-count">0<\/span><\/span><\/li><\/ul>$/u,
+  assert.match(calm, /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-low\s+data-tooltip=Risk 0 of 100\nNothing found that calls for a look\s[^]*<span class="npm-extension-count">0<\/span><\/span><\/li><\/ul>$/u,
     'its score alone for a version that calls for no look')
 })
 
@@ -1195,7 +1195,7 @@ test('the risk score is the first chip in the Overview and Compare: its ring and
   const fresh = version('scored-fresh', '1.0.0', new Date(Date.now() - 7 * 86_400_000).toISOString())
   held(fresh)
   const shown = await settled(() => npmOverviewBadges({ npm: fresh.npm }))
-  assert.match(shown, /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-warn data-tooltip=Risk 60 of 100\nRuns code, high\nExfiltration, critical \.tooltipContent=/u,
+  assert.match(shown, /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-warn\s+data-tooltip=Risk 60 of 100\nRuns code, high\nExfiltration, critical\s+\.tooltipContent=/u,
     'first, orange, its findings in its tooltip, not its being too new, which its age tells')
   assert.match(shown, /npm-risk-severity sev-critical>critical</u, 'each with its severity, in its color')
   assert.doesNotMatch(shown, /Lowered by/u, 'none lowered a week out')
@@ -1204,9 +1204,9 @@ test('the risk score is the first chip in the Overview and Compare: its ring and
   const aged = version('scored-aged', '1.0.0', '2020-01-01T00:00:00.000Z')
   held(aged)
   const old = await settled(() => npmOverviewBadges({ npm: aged.npm }))
-  assert.match(old, /<li><span class=npm-extension npm-risk-score is-low data-tooltip=Risk \d of 100\n[^]*?Lowered by 90%: out 6 years, its package npm's top 200 by downloads/u, 'low, and why')
+  assert.match(old, /<li><span class=npm-extension npm-risk-score is-low\s+data-tooltip=Risk \d of 100\n[^]*?Lowered by 90%: out 6 years, its package npm's top 200 by downloads/u, 'low, and why')
   held(version('scored-aged', '0.9.0', '2019-06-01T00:00:00.000Z'))
-  assert.match(await settled(() => npmCompareBadges({ npm: { name: 'scored-aged', version: '0.9.0', manifest: {} } }, { npm: aged.npm })), /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-low /u,
+  assert.match(await settled(() => npmCompareBadges({ npm: { name: 'scored-aged', version: '0.9.0', manifest: {} } }, { npm: aged.npm })), /^<ul [^>]*><li><span class=npm-extension npm-risk-score is-low\s/u,
     'Compare\'s too, against the version compared with')
 })
 

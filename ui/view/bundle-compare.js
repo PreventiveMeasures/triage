@@ -28,6 +28,7 @@ import { renderComparisonViewer } from './bundle-compare-view.js'
 import { compareModeOf } from '../../common/managed/routes.js'
 import { emit } from './emit.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { toggled } from './toggled.js'
 
 // Each import-resolutions table's rendered rows, so a pathological compare
 // stamps out no tens of thousands of nodes; the counts stay exact.
@@ -430,11 +431,7 @@ class BundleCompare extends LitElement {
   }
 
   _setSection(id, open) {
-    if (open === this._openSections.has(id)) return
-    const sections = new Set(this._openSections)
-    if (open) sections.add(id)
-    else sections.delete(id)
-    this._openSections = sections
+    if (open !== this._openSections.has(id)) this._openSections = toggled(this._openSections, id)
   }
 
   // Import resolutions as tables; Conditions drops out where every row reads `*`.

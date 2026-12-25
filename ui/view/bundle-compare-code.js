@@ -45,6 +45,7 @@ import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
 import { emit } from './emit.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { toggled } from './toggled.js'
 
 const KINDS = [
   { kind: 'changed', label: 'Modified', letter: 'M' },
@@ -580,11 +581,7 @@ export class BundleCompareCode extends LitElement {
     </div>`
   }
 
-  _toggleKind(kind) {
-    const kinds = new Set(this._kinds)
-    if (!kinds.delete(kind)) kinds.add(kind)
-    this._kinds = kinds
-  }
+  _toggleKind(kind) { this._kinds = toggled(this._kinds, kind) }
 
   _collapseAll(tree) {
     if (this.extensions?.collapseClearsSearch) this._query = ''

@@ -36,8 +36,8 @@ import fileIconCSS from '../styles/file-icon.css'
 import teamAvatarCSS from '../styles/team-avatar.css'
 import { initEncryptionToggle, refreshEncryptionToggle } from './encryption-toggle.js'
 import { initStorageStatus, scheduleStorageStatusRefresh } from './storage-status.js'
+import { showView } from './open-view.js'
 import { render } from './render.js'
-import { leaveReport } from './leave-report.js'
 import { renderLandingWorkspaces } from './landing-workspaces.js'
 import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
 import { updateManagedLanding } from './landing-managed.js'
@@ -1447,8 +1447,7 @@ async function restoreManagedPageContent(route, isCurrent) {
     cleanupGraph2()
     state.currentView = route.view
     state.profileLinkError = route.linkError ?? null
-    leaveReport()
-    render({ animate: false })
+    showView()
     renderSidebar()
     return route
   }

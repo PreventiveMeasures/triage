@@ -1,6 +1,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
+import { toggled } from '../toggled.js'
 import contentImportCSS from './dialog-content-import.css'
 
 const selectable = (item) => !item.present && !item.error
@@ -21,11 +22,7 @@ class LocalContentImportDialog extends ConfirmationDialog {
   }
 
   toggle(item, checked) {
-    if (!selectable(item)) return
-    const selected = new Set(this.selected)
-    if (checked) selected.add(item.value)
-    else selected.delete(item.value)
-    this.selected = selected
+    if (selectable(item)) this.selected = toggled(this.selected, item.value, checked)
   }
 
   confirmationResult(confirmed) {

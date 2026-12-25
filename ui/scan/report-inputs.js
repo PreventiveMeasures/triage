@@ -3,6 +3,7 @@ import { appMarkup } from '../view/markup.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { modelName } from '../view/scan-models.js'
 import { loadLatest } from '../view/scan-model-picker.js'
+import { toggled } from '../view/toggled.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
 import '../view/bundle-selector.js'
 import '../view/repository-selector.js'
@@ -134,9 +135,7 @@ export class ReportInputs extends LitElement {
   }
   _toggle(id, checked) {
     if (!this._inputs.some(input => input.id === id)) return
-    const ids = new Set(this._current.ids)
-    if (checked) ids.add(id); else ids.delete(id)
-    this._setCurrent({ ...this._current, ids })
+    this._setCurrent({ ...this._current, ids: toggled(this._current.ids, id, checked) })
     this._notify()
   }
   _selectAll(checked) {
