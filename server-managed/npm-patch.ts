@@ -14,7 +14,7 @@ import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, type NpmPackageFile, npmFileText, pathOrder } from './npm-packages.ts'
-import { gitPath, isPlainPath, namesBoth, pathClaims, sidePath, unquoted } from './npm-patch-paths.ts'
+import { gitPath, isPlainPath, namesBoth, pathClaims, sidePath, unquoted, unreadable } from './npm-patch-paths.ts'
 import { type GithubAsked, type PullDependencies, lockfileFormat, repositoryFile } from './pull-dependencies.ts'
 import { eachOf } from './queue.ts'
 
@@ -61,8 +61,6 @@ const patchFileAt = (fullName: string, token: string, path: string, commit: stri
 export interface HunkPart { kind: 'context' | 'deletion' | 'insertion'; lines: string[]; unended?: true }
 export interface PatchHunk { at: number; length: number; parts: HunkPart[] }
 export interface PatchedFile { path: string; from?: string; deleted?: true; created?: true; executable?: boolean; hunks: PatchHunk[] }
-
-const unreadable = () => new NpmPackageError(422, 'patch-unreadable')
 
 // The hunk whose `@@` line is at `at` of `lines`, those before `end` read,
 // and the line after it, as patch-package reads it: a line of its own

@@ -9,6 +9,7 @@ import { isNpmTokenName } from '../common/npm-token.js'
 import { BUNDLE_BUILD_TIMEOUT_MS, type BundleBuildLeaseStore } from './bundle-build-leases.ts'
 import { type BundleBuildDiagnostic, type BundleBuildStage, bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
 import type { BundleBuildConditions } from './db-methods.ts'
+import { isId, isSha } from './github-values.ts'
 
 export class BundleBuildError extends Error {
   status: number
@@ -50,8 +51,7 @@ export function parseBundleBuild(value: unknown): BundleBuildInput {
   const fail = (code = 'bad-request'): never => { throw new BundleBuildError(400, code) }
   if (value == null || typeof value !== 'object' || Array.isArray(value)) return fail()
   const { repoId, commit, entries, conditions, branch } = value as Record<string, unknown>
-  if (typeof repoId !== 'number' || !Number.isSafeInteger(repoId) || repoId <= 0
-    || typeof commit !== 'string' || !/^[a-f\d]{40}$/u.test(commit)
+  if (!isId(repoId) || !isSha(commit)
     || !Array.isArray(entries) || entries.length === 0 || entries.length > 100 || !entries.every(isPatchPath)
     || (branch != null && !branchName(branch))) return fail()
   const selected = [...new Set(entries as string[])]

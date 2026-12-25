@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { NPM_PATH_FOLDS } from '../risk/index.js'
 import { NpmPackageError } from './npm-packages.ts'
 
-const unreadable = () => new NpmPackageError(422, 'patch-unreadable')
+export const unreadable = () => new NpmPackageError(422, 'patch-unreadable')
 
 // A path as git writes it, unquoted where quoted (as C writes a string, its
 // bytes past ASCII in octal); null where it is quoted otherwise.
