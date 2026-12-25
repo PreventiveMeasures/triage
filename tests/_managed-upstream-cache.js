@@ -27,6 +27,14 @@ export async function checkUpstreamCacheStore(db) {
   await db.setUpstreamCacheEntries([['many/b', '"b2"']], 4)
   await db.setUpstreamCacheEntries([], 5)
   assert.equal(await db.getUpstreamCacheEntry('many/b'), '"b2"')
+  // One with its own time is kept at it.
+  await db.setUpstreamCacheEntries([['timed/a', '1', 10], ['timed/b', '1'], ['timed/a', '2', 30]], 20)
+  await db.setUpstreamCacheEntries([['timed/a', '"older"'], ['timed/b', '2']], 25)
+  assert.deepEqual(await db.getUpstreamCacheEntries(['timed/a', 'timed/b']), new Map([['timed/a', '2'], ['timed/b', '2']]))
+  // One deleted by its key alone, however new.
+  await db.deleteUpstreamCacheEntry('timed/')
+  await db.deleteUpstreamCacheEntry('timed/a')
+  assert.deepEqual(await db.getUpstreamCacheEntries(['timed/a', 'timed/b']), new Map([['timed/b', '2']]))
   // The first keys' where any is kept, else the others', in one read.
   assert.deepEqual(await db.getFirstUpstreamCacheEntries(['many/missing', 'many/a'], ['many/b', key]), { first: true, entries: new Map([['many/a', '"a2"']]) })
   assert.deepEqual(await db.getFirstUpstreamCacheEntries(['many/missing'], ['many/b', 'many/none', key]),

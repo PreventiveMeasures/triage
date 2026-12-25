@@ -123,17 +123,20 @@ export async function fetchKnownBundleAdvisories(packages: Package[], signal: Ab
     ...cache.states.size > 0 ? { repositories: { fresh: of('fresh').length, cached: of('cached'), unknown: of('unknown') } } : {} }
 }
 
-// Versions grouped by the repository each one's kept document names, and
-// whether any document isn't kept. A published version's repository never
-// changes, so each is memoized (null where it names none).
+// Versions grouped by the repository each one's kept document names, else as
+// `known` tells it, and whether any's isn't known. A published version's repository
+// never changes, so each is memoized (null where it names none).
 const versionRepositories = lru<string | null>(50_000)
-export async function versionsRepositories(store: NpmVersionStore, asked: { name: string; versions: string[] }[]): Promise<{ packages: { name: string; versions: string[]; github: string }[]; unknown: boolean }> {
+export async function versionsRepositories(store: NpmVersionStore, asked: { name: string; versions: string[] }[],
+  known?: (versions: string[]) => Promise<Map<string, string | null>>): Promise<{ packages: { name: string; versions: string[]; github: string }[]; unknown: boolean }> {
   const versions = asked.flatMap(({ name, versions: each }) => each.map(version => ({ name, version })))
   const unread = versions.filter(({ name, version }) => versionRepositories.get(`${name}@${version}`) === undefined)
   const kept = unread.length > 0 ? await store.readMany?.(unread).catch(() => null) : null
   for (const [key, { json }] of kept ?? []) {
     try { versionRepositories.set(key, getRepo(json).github ?? null) } catch {}
   }
+  const left = unread.map(({ name, version }) => `${name}@${version}`).filter(key => versionRepositories.get(key) === undefined)
+  for (const [key, github] of left.length > 0 && known ? await known(left) : []) versionRepositories.set(key, github)
   const named = new Map<string, { name: string; versions: string[]; github: string }>()
   let unknown = false
   for (const { name, version } of versions) {

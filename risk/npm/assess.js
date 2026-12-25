@@ -139,9 +139,10 @@ export async function npmMalware(name, version, { cache, packument, now = Date.n
 
 // A version's assessment as JSON, against `oldVersion` (true to pick one). A
 // version npm removed is told by its malware alone; `osv` false keeps a private
-// name from OSV. Throws NpmRiskError, its `code` saying why.
-export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false, files = true } = {}) {
-  const context = { cache, packument, tarball, now, signal }
+// name from OSV; `keptOnly` asks nothing upstream but by the caller's hooks (`not-kept`).
+// Throws NpmRiskError, its `code` saying why.
+export async function assessNpm(name, version, { oldVersion = null, fromEmpty = false, minimumReleaseAge = DEFAULT_MINIMUM_RELEASE_AGE, popularity = true, cache, packument, tarball, now = Date.now(), signal, downloads = true, dependencies = true, advisories = true, osv = true, github = null, owned = () => false, files = true, keptOnly = false } = {}) {
+  const context = { cache, packument, tarball, now, signal, keptOnly }
   const facts = await npmPackageFacts(name, version, oldVersion, context)
   const old = facts.oldVersion
   if (old !== null && !facts.versions.has(old)) throw new NpmRiskError('version-not-found', `npm has no ${name}@${old}`)

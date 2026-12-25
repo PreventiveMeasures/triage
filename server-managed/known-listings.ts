@@ -3,6 +3,7 @@
 // Stale or missing ones are asked of GitHub behind the answer.
 import { type CacheStore, advisories } from '@preventive/upstream/advisories.js'
 import type { Client } from '@preventive/upstream/github.js'
+import { databaseOf } from './batched-cache.ts'
 import { type Lru, lru } from './lru.ts'
 import { inTurns } from './queue.ts'
 import { LISTINGS, type UpstreamCacheStore, upstreamCache } from './upstream-cache.ts'
@@ -74,8 +75,9 @@ export function knownListings(db: UpstreamCacheStore, signal: AbortSignal, { git
   const states = new Map<string, ListingState>(), unchecked = new Set<string>()
   const read = new Map<string, Promise<{ listing: unknown; answered: boolean }>>()
   const firstTurn = inTurns(FIRST_AT_ONCE)
-  let behindAt = askedAt.get(db)
-  if (!behindAt) askedAt.set(db, behindAt = lru<number>(10_000))
+  const database = databaseOf(db)
+  let behindAt = askedAt.get(database)
+  if (!behindAt) askedAt.set(database, behindAt = lru<number>(10_000))
   // A `recheck` or `wait` asks GitHub first instead, waiting until it aborts at most.
   const by = recheck ?? wait
   const until = by && new Promise<false>(resolve => {
