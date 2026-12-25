@@ -9,7 +9,7 @@ const requests = []
 let answer = null
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryAgents(repoId, options) { requests.push([repoId, options]); return answer(repoId, options) },
+  fetchRepositoryAgents(repoId, part, options) { requests.push([repoId, part, options]); return answer(repoId, part, options) },
   fetchRepositoryHistory: () => new Promise(() => {}),
 } })
 mock.module('../ui/view/repository-code.js', { exports: { navigateToRepositoryCode() {}, shownRevision: () => ({}) } })
@@ -36,6 +36,22 @@ const none = { sessions: [], tasks: [], claude: false, codex: false, agents: [] 
 const claude = id => ({ sessions: [id], tasks: [], claude: true, codex: false, agents: [] })
 const pull = (number, head, signals, more = {}) => ({ number, title: `Pull ${number}`, state: 'merged', draft: false, author: 'ada', createdAt: number, updatedAt: Date.now() - 3 * 3_600_000 + number,
   head, additions: 1000, deletions: 5, commits: 2, closes: [], signals, ...more })
+// Each part of what `page` holds, answered apart: all the pull requests of the
+// last year, `after` where more than that go on from.
+const parts = page => (repoId, part) => Promise.resolve({ agents: page.agents ?? [], ...{
+  pulls: { pulls: page.pulls ?? [], reading: false, read: page.pulls?.length ?? 0, highest: Math.max(0, ...(page.pulls ?? []).map(item => item.number)), after: page.after?.pulls ?? null },
+  commits: { commits: page.commits ?? [], reading: null, after: page.after?.commits ?? null },
+  branches: { branches: page.branches ?? [] }, issues: { issues: page.issues ?? [] },
+}[part] })
+// `view` as drawn once what it asked for came, as the end of its list nears where `near`.
+const drawn = async (view, near = false) => {
+  view.render()
+  await setImmediate()
+  const text = templateText(view.render())
+  if (near) view.nearEnd()
+  return text
+}
+const asked = part => requests.filter(([, name]) => name === part).map(([, , { after = null }]) => after)
 const shown = repo => Object.assign(new Agents(), { repository: { repoId: 7, repo, commit: 'a'.repeat(40), path: '' } })
 const firstPage = () => ({
   pulls: [pull(9, 'claude/one', claude('session_A'), { state: 'open', closes: [3] }), pull(8, 'claude/one', claude('session_A')), pull(5, 'codex/two', none),
@@ -45,20 +61,20 @@ const firstPage = () => ({
   // One left without a pull request, and one older than every pull request
   // read, which may be among those yet to read.
   branches: [{ name: 'codex/left', at: Date.now() - 60_000, author: 'ada', signals: none }, { name: 'codex/old', at: 1, author: 'ada', signals: none }],
-  more: true, after: { pulls: 'p_1', commits: null },
+  after: { pulls: `${Date.now() - 4 * 3_600_000}.4`, commits: null },
 })
 
-test('the tab reads the first page and shows a session a tile: its agent, title opening where it ran, author, age, tasks, size, pull requests, commits and issues, and branch', async () => {
-  answer = () => Promise.resolve(firstPage())
+test('the tab reads each part at once and shows a session a tile: its agent, title opening where it ran, author, age, tasks, size, pull requests, commits and issues, and branch', async () => {
+  answer = parts(firstPage())
   const view = shown('org/repo')
   assert.match(templateText(view.render()), /Reading what the agents did…/u)
   await setImmediate()
   const text = templateText(view.render())
-  assert.deepEqual(requests, [[7, {}]])
+  assert.deepEqual(requests, [[7, 'pulls', {}], [7, 'commits', {}], [7, 'branches', {}], [7, 'issues', {}]], 'and none again as it is drawn')
   assert.match(text, /aria-pressed=true [^\n]*>All<span class="n">3\+<\/span>/u)
   assert.match(text, />Claude<span class="n">1\+</u)
   assert.match(text, />Codex<span class="n">2\+</u)
-  // How much of the pull requests were read, by the highest number read, an issue's among them: 4 of 9.
+  // How much of the pull requests were read, by the highest number of them: 4 of 9.
   assert.match(text, /role="progressbar" aria-valuemin="0" aria-valuemax="100"\s*aria-valuenow=44 aria-label=4 pull requests read data-tooltip=4 pull requests read>[^]*>44%<\/span>/u)
   // Each agent's pull requests, branches and commits to main without one, by icon, more to come
   // where its pages are left: pull requests', and the branches waiting on them, not commits'.
@@ -78,7 +94,7 @@ test('the tab reads the first page and shows a session a tile: its agent, title 
   assert.match(text, /href=https:\/\/github\.com\/org\/repo\/tree\/codex\/left[^>]*>codex\/left<[^]*no pull request/u)
   assert.doesNotMatch(text, /Pull 4/u)
   assert.doesNotMatch(text, /codex\/old/u, 'older than those read, it waits for the rest')
-  assert.match(text, />More</u)
+  assert.doesNotMatch(text, />More</u)
   // Opened by none, its name is the one its repositories list it by, once they arrive.
   const unnamed = shown(null)
   assert.doesNotMatch(templateText(unnamed.render()), /href=https:\/\/github\.com/u)
@@ -89,9 +105,9 @@ test('the tab reads the first page and shows a session a tile: its agent, title 
 test('a tile says how many tasks only where its chips don\'t count them all: not for pull requests\' or commits\' alone, or both', async () => {
   const pushed = (char, id) => ({ oid: char.repeat(40), title: `Pushed ${char}`, at: Date.now(), author: 'ada', additions: 1, deletions: 1, signals: claude(id) })
   // And a Codex task's commit, more pull requests to read.
-  answer = () => Promise.resolve({ pulls: [pull(9, 'claude/one', claude('session_P')), pull(8, 'claude/one', claude('session_P'))],
+  answer = parts({ pulls: [pull(9, 'claude/one', claude('session_P')), pull(8, 'claude/one', claude('session_P'))],
     commits: [pushed('d', 'session_C'), pushed('e', 'session_C'), { ...pushed('f', null), signals: { sessions: [], tasks: ['task_e_123456'], claude: false, codex: false, agents: [] } }],
-    issues: [], branches: [], more: true, after: { pulls: 'p_1', commits: null } })
+    after: { pulls: '1.1', commits: null } })
   const view = shown('org/repo')
   view.render()
   await setImmediate()
@@ -107,9 +123,8 @@ test('a tile says how many tasks only where its chips don\'t count them all: not
 test('a tile names its author where a user is one, none where only an agent\'s own account is; a single task\'s age and lines are beside its chip', async () => {
   knowGithubUsers({ users: { claude: { agent: 'claude' } } })
   const pushed = (char, id, author) => ({ oid: char.repeat(40), title: `Pushed ${char}`, at: Date.now(), author, additions: 3, deletions: 2, signals: claude(id) })
-  answer = () => Promise.resolve({ pulls: [pull(9, 'claude/one', claude('session_P')), pull(7, 'claude/two', claude('session_M'), { author: 'claude' })],
-    commits: [pushed('d', 'session_C', 'claude'), pushed('e', 'session_M', 'claude'), pushed('f', 'session_U', 'claude'), pushed('a', 'session_U', 'ada')],
-    issues: [], branches: [], more: false, after: null })
+  answer = parts({ pulls: [pull(9, 'claude/one', claude('session_P')), pull(7, 'claude/two', claude('session_M'), { author: 'claude' })],
+    commits: [pushed('d', 'session_C', 'claude'), pushed('e', 'session_M', 'claude'), pushed('f', 'session_U', 'claude'), pushed('a', 'session_U', 'ada')] })
   const view = shown('org/repo')
   view.render()
   await setImmediate()
@@ -131,29 +146,127 @@ test('a tile names its author where a user is one, none where only an agent\'s o
   assert.equal(metas(tiles.session_U), 1)
 })
 
-test('more read on from the cursors a page ended at, each pull request and commit once, the sessions made again of all read', async () => {
-  answer = (repoId, { pulls }) => Promise.resolve(pulls ? { pulls: [pull(8, 'claude/one', claude('session_A')), pull(2, 'claude/one', none)], commits: [], more: false, after: null }
-    : firstPage())
+test('the last year of pull requests reads on of itself, page after page with no click, each once, the sessions made again of all read', async () => {
+  const at = Date.now() - 5 * 3_600_000
+  answer = (repoId, part, { after } = {}) => {
+    if (part !== 'pulls') return parts(firstPage())(repoId, part)
+    if (!after) return Promise.resolve({ pulls: firstPage().pulls, reading: true, read: 100, highest: 400, after: `${at}.4` })
+    return Promise.resolve(after === `${at}.4` ? { pulls: [], reading: true, read: 200, highest: 400, after: `${at - 1}.3` }
+      : { pulls: [pull(8, 'claude/one', claude('session_A')), pull(2, 'claude/one', none)], reading: false, read: 300, highest: 400, after: null })
+  }
   const view = shown('org/repo')
-  view.render()
-  await setImmediate()
-  view.list().more()
-  await setImmediate()
-  assert.deepEqual(requests.at(-1), [7, { pulls: 'p_1', commits: null }])
-  const text = templateText(view.render())
-  assert.match(text, /aria-valuenow=100 aria-label=5 pull requests read[^]*class="read-gauge-check"/u, 'all read, a check')
+  let text = await drawn(view)
+  assert.match(text, /Pull 8/u, 'those read show at once')
+  assert.match(text, /aria-valuenow=25 aria-label=100 pull requests read/u)
+  assert.match(text, /read-gauge is-reading/u)
+  assert.match(text, /role="status">Reading what the agents did…</u)
+  assert.doesNotMatch(text, /<button[^>]*>(?:More|Read older)</u)
+  text = await drawn(view)
+  assert.match(text, /aria-valuenow=50 /u, 'on after a page that added no session')
+  text = await drawn(view)
+  assert.deepEqual(asked('pulls'), [null, `${at}.4`, `${at - 1}.3`])
+  assert.match(text, /aria-valuenow=100 aria-label=300 pull requests read[^]*class="read-gauge-check"/u, 'all read, a check')
   assert.doesNotMatch(text, />100<\/span>/u)
   assert.match(text, />Pull 2</u, 'an older one on its branch, its first task now')
   assert.match(text, /codex\/old[^]*no pull request/u, 'all read, a branch without one shows')
-  assert.doesNotMatch(text, />More</u)
+  assert.doesNotMatch(text, /Reading what the agents did…/u)
+  await drawn(view)
+  assert.equal(asked('pulls').length, 3, 'none left to read')
+})
+
+test('what comes first shows first, no part waiting on another; one failing says so beside what the others told, and Retry asks for it alone', async () => {
+  let pulls = null
+  let fail = true
+  answer = (repoId, part) => part === 'pulls' ? new Promise(resolve => { pulls = resolve })
+    : part === 'branches' && fail ? Promise.reject(new Error('GitHub refused the branches.')) : parts(firstPage())(repoId, part)
+  const view = shown('org/repo')
+  let text = await drawn(view)
+  assert.match(text, /Pushed to main/u, 'a commit, its pull requests not read yet')
+  assert.match(text, />Claude<span class="n">1\+</u)
+  assert.doesNotMatch(text, /Pull 8|codex\/left/u)
+  assert.match(text, /role="alert">GitHub refused the branches\.<[^]*>Retry</u)
+  pulls(await parts(firstPage())(7, 'pulls'))
+  text = await drawn(view)
+  assert.match(text, /Pull 8/u)
+  assert.doesNotMatch(text, /codex\/left/u)
+  fail = false
+  requests.length = 0
+  view.retry(view.read())
+  text = await drawn(view)
+  assert.deepEqual(requests, [[7, 'branches', {}]])
+  assert.match(text, /codex\/left/u)
+  assert.doesNotMatch(text, /role="alert"/u)
+})
+
+test('an answer the server reads again behind it is asked for again, a second later, then twice as long each, till one read now replaces it, those read past it kept', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const old = Date.now() - 3 * 24 * 3_600_000
+  let stale = old
+  let page = { pulls: [pull(5, 'codex/two', none)], branches: [{ name: 'codex/gone', at: Date.now(), author: 'ada', signals: none }], after: { pulls: `${old}.5`, commits: null } }
+  answer = async (repoId, part, { after } = {}) => after ? { pulls: [pull(1, 'codex/first', none, { updatedAt: old - 1 })], reading: false, past: 1, after: null }
+    : { ...await parts(page)(repoId, part), ...stale === null || part === 'issues' || part === 'commits' ? {} : { stale } }
+  const view = shown('org/repo')
+  let text = await drawn(view)
+  assert.match(text, /class=history-summary read-gauge is-reading [^>]*aria-label=1 pull request read\. Updating…/u, 'the ring says so, the bar not moved for it')
+  assert.match(text, /Pull 5/u)
+  assert.equal(requests.length, 4)
+  view.nearEnd()
+  await drawn(view)
+  assert.deepEqual(asked('pulls'), [null, `${old}.5`])
+  assert.match(await drawn(view), /Pull 1</u)
+  t.mock.timers.tick(1100)
+  await drawn(view)
+  assert.deepEqual([asked('pulls').length, asked('branches').length, asked('issues').length], [3, 2, 1], 'only those not as they are now')
+  t.mock.timers.tick(1100)
+  await drawn(view)
+  assert.equal(asked('pulls').length, 3, 'twice as long after')
+  stale = null
+  page = { ...page, pulls: [pull(6, 'codex/new', none), pull(5, 'codex/two', none, { title: 'Renamed' })], branches: [] }
+  t.mock.timers.tick(1100)
+  text = await drawn(view)
+  assert.equal(asked('pulls').length, 4)
+  assert.match(text, /Pull 6[^]*Renamed[^]*Pull 1</u)
+  assert.doesNotMatch(text, /Updating…|Pull 5|codex\/gone/u)
+  assert.match(text, /aria-valuenow=100 /u, 'those past the year not read again')
+  assert.doesNotMatch(text, /is-reading/u)
+  t.mock.timers.tick(60_000)
+  await drawn(view)
+  assert.equal(asked('pulls').length, 4)
+  // One never read again: as of when it was, in words.
+  stale = old
+  state.managedSession = { id: `s-${++session}`, role: 'admin' }
+  const left = shown('org/repo')
+  for (let second = 0; second < 70; second++) {
+    await drawn(left)
+    t.mock.timers.tick(1000)
+  }
+  assert.match(await drawn(left), /class="activity-updating" role="status">As of [^<]*\d/u)
+})
+
+test('commits the server is still reading the year of show as they come, asked for again while each answer tells more, the last in place of all before it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const pushed = char => ({ oid: char.repeat(40), title: `Pushed ${char}`, at: Date.now(), author: 'ada', additions: 1, deletions: 1, signals: claude(`session_${char}`) })
+  const answers = [{ commits: [pushed('a'), pushed('b')], reading: 500 }, { commits: [pushed('a')], reading: 900 }, { commits: [pushed('a'), pushed('c')], reading: null }]
+  answer = (repoId, part) => part === 'commits' ? Promise.resolve({ after: null, ...answers[Math.min(asked('commits').length, 3) - 1] }) : parts({})(repoId, part)
+  const view = shown('org/repo')
+  assert.match(await drawn(view), /Pushed b[^]*Pushed a[^]*Reading what the agents did…/u)
+  t.mock.timers.tick(1100)
+  assert.match(await drawn(view), /Pushed b/u, 'none lost to an answer of fewer')
+  t.mock.timers.tick(1100)
+  const text = await drawn(view)
+  assert.match(text, /Pushed c/u)
+  assert.doesNotMatch(text, /Pushed b|Reading what the agents did…/u)
+  t.mock.timers.tick(60_000)
+  await drawn(view)
+  assert.equal(asked('commits').length, 3)
 })
 
 test('the agent picked, and the filter, pick among the sessions read; a session links where it ran, else on GitHub', async () => {
-  answer = () => Promise.resolve(firstPage())
+  answer = parts(firstPage())
   const view = shown('org/repo')
   view.render()
   await setImmediate()
-  const sessions = view.list().entry.sessions
+  const sessions = view.read().sessions
   assert.deepEqual(filterSessions(sessions, 'codex', '').map(item => item.title), ['codex/left', 'Pull 5'])
   assert.deepEqual(filterSessions(sessions, 'all', 'ccccccc').map(item => item.title), ['Pull 8'])
   assert.deepEqual(filterSessions(sessions, 'all', 'asked #9').map(item => item.title), ['Pull 8'])
@@ -170,62 +283,69 @@ test('the agent picked, and the filter, pick among the sessions read; a session 
   assert.equal(sessionLink({ ...base, branches: ['codex/a b'] }, null), null, 'a repository unnamed yet links none on GitHub')
 })
 
-test('more read on their own only while each page adds a session; after one adding none, a click reads on', async () => {
+test('past the last year more is read as the list\'s end nears, not while a filter picks, till ten pages in a row add no session; then a click reads on', async () => {
   // Pages of pull requests no agent made: none adds a session.
-  answer = (repoId, { pulls }) => Promise.resolve(pulls ? { pulls: [pull(Number(pulls.slice(2)), 'deps/bump', none)], commits: [], more: true, after: { pulls: `p_${Number(pulls.slice(2)) + 1}`, commits: null } }
-    : firstPage())
+  answer = (repoId, part, { after } = {}) => after ? Promise.resolve({ pulls: [pull(1000 - Number(after.split('.')[1]), 'deps/bump', none)], reading: false, past: 1, after: `1.${Number(after.split('.')[1]) + 1}` })
+    : parts({ ...firstPage(), after: { pulls: '1.1', commits: null } })(repoId, part)
   const view = shown('org/repo')
-  view.render()
-  await setImmediate()
-  let clicks = 0
-  const button = { isConnected: true, disabled: false, parentElement: { querySelector: () => null }, click() { clicks++; view.list().more() } }
-  view.querySelector = () => button
-  const updated = near => { watching.delete(button); view.updated(); watching.get(button)(near) }
-  updated(true)
-  await setImmediate()
-  assert.equal(clicks, 1, 'the first page\'s sessions leave room: it reads on')
-  updated(true)
-  await setImmediate()
-  assert.equal(clicks, 1, 'that page added none: it waits')
-  assert.equal(requests.length, 2)
-  // A click reads on, and auto-reading with it, till a page adds none again.
-  const [clicked] = templateText(view.render()).match(/@click=\(\) => \{ entry\.stalled = false; more\(\) \}/u) ?? []
-  assert.ok(clicked, 'its button clears the wait as it reads')
-  view.list().entry.stalled = false
-  updated(true)
-  await setImmediate()
-  assert.equal(requests.length, 3)
+  await drawn(view)
+  const end = { isConnected: true }
+  view.querySelector = selector => selector === '.agents-end' ? end : null
+  view._filter = 'x'
+  assert.doesNotMatch(templateText(view.render()), /agents-end/u)
+  view.updated()
+  watching.get(end)(true)
+  assert.equal(asked('pulls').length, 1, 'not while a filter picks')
+  view._filter = ''
+  for (let page = 0; page < 15; page++) {
+    view.updated()
+    watching.get(end)(true)
+    await drawn(view)
+  }
+  assert.equal(asked('pulls').length, 11)
+  const text = templateText(view.render())
+  assert.match(text, /@click=\(\) => readOlder\([^)]*, true\)[^>]*>Read older</u)
+  assert.doesNotMatch(text, /agents-end/u)
+  const failing = answer
+  answer = () => Promise.reject(new Error('GitHub is slow.'))
+  view.read().parts.pulls.quiet = 0
+  view.nearEnd()
+  assert.match(await drawn(view, true), /role="alert">GitHub is slow\.<[^]*>Retry</u, 'one failing says why, none asked again of itself')
+  assert.equal(asked('pulls').length, 12)
+  answer = failing
+  view.retry(view.read())
+  await drawn(view, true)
+  await drawn(view)
+  assert.equal(asked('pulls').at(-1), '1.11', 'read on from where it was')
 })
 
-test('more read as their button nears the end, but not while a filter picks; a list that fails says why', async () => {
-  answer = () => Promise.resolve(firstPage())
+test('a long list shows sixty tiles, sixty more each time their end nears, from the first again for another agent; a list that fails says why', async () => {
+  answer = parts({ pulls: Array.from({ length: 150 }, (_, index) => pull(index + 1, `codex/b-${index}`, none)) })
   const view = shown('org/repo')
-  view.render()
-  await setImmediate()
-  let clicks = 0
-  const button = { isConnected: true, disabled: false, parentElement: { querySelector: () => null }, click() { clicks++ } }
-  view.querySelector = () => button
-  const updated = near => { watching.delete(button); view.updated(); watching.get(button)(near) }
-  view._filter = 'x'
-  updated(true)
-  assert.equal(clicks, 0)
-  view._filter = ''
-  updated(true)
-  assert.equal(clicks, 1)
+  const tiles = text => text.match(/<li /gu).length
+  assert.equal(tiles(await drawn(view)), 60)
+  assert.match(templateText(view.render()), />All<span class="n">150</u)
+  view.nearEnd()
+  assert.equal(tiles(templateText(view.render())), 120)
+  view.nearEnd()
+  assert.equal(tiles(templateText(view.render())), 150)
+  assert.doesNotMatch(templateText(view.render()), /agents-end/u)
+  view.pick('codex')
+  assert.equal(tiles(templateText(view.render())), 60)
+  view.pick('all')
   answer = () => Promise.reject(new Error('Reading what the agents did needs your GitHub sign-in.'))
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
-  const failed = shown('org/repo')
-  failed.render()
-  await setImmediate()
-  assert.match(templateText(failed.render()), /role="alert">Reading what the agents did needs your GitHub sign-in\.[^]*Retry/u)
+  const text = await drawn(shown('org/repo'))
+  assert.match(text, /role="alert">Reading what the agents did needs your GitHub sign-in\.<[^]*Retry/u)
+  assert.equal(text.match(/role="alert"/gu).length, 1)
 })
 
 test('a session clicked, its card or title, opens its popup; a pull request or issue of it, that one\'s; a commit, on GitHub; held with a key, a link', async () => {
-  answer = () => Promise.resolve(firstPage())
+  answer = parts(firstPage())
   const view = shown('org/repo')
   view.render()
   await setImmediate()
-  const claudeSession = view.list().entry.sessions.find(item => item.id === 'session_A')
+  const claudeSession = view.read().sessions.find(item => item.id === 'session_A')
   const click = (more = {}) => ({ button: 0, target: { closest: () => null }, prevented: false, stopped: false,
     preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...more })
   opened.length = 0
@@ -257,15 +377,13 @@ test('a session clicked, its card or title, opens its popup; a pull request or i
 
 test('an agent the server knows by its app: picked after Claude and Codex, counted before them, its avatar its mark, first on its tiles, Claude\'s beside it where its marks are', async () => {
   const neo = { ...none, agents: ['neo'] }
-  answer = () => Promise.resolve({ pulls: [pull(12, 'neo/links', { ...neo, claude: true }), pull(11, 'neo/bump', neo), pull(10, 'claude/one', claude('session_A'))],
-    commits: [], issues: [], branches: [],
+  answer = parts({ pulls: [pull(12, 'neo/links', { ...neo, claude: true }), pull(11, 'neo/bump', neo), pull(10, 'claude/one', claude('session_A'))],
     agents: [{ id: 'neo', name: ' Neo ', avatar: 'app-3115942' }, { id: 'claude', name: 'Not Claude', avatar: 'app-1' }, { id: 'odd one', name: 'Odd', avatar: 'app-2' },
-      { id: 'nameless', avatar: 'app-3' }, { id: 'odd-avatar', name: 'Odd', avatar: '../x' }, { id: 'copilot', name: 'Copilot' }],
-    more: false, after: null })
+      { id: 'nameless', avatar: 'app-3' }, { id: 'odd-avatar', name: 'Odd', avatar: '../x' }, { id: 'copilot', name: 'Copilot' }] })
   const view = shown('org/repo')
   view.render()
   await setImmediate()
-  assert.deepEqual(view.list().entry.agents, [{ id: 'neo', name: 'Neo', avatar: 'app-3115942' }, { id: 'copilot', name: 'Copilot', avatar: null }],
+  assert.deepEqual(view.read().agents, [{ id: 'neo', name: 'Neo', avatar: 'app-3115942' }, { id: 'copilot', name: 'Copilot', avatar: null }],
     'only well formed, never Claude or Codex; one the app draws its mark for, without an avatar')
   assert.match(templateText(agentIcon('copilot')), /^<span class="agent-logo" aria-hidden="true"><svg [^>]*viewBox="0 0 24 24"/u, 'Copilot\'s mark, drawn, not fetched')
   const text = templateText(view.render())
@@ -274,14 +392,15 @@ test('an agent the server knows by its app: picked after Claude and Codex, count
   assert.match(text, /class="agent-totals"><span class="agent-stats" role="group" aria-label=Neo>[^]*aria-label=Claude>/u)
   assert.doesNotMatch(text, /role="group" aria-label=Codex>/u, 'an agent with no session read is not counted')
   assert.match(text, /class="issue-rail"><span class=agent-mark is-neo role="img" aria-label=Neo><img class="agent-avatar" src=\/api\/avatar\/app-3115942 [^]*<span class=agent-mark is-claude role="img" aria-label=Claude>[^]*>Pull 12</u)
-  assert.equal(view.list().entry.sessions.filter(item => item.agents[0] === 'neo').length, 2, 'a pull request a session')
+  assert.equal(view.read().sessions.filter(item => item.agents[0] === 'neo').length, 2, 'a pull request a session')
 })
 
-test('how much of the pull requests were read: all once none are left, else of the numbers up to the highest read, each taken for one, short of all', () => {
-  const entry = (numbers, issues = [], left = 'p_1') => ({ pulls: numbers.map(number => ({ number })), issues: issues.map(number => ({ number })), after: left ? { pulls: left } : null })
-  assert.equal(pullsReadShare(entry([9, 8, 5, 4], [3])), 44)
-  assert.equal(pullsReadShare(entry([5], [20])), 5, 'an issue\'s number among them')
-  assert.equal(pullsReadShare(entry(Array.from({ length: 100 }, (_, index) => index + 1))), 99, 'more left, short of all')
-  assert.equal(pullsReadShare(entry([])), 0)
-  assert.equal(pullsReadShare(entry([2], [], null)), 100)
+test('how much of the pull requests were read: all once none are left, else of the numbers up to the highest, each taken for one, short of all', () => {
+  const part = (read, highest, more = {}) => ({ status: 'ready', reading: false, after: '1.1', read, past: 0, highest, ...more })
+  assert.equal(pullsReadShare(part(4, 9)), 44)
+  assert.equal(pullsReadShare(part(4, 9, { past: 2 })), 66, 'those past the last year with them')
+  assert.equal(pullsReadShare(part(100, 100)), 99, 'more left, short of all')
+  assert.equal(pullsReadShare(part(0, 0)), 0)
+  assert.equal(pullsReadShare(part(1, 2, { after: null })), 100)
+  assert.equal(pullsReadShare(part(1, 2, { after: null, reading: true })), 50)
 })

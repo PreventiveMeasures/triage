@@ -282,11 +282,12 @@ const REPOSITORY_AGENTS_ERRORS = {
   400: 'Not a repository’s agents.',
 }
 
-// The Agents tab's pull requests and default-branch commits, a page at a time
-// from the cursors `pulls` and `commits` (the first page with issues and branches).
-const agentsUrl = (repoId, pulls, commits) => `/api/admin/repositories/agents?${new URLSearchParams({ repoId, ...pulls ? { pulls } : {}, ...commits ? { commits } : {} })}`
-export function fetchRepositoryAgents(repoId, { pulls = null, commits = null, signal } = {}) {
-  return request(agentsUrl(repoId, pulls, commits), REPOSITORY_AGENTS_ERRORS, json, signal)
+// A part of the Agents tab, each asked for apart: agents' pull requests or
+// default-branch commits, read on from the cursor `after`, branches or issues.
+const AGENT_PARTS = ['pulls', 'commits', 'branches', 'issues']
+const agentsUrl = (repoId, part, after) => `/api/admin/repositories/agents?${new URLSearchParams({ repoId, part, ...after ? { [part]: after } : {} })}`
+export function fetchRepositoryAgents(repoId, part, { after = null, signal } = {}) {
+  return request(agentsUrl(repoId, part, after), REPOSITORY_AGENTS_ERRORS, json, signal)
 }
 
 const REPOSITORY_ITEM_ERRORS = {
@@ -434,11 +435,11 @@ export function fetchRepositoryPulse(repoId, weeks, { signal } = {}) {
   return request(pulseUrl(repoId, weeks), REPOSITORY_PULSE_ERRORS, json, signal)
 }
 
-// The first read an Activity view opening on `tab` makes, prefetched while
+// The first reads an Activity view opening on `tab` makes, prefetched while
 // its bundle loads (repository-code.js).
 export function prefetchActivity(repoId, tab, { state = 'open', weeks = 4 } = {}) {
   if (tab === 'issues' || tab === 'pulls') prefetch(issuesUrl(repoId, tab, state, null))
-  else if (tab === 'agents') prefetch(agentsUrl(repoId, null, null))
+  else if (tab === 'agents') for (const part of AGENT_PARTS) prefetch(agentsUrl(repoId, part, null))
   else if (tab === 'pulse') prefetch(pulseUrl(repoId, weeks))
 }
 

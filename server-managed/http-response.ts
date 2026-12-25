@@ -2,7 +2,9 @@ import type { ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
 import { pipeline } from 'node:stream/promises'
 import { setImmediate } from 'node:timers/promises'
-import { createBrotliCompress, constants as zlibConstants } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliCompress, createBrotliCompress, constants as zlibConstants } from 'node:zlib'
+import { acceptsEncoding } from '../server-common/accept-encoding.ts'
 import { UPLOAD_CHUNK_BYTES } from './uploads.ts'
 
 // Keep the header ASCII while filename* carries the original UTF-8 name.
@@ -31,6 +33,19 @@ export function writeResponseParts(res: ServerResponse, parts: Buffer[], length:
 export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers })
   writeResponse(res, JSON.stringify(body))
+}
+
+// As sendJson, a body worth it sent Brotli-encoded where the client takes it:
+// a year of the Pulse is hundreds of kilobytes of mostly digits.
+const PACKED_BYTES = 8 * 1024
+const packed = promisify(brotliCompress)
+export async function sendPackedJson(res: ServerResponse, status: number, body: unknown): Promise<void> {
+  const bytes = Buffer.from(JSON.stringify(body))
+  const accepted = acceptsEncoding(String(res.req?.headers['accept-encoding'] ?? ''), 'br')
+  const encoded = accepted && bytes.length >= PACKED_BYTES
+    ? await packed(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }) : null
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...encoded ? { 'content-encoding': 'br' } : {} })
+  writeResponse(res, encoded ?? bytes)
 }
 
 // Lines ready at once are sent together, up to this much text.

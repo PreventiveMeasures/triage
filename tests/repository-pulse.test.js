@@ -763,7 +763,7 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   let text = templateText(view.render())
   // Said in the bar, at its end, the year shown under it.
   const bar = text.slice(0, text.indexOf('class=pulse-scroll'))
-  assert.match(bar, /class="pulse-range">[^<]*<\/span>\s*<span class="pulse-updating" role="status">Reading this repository’s latest commits… 500 so far<\/span>\s*<\/div>/u)
+  assert.match(bar, /class="pulse-range">[^<]*<\/span>\s*<span class="activity-updating" role="status">Reading this repository’s latest commits… 500 so far<\/span>\s*<\/div>/u)
   assert.match(text, /Commits<\/span>\s*<span class="pulse-tile-value">26<\/span>\s*<span class="pulse-tile-note">↓ 21% from 33/u, 'the year as it was')
   assert.equal(text.split('class=pulse-column').length - 1, 56)
   // An answer telling no year, the last read shown.
@@ -780,9 +780,38 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   await setImmediate()
   text = templateText(view.render())
   assert.equal(requests.length, 3)
-  assert.doesNotMatch(text, /pulse-updating/u)
+  assert.doesNotMatch(text, /activity-updating/u)
   t.mock.timers.tick(5000)
   assert.equal(requests.length, 3, 'read whole, not asked again')
+})
+
+test('a pulse the server kept days ago is shown whole, said to be updating, and asked for again a second later, twice as long each while it is as it was; then as of when', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
+  const old = NOW - 3 * 86_400_000
+  answer = () => Promise.resolve(pulse({ stale: old }))
+  const view = shown()
+  view.render()
+  await setImmediate()
+  let text = templateText(view.render())
+  assert.match(text.slice(0, text.indexOf('class=pulse-scroll')), /class="activity-updating" role="status">Updating…</u)
+  assert.equal(text.split('class=pulse-column').length - 1, 56)
+  answer = () => Promise.resolve(pulse())
+  t.mock.timers.tick(1000)
+  await setImmediate()
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(templateText(view.render()), /activity-updating/u)
+  // One never read again: asked for a while, no more.
+  state.managedSession = { id: `s-${++session}`, role: 'admin' }
+  requests.length = 0
+  answer = () => Promise.resolve(pulse({ stale: old }))
+  for (let second = 0; second < 200; second++) {
+    view.render()
+    await setImmediate()
+    t.mock.timers.tick(1000)
+  }
+  text = templateText(view.render())
+  assert.equal(requests.length, 7)
+  assert.match(text, /role="status">As of [^<]*\d[^<]*</u)
 })
 
 test('the pull requests merged in the year read a few pages an answer: how many so far, asked again a second apart while each answer reads more', async t => {
@@ -801,13 +830,13 @@ test('the pull requests merged in the year read a few pages an answer: how many 
   await setImmediate()
   text = templateText(view.render())
   assert.equal(requests.length, 2)
-  assert.match(text.slice(0, text.indexOf('class=pulse-scroll')), /class="pulse-updating" role="status">Reading this repository’s pull requests… 1,000 so far</u, 'in the bar')
+  assert.match(text.slice(0, text.indexOf('class=pulse-scroll')), /class="activity-updating" role="status">Reading this repository’s pull requests… 1,000 so far</u, 'in the bar')
   assert.equal(text.split('class=pulse-column').length - 1, 56)
   answer = () => Promise.resolve(pulse())
   t.mock.timers.tick(1000)
   await setImmediate()
   assert.equal(requests.length, 3)
-  assert.doesNotMatch(templateText(view.render()), /pulse-updating/u)
+  assert.doesNotMatch(templateText(view.render()), /activity-updating/u)
   t.mock.timers.tick(5000)
   assert.equal(requests.length, 3, 'read whole, not asked again')
 })

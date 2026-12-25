@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { brotliCompressSync, gzipSync, constants as zlibConstants } from 'node:zlib'
 import { extname, join } from 'node:path'
 import { scanServerHtml } from '../server-common/scan-config.ts'
+import { acceptsEncoding } from '../server-common/accept-encoding.ts'
 
 // Extensions the bundle emits; anything else is served as
 // `application/octet-stream`.
@@ -213,23 +214,6 @@ function pickEncoding(accept: string | string[] | undefined, entry: StaticEntry)
     if (entry.gzip && acceptsEncoding(header, 'gzip')) return { body: entry.gzip, encoding: 'gzip' }
   }
   return { body: entry.identity, encoding: null }
-}
-
-// True if `encoding` (or `*`) is listed with a positive q-value. No q-value
-// ordering: a wrong pick only costs a few percent of bytes.
-function acceptsEncoding(header: string, encoding: string): boolean {
-  for (const part of header.split(',')) {
-    const tokens = part.trim().split(';').map((s) => s.trim())
-    const name = tokens[0]!.toLowerCase()
-    if (name !== encoding && name !== '*') continue
-    let q = 1
-    for (const t of tokens.slice(1)) {
-      const m = /^q=(\d*\.?\d+)$/iu.exec(t)
-      if (m) q = Number(m[1])
-    }
-    if (q > 0) return true
-  }
-  return false
 }
 
 // Weak (`W/`) validators match too: proxies may downgrade them, and a

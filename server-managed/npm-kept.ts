@@ -125,6 +125,11 @@ export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'loc
 export const REPOSITORY_READ_KEPT_MS = 24 * 60 * 60_000
 export const repositoryReadStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
   keptStore<object>(db, 'repository/reads', REPOSITORY_READ_KEPT_MS, debug)
+// What each Activity view opens with (http.ts keptAnswer `view`): a few rows a repository, each written
+// over as it is read again. Kept as its history's pages are, for a view opened after days away to show at once.
+export const REPOSITORY_VIEW_KEPT_MS = 30 * 24 * 60 * 60_000
+export const repositoryViewStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
+  keptStore<object>(db, 'repository/views', REPOSITORY_VIEW_KEPT_MS, debug)
 // GitHub's answers to GETs that came with an ETag (github-requests.ts
 // taggedRead), by their request's key, for any instance to ask again
 // If-None-Match, kept as long as what was read of a repository is.

@@ -403,6 +403,40 @@ test('every branch\'s older commits read on from where those listed stop and fro
   assert.doesNotMatch(text, /first 5,000 branches/u)
 })
 
+test('every branch\'s history kept a while ago is asked for again a second later, its branches as they are now, those older read past it kept', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const old = Date.now() - 2 * 24 * 3_600_000
+  let first = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: old }
+  answer = (repoId, ref, path, { page }) => Promise.resolve(page === 1 ? first : { all: true, page, commits: [commit(c, [d], 30), commit(d, [x], 20)], more: true })
+  const view = shownAt(b)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
+  first = { ...first, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined }
+  t.mock.timers.tick(1100)
+  view.render()
+  await setImmediate()
+  let text = templateText(view.render())
+  assert.equal(requests.length, 2)
+  assert.match(text, /commit a/u)
+  assert.doesNotMatch(text, /Updating…/u)
+  // Read past, then read again once held its while: a push, the older kept.
+  view.history('all').more()
+  await setImmediate()
+  view.render()
+  first = { ...first, commits: [commit(e, [a], 60), commit(a, [b], 50)], branches: [{ name: 'main', sha: e }] }
+  t.mock.timers.tick(6 * 60_000)
+  view.render()
+  await setImmediate()
+  text = templateText(view.render())
+  assert.match(text, /5\+ commits on 1 branch</u)
+  assert.match(text, /commit e[^]*commit a[^]*commit b[^]*commit c[^]*commit d/u)
+  view.history('all').more()
+  await setImmediate()
+  assert.deepEqual(requests.at(-1)[3].from, [x], 'on from the oldest')
+})
+
 test('every branch\'s history, where branches past those GitHub listed are left out, says so, however far it reads', async () => {
   answer = () => Promise.resolve({ ...allAnswer, cut: true, more: true })
   const view = shownAt(a)
