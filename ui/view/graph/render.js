@@ -3,6 +3,7 @@ import { classMap } from 'lit/directives/class-map.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../style-map.js'
 import { appMarkup } from '../markup.js'
+import { emit } from '../emit.js'
 import { DEPENDENCIES_ICON_SVG, GRAPH_ICON_SVG, LAYERS_ICON_SVG, MATRIX_ICON_SVG, PACKAGE_FLOW_ICON_SVG } from '../icons.js'
 import { SEVERITIES, formatBytes } from '../format.js'
 import { severityCountChips } from '../file-counts.js'
@@ -110,13 +111,10 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   ></mode-switch>` : null
 
   // The bundle scope (reason or entry point) selector the Advisories, Treemap
-  // and Scan views use. The main bundle defines it (render-bundle-advisories.js):
-  // importing it here would bundle a second Lit into this lazy chunk.
+  // and Scan views use, defined by render-bundle-advisories.js.
   const reasonFilter = graph.reasons?.length > 0 ? html`<bundle-scope-selector class="g2-reason-scope"
     .reasons=${graph.reasons} .value=${graph2.bundleReason ?? ''} label="Filter files"
-    @scope-change=${(e) => e.currentTarget.dispatchEvent(new CustomEvent('bundle-graph-reason-change', {
-      detail: { reason: e.detail.value || null }, bubbles: true, composed: true,
-    }))}
+    @scope-change=${(e) => emit(e.currentTarget, 'bundle-graph-reason-change', { reason: e.detail.value || null })}
   ></bundle-scope-selector>` : null
 
   // Fullscreen stays pinned top-right even when the controls wrap. While

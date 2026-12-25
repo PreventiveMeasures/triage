@@ -37,6 +37,7 @@ import teamAvatarCSS from '../styles/team-avatar.css'
 import { initEncryptionToggle, refreshEncryptionToggle } from './encryption-toggle.js'
 import { initStorageStatus, scheduleStorageStatusRefresh } from './storage-status.js'
 import { showView } from './open-view.js'
+import { emit } from './emit.js'
 import { render } from './render.js'
 import { renderLandingWorkspaces } from './landing-workspaces.js'
 import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
@@ -1549,11 +1550,7 @@ export async function navigateToAdminPage(view, options = {}) {
   void refreshManagedSession({ keepTeams: true })
   // Manage pages share the main scroll container: start each at its header.
   document.querySelector('#main-content')?.scrollTo({ top: 0 })
-  if (view === 'manage-history') {
-    document.dispatchEvent(new CustomEvent('managed-history-filter', {
-      detail: { actor: options.actor ?? '' }, bubbles: true, composed: true,
-    }))
-  }
+  if (view === 'manage-history') emit(document, 'managed-history-filter', { actor: options.actor ?? '' })
   return true
 }
 

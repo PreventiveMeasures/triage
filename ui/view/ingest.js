@@ -8,6 +8,7 @@ import { repositoryCodeRoute } from './repository-code.js'
 import { setManagedWorkspace } from '../../client/managed/workspace.js'
 import { DEPENDENCY_TABS, managedRouteForIds, parseManagedRoute } from '../../common/managed/routes.js'
 import { managedTeamTabShown } from './managed-sidebar.js'
+import { showView } from './open-view.js'
 import { plainClick } from './activity-reads.js'
 import { LINKS_KIND, adoptRepoUrlFor, analyzeContent, computeLinkHint, deleteBundle, deleteFile, deleteWorkspace, dropBundleFromHashIndex, ensureTriageLoaded, getSecureItem, getWorkspaceAppMetadata, isManagedUiMode, listBundles, listFiles, listWorkspaces, loadRepoUrlFor, parseLinkedFindings, pruneOrphanTriage, readFile, readFileBytes, removeCount, removeSecureItem, saveBundle, saveFile, saveRepoUrlFor, setBundleWorkspace, setCount, setReportWorkspace, setSecureItem, state, workspaceAppCacheToken, workspaceById } from '#client/index.js'
 import { closeWorkspace as closePresence, deleteBundleFromRemote, deleteFromRemote as deletePresence, holdLocalChangeChecks, isInRemoteOrCached, openWorkspace as openPresence, putFile, triageSync } from './client-sync.js'
@@ -493,12 +494,10 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   closeSessionsExcept(new Set())
   clearActiveView({ forgetLastView: false })
   state.currentWorkspace = workspaceId
-  state.currentManagedTeam = managed ? id : null
   state.currentView = view
   if (managed) state.bundles = managedTeamBundleEntries(state.managedTeams)
   showReport()
-  document.body.classList.remove('report-fullscreen')
-  render()
+  showView(managed ? id : null)
   document.querySelector('#main-content')?.scrollTo({ top: 0 })
   if (!managed) setSecureItem(LAST_FILE_KEY, `${kind === 'reports' ? 'wrs' : 'wbs'}:${id}`).catch(() => {})
   await renderSidebar()

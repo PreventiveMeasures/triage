@@ -4,6 +4,7 @@ import { html, nothing } from 'lit'
 import { GITHUB_AGENTS, githubAgent, oneAgent } from '../../common/managed/github-agents.ts'
 import { namedAccounts } from '../../common/managed/github-logins.ts'
 import { providerIcon } from './provider-icons.js'
+import { avatarImage } from './user-avatar.js'
 
 // By login, lowercased: a user (`id`, `login`, `name`) or an agent (`agent`).
 const known = new Map()
@@ -105,14 +106,13 @@ export function appUser(login) {
 
 const accountAgent = login => known.get(login.toLowerCase())?.agent ?? null
 
-const avatarImage = src => html`<img src=${src} alt="" loading="lazy" decoding="async" @error=${e => e.currentTarget.remove()}>`
-const userImage = user => avatarImage(`/api/avatar/${encodeURIComponent(user.id)}${avatarRevisions.has(user.id) ? `?v=${avatarRevisions.get(user.id)}` : ''}`)
+const userImage = user => avatarImage(user.id, avatarRevisions.has(user.id) ? `?v=${avatarRevisions.get(user.id)}` : '')
 
 // As the Agents tab draws it; one with neither mark nor avatar by its initial.
 function agentBadge(agent, tooltip) {
   const { name, mark, avatar } = GITHUB_AGENTS[agent]
   return html`<span class="app-user" data-tooltip=${tooltip}>${mark || avatar ? html`<span class=${`app-user-mark is-${agent}`} aria-hidden="true">${mark
-    ? providerIcon(mark) : avatarImage(`/api/avatar/${avatar}`)}</span>` : html`<span class="app-user-avatar" aria-hidden="true">${name[0]}</span>`}<span
+    ? providerIcon(mark) : avatarImage(avatar)}</span>` : html`<span class="app-user-avatar" aria-hidden="true">${name[0]}</span>`}<span
     class="app-user-name">${name}</span></span>`
 }
 
@@ -172,7 +172,7 @@ function commitAvatar({ login = null, name = null, agent = null }) {
   const drawn = agentOf(agent) ?? commitAgent(login, name)
   if (drawn) {
     const { name: called, mark, avatar: image } = GITHUB_AGENTS[drawn]
-    return html`<span class=${`commit-avatar is-${drawn}`}>${mark ? providerIcon(mark) : image ? avatarImage(`/api/avatar/${image}`) : called[0]}</span>`
+    return html`<span class=${`commit-avatar is-${drawn}`}>${mark ? providerIcon(mark) : image ? avatarImage(image) : called[0]}</span>`
   }
   const user = appUser(login)
   const letter = (user?.name ?? user?.login ?? name ?? login ?? '').trim()[0]?.toUpperCase() ?? '?'

@@ -86,7 +86,7 @@ import { render } from './render.js'
 import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, PREV_ICON, TERMINAL_ICON, WRAP_ICON } from './lit-icons.js'
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
-import { plainPlural } from './count.js'
+import { grouped, plainPlural } from './count.js'
 import { keep } from './kept-entries.js'
 
 // The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
@@ -389,7 +389,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
         <dl class="bundles-detail-meta is-build">
           ${extras}
           <dt>Sources</dt><dd>${lines == null ? sized('files', textCount, textCount)
-            : html`${sized('files', textCount, plainPlural(textCount, 'file'))} · ${sized('lines', lines, `${lines.toLocaleString('en')} LoC`)}`}</dd>
+            : html`${sized('files', textCount, plainPlural(textCount, 'file'))} · ${sized('lines', lines, `${grouped(lines)} LoC`)}`}</dd>
           ${bundleSize == null ? nothing : html`<dt>Size</dt><dd>${formatBytes(bundleSize)}</dd>`}
           ${unpackedSize == null ? nothing : html`<dt>Unpacked</dt><dd>${sized('unpacked', unpackedSize, formatBytes(unpackedSize))}</dd>`}
           ${resources?.size ? html`<dt>Resources</dt><dd>${resources.size}</dd>` : nothing}
@@ -562,7 +562,7 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
                 type="button"
                 class=${classMap({ 'bundle-source-dot': true, [`sev-${sev}`]: true, active: isActive })}
                 data-bundle-source-finding=${entries[0].idx}
-                data-tooltip=${`${entries.length} ${entries.length === 1 ? 'issue' : 'issues'} on line ${ln}`}
+                data-tooltip=${`${plainPlural(entries.length, 'issue')} on line ${ln}`}
                 aria-label=${`${entries.length} issues on line ${ln}`}
               ></button><span class="bundle-source-lineno-num" data-bundle-source-line=${link}>${ln}</span></div>`
       }))}
@@ -1696,8 +1696,8 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
   const totalCount = [...findingsByFile.values()].reduce((n, fs) => n + fs.length, 0)
   return html`<div class="bundle-issues">
     <div class="bundle-issues-summary">
-      ${totalCount} ${totalCount === 1 ? 'issue' : 'issues'} across
-      ${findingsByFile.size} ${findingsByFile.size === 1 ? 'file' : 'files'}
+      ${plainPlural(totalCount, 'issue')} across
+      ${plainPlural(findingsByFile.size, 'file')}
       ${prefix ? html` <span class="mono">${prefix}</span>` : nothing}
     </div>
     <ul class="bundle-issues-list">

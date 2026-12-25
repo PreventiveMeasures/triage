@@ -45,7 +45,8 @@ import '../view/repository-selector.js'
 import '../view/user-selector.js'
 import { avatarImage, letterAvatar } from '../view/user-avatar.js'
 import './repository-aliases.js'
-import { CHEVRON_DOWN } from '../view/lit-icons.js'
+import { CHEVRON_DOWN, REMOVE_ICON } from '../view/lit-icons.js'
+import { plainPlural } from '../view/count.js'
 
 // A legacy login in the history, no user's (`id`), shows by its letter alone.
 const userAvatar = (id, shown) => letterAvatar('avatar', shown, !id || getPreviewRole() ? nothing : avatarImage(id))
@@ -60,7 +61,6 @@ const kindChip = kind => {
 
 const ADMIN_EDIT_ICON = appMarkup(EDIT_ICON_SVG)
 const ADMIN_DELETE_ICON = appMarkup(DELETE_ICON_SVG)
-const ADMIN_REMOVE_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>`
 const ADMIN_PLUS_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>`
 const REPO_ICON = adminIcon('repo')
 const ROLE_TEXT = {
@@ -502,7 +502,7 @@ class ManagedAdminRepos extends ManagedPage {
       <div class="toolbar">
         <label class="search"><input type="search" aria-label=${connected ? 'Search connected repositories' : `Search ${this._scope} repositories`} placeholder="Search by repository or owner…" .value=${this._query} @input=${(e) => this._search(e.target.value)}></label>
         ${this._scope === 'installed' ? html`<label class="show-all"><input type="checkbox" role="switch" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label><label class="show-all-paper"><input type="checkbox" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label>` : nothing}
-        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${choices.count} ${choices.count === 1 ? 'repository' : 'repositories'} out of ` : ''}${this._data?.connectedCount ?? '…'} connected</span>`
+        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${plainPlural(choices.count, 'repository', 'repositories')} out of ` : ''}${this._data?.connectedCount ?? '…'} connected</span>`
           : html`<button type="button" class="btn" ?disabled=${this._loading} @click=${() => { void this._load(true) }}>Refresh</button>`}
       </div>
       ${connected && this._publicRepoOpen && this._role === 'admin' && this._data?.canAddAnyPublicRepository ? this._publicRepositoryForm() : nothing}
@@ -1176,7 +1176,7 @@ function bundleDeletion(bundle, { reports, otherReports }) {
   if (count === 0) return `Delete “${bundle.filename}”? No reports use it.`
   const lines = reports.slice(0, BUNDLE_DELETION_NAMES).map(report => `• ${displayName(report.filename)}`)
   const more = reports.length - lines.length
-  const others = `${otherReports} ${otherReports === 1 ? 'report' : 'reports'} you can't access`
+  const others = `${plainPlural(otherReports, 'report')} you can't access`
   if (more > 0) lines.push(`• ${more} more${otherReports > 0 ? `, and ${others}` : ''}`)
   else if (otherReports > 0) lines.push(`• ${others}`)
   return [`Delete “${bundle.filename}”?`, '', `${count === 1 ? '1 report uses' : `${count} reports use`} this bundle:`, ...lines, '',
@@ -1262,7 +1262,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   // By repository, the unattached first.
   _items(bundles) {
     const groups = [...Map.groupBy(bundles, (bundle) => bundle.repoFullName || 'Unattached')].toSorted(([a], [b]) => a === 'Unattached' ? -1 : b === 'Unattached' ? 1 : a.localeCompare(b))
-    return html`<div class="bundle-groups">${groups.map(([name, items]) => html`<section class="bundle-group panel"><div class="bundle-group-head panel-head"><strong>${name}</strong><span>${items.length} ${items.length === 1 ? 'bundle' : 'bundles'}</span></div><ul class="bundles rows">${items.map((b) => this._row(b))}</ul></section>`)}</div>`
+    return html`<div class="bundle-groups">${groups.map(([name, items]) => html`<section class="bundle-group panel"><div class="bundle-group-head panel-head"><strong>${name}</strong><span>${plainPlural(items.length, 'bundle')}</span></div><ul class="bundles rows">${items.map((b) => this._row(b))}</ul></section>`)}</div>`
   }
 
   _row(b) {
@@ -1546,7 +1546,7 @@ class ManagedAdminTeams extends ManagedPage {
         ${scopes.length === 0 ? nothing : html`<ul class="npm-scope-list">${scopes.map(scope => html`<li class="npm-scope">
           <span>${scope}</span>
           <button class="icon-btn danger" aria-label=${`Remove ${scope} from ${team.name}`} ?disabled=${this._busy}
-            @click=${() => this._post('/set-npm-scopes', { teamId: team.id, scopes: scopes.filter(other => other !== scope) })}>${ADMIN_REMOVE_ICON}</button>
+            @click=${() => this._post('/set-npm-scopes', { teamId: team.id, scopes: scopes.filter(other => other !== scope) })}>${REMOVE_ICON}</button>
         </li>`)}</ul>`}
       </div>
     </div>`
@@ -1566,7 +1566,7 @@ class ManagedAdminTeams extends ManagedPage {
     return html`<li class="repo-row">
       ${REPO_ICON}
       <span class="repo-copy"><span class="ln">${r.fullName}</span>${r.path ? html`<span class="path">/${r.path.replace(/^\/+/u, '')}</span>` : nothing}</span>
-      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null })}>${ADMIN_REMOVE_ICON}</button>
+      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null })}>${REMOVE_ICON}</button>
     </li>`
   }
 
@@ -1606,7 +1606,7 @@ class ManagedAdminTeams extends ManagedPage {
           ${VISIBILITY_PERMISSION_LABELS[p] ?? p}
         </label>`)}
       </span>
-      <button class="icon-btn danger" aria-label=${`Remove ${m.login} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-member', { teamId: team.id, userId: m.userId })}>${ADMIN_REMOVE_ICON}</button>
+      <button class="icon-btn danger" aria-label=${`Remove ${m.login} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-member', { teamId: team.id, userId: m.userId })}>${REMOVE_ICON}</button>
     </li>`
   }
 

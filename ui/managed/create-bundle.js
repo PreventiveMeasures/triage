@@ -5,6 +5,8 @@ import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { managedFetch } from '../../client/managed/request.js'
 import { emit } from '../view/emit.js'
+import { REMOVE_ICON } from '../view/lit-icons.js'
+import { toggled } from '../view/toggled.js'
 import { sourceFileIcon, sourceFolderIcon } from '../view/source-file-icon.js'
 import { installPageTooltips } from '../view/tooltip.js'
 import { commitIcon } from '../view/revision-select.js'
@@ -286,15 +288,9 @@ export class ManagedCreateBundle extends LitElement {
 
   toggleFile(path) {
     this._suggested.delete(path)
-    const next = new Set(this._selected)
-    if (next.has(path)) {
-      next.delete(path)
-      this._dismissedSuggestions.add(path)
-    } else {
-      next.add(path)
-      this._dismissedSuggestions.delete(path)
-    }
-    this._selected = next
+    if (this._selected.has(path)) this._dismissedSuggestions.add(path)
+    else this._dismissedSuggestions.delete(path)
+    this._selected = toggled(this._selected, path)
   }
 
   clearFiles() {
@@ -381,7 +377,7 @@ export class ManagedCreateBundle extends LitElement {
       ${entryPointSuggestions(this._packageEntryPoints, this._selected, select, html`Entry points declared in <code>package.json</code>`, 'Suggested entry points')}
       ${entryPointSuggestions(this._solidityEntryPoints, this._selected, select, 'Suggested Solidity sources', 'Suggested Solidity sources', this._soliditySuggestionsLimited)}
       <section class="entry-points" aria-label="Selected entry points"><div class="selection"><div class="selection-head"><h2>Entry points <span aria-live="polite">${this._selected.size}</span></h2>${this._selected.size > 0 ? html`<button type="button" class="btn clear-selection" @click=${this.clearFiles}>Clear all</button>` : nothing}</div>
-        ${this._selected.size > 0 ? html`<ul>${[...this._selected].map(path => html`<li>${sourceFileIcon(path)}<span data-tooltip-truncated data-tooltip=${path}>${path}</span><button type="button" class="icon-btn chip-remove" aria-label=${`Remove ${path}`} @click=${() => this.toggleFile(path)}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></li>`)}</ul>` : html`<p class="note ui-hint">Select files above. You can choose entry points from multiple directories.</p>`}
+        ${this._selected.size > 0 ? html`<ul>${[...this._selected].map(path => html`<li>${sourceFileIcon(path)}<span data-tooltip-truncated data-tooltip=${path}>${path}</span><button type="button" class="icon-btn chip-remove" aria-label=${`Remove ${path}`} @click=${() => this.toggleFile(path)}>${REMOVE_ICON}</button></li>`)}</ul>` : html`<p class="note ui-hint">Select files above. You can choose entry points from multiple directories.</p>`}
         ${config === undefined ? html`<p class="note error" role="alert">Entry points listed in a <code>stasis.config.json</code> are built with its options, alone. Select only those it lists, or only other files.</p>` : nothing}
         </div>
       </section>

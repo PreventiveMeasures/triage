@@ -6,7 +6,6 @@ import { providerIcon } from './provider-icons.js'
 import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 
-
 // `load(signal, apply)`'s answers (a cached one, then the fresh) to `apply`,
 // `first` for the first, until the host's next load (`_controller`): a
 // failure before any answer is its `_error`, and `settled` follows unless superseded.

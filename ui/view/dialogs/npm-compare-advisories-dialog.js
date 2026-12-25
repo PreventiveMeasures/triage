@@ -4,13 +4,12 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { ScopedDialog } from './scoped-dialog.js'
-import severityCSS from '../../styles/severity.css'
 import advisoryRowsCSS from '../../styles/advisory-rows.css'
 import detailsCSS from './dialog-advisory-details.css'
 import styles from './dialog-compare-advisories.css'
 
 class NpmCompareAdvisoriesDialog extends ScopedDialog {
-  static styles = [...ScopedDialog.styles, unsafeCSS(severityCSS), unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
+  static styles = [...ScopedDialog.styles, unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
   static properties = { heading: { attribute: false }, groups: { attribute: false } }
 
   render() {

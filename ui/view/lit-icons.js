@@ -4,8 +4,8 @@ import { html, svg } from 'lit'
 import { appMarkup } from './markup.js'
 import { GITHUB_ICON_SVG } from './icons.js'
 
-// Two offset sheets: copy a finding, a path, a file's contents.
 const small = shapes => (size = 11) => html`<svg viewBox="0 0 16 16" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`
+// Two offset sheets: copy a finding, a path, a file's contents.
 export const copyIcon = small(svg`<rect x="3" y="2.5" width="8" height="10" rx="1"/><rect x="5.5" y="5" width="8" height="9" rx="1"/>`)
 export const COPY_ICON = copyIcon()
 
@@ -42,6 +42,9 @@ export const COLLAPSE_DIRS_ICON = html`<svg viewBox="0 0 16 16" width="14" heigh
 
 // A prompt in a window: the Code tab's rail opens its terminal pane.
 export const TERMINAL_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8.5 10h3"/></svg>`
+
+// Takes an entry off a list.
+export const REMOVE_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>`
 
 // The Code tab's rail search modes (bundle-code-search.js), as Compare's Code
 // rail offers them too: filter files (a folder, as the sidebar's packages

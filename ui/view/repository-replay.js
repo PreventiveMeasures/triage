@@ -7,7 +7,7 @@ import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { githubOf, rereadHistory, revisionHistory, subjectLinks, unwatchHistories, watchHistories } from './repository-history.js'
 import { modeButtons, sessionKept, shownElements } from './activity-reads.js'
-import { grouped } from './count.js'
+import { grouped, plural } from './count.js'
 import { appUser, commitAgent, commitAuthors } from './github-users.js'
 import { CLAUDE_MARK_PATH, COPILOT_MARK_PATH, OPENAI_MARK_PATH } from './icons.js'
 import { extensionOf } from '../../common/code-language.js'
@@ -682,7 +682,7 @@ class RepositoryReplay extends Shown {
     const start = replay.commits ? startOf(replay) : null
     const inPart = start?.cut || replay.commits?.some(commit => isCut(replay, commit.sha) && treeOf(replay, commit.sha)?.cut)
     const summary = replay.commits && total > 0
-      ? `${grouped(total)} commit${total === 1 ? '' : 's'} by ${grouped(people)}, ${day(replay.commits[0].committedAt)} – ${day(replay.commits.at(-1).committedAt)}${
+      ? `${plural(total, 'commit')} by ${grouped(people)}, ${day(replay.commits[0].committedAt)} – ${day(replay.commits.at(-1).committedAt)}${
         inPart ? ', drawn in part: more files than are read' : ''}` : ''
     return html`<div class="history-bar">
         ${activityPicker('replay')}${modeButtons('Commits played', REPLAY_COUNTS.map(count => [count, html`Last ${grouped(count)}`]), replay.count, count => () => this.pickCount(count))}${summary ? html`<span class="history-summary">${summary}</span>` : nothing}

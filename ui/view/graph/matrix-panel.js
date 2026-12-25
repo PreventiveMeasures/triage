@@ -6,7 +6,6 @@ import { countsTowardsCycles } from './cycle-imports.js'
 import { graphTerms, packageVersions } from './data.js'
 import { grouped } from '../count.js'
 
-
 function rowButton(row, count, select) {
   return html`<button class="g2-dist-item matrix-row-link" @click=${() => select(row.id)}>
     <span class="g2-dist-dot" style=${styleMap({ background: pkgColor(row.pkg) })}></span><span class="g2-dist-name" data-tooltip-truncated data-tooltip=${row.label}>${row.label}</span><span class="g2-dist-count">${grouped(count)}</span>

@@ -10,7 +10,7 @@ import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
 import { RETRY_MS, askedAgain, filtered, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
-import { grouped } from './count.js'
+import { grouped, plural } from './count.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
 // An app agent's avatar, as the server serves it: a GitHub App's or account's.
@@ -303,7 +303,7 @@ class RepositoryAgents extends Shown {
           picked, agent => () => this.pick(agent), { kindOf: agent => agent === 'all' ? nothing : `agent-pick is-${agent}`, spaced: true })}<input class="issues-filter" type="search" placeholder="Filter" aria-label="Filter the sessions read" .value=${this._filter}
           @input=${event => { this._filter = event.target.value; this._tiles = TILES }}>
         ${ready ? this.renderStats(entry) : nothing}
-        ${ready ? readGauge(pullsReadShare(pulls), `${grouped(read)} pull request${read === 1 ? '' : 's'} read${told && updating ? `. ${told}` : ''}`,
+        ${ready ? readGauge(pullsReadShare(pulls), `${plural(read, 'pull request')} read${told && updating ? `. ${told}` : ''}`,
           reading || Boolean(told && updating) || (pulls.asked && olderLeft(pulls))) : nothing}
         ${ready && told && !updating ? html`<span class="activity-updating" role="status">${told}</span>` : nothing}
       </div>

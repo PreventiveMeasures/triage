@@ -1,6 +1,7 @@
 import { LitElement, html, nothing, svg, unsafeCSS } from 'lit'
 import { emit } from '../view/emit.js'
 import { NODEJS_MARK_PATH } from '../view/icons.js'
+import { REMOVE_ICON } from '../view/lit-icons.js'
 import commonStyles from './styles/common.css'
 import styles from './styles/bundle-conditions.css'
 
@@ -120,7 +121,7 @@ export class BundleConditions extends LitElement {
       </div>
       <div id="manual-conditions" ?hidden=${!this.showConditions || !manual || !this._manualOpen}>
         <form class="condition-editor" @submit=${event => { event.preventDefault(); this.addConditions() }}>
-        <ul aria-label="Export conditions">${this.conditions.map(name => this.presetConditions.includes(name) ? html`<li class="preset"><code>${name}</code></li>` : html`<li><code>${name}</code><button type="button" class="icon-btn chip-remove" aria-label=${`Remove condition ${name}`} @click=${() => this.removeCondition(name)}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></li>`)}</ul>
+        <ul aria-label="Export conditions">${this.conditions.map(name => this.presetConditions.includes(name) ? html`<li class="preset"><code>${name}</code></li>` : html`<li><code>${name}</code><button type="button" class="icon-btn chip-remove" aria-label=${`Remove condition ${name}`} @click=${() => this.removeCondition(name)}>${REMOVE_ICON}</button></li>`)}</ul>
         <div class="condition-input"><input type="text" aria-label="Add conditions" aria-describedby="conditions-help" aria-invalid=${Boolean(this._error)} aria-errormessage="condition-error" placeholder="Add condition…" autocomplete="off" maxlength="1040" .value=${this._draft} @input=${event => { this._draft = event.target.value; this._error = '' }}
           @keydown=${event => { if (event.key === ' ' && !event.isComposing) { event.preventDefault(); this.addConditions() } }} @blur=${() => this.addConditions()}></div>
         </form>

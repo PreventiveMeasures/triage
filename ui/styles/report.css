@@ -2452,6 +2452,8 @@ body.report-fullscreen {
   border-radius: 50%;
   border: 1px solid rgb(0 0 0 / .25);
   padding: 0;
+  /* A severity of the report's own has no color. */
+  background: var(--sev, buttonface);
 }
 .bundle-source-dot:hover { transform: scale(1.15); }
 .bundle-source-dot.active { box-shadow: 0 0 0 2px var(--accent); }

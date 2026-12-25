@@ -14,7 +14,7 @@ import { githubUser, githubUserName } from './github-users.js'
 import { reviewLine } from './pull-reviews.js'
 import { groupAt, groupOf, knowItems, knownItem, knownItems, readAtOf } from './repository-items.js'
 import { filtered, modeButtons, moreButton, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
-import { grouped } from './count.js'
+import { grouped, plural } from './count.js'
 
 const MAX_LABELS = 8
 // The new package versions a tile's tooltip names, those past them counted.
@@ -247,7 +247,7 @@ class RepositoryIssues extends Shown {
     const dependencies = pulls && item.state === 'open' && readsDependencies(item) ? pullDependencies(this.repository.repoId, item.number, true, { listed: true }) : null
     const checks = pulls && item.checks ? CHECKS[item.checks] : null
     const review = pulls && item.state === 'open' && item.review ? REVIEWS[item.review] : null
-    const comments = item.comments > 0 ? `${grouped(item.comments)} comment${item.comments === 1 ? '' : 's'}` : null
+    const comments = item.comments > 0 ? plural(item.comments, 'comment') : null
     const marked = (kind, [name, glyph]) => html`<span class=${`issue-${kind} is-${item[kind]}`} role="img" aria-label=${name} data-tooltip=${name}>${glyph}</span>`
     return html`<span class="issue-rail">
         <span class="issue-state" role="img" aria-label=${stateName}>${STATE_ICONS[this.kind][stateClass]}</span>

@@ -5,7 +5,7 @@ import { bundleCompareFiles } from '../common/bundle-compare-inputs.js'
 import { withinComparisonLimits } from '../ui/view/bundle-compare-files.js'
 import { computeBundleDiff } from '../common/bundle-compare-diff.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
-import { templates } from './_lit.js'
+import { keyedValue, templates } from './_lit.js'
 
 const requests = [], state = {}
 // Teams the reader publishes to: two, so that neither is chosen for them.
@@ -75,6 +75,7 @@ const { reviewFileStates, reviewNote, reviewTitle, selectReviewOnOpen } = await 
 function text(value) {
   if (Array.isArray(value)) return value.map(text).join('')
   if (value?.strings) return value.strings.map((str, i) => str + text(value.values[i])).join('')
+  if (keyedValue(value)) return text(keyedValue(value))
   if (value?._$litDirective$) {
     const [first] = value.values
     if (first && typeof first === 'object' && !Array.isArray(first) && !first.strings) return Object.entries(first).filter(([, on]) => on).map(([name]) => name).join(' ')
