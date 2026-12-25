@@ -274,7 +274,6 @@ function repositoryName(deps: ManagedHttpDeps, repoId: number | null | undefined
 // Managers get content activity for their currently accessible team content;
 // even the displayed report context must come from those accessible reports.
 async function handleHistory({ res, deps, query, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   const page = Number(query.get('page') ?? 1)
   const limit = Number(query.get('limit') ?? 100)
   const kind = query.get('kind') ?? 'all'
@@ -508,17 +507,16 @@ async function readBodyObject(req: IncomingMessage, res: ServerResponse, maxByte
 
 // Same-origin is enforced by the router; a mutation also needs a session whose
 // CSRF token matches X-CSRF-Token. Null once answered 401/403. A view as another
-// user writes nothing; `view` admits only the endpoints that end it.
-async function checkMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { view = false, role = 'none' as Role } = {}): Promise<UserSession | null> {
-  const s = await readSession(deps.config, deps.db, cookie, Date.now())
-  if (s == null) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-  return mayMutate(req, res, s, role, view) ? s : null
+// user writes nothing; `viewing` admits only the endpoints that end it.
+async function checkMutation(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, { viewing = false, role = 'none' as Role } = {}): Promise<UserSession | null> {
+  const s = await sessionAs('none', res, deps, cookie)
+  return s && mayMutate(req, res, s, role, viewing) ? s : null
 }
-function mayMutate(req: IncomingMessage, res: ServerResponse, s: UserSession, role: Role = 'none', view = false): boolean {
+function mayMutate(req: IncomingMessage, res: ServerResponse, s: UserSession, role: Role = 'none', viewing = false): boolean {
   const csrf = firstHeader(req.headers['x-csrf-token'])
   if (csrf == null) { sendJson(res, 403, { error: 'csrf-missing' }); return false }
   if (!safeEqual(csrf, s.session.csrfToken)) { sendJson(res, 403, { error: 'csrf-mismatch' }); return false }
-  if (s.session.viewer && !view) { sendViewOnly(res); return false }
+  if (s.session.viewer && !viewing) { sendViewOnly(res); return false }
   return requireRole(res, s.user, role)
 }
 
@@ -537,7 +535,7 @@ const TEAM_REVIEW_CHANGES = /^\/api\/teams\/([^/]+)\/dependency-reviews\/changed
 
 // Also ends a view opened from the session.
 async function handleLogout({ req, res, deps, cookie }: Asked): Promise<void> {
-  const s = await checkMutation(req, res, deps, cookie, { view: true })
+  const s = await checkMutation(req, res, deps, cookie, { viewing: true })
   if (s == null) return
   await endSession(deps.config, deps.db, cookie)
   const cleared = clearCookie(deps.config.sessionCookieName, deps.config.cookieSecure)
@@ -546,7 +544,7 @@ async function handleLogout({ req, res, deps, cookie }: Asked): Promise<void> {
 }
 
 async function handleEndView({ req, res, deps, cookie }: Asked): Promise<void> {
-  if (await checkMutation(req, res, deps, cookie, { view: true }) == null) return
+  if (await checkMutation(req, res, deps, cookie, { viewing: true }) == null) return
   await endViewSession(deps.config, deps.db, cookie)
   res.writeHead(204, { 'set-cookie': clearViewCookie(deps.config), 'cache-control': 'no-store' })
   res.end()
@@ -649,12 +647,15 @@ const posts = (role: Role, handle: Handle<Posted>): Route<Asked & { s?: UserSess
   const body = s && mayMutate(req, res, s, role) && await readBodyFields(req, res)
   if (body) await handle({ ...asked, s, body })
 } })
+// The other handlers for users of at least `role`: of reads, and of mutations.
+const readAs = (role: Role, handle: Handle<DataAsked>): Handle<DataAsked> => asked => requireRole(asked.res, asked.s.user, role) ? handle(asked) : undefined
+const writeAs = (role: Role, handle: Handle<DataAsked>): Handle<DataAsked> => asked => mayMutate(asked.req, asked.res, asked.s, role) ? handle(asked) : undefined
 
 // `manage` opens the management pages, matching the sidebar's gate. Workspace
 // access and repository connections are administered separately from content
 // management, as `admin`: managers cannot change their own access via teams.
 function requireRole(res: ServerResponse, user: StoredUser, role: Role): boolean {
-  if (roleAtLeast(user.role, role)) return true
+  if (role === 'none' || roleAtLeast(user.role, role)) return true
   sendJson(res, 403, { error: 'forbidden' })
   return false
 }
@@ -686,8 +687,7 @@ async function currentSession(config: ManagedConfig, db: ManagedDb, cookie: stri
 }
 
 // Names are intentionally absent; the client derives them from ids.
-function handleListModels({ res, s }: DataAsked): void {
-  if (!requireRole(res, s.user, 'manage')) return
+function handleListModels({ res }: DataAsked): void {
   sendJson(res, 200, { models: MANAGED_SCAN_MODELS, defaultModel: DEFAULT_MANAGED_SCAN_MODEL })
 }
 
@@ -810,7 +810,6 @@ async function connectRepository(res: ServerResponse, deps: ManagedHttpDeps, use
 // Separate from ordinary discovery: WHITEHAT bypasses only public involvement.
 // Authentication, server admin permission, origin and CSRF remain mandatory.
 async function handleAddPublicRepository({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'admin')) return
   if (!canAddAnyPublicRepository(s.user, await deps.db.getUserGithubId(s.user.id))) { sendJson(res, 403, { error: 'forbidden' }); return }
   const body = await readBodyFields(req, res)
   if (!body) return
@@ -944,8 +943,7 @@ async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id
 
 // What a permanent removal would destroy; separate from the repository list so
 // the list stays cheap even with many reports.
-async function handleRepositoryImpact({ res, deps, query, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'admin')) return
+async function handleRepositoryImpact({ res, deps, query }: DataAsked): Promise<void> {
   const repoId = Number(query.get('repoId'))
   if (!Number.isSafeInteger(repoId)) { sendJson(res, 400, { error: 'bad-repo' }); return }
   const fullName = await deps.db.getRepoFullName(repoId)
@@ -1128,18 +1126,24 @@ async function sendUploadedReport(req: IncomingMessage, res: ServerResponse, dep
   sendJson(res, deduped ? 200 : 201, { id, slug, filename, byteSize, sha256, repoId, repoDirectory, repoEmbedded, analyzer, visible, bundleId, ...(deduped ? { deduped: true } : {}) })
 }
 
+// An upload and the session read again after it; null once answered.
+async function uploadedBytes({ req, res, deps, cookie, s: { session } }: DataAsked, kind: 'reports' | 'bundles'): Promise<{ bytes: Buffer; s: UserSession } | null> {
+  const bytes = await readUploadBody(req, res, deps, session, kind)
+  // Shared storage reads may outlast a session or role change.
+  const s = bytes && await checkMutation(req, res, deps, cookie, { role: 'manage' })
+  if (!bytes || !s) return null
+  if (bytes.length > 0) return { bytes, s }
+  sendJson(res, 400, { error: 'empty' })
+  return null
+}
+
 // The repository comes from the report's header, else the X-Repo-* headers, else
 // the repository its findings name within the uploader's access. Bytes are written
 // before the row; an orphan blob is dropped only once the insert surely failed.
-async function handleUploadReport({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'manage')) return
-  const bytes = await readUploadBody(req, res, deps, s.session, 'reports')
-  if (!bytes) return
-  // Shared storage reads may outlast a session or role change.
-  const now = await checkMutation(req, res, deps, cookie, { role: 'manage' })
-  if (!now) return
-  s = now
-  if (bytes.length === 0) { sendJson(res, 400, { error: 'empty' }); return }
+async function handleUploadReport(asked: DataAsked): Promise<void> {
+  const uploaded = await uploadedBytes(asked, 'reports')
+  if (!uploaded) return
+  const { req, res, deps, cookie } = asked, { bytes, s } = uploaded
   const filename = sanitizeFilename(firstHeader(req.headers['x-report-filename']), 'report.json')
   const parsed = readManagedReport(bytes.toString('utf8'), filename)
   if (parsed.data == null) {
@@ -1228,7 +1232,6 @@ async function handleUploadReport({ req, res, deps, cookie, s }: DataAsked): Pro
 // attachment: never rendered inline against the app origin. 503 when the row
 // exists but the bytes don't.
 async function handleGetReport({ res, deps, cookie, id, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   if (!(await canViewReport(deps, s.user, id))) { sendJson(res, 404, { error: 'no-report' }); return }
   const rec = await deps.db.getReport(id)
   if (rec == null) { sendJson(res, 404, { error: 'no-report' }); return }
@@ -1247,8 +1250,7 @@ async function handleGetReport({ res, deps, cookie, id, s }: DataAsked): Promise
 }
 
 // Drops the row, then best-effort the bytes.
-async function handleDeleteReport({ req, res, deps, id, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'manage')) return
+async function handleDeleteReport({ res, deps, id, s }: DataAsked): Promise<void> {
   const { report, user } = await deps.db.mutateReport(s.session.id, id, { type: 'delete' })
   await deps.reportSourcesCache?.deleteReport(report).catch((err) => { console.warn('managed: report sources delete failed:', err) })
   await deps.reportStore.delete(id).catch((err) => { console.warn('managed: report bytes delete failed:', err) })
@@ -2530,7 +2532,7 @@ async function handleTeamDependencies({ res, deps, cookie, s, id: teamId, query 
 const MAX_CHANGED_ASKED = 5000
 const MAX_CHANGED_BODY_BYTES = 512 * 1024
 async function handleTeamReviewChanges({ req, res, deps, cookie, id: teamId }: Asked): Promise<void> {
-  const s = await checkMutation(req, res, deps, cookie, { view: true })
+  const s = await checkMutation(req, res, deps, cookie, { viewing: true })
   if (!s) return
   const body = await readBodyObject(req, res, MAX_CHANGED_BODY_BYTES)
   if (!body) return
@@ -2709,7 +2711,7 @@ function lockfileKept(deps: ManagedHttpDeps, repoId: number): LockfileStore {
   return {
     listings: keptUnder(lockfileReadStore<ListedLockfile[]>(deps.db, 'listings', deps.config.debug), prefix,
       listed => Array.isArray(listed) && listed.every(item => typeof item?.path === 'string' && typeof item.format === 'string' && lockfileFormat(item.path) === item.format
-        && typeof item.sha === 'string' && SHA.test(item.sha))),
+        && isSha(item.sha))),
     lockfiles: keptUnder(lockfileReadStore<LockfileRead>(deps.db, 'lockfiles', deps.config.debug), prefix,
       (read: { packages?: unknown; error?: unknown } | null) => Array.isArray(read?.packages) || read?.error === 'lockfile-unreadable'),
   }
@@ -3239,8 +3241,10 @@ async function sendOfBundles(req: IncomingMessage, res: ServerResponse, deps: Ma
   else told.stream.destroy()
 }
 
-async function handleBundlesCompared({ req, res, deps, s: { session }, id, part, query }: DataAsked): Promise<void> {
-  const compare = bundlesCompared(part, query), otherId = query.get('other') ?? '', { prettyCache } = deps
+async function handleBundlesCompared({ req, res, deps, s: { session }, id, part: named, query }: DataAsked): Promise<void> {
+  // As its route takes it in any letter case.
+  const part = named?.toLowerCase(), { prettyCache } = deps
+  const compare = bundlesCompared(part, query), otherId = query.get('other') ?? ''
   if (!compare || !/^[a-f\d-]{36}$/iu.test(otherId)) {
     sendJson(res, 400, { error: part === 'rename-diff' && query.has('path') ? 'bad-file' : 'bad-bundle' }); return
   }
@@ -3390,17 +3394,15 @@ async function handleBundleValidation({ req, res, deps, cookie, s, id }: DataAsk
   }
   const key = keyOf(access !== null)
   const shared = access ? `${key}\0${access.user.id}` : key
-  let job = validating.get(shared)
-  if (!job) {
-    if (validating.size >= VALIDATIONS_AT_ONCE) { sendJson(res, 429, { error: 'validation-busy' }); return }
-    job = bundleValidation(deps, cookie, record, access).then(async validation => {
-      if (!('error' in validation)) await store.write(key, validation, validation.validatedAt)
-      return validation
-    }).finally(() => validating.delete(shared))
-    validating.set(shared, job)
-  }
+  if (!validating.has(shared) && validating.size >= VALIDATIONS_AT_ONCE) { sendJson(res, 429, { error: 'validation-busy' }); return }
   let validation: BundleValidation | Refusal
-  try { validation = await job } catch (err) {
+  try {
+    validation = await sharedRead(validating, shared, async () => {
+      const made = await bundleValidation(deps, cookie, record, access)
+      if (!('error' in made)) await store.write(key, made, made.validatedAt)
+      return made
+    })
+  } catch (err) {
     if (deps.config.debug) console.warn('managed: bundle validation failed:', err)
     sendJson(res, 502, { error: 'validation-failed' }); return
   }
@@ -3463,8 +3465,7 @@ async function sendUploadedBundle(req: IncomingMessage, res: ServerResponse, dep
   sendJson(res, deduped ? 200 : 201, { id, slug, integrity, filename, repoId, repoDirectory, ...(deduped ? { deduped: true } : { byteSize }) })
 }
 
-async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'manage')) return
+async function handleCreateBundle({ req, res, deps, cookie }: DataAsked): Promise<void> {
   const gone = readerGone(res)
   try {
     let body: unknown
@@ -3509,15 +3510,11 @@ async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Pro
 // A Stasis bundle's embedded repository is a default location, used only
 // within the uploader's access. Identical bytes (by sha512) dedupe to the
 // existing row and rename it, unless the row was built on this server.
-async function handleUploadBundle({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'manage')) return
-  const bytes = await readUploadBody(req, res, deps, s.session, 'bundles')
-  if (!bytes) return
-  // Shared storage reads may outlast a session or role change.
-  const now = await checkMutation(req, res, deps, cookie, { role: 'manage' })
-  if (!now) return
-  s = now
-  if (bytes.length === 0) { sendJson(res, 400, { error: 'empty' }); return }
+async function handleUploadBundle(asked: DataAsked): Promise<void> {
+  const uploaded = await uploadedBytes(asked, 'bundles')
+  if (!uploaded) return
+  const { req, res, deps, cookie } = asked, { bytes } = uploaded
+  let { s } = uploaded
   const repo = await resolveUploadRepoId(req, res, deps)
   if (!repo.ok) return
   const filename = sanitizeFilename(firstHeader(req.headers['x-bundle-filename']), 'bundle')
@@ -3547,9 +3544,9 @@ async function handleUploadBundle({ req, res, deps, cookie, s }: DataAsked): Pro
         inferredLocation = true
       }
     }
-    const again = await checkMutation(req, res, deps, cookie, { role: 'manage' })
-    if (!again) return
-    s = again
+    const current = await checkMutation(req, res, deps, cookie, { role: 'manage' })
+    if (!current) return
+    s = current
   }
   const normalized = normalizeTeamPath(rawDirectory)
   if (!normalized.ok) { sendJson(res, 400, { error: 'bad-directory' }); return }
@@ -3622,7 +3619,6 @@ async function handleGetBundle({ req, res, deps, s: { session }, id }: DataAsked
 
 // Asked before a delete. Reports the caller can't read are counted, never named.
 async function handleBundleUsage({ res, deps, id, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   const bundle = await deps.db.getBundle(id)
   if (!bundle || (s.user.role !== 'admin' && !await deps.db.userCanReadBundle(s.user.id, id))) { sendJson(res, 404, { error: 'no-bundle' }); return }
   // Readability comes with each report: one statement however many use the bundle.
@@ -3637,8 +3633,7 @@ async function handleBundleUsage({ res, deps, id, s }: DataAsked): Promise<void>
 
 // Reports keep their bundle_integrity (the FK nulls bundle_id), so a re-upload
 // re-links them.
-async function handleDeleteBundle({ req, res, deps, id, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'manage')) return
+async function handleDeleteBundle({ res, deps, id, s }: DataAsked): Promise<void> {
   const { bundle, user } = await deps.db.mutateBundle(s.session.id, id, { type: 'delete' })
   await deps.bundleCache?.delete(id).catch((err) => { console.warn('managed: bundle cache delete failed:', err) })
   await deps.reportSourcesCache?.deleteBundle(id).catch((err) => { console.warn('managed: report sources delete failed:', err) })
@@ -3725,7 +3720,7 @@ async function handleReportSources({ req, res, deps, cookie, id, query, s }: Dat
     sendJson(res, current ? 404 : 401, { error: current ? 'no-report' : 'unauthenticated' })
     return
   }
-  await sendEncoded(req, res, cached, { 'content-encoding': 'gzip' })
+  await sendBlob(req, res, cached, { 'content-type': 'application/json', 'content-encoding': 'gzip' })
 }
 
 async function reportIds(data: unknown): Promise<Set<string>> {
@@ -3773,8 +3768,7 @@ async function handleRepositoryAliases({ req, res, deps, id, s }: DataAsked): Pr
 
 // Live suggestions do not mutate archived content or its stored assignment.
 // Managers can resolve only destinations their current repository grants cover.
-async function handleRepositorySuggestion({ res, deps, cookie, query: params, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
+async function handleRepositorySuggestion({ res, deps, cookie, query: params }: DataAsked): Promise<void> {
   const github = reportRepoGithub({ repo: { github: params.get('repo') } })
   const directory = normalizeTeamPath(params.get('directory'))
   const filePrefix = normalizeTeamPath(params.get('filePrefix'))
@@ -3806,7 +3800,6 @@ async function suggestReportLocation(deps: ManagedHttpDeps, user: StoredUser, da
 
 // It never changes the stored assignment.
 async function handleReportLocationSuggestion({ res, deps, cookie, id, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   const report = await deps.db.getReport(id)
   if (!report || !(await canViewReport(deps, s.user, id))) { sendJson(res, 404, { error: 'no-report' }); return }
   if (report.repoEmbedded) { sendJson(res, 200, { location: null }); return }
@@ -3823,7 +3816,6 @@ async function handleReportLocationSuggestion({ res, deps, cookie, id, s }: Data
 // Accept: application/json gets parsed, filtered data, others the raw text.
 // 404 covers both "no such report" and "not authorized", so neither is probeable.
 async function handleViewReport({ req, res, deps, id, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   const snapshot = await deps.db.getReportAccessSnapshot(s.session.id, Date.now(), [id])
   const access = snapshot?.reports[0]
   if (!snapshot || !access || !roleAtLeast(snapshot.user.role, 'manage')) { sendJson(res, 404, { error: 'no-report' }); return }
@@ -3864,7 +3856,6 @@ async function handleViewReport({ req, res, deps, id, s }: DataAsked): Promise<v
 const REPORT_QUERY_CONCURRENCY = 8
 const REPORT_QUERY_IN_FLIGHT_BYTES = 64 * 1024 * 1024
 async function handleQueryReports({ req, res, deps, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'manage')) return
   const body = await readBodyFields(req, res, 1024 * 1024)
   if (!body) return
   const raw = body['ids']
@@ -4057,7 +4048,6 @@ async function handleGetReportTriageHistory({ res, deps, cookie, id, query, s }:
 // a stripped or foreign finding id 404s without revealing whether it exists.
 async function handleSetReportTriage({ req, res, deps, cookie, id, query, s }: DataAsked): Promise<void> {
   const teamId = query.get('team')
-  if (!mayMutate(req, res, s)) return
   if (!(await canTriageReport(deps, s.user, id))) { sendJson(res, 404, { error: 'no-report' }); return }
   const body = await readBodyFields(req, res, MAX_TRIAGE_BODY_BYTES)
   if (!body) return
@@ -4086,7 +4076,6 @@ async function handleSetReportTriage({ req, res, deps, cookie, id, query, s }: D
 // GET only: clients match local annotations against these IDs without sending
 // their local finding IDs or annotation bodies to discover which reports exist.
 async function handleImportFindingIds({ res, deps, cookie, query: search, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'admin')) return
   const after = search.get('after') ?? ''
   if (after && !/^[a-f\d-]{36}$/iu.test(after)) { sendJson(res, 400, { error: 'bad-cursor' }); return }
   const stored = await deps.db.listFindingCatalogReports(after, FINDING_CATALOG_PAGE_COUNT + 1)
@@ -4107,7 +4096,6 @@ async function handleImportFindingIds({ res, deps, cookie, query: search, s }: D
 // Admin imports compare the exact snapshot shown by the conflict dialog before
 // writing. The store commits shared finding triage and imported comments together.
 async function handleImportTriage({ req, res, deps, cookie, id, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'admin')) return
   let body: { findingIds?: unknown; entries?: unknown; expected?: unknown }
   try { body = await readJsonBody(req, MAX_TRIAGE_BODY_BYTES) as typeof body }
   catch { sendJson(res, 400, { error: 'bad-body' }); return }
@@ -4182,8 +4170,7 @@ async function handleReportComments({ req, res, deps, cookie, id: reportId, part
 }
 
 // With the pickers the page needs: users, selected repos and permission keys.
-async function handleListTeams({ res, deps, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'admin')) return
+async function handleListTeams({ res, deps }: DataAsked): Promise<void> {
   const scopes = await deps.db.listTeamNpmScopes()
   const reviewTeams = new Set(await deps.db.listDependencyReviewEnabledTeams())
   sendJson(res, 200, {
@@ -4692,7 +4679,6 @@ const HEAVY_AT_ONCE = 2
 // Half of npm's document budget, the rest left to other readers.
 const PACKUMENTS_AT_ONCE = 2
 async function handlePublishNpmReviews({ req, res, deps, cookie, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s, 'triage')) return
   const body = await readBodyObject(req, res, 8 * 1024 * 1024)
   if (!body) return
   const listed = body['reviews']
@@ -5138,8 +5124,7 @@ async function handleAvatar({ req, res, deps: { db, avatarStore }, s: { user }, 
   await serveAvatar(req, res, avatarStore, id, query.has('own') ? id : await db.getAvatarKey(id))
 }
 
-async function handleListUsers({ res, deps, s }: DataAsked): Promise<void> {
-  if (!requireRole(res, s.user, 'admin')) return
+async function handleListUsers({ res, deps }: DataAsked): Promise<void> {
   sendJson(res, 200, { users: await deps.db.listUsers() })
 }
 
@@ -5183,7 +5168,6 @@ async function handleLatestNpmReview({ res, deps, cookie, s: { user }, query }: 
 }
 
 async function handleDiscardNpmReview({ req, res, deps, s }: DataAsked): Promise<void> {
-  if (!mayMutate(req, res, s)) return
   const body = await readBodyObject(req, res)
   if (!body) return
   const id = body['reviewId'], revision = body['revision']
@@ -5226,14 +5210,14 @@ const AUTH_ROUTES = new Map<string, Route<Asked>>([
 ])
 // All under MANAGED_DATA_PREFIXES.
 const DATA_ROUTES = new Map<string, Route<DataAsked>>([
-  ['/api/admin/repositories/resolve', { GET: handleRepositorySuggestion }],
+  ['/api/admin/repositories/resolve', { GET: readAs('manage', handleRepositorySuggestion) }],
   ['/api/admin/links', handleListShares],
   ['/api/admin/uploads/key', { GET: handleUploadKey }],
-  ['/api/admin/history', { GET: handleHistory }],
-  ['/api/admin/users', { GET: handleListUsers }],
-  ['/api/admin/scan/models', { GET: handleListModels }],
+  ['/api/admin/history', { GET: readAs('manage', handleHistory) }],
+  ['/api/admin/users', { GET: readAs('admin', handleListUsers) }],
+  ['/api/admin/scan/models', { GET: readAs('manage', handleListModels) }],
   ['/api/admin/set-role', posts('admin', handleSetRole)],
-  ['/api/admin/repositories/impact', { GET: handleRepositoryImpact }],
+  ['/api/admin/repositories/impact', { GET: readAs('admin', handleRepositoryImpact) }],
   ['/api/admin/repositories/remove', posts('admin', handleRemoveRepository)],
   ['/api/admin/repositories/risk', { GET: handleRepositoryRisk }],
   ['/api/admin/repositories/risk/stasis', { GET: handleRepositoryRiskStasis }],
@@ -5260,22 +5244,22 @@ const DATA_ROUTES = new Map<string, Route<DataAsked>>([
   ['/api/admin/repositories/contents', { GET: handleRepositoryBrowser }],
   ['/api/admin/repositories/select', posts('admin', handleSelectRepository)],
   ['/api/admin/repositories/dependency-review', posts('admin', handleRepositoryDependencyReview)],
-  ['/api/admin/repositories/add-public', { POST: handleAddPublicRepository }],
+  ['/api/admin/repositories/add-public', { POST: writeAs('admin', handleAddPublicRepository) }],
   ['/api/admin/repositories/connect-app', posts('admin', handleConnectRepositoryApp)],
-  ['/api/admin/reports', { GET: handleListReports, POST: handleUploadReport }],
+  ['/api/admin/reports', { GET: handleListReports, POST: writeAs('manage', handleUploadReport) }],
   ['/api/admin/reports/set-repo', posts('manage', handleSetReportRepo)],
   ['/api/admin/reports/set-visible', posts('manage', handleSetReportVisible)],
   ['/api/admin/reports/set-opening', posts('manage', handleSetReportOpening)],
-  ['/api/admin/reports/finding-ids', { GET: handleImportFindingIds }],
-  ['/api/admin/bundles', { GET: handleListBundles, POST: handleUploadBundle }],
-  ['/api/admin/bundles/create', { POST: handleCreateBundle }],
+  ['/api/admin/reports/finding-ids', { GET: readAs('admin', handleImportFindingIds) }],
+  ['/api/admin/bundles', { GET: handleListBundles, POST: writeAs('manage', handleUploadBundle) }],
+  ['/api/admin/bundles/create', { POST: writeAs('manage', handleCreateBundle) }],
   ['/api/admin/bundles/set-repo', posts('manage', handleSetBundleRepo)],
   ['/api/admin/bundles/set-visible', posts('manage', handleSetBundleVisible)],
-  [REPORT_QUERY_PATH, { POST: handleQueryReports }],
+  [REPORT_QUERY_PATH, { POST: readAs('manage', handleQueryReports) }],
   ['/api/teams', { GET: handleMyTeams }],
   ['/api/teams/progress', { GET: handleTeamProgress }],
   ['/api/teams/feed', { GET: handleTeamFeed }],
-  ['/api/admin/teams', { GET: handleListTeams, ...posts('admin', handleCreateTeam) }],
+  ['/api/admin/teams', { GET: readAs('admin', handleListTeams), ...posts('admin', handleCreateTeam) }],
   ['/api/admin/teams/delete', posts('admin', handleDeleteTeam)],
   ['/api/admin/teams/rename', posts('admin', handleRenameTeam)],
   ['/api/admin/teams/set-hidden', posts('admin', handleSetTeamHidden)],
@@ -5289,14 +5273,14 @@ const DATA_ROUTES = new Map<string, Route<DataAsked>>([
   ['/api/admin/teams/set-icon', posts('admin', handleSetTeamIcon)],
   ['/api/npm/reviews', handleNpmReviews],
   ['/api/npm/reviews/latest', { GET: handleLatestNpmReview }],
-  ['/api/npm/reviews/discard', { POST: handleDiscardNpmReview }],
+  ['/api/npm/reviews/discard', { POST: writeAs('view', handleDiscardNpmReview) }],
   ['/api/npm/reviews/mine', { GET: handleOwnNpmReviews }],
   ['/api/npm/reviews/team', { GET: handleTeamNpmReviews }],
-  ['/api/npm/reviews/publish', { POST: handlePublishNpmReviews }],
+  ['/api/npm/reviews/publish', { POST: writeAs('triage', handlePublishNpmReviews) }],
   ['/api/npm/deltas', { GET: handleNpmDeltas }],
   ...NPM_PATHS.map((path): [string, Route<DataAsked>] => [path, { GET: handleNpm }]),
 ])
-// Tried in order where no exact path matches.
+// Tried in order where no exact path matches, so a longer path stands before the `(.*)` that would take it.
 const DATA_PATTERNS: [RegExp, Route<DataAsked>][] = [
   [/^\/api\/teams\/([^/]+)\/issues$/u, handleWorkspaceIssue],
   [/^\/api\/admin\/deduplication(?:\/([a-f\d-]{36}))?$/iu, handleDeduplication],
@@ -5305,9 +5289,9 @@ const DATA_PATTERNS: [RegExp, Route<DataAsked>][] = [
   [/^\/api\/teams\/([^/]+)\/share(?:\/([A-Za-z0-9_-]{43}))?$/u, handleWorkspaceShare],
   [/^\/api\/admin\/uploads\//u, handleUploadPart],
   [/^\/api\/avatar\/(.*)$/u, { GET: handleAvatar }],
-  [/^\/api\/admin\/reports\/([a-f\d-]{36})\/import-triage$/iu, { POST: handleImportTriage }],
-  [/^\/api\/admin\/reports\/([a-f\d-]{36})\/location$/iu, { GET: handleReportLocationSuggestion }],
-  [/^\/api\/admin\/reports\/(.*)$/u, { GET: handleGetReport, DELETE: handleDeleteReport }],
+  [/^\/api\/admin\/reports\/([a-f\d-]{36})\/import-triage$/iu, { POST: writeAs('admin', handleImportTriage) }],
+  [/^\/api\/admin\/reports\/([a-f\d-]{36})\/location$/iu, { GET: readAs('manage', handleReportLocationSuggestion) }],
+  [/^\/api\/admin\/reports\/(.*)$/u, { GET: readAs('manage', handleGetReport), DELETE: writeAs('manage', handleDeleteReport) }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/advisories$/iu, { GET: handleBundleAdvisories }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/validation$/iu, { GET: handleBundleValidation, POST: handleBundleValidation }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/dependency-review$/iu, { GET: handleBundleDependencyReview }],
@@ -5316,8 +5300,8 @@ const DATA_PATTERNS: [RegExp, Route<DataAsked>][] = [
   [/^\/api\/bundles\/([a-f\d-]{36})\/(pretty)$/iu, handleBundlePretty],
   [/^\/api\/bundles\/([a-f\d-]{36})\/download$/iu, { GET: handleGetBundle, HEAD: handleGetBundle }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/(metadata|contents)$/iu, { GET: handleBundlePart, HEAD: handleBundlePart }],
-  [/^\/api\/admin\/bundles\/([a-f\d-]{36})\/usage$/iu, { GET: handleBundleUsage }],
-  [/^\/api\/admin\/bundles\/(.*)$/u, { GET: handleGetBundle, DELETE: handleDeleteBundle }],
+  [/^\/api\/admin\/bundles\/([a-f\d-]{36})\/usage$/iu, { GET: readAs('manage', handleBundleUsage) }],
+  [/^\/api\/admin\/bundles\/(.*)$/u, { GET: handleGetBundle, DELETE: writeAs('manage', handleDeleteBundle) }],
   [/^\/api\/teams\/([^/]+)\/feed$/u, { GET: handleTeamFeed }],
   [/^\/api\/teams\/([^/]+)\/dependencies$/u, { GET: handleTeamDependencies }],
   [TEAM_REVIEW_CHANGES, { POST: handleTeamReviewChanges }],
@@ -5327,8 +5311,8 @@ const DATA_PATTERNS: [RegExp, Route<DataAsked>][] = [
   [/^\/api\/reports\/([^/]+)\/sources$/u, { GET: handleReportSources, HEAD: handleReportSources }],
   [/^\/api\/reports\/([^/]+)\/comments(?:\/([^/]+))?$/u, handleReportComments],
   [/^\/api\/reports(?:\/(.*))?\/triage\/history$/u, { GET: handleGetReportTriageHistory }],
-  [/^\/api\/reports(?:\/(.*))?\/triage$/u, { GET: handleGetReportTriage, POST: handleSetReportTriage }],
-  [/^\/api\/reports\/(.*)$/u, { GET: handleViewReport }],
+  [/^\/api\/reports(?:\/(.*))?\/triage$/u, { GET: handleGetReportTriage, POST: writeAs('view', handleSetReportTriage) }],
+  [/^\/api\/reports\/(.*)$/u, { GET: readAs('manage', handleViewReport) }],
 ]
 function dataRoute(path: string): { route: Route<DataAsked>; id: string; part: string | undefined } | null {
   const route = DATA_ROUTES.get(path)
