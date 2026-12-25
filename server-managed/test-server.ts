@@ -488,11 +488,11 @@ function handleAdminCatalog(url: URL, method: string, res: ServerResponse): bool
     const actor = url.searchParams.get('actor') ?? '', repo = url.searchParams.get('repo') ?? ''
     // Each actor a user by their login, with the name they show by, as the
     // server reads them (activity.ts); else a legacy login.
+    const userOf = (login: string) => users.find(entry => entry.login === login)
     const actorKey = (login: string) => {
-      const user = users.find(entry => entry.login === login)
+      const user = userOf(login)
       return user ? `user:${user.id}` : `legacy:${login}`
     }
-    const userOf = (login: string) => users.find(entry => entry.login === login) ?? null
     const accessible = history.filter(entry => role === 'admin' || reportMetadata.some(report => report.id === entry.reportId && canManageFixture(report)) || bundles.some(bundle => bundle.id === entry.bundleId && canManageFixture(bundle)))
       .map(entry => ({ ...entry, actorId: userOf(entry.actor)?.id ?? null, actorName: userOf(entry.actor)?.name ?? null }))
     const filters = {
@@ -1068,9 +1068,8 @@ const fixtureLockfile = `${JSON.stringify({
   },
 }, null, 2)}\n`
 
-// A team's Repositories tab's row: as kept, a commit a few back at once, as
-// the server answers what it kept; asked afresh, the latest a moment later,
-// by an author the app knows: the fixture's own user, or Codex.
+// A team's Repositories tab's row: as kept, a commit a few back; asked afresh,
+// the latest, by an author the app knows: the fixture's own user, or Codex.
 const LAST_COMMIT_AUTHORS = [{ login: 'managed-preview', users: { 'managed-preview': { id: 'fixture-user', login: 'managed-preview', name: 'Managed preview' } } },
   { login: 'chatgpt-codex-connector', users: REVIEW_USERS }]
 function fixtureLastCommit(repoId: number, path: string, fresh: boolean) {
@@ -1078,10 +1077,6 @@ function fixtureLastCommit(repoId: number, path: string, fresh: boolean) {
   const known = fresh ? LAST_COMMIT_AUTHORS[repoId % LAST_COMMIT_AUTHORS.length]! : null
   return { commit: { sha: historySha(label), subject, authorName: author, authorLogin: known?.login ?? null, committedAt: Date.now() - hours * 3_600_000 },
     users: known?.users ?? {} }
-}
-function lastCommitFixture(url: URL, res: ServerResponse, repoId: number): void {
-  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
-  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), ...fixtureLastCommit(repoId, path, fresh) }) }, fresh ? 800 : 0)
 }
 // A quiet year with a burst or two, as GitHub's lists often show; the latest weeks busier when fresh.
 function fixtureWeeks(repoId: number, path: string, fresh: boolean) {
@@ -1094,13 +1089,11 @@ function fixtureWeeks(repoId: number, path: string, fresh: boolean) {
 }
 // Some repositories with configs and some without, for both rows to show.
 const fixtureStasisConfigs = (repoId: number, path: string) => repoId % 2 === 1 && !path ? ['stasis.config.json', 'packages/app/stasis.config.json'] : []
-function stasisConfigsFixture(url: URL, res: ServerResponse, repoId: number): void {
+// A row's read as the server answers it: what it kept at once, asked afresh
+// `freshMs` later.
+function keptFixture(url: URL, res: ServerResponse, freshMs: number, read: (path: string, fresh: boolean) => object): void {
   const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
-  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), configs: fixtureStasisConfigs(repoId, path) }) }, fresh ? 1500 : 0)
-}
-function commitWeeksFixture(url: URL, res: ServerResponse, repoId: number): void {
-  const fresh = url.searchParams.get('fresh') === 'true', path = url.searchParams.get('path') ?? ''
-  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), weeks: fixtureWeeks(repoId, path, fresh) }) }, fresh ? 1200 : 0)
+  setTimeout(() => { sendJson(res, 200, { path, kept: !fresh, at: Date.now(), ...read(path, fresh) }) }, fresh ? freshMs : 0)
 }
 // Outside the revision, as on the server: a new commit must not reload the catalog.
 function withToldLastCommits(teams: ReturnType<typeof currentTeams>) {
@@ -1119,9 +1112,9 @@ function handleRepositoryBrowserFixture(url: URL, method: string, res: ServerRes
   const repo = repoById(Number(url.searchParams.get('repoId')))
   if (!repo?.selected) { sendJson(res, 404, { error: 'no-repository' }); return }
   if (url.pathname.endsWith('/history')) { historyFixture(url, res); return }
-  if (url.pathname.endsWith('/last-commit')) { lastCommitFixture(url, res, repo.id); return }
-  if (url.pathname.endsWith('/commit-weeks')) { commitWeeksFixture(url, res, repo.id); return }
-  if (url.pathname.endsWith('/stasis-configs')) { stasisConfigsFixture(url, res, repo.id); return }
+  if (url.pathname.endsWith('/last-commit')) { keptFixture(url, res, 800, (path, fresh) => fixtureLastCommit(repo.id, path, fresh)); return }
+  if (url.pathname.endsWith('/commit-weeks')) { keptFixture(url, res, 1200, (path, fresh) => ({ weeks: fixtureWeeks(repo.id, path, fresh) })); return }
+  if (url.pathname.endsWith('/stasis-configs')) { keptFixture(url, res, 1500, path => ({ configs: fixtureStasisConfigs(repo.id, path) })); return }
   if (url.pathname.endsWith('/changes')) { changesFixture(url, res); return }
   if (url.pathname.endsWith('/tree')) { treeFixture(url, res, repo.id); return }
   if (url.pathname.endsWith('/issues')) { issuesFixture(url, res); return }
@@ -1625,9 +1618,7 @@ async function readBody(req: IncomingMessage, res: ServerResponse, max: number):
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
-  let raw = ''
-  for await (const chunk of req) raw += String(chunk)
-  return JSON.parse(raw)
+  return JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString())
 }
 
 const triage = new Map<string, TriageEntryPatch | null>()
@@ -1710,9 +1701,7 @@ async function handleTriage(req: IncomingMessage, res: ServerResponse, id: strin
 }
 
 async function handleReportQuery(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const chunks = []
-  for await (const chunk of req) chunks.push(Buffer.from(chunk))
-  const { ids } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  const { ids } = await readJson(req) as { ids?: unknown }
   if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) { sendJson(res, 400, { error: 'bad-ids' }); return }
   const selected = [...new Set(ids)].map(reportById)
   if (selected.some(report => !report)) { sendJson(res, 404, { error: 'no-report' }); return }
