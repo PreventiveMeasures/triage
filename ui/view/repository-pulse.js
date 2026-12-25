@@ -8,7 +8,7 @@ import { compactTime } from './repository-history.js'
 import { STATE_ICONS, icon, issueState } from './repository-tiles.js'
 import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeeks, watchActivitySubtabs } from './repository-activity.js'
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
-import { KEEP_MS, RETRY_MS, keptRead, modeButtons, number, readingBody, sessionKept, shownElements } from './activity-reads.js'
+import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, number, readingBody, sessionKept, shownElements, staleOf, staleText } from './activity-reads.js'
 
 // How long apart a year still being read, or counted by GitHub, is asked
 // again; each answer reading no more doubles the wait, up to MAX_WAIT_MS.
@@ -100,7 +100,7 @@ function checked(answer) {
         kind: typeof item.kind === 'string' && Object.hasOwn(DIRECT_KINDS, item.kind) ? item.kind : null })) : [],
   } : null
   return { weeks: answer.weeks, since: answer.since, ...toldOf(answer), stats, reading: integer(answer.reading), pulls: integer(answer.pulls),
-    pending: answer.pending === true, behind: answer.behind === true }
+    pending: answer.pending === true, behind: answer.behind === true, readAt: staleOf(answer) }
 }
 
 // A period read, the last shown of its repository, and its year the last
@@ -113,11 +113,14 @@ function keep(repoId, entry) {
 // How far the year is read: its commits, or the pull requests updated in
 // it (those merged in it among them), read so far; null, read whole.
 const progress = answer => answer.reading ?? answer.pulls
+// Whether an answer is whole but read a while ago (`readAt`), the server
+// reading it again behind it.
+const staleAlone = answer => progress(answer) === null && !answer.pending && answer.readAt !== null
 // How long after an answer to ask again: while the year is read, while
-// GitHub computes its statistics; null, not again. Longer after each of
-// `stalls` answers in a row reading no more.
+// GitHub computes its statistics, while the server reads it again; null, not
+// again. Longer after each of `stalls` answers in a row reading no more.
 const waitFor = (answer, stalls = 0) => {
-  const wait = progress(answer) === null ? answer.pending ? PENDING_MS : null : READING_MS
+  const wait = progress(answer) === null ? answer.pending ? PENDING_MS : answer.readAt !== null && stalls < STALE_TRIES ? STALE_MS : null : READING_MS
   return wait === null ? null : Math.min(MAX_WAIT_MS, wait * 2 ** stalls)
 }
 
@@ -130,7 +133,8 @@ function pulseRead(repoId, weeks) {
     settled: entry => { keep(repoId, entry) },
     message: 'The repository’s pulse could not be read.', repaint,
   })
-  if (read.status === 'ready' && !read.asking && waitFor(read.answer) !== null) askAgain(key, read, repoId, weeks, waitFor(read.answer))
+  const wait = read.status === 'ready' && !read.asking ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0) : null
+  if (wait !== null) askAgain(key, read, repoId, weeks, wait)
   return read
 }
 
@@ -457,10 +461,11 @@ class RepositoryPulse extends Shown {
     const faded = !answer && entry.status === 'loading' ? lastShown.get(repoId) ?? null : null
     const shown = answer ? { answer, asking: entry.asking === true } : faded
     // The year shown while a later one is read, said at the bar's end.
-    const updating = shown?.answer.stats && (progress(shown.answer) !== null || shown.answer.pending)
+    const updating = shown?.answer.stats && (progress(shown.answer) !== null || shown.answer.pending) ? waitingText(shown.answer, true)
+      : own ? staleText(own.readAt, entry.asking) : null
     return html`<div class="history-bar">
         ${activityPicker('pulse')}${modeButtons('Period', PERIODS, weeks, period => () => this.pick(period))}${shown ? html`<span class="pulse-range">${rangeName(shown.answer.since, now)}</span>` : nothing}
-        ${updating ? html`<span class="pulse-updating" role="status">${waitingText(shown.answer, true)}</span>` : nothing}
+        ${updating ? html`<span class="activity-updating" role="status">${updating}</span>` : nothing}
       </div>
       ${shown ? html`<div class=${`pulse-scroll${faded ? ' is-reading' : ''}`} aria-busy=${String(entry.status !== 'ready')}>${this.renderPulse(shown, now)}</div>`
         : readingBody(entry, 'Reading the repository’s pulse…', () => { sessionReads().delete(`${repoId}\0${weeks}`); repaint() })}`

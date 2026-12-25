@@ -11,7 +11,7 @@ import { PULL_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { navigateToRepositoryCode, shownRevision } from './repository-code.js'
 import { activityPicker } from './repository-activity.js'
 import { commitAuthors } from './github-users.js'
-import { KEEP_MS, failedRead, keptRead, modeButtons, moreButton, readMore, readingBody, sessionKept, shownElements, withNew } from './activity-reads.js'
+import { KEEP_MS, failedRead, keptRead, modeButtons, moreButton, readMore, readingBody, sessionKept, shownElements, staleNote, withNew } from './activity-reads.js'
 
 // The graph's geometry, in pixels: a lane's width, a line's height, and the
 // margin before the first lane and after the last.
@@ -50,6 +50,24 @@ function readEntry(answer, settle, sought = new Set()) {
   return entry
 }
 
+// A history's first page read again, those read past it kept: its branches,
+// tags and open pull requests as they are now, its commits added to those held.
+function renewed(held, answer, settle) {
+  const fresh = readEntry(answer, null, held.sought)
+  if (held.page === 1) {
+    const { loadingMore: _loadingMore, moreError: _moreError, ...first } = fresh
+    Object.assign(held, first, { asked: undefined })
+  } else {
+    // Where it was to go on from is told anew, but by a page being read, which tells it as it lands.
+    if (!held.loadingMore) for (const sha of held.next ?? []) held.asked?.delete(sha)
+    Object.assign(held, { commits: withNew(fresh.commits, held.commits, commit => commit.sha), more: held.more || fresh.more, pullsPending: fresh.pullsPending,
+      branches: fresh.branches, tags: fresh.tags, defaultBranch: fresh.defaultBranch, unread: fresh.unread, cut: fresh.cut, openPulls: fresh.openPulls })
+    addPulls(held, fresh.pulls)
+  }
+  settle?.(held)
+  return held
+}
+
 // The pull requests squashed into `pulls`' commits added to those `entry`
 // holds, each once.
 function addPulls(entry, pulls) {
@@ -77,6 +95,7 @@ function askPulls(key, entry, ask, page, held, tries = 1) {
 function historyRead(key, ask, settle) {
   return keptRead(sessionHistories(), key, () => ask(1), {
     ready: answer => readEntry(answer, settle),
+    renew: (held, answer) => renewed(held, answer, settle),
     settled: entry => { if (entry.pullsPending) askPulls(key, entry, ask, 1, null) },
     failed: err => {
       const failed = failedRead(err, 'The history could not be read.')
@@ -431,6 +450,7 @@ class RepositoryHistory extends Shown {
         ${mode === 'path' ? html`<span class="history-scope">Commits touching <code>${this.repository.path}</code></span>`
           : refused ? html`<span class="history-scope">Every branch needs your GitHub sign-in.</span>`
           : modeButtons('Branches', [['all', 'All branches'], ['unmerged', 'Unmerged']], mode, picked => () => this.pick(picked), { spaced: true })}
+        ${ready ? staleNote(entry) : nothing}
         ${ready ? html`<span class="history-summary">${count}${branches > 0 ? ` on ${branches} branch${branches === 1 ? '' : 'es'}` : ''}</span>` : nothing}
       </div>
       ${ready ? this.renderCommits(mode, entry, more, layout, defaultBranch) : readingBody(entry, 'Reading the history…', () => rereadHistory(key))}`

@@ -5,7 +5,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 
-const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 2 * 24 * 60 * 60_000 }
+const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 24 * 60 * 60_000 }
 const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
@@ -239,10 +239,19 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   held = null
   await Promise.all(tracked)
   assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'Changed', 'the next to ask has what was read behind it')
-  // A day on, kept but not yet removed, it is read again before it is answered.
-  title = 'A day on'
-  t.mock.timers.setTime(Date.now() + 24 * 60 * 60_000 + 60_000)
-  assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'A day on')
+  // Days on, as kept at once too, so told, with when it was read, for the client to ask again shortly.
+  title = 'Days on'
+  const readAt = Date.now()
+  t.mock.timers.setTime(readAt + 3 * 24 * 60 * 60_000)
+  const { body } = await request({ repoId: '1', kind: 'issues' })
+  assert.deepEqual([body.items[0].title, body.stale, body.readAt], ['Changed', readAt, readAt])
+  await Promise.all(tracked)
+  const { body: latest } = await request({ repoId: '1', kind: 'issues' })
+  assert.deepEqual([latest.items[0].title, 'stale' in latest], ['Days on', false])
+  // Kept a month, no longer: read before it is answered.
+  title = 'A month on'
+  t.mock.timers.setTime(Date.now() + 31 * 24 * 60 * 60_000)
+  assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'A month on')
   // Serverless, the read behind it kept alive by the function's waitUntil.
   const retained = []
   const first = await fixture(t, { serverless: true, tracked, retained })

@@ -251,25 +251,26 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
   prefetchActivity(7, 'pulls', { state: 'closed' })
   prefetchActivity(7, 'agents')
   assert.deepEqual(asked, ['/api/admin/repositories/pulse?repoId=7&weeks=52', '/api/admin/repositories/issues?repoId=7&kind=pulls&state=closed',
-    '/api/admin/repositories/agents?repoId=7'], 'each asked once')
+    ...['pulls', 'commits', 'branches', 'issues'].map(part => `/api/admin/repositories/agents?repoId=7&part=${part}`)], 'each asked once')
   assert.deepEqual(await fetchRepositoryPulse(7, 52), { read: 1 })
   assert.deepEqual(await fetchRepositoryIssues(7, 'pulls', { state: 'closed' }), { read: 2 })
-  assert.equal(asked.length, 3, 'taken, none read again')
-  assert.deepEqual(await fetchRepositoryPulse(7, 52), { read: 4 }, 'taken once: the next read asks')
+  assert.equal(asked.length, 6, 'taken, none read again')
+  assert.deepEqual(await fetchRepositoryPulse(7, 52), { read: 7 }, 'taken once: the next read asks')
   // One failing: read anew.
   fail = true
   prefetchActivity(7, 'pulse', { weeks: 4 })
   fail = false
-  assert.deepEqual(await fetchRepositoryPulse(7, 4), { read: 6 })
+  assert.deepEqual(await fetchRepositoryPulse(7, 4), { read: 9 })
   // One refused, as a server busy for a moment refuses it: read anew.
   refuse = true
   prefetchActivity(7, 'pulse', { weeks: 13 })
   refuse = false
-  assert.deepEqual(await fetchRepositoryPulse(7, 13), { read: 8 })
+  assert.deepEqual(await fetchRepositoryPulse(7, 13), { read: 11 })
   // Another session's: not taken.
   managedAppState.setSession({ id: 'bob', role: 'manage' })
-  assert.deepEqual(await fetchRepositoryAgents(7), { read: 9 })
-  assert.equal(asked.length, 9)
+  assert.deepEqual(await fetchRepositoryAgents(7, 'commits'), { read: 12 })
+  assert.deepEqual(await fetchRepositoryAgents(7, 'pulls', { after: '9.1' }), { read: 13 })
+  assert.equal(asked.at(-1), '/api/admin/repositories/agents?repoId=7&part=pulls&pulls=9.1')
 })
 
 test('a package version read ahead is taken by the read of it, a patched one\'s not', async t => {
@@ -288,11 +289,11 @@ test('a read asked for ahead that none takes in time is called off', t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const signals = []
   t.mock.method(globalThis, 'fetch', (url, options) => { signals.push(options.signal); return new Promise(() => {}) })
-  prefetchActivity(8, 'agents')
+  prefetchActivity(8, 'issues')
   t.mock.timers.tick(14_999)
   assert.equal(signals[0].aborted, false)
   t.mock.timers.tick(1)
   assert.equal(signals[0].aborted, true, 'called off')
-  prefetchActivity(8, 'agents')
+  prefetchActivity(8, 'issues')
   assert.equal(signals.length, 2, 'asked anew')
 })

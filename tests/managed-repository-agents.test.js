@@ -5,7 +5,8 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { AGENT_MARKS_READ } from '../server-managed/app-agents.ts'
 import { COAUTHORS_READ } from '../server-managed/commit-coauthors.ts'
-import { branchTipStore, historyPageStore, issueListStore, pullListStore, repositoryReadStore } from '../server-managed/npm-kept.ts'
+import { branchTipStore, historyPageStore, issueListStore, pullListStore, repositoryReadStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
+import { sessionPulls } from '../server-managed/agent-parts.ts'
 import { AGENTS_READ_VERSION } from '../server-managed/repository-agents.ts'
 import { graphCommit, historyMarks } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION, pulseSince } from '../server-managed/repository-pulse.ts'
@@ -21,7 +22,7 @@ test('the app agents are those of GITHUB_AGENTS with branches of their own, each
   assert.deepEqual(AGENT_BRANCH_PREFIXES, ['claude/', 'codex/', 'neo/', 'copilot/', 'dependabot/'])
 })
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
+const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 86_400_000 }
 const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
@@ -52,12 +53,14 @@ async function fixture(t, { role = 'admin', tokens = userTokens } = {}) {
   await db.createTeam('team', 'Team', Date.now())
   await db.setTeamRepo('team', 1, 'src/allowed')
   await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
+  // What is read behind an answer, kept to be waited for.
+  const tracked = []
+  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track(work) { tracked.push(work) } })
   return Object.assign(async (query, { method = 'GET' } = {}) => {
     const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
     await handler({ method, url: `/api/admin/repositories/agents?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
     return { status: res.status, body: JSON.parse(res.body) }
-  }, { db })
+  }, { db, settled: () => Promise.all(tracked.splice(0)) })
 }
 
 const cursor = 'Y3Vyc29yOnYyOpK0MjAyNi0xMC0xNVQwODozNToxN1rOrK_u7Q=='
@@ -390,7 +393,7 @@ test('the latest issues as kept for the Pulse too, where they hold as many, or a
 test('the branches the Commits tab kept, and the default branch\'s head, read again first where no longer fresh: an agent\'s branch pushed since among them', async t => {
   const request = await fixture(t)
   const asked = github(t, graphql)
-  const store = repositoryReadStore(request.db)
+  const store = repositoryViewStore(request.db)
   // Kept three minutes ago, before the agents' branches were pushed.
   await store.write('1\0heads', { heads: [{ name: 'main', sha: a, at: Date.parse('2026-10-15T01:00:00Z') }], defaultBranch: 'main', tags: [], cut: false },
     Date.now() - 3 * 60_000)
@@ -414,7 +417,7 @@ test('the branches the Commits tab kept stopping short of some, too many to read
       .map(head => ({ prefix: body.variables.prefix, name: head.name.slice(prefix.length), target: head.target })) } } } }
   })
   // Fresh, its names read as far as `claude/aaa-old`.
-  await repositoryReadStore(request.db).write('1\0heads', { heads: [{ name: 'claude/aaa-old', sha: tipSha(1), at: Date.parse('2026-01-01T00:00:00Z') },
+  await repositoryViewStore(request.db).write('1\0heads', { heads: [{ name: 'claude/aaa-old', sha: tipSha(1), at: Date.parse('2026-01-01T00:00:00Z') },
     { name: 'main', sha: a, at: Date.parse('2026-10-15T01:00:00Z') }], defaultBranch: 'main', tags: [], cut: true }, Date.now())
   const { body } = await request({ repoId: '1' })
   assert.deepEqual(body.branches.map(branch => branch.name), ['claude/zzz-newest', 'claude/magical-mayer-83oicz', 'claude/aaa-old', 'codex/try-lazy-trees',
@@ -506,12 +509,152 @@ test('a later page reads on from the cursors it names alone, without issues and 
   assert.deepEqual(asked.at(-1).variables, { owner: 'org', name: 'repo', o0: 'd'.repeat(40) })
 })
 
+const DAY = 86_400_000
+// `pulls`, the most recently updated first, listed as many a page as asked from
+// the cursor asked (a position here); else `other` answers.
+const listing = (pulls, other = graphql) => body => {
+  if (!body.query.includes('pullRequests(first: $first')) return other(body)
+  const [from, size] = [Number(body.variables.after ?? 0), body.variables.first]
+  return { data: { repository: { pullRequests: { pageInfo: { hasNextPage: from + size < pulls.length, endCursor: String(from + size) }, nodes: pulls.slice(from, from + size) } } } }
+}
+const of = (asked, part) => asked.filter(({ query }) => query.includes(part)).length
+
+test('each part is asked for apart, reading what it tells alone, all together what one answer holds of the year; kept, a part asked again reads nothing', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const nodes = firstPage().data.repository.pullRequests.nodes.slice(0, 9)
+  const request = await fixture(t)
+  const asked = github(t, listing(nodes))
+  const whole = (await request({ repoId: '1' })).body
+  const apart = await fixture(t)
+  asked.length = 0
+  const pulls = await apart({ repoId: '1', part: 'pulls' })
+  assert.equal(pulls.status, 200)
+  assert.deepEqual([asked.length, of(asked, 'pullRequests(first: $first')], [1, 1], 'the pull requests alone')
+  // The one no agent took part in, on a branch of its own, is not told, but counted among those read.
+  assert.deepEqual(pulls.body.pulls, whole.pulls.filter(({ number }) => number !== 188))
+  assert.deepEqual([pulls.body.reading, pulls.body.read, pulls.body.highest, pulls.body.after, pulls.body.more], [false, 9, 921, null, false])
+  assert.doesNotMatch(JSON.stringify(pulls.body), /"merged":|Generated with/u)
+  asked.length = 0
+  const branches = await apart({ repoId: '1', part: 'branches' })
+  assert.deepEqual([branches.body.branches, of(asked, 'issues('), of(asked, 'history(')], [whole.branches, 0, 0])
+  const issues = await apart({ repoId: '1', part: 'issues' })
+  assert.deepEqual(issues.body.issues, whole.issues)
+  asked.length = 0
+  const commits = await apart({ repoId: '1', part: 'commits' })
+  assert.deepEqual([of(asked, 'issues('), of(asked, 'refs(refPrefix'), of(asked, 'pullRequests(first: $first')], [0, 0, 0])
+  assert.deepEqual(commits.body.commits, whole.commits)
+  assert.equal(commits.body.reading, null)
+  assert.equal(typeof commits.body.after, 'string', 'those before the year go on from where it stops')
+  for (const { body } of [pulls, branches, issues, commits]) assert.deepEqual(body.agents, whole.agents)
+  asked.length = 0
+  for (const [part, { body }] of Object.entries({ pulls, branches, issues, commits })) assert.deepEqual((await apart({ repoId: '1', part })).body, body)
+  assert.equal(asked.length, 0)
+})
+
+test('a year of pull requests is told as it is read, a page an answer, agents\' alone; past it, every one GitHub\'s search finds, how many said', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const request = await fixture(t)
+  const at = number => new Date(Date.now() - (1500 - number) * 3_600_000 * 7).toISOString()
+  // 1500, seven hours apart, one in fifty an agent's: 1251 in the year.
+  const pulls = Array.from({ length: 1500 }, (_, index) => pullNode(1500 - index, { updatedAt: at(1500 - index), headRefName: index % 50 === 0 ? `codex/b-${1500 - index}` : `fix/${1500 - index}` }))
+  const asked = github(t, listing(pulls, body => body.query.includes('search(type: ISSUE') ? { data: { search: { nodes: pulls.slice(1300, 1310) } } } : graphql(body)))
+  const told = []
+  let body = null
+  let answers = 0
+  do {
+    const before = asked.length
+    body = (await request({ repoId: '1', part: 'pulls', ...body ? { pulls: body.after } : {} })).body
+    assert.equal(asked.length - before, 1, 'a page an answer')
+    told.push(...body.pulls.map(pull => pull.number))
+    assert.equal(body.highest, 1500)
+  } while (body.reading && ++answers < 20)
+  assert.equal(body.reading, false)
+  assert.ok(body.read >= 1240 && body.read < 1500, `${body.read} read of the year`)
+  assert.deepEqual(told, Array.from({ length: 25 + 1 }, (_, index) => 1500 - index * 50).filter(number => number >= 1500 - body.read + 1))
+  // The year kept, an answer holds all of it.
+  const listed = of(asked, 'pullRequests(first: $first')
+  const again = (await request({ repoId: '1', part: 'pulls' })).body
+  assert.deepEqual([again.pulls.map(pull => pull.number), again.reading, again.read, again.after], [told, false, body.read, body.after])
+  assert.equal(of(asked, 'pullRequests(first: $first'), listed)
+  const past = (await request({ repoId: '1', part: 'pulls', pulls: again.after })).body
+  assert.deepEqual([past.pulls.length, past.past, past.reading, past.after], [10, 10, false, null], 'told whole, for who it is on the same branch as is not known')
+})
+
+test('what was kept days ago is told at once, as of when it was read, and read again behind it, the next answer as it is now', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const request = await fixture(t)
+  const nodes = [pullNode(4, { headRefName: 'codex/four' }), pullNode(3, { headRefName: 'codex/three', updatedAt: '2026-10-14T00:00:00Z' })]
+  const asked = github(t, body => listing(nodes)(body))
+  const parts = ['pulls', 'commits', 'branches', 'issues']
+  for (const part of parts) await request({ repoId: '1', part })
+  await request.settled()
+  const read = Date.now()
+  t.mock.timers.setTime(read + 9 * DAY)
+  nodes.unshift(pullNode(5, { headRefName: 'claude/pr-6-review', updatedAt: '2026-10-24T00:00:00Z' }), pullNode(6, { updatedAt: '2026-10-23T00:00:00Z' }))
+  // GitHub held till each is answered.
+  const answer = globalThis.fetch
+  const held = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', (input, options = {}) => String(input.url ?? input).includes('graphql') && !options.body.includes('pushedAt') ? held.promise.then(() => answer(input, options))
+    : answer(input, options))
+  asked.length = 0
+  for (const part of parts) assert.equal((await request({ repoId: '1', part })).body.stale, read, part)
+  assert.deepEqual((await request({ repoId: '1', part: 'pulls' })).body.pulls.map(pull => pull.number), [4, 3])
+  held.resolve()
+  await request.settled()
+  const { body } = await request({ repoId: '1', part: 'pulls' })
+  assert.deepEqual([body.pulls.map(pull => pull.number), 'stale' in body], [[5, 6, 4, 3], false], 'the pull request an agent\'s branch is named for with it')
+  for (const part of parts) assert.equal('stale' in (await request({ repoId: '1', part })).body, false, part)
+})
+
+test('the default branch\'s year of commits is told as far as it is read, how many so far, and read on behind each answer', async t => {
+  const request = await fixture(t)
+  const now = Date.now()
+  const sha = at => at.toString(16).padStart(40, '0')
+  const all = Array.from({ length: 1300 }, (_, at) => ({ oid: sha(at + 1), message: at % 100 === 0 ? `Work ${at}\n\nClaude-Session: ${session}` : `By hand ${at}`, committedDate: new Date(now - at * 3_600_000).toISOString(),
+    additions: 1, deletions: 0, author: { name: 'Ada', email: 'ada@example.com', date: new Date(now - at * 3_600_000).toISOString(), user: { login: 'ada', databaseId: 7 } },
+    authors: { nodes: [{ name: 'Ada', email: 'ada@example.com', user: { login: 'ada', databaseId: 7 } }] }, parents: { nodes: at === 1299 ? [] : [{ oid: sha(at + 2) }] } }))
+  github(t, body => {
+    // Its windows of time GitHub fails to read: a page at a time.
+    if (body.query.includes('since: $s0')) return { errors: [{ message: 'Something went wrong while executing your query.' }] }
+    if (body.query.includes('author: { emails: $emails }')) return { data: { repository: { object: { history: { nodes: [] } } } } }
+    if (body.query.includes('nodes { ...historyCommit }')) {
+      return { data: { repository: Object.fromEntries(Object.entries(body.variables).flatMap(([key, top]) => {
+        const from = /^o\d+$/u.test(key) ? all.findIndex(({ oid }) => oid === top) : -1
+        return from < 0 ? [] : [[`b${key.slice(1)}`, { history: { pageInfo: { hasNextPage: true }, nodes: all.slice(from, from + 100) } }]]
+      })) } }
+    }
+    return body.query.includes('defaultBranchRef { target { oid } }') ? { data: { repository: { defaultBranchRef: { target: { oid: all[0].oid } } } } } : graphql(body)
+  })
+  const first = (await request({ repoId: '1', part: 'commits' })).body
+  assert.ok(first.reading > 0 && first.reading < 1300, `${first.reading} read`)
+  assert.deepEqual([first.commits.length, first.after], [Math.ceil(first.reading / 100), null])
+  const seen = [first.reading]
+  let body = first
+  for (let asks = 0; asks < 12 && body.reading !== null; asks++) {
+    body = (await request({ repoId: '1', part: 'commits' })).body
+    await request.settled()
+    if (body.reading !== null) seen.push(body.reading)
+  }
+  assert.equal(body.reading, null)
+  assert.deepEqual(seen, seen.toSorted((one, other) => one - other))
+  assert.equal(body.commits.length, 13, 'the year whole')
+})
+
+test('the pull requests a session may hold: an agent\'s, by its marks or branch, those from its branch, and the one its branch is named for', () => {
+  const none = { sessions: [], tasks: [], claude: false, codex: false, agents: [] }
+  const row = (number, head, { fork = null, signals = none } = {}) => ({ number, head, fork, signals })
+  const rows = [row(9, 'claude/one'), row(8, 'fix/a', { signals: { ...none, agents: ['neo'] } }), row(7, 'fix/a'), row(6, 'fix/a', { fork: 'ada' }), row(5, 'claude/pr-4-review'), row(4, 'fix/b'),
+    row(3, 'fix/c'), row(2, null), row(1, null, { signals: { ...none, claude: true } })]
+  assert.deepEqual([...sessionPulls(rows)].map(({ number }) => number), [9, 8, 7, 5, 4, 1])
+})
+
 test('agents\' work is read only with a token by a reader whose grants reach the whole repository; a cursor that isn\'t one is a bad request', async t => {
   github(t, graphql)
   assert.deepEqual(await (await fixture(t, { tokens: null }))({ repoId: '1' }), { status: 403, body: { error: 'github-token-required' } })
   assert.deepEqual(await (await fixture(t, { role: 'manage' }))({ repoId: '1' }), { status: 404, body: { error: 'no-directory' } })
   const request = await fixture(t)
   for (const query of [{ repoId: '0' }, { repoId: '1', pulls: 'a b' }, { repoId: '1', commits: '' }, { repoId: '1', commits: 'a b' },
+    { repoId: '1', part: 'all' }, { repoId: '1', part: 'branches', pulls: '9.1' }, { repoId: '1', part: 'commits', pulls: '9.1' }, { repoId: '1', part: 'pulls', commits: a },
     { repoId: '1', pulls: `${'c'.repeat(40)} 99` }, { repoId: '1', commits: Array.from({ length: 101 }, () => a).join(',') }]) assert.equal((await request(query)).status, 400, JSON.stringify(query))
   assert.equal((await request({ repoId: '1' }, { method: 'POST' })).status, 405)
 })

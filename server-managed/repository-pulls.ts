@@ -30,9 +30,10 @@ export type KeptPull = AgentPull & { bot?: true; merged?: Merged }
 export interface Merged { sha: string; at: number; agent: boolean; own?: string[]; subjects?: string[]; more?: number }
 export type KeptIssue = AgentIssue & { bot?: true; closedAt: number | null; reason: IssueReason | null }
 // `through`: when the newest read was updated (null till all are read once);
-// `reach`: the oldest update read where reading stopped short of `since`;
-// `next`: a read not finished, going on `after` a cursor down to `stop`.
-export interface Listed<Row> { rows: Row[]; since: number; through: number | null; reach?: number; all?: true
+// `reach`: the oldest update read where reading stopped short of `since`, and
+// `below` the cursor it stopped at; `next`: a read not finished, going on
+// `after` a cursor down to `stop`.
+export interface Listed<Row> { rows: Row[]; since: number; through: number | null; reach?: number; below?: string; all?: true
   next: { after: string; from: number; stop: number; read: number; to?: number } | null }
 export type PullList = Listed<KeptPull>
 export type IssueList = Listed<KeptIssue>
@@ -40,6 +41,8 @@ export type IssueList = Listed<KeptIssue>
 // Since when every one updated is read: all of them since the year's
 // start, -∞; none yet, ∞.
 export const pullsReadTo = (list: Pick<Listed<unknown>, 'next' | 'reach'>) => list.next ? list.next.to ?? Number.POSITIVE_INFINITY : list.reach ?? Number.NEGATIVE_INFINITY
+// Whether the year is yet to be read as far back as its start.
+export const yearUnread = (list: Listed<unknown>) => pullsReadTo(list) > list.since
 
 const PULLS_QUERY = `query($owner: String!, $name: String!, $after: String, $first: Int!) {
   repository(owner: $owner, name: $name) {
@@ -103,24 +106,33 @@ const PULLS: ListSpec<MergedNode, KeptPull> = { query: PULLS_QUERY, connection: 
 } }
 const ISSUES: ListSpec<ClosedNode, KeptIssue> = { query: ISSUES_QUERY, connection: 'issues', row: closedOf }
 
-export const readPulls = (fullName: string, token: string, since: number, kept: PullList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since) =>
-  readList(PULLS, fullName, token, since, kept, fetchImpl, need)
-export const readIssues = (fullName: string, token: string, since: number, kept: IssueList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since) =>
-  readList(ISSUES, fullName, token, since, kept, fetchImpl, need)
+export const readPulls = (fullName: string, token: string, since: number, kept: PullList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since, topped = false) =>
+  readList(PULLS, fullName, token, since, kept, fetchImpl, need, topped)
+export const readIssues = (fullName: string, token: string, since: number, kept: IssueList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since, topped = false) =>
+  readList(ISSUES, fullName, token, since, kept, fetchImpl, need, topped)
 
 // Reads on from `kept`, newest first (merging or closing updates one), until one
 // updated before `stop`, LIST_QUERIES an answer, or until all since `need` are
-// read; a list kept short of a further `need` is read again from the newest.
+// read; a list kept short of a further `need` is read on from where it stopped,
+// those updated since read first, or, where it kept no cursor, from the newest.
 async function readList<Node extends { updatedAt?: unknown }, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
-  fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number): Promise<Listed<Row>> {
+  fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
   const [owner, name] = fullName.split('/') as [string, string]
+  // On from where it stopped, once those updated since are read (`topped`).
+  if (kept?.below !== undefined && !kept.next && kept.through !== null && kept.reach !== undefined && kept.reach > need) {
+    const list = topped ? kept : await readList(spec, fullName, token, since, kept, fetchImpl, kept.reach)
+    if (list.next || list.below === undefined || list.reach === undefined) return list
+    const next = { after: list.below, from: list.through!, stop: since, read: list.rows.length, to: list.reach }
+    return readList(spec, fullName, token, since, { rows: list.rows, since, through: list.through, next }, fetchImpl, need)
+  }
   const rows = new Map((kept?.rows ?? []).filter(item => (item.updatedAt ?? 0) >= since).map(item => [item.number, item]))
   // Every one read, as long as none was forgotten, the year begun since.
   const whole = kept?.all === true && rows.size === kept.rows.length
   const further = !kept?.next && kept?.reach !== undefined && kept.reach > need
   const stop = kept?.next?.stop ?? (further ? since : Math.max(since, kept?.through ?? since))
-  const result = (through: number | null, next: Listed<Row>['next'], reach: number | undefined, all = whole): Listed<Row> => ({
-    rows: [...rows.values()].toSorted(newestFirst), since, through, ...reach === undefined ? {} : { reach }, ...all ? { all: true as const } : {}, next })
+  const result = (through: number | null, next: Listed<Row>['next'], reach: number | undefined, all = whole, below = kept?.below): Listed<Row> => ({
+    rows: [...rows.values()].toSorted(newestFirst), since, through, ...reach === undefined ? {} : { reach, ...below === undefined ? {} : { below } },
+    ...all ? { all: true as const } : {}, next })
   // A read of those updated since the newest read alone.
   const topping = !kept?.next && !further && kept?.through !== null && kept?.through !== undefined
   let { after = null, from = null, read = 0, to = null }: { after?: string | null; from?: number | null; read?: number; to?: number | null } = kept?.next ?? {}
@@ -146,7 +158,7 @@ async function readList<Node extends { updatedAt?: unknown }, Row extends { numb
     after = cursor
     // Read as far back as `need`: finished, so far back, those updated
     // since read by the next as ever.
-    if (need > since && to !== null && to < need) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to)
+    if (need > since && to !== null && to < need) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
   }
   return result(kept?.through ?? null, { after: after!, from: from ?? stop, stop, read, ...to === null ? {} : { to } }, kept?.reach)
 }
