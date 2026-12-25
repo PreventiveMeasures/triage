@@ -1,14 +1,12 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { managedFetch } from '../../client/managed/request.js'
+import { readJson } from './admin-api.js'
 import { ManagedPage, loadingRows } from './page.js'
 import { openManagedShareDialog } from '../view/lazy-dialogs.js'
 import commonStyles from './styles/common.css'
 import linksStyles from './styles/links.css'
 
 async function fetchLinks(signal) {
-  const response = await managedFetch('/api/admin/links', { signal, credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const body = await response.json()
+  const body = await readJson('/api/admin/links', signal)
   if (!Array.isArray(body?.shares)) throw new TypeError('No public links returned')
   return body
 }

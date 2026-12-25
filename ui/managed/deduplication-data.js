@@ -1,12 +1,8 @@
 import { reportEntries } from '@preventive/report'
-import { managedFetch } from '../../client/managed/request.js'
 import { fetchReport } from '../../client/managed/session.js'
+import { readJson } from './admin-api.js'
 
-async function read(path, signal) {
-  const response = await managedFetch(path, { credentials: 'same-origin', signal })
-  if (!response.ok) throw new Error(`Could not load link report (HTTP ${response.status})`)
-  return response.json()
-}
+const read = (path, signal) => readJson(path, signal, { failed: status => `Could not load link report (HTTP ${status})` })
 
 // Management can inspect unpublished and unassigned findings too. Read a bounded
 // number of reports at once and retain only original rows named by this file.

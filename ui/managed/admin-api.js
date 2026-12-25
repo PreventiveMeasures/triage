@@ -1,23 +1,33 @@
 import { splitMarkdownImport } from '../../common/markdown-import.js'
 import { managedFetch } from '../../client/managed/request.js'
 
-async function readJson(path, signal) {
-  const res = await managedFetch(path, { signal, credentials: 'same-origin', headers: { accept: 'application/json' } })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
-}
-
 // The CSRF token is sent where there is one, or always (`token`).
-function postJson(path, csrfToken, body, { signal, token = Boolean(csrfToken) } = {}) {
-  const headers = { 'content-type': 'application/json' }
+function send(path, { method = 'GET', csrfToken, token = Boolean(csrfToken), body, signal } = {}) {
+  const headers = { accept: 'application/json' }
+  if (body !== undefined) headers['content-type'] = 'application/json'
   if (token) headers['x-csrf-token'] = csrfToken
-  return managedFetch(path, { method: 'POST', credentials: 'same-origin', ...signal ? { signal } : {}, headers, body: JSON.stringify(body) })
+  return managedFetch(path, { method, credentials: 'same-origin', headers, signal, body: JSON.stringify(body) })
 }
 
-async function post(path, csrfToken, body) {
-  const res = await postJson(path, csrfToken, body)
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res
+// Throws for a failure, named by `errors`: by the server's error code, else by the
+// status, else as `failed`, each a text or a function of the status, code and body.
+// The error carries the status and code.
+async function checked(res, errors = {}) {
+  if (res.ok) return res
+  const { status } = res, body = await res.json().catch(() => null)
+  const code = typeof body?.error === 'string' ? body.error : null
+  const named = errors[code] ?? errors[status] ?? errors.failed ?? `HTTP ${status}`
+  throw Object.assign(new Error(typeof named === 'function' ? named(status, code, body) : named), { status, code })
+}
+
+const withCode = (status, code) => `HTTP ${status}${code ? `: ${code}` : ''}`
+
+export async function readJson(path, signal, errors) {
+  return (await checked(await send(path, { signal }), errors)).json()
+}
+
+async function post(path, csrfToken, body, errors) {
+  return checked(await send(path, { method: 'POST', csrfToken, body }), errors)
 }
 
 // Requests to `path` + `suffix`, failures named by `messages` by the server's error code.
@@ -33,15 +43,11 @@ export function jsonEndpoint(path, messages) {
 // A 403 means the team access check refused the location only when the
 // server says so. CSRF and origin refusals keep their code, and a 403 without
 // one did not come from the managed server's own checks.
-async function refusal(res) {
-  const code = await res.json().then(body => typeof body?.error === 'string' ? body.error : '', () => '')
-  return ['repo-forbidden', 'forbidden'].includes(code) ? 'choose a repository and directory within your team access' : `HTTP 403${code ? `: ${code}` : ''}`
-}
+const refusal = (status, code) =>
+  ['repo-forbidden', 'forbidden'].includes(code) ? 'choose a repository and directory within your team access' : withCode(status, code)
 
 async function deleteItem(collection, id, csrfToken) {
-  const headers = csrfToken ? { 'x-csrf-token': csrfToken } : {}
-  const res = await managedFetch(`/api/admin/${collection}/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin', headers })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await checked(await send(`/api/admin/${collection}/${encodeURIComponent(id)}`, { method: 'DELETE', csrfToken }))
 }
 
 // An upload's raw bytes, its display name in `x-<kind>-filename`; repository,
@@ -88,11 +94,9 @@ export async function selectRepository(repoId, selected, csrfToken) {
 // `required` reviews per version; `since`, the commit whose lockfiles' versions
 // need none (or null); `lockfiles` kept as they are where none are given.
 export async function setRepositoryDependencyReview(repoId, { enabled, required, since, lockfiles }, csrfToken) {
-  const res = await postJson('/api/admin/repositories/dependency-review', csrfToken, { repoId, enabled, required, since, ...lockfiles ? { lockfiles } : {} })
-  if (!res.ok) {
-    throw new Error(res.status === 400 ? 'Enter 1 to 10 required reviews, the commit as its full 40-character id, and at most 100 lockfiles by their paths in the repository; a stasis.config.json only among those reviewed alone.'
-      : `HTTP ${res.status}`)
-  }
+  const res = await post('/api/admin/repositories/dependency-review', csrfToken, { repoId, enabled, required, since, ...lockfiles ? { lockfiles } : {} }, {
+    400: 'Enter 1 to 10 required reviews, the commit as its full 40-character id, and at most 100 lockfiles by their paths in the repository; a stasis.config.json only among those reviewed alone.',
+  })
   return (await res.json()).dependencyReview
 }
 
@@ -104,15 +108,9 @@ export async function fetchRepositoryLockfiles(repoId, signal) {
     configs: Array.isArray(body?.configs) ? body.configs.filter(path => typeof path === 'string') : [] }
 }
 
-// Errors carry the server's `code` and `status` so the Schedules tab can explain them.
-async function scheduleRequest(path, { method = 'GET', body, csrfToken, signal } = {}) {
-  const headers = { accept: 'application/json' }
-  if (body !== undefined) headers['content-type'] = 'application/json'
-  if (csrfToken) headers['x-csrf-token'] = csrfToken
-  const res = await managedFetch(path, { method, credentials: 'same-origin', headers, ...signal ? { signal } : {}, ...body === undefined ? {} : { body: JSON.stringify(body) } })
-  const answer = await res.json().catch(() => null)
-  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}${typeof answer?.error === 'string' ? `: ${answer.error}` : ''}`), { status: res.status, code: typeof answer?.error === 'string' ? answer.error : null })
-  return answer
+// The Schedules tab explains the errors by their `code` and `status`.
+async function scheduleRequest(path, options) {
+  return (await checked(await send(path, options), { failed: withCode })).json().catch(() => null)
 }
 
 export async function fetchScanSchedules(signal) {
@@ -140,11 +138,11 @@ const PUBLIC_REPOSITORY_ERRORS = {
   403: 'You do not have permission to add arbitrary public repositories.',
   404: 'No public repository was found at that address.',
   409: 'Choose a public, non-archived repository.',
+  failed: status => `GitHub lookup failed (HTTP ${status}). Try again.`,
 }
 
 export async function addPublicRepository(repository, csrfToken) {
-  const res = await postJson('/api/admin/repositories/add-public', csrfToken, { repository }, { token: true })
-  if (!res.ok) throw new Error(PUBLIC_REPOSITORY_ERRORS[res.status] ?? `GitHub lookup failed (HTTP ${res.status}). Try again.`)
+  await checked(await send('/api/admin/repositories/add-public', { method: 'POST', csrfToken, token: true, body: { repository } }), PUBLIC_REPOSITORY_ERRORS)
 }
 
 export async function fetchRepositoryImpact(repoId, signal) {
@@ -163,7 +161,7 @@ const CONNECT_APP_ERRORS = {
 }
 
 export async function connectRepositoryApp(repoId, csrfToken) {
-  const res = await postJson('/api/admin/repositories/connect-app', csrfToken, { repoId }, { token: true })
+  const res = await send('/api/admin/repositories/connect-app', { method: 'POST', csrfToken, token: true, body: { repoId } })
   const data = await res.json()
   if (!res.ok) throw new Error(CONNECT_APP_ERRORS[data.error] ?? `Could not connect the GitHub App (HTTP ${res.status}). Try again.`)
   if (data.connected === true) return data
@@ -204,7 +202,7 @@ const CREATE_BUNDLE_ERRORS = {
 }
 
 export async function createBundle(input, csrfToken, signal) {
-  const res = await postJson('/api/admin/bundles/create', csrfToken, input, { signal, token: true })
+  const res = await send('/api/admin/bundles/create', { method: 'POST', csrfToken, token: true, body: input, signal })
   const data = await res.json()
   if (!res.ok) {
     throw new Error(CREATE_BUNDLE_ERRORS[data.error] ?? (res.status === 401 ? 'Sign in again to create a bundle.'
@@ -235,21 +233,16 @@ export async function uploadReport(file, csrfToken) {
   return results.at(-1)
 }
 
+const UPLOAD_REPORT_ERRORS = {
+  403: refusal,
+  413: 'too large',
+  'storage-encryption-required': 'Link reports require managed storage encryption. Configure MANAGED_STORAGE_ENCRYPTION_KEY.',
+  'invalid-report': (_status, _code, { reason }) => typeof reason === 'string' && reason ? `This file is not a report: ${reason}` : 'This file is not a recognized report.',
+  'repo-not-connected': (status, _code, { repo }) => `HTTP ${status}${typeof repo === 'string' ? `: ${repo} is not connected` : ''}`,
+}
+
 async function uploadSingleReport(file, csrfToken) {
-  const res = await uploadFile('report', file, csrfToken, file.type || 'application/json')
-  if (!res.ok) {
-    if (res.status === 413) throw new Error('too large')
-    if (res.status === 403) throw new Error(await refusal(res))
-    const body = await res.json().catch(() => null)
-    if (body?.error === 'storage-encryption-required') throw new Error('Link reports require managed storage encryption. Configure MANAGED_STORAGE_ENCRYPTION_KEY.')
-    if (body?.error === 'invalid-report') {
-      throw new Error(typeof body.reason === 'string' && body.reason
-        ? `This file is not a report: ${body.reason}` : 'This file is not a recognized report.')
-    }
-    const detail = body?.error === 'repo-not-connected' && typeof body.repo === 'string' ? `: ${body.repo} is not connected` : ''
-    throw new Error(`HTTP ${res.status}${detail}`)
-  }
-  return res.json()
+  return (await checked(await uploadFile('report', file, csrfToken, file.type || 'application/json'), UPLOAD_REPORT_ERRORS)).json()
 }
 
 export async function setReportVisible(id, visible, csrfToken) {
@@ -260,25 +253,19 @@ export async function setReportVisible(id, visible, csrfToken) {
 // the outcome its view works out. Only a report the server offers it for
 // (`confirmedOffered`) can be switched on.
 export async function setReportOpening(id, confirmedDefault, csrfToken) {
-  const res = await postJson('/api/admin/reports/set-opening', csrfToken, { reportId: id, confirmedDefault })
-  if (!res.ok) throw new Error(res.status === 409 ? 'this report already opens as an App view, or has no Confirmed findings' : `HTTP ${res.status}`)
+  await post('/api/admin/reports/set-opening', csrfToken, { reportId: id, confirmedDefault },
+    { 409: 'this report already opens as an App view, or has no Confirmed findings' })
 }
 
 export async function setReportRepo(id, repoId, directory, csrfToken) {
-  const res = await postJson('/api/admin/reports/set-repo', csrfToken, { reportId: id, repoId, directory })
-  if (!res.ok) {
-    if (res.status === 409) throw new Error('this report already defines its repository')
-    if (res.status === 403) throw new Error(await refusal(res))
-    throw new Error(res.status === 400 ? 'invalid repository or directory' : `HTTP ${res.status}`)
-  }
-  return res.json()
+  return (await post('/api/admin/reports/set-repo', csrfToken, { reportId: id, repoId, directory },
+    { 400: 'invalid repository or directory', 403: refusal, 409: 'this report already defines its repository' })).json()
 }
 
 // A live suggestion for the location editor; only Save assigns a location.
 export async function fetchReportLocation(id, signal) {
-  const res = await managedFetch(`/api/admin/reports/${encodeURIComponent(id)}/location`, { signal, credentials: 'same-origin' })
-  if (!res.ok) throw new Error(`Report location suggestion request failed (${res.status})`)
-  return (await res.json())?.location ?? null
+  const errors = { failed: status => `Report location suggestion request failed (${status})` }
+  return (await readJson(`/api/admin/reports/${encodeURIComponent(id)}/location`, signal, errors))?.location ?? null
 }
 
 export function deleteReport(id, csrfToken) {
@@ -292,9 +279,7 @@ export function fetchBundles(signal) {
 // The server content-addresses it (sha512), so identical bytes dedupe, and
 // links any reports that declared its integrity.
 export async function uploadBundle(file, csrfToken) {
-  const res = await uploadFile('bundle', file, csrfToken, 'application/octet-stream')
-  if (!res.ok) throw new Error(res.status === 413 ? 'too large' : res.status === 403 ? await refusal(res) : `HTTP ${res.status}`)
-  return res.json()
+  return (await checked(await uploadFile('bundle', file, csrfToken, 'application/octet-stream'), { 403: refusal, 413: 'too large' })).json()
 }
 
 // The reports that name a bundle, asked before deleting it: those the caller
@@ -316,8 +301,7 @@ export async function setBundleVisible(id, visible, csrfToken) {
 
 // A stored bundle's repository and directory, or detached (null).
 export async function setBundleRepo(id, repoId, directory, csrfToken) {
-  const res = await postJson('/api/admin/bundles/set-repo', csrfToken, { bundleId: id, repoId, directory })
-  if (!res.ok) throw new Error(res.status === 403 ? await refusal(res) : res.status === 400 ? 'invalid repository or directory' : `HTTP ${res.status}`)
+  await post('/api/admin/bundles/set-repo', csrfToken, { bundleId: id, repoId, directory }, { 400: 'invalid repository or directory', 403: refusal })
 }
 
 export function fetchTeams(signal) {
@@ -331,8 +315,7 @@ const TEAM_ERRORS = {
 }
 
 export async function postTeam(path, csrfToken, body) {
-  const res = await postJson(`/api/admin/teams${path}`, csrfToken, body)
-  if (!res.ok) throw new Error(TEAM_ERRORS[await res.json().then(answer => answer?.error, () => null)] ?? `HTTP ${res.status}`)
+  await post(`/api/admin/teams${path}`, csrfToken, body, TEAM_ERRORS)
 }
 
 // What a team may show as its icon: the GitHub organizations owning its
