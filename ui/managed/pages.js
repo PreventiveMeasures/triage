@@ -105,7 +105,7 @@ const HOME_WORKSPACE = [
 ]
 
 function homePage([view, title, description, icon]) {
-  return html`<button type="button" class=${`page page-${icon}`} @click=${() => openAdminPage(view)}>
+  return html`<button type="button" class=${`page panel page-${icon}`} @click=${() => openAdminPage(view)}>
     <span class="page-top"><span class="page-icon" aria-hidden="true">${adminIcon(icon)}</span><strong class="page-title">${title}</strong><span class="arrow" aria-hidden="true">${adminIcon('arrow')}</span></span>
     <span class="page-copy"><span>${description}</span></span>
   </button>`
@@ -228,7 +228,7 @@ class ManagedAdminHistory extends ManagedPage {
         <button type="button" class="btn" ?disabled=${this._loading} @click=${() => this._load(page)}>Refresh</button>
       </div>
       ${this._error ? html`<p class="msg error" role="alert">Couldn’t load history: ${this._error} <button type="button" class="btn" @click=${() => this._load()}>Retry</button></p>` : nothing}
-      ${this._list(this._history, 'Loading history…', () => history.length === 0 ? html`<div class="history"><p class="empty">${this._query.trim() || this._filter !== 'all' || this._repo || this._actor ? 'No activity matches your filters.' : 'No history available yet.'}</p></div>` : html`<div class="history" aria-label="Workspace history"><div class="history-head" aria-hidden="true"><span>Type</span><span>Activity</span><span>Repository / report / finding</span><span>Time</span></div>${history.map((entry) => this._row(entry))}</div>`)}
+      ${this._list(this._history, 'Loading history…', () => history.length === 0 ? html`<div class="history panel"><p class="empty">${this._query.trim() || this._filter !== 'all' || this._repo || this._actor ? 'No activity matches your filters.' : 'No history available yet.'}</p></div>` : html`<div class="history panel rows" aria-label="Workspace history"><div class="history-head" aria-hidden="true"><span>Type</span><span>Activity</span><span>Repository / report / finding</span><span>Time</span></div>${history.map((entry) => this._row(entry))}</div>`)}
       ${this._total > 100 ? html`<nav class="pagination" aria-label="History pages"><span role="status">${start + 1}–${Math.min(start + 100, this._total)} of ${this._total} entries</span><button type="button" class="btn" ?disabled=${this._loading || page === 1} @click=${() => this._changePage(page - 1)}>Previous</button><span>Page ${page} of ${Math.ceil(this._total / 100)}</span><button type="button" class="btn" ?disabled=${this._loading || start + 100 >= this._total} @click=${() => this._changePage(page + 1)}>Next</button></nav>` : nothing}
     </div>`
   }
@@ -319,9 +319,9 @@ class ManagedAdminUsers extends ManagedPage {
   _directory(users) {
     if (this._users.length === 0) return html`<p class="msg">No users yet.</p>`
     if (users.length === 0) return emptyState('No matching users', 'Try another name, username, or team.')
-    return html`<div class="directory">
-      <div class="list-head" aria-hidden="true"><span>Account</span><span>Team access</span><span>Last seen</span><span>Last activity</span><span>Role</span><span></span></div>
-      <ul class="users">${users.map((u) => this._row(u))}</ul>
+    return html`<div class="directory panel">
+      <div class="list-head panel-head" aria-hidden="true"><span>Account</span><span>Team access</span><span>Last seen</span><span>Last activity</span><span>Role</span><span></span></div>
+      <ul class="users rows">${users.map((u) => this._row(u))}</ul>
     </div>${this._users.some((u) => u.id === this._me) ? html`<p class="self-note ui-hint">Your own role can only be changed by another admin.</p>` : nothing}`
   }
 
@@ -543,15 +543,15 @@ class ManagedAdminRepos extends ManagedPage {
     const scope = this._scope
     return html`
       ${this._data.tokenMissing && !this._showAll && scope !== 'connected' ? html`<p class="msg">Log out and back in to refresh your GitHub membership access.</p>` : nothing}
-      <div class="repository-browser">
+      <div class="repository-browser panel">
         ${choices.showFacets ? html`<nav class="organization-list" aria-label="Filter by organization">
           <button type="button" class="organization" aria-pressed=${choices.activeFacet == null} @click=${() => { this._organization = null }}><span class="organization-name">All organizations</span><span class="organization-count">${choices.total}</span></button>
           ${choices.facets.map(org => html`<button type="button" class="organization" aria-pressed=${choices.activeFacet === org.value} @click=${() => { this._organization = org.value }}><span class="organization-name" data-tooltip-truncated data-tooltip=${org.name}>${org.name}</span><span class="organization-count">${org.count}</span></button>`)}
         </nav>` : nothing}
-        <div class="repo-results">
+        <div class="repo-results rows">
           ${choices.sections.map(section => html`<section class="repo-group" aria-label=${section.label ?? 'Repositories'}>
             ${section.label ? html`<h2 class="owner-head"><span class="owner-icon" aria-hidden="true">${section.label[0] ?? '?'}</span>${section.label}</h2>` : nothing}
-            <ul class="repos">${section.options.map(option => this._row(option.repo, section.organization ? option.name : option.label))}</ul>
+            <ul class="rows">${section.options.map(option => this._row(option.repo, section.organization ? option.name : option.label))}</ul>
           </section>`)}
           ${choices.count ? nothing : emptyState(choices.total ? 'No matching repositories' : scope === 'connected' ? 'No connected repositories yet' : `No ${scope} repositories available`,
             choices.total ? 'Try a different search or organization.' : scope === 'connected' ? 'Add an installed or public repository to get started.' : scope === 'installed' ? this._showAll ? 'Install the GitHub App, then refresh this list.' : 'No installed repositories match your GitHub access. Turn on Show all to browse every installation.' : 'Public repositories associated with your GitHub account will appear here.')}
@@ -567,7 +567,7 @@ class ManagedAdminRepos extends ManagedPage {
   }
 
   _publicRepositoryForm() {
-    return html`<form class="public-repository-form" aria-label="Add a public repository" @submit=${event => { event.preventDefault(); void this._addPublicRepository() }}>
+    return html`<form class="public-repository-form panel" aria-label="Add a public repository" @submit=${event => { event.preventDefault(); void this._addPublicRepository() }}>
       <label class="confirm-field" for="public-repository"><span>Public GitHub repository</span>
         <input id="public-repository" class="confirm-name" type="text" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off" required .value=${this._publicRepository} ?disabled=${this._addingPublic} @input=${event => { this._publicRepository = event.target.value }}>
       </label>
@@ -675,8 +675,8 @@ class ManagedAdminRepos extends ManagedPage {
       <p class="intro ui-hint">Repository settings and stored data.</p>
       ${errorMessage(this._actionError)}
       <div class="manage-list repository-detail">
-        <section class="section" aria-label="Repository connection">
-          <h2>Connection</h2>
+        <section class="section panel" aria-label="Repository connection">
+          <h2 class="panel-head">Connection</h2>
           <div class="settings-row"><div class="settings-copy"><strong>${this._accessLabel(repo)}</strong><p>${active ? 'Active for new scans and uploads.' : 'Deactivated. Stored reports and bundles are retained.'}</p></div>
             <span class=${`status-line ${active ? '' : 'inactive'}`}>${active ? 'Active' : 'Deactivated'}</span>
             ${repo.installed ? nothing : html`<button type="button" class="btn connect-app" aria-label=${`Connect GitHub App to ${repo.fullName}`} ?disabled=${this._busy != null} @click=${() => { void this._connectApp(repo) }}>${this._connectingApp && this._busy === repo.id ? 'Connecting…' : 'Connect GitHub App'}</button>`}
@@ -698,8 +698,8 @@ class ManagedAdminRepos extends ManagedPage {
             </section>`)}
           </div>
         </section>
-        <section class="section" aria-label="Permanent repository removal">
-          <h2>Permanent removal</h2>
+        <section class="section panel" aria-label="Permanent repository removal">
+          <h2 class="panel-head">Permanent removal</h2>
           <div class="settings-row"><div class="settings-copy"><strong>Delete repository and stored data</strong><p>Deactivation is reversible. Permanent removal deletes this repository’s attached reports and bundles; it cannot be undone.</p></div>
             <button type="button" class="btn danger" ?disabled=${this._busy != null || this._impactLoading || !this._impactFresh || this._impact == null} @click=${() => this._resetRemoval(true)}>Remove permanently</button>
           </div>
@@ -720,8 +720,8 @@ class ManagedAdminRepos extends ManagedPage {
     const changed = draft.required !== String(saved.required) || (!registered && draft.since.trim() !== (saved.since ?? ''))
       || JSON.stringify(draft.scope) !== JSON.stringify(savedScope)
     const busy = this._busy != null
-    return html`<section class="section" aria-label="Dependency review">
-      <div class="section-head"><h2>Dependency review</h2>
+    return html`<section class="section panel" aria-label="Dependency review">
+      <div class="section-head panel-head"><h2>Dependency review</h2>
         <mode-switch label=${saved.enabled ? 'On' : 'Off'} accessible-label="Review dependencies" .checked=${saved.enabled} .disabled=${busy}
           @click=${() => { if (!busy) void this._saveDependencyReview(repo, this._reviewSetting(!saved.enabled, saved.required, saved.since)) }}></mode-switch>
       </div>
@@ -1092,7 +1092,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
   _count(_filtered, count) { return html`<span class="result-count" role="status">${this._data == null ? '… reports' : count}</span>` }
 
   _items(reports) {
-    return html`<div class="report-list"><div class="report-list-head" aria-hidden="true"><span class="report-heading">Report</span><span>Repository</span><span>Uploaded by</span><span>Date</span><span class="size-heading">Size</span><span>Visibility</span><span class="actions-heading">Actions</span></div><ul class="reports">${reports.map(report => this._row(report))}</ul></div>`
+    return html`<div class="report-list panel"><div class="report-list-head panel-head" aria-hidden="true"><span class="report-heading">Report</span><span>Repository</span><span>Uploaded by</span><span>Date</span><span class="size-heading">Size</span><span>Visibility</span><span class="actions-heading">Actions</span></div><ul class="reports rows">${reports.map(report => this._row(report))}</ul></div>`
   }
 
   _row(report) {
@@ -1275,7 +1275,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   // By repository, the unattached first.
   _items(bundles) {
     const groups = [...Map.groupBy(bundles, (bundle) => bundle.repoFullName || 'Unattached')].toSorted(([a], [b]) => a === 'Unattached' ? -1 : b === 'Unattached' ? 1 : a.localeCompare(b))
-    return html`<div class="bundle-groups">${groups.map(([name, items]) => html`<section class="bundle-group"><div class="bundle-group-head"><strong>${name}</strong><span>${items.length} ${items.length === 1 ? 'bundle' : 'bundles'}</span></div><ul class="bundles">${items.map((b) => this._row(b))}</ul></section>`)}</div>`
+    return html`<div class="bundle-groups">${groups.map(([name, items]) => html`<section class="bundle-group panel"><div class="bundle-group-head panel-head"><strong>${name}</strong><span>${items.length} ${items.length === 1 ? 'bundle' : 'bundles'}</span></div><ul class="bundles rows">${items.map((b) => this._row(b))}</ul></section>`)}</div>`
   }
 
   _row(b) {
@@ -1471,8 +1471,8 @@ class ManagedAdminTeams extends ManagedPage {
   }
 
   _team(team) {
-    return html`<section class="team" aria-label=${team.name}>
-      <div class="team-head">
+    return html`<section class="team panel" aria-label=${team.name}>
+      <div class="team-head panel-head">
         <button type="button" class="team-icon" aria-label=${`Change icon of ${team.name}`} title="Change icon"
           aria-expanded=${String(this._iconPicker?.teamId === team.id)} @click=${() => void this._toggleIconPicker(team)}>${teamIcon(team, TEAM_GLYPH)}</button>
         ${this._renamingId === team.id
@@ -1495,7 +1495,7 @@ class ManagedAdminTeams extends ManagedPage {
       ${[['Repositories', team.repos, 'No repositories linked.', r => this._repoRow(team, r), this._addRepoRow(team)],
         ['Members', team.members, 'No members.', m => this._memberRow(team, m), this._addMemberRow(team)]].map(([title, items, none, row, add]) => html`<div class="sub">
         <h3 class="sub-title">${title} <span class="count">${items.length}</span></h3>
-        ${items.length === 0 ? html`<p class="muted ui-hint">${none}</p>` : html`<ul class="links">${items.map(row)}</ul>`}
+        ${items.length === 0 ? html`<p class="muted ui-hint">${none}</p>` : html`<ul class="links rows">${items.map(row)}</ul>`}
         ${add}
       </div>
       `)}${this._npmScopes(team)}

@@ -26,10 +26,8 @@
   flex-direction: column;
   gap: .85rem;
   padding: 1.35rem;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 12px);
   color: var(--text);
-  background: var(--panel);
   text-align: left;
 }
 .page:hover {

@@ -522,7 +522,7 @@ function rank(row) {
   return row.risk ? 2 : 1
 }
 
-const tabList = (name, tabs, current, choose) => html`<div class="risk-tabs" role="tablist" aria-label=${name}>${tabs.map(([tab, label]) => html`<button type="button" role="tab"
+const tabList = (name, tabs, current, choose) => html`<div class="risk-tabs segmented" role="tablist" aria-label=${name}>${tabs.map(([tab, label]) => html`<button type="button" role="tab"
   aria-selected=${current === tab} @click=${() => choose(tab)}>${label}</button>`)}</div>`
 // The files read's tabs, in their order: Stasis's where a scan told of
 // stasis.config.json files, and Workflows' where of workflows.
@@ -1438,7 +1438,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // Buttons of `kinds` ({ kind: label }), each counted, `value` pressed.
   _kindToggle(name, kinds, counts, value, choose) {
-    return html`<div class="risk-scope" role="group" aria-label=${name}>${Object.entries(kinds).map(([kind, label]) => html`<button type="button"
+    return html`<div class="risk-scope segmented" role="group" aria-label=${name}>${Object.entries(kinds).map(([kind, label]) => html`<button type="button"
       aria-pressed=${value === kind} @click=${() => choose(kind)}>${label}<span class="n">${formatCount.format(counts[kind])}</span></button>`)}</div>`
   }
 
@@ -1497,7 +1497,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const running = this._state === 'running'
     const loading = this._choices ? '' : 'Loading…'
     return html`<div class="risk-scope-bar">
-      <div class="risk-scope" role="group" aria-label="What to scan">${SCOPES.map(([scope, label]) => html`<button type="button"
+      <div class="risk-scope segmented" role="group" aria-label="What to scan">${SCOPES.map(([scope, label]) => html`<button type="button"
         aria-pressed=${this._scope === scope} ?disabled=${running} @click=${() => this._pick(scope)}>${label}</button>`)}</div>
       ${this._scope === 'team' ? this._teamPicker(running, loading) : nothing}
       ${this._scope === 'repo' ? html`<repository-selector label="Which repository" placeholder=${loading || 'Choose a repository…'} ?disabled=${running || !this._choices}
@@ -1515,7 +1515,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const repositories = team => new Set((team.repos ?? []).map(repo => repo.repoId)).size
     const teams = this._shownTeams().toSorted((a, b) => repositories(b) - repositories(a))
     if (teams.length > 0 && teams.length <= TEAM_BUTTONS) {
-      return html`<div class="risk-scope" role="group" aria-label="Which team">${teams.map(team => html`<button type="button"
+      return html`<div class="risk-scope segmented" role="group" aria-label="Which team">${teams.map(team => html`<button type="button"
         aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${team.name}</button>`)}</div>`
     }
     return html`<select aria-label="Which team" ?disabled=${running} @change=${event => this._pick('team', event.target.value)}>

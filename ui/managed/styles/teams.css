@@ -1,21 +1,3 @@
-.avatar {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
-  overflow: hidden;
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-  font-size: .8rem;
-  font-weight: 600;
-  user-select: none;
-}
 .create-team {
   display: flex;
   flex-wrap: wrap;
@@ -40,10 +22,8 @@
   height: 1.8rem;
 }
 .team {
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
   margin-bottom: .85rem;
-  background: var(--panel);
   overflow: hidden;
 }
 .team-head {
@@ -52,8 +32,6 @@
   gap: .5rem;
   min-height: 2.75rem;
   padding: .4rem .85rem;
-  border-bottom: 1px solid var(--border);
-  background: rgb(from var(--text) r g b / .025);
 }
 /* The team's icon, which opens its icon picker. */
 .team-icon {
@@ -161,9 +139,7 @@
   padding: 0 .3rem;
 }
 .links {
-  list-style: none;
-  margin: 0 0 .5rem;
-  padding: 0;
+  margin-bottom: .5rem;
 }
 /* Repository and member rows read as list items: no I-beam over the
    names (still selectable, to copy one). */
@@ -174,9 +150,6 @@
   min-height: 2.25rem;
   padding: .25rem 0;
   cursor: default;
-}
-.links li + li {
-  border-top: 1px solid var(--border);
 }
 .repo-icon {
   flex: 0 0 auto;
@@ -218,7 +191,13 @@
 .member .avatar {
   width: 1.6rem;
   height: 1.6rem;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
   font-size: .75rem;
+  user-select: none;
 }
 .perms {
   display: flex;
@@ -276,9 +255,6 @@
   align-items: center;
   gap: .35rem;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .npm-scope {
   display: inline-flex;

@@ -107,7 +107,7 @@ export class FileDrop {
 
 export function loadingRows(label) {
   return html`<div class="loading-rows" role="status"><span class="sr-only">${label}</span>
-    <div aria-hidden="true">${[0, 1, 2, 3].map(() => html`<div class="loading-row"><span></span><span></span></div>`)}</div>
+    <div class="rows" aria-hidden="true">${[0, 1, 2, 3].map(() => html`<div class="loading-row"><span></span><span></span></div>`)}</div>
   </div>`
 }
 

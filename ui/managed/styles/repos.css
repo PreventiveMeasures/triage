@@ -28,9 +28,7 @@
 .public-repository-form {
   padding: 1rem;
   margin: -1rem 0 1.5rem;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
-  background: var(--panel);
 }
 .public-repository-form .confirm-field {
   margin: 0;
@@ -95,9 +93,7 @@
 .repository-browser {
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
-  background: var(--panel);
 }
 .organization-list {
   flex: 0 0 12rem;
@@ -147,9 +143,6 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.repo-group + .repo-group {
-  border-top: 1px solid var(--border);
-}
 .owner-head {
   position: sticky;
   top: 0;
@@ -174,14 +167,6 @@
   background: var(--surface);
   text-transform: uppercase;
   font-size: .75rem;
-}
-.repos {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.repos li + li {
-  border-top: 1px solid var(--border);
 }
 button.repo-row {
   border: 0;
@@ -333,16 +318,12 @@ button.repo-row:focus-visible {
 }
 .section {
   margin-top: 1.75rem;
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 10px);
   overflow: hidden;
-  background: var(--panel);
 }
 .section h2 {
   margin: 0;
   padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-  background: rgb(from var(--text) r g b / .025);
   font-size: .85rem;
   font-weight: 600;
 }
@@ -353,10 +334,8 @@ button.repo-row:focus-visible {
   justify-content: space-between;
   gap: 1rem;
   padding: .6rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-  background: rgb(from var(--text) r g b / .025);
   &:last-child { border-bottom: 0; }
-  & h2 { padding: 0; border: 0; background: none; }
+  & h2 { padding: 0; }
 }
 .settings-row {
   display: flex;
@@ -421,12 +400,10 @@ button.repo-row:focus-visible {
   flex-direction: column;
   gap: .25rem;
   max-height: 16rem;
-  margin: 0;
   padding: .5rem .75rem;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 6px);
-  list-style: none;
   & label { flex-direction: row; align-items: baseline; gap: .5rem; color: var(--text); }
   & code { font-size: .78rem; overflow-wrap: anywhere; }
   & span { color: var(--muted); font-size: .72rem; }
@@ -520,8 +497,8 @@ button.repo-row:focus-visible {
 .dialog-data ul {
   max-height: 9rem;
   overflow: auto;
-  margin: 0;
   padding-left: 1rem;
+  list-style: disc;
   color: var(--muted);
   font-size: .75rem;
 }

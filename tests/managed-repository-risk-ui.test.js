@@ -576,7 +576,7 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
   const page = new (customElements.get('managed-admin-repo-risk'))()
   // With a hidden one besides, never offered nor counted.
   const teams = count => [...Array.from({ length: count }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: false })), { id: 'h', name: 'Hidden', hidden: true }]
-  const picker = () => templateText(page.render()).match(/<div class="risk-scope" role="group" aria-label="Which team">.*?<\/div>|<select aria-label="Which team".*?<\/select>/su)?.[0]
+  const picker = () => templateText(page.render()).match(/<div class="risk-scope segmented" role="group" aria-label="Which team">.*?<\/div>|<select aria-label="Which team".*?<\/select>/su)?.[0]
   page._choose('team', 't2')
   assert.match(picker(), /^<select/u, 'a list while the teams load')
   page._choices = { teams: teams(5), repos: [] }
@@ -624,7 +624,7 @@ test('packages are shown all in one list, or those production takes, or those on
   ]) page._apply(line)
   const names = () => page._rows().map(row => row.name)
   assert.deepEqual(names(), ['crossenv', 'eslint', 'left-pad'], 'all, by their risk alone')
-  assert.match(templateText(page.render()), /aria-label=Which packages>[^]*?aria-pressed=true[^]*?>All<span class="n">3<\/span>[^]*?>Prod<span class="n">2<\/span>[^]*?>Dev<span class="n">2<\/span><\/button><\/div>\s*<div class="risk-scope" role="group" aria-label=Show packages>/u,
+  assert.match(templateText(page.render()), /aria-label=Which packages>[^]*?aria-pressed=true[^]*?>All<span class="n">3<\/span>[^]*?>Prod<span class="n">2<\/span>[^]*?>Dev<span class="n">2<\/span><\/button><\/div>\s*<div class="risk-scope segmented" role="group" aria-label=Show packages>/u,
     'beside the filter, each saying how many in a balloon')
   page._kind = 'production'
   assert.deepEqual(names(), ['crossenv', 'left-pad'])
