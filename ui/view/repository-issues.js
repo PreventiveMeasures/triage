@@ -6,8 +6,8 @@ import { StateElement } from '@rray/frontend/state-element'
 import { classMap } from 'lit/directives/class-map.js'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryIssues } from './client-managed.js'
-import { compactTime } from './repository-history.js'
-import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, issueState } from './repository-tiles.js'
+import { timeAgo } from './repository-history.js'
+import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, changedLines, issueState } from './repository-tiles.js'
 import { addedVersions, pullDependencies, readsDependencies, reviewFailures, reviewOf, subscribePullDependencies, unreviewedVersions } from './pull-dependencies.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { githubUser, githubUserName } from './github-users.js'
@@ -15,8 +15,6 @@ import { reviewLine } from './pull-reviews.js'
 import { groupAt, groupOf, knowItems, knownItem, knownItems, readAtOf } from './repository-items.js'
 import { filtered, modeButtons, moreButton, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
 import { grouped } from './count.js'
-
-export { issueState }
 
 const MAX_LABELS = 8
 // The new package versions a tile's tooltip names, those past them counted.
@@ -247,7 +245,6 @@ class RepositoryIssues extends Shown {
   renderTile(item, stateClass, stateName) {
     const pulls = this.kind === 'pulls'
     const dependencies = pulls && item.state === 'open' && readsDependencies(item) ? pullDependencies(this.repository.repoId, item.number, true, { listed: true }) : null
-    const time = item.updatedAt == null ? null : new Date(item.updatedAt)
     const checks = pulls && item.checks ? CHECKS[item.checks] : null
     const review = pulls && item.state === 'open' && item.review ? REVIEWS[item.review] : null
     const comments = item.comments > 0 ? `${grouped(item.comments)} comment${item.comments === 1 ? '' : 's'}` : null
@@ -262,11 +259,11 @@ class RepositoryIssues extends Shown {
         <span class="issue-meta">
           <span class="issue-number">#${item.number}</span>
           <span class="issue-author">${githubUser(item.author, item.author ?? 'ghost')}</span>
-          ${time ? html`<time datetime=${time.toISOString()}>${compactTime(item.updatedAt)}</time>` : nothing}
+          ${timeAgo(item.updatedAt)}
         </span>
         ${item.labels.length > 0 || item.moreLabels > 0 ? html`<span class="issue-labels">${labelChips(item)}</span>` : nothing}
         ${pulls && item.head ? html`<span class="issue-branch"><code>${item.head}</code>${item.base ? html`<span aria-hidden="true">→</span><code>${item.base}</code>` : nothing}
-          <span class="issue-diff"><span class="is-added">+${grouped(item.additions)}</span> <span class="is-deleted">−${grouped(item.deletions)}</span></span></span>` : nothing}
+          <span class="issue-diff">${changedLines(item)}</span></span>` : nothing}
         ${pulls && item.state === 'open' ? reviewLine(item.reviews) : nothing}
         ${dependencies ? dependencyLine(dependencies) : nothing}
       </span>`

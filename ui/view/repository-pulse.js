@@ -4,7 +4,7 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryPulse, fetchRepositoryPulseItems } from './client-managed.js'
-import { compactTime } from './repository-history.js'
+import { timeAgo } from './repository-history.js'
 import { STATE_ICONS, icon, issueState } from './repository-tiles.js'
 import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeeks, watchActivitySubtabs } from './repository-activity.js'
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
@@ -766,7 +766,7 @@ class RepositoryPulse extends Shown {
         href=${repo ? `https://github.com/${repo}/commit/${item.sha}` : nothing} target="_blank" rel="noopener noreferrer"><span class="issue-state" role="img"
         aria-label=${item.kind ? DIRECT_KINDS[item.kind] : 'Commit'}>${COMMIT_ICON}</span>
         <span class="pulse-item-title">${item.subject || '(no message)'}</span>
-        <span class="pulse-item-meta"><span>${item.sha.slice(0, 7)}</span><span>${contributor(item)}</span><time datetime=${new Date(item.at).toISOString()}>${compactTime(item.at)}</time></span>
+        <span class="pulse-item-meta"><span>${item.sha.slice(0, 7)}</span><span>${contributor(item)}</span>${timeAgo(item.at)}</span>
       </a></li>`)}</ol>`}
       ${moreToggle(direct.items.length - DIRECT_SHOWN, this._allDirect, () => { this._allDirect = !this._allDirect })}
       ${unlisted > 0 ? html`<p class="pulse-note">${direct.items.length > 0 ? plural(unlisted, 'older commit', 'older commits') : plural(unlisted, 'commit')} not listed.</p>`
@@ -812,8 +812,7 @@ class RepositoryPulse extends Shown {
           target="_blank" rel="noopener noreferrer" @click=${event => this.openItem(event, items, item)}>
           <span class="issue-state" role="img" aria-label=${stateName}>${STATE_ICONS[items][stateClass]}</span>
           <span class="pulse-item-title">${item.title || '(no title)'}</span>
-          <span class="pulse-item-meta"><span>#${item.number}</span>${item.author ? html`<span>${githubUser(item.author)}</span>` : nothing}
-            ${item.at == null ? nothing : html`<time datetime=${new Date(item.at).toISOString()}>${compactTime(item.at)}</time>`}</span>
+          <span class="pulse-item-meta"><span>#${item.number}</span>${item.author ? html`<span>${githubUser(item.author)}</span>` : nothing}${timeAgo(item.at)}</span>
         </a></li>`
       })}</ol>`}
       ${all && listed !== null && count > listed.length ? html`<a class="pulse-all" href=${all} target="_blank" rel="noopener noreferrer">All ${grouped(count)} on GitHub</a>` : nothing}

@@ -5,7 +5,7 @@ import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
-import { grouped } from './count.js'
+import { changedLines } from './repository-tiles.js'
 
 const READ_AT_ONCE = 2
 const ASKED_TOGETHER = 50
@@ -126,8 +126,6 @@ function readOf(asked) {
 export { reviewBase } from '../../common/managed/npm-packages.js'
 
 const fewerToReview = ({ best, additions, deletions }) => !!best && (best.additions !== additions || best.deletions !== deletions)
-const counted = ({ additions, deletions }) =>
-  html`<span class="is-added">+${grouped(additions)}</span> <span class="is-deleted">−${grouped(deletions)}</span>`
 
 // What a delta is of, its defaults filled in; `againstOf` is null for the whole package.
 const deltaOf = ({ name, version, base, baseName, patch }) => ({ name, version, base: base ?? '(empty)', baseName: baseName ?? name, patch: patch ?? null })
@@ -140,8 +138,8 @@ function deltaSection(entry, against) {
   const fewer = entry.status === 'ready' && fewerToReview(entry)
   return html`<div class="compare-tip-head">Lines changed</div>
     <div class="compare-tip-rows"><span class="compare-tip-label">Against</span><span>${against ?? 'none, the whole package'}</span>
-      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${counted(entry.best)}</span>` : nothing}
-      ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${counted(entry)}</span>` : nothing}</div>
+      ${fewer ? html`<span class="compare-tip-label">To review</span><span>${changedLines(entry.best)}</span>` : nothing}
+      ${entry.status === 'ready' ? html`<span class="compare-tip-label">Published</span><span>${changedLines(entry)}</span>` : nothing}</div>
     ${entry.status === 'ready' ? nothing : html`<div class="compare-tip-note">Counting…</div>`}
     ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}`
 }
@@ -234,7 +232,7 @@ class NpmDeltaElement extends LitElement {
     if (entry.status === 'error') return html`<span class="npm-delta is-error" data-tooltip=${tip ? entry.error : nothing} .tooltipContent=${tip}>?</span>`
     const fewer = fewerToReview(entry)
     return html`<span class="npm-delta" data-tooltip=${tip ? `Lines it adds and removes, ${against ? `against ${against}` : 'the whole package'}` : nothing} .tooltipContent=${tip}>${
-      counted(entry.best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${counted(entry)})</span>` : nothing}</span>`
+      changedLines(entry.best ?? entry)}${entry.binary ? html`<span class="npm-delta-binary">, binary</span>` : nothing}${fewer ? html` <span class="npm-delta-published">(${changedLines(entry)})</span>` : nothing}</span>`
   }
 }
 

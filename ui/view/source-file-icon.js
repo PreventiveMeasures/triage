@@ -1,6 +1,6 @@
 import { html, svg } from 'lit'
 import { styleMap } from './style-map.js'
-import { langForPath } from '../../common/code-language.js'
+import { extensionOf, langForPath } from '../../common/code-language.js'
 
 const pythonMark = svg`<path d="M8 1C4.5 1 4 1.5 4 3v1h4v1H3C1.5 5 1 6 1 8s.5 3 2 3h1V9c0-1.5 1-2 2.5-2H10c1.5 0 2-.5 2-2V3c0-1.5-.5-2-4-2Z" fill="#3776ab"/><path d="M8 1C4.5 1 4 1.5 4 3v1h4v1H3C1.5 5 1 6 1 8s.5 3 2 3h1V9c0-1.5 1-2 2.5-2H10c1.5 0 2-.5 2-2V3c0-1.5-.5-2-4-2Z" fill="#ffd43b" transform="rotate(180 8 8)"/><circle cx="6" cy="2.8" r=".65" fill="#fff"/><circle cx="10" cy="13.2" r=".65" fill="#fff"/>`
 
@@ -58,13 +58,7 @@ export function fileIconFormat(details, path) {
   return stasisFormat(details, path) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)
 }
 
-// The extension, lowercased, read from the name alone as langForPath does.
 const nameOf = path => path.slice(path.lastIndexOf('/') + 1)
-const extensionOf = path => {
-  const name = nameOf(path)
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-}
 // Ruby's files told by name alone: Bundler's and rbenv's.
 const RUBY_NAMES = new Set(['gemfile', 'gemfile.lock', '.ruby-version'])
 // Node's native addons and the shared libraries they load.

@@ -10,7 +10,7 @@ import { state } from '#client/index.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { fetchRepositoryCode, fetchRepositoryPull } from './client-managed.js'
 import { plainClick, readingBody } from './activity-reads.js'
-import { grouped, plural } from './count.js'
+import { plural } from './count.js'
 import { renderComparisonHeader, renderComparisonSummary } from './bundle-compare-picker.js'
 import { unifiedDiff } from './bundle-compare-unified.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
@@ -20,7 +20,7 @@ import { managedHistory } from './managed-history.js'
 import { appMarkup } from './markup.js'
 import { navigateToRepositoryCode, repositoryCodeDetails, repositoryCodeEntry, repositoryFullName } from './repository-code.js'
 import { repositoryPullRoute } from './repository-pull-route.js'
-import { STATE_ICONS, issueState } from './repository-tiles.js'
+import { STATE_ICONS, changedLines, issueState } from './repository-tiles.js'
 import { reviewLayout } from './review-layout.js'
 
 const COMMIT = /^[a-f\d]{40}$/iu
@@ -151,7 +151,7 @@ export class RepositoryPull extends LitElement {
       <span class="repository-pull-what"><span class="repository-pull-author">${pull.author ? githubUser(pull.author) : 'Someone'}</span>
         ${pull.state === 'merged' ? 'merged' : 'wants to merge'} ${plural(pull.commits, 'commit')} into ${pull.base ? html`<code>${pull.base}</code>` : 'its base'}
         from ${pull.head ? html`<code>${pull.head}</code>` : 'a deleted branch'}</span>
-      <span class="repository-pull-lines"><span class="is-added">+${grouped(pull.additions)}</span> <span class="is-deleted">−${grouped(pull.deletions)}</span></span>
+      <span class="repository-pull-lines">${changedLines(pull)}</span>
     </div>`
     const commits = html`<a class="repository-pull-link repository-pull-range" href=${`https://github.com/${pull.repo}/compare/${pull.baseCommit}...${pull.headCommit}`}
       target="_blank" rel="noopener noreferrer" data-tooltip=${`${pull.baseCommit} → ${pull.headCommit}`}>${short(pull.baseCommit)}…${short(pull.headCommit)}</a>`

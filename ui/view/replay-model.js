@@ -2,7 +2,8 @@
 // directories a tree from the root, files clustered about theirs, and those
 // who made each commit beaming to the files it changes. Pure but for time.
 
-import { historyOrder } from './history-graph.js'
+import { extensionOf } from '../../common/code-language.js'
+import { historyOrder, insertSorted } from './history-graph.js'
 
 const DAY_MS = 86_400_000
 
@@ -29,15 +30,7 @@ export function playTimes(commits) {
   return times
 }
 
-// A file's kind, as its color tells it: its extension, lowercased; none
-// ('') for a name with no dot past its first character.
-export function extensionOf(path) {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-}
-
-// The `slots` colors of kinds of files, each kind keeping its own once
+// The `slots` colors of kinds of files (their extensions), each keeping its own once
 // given: the most counted not yet colored take those left; the rest, and
 // no extension, are Other's.
 export function assignColors(assigned, counts, slots) {
@@ -81,13 +74,7 @@ function directoryOf(scene, path) {
   if (held) return held
   const parent = directoryOf(scene, dirname(path))
   const made = directory(path, parent)
-  let [low, high] = [0, parent.dirs.length]
-  while (low < high) {
-    const middle = (low + high) >> 1
-    if (parent.dirs[middle].name < made.name) low = middle + 1
-    else high = middle
-  }
-  parent.dirs.splice(low, 0, made)
+  insertSorted(parent.dirs, made, (a, b) => a.name < b.name)
   scene.dirs.set(path, made)
   unsettle(parent)
   scene.layout = true

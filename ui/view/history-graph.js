@@ -4,6 +4,17 @@
 
 const time = commit => commit.committedAt ?? Number.NEGATIVE_INFINITY
 
+// Adds `item` to `list`, after those that go `before` it.
+export function insertSorted(list, item, before) {
+  let [low, high] = [0, list.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (before(list[middle], item)) low = middle + 1
+    else high = middle
+  }
+  list.splice(low, 0, item)
+}
+
 // A parent dated after its child (a clock off) still waits for it.
 export function historyOrder(commits) {
   const index = new Map(commits.map((commit, at) => [commit.sha, at]))
@@ -23,14 +34,7 @@ export function historyOrder(commits) {
       const left = children.get(parent) - 1
       children.set(parent, left)
       if (left > 0) continue
-      const next = commits[index.get(parent)]
-      let high = ready.length, low = 0
-      while (low < high) {
-        const middle = (low + high) >> 1
-        if (before(ready[middle], next) < 0) low = middle + 1
-        else high = middle
-      }
-      ready.splice(low, 0, next)
+      insertSorted(ready, commits[index.get(parent)], (a, b) => before(a, b) < 0)
     }
   }
   return ordered

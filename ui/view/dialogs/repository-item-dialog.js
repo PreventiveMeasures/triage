@@ -9,7 +9,7 @@ import { AppDialog, openAppDialog } from './app-dialog.js'
 import { fetchRepositoryItem } from '../client-managed.js'
 import { flowText } from '../format.js'
 import { renderHighlighted } from '../render-finding.js'
-import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, agentIcon, agentName, branchOnGithub, issueState, sessionOnGithub, sessionRan } from '../repository-tiles.js'
+import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, agentIcon, agentName, branchOnGithub, changedLines, issueState, sessionOnGithub, sessionRan } from '../repository-tiles.js'
 import { UNSUPPORTED_WHY, isPending, pullDependencies, readsDependencies, reviewFailures, reviewOf, subscribePullDependencies, unreviewedVersions } from '../pull-dependencies.js'
 import { reviewBase } from '../npm-delta.js'
 import '../dependency-review-copy.js'
@@ -142,7 +142,7 @@ class RepositoryItemDialog extends AppDialog {
         style=${styleMap(label.color ? { '--label': `#${label.color}` } : {})}>${label.name}</span>`)}${item.moreLabels > 0 ? html`<span class="repo-item-label">+${item.moreLabels}</span>` : nothing}</p>` : nothing}
       ${pulls && item?.head ? html`<p class="repo-item-meta">
         <span><code>${item.head}</code>${item.base ? html` → <code>${item.base}</code>` : nothing}</span>
-        <span><span class="is-added">+${grouped(item.additions)}</span> <span class="is-deleted">−${grouped(item.deletions)}</span></span>
+        <span>${changedLines(item)}</span>
         ${full ? html`<span>${plural(full.commits, 'commit')}</span><span>${plural(full.files, 'file')} changed</span>` : nothing}
         ${REVIEWS[item.review] && item.state === 'open' ? marked(REVIEWS[item.review], item.review) : nothing}
         ${CHECKS[item.checks] ? marked(CHECKS[item.checks], item.checks) : nothing}
@@ -289,8 +289,7 @@ class RepositoryItemDialog extends AppDialog {
         ${session.startedAt == null ? nothing : html`<span>${date(session.startedAt)}${session.updatedAt != null && date(session.updatedAt) !== date(session.startedAt)
           ? ` – ${date(session.updatedAt)}` : ''}</span>`}
         <span>${tasks > 0 ? plural(tasks, 'task') : 'no pull request'}</span>
-        ${session.additions || session.deletions ? html`<span><span class="is-added">+${grouped(session.additions)}</span>
-          <span class="is-deleted">−${grouped(session.deletions)}</span></span>` : nothing}
+        ${session.additions || session.deletions ? html`<span>${changedLines(session)}</span>` : nothing}
       </p>
       ${this.renderLinked('Pull requests', 'pulls', session.pulls)}
       ${session.commits.length > 0 ? html`<section class="repo-item-section"><h4>Commits to the default branch</h4><ul>${session.commits.map(commit => html`<li>

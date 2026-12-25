@@ -5,14 +5,12 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
-import { compactTime } from './repository-history.js'
-import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, knowAgents, sessionLink } from './repository-tiles.js'
+import { timeAgo } from './repository-history.js'
+import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines, knowAgents, sessionLink } from './repository-tiles.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
 import { RETRY_MS, askedAgain, filtered, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped } from './count.js'
-
-export { sessionLink }
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
 // An app agent's avatar, as the server serves it: a GitHub App's or account's.
@@ -382,12 +380,10 @@ class RepositoryAgents extends Shown {
   renderSession(session) {
     const repo = this.repo ?? this.repository.repo
     const link = sessionLink(session, repo)
-    const time = session.updatedAt == null ? null : new Date(session.updatedAt)
     const author = session.authors.find(login => !commitAgent(login))
     const tasks = session.pulls.length + session.commits.length
-    const age = time ? html`<time datetime=${time.toISOString()}>${compactTime(session.updatedAt)}</time>` : nothing
-    const size = session.additions || session.deletions ? html`<span class="issue-diff"><span class="is-added">+${grouped(session.additions)}</span>
-      <span class="is-deleted">−${grouped(session.deletions)}</span></span>` : nothing
+    const age = timeAgo(session.updatedAt)
+    const size = session.additions || session.deletions ? html`<span class="issue-diff">${changedLines(session)}</span>` : nothing
     const single = tasks === 1
     const meta = [
       author ? html`<span class="issue-author">${githubUser(author)}</span>` : nothing,

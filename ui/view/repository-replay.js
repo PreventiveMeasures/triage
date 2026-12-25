@@ -10,11 +10,12 @@ import { modeButtons, sessionKept, shownElements } from './activity-reads.js'
 import { grouped } from './count.js'
 import { appUser, commitAgent, commitAuthors } from './github-users.js'
 import { CLAUDE_MARK_PATH, COPILOT_MARK_PATH, OPENAI_MARK_PATH } from './icons.js'
+import { extensionOf } from '../../common/code-language.js'
 import { GITHUB_AGENTS } from '../../common/managed/github-agents.ts'
 import { readKept, trimKept } from './kept-entries.js'
 import { styleMap } from './style-map.js'
 import { BEAM_S, FADE_S, FILE_DOT, GLOW_S, IDLE_S, MAX_GAP, REMOVE_S, REPLAY_COUNTS, SPACE, advanceScene, assignColors, clusterRadius, createScene,
-  extensionOf, fileChanges, layoutScene, moveScene, playCommit, playTimes, playable, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from './replay-model.js'
+  fileChanges, layoutScene, moveScene, playCommit, playTimes, playable, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from './replay-model.js'
 
 // How fast it plays, as the reader picks; the commits read of the server
 // first, so that it starts soon, and then at a time, as many as it answers.
@@ -318,11 +319,6 @@ class RepositoryReplay extends Shown {
 
   pickCount(count) {
     pickActivitySubtab(this.repository, 'replay', String(count))
-  }
-
-  pickSpeed(speed) {
-    shownSpeed = speed
-    repaint()
   }
 
   // Playing, paused; ended, played again from its first commit.
@@ -763,7 +759,7 @@ class RepositoryReplay extends Shown {
         <input type="range" min="0" max=${total} step="1" .value=${String(replay.next)} aria-label="Commits played" ?disabled=${!ready}
           aria-valuetext=${`${grouped(replay.next)} of ${grouped(total)} commits`} @input=${event => this.seek(Number(event.target.value))}>
       </div>
-      ${modeButtons('Speed', SPEEDS.map(speed => [speed, speedName(speed)]), shownSpeed, speed => () => this.pickSpeed(speed))}
+      ${modeButtons('Speed', SPEEDS.map(speed => [speed, speedName(speed)]), shownSpeed, speed => () => { shownSpeed = speed; repaint() })}
     </div>`
   }
 }

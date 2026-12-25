@@ -234,6 +234,9 @@ export function compactTime(at, now = Date.now()) {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' } })
 }
 
+export const timeAgo = (at, className = nothing) => at == null ? nothing
+  : html`<time class=${className} datetime=${new Date(at).toISOString()}>${compactTime(at)}</time>`
+
 // The refs naming each commit, by its id, as `--decorate` lists them: the
 // default branch first, then branches, then the pull requests whose heads
 // they are (squashed or open), then tags.
@@ -472,7 +475,6 @@ class RepositoryHistory extends Shown {
         ${historyGraph(layout, shown)}
         <ol class="history-list" aria-label="Commits" @keydown=${this.keydown}>${layout.rows.map(({ commit, color }, row) => {
           const refs = named.get(commit.sha)
-          const time = commit.committedAt == null ? null : new Date(commit.committedAt)
           const short = commit.sha.slice(0, 7)
           return html`<li class=${classMap({ 'history-row': true, 'is-shown': commit.sha === shown })}>
             ${github ? html`<a class="history-sha" href=${`${github}/commit/${commit.sha}`} target="_blank" rel="noopener noreferrer" tabindex="-1"
@@ -483,7 +485,7 @@ class RepositoryHistory extends Shown {
               aria-labelledby=${`history-subject-${commit.sha} history-commit-${commit.sha}`} aria-current=${commit.sha === shown ? 'true' : nothing}
               @click=${() => this.open(commit, refs)}>
               <span class="history-author">${commitAuthors(commit.authorLogin, commit.authorName, commit.coauthors)}</span>
-              ${time ? html`<time class="history-time" datetime=${time.toISOString()}>${compactTime(commit.committedAt)}</time>` : html`<span class="history-time"></span>`}
+              ${commit.committedAt == null ? html`<span class="history-time"></span>` : timeAgo(commit.committedAt, 'history-time')}
             </button>
           </li>`
         })}</ol>

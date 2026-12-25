@@ -20,8 +20,8 @@ mock.module('../ui/view/lazy-render.js', { exports: {
   watchNearViewport(target, cb) { watching.set(target, cb) },
   unwatchNearViewport(target) { watching.delete(target) },
 } })
-const { agentStats, filterSessions, pullsReadShare, sessionLink } = await import('../ui/view/repository-agents.js')
-const { agentIcon } = await import('../ui/view/repository-tiles.js')
+const { agentStats, filterSessions, pullsReadShare } = await import('../ui/view/repository-agents.js')
+const { agentIcon, sessionLink } = await import('../ui/view/repository-tiles.js')
 const { forgetGithubUsers, knowGithubUsers } = await import('../ui/view/github-users.js')
 const Agents = customElements.get('repository-agents')
 
