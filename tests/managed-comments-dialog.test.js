@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
+import { templates } from './_lit.js'
 
 const state = { serverMode: 'managed', localMode: false, managedSession: { id: 'alice', role: 'triage' },
   managedReports: [{ id: 'report' }], reports: [], managedComments: new Map() }
 const finding = { id: 'finding', _managedReportId: 'report' }
 const original = { id: 'comment', findingId: 'finding', authorId: 'alice', authorLogin: 'alice', body: 'Original', version: 1 }
-let serverComments
+let deleteComment, saveComment, serverComments
 const events = new EventTarget()
 class TestDialog {
   static styles = []
@@ -21,8 +22,8 @@ mock.module('../client/index.js', { namedExports: { state, isManagedUiMode: () =
 mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog() {} } })
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchReportComments: () => Promise.resolve(serverComments),
-  deleteReportComment() { assert.fail('Live updates must not delete comments') },
-  saveReportComment() { assert.fail('Live updates must not save comments') },
+  deleteReportComment: (...args) => deleteComment(...args),
+  saveReportComment: (...args) => saveComment(...args),
 } })
 mock.module('../ui/view/render-finding.js', { namedExports: { renderCommentText: text => text } })
 mock.module('../ui/view/managed-comment.js', { namedExports: { managedCommentAvatar() {}, managedCommentTemplate() {} } })
@@ -37,6 +38,8 @@ beforeEach(() => {
   state.reports = [{ _managedReportId: 'report', groups: [[finding], [{ id: 'other-finding' }]] }]
   state.managedComments.clear()
   serverComments = [original]
+  deleteComment = () => assert.fail('Live updates must not delete comments')
+  saveComment = () => assert.fail('Live updates must not save comments')
 })
 async function open(t) {
   const dialog = new Dialog()
@@ -89,6 +92,61 @@ test('live discussion scrolling follows the bottom but preserves a reader browsi
   await loadManagedReportComments('report')
   await settle()
   assert.equal(dialog.thread.scrollTop, 100)
+})
+
+// What the composer binds: the textarea's draft, its and the submit's `disabled`.
+function composer(dialog) {
+  const form = templates(dialog.render()).find(template => template.strings[0].includes('<form class="composer"'))
+  const bound = (element, binding) => {
+    const from = form.strings.findIndex(part => part.includes(element))
+    return form.values[form.strings.findIndex((part, i) => i >= from && part.endsWith(binding))]
+  }
+  return { draft: bound('<textarea', '.value='), disabled: bound('<textarea', '?disabled='),
+    submitDisabled: bound('<button type="submit"', '?disabled='), type: value => bound('<textarea', '@input=')({ target: { value } }) }
+}
+
+test('the textarea stays enabled, so focused, while comments load, and keeps what is typed meanwhile', async t => {
+  const dialog = new Dialog()
+  dialog.finding = finding
+  dialog.connectedCallback()
+  t.after(() => dialog._finish())
+  for (const [load, draft] of [[() => dialog.beforeOpen(), 'Typed as it opened'], [() => { void dialog._refresh() }, 'Typed over a refresh']]) {
+    const read = Promise.withResolvers()
+    serverComments = read.promise
+    load()
+    assert.equal(dialog._busy, true)
+    assert.equal(composer(dialog).disabled, false, 'a disabled textarea loses the focus')
+    composer(dialog).type(draft)
+    assert.equal(composer(dialog).submitDisabled, true)
+    await dialog._save()
+    read.resolve([original])
+    await settle()
+    assert.equal(dialog._busy, false)
+    const { draft: kept, disabled, submitDisabled } = composer(dialog)
+    assert.deepEqual({ kept, disabled, submitDisabled }, { kept: draft, disabled: false, submitDisabled: false })
+  }
+})
+
+test('the textarea is disabled while a comment is saved or deleted, not for the read after a conflict', async t => {
+  const dialog = await open(t)
+  dialog._edit(dialog._comments[0])
+  composer(dialog).type('Draft')
+  for (const act of [() => dialog._save(), () => dialog._delete(original)]) {
+    const read = Promise.withResolvers(), write = Promise.withResolvers()
+    saveComment = () => write.promise.then(status => ({ status }))
+    deleteComment = () => write.promise
+    serverComments = read.promise
+    const done = act()
+    assert.equal(composer(dialog).disabled, true)
+    write.resolve(409)
+    await settle()
+    assert.equal(dialog._busy, true, 'the latest comments are read')
+    assert.equal(composer(dialog).disabled, false)
+    composer(dialog).type(`${dialog._value}, more`)
+    read.resolve([original])
+    await done
+  }
+  assert.equal(composer(dialog).draft, 'Draft, more, more')
 })
 
 test('the composer replies as the signed-in user by the name they chose, else by their login', async t => {

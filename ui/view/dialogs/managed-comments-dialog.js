@@ -20,7 +20,7 @@ class ManagedCommentsDialog extends AppDialog {
   static properties = {
     finding: { attribute: false }, changed: { attribute: false },
     _comments: { state: true }, _value: { state: true }, _editing: { state: true },
-    _busy: { state: true }, _error: { state: true }, _deleting: { state: true },
+    _busy: { state: true }, _writing: { state: true }, _error: { state: true }, _deleting: { state: true },
   }
 
   constructor() {
@@ -31,6 +31,9 @@ class ManagedCommentsDialog extends AppDialog {
     this._value = ''
     this._editing = null
     this._busy = false
+    // A save or delete under way, which is busy too. Only these disable the
+    // textarea: disabled for a read, it would lose the focus and what is typed.
+    this._writing = false
     this._error = ''
     this._deleting = null
   }
@@ -96,11 +99,13 @@ class ManagedCommentsDialog extends AppDialog {
   _delete = async (comment) => {
     if (this._busy || !this._current()) return
     this._busy = true
+    this._writing = true
     this._error = ''
     const status = await deleteManagedComment(this.finding, comment)
     if (!this.isConnected) { if (status === 204 && this._current()) this.changed?.(); return }
     if (!this._current()) { this._close(); return }
     this._busy = false
+    this._writing = false
     this._deleting = null
     if (status === 409) {
       await this._refresh()
@@ -120,11 +125,13 @@ class ManagedCommentsDialog extends AppDialog {
     const body = this._value.trim()
     if (this._busy || !body || body.length > MAX_COMMENT_TEXT || !this._current()) return
     this._busy = true
+    this._writing = true
     this._error = ''
     const result = await writeManagedComment(this.finding, body, this._editing)
     if (!this.isConnected) return
     if (!this._current()) { this._close(); return }
     this._busy = false
+    this._writing = false
     if (result.status === 409) {
       await this._refresh()
       if (!this.isConnected) return
@@ -197,7 +204,7 @@ class ManagedCommentsDialog extends AppDialog {
         <label class="composer-label" for="comment-body">${managedCommentAvatar(state.managedSession.id, sessionName())}
           ${this._editing ? 'Edit your comment' : html`Reply as <strong>${sessionName()}</strong>`}</label>
         <textarea id="comment-body" class="dlg-field" rows="3" maxlength=${MAX_COMMENT_TEXT} .value=${this._value} placeholder="Write a comment…"
-          aria-describedby="comment-shortcut" ?disabled=${this._busy} @input=${event => { this._value = event.target.value }} @keydown=${this._keydown}></textarea>
+          aria-describedby="comment-shortcut" ?disabled=${this._writing} @input=${event => { this._value = event.target.value }} @keydown=${this._keydown}></textarea>
         <footer class="nwd-actions">
           <span id="comment-shortcut" class="shortcut">Ctrl / ⌘ + Enter to send</span><span class="nwd-spacer"></span>
           ${this._editing ? html`<button type="button" class="quiet" ?disabled=${this._busy} @click=${this._cancelEdit}>Cancel edit</button>` : nothing}
