@@ -380,6 +380,7 @@
     "risk/index.d.ts",
     "risk/files/characters.js",
     "risk/files/hosts.js",
+    "risk/files/install-commands.js",
     "risk/files/readability.js",
     "risk/files/runs-code.js",
     "risk/files/script.js",

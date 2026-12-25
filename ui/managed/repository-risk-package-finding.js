@@ -16,7 +16,8 @@ const ABOUT = {
   'provenance-lost': 'Published without the npm provenance the version before has.',
   'too-new': 'Published too recently to trust yet.',
   'popularity': 'Few downloads: outside npm’s top 20,000 packages.',
-  'held-install-scripts': 'Runs scripts as it installs.',
+  'held-install-scripts': 'Runs scripts as it installs: its own, a bundled package’s, or its native build’s commands.',
+  'held-unlisted-scripts': 'Its `package.json` runs install scripts npm’s registry doesn’t list for it.',
   'held-runs-code': 'Code that runs other code or programs.',
   'held-credentials': 'Code that reaches for credentials.',
   'held-exfiltration': 'Names a host that catches whatever is sent to it.',
@@ -26,6 +27,7 @@ const ABOUT = {
   'held-symlinks': 'Symlinks, which Yarn installs.',
   'held-non-registry-deps': 'Dependencies from outside npm’s registry.',
   'held-unused-deps': 'Dependencies nothing imports, installed all the same.',
+  'new-deps': 'Dependencies new since the version before whose packages call for a look.',
   'large-code': 'Large new code since the version before.',
   'now-unreadable': 'Files that became unreadable since the version before: minified or packed.',
   'binary-code': 'Code files that aren’t text.',
@@ -67,8 +69,17 @@ function rowsOf(finding, row) {
   if (id === 'too-new' && row.risk?.published) return [['Published', new Date(row.risk.published).toLocaleDateString('en', { dateStyle: 'medium' })]]
   if (id === 'popularity' && 'tier' in finding) return [['Downloads', finding.tier === null ? 'Fewer than npm’s top packages' : `npm’s top ${finding.tier.toLocaleString('en')}`]]
   if (FILES[id]) return (finding.files ?? []).map(file => [code(file.path), FILES[id](file)])
-  if (id === 'held-install-scripts') return (finding.scripts ?? []).map(([script, command]) => [code(script), code(command)])
+  if (id === 'held-install-scripts') {
+    return [...(finding.scripts ?? []).map(([script, command]) => [code(script), code(command)]),
+      ...(finding.bundled ?? []).map(({ path, script, command }) => [[code(path), ` ${script}`], code(command)]),
+      ...(finding.gyp ?? []).map(({ path, command }) => [[code(path), ', new'], code(command)])]
+  }
+  if (id === 'held-unlisted-scripts') {
+    const listed = new Map(finding.listed ?? [])
+    return (finding.scripts ?? []).map(([script, command]) => [code(script), [code(command), ', npm lists ', listed.has(script) ? code(listed.get(script)) : 'none']])
+  }
   if (id === 'held-non-registry-deps' || id === 'held-unused-deps') return (finding.dependencies ?? []).map(dependency => [code(dependency.name), code(dependency.spec)])
+  if (id === 'new-deps') return (finding.dependencies ?? []).map(dependency => [code(dependency.name), [code(dependency.spec), dependency.created ? ', a new package' : '']])
   if (id === 'new-hosts') return (finding.hosts ?? []).map(host => [code(host.host), host.path ? [code(host.path), host.line ? `, line ${host.line}` : ''] : ''])
   return []
 }
@@ -76,7 +87,7 @@ function rowsOf(finding, row) {
 // What lowers its severity, or how many more it found than its rows.
 function noteOf(finding, row, shown) {
   if (finding.id === 'malware' && row.risk?.findings?.some(({ id, takenDown }) => id === 'malware' && takenDown)) return 'Taken down by npm'
-  if (finding.id === 'publisher' && finding.major) return 'In a major release'
+  if ((finding.id === 'publisher' || finding.id === 'held-install-scripts') && finding.major && (finding.count ?? 0) <= shown) return 'In a major release'
   if (finding.id === 'popularity' && finding.known) return finding.scope ? `In ${finding.scope}, a scope only a known publisher publishes in` : 'Published by an account that publishes a top package'
   const more = (finding.count ?? 0) - shown
   return more > 0 ? `And ${more.toLocaleString('en')} more` : null

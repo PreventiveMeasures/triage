@@ -83,7 +83,7 @@ It keeps what it reads in `cache`, each record under its own type, so the caller
 | `risk/npm/packages` | `<name>` | its deprecated versions, those npm removed, whether npm took it down, and npm's ETag for its document | asked again after an hour, only whether it changed where the ETag is kept |
 | `risk/npm/old-versions` | `<name>@<version>` | the version risk picked to compare it with, or none (`oldVersion: true`), with the ETag of the document it was picked of and when time alone could change it (`settles`) | picked again after an hour, unless npm says the document is unchanged and it hasn't settled |
 | `risk/npm/advisories` | `<name>@<version>` | npm's advisories of it, and where `osv`, OSV's records of it npm's registry hasn't (upstream's `osv`) | asked again after an hour |
-| `risk/npm/public` | `<name>`, or `<name>@<spec>` for a dependency nothing imports | when a public package (a dependency) was first published, and for a spec, the version it installs (`installs`) | asked again after an hour |
+| `risk/npm/public` | `<name>@<spec>`, a dependency by its spec | when a public package (a dependency) was first published, and the version its spec installs (`installs`) | asked again after an hour |
 | `risk/npm/downloads` | `<name>` | its downloads a day, and when they were asked; `npmReadyDownloads` keeps many at once, unscoped ones in one lookup of 128, and `npmReadyDownload` one, so that assessments ask npm none | asked again after a week, as the tier they put it in hardly moves in one |
 | `risk/npm/assessments` | `<reading>/<name>@<version>[..<old>][~<removals>]` | what of an assessment holds whatever the time | read anew when `RISK_VERSION` moves, and a pair another account published as npm removes a version, as its publishers' standings may change |
 | `risk/npm/summaries` | as `risk/npm/assessments` | the same without its files' stamps, a hundredth of it, read where `files` is false | as `risk/npm/assessments` |
@@ -105,7 +105,7 @@ So the old version's files are read only where one of the open version's files d
 - has a line over 2,000 characters
 - is large code, or code that isn't text
 
-They are also read where a `binding.gyp` could change the old version's install scripts.
+They are also read where the old version's files could change what its install ran: a `binding.gyp`, a bundled package with install scripts, or a command in a gyp file.
 Otherwise npm's document alone tells of the old version: its publisher, provenance, install scripts and dependencies.
 What depends on the time is told fresh on each call: malware, a deprecation, being too new, popularity, and a new dependency's tier and age.
 
@@ -153,7 +153,13 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   Then, with or without `oldVersion`, come what npm says of the version and what the version holds (`npm/held.js`).
   The npm Overview and Compare flag these alike, because no change hides any of them:
   - `deprecated`
-  - `held-install-scripts`
+  - `held-install-scripts`: the scripts npm runs as it installs the version (`npm/install-scripts.js`).
+    `scripts` are its own, `[script, command]` each, as npm's document lists them, with the `node-gyp rebuild` npm runs for a `binding.gyp` where there is no `preinstall` or `install`.
+    `bundled` are those of the packages it bundles, `{ path, script, command }` each by the bundled package's directory, read from the `package.json` under `node_modules/` in its tarball.
+    npm runs a bundled package's install scripts with the version's own, and no registry lists them.
+  - `held-unlisted-scripts`, red: the install scripts the tarball's own `package.json` holds that npm's document lists otherwise or not at all (`scripts`), with what the document lists for the same hooks (`listed`).
+    An install from a lockfile, pnpm and Yarn run the tarball's, whatever the document says, so a document saying less hides what runs.
+    Both sides take the `node-gyp rebuild` for a `binding.gyp` first, and a leading `node_modules/.bin/`, which npm drops as it publishes, is no difference.
   - `held-runs-code`, `held-credentials` (the kinds reaching for credentials, apart from the code a file runs: `files/runs-code.js` `CREDENTIAL_TAGS`), `held-exfiltration` (red), `held-remote` (orange), `held-ip-lookup` (yellow), `held-obfuscated`
   - `held-symlinks`: each symlink and its target, red where one points out of the package, else orange, as Yarn installs them (npm and pnpm skip them).
   - `held-non-registry-deps` and `held-unused-deps` for its dependencies, flagged against none
@@ -175,12 +181,20 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
     It is yellow where the new publisher is a known account or one of the package's maintainers, red where a known account gave way to one new to the package, and orange otherwise.
     It is one level lower in a major release (a higher major number, or a higher minor for 0.x), as when a package changes hands with a rewrite.
   - `provenance-lost`
-  - `held-install-scripts`: the scripts added or changed (`flagged`), and what ran before (`was`).
+  - `held-install-scripts`: the scripts added or changed (`flagged`), and what ran before (`was`); a bundled package's new or changed script is marked (`added`, with its `was`).
+    The commands new to its gyp files are told too (`gyp`, `{ path, command }` each): node-gyp runs a gyp file's command expansions and actions as it builds, so a command moved from `package.json` into `binding.gyp` runs all the same.
+    Every `.gyp` and `.gypi` file counts, as one includes another, where the version runs any install script.
+    What every addon asks node of a dependency is no such command (`node -p "require('node-addon-api').include"`, `node -e "require('nan')"`, `pkg-config`), but a file of the package's own it requires is.
+    The finding is red where any script added or changed runs something other than a known native build, or a gyp command is new; orange where each is a known native build (`npm/install-scripts.js` `npmNativeBuild`).
+    A known native build is node-gyp's own steps, `node-gyp-build`, `prebuild-install`, `node-pre-gyp install` or `cmake-js`, alone or chained by `||` and `&&`, with plain options and `|| exit 0` or `|| true`.
+    An option naming a path or a URL is not plain (`--python=./x`, `--download https://…`).
+    It is one level lower in a major release (`major`), as a rewrite brings its own setup.
   - `held-non-registry-deps`, `held-unused-deps`: the new ones (`added`), and a spec's earlier value (`was`).
   - `held-unused-deps` is graded fresh, each dependency by its package as `dependencies` tells it (`npm/new-dependency.js` `npmUnusedDependencySeverity`).
     The finding takes its most severe dependency's grade:
     - Yellow: one kept from `oldVersion`, because that version held it.
     - Red: a new one whose package was first published since `oldVersion` (plain-crypto-js to axios 1.14.1, and the `@tanstack/setup` and `@antv/setup` packages to theirs).
+      It is orange for a sibling (`sibling`, described under `new-deps` below), as `@fluojs/diagnostics` is to `@fluojs/email`.
     - Red: a new one where the version its spec installs was published since `oldVersion`, has install scripts and isn't its package's latest.
       That version is `installs`, `{ version, latest, published, scripts, new }`, as npm picks it: a tag the spec names, else `latest` where that satisfies it, else the highest, preferring one not deprecated.
       This catches an old package's old major line given a release to run install scripts, but not a package still releasing its latest.
@@ -194,6 +208,22 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
     They count nothing toward the score and are not looked up as unused (`npm/dependencies.js` `npmUnusedDependencyCounted`).
     Packages keep naming lodash after their code stops importing it, and a config names a preset by a string.
     Each dependency carries its `severity`, its `tier` and `level`, its package's `created` and `gap`, and `installs`, where told.
+  - `new-deps`: the dependencies new since `oldVersion` whose packages call for a look, whether or not anything imports them (`npm/new-dependency.js` `npmNewDependencySeverity`).
+    npm installs a dependency and runs its install scripts whatever the code does with it, and one `require` makes its code run with the package's.
+    New means added under any kind, a peer too (npm 7 and later and pnpm install peers), or kept by name while its spec now installs another registry package (`"crypto-js": "npm:plain-crypto-js@^4.2.1"`, with the spec before as `was`).
+    One that `held-unused-deps` grades is told there alone.
+    It is graded fresh, as `held-unused-deps` is, and the finding takes its most severe dependency's grade:
+    - Red: its package was first published since `oldVersion`, and under 90 days before the version came out.
+      An attack's package is hours or days old; one out 90 days or more is orange, as a release years after `oldVersion` may take up a package a year old.
+    - Red: the version its spec installs was published since `oldVersion`, has install scripts and isn't its package's latest.
+    - Orange: npm has its package for no one (`missing`).
+    - Orange: the version its spec installs has install scripts, and its package is past npm's top 20,000 or has no downloads counted.
+    - Any other is not listed, and with none listed there is no finding.
+
+    A sibling is graded one level lower where its package is new or missing (`sibling`), because a monorepo adds packages to its own scope all the time.
+    A sibling is a dependency whose registry package is in the scope of the package assessed, or in the scope of a dependency `oldVersion` already had (a platform's `@esbuild/…` to esbuild), and whose installed version runs no install scripts.
+    It is not passed over, because whoever can publish a package can often publish in its scope.
+    Each dependency carries what an unused one does.
   - `held-runs-code`, `held-credentials`: red where code a file runs beyond itself, or a credential it reaches for, is new to that file.
   - `held-exfiltration`, `held-remote`, `held-ip-lookup`: one level higher where a file names a service under the tag anew (`files/hosts.js`), so red, red and orange.
   - `held-obfuscated`: red where a file's fingerprint is new.
@@ -209,11 +239,14 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   - what its code runs beyond itself: eval and its kin, child_process, credentials, the whole environment, publishing, shell commands fetching or handing off code, and places code runs from again later.
     Credentials are a credential file's path (`.npmrc`, `.ssh`, `.aws`), a token's name where it is read (`NPM_TOKEN`, `GITHUB_TOKEN`), `gh auth token`, the cloud's instance metadata endpoint (`169.254.169.254`, `metadata.google.internal`), the GitHub Actions runner's process (`Runner.Worker`), another process's memory (`/proc/<pid>/mem`) and trufflehog.
     A shell script (`.sh`, `.bat`, `.ps1` …) is read whole for its shell commands, places and the credentials a command reaches for (all but files, tokens and the metadata endpoint).
+    So is each command an install runs of a file (`files/install-commands.js`), by the line it is on, and the code it hands `node -e` or `-p` is read as JavaScript.
+    Those commands are the install scripts of the version's own `package.json` or a bundled package's, and a gyp file's command expansions (`<!(…)`, `<!@(…)`) and `action` lists.
+    A `package.json` anywhere else (a fixture, a template) is run by no install and is not read.
   - the services it names that malicious packages send what they take to, fetch what they run from, or look the machine up with, under three tags:
     - Exfiltration: request catchers and out-of-band testing hosts, `critical`.
     - Remote: what could be fine, such as bot and webhook APIs, paste sites and file drops, tunnels, and Bun's install script, `high`.
     - IP lookup: `moderate`.
-  - the hosts its code calls
+  - the hosts its code calls, and those the commands an install runs of it name
 
   A file that node runs as JavaScript, though its name says otherwise, is read as a script too (`npm/files.js` `npmLoadedScripts`).
   Its code, hosts and size (`Large`, `large-code`) are read as any script's.
@@ -235,6 +268,11 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   - its last whole month's downloads, by what its tier goes by (`month`)
   - whether npm counts none of its downloads (`uncounted`)
   - where it is new since the version compared with, when it was first published
+  - the version its spec installs and whether it runs install scripts (`installs`)
+
+  The last two come from the package's document, which risk asks for in three cases: the package is past npm's top 20,000, nothing imports the dependency, or npm counts no download of it in the first week of the two to three months it tells of.
+  The third is for a package registered weeks ahead and downloaded into the top since, because downloads are cheap to fake.
+  A dependency kept by name whose spec now installs another package is asked of the same way.
 
   A version alone is flagged against none.
 
@@ -268,6 +306,7 @@ Without `tarball`, a tarball comes from upstream's `getTarball`, held to upstrea
   A compromised version outscores a popular one 99.9% of the time.
   The 15 it leaves under 50 call for a look by one or two orange findings alone: xrpl's new hosts, eslint-config-prettier's install script, and a dependency from elsewhere than npm's registry that nothing imports.
   Today, the 350 popular releases out over two years score 34 at most, and all but one are low.
+  These figures predate `new-deps`, `held-unlisted-scripts` and the grading of an install script by what it runs, and were not measured again with them.
 
 Severities, the most severe first: `critical` (red), `high` (orange), `moderate` (yellow), `low`, `notice`.
 
@@ -395,6 +434,7 @@ A command built as the script runs (`$x install`, `eval "$cmd"`), or a package a
   - `characters.js`: controls, invisible characters and words of mixed scripts.
   - `readability.js`
   - `runs-code.js`
+  - `install-commands.js`: the commands an install runs of a `package.json` or a gyp file.
   - `hosts.js`
   - `stamps.js`: all of a file's stamps.
 - `npm/`: a version's and a pair's findings.

@@ -12,7 +12,7 @@ import { SEVERITIES } from '../files/stamps.js'
 import { CREDENTIAL_TAGS, npmFoundAdded, npmRunsCodeFlags, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
 import { npmDependencySpecs } from './dependencies.js'
 import { npmFilesDiff } from './diff.js'
-import { npmBundledInstallScripts, npmInstallScripts } from './install-scripts.js'
+import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts } from './install-scripts.js'
 import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange } from './release.js'
 
 const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
@@ -113,11 +113,12 @@ function npmNewHosts(base, other, files) {
 // Whether `base`'s files (given only its `manifest`) could change the findings,
 // which report only what `other`'s files add: if none of `other`'s holds anything,
 // `base`'s don't matter, nor its install scripts unless a binding.gyp adds one,
-// or `other` bundles a package with any, new unless `base` bundled it too.
+// or `other` bundles a package with any, new unless `base` bundled it too, or
+// its gyp files hold a command, new unless `base`'s did.
 export function npmBaseFilesTell(other, manifest) {
   if (npmInstallScripts(other.npm.manifest, other.json.sources).length > 0
     && npmInstallScripts(manifest).length !== npmInstallScripts(manifest, ['binding.gyp']).length) return true
-  if (npmBundledInstallScripts(other).length > 0) return true
+  if (npmBundledInstallScripts(other).length > 0 || npmGypCommands(other).length > 0) return true
   const loaded = npmLoadedScripts(other), sizes = bundleFileSizes(other)
   return [...bundleFilesAsMap(other).keys()].some(path => {
     const { runsCode, exfiltration, readability, hosts } = npmVersionFileRisk(other, path)

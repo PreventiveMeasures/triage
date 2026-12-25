@@ -4491,7 +4491,7 @@ a.npm-compare-publisher {
 /* A chip that names its issue is colored whole; otherwise only its value, its
    type keeping the text color. */
 :is(.npm-compare-account.is-unknown,
-  .npm-extension:is(.npm-compare-published, .npm-compare-registry, .npm-compare-unimported, .npm-compare-hosts),
+  .npm-extension:is(.npm-compare-published, .npm-compare-registry, .npm-compare-unimported, .npm-compare-new-deps, .npm-compare-hosts),
   :is(.npm-compare-install, .npm-dependency-check, .npm-compare-hosts, .npm-held-file) .npm-extension-count) {
   color: color-mix(in srgb, var(--high) 60%, var(--text));
 }

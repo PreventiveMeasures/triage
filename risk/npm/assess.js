@@ -17,7 +17,7 @@ import { npmRiskScore } from './score.js'
 
 // Bump whenever a heuristic changes what it finds, so cached assessments
 // (`risk/npm/assessments`) are read anew.
-const RISK_VERSION = 24
+const RISK_VERSION = 25
 
 // A cap on a cached assessment's JSON, and on either version's file reads,
 // checked as they are read. Real packages need a few MiB at most.

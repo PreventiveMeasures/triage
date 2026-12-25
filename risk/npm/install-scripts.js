@@ -2,7 +2,8 @@
 // of a version, those its tarball holds (its own package.json's, and each
 // bundled package's), and which of them only build a native addon.
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
-import { INSTALL_SCRIPTS, npmInstalledPackage } from '../files/install-commands.js'
+import { INSTALL_SCRIPTS, npmGypFile, npmInstallCommands, npmInstalledPackage } from '../files/install-commands.js'
+import { NPM_MAX_FOUND } from '../files/script.js'
 
 export { INSTALL_SCRIPTS }
 
@@ -62,16 +63,49 @@ export function npmUnlistedScripts(version) {
 
 // What builds a package's own native addon, or fetches its prebuilt one, and
 // runs nothing else.
-const NATIVE_BUILDS = ['node-gyp rebuild', 'node-gyp-build', 'node-gyp-build-optional-packages', 'prebuild-install', 'node-pre-gyp install',
+const NATIVE_BUILDS = ['node-gyp-build', 'node-gyp-build-optional-packages', 'prebuild-install', 'node-pre-gyp install',
   'cmake-js', 'cmake-js compile', 'cmake-js build', 'cmake-js rebuild']
 // These run each argument as a command.
 const NO_OPTIONS = new Set(['node-gyp-build', 'node-gyp-build-optional-packages'])
 // Ordinary options: a value is one plain word, not a path or a URL, which
 // could name something else to run or fetch (`--python=./x`, `--download <url>`).
 const OPTIONS = String.raw`(?:\s+--?[A-Za-z][\w-]*(?:(?:=|\s+)[\w.@+][\w.@+-]*)?)*`
-const NATIVE_BUILD = new RegExp(`^(?:${NATIVE_BUILDS.map(build => `${build.replaceAll(' ', String.raw`\s+`)}${NO_OPTIONS.has(build) ? '' : OPTIONS}`).join('|')})$`, 'u')
+// node-gyp's own steps, in any order (`node-gyp configure build`), its options before them too.
+const NODE_GYP = String.raw`node-gyp${OPTIONS}(?:\s+(?:configure|build|rebuild|clean))+${OPTIONS}`
+// What a build falls back to that runs nothing (`|| exit 0`, `|| true`).
+const NOTHING = String.raw`true|exit(?:\s+\d{1,3})?`
+const NATIVE_BUILD = new RegExp(`^(?:${NODE_GYP}|${NOTHING}|${NATIVE_BUILDS.map(build => `${build.replaceAll(' ', String.raw`\s+`)}${NO_OPTIONS.has(build) ? '' : OPTIONS}`).join('|')})$`, 'u')
 // No build's command is longer.
 const MAX_NATIVE_BUILD = 500
 
 // Whether a command is known native builds alone, chained by `||` or `&&`.
 export const npmNativeBuild = command => command.length <= MAX_NATIVE_BUILD && command.split(/\|\||&&/u).every(part => NATIVE_BUILD.test(part.trim()))
+
+// What an addon's gyp file asks node of a dependency, which runs none of the
+// package's own code: where its headers are (`node -p "require('node-addon-api').include"`),
+// or that it is there (`node -e "require('nan')"`). Its name's parts start with
+// no `.`, so it names no file of the package's (`x/../../steal.js`). And
+// pkg-config asked of a library, by plain words.
+const PACKAGE_PATH = String.raw`(?:@[a-z\d][\w.-]{0,213}\/)?[a-z\d][\w.-]{0,213}(?:\/[\w-][\w.-]{0,100}){0,4}`
+const GYP_ASKS = new RegExp(String.raw`^(?:node(?:\.exe)?\s+-[ep]\s+(["'])require\((["'])${PACKAGE_PATH}\2\)(?:\.[\w$]{1,40}){0,3};?\1|pkg-config(?:\s+[\w=.+:-]{1,100}){1,20})$`, 'u')
+const MAX_GYP_ASK = 500
+
+// The commands node-gyp runs of a version's gyp files (files/install-commands.js)
+// past what every addon asks, `{ path, command }`, where an install of it builds
+// anything: a command there runs as an install script does, so one new to a
+// version is one (release.js npmInstallScriptsChange). None where it runs no
+// install script, its own or a bundled package's: nothing reads its gyp files.
+export function npmGypCommands(version) {
+  const paths = version.json?.sources ?? []
+  if (npmInstallScripts(version.npm.manifest, paths).length === 0 && npmBundledInstallScripts(version).length === 0) return []
+  const commands = [], files = bundleFilesAsMap(version)
+  for (const path of paths) {
+    if (!npmGypFile(path)) continue
+    for (const { command } of npmInstallCommands(path, files.get(path))) {
+      const run = command.trim()
+      if (run !== '' && !(run.length <= MAX_GYP_ASK && GYP_ASKS.test(run))) commands.push({ path, command })
+      if (commands.length >= NPM_MAX_FOUND) return commands
+    }
+  }
+  return commands
+}

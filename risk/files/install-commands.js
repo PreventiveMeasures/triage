@@ -20,6 +20,7 @@ export function npmInstalledPackage(path) {
 }
 // node-gyp reads binding.gyp and every file it includes.
 const GYP = /\.gypi?$/iu
+export const npmGypFile = path => GYP.test(path)
 
 // A JSON text's strings and brackets, in order.
 const JSON_TOKEN = new RegExp(String.raw`"${stretched(String.raw`[^"\\]|\\.`)}"|[{}[\]]`, 'gu')

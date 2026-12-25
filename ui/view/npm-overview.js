@@ -437,7 +437,8 @@ export const npmCompareFiles = {
 }
 
 const FINDING_LABELS = new Map([['malware', 'Malware'], ['deprecated', 'Deprecated'], ['publisher', 'Publisher'], ['provenance-lost', 'Provenance lost'],
-  ['held-install-scripts', 'Install scripts'], ['held-non-registry-deps', 'Non-registry deps'], ['held-unused-deps', 'Unused deps'], ['held-runs-code', 'Runs code'],
+  ['held-install-scripts', 'Install scripts'], ['held-unlisted-scripts', 'Unlisted scripts'], ['held-non-registry-deps', 'Non-registry deps'], ['held-unused-deps', 'Unused deps'],
+  ['new-deps', 'New deps'], ['held-runs-code', 'Runs code'],
   ['held-credentials', 'Credentials'], ['held-exfiltration', 'Exfiltration'], ['held-remote', 'Remote'], ['held-ip-lookup', 'IP lookup'], ['held-obfuscated', 'Obfuscated'], ['held-symlinks', 'Symlinks'], ['large-code', 'Large new code'],
   ['now-unreadable', 'Now unreadable'], ['binary-code', 'Binary code'], ['new-hosts', 'New hosts'], ['popularity', 'Few downloads']])
 const SCORE_TINTS = { critical: 'is-critical', high: 'is-warn', moderate: 'is-moderate', low: 'is-low' }
@@ -461,7 +462,8 @@ function scoreBadge(risk) {
 // Alike in the Overview and Compare: `sides` its versions (the one compared
 // with first), `found` its findings by id.
 const riskChips = (sides, found) => [malwareBadge(found.get('malware')), deprecatedBadge(found.get('deprecated')), publisherBadge(sides, found.get('publisher')),
-  provenanceBadge(sides, found.get('provenance-lost')), installScriptsBadge(sides, found.get('held-install-scripts')), ...dependencyBadges(sides, found),
+  provenanceBadge(sides, found.get('provenance-lost')), installScriptsBadge(sides, found.get('held-install-scripts')), unlistedScriptsBadge(sides, found.get('held-unlisted-scripts')),
+  ...dependencyBadges(sides, found),
   ...fileBadges(sides, found), hostsBadge(found.get('new-hosts')), recentBadge(found.get('too-new'))]
 const findingsOf = risk => new Map((risk?.findings ?? []).map(finding => [finding.id, finding]))
 
@@ -561,18 +563,46 @@ function provenanceBadge([from, to], finding) {
       'The open version was published without the provenance the one compared with has')}>Provenance lost</span></li>`
 }
 
+// The install scripts npm runs: the package's own, then those of the packages
+// it bundles, each under its directory, then the commands new to its gyp
+// files, which node-gyp runs as it builds; red where risk grades what a
+// change brought so (risk/npm/release.js npmInstallScriptsChange).
 function installScriptsBadge(sides, finding) {
   if (!finding) return nothing
-  const { scripts, flagged = [], was } = finding
+  const { scripts, bundled = [], gyp = [], flagged = [], was, severity, major } = finding
   const before = new Map(was ?? [])
   const shown = was ? sides : sides.slice(-1)
   const lists = was ? [was, scripts] : [scripts]
-  const said = (list, marked) => list.length === 0 ? html`<span class="compare-tip-none">None</span>` : tipLines(list.map(([script, command]) => [script, command, marked.includes(script)]))
-  const summary = scripts.map(([script]) => flagged.includes(script) ? `${script} ${before.has(script) ? 'changed' : 'added'}` : script).join(', ')
-  return html`<li><span class="npm-extension is-warn npm-compare-install"
-    data-tooltip=${shown.map(({ version }, i) => `${version}: ${lists[i].map(([script, command]) => `${script}: ${command}`).join('; ') || 'none'}`).join(' · ')}
-    .tooltipContent=${compareTip('Install scripts', shown, lists.map((list, i) => said(list, i === lists.length - 1 ? flagged : [])))}>
-    <span>${scripts.length === 1 ? 'Install script' : 'Install scripts'}</span><span class="npm-extension-count">${summary}</span></span></li>`
+  const inside = [...bundled.map(({ path, script, command, added }) => [`${path} ${script}`, command, Boolean(added)]), ...gyp.map(({ path, command }) => [path, command, true])]
+  const said = (list, marked, rest = []) => list.length + rest.length === 0 ? html`<span class="compare-tip-none">None</span>`
+    : tipLines([...list.map(([script, command]) => [script, command, marked.includes(script)]), ...rest])
+  const brought = bundled.filter(row => row.added).length
+  const summary = [...scripts.map(([script]) => flagged.includes(script) ? `${script} ${before.has(script) ? 'changed' : 'added'}` : script),
+    ...bundled.length > 0 ? [`${bundled.length.toLocaleString('en')} bundled${brought > 0 ? `, ${brought.toLocaleString('en')} new` : ''}`] : [],
+    ...gyp.length > 0 ? [`${gyp.length.toLocaleString('en')} new in its build`] : []].join(', ')
+  const told = (list, rest) => [...list.map(([script, command]) => `${script}: ${command}`), ...rest.map(([name, command]) => `${name}: ${command}`)].join('; ') || 'none'
+  const notes = [bundled.length > 0 ? 'npm runs the install scripts of the packages a version bundles too' : null,
+    gyp.length > 0 ? 'node-gyp runs a gyp file\'s commands as it builds' : null, major ? 'In a major release' : null].filter(Boolean)
+  return html`<li><span class=${`npm-extension ${severity === 'critical' ? 'is-critical' : 'is-warn'} npm-compare-install`}
+    data-tooltip=${shown.map(({ version }, i) => `${version}: ${told(lists[i], i === lists.length - 1 ? inside : [])}`).join(' · ')}
+    .tooltipContent=${compareTip('Install scripts', shown, lists.map((list, i) => i === lists.length - 1 ? said(list, flagged, inside) : said(list, [])),
+      notes.length > 0 ? notes.join('; ') : null)}>
+    <span>${scripts.length + bundled.length === 1 ? 'Install script' : 'Install scripts'}</span><span class="npm-extension-count">${summary}</span></span></li>`
+}
+
+// The install scripts its own package.json holds that npm's registry lists
+// otherwise or not at all: installers run the tarball's.
+function unlistedScriptsBadge(sides, finding) {
+  if (!finding) return nothing
+  const { scripts = [], listed = [] } = finding
+  const { version } = sides.at(-1), registry = new Map(listed)
+  const line = ([script, command]) => `${script}: ${command} (npm lists ${registry.get(script) ?? 'none'})`
+  return tipChip('is-critical npm-compare-unlisted', `In ${version}'s package.json, not as npm lists: ${scripts.map(line).join('; ')}`,
+    tipBox('Install scripts npm doesn\'t list', html`<div class="compare-tip-rows">
+      <span class="compare-tip-version">package.json</span><span class="compare-tip-said">${tipLines(scripts.map(([script, command]) => [script, command, true]))}</span>
+      <span class="compare-tip-version">npm lists</span><span class="compare-tip-said">${listed.length === 0 ? html`<span class="compare-tip-none">None</span>` : tipLines(listed.map(([script, command]) => [script, command, false]))}</span>
+    </div>`, `npm's registry says otherwise of ${version} than the package.json it installs, whose scripts are the ones that run`), html`
+    <span>${scripts.length === 1 ? 'Unlisted script' : 'Unlisted scripts'}</span><span class="npm-extension-count">${scripts.map(([script]) => script).join(', ')}</span>`)
 }
 
 // Files a chip's styled tooltip lists before counting the rest.
@@ -631,11 +661,13 @@ const tipChip = (classes, tooltip, tip, content, click = null) => click
     data-tooltip=${tooltip}
     .tooltipContent=${tip}>${content}</span></li>`
 
-// What risk tells of an unimported dependency's package; null where it tells none.
-const unusedSaid = (sides, { created, gap, level, tier, installs, missing, was, severity }) => [
+// What risk tells of an unimported or new dependency's package; null where it
+// tells none. A sibling is one in the package's scope or one it took from already.
+const unusedSaid = (sides, { created, gap, level, tier, installs, missing, was, severity, sibling }) => [
   severity === 'notice' ? 'no risk counted' : null,
   was === undefined ? null : `was ${was}`,
   created ? `new package, ${gap >= 0 ? `${npmSpan(gap)} old` : 'published later'}` : missing ? 'no package npm has' : level ? `npm's ${npmTierName(tier ?? Infinity)}` : null,
+  sibling ? 'a sibling by its scope' : null,
   installs?.scripts ? `installs ${installs.version}${installs.latest && installs.latest !== installs.version ? ` (its latest ${installs.latest})` : ''}`
     + `${installs.new ? `, published since ${sides[0].version}` : ''}, running its install scripts` : null,
 ].filter(Boolean).join('; ') || null
@@ -661,6 +693,15 @@ function dependencyBadges(sides, found) {
       compareTip(`Nothing imports ${it}`, [sides.at(-1)], [tipLines(unimported.map(row => [[named(row), unusedSaid(sides, row)].filter(Boolean).join(', '), row.range, row.added]))],
         `No code file of ${version} names ${it} as an import would, nor does an install script; npm installs ${it} all the same, running ${its} install scripts`), html`
       <span>Unused deps</span><span class="npm-extension-count">${unimported.length.toLocaleString('en')}</span>`))
+  }
+  const brought = found.get('new-deps'), fresh = brought?.dependencies ?? []
+  if (fresh.length > 0) {
+    const named = row => row.kind ? `${row.name} (${row.kind})` : row.name
+    chips.push(tipChip(`${SEVERITY_CHIPS[brought.severity] ?? 'is-warn'} npm-compare-new-deps`,
+      `New since ${sides[0].version}: ${fresh.map(row => `${row.name} ${row.range}${unusedSaid(sides, row) ? ` (${unusedSaid(sides, row)})` : ''}`).join(', ')}`,
+      compareTip(`New since ${sides[0].version}`, [sides.at(-1)], [tipLines(fresh.map(row => [[named(row), unusedSaid(sides, row)].filter(Boolean).join(', '), row.range, true]))],
+        `npm installs ${fresh.length === 1 ? 'it' : 'them'} with ${version}, whether or not its code imports ${fresh.length === 1 ? 'it' : 'them'}`), html`
+      <span>${fresh.length === 1 ? 'New dep' : 'New deps'}</span><span class="npm-extension-count">${fresh.length.toLocaleString('en')}</span>`))
   }
   return chips
 }
