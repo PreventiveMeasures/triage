@@ -216,6 +216,12 @@ export function loadNpmFiles(doc: NpmVersionDocument): NpmLoad<NpmPackageFile[]>
   return shared('files', doc, async () => (await unpackedOf(doc)).files)
 }
 
+// What `use` makes of versions' files, their loads released once it has.
+export async function withNpmFiles<T>(docs: NpmVersionDocument[], use: (...lists: NpmPackageFile[][]) => T | Promise<T>): Promise<T> {
+  const taken = docs.map(loadNpmFiles)
+  try { return await use(...await Promise.all(taken.map(load => load.result))) } finally { for (const load of taken) load.release() }
+}
+
 // The version as the viewer reads it, as brotli-encoded JSON, with what is kept about its package
 // (`known`, npm-insights.ts npmKnown) so the viewer need not ask. Encoding is where a load holds
 // the most, so it holds its place until the body is done; concurrent readers share the first's body.

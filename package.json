@@ -235,6 +235,7 @@
     "server-managed/stasis-config.ts",
     "server-managed/stasis-dependencies.ts",
     "server-managed/static.ts",
+    "server-managed/status-error.ts",
     "server-managed/storage.ts",
     "server-managed/storage-command.ts",
     "server-managed/storage-db.ts",

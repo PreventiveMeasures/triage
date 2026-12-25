@@ -1,5 +1,8 @@
 const MAX_TEAM_PATH = 500
 
+// The directory a file is in, '' at the root.
+export const directoryOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+
 // Canonicalize only equivalent Git paths ('/' separates; empty or '.' components are no-ops)
 // and reject ambiguous input rather than alter directory names used for authorization.
 // `{ ok:false }` makes the handler 400; `{ path:null }` means the whole repo.

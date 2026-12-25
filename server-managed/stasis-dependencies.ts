@@ -3,7 +3,7 @@
 // for their advisories (`advised`), kept by repository, commit and path.
 // A build takes minutes, so none is awaited: one at a time behind answers, by priority.
 import { BundleBuildError, type LockfileInput, type StasisAdvised, type StasisDependency, type StasisLockfile, deferredBuild } from './bundle-build.ts'
-import { directoryOf, installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
+import { installsBundle, lockedVersions } from './bundle-dependency-reviews.ts'
 import type { CommitLockfiles } from './commit-lockfiles.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
@@ -11,6 +11,7 @@ import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { plainObject } from './npm-manifest.ts'
 import { type DirectoryDependencies, type PullDependencies, addedBetween, lockedAs } from './pull-dependencies.ts'
+import { directoryOf } from './repo-path.ts'
 
 // Part of every key: a bump builds every config again. Of 3 on, a build's
 // versions are kept with those of other ecosystems (`advised`); before, alone.

@@ -1,11 +1,9 @@
 import type { AdminReport, BundleReuse, ManagedBundle, ManagedDb, ManagedRepo, RepoDataItem, RepoReportItem, ReportRecord, StoredUser } from './db-methods.ts'
 import { roleAtLeast } from '../common/managed/roles.ts'
 import type { ManagedSql } from './sql.ts'
+import { StatusError } from './status-error.ts'
 
-export class ManagedMutationError extends Error {
-  status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
-}
+export class ManagedMutationError extends StatusError {}
 
 // The admin owning live session `sessionId`, read in the caller's transaction:
 // 401 without one, 403 for any other role.

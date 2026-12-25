@@ -13,6 +13,7 @@ import { NPM_SYMLINKS_ABOVE, npmTarLayout } from '../risk/index.js'
 import type { Role } from '../common/managed/roles.ts'
 import { npmManifest, npmVersionFields, plainObject, stringRecord } from './npm-manifest.ts'
 import { keepJson, readKeptJson, upstreamCachePath } from './upstream-cache.ts'
+import { StatusError } from './status-error.ts'
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 const VERSION_DOCUMENT_BYTES = 8 * 1024 * 1024
@@ -33,10 +34,7 @@ export const MAX_NPM_TAR_ENTRIES = 2 * MAX_NPM_PACKAGE_FILES
 // six times (a control character becomes `\u0001`), so it is counted before
 // anything is serialized.
 export const MAX_NPM_JSON_LENGTH = 96 * 1024 * 1024
-export class NpmPackageError extends Error {
-  status: number
-  constructor(status: number, code: string) { super(code); this.status = status }
-}
+export class NpmPackageError extends StatusError {}
 
 // Who reads, as the session has it now: the role, and the scopes of the
 // visible teams they are a member of, where those count (npmScopesCount).

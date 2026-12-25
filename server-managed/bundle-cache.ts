@@ -12,12 +12,12 @@ import { type BundleAdvisoryInventory, bundleAdvisoryInventory } from './bundle-
 import { decodeUtf8 } from '../common/utf8.js'
 import { isStasisTgzName } from '../common/stasis-files.js'
 import { readStasisTgz } from '../common/stasis-tgz.js'
-import { type OpenedBlob, readBytes } from './blob-store.ts'
+import { type OpenedBlob, readBytes, readCachedBytes } from './blob-store.ts'
 import type { BundleStore } from './bundle-store.ts'
 import { encodeBrotli } from './brotli.ts'
 import type { ManagedBundle, ManagedDb } from './db.ts'
 import { CacheMissError } from './cache-storage.ts'
-import { SUMMARY_FILENAME, createBundleSummaryCache, readCachedBytes } from './bundle-summary-cache.ts'
+import { SUMMARY_FILENAME, createBundleSummaryCache } from './bundle-summary-cache.ts'
 import { sharedRead } from './queue.ts'
 
 const decompress = promisify(brotliDecompress)
@@ -218,9 +218,7 @@ export function createBundleCache(storage: BundleCacheStorage, db: ManagedDb, st
     // The whole bundle's, one `reason`'s, or one `entry` point's: undefined for one it has none of.
     async advisoryInventory(record: ManagedBundle, reason = '', entry = ''): Promise<BundleAdvisoryInventory | null | undefined> {
       if (record.kind !== 'stasis') return { packages: [], skipped: [] }
-      const cached = await openCached(record, packagesFilename)
-      if (cached.size != null && cached.size > MAX_PACKAGE_INVENTORY_BYTES) { cached.stream.destroy(); return null }
-      const bytes = await readCachedBytes(cached, MAX_PACKAGE_INVENTORY_BYTES)
+      const bytes = await readCachedBytes(await openCached(record, packagesFilename), MAX_PACKAGE_INVENTORY_BYTES)
       if (!bytes) return null
       const inventory = JSON.parse(decodeUtf8(bytes))
       if (inventory === null || (entry && !inventory.entries)) return null

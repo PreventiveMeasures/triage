@@ -19,6 +19,7 @@ import { triageWireEntry } from './triage-response.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
 import { perOwner, sharedRead } from './queue.ts'
+import { StatusError } from './status-error.ts'
 import { ourRepoSlugs, withoutStrayRepos } from '../common/finding-repo.js'
 
 type Finding = Record<string, unknown>
@@ -64,10 +65,7 @@ function visibilityWeight(visible: Visibility): number {
   return [...visible.reports.values()].reduce((sum, v) => sum + v.ids.size + v.sourcePaths.size, 0)
     + visible.rows.reduce((sum, row) => sum + row.ids.length, 0)
 }
-export class TeamReportsError extends Error {
-  status: number
-  constructor(status: number, error: string) { super(error); this.status = status }
-}
+export class TeamReportsError extends StatusError {}
 export function teamSnapshotKey(snapshot: TeamReportAccessSnapshot): string {
   return JSON.stringify([snapshot.user.id, snapshot.user.role, snapshot.teamId, snapshot.hiddenReportId ?? null, snapshot.reports, snapshot.repositories, snapshot.linkRevision])
 }

@@ -10,6 +10,7 @@ import { GITHUB_API, githubHeaders } from './github-requests.ts'
 import { STATE_COOKIE, buildCookie, clearCookie, cookieName, createSession, parseCookies } from './session.ts'
 import { isViewing } from './view-as.ts'
 import { sharedRead } from './queue.ts'
+import { StatusError } from './status-error.ts'
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize'
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -20,13 +21,8 @@ export const LOGIN_PATH = '/api/oauth/github/login'
 export const CALLBACK_PATH = '/api/oauth/github/callback'
 
 // A failure with the HTTP status the router should surface.
-export class OAuthError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'OAuthError'
-    this.status = status
-  }
+export class OAuthError extends StatusError {
+  override name = 'OAuthError'
 }
 
 export interface CallbackResult { location: string; setCookies: string[] }

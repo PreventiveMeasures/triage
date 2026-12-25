@@ -21,6 +21,7 @@ import { loadNpmFiles } from './npm-loads.ts'
 import { type NpmVersionDocument, npmFileText, pathOrder } from './npm-packages.ts'
 import { inTurns, sharedRead } from './queue.ts'
 import { PRETTY_VERSION, type PrettyCopy, copyName, prettyFormat } from './pretty-format.js'
+import { StatusError } from './status-error.ts'
 
 // Formats running at once per process, each holding its file's syntax tree,
 // and those waiting their turn past them (a version's files are formatted one
@@ -40,10 +41,7 @@ const HASHES_AT_ONCE = 32
 // its line will send it.
 const KEPT_AHEAD = 8
 
-export class PrettyError extends Error {
-  status: number
-  constructor(status: number, code: string) { super(code); this.status = status }
-}
+export class PrettyError extends StatusError {}
 
 export interface PrettyRequest { path: string; hash: string; extension: string }
 
