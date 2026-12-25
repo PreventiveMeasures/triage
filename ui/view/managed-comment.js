@@ -1,18 +1,11 @@
 import { getPublicShare } from '../../client/managed/public-share.js'
 import { html, nothing } from 'lit'
-import { keyed } from 'lit/directives/keyed.js'
 import { commentAuthorName } from '../../common/managed/comments.ts'
+import { avatarImage, letterAvatar } from './user-avatar.js'
 
 // A user's avatar (`id`), over the letter of what they show as (`name`: their
 // name, else their login), which a public link's readers have alone.
-export function managedCommentAvatar(id, name) {
-  if (!id) return nothing
-  return keyed(id, html`<span class="managed-comment-avatar" aria-hidden="true">
-    <span>${(name?.[0] ?? '?').toUpperCase()}</span>
-    ${getPublicShare() ? nothing : html`<img alt="" src=${`/api/avatar/${encodeURIComponent(id)}`} loading="lazy"
-      @error=${event => { event.currentTarget.hidden = true }}>`}
-  </span>`)
-}
+export const managedCommentAvatar = (id, name) => id ? letterAvatar('managed-comment-avatar', name, getPublicShare() ? nothing : avatarImage(id)) : nothing
 
 function commentTime(comment) {
   const edited = comment.version > 1 && comment.updatedAt != null

@@ -354,9 +354,6 @@ input[type=checkbox] {
   height: 100%;
   object-fit: cover;
 }
-.avatar img.broken {
-  display: none;
-}
 .breadcrumb {
   display: flex;
   align-items: center;

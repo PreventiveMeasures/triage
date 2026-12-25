@@ -804,7 +804,6 @@ sidebar-delete-current button {
 }
 .user-avatar-lg .user-avatar-fallback { font-size: 1.05rem; }
 .user-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.user-avatar img.broken { display: none; }
 
 /* Placed by sidebar.js on open; inset: auto and margin: 0 undo the popover's
    centering. */

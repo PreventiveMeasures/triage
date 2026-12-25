@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
+import { templateText as text } from './_lit.js'
 
 const requests = []
 let answer = null
@@ -18,13 +19,6 @@ const { appUser, knowGithubUsers } = await import('../ui/view/github-users.js')
 // changes through it only once one is made.
 const events = []
 globalThis.document ??= { dispatchEvent: event => { events.push(event) } }
-
-function text(value) {
-  if (Array.isArray(value)) return value.map(text).join('')
-  if (value?.strings) return value.strings.map((str, i) => str + text(value.values[i])).join('')
-  if (value?._$litDirective$) return text(value.values[0])
-  return value == null || typeof value === 'symbol' || typeof value === 'function' ? '' : String(value)
-}
 
 const work = { id: '11111111-1111-4111-8111-111111111111', githubId: 4, login: 'alice-work', name: 'Alice at Work', linkedAt: Date.UTC(2026, 9, 15) }
 const profile = { login: 'alice', name: 'Alice', githubName: 'Alice', nameAccount: null, avatarAccount: null, accounts: [work] }

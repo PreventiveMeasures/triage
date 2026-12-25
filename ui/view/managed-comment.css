@@ -20,7 +20,6 @@
   background: rgb(from var(--muted) r g b / .15); color: var(--muted);
   font-size: .65rem; font-weight: 600;
   & img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  & img[hidden] { display: none; }
 }
 .managed-comment-body {
   grid-column: 2; grid-row: 1;

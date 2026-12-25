@@ -17,7 +17,6 @@
   background: var(--surface-active); color: var(--muted); font-weight: 600;
   &.is-large { width: 4.5rem; height: 4.5rem; font-size: 1.6rem; }
   & img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  & img.broken { display: none; }
 }
 .managed-profile-section {
   margin-top: 2rem;

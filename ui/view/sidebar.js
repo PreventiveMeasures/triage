@@ -21,6 +21,7 @@ import { currentViewSignal } from './view-navigation.js'
 import { ManagedTeamSections, SectionExpansion, filterManagedTeams, keptTeamTab, managedBundleStats, managedListedReports, managedReportBundle, managedRepositoryPath, managedTeamCollapses, managedTeamFindings, sortManagedTeams } from './managed-sidebar.js'
 import { railLetters } from './sidebar-rail.js'
 import { TEAM_ICON, teamIcon } from './team-icon.js'
+import { avatarImage } from './user-avatar.js'
 import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
 import { applyLinkedFilters } from './filters.js'
@@ -774,10 +775,9 @@ document.addEventListener('managed-profile-change', (event) => {
 // The avatar over a fallback initial, shown where the image 404s. The id in
 // the path keys the browser cache per user, lest a switch show the last one's.
 function avatarTemplate(initial, userId, large = false) {
-  const src = `/api/avatar/${encodeURIComponent(userId)}${avatarRevision ? `?v=${avatarRevision}` : ''}`
   return html`<span class=${large ? 'user-avatar user-avatar-lg' : 'user-avatar'}>
     <span class="user-avatar-fallback">${initial}</span>
-    ${getPreviewRole() || state.managedSession?.role === 'none' ? nothing : html`<img alt="" src=${src} @error=${(e) => e.currentTarget.classList.add('broken')}>`}
+    ${getPreviewRole() || state.managedSession?.role === 'none' ? nothing : avatarImage(userId, avatarRevision ? `?v=${avatarRevision}` : '')}
   </span>`
 }
 

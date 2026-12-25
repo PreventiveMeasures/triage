@@ -9,6 +9,7 @@ import { fetchReportTriage, fetchTeamAnnotations, pushReportTriage } from './cli
 import { invalidateManagedFixes, refreshManagedIssueMetadata } from './managed-pull-requests.js'
 import { applyManagedIssues } from './managed-issues.js'
 import { render } from './render.js'
+import { unlessAborted } from './unless-aborted.js'
 
 const PUSH_DEBOUNCE_MS = 500
 // The request body's fixed part around the entries: `{"entries":{}}`.
@@ -284,16 +285,7 @@ export async function hydrateManagedReportTriage(reportId, { renderView = true, 
 
 // A feed timeout cancels only its wait. The queued POSTs keep their original
 // scope and order, and can still confirm the user's edits after reconnection.
-function waitForTriageFlush(signal) {
-  if (!signal) return flushChain.then(() => true)
-  if (signal.aborted) return Promise.resolve(false)
-  return new Promise(resolve => {
-    const finish = flushed => { signal.removeEventListener('abort', abort); resolve(flushed) }
-    const abort = () => finish(false)
-    signal.addEventListener('abort', abort, { once: true })
-    flushChain.then(() => finish(true), () => finish(false))
-  })
-}
+const waitForTriageFlush = signal => unlessAborted(flushChain.then(() => true), signal)
 
 // Live reads preserve edits captured locally or posted while the GET was in
 // flight. Flush first so a notification from our own POST cannot roll it back.

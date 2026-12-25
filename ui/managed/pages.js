@@ -2,7 +2,6 @@
 // host supplies session updates and renders composed navigation and notification events.
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
 import { html, nothing, unsafeCSS } from 'lit'
-import { keyed } from 'lit/directives/keyed.js'
 import { reportRepoGithub } from '@preventive/report'
 import { FileDrop, ManagedPage, emptyState, errorMessage, loadingRows } from './page.js'
 import { appMarkup } from '../view/markup.js'
@@ -44,22 +43,12 @@ import { TEAM_ICON, teamIcon } from '../view/team-icon.js'
 import { railLetters } from '../view/sidebar-rail.js'
 import '../view/repository-selector.js'
 import '../view/user-selector.js'
+import { avatarImage, letterAvatar } from '../view/user-avatar.js'
 import './repository-aliases.js'
 import { CHEVRON_DOWN } from '../view/lit-icons.js'
 
-function adminAvatar(id, login) {
-  return html`<span class="avatar" aria-hidden="true">
-    <span>${(login?.[0] ?? '?').toUpperCase()}</span>
-    ${getPreviewRole() ? nothing : html`<img alt="" src=${`/api/avatar/${encodeURIComponent(id)}`} @error=${(e) => e.currentTarget.classList.add('broken')}>`}
-  </span>`
-}
-
-// Who acted on a history row: their avatar (`id`), over the letter of what
-// they show as (`shown`); a legacy login, no user's, by its letter alone.
-function actorAvatar(id, shown) {
-  return html`<span class="avatar" aria-hidden="true"><span>${(shown?.[0] ?? '?').toUpperCase()}</span>${!id || getPreviewRole() ? nothing : keyed(id, html`
-    <img alt="" loading="lazy" decoding="async" src=${`/api/avatar/${encodeURIComponent(id)}`} @error=${event => { event.currentTarget.hidden = true }}>`)}</span>`
-}
+// A legacy login in the history, no user's (`id`), shows by its letter alone.
+const userAvatar = (id, shown) => letterAvatar('avatar', shown, !id || getPreviewRole() ? nothing : avatarImage(id))
 
 // The kinds of history, each shown by its chip in the rows and the filter;
 // capitalized here, as an option's plain text is not styled.
@@ -258,7 +247,7 @@ class ManagedAdminHistory extends ManagedPage {
     const login = entry.actor ?? entry.user ?? null
     const actor = entry.actorName?.trim() || login || 'Unknown user'
     const action = entry.action ?? 'updated workspace data'
-    return html`<div class="row">${kindChip(entry.kind)}<span class="activity">${actorAvatar(entry.actorId, actor)}<span class="activity-description" data-tooltip-truncated data-tooltip=${`${actor} ${action}`}><strong class="actor" data-tooltip=${login && login !== actor ? `@${login} on GitHub` : nothing}>${actor}</strong> <span class="action">${action}</span></span></span><span class="detail" data-tooltip-truncated data-tooltip=${detail}>${detail || '—'}</span><span class="history-time">${userTime(entry.at)}</span></div>`
+    return html`<div class="row">${kindChip(entry.kind)}<span class="activity">${userAvatar(entry.actorId, actor)}<span class="activity-description" data-tooltip-truncated data-tooltip=${`${actor} ${action}`}><strong class="actor" data-tooltip=${login && login !== actor ? `@${login} on GitHub` : nothing}>${actor}</strong> <span class="action">${action}</span></span></span><span class="detail" data-tooltip-truncated data-tooltip=${detail}>${detail || '—'}</span><span class="history-time">${userTime(entry.at)}</span></div>`
   }
 }
 customElements.define('managed-admin-history', ManagedAdminHistory)
@@ -329,7 +318,7 @@ class ManagedAdminUsers extends ManagedPage {
     const active = userDate(u.lastActivityAt), seen = userDate(u.lastSeenAt)
     return html`<li>
       <span class="person">
-        ${adminAvatar(u.id, u.login)}
+        ${userAvatar(u.id, u.login)}
         <span class="who">
           <span class="name"><span class="name-text">${u.name || u.login}</span>${isSelf ? html`<span class="you">You</span>` : nothing}</span>
           <span class="login">@${u.login}</span>
@@ -1608,7 +1597,7 @@ class ManagedAdminTeams extends ManagedPage {
     const perms = Array.isArray(this._data.permissions) ? this._data.permissions : []
     const fullContentAccess = this._fullAccess(m)
     return html`<li class="member-row">
-      <span class="member">${adminAvatar(m.userId, m.login)}<span class="ln">${m.login}</span></span>
+      <span class="member">${userAvatar(m.userId, m.login)}<span class="ln">${m.login}</span></span>
       <span class="perms">
         ${perms.map((p) => html`<label class="perm">
           <input type="checkbox" .checked=${fullContentAccess || m[p] === true} ?disabled=${this._busy || fullContentAccess}

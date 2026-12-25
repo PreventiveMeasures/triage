@@ -1,7 +1,7 @@
 import { css, html, nothing } from 'lit'
-import { keyed } from 'lit/directives/keyed.js'
 import { getPreviewRole } from '../../client/managed/request.js'
 import { SearchableSelector } from './searchable-selector.js'
+import { avatarImage } from './user-avatar.js'
 import { userChoices, userOptions } from './user-options.js'
 
 class UserSelector extends SearchableSelector {
@@ -27,10 +27,7 @@ class UserSelector extends SearchableSelector {
   choices() { return userChoices(this.options, this._query) }
   optionIcon(option) {
     if (!option.initials) return nothing
-    return html`<span class="avatar" aria-hidden="true">${option.initials}${getPreviewRole() || !option.avatar ? nothing : keyed(option.avatar, html`
-      <img alt="" loading="lazy" decoding="async" src=${`/api/avatar/${encodeURIComponent(option.avatar)}`}
-        @error=${event => { event.currentTarget.hidden = true }}>
-    `)}</span>`
+    return html`<span class="avatar" aria-hidden="true">${option.initials}${getPreviewRole() || !option.avatar ? nothing : avatarImage(option.avatar)}</span>`
   }
 }
 

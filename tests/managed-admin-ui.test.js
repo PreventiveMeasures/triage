@@ -1191,7 +1191,7 @@ test('history rows show who acted by the name they chose over their avatar, thei
   const row = entry => text(page._row({ id: 'h', kind: 'triage', action: 'updated triage', at: 1, ...entry }))
   const named = row({ actor: 'alice', actorId: 'u1', actorName: 'Alice Example' })
   assert.match(named, /<strong class="actor" data-tooltip=@alice on GitHub>Alice Example<\/strong>/u)
-  assert.match(named, /class="avatar" aria-hidden="true"><span>A<\/span>\s*<img [^>]*src=\/api\/avatar\/u1/u, 'the user\'s avatar over their name\'s letter')
+  assert.match(named, /class=avatar aria-hidden="true">\s*<span>A<\/span>\s*<img [^>]*src=\/api\/avatar\/u1/u, 'the user\'s avatar over their name\'s letter')
   assert.match(named, /data-tooltip=Alice Example updated triage/u)
   for (const actorName of [null, '  ']) {
     const unnamed = row({ actor: 'bob', actorId: 'u2', actorName })

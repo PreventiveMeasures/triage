@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { chooseProfileAccounts, fetchProfile, getPreviewRole, unlinkGithubAccount } from './client-managed.js'
 import { knowProfile } from './github-users.js'
+import { avatarImage, letterAvatar } from './user-avatar.js'
 
 // A top-level navigation to GitHub and back to this page.
 const LINK_PATH = '/api/oauth/github/link'
@@ -65,10 +66,8 @@ export class ManagedProfile extends LitElement {
   // The avatar a user id serves is the chosen one; `own` asks for the sign-in
   // account's. The revision refetches the chosen one once it changes.
   _avatar(id, { own = false, initial, large = false } = {}) {
-    const src = `/api/avatar/${encodeURIComponent(id)}${own ? '?own' : this._avatarRevision ? `?v=${this._avatarRevision}` : ''}`
-    return html`<span class=${`managed-profile-avatar${large ? ' is-large' : ''}`} aria-hidden="true">
-      <span>${(initial[0] ?? '?').toUpperCase()}</span>
-      ${getPreviewRole() ? nothing : html`<img alt="" src=${src} @error=${e => e.currentTarget.classList.add('broken')}>`}</span>`
+    return letterAvatar(`managed-profile-avatar${large ? ' is-large' : ''}`, initial,
+      getPreviewRole() ? nothing : avatarImage(id, own ? '?own' : this._avatarRevision ? `?v=${this._avatarRevision}` : ''))
   }
   _account({ id, githubId, login, name, linkedAt }, profile) {
     const own = id === null
