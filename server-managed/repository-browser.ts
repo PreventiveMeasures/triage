@@ -6,6 +6,7 @@ import { type GithubIdentity, READ_PERMISSIONS, githubRepoPermission, githubUser
 import { GithubApiError, isGithubMoved } from './github-errors.ts'
 import { GITHUB_API, encodedPath, githubJson, onTokenRejected, repoApi } from './github-requests.ts'
 import { isSha, refCommits } from './github-values.ts'
+import { perOwner } from './queue.ts'
 import { MAX_PACKAGE_BYTES, readConfigEntryPoints, readPackageEntryPoints } from './package-entry-points.ts'
 import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG } from './stasis-config.ts'
 import { treeListing } from './repository-changes.ts'
@@ -71,11 +72,10 @@ type AccessVerdict = { until: number; data: RepoMetadata; credential: 'user' | '
 type VerdictCache = { get(): AccessVerdict | undefined; set(verdict: Omit<AccessVerdict, 'until' | 'userToken'>): void }
 const MAX_ACCESS_VERDICTS = 1000
 // By the fetch reading GitHub, as installation tokens are: a test's own.
-const accessVerdicts = new WeakMap<typeof fetch, Map<string, AccessVerdict>>()
+const accessVerdicts = perOwner(() => new Map<string, AccessVerdict>())
 const hashed = (token: string) => createHash('sha256').update(token).digest('hex')
 onTokenRejected((token, fetchImpl) => {
-  const kept = accessVerdicts.get(fetchImpl)
-  if (!kept) return
+  const kept = accessVerdicts(fetchImpl)
   const rejected = hashed(token)
   for (const [key, verdict] of kept) if (verdict.userToken === rejected) kept.delete(key)
 })
@@ -83,8 +83,7 @@ onTokenRejected((token, fetchImpl) => {
 function verdictCache(config: ManagedConfig, user: RepositoryBrowserUser, repo: SelectedRepo, fetchImpl: typeof fetch): VerdictCache | null {
   const keepMs = config.repositoryAccessCacheMs
   if (!(keepMs > 0)) return null
-  const kept = accessVerdicts.get(fetchImpl) ?? new Map<string, AccessVerdict>()
-  accessVerdicts.set(fetchImpl, kept)
+  const kept = accessVerdicts(fetchImpl)
   // The token hashed with the rest, never kept as it is; the repository by
   // its name as the reader names it now (currentMetadata).
   const keyed = () => createHash('sha256').update(JSON.stringify([user.githubUserId, user.token, repo.repoId, repo.fullName.toLowerCase(), repo.installationId,

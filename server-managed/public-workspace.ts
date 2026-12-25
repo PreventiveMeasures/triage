@@ -193,5 +193,5 @@ async function sources(res: ServerResponse, deps: ManagedHttpDeps, snapshot: Wor
       || snapshot.reports.find(item => item.id === id)?.repo.github !== cached.repo.github) {
     cached.stream.destroy(); throw new TeamReportsError(404, 'workspace-changed')
   }
-  await stream(cached, { ...BROTLI_JSON, 'content-encoding': 'gzip' })
+  await stream(cached, { 'content-type': 'application/json', 'content-encoding': 'gzip' })
 }

@@ -1,8 +1,8 @@
 // The landing's counts per team and in total: rows triaged In progress and Fixed,
 // as the findings view merges and rolls them up, and linked issues and pull requests
 // by their status as last read (GitHub is never asked). Shared ones count once in the total.
-import { disjointSets } from '../common/disjoint-sets.ts'
 import { createHash } from 'node:crypto'
+import { disjointSets } from '../common/disjoint-sets.ts'
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, UserTeam } from './db.ts'
@@ -70,12 +70,12 @@ export function rowTriage(ids: readonly string[], triage: ReadonlyMap<string, An
 // merges its reports' (common/workspace-groups.js mergeReportGroups): those
 // sharing an App finding, and those of none sharing any finding.
 export function mergeRows(rows: readonly FindingRow[]): FindingRow[] {
-  const { find, join: joined } = disjointSets<number>()
+  const sets = disjointSets<number>()
   const first = new Map<string, number>()
   const join = (key: string, index: number) => {
     const other = first.get(key)
     if (other === undefined) first.set(key, index)
-    else joined(other, index)
+    else sets.join(other, index)
   }
   rows.forEach((row, index) => {
     if (row.app.length > 0) for (const id of row.app) join(`app\0${id}`, index)
@@ -83,7 +83,7 @@ export function mergeRows(rows: readonly FindingRow[]): FindingRow[] {
   })
   const merged = new Map<number, Set<string>>()
   rows.forEach((row, index) => {
-    const root = find(index)
+    const root = sets.find(index)
     const ids = merged.get(root) ?? new Set()
     for (const id of row.ids) ids.add(id)
     merged.set(root, ids)

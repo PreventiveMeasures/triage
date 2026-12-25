@@ -8,7 +8,7 @@ import type { ManagedConfig } from './config.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
 import { GITHUB_API, USER_AGENT, githubJson, onTokenRejected, repoApi } from './github-requests.ts'
 import { isId } from './github-values.ts'
-import { eachOf } from './queue.ts'
+import { eachOf, perOwner } from './queue.ts'
 
 const PER_PAGE = 100
 // Bound fan-out while keeping independent installations/permission checks off
@@ -21,12 +21,11 @@ const MAX_INSTALLATION_TOKENS = 256
 interface InstallationTokenEntry { token: string | null; expiresAt: number; pending: Promise<string> | null }
 // Credentials only: visibility, user identities, and permissions are never
 // cached here. Bound memory per transport and separate App/key/install scopes.
-const installationTokens = new WeakMap<typeof fetch, Map<string, InstallationTokenEntry>>()
+const installationTokens = perOwner(() => new Map<string, InstallationTokenEntry>())
 
 // A token GitHub rejected (401): an installation's no longer reused.
 onTokenRejected((token, fetchImpl) => {
-  const cache = installationTokens.get(fetchImpl)
-  if (!cache) return
+  const cache = installationTokens(fetchImpl)
   for (const [key, entry] of cache) if (entry.token === token) cache.delete(key)
 })
 
@@ -65,12 +64,12 @@ export function mergeRepos(...lists: ConnectedRepo[][]): ConnectedRepo[] {
 // archived ones: read-only history, not triage targets.
 function parseRepo(raw: unknown, installationId: number | null): ConnectedRepo | null {
   if (raw == null || typeof raw !== 'object') return null
-  const { archived, id, full_name: fullName, private: hidden, visibility, html_url: htmlUrl, default_branch: branch } = raw as Record<string, unknown>
+  const { archived, id, full_name: fullName, private: isPrivate, visibility, html_url: htmlUrl, default_branch: branch } = raw as Record<string, unknown>
   if (archived === true || !isId(id) || typeof fullName !== 'string' || fullName === '') return null
   return {
     id,
     fullName,
-    private: hidden === true,
+    private: isPrivate === true,
     visibility: visibility === 'public' || visibility === 'private' || visibility === 'internal' ? visibility : null,
     htmlUrl: typeof htmlUrl === 'string' ? htmlUrl : '',
     defaultBranch: typeof branch === 'string' ? branch : '',
@@ -142,8 +141,7 @@ async function listInstallationIds(jwt: string, fetchImpl: typeof fetch): Promis
 // Reuse installation credentials only in this process. Refresh well before
 // expiry and coalesce concurrent mints; failed or undated tokens are not cached.
 async function installationAccessToken(appId: string, privateKey: string, installId: number, fetchImpl: typeof fetch): Promise<string> {
-  let cache = installationTokens.get(fetchImpl)
-  if (!cache) { cache = new Map(); installationTokens.set(fetchImpl, cache) }
+  const cache = installationTokens(fetchImpl)
   const now = Date.now()
   for (const [key, entry] of cache) if (!entry.pending && entry.expiresAt <= now) cache.delete(key)
   const key = JSON.stringify([appId, createHash('sha256').update(privateKey).digest('hex'), installId])

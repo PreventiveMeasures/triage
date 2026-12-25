@@ -36,7 +36,7 @@ const REPORT_CACHE_BYTES = 16 * 1024 * 1024
 // `lite`: the reports without their findings' detail, for the board.
 type EncodedWorkspace = { reports: Buffer; lite: Buffer; trees: Buffer; summary: TeamWorkspaceSummary }
 type RetainedWorkspace = Omit<EncodedWorkspace, 'reports'> & { reports?: Buffer }
-export type TeamResponsePart = 'reports' | 'lite' | 'trees'
+type TeamResponsePart = 'reports' | 'lite' | 'trees'
 export const teamResponsePart = (route: string, query: URLSearchParams): TeamResponsePart =>
   route === 'trees' ? 'trees' : query.get('lite') === '1' ? 'lite' : 'reports'
 const reportCaches = perOwner(() => new Map<string, RetainedWorkspace>())

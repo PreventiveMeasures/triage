@@ -4,8 +4,8 @@
 import { isExactVersion } from '@preventive/upstream/semver.js'
 import type { ReviewVerdict } from '../common/dependency-reviews.js'
 import { isNpmPackageName } from '../common/managed/npm-packages.js'
-import { type Lru, lru } from './lru.ts'
-import { eachOf } from './queue.ts'
+import { lru } from './lru.ts'
+import { eachOf, perOwner } from './queue.ts'
 
 export type ReviewedLockfile = 'npm' | 'pnpm' | 'yarn1'
 // A dependency as a lockfile locks it: its integrity where it has one, Yarn 1's
@@ -76,7 +76,7 @@ const KEPT_MS = 60_000
 
 let registered: ReviewedDependencies | null = null
 let assembled = false
-const answers = new WeakMap<object, Lru<{ at: number; value: unknown }>>()
+const answers = perOwner(() => lru<{ at: number; value: unknown }>(100_000))
 
 // Once, before init(): a server already assembled keeps what it was given.
 export function registerReviewedDependencies(reviewed: ReviewedDependencies): void {
@@ -100,8 +100,8 @@ export function assembledReviewedDependencies(): ReviewedDependencies | null {
 // unreviewed and counted `unasked`, or without base) and logged.
 async function askEach<T>(method: (dependency: ReviewedDependency) => Promise<T>, dependencies: Map<string, ReviewedDependency>, what: string): Promise<Map<string, T>> {
   const told = new Map<string, T>()
-  const kept = answers.get(method) ?? answers.set(method, lru(100_000)).get(method)!
-  await eachOf([...dependencies].toReversed(), ASK_AT_ONCE, async ([key, dependency]) => {
+  const kept = answers(method)
+  await eachOf([...dependencies], ASK_AT_ONCE, async ([key, dependency]) => {
     const known = kept.get(key)
     if (known && Date.now() - known.at < KEPT_MS) { told.set(key, known.value as T); return }
     try {

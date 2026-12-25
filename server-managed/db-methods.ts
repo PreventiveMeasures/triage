@@ -16,6 +16,7 @@ import { type ActivityStore, activityMethods } from './activity.ts'
 import { type GithubCommitStore, type GithubMetadataStore, githubCommitMethods, githubMetadataMethods } from './github-metadata.ts'
 import { type ManagedIssue, type ManagedIssueStore, managedIssueMethods } from './managed-issues.ts'
 import type { IssueFixUpdate } from './github-issue-links.ts'
+import { isId } from './github-values.ts'
 import { type BundleBuildLeaseStore, bundleBuildLeaseMethods } from './bundle-build-leases.ts'
 import { type UpstreamCacheStore, upstreamCacheMethods } from './upstream-cache.ts'
 import { type TeamAppSummaryStore, teamAppSummaryMethods } from './team-app-summaries.ts'
@@ -1581,8 +1582,7 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
       const row = (await stmts.selectUserIdStmt.get(user.githubUserId)) as { id: string; role: Role }
       // Avoid the population check unless this login matches the configured
       // identity and still needs approval. NOT EXISTS stops at any other user.
-      if (initialAdminGithubId != null && Number.isSafeInteger(initialAdminGithubId) && initialAdminGithubId > 0
-        && user.githubUserId === initialAdminGithubId && row.role === 'none') {
+      if (isId(initialAdminGithubId) && user.githubUserId === initialAdminGithubId && row.role === 'none') {
         await stmts.promoteInitialAdminStmt.run(row.id, row.id)
       }
       return row.id
