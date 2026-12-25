@@ -891,13 +891,13 @@ async function handleRepositoryDependencyReview({ res, deps, cookie, s, body }: 
     sendJson(res, 400, { error: 'bad-request' }); return
   }
   if (since !== null && deps.reviewedDependencies) { sendJson(res, 400, { error: 'since-unsupported' }); return }
-  const repo = (await deps.db.listAllRepos()).find(row => row.repoId === repoId)
+  const fullName = await deps.db.getRepoFullName(repoId)
   // A caller can hold the body open while their admin access is revoked.
   if (await sessionAs('admin', res, deps, cookie) == null) return
-  const setting = repo ? await deps.db.setRepoDependencyReview(repoId, { enabled, required, ...deps.reviewedDependencies ? {} : { since: since as string | null },
-    ...lockfiles ? { lockfiles } : {} }) : null
-  if (!repo || !setting) { sendJson(res, 404, { error: 'no-repository' }); return }
-  await activity(deps, s.user, 'repository', enabled ? 'enabled dependency review' : 'disabled dependency review', { repo: repo.fullName })
+  const setting = fullName === null ? null : await deps.db.setRepoDependencyReview(repoId, { enabled, required, ...deps.reviewedDependencies ? {} : { since: since as string | null },
+    ...lockfiles ? { lockfiles } : {} })
+  if (fullName === null || !setting) { sendJson(res, 404, { error: 'no-repository' }); return }
+  await activity(deps, s.user, 'repository', enabled ? 'enabled dependency review' : 'disabled dependency review', { repo: fullName })
   sendJson(res, 200, { ok: true, dependencyReview: setting })
 }
 
@@ -948,9 +948,9 @@ async function handleRepositoryImpact({ res, deps, query, s }: DataAsked): Promi
   if (!requireRole(res, s.user, 'admin')) return
   const repoId = Number(query.get('repoId'))
   if (!Number.isSafeInteger(repoId)) { sendJson(res, 400, { error: 'bad-repo' }); return }
-  const repo = (await deps.db.listAllRepos()).find((candidate) => candidate.repoId === repoId)
-  if (repo == null) { sendJson(res, 404, { error: 'no-repo' }); return }
-  sendJson(res, 200, { repoId, fullName: repo.fullName, ...await repositoryImpact(deps, repoId) })
+  const fullName = await deps.db.getRepoFullName(repoId)
+  if (fullName === null) { sendJson(res, 404, { error: 'no-repo' }); return }
+  sendJson(res, 200, { repoId, fullName, ...await repositoryImpact(deps, repoId) })
 }
 
 // The exact name and acknowledgement are checked here too; the UI's dialog is
@@ -1269,12 +1269,6 @@ async function canAccessBundle(deps: ManagedHttpDeps, user: StoredUser, id: stri
   return rec.visible && rec.repoId !== null && deps.db.userCanReadRepoPath(user.id, rec.repoId, rec.repoDirectory)
 }
 
-async function bundleRepos(deps: ManagedHttpDeps, user: StoredUser) {
-  const repos = await deps.db.listSelectedRepos()
-  const access = await contentAccess(deps.db, user)
-  return repos.filter(access.bundle)
-}
-
 async function repositoryBrowserUser(deps: ManagedHttpDeps, userId: string) {
   const [githubUserId, token] = await Promise.all([
     deps.db.getUserGithubId(userId), ensureUserAccessToken(deps.config, deps.db, userId, Date.now()),
@@ -1309,7 +1303,7 @@ async function backfillCatalogCommits(deps: ManagedHttpDeps, userId: string, mis
 // Names alone need only managed access (view or above); GitHub access is
 // verified before any refs or directory data are returned.
 async function handleBrowsableRepositories({ res, deps, s }: DataAsked): Promise<void> {
-  sendJson(res, 200, { repos: selectableRepos(await bundleRepos(deps, s.user)) })
+  sendJson(res, 200, { repos: selectableRepos((await repositoryGrants(deps, s.user)).repos) })
 }
 
 type RepositoryReader = Awaited<ReturnType<ReturnType<typeof createRepositoryBrowser>['reader']>>
@@ -3618,12 +3612,10 @@ async function handleCreateBundle({ req, res, deps, cookie, s }: DataAsked): Pro
     const authorize = async (directory: string) => {
       const session = await checkMutation(req, res, deps, cookie, { role: 'manage' })
       if (!session) return null
-      const repo = (await bundleRepos(deps, session.user)).find(item => item.repoId === input.repoId)
-      if (!repo) throw new BundleBuildError(404, 'no-repository')
-      const scopes = session.user.role === 'admin' ? [null]
-        : (await deps.db.listRepoScopesForUser(session.user.id)).filter(scope => scope.repoId === input.repoId).map(scope => scope.path)
-      if (scopedDirectory(directory, scopes) !== null) throw new BundleBuildError(403, 'build-scope')
-      return { ...session, repo, scopes }
+      const allowed = repositoryAccessIn(await repositoryGrants(deps, session.user), input.repoId, directory)
+      if (!allowed) throw new BundleBuildError(404, 'no-repository')
+      if (allowed.virtualEntries !== null) throw new BundleBuildError(403, 'build-scope')
+      return { ...session, ...allowed }
     }
     const access = await authorize(input.directory)
     if (!access) return
