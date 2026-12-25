@@ -8,7 +8,8 @@ import { compactTime } from './repository-history.js'
 import { STATE_ICONS, icon, issueState } from './repository-tiles.js'
 import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeeks, watchActivitySubtabs } from './repository-activity.js'
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
-import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, number, readingBody, sessionKept, shownElements, staleOf, staleText } from './activity-reads.js'
+import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText } from './activity-reads.js'
+import { grouped, plural } from './count.js'
 
 // How long apart a year still being read, or counted by GitHub, is asked
 // again; each answer reading no more doubles the wait, up to MAX_WAIT_MS.
@@ -337,7 +338,6 @@ export function niceScale(max) {
 
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const compact = value => compactNumber.format(value)
-const plural = (count, one, many = `${one}s`) => `${number(count)} ${count === 1 ? one : many}`
 const day = (at, year = false, weekday = false) => new Date(at).toLocaleDateString('en-US', { ...weekday ? { weekday: 'short' } : {}, month: 'short', day: 'numeric',
   ...year ? { year: 'numeric' } : {}, timeZone: 'UTC' })
 const isoDay = at => new Date(at).toISOString().slice(0, 10)
@@ -353,8 +353,8 @@ const columnName = (column, now) => `${column.day ? '' : 'Week of '}${day(column
 // A column's figures, in words: with agents, and releases, where the plots
 // set them apart (`apart`).
 const columnText = (column, now, apart = {}) => `${columnName(column, now)}: ${plural(column.commits, 'commit')}${apart.agents
-  ? `, ${number(column.agents)} with agents` : ''}${apart.releases ? `, ${plural(column.releases, 'release')}` : ''}${column.additions === null ? ''
-  : `, +${number(column.additions)} −${number(column.deletions)} lines`}`
+  ? `, ${grouped(column.agents)} with agents` : ''}${apart.releases ? `, ${plural(column.releases, 'release')}` : ''}${column.additions === null ? ''
+  : `, +${grouped(column.additions)} −${grouped(column.deletions)} lines`}`
 // What names a column under the plots: in a week, each day; in a month, each
 // week's Sunday; in a quarter, every other week; in a year, each month where
 // it starts, January by its year.
@@ -371,7 +371,7 @@ function columnLabel(columns, at, span) {
 // or less where that was any.
 const versus = (count, previous, before) => previous === null || count === null ? null
   : count === previous ? `Same as ${before}`
-  : `${count > previous ? '↑' : '↓'}${previous > 0 ? ` ${Math.max(1, Math.round(Math.abs(count - previous) / previous * 100))}%` : ''} from ${number(previous)} ${before}`
+  : `${count > previous ? '↑' : '↓'}${previous > 0 ? ` ${Math.max(1, Math.round(Math.abs(count - previous) / previous * 100))}%` : ''} from ${grouped(previous)} ${before}`
 // `part` of `whole`, in whole percents: none and all alone 0 and 100.
 const share = (part, whole) => part === 0 ? 0 : part === whole ? 100 : Math.min(99, Math.max(1, Math.round(part / whole * 100)))
 // What a year being read, or counted by GitHub, says while it is asked
@@ -379,8 +379,8 @@ const share = (part, whole) => part === 0 ? 0 : part === whole ? 100 : Math.min(
 // shown meanwhile as it was before.
 function waitingText(answer, latest = false) {
   const what = latest ? 'latest ' : ''
-  if (answer.reading !== null) return `Reading this repository’s ${what}commits… ${number(answer.reading)}${answer.weeks === 52 ? ' of the last year' : ''} so far`
-  return answer.pulls === null ? `GitHub is still counting this repository’s ${what}commits…` : `Reading this repository’s pull requests… ${number(answer.pulls)} so far`
+  if (answer.reading !== null) return `Reading this repository’s ${what}commits… ${grouped(answer.reading)}${answer.weeks === 52 ? ' of the last year' : ''} so far`
+  return answer.pulls === null ? `GitHub is still counting this repository’s ${what}commits…` : `Reading this repository’s pull requests… ${grouped(answer.pulls)} so far`
 }
 // A share beside the one the same days a period earlier gave.
 const versusShare = (now, then, before) => now === then ? `Same as ${before}` : `${now > then ? '↑' : '↓'} from ${then}% ${before}`
@@ -480,18 +480,18 @@ class RepositoryPulse extends Shown {
     const linesCounting = counting ?? (answer.stats?.lines === null ? 'Counting…' : null)
     // Pull requests merged or issues closed, beside those opened; none while
     // the period reads.
-    const told = (label, kind, opened) => answer[kind] ? this.renderTile(label, number(answer[kind].count), versus(answer[kind].count, answer[kind].previous, before),
-      `${number(answer[opened].count)} opened`) : this.renderTile(label, '–', 'Reading…', '')
+    const told = (label, kind, opened) => answer[kind] ? this.renderTile(label, grouped(answer[kind].count), versus(answer[kind].count, answer[kind].previous, before),
+      `${grouped(answer[opened].count)} opened`) : this.renderTile(label, '–', 'Reading…', '')
     // The lists, three of them (commits pushed directly, and issues) a row
     // with when commits are made where the pulse is wide enough.
     const lists = this.renderLists(answer, narrowing, now)
     return html`<section class="pulse-tiles" aria-label="Figures">
-        ${this.renderTile('Commits', summary.commits === null ? '–' : number(summary.commits), counting ?? versus(summary.commits, summary.previous, before), 'to the default branch')}
-        ${this.renderTile('Contributors', summary.authors === null ? '–' : number(summary.authors), counting, 'who made them')}
+        ${this.renderTile('Commits', summary.commits === null ? '–' : grouped(summary.commits), counting ?? versus(summary.commits, summary.previous, before), 'to the default branch')}
+        ${this.renderTile('Contributors', summary.authors === null ? '–' : grouped(summary.authors), counting, 'who made them')}
         ${told('Pull requests merged', 'merged', 'opened')}
         ${told('Issues closed', 'closed', 'created')}
         ${answer.stats?.lines === false ? nothing : this.renderTile('Lines', summary.additions === null ? '–'
-          : html`<span class="is-added">+${number(summary.additions)}</span> <span class="is-removed">−${number(summary.deletions)}</span>`, linesCounting,
+          : html`<span class="is-added">+${grouped(summary.additions)}</span> <span class="is-removed">−${grouped(summary.deletions)}</span>`, linesCounting,
         'added and removed', summary.additions === null ? nothing : this.renderRatio(summary.additions, summary.deletions))}
         ${summary.agents === null || !withAny(answer.stats, 'agents') ? nothing : this.renderAgentsTile(summary, before)}
       </section>
@@ -513,7 +513,7 @@ class RepositoryPulse extends Shown {
       + 'releases, tagged commits changing only package.json, lockfiles and changelogs, counted in neither'}>With agents</span>`,
     own === 0 ? '–' : `${share(summary.agents, own)}%`, summary.previousAgents === null || own === 0 || !earlier
       ? null : versusShare(share(summary.agents, own), share(summary.previousAgents, earlier), before),
-    own === 0 ? `no commits${releases}` : `${number(summary.agents)} of ${plural(own, 'commit')}${releases}`)
+    own === 0 ? `no commits${releases}` : `${grouped(summary.agents)} of ${plural(own, 'commit')}${releases}`)
   }
 
   renderTile(label, value, note, detail, more = nothing) {
@@ -588,7 +588,7 @@ class RepositoryPulse extends Shown {
         <div class="pulse-plot">
           ${this.renderTicks(commits.ticks.map(tick => [tick / commits.top, compact(tick), tick === 0]))}
           <div class="pulse-columns">${columns.map((item, index) => column(item, index, true,
-            html`${figure(item, number(item.commits))}${split ? bar(' is-split', item.commits / commits.top, parts(item)) : bar('', item.commits / commits.top)}`))}</div>
+            html`${figure(item, grouped(item.commits))}${split ? bar(' is-split', item.commits / commits.top, parts(item)) : bar('', item.commits / commits.top)}`))}</div>
         </div>
         ${lines ? html`<div class="pulse-head is-sub"><h3>Lines</h3><span>added and removed a ${unit}</span>
             <span class="pulse-legend"><span class="pulse-key is-added"></span>Added<span class="pulse-key is-removed"></span>Removed</span></div>
@@ -620,15 +620,15 @@ class RepositoryPulse extends Shown {
     return html`<div class=${`pulse-tip${middle > 0.6 ? ' is-left' : ''}`} style=${styleMap({ '--x': `${middle}` })} aria-hidden="true">
       <span class="pulse-tip-when">${columnName(column, now)}${column.day ? column.from === today ? html` <span>today</span>` : nothing
         : now < column.to ? html` <span>so far</span>` : nothing}</span>
-      <span class="pulse-tip-row"><span class=${`pulse-tip-key${apart.agents || apart.releases ? ' is-none' : ''}`}></span><strong>${number(column.commits)}</strong> ${
+      <span class="pulse-tip-row"><span class=${`pulse-tip-key${apart.agents || apart.releases ? ' is-none' : ''}`}></span><strong>${grouped(column.commits)}</strong> ${
   column.commits === 1 ? 'commit' : 'commits'}</span>
-      ${apart.agents ? html`<span class="pulse-tip-row"><span class="pulse-tip-key"></span><strong>${number(column.agents)}</strong> with agents</span>` : nothing}
-      ${apart.releases ? html`<span class="pulse-tip-row"><span class="pulse-tip-key is-release"></span><strong>${number(column.releases)}</strong> ${column.releases === 1
+      ${apart.agents ? html`<span class="pulse-tip-row"><span class="pulse-tip-key"></span><strong>${grouped(column.agents)}</strong> with agents</span>` : nothing}
+      ${apart.releases ? html`<span class="pulse-tip-row"><span class="pulse-tip-key is-release"></span><strong>${grouped(column.releases)}</strong> ${column.releases === 1
         ? 'release' : 'releases'}</span>` : nothing}
-      ${column.additions === null ? nothing : html`<span class="pulse-tip-row"><span class="pulse-tip-key is-added"></span><strong>+${number(column.additions)}</strong> added</span>
-        <span class="pulse-tip-row"><span class="pulse-tip-key is-removed"></span><strong>−${number(column.deletions)}</strong> removed</span>`}
+      ${column.additions === null ? nothing : html`<span class="pulse-tip-row"><span class="pulse-tip-key is-added"></span><strong>+${grouped(column.additions)}</strong> added</span>
+        <span class="pulse-tip-row"><span class="pulse-tip-key is-removed"></span><strong>−${grouped(column.deletions)}</strong> removed</span>`}
       ${people.length > 0 ? html`<span class="pulse-tip-people">${week ? html`<span class="pulse-tip-note">Its week’s</span>` : nothing}
-        ${people.map(person => html`<span class="pulse-tip-person">${contributor(person)}<strong>${number(person.commits)}</strong></span>`)}</span>` : nothing}
+        ${people.map(person => html`<span class="pulse-tip-person">${contributor(person)}<strong>${grouped(person.commits)}</strong></span>`)}</span>` : nothing}
     </div>`
   }
 
@@ -714,7 +714,7 @@ class RepositoryPulse extends Shown {
           @click=${() => this.showPerson(person.key)}>${contributor(person)}</button>
           ${person.login ? html`<a class="pulse-rank-profile" href=${profile(person.login)} target="_blank" rel="noopener noreferrer"
             aria-label=${`${commitAuthorName(person.login, person.name)} on GitHub`}>${PROFILE_ICON}</a>` : nothing}</span>
-        <span class="pulse-rank-bar"><span style=${styleMap({ '--value': `${person.commits / top}` })}></span><span class="pulse-rank-value">${number(person.commits)}</span></span>
+        <span class="pulse-rank-bar"><span style=${styleMap({ '--value': `${person.commits / top}` })}></span><span class="pulse-rank-value">${grouped(person.commits)}</span></span>
         ${lines ? html`<span class="pulse-rank-lines"><span class="is-added">+${compact(person.additions)}</span> <span
           class="is-removed">−${compact(person.deletions)}</span></span>` : nothing}
       </li>`)}</ol>
@@ -761,7 +761,7 @@ class RepositoryPulse extends Shown {
     const unlisted = Math.max(0, direct.count - direct.items.length)
     return html`<section class="pulse-panel pulse-list" aria-label="Direct commits">
       <div class="pulse-head"><h3 data-tooltip="Commits pushed to the default branch, not merged from a pull request">Direct commits</h3>${narrowing
-        ? html`<span class="pulse-narrowed">${to}</span>` : nothing}<span class="pulse-count">${number(direct.count)}</span></div>
+        ? html`<span class="pulse-narrowed">${to}</span>` : nothing}<span class="pulse-count">${grouped(direct.count)}</span></div>
       ${direct.count === 0 ? html`<p class="pulse-note">None ${scope}.</p>` : html`<ol>${shown.map(item => html`<li><a class=${`pulse-item is-commit${item.kind ? ` is-${item.kind}` : ''}`}
         href=${repo ? `https://github.com/${repo}/commit/${item.sha}` : nothing} target="_blank" rel="noopener noreferrer"><span class="issue-state" role="img"
         aria-label=${item.kind ? DIRECT_KINDS[item.kind] : 'Commit'}>${COMMIT_ICON}</span>
@@ -801,7 +801,7 @@ class RepositoryPulse extends Shown {
     const all = repo ? `https://github.com/${repo}/${items === 'pulls' ? 'pulls' : 'issues'}?q=${encodeURIComponent(`${search}${range}${by}`)}` : null
     const { who, to, scope } = narrowedWords(narrowing)
     return html`<section class="pulse-panel pulse-list" aria-label=${title}>
-      <div class="pulse-head"><h3>${title}</h3>${narrowing ? html`<span class="pulse-narrowed">${to}</span>` : nothing}${modeButtons(`${title} shown`, kinds.map(([name, label]) => [name, html`${label}<span class="n">${told?.[name] ? number(told[name].count) : '–'}</span>`]), kind,
+      <div class="pulse-head"><h3>${title}</h3>${narrowing ? html`<span class="pulse-narrowed">${to}</span>` : nothing}${modeButtons(`${title} shown`, kinds.map(([name, label]) => [name, html`${label}<span class="n">${told?.[name] ? grouped(told[name].count) : '–'}</span>`]), kind,
           name => () => this.showList(items, name))}
       </div>
       ${narrowing?.nobody ? html`<p class="pulse-note">${who}’s commits name no GitHub account to find their ${title.toLowerCase()} by.</p>`
@@ -816,7 +816,7 @@ class RepositoryPulse extends Shown {
             ${item.at == null ? nothing : html`<time datetime=${new Date(item.at).toISOString()}>${compactTime(item.at)}</time>`}</span>
         </a></li>`
       })}</ol>`}
-      ${all && listed !== null && count > listed.length ? html`<a class="pulse-all" href=${all} target="_blank" rel="noopener noreferrer">All ${number(count)} on GitHub</a>` : nothing}
+      ${all && listed !== null && count > listed.length ? html`<a class="pulse-all" href=${all} target="_blank" rel="noopener noreferrer">All ${grouped(count)} on GitHub</a>` : nothing}
     </section>`
   }
 

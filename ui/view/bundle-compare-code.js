@@ -44,6 +44,7 @@ import { readKept, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
 import { emit } from './emit.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 const KINDS = [
   { kind: 'changed', label: 'Modified', letter: 'M' },
@@ -1426,9 +1427,8 @@ export class BundleCompareCode extends LitElement {
           aria-pressed=${String(!!state.bundleSourcePretty)} aria-busy=${pretty.status === 'loading' ? 'true' : nothing} aria-label="Pretty-print"
           data-tooltip=${`${prettyTooltip(pretty, pretty.json, pretty.folds)}${affectedFiles(pretty.affects)}`}
           @click=${() => { togglePrettySource(pretty.folds); this._viewChanged() }}>${PRETTY_ICON}</button>` : nothing}
-        ${diffable ? html`<span class="bundles-overview-sort bundle-compare-code-layout" role="group" aria-label="Diff layout">
-          ${[['unified', 'Unified'], ['split', 'Split']].map(([value, label]) => html`<button type="button" aria-pressed=${String(prefs.layout === value)} @click=${() => { prefs.layout = value; this.requestUpdate() }}>${label}</button>`)}
-        </span>` : nothing}`
+        ${diffable ? orderButtons('Diff layout', [['unified', 'Unified'], ['split', 'Split']], prefs.layout, value => { prefs.layout = value; this.requestUpdate() },
+          'bundles-overview-sort bundle-compare-code-layout') : nothing}`
   }
 
   // Every line quoting each repointed specifier. Rows for one specifier

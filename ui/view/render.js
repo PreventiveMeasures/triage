@@ -18,7 +18,7 @@ import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFil
 import { reportDuplicateIds } from './report-duplicates.js'
 import { SOURCE_LABELS, revalidateKindOf } from '@preventive/report'
 import { COMBO_FIELDS, buildAnalyzerTags } from './analyzer-tags.js'
-import { COMMENT_ICON, FIX_ICON, FLAG_ICON, badgeLabel } from './render-finding.js'
+import { badgeLabel } from './render-finding.js'
 import { computeFindingCountsByFile, computeTransitiveCounts, fileHasFindings, mergeReportsTree } from './file-counts.js'
 import { renderTreeView } from './render-files.js'
 import { automaticFixFor, cardLinkFor, managedIssueFor } from './managed-issues.js'
@@ -59,7 +59,7 @@ import { createViewRenderer } from './render-transition.js'
 import { loadManagedTrees } from './managed-trees.js'
 import { managedDetailsFolded, managedDetailsLens, managedDetailsReplacing, managedDetailsWaiting } from './managed-details.js'
 import { withCompare } from './compare-load.js'
-import { NEXT_ICON, PREV_ICON } from './lit-icons.js'
+import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon } from './lit-icons.js'
 
 // Bring the report pane up over the landing page.
 function showReport() {
@@ -496,14 +496,14 @@ function kanbanCardTemplate(g, opts = {}) {
   let action = nothing
   if (isKanban && fix) {
     action = isHttpUrl(fix)
-      ? html`<managed-fix-link class="kanban-action kanban-fix-link" compact .url=${fix}>${FIX_ICON}</managed-fix-link>`
+      ? html`<managed-fix-link class="kanban-action kanban-fix-link" compact .url=${fix}>${fixIcon()}</managed-fix-link>`
       : canEditTriage(activeTab)
-      ? html`<button type="button" class="kanban-action mark-fix" data-tooltip=${`Edit fix link: ${fix}`} aria-label=${`Edit fix link: ${fix}`}>${FIX_ICON}</button>`
-      : html`<span class="kanban-action kanban-fix-note" role="img" data-tooltip=${`Fix: ${fix}`} aria-label=${`Fix: ${fix}`}>${FIX_ICON}</span>`
+      ? html`<button type="button" class="kanban-action mark-fix" data-tooltip=${`Edit fix link: ${fix}`} aria-label=${`Edit fix link: ${fix}`}>${fixIcon()}</button>`
+      : html`<span class="kanban-action kanban-fix-note" role="img" data-tooltip=${`Fix: ${fix}`} aria-label=${`Fix: ${fix}`}>${fixIcon()}</span>`
   } else if (isKanban && (comment || (isManagedUiMode() && canTriageFinding(activeTab)))) {
     // Managed subscriptions stay mounted before the first remote comment;
     // an empty preview hides itself.
-    action = html`<comment-preview class="kanban-action" .finding=${activeTab} .comment=${comment}>${COMMENT_ICON}</comment-preview>`
+    action = html`<comment-preview class="kanban-action" .finding=${activeTab} .comment=${comment}>${commentIcon()}</comment-preview>`
   }
   const inner = html`<div class="kanban-badge-col">
       <span
@@ -511,7 +511,7 @@ function kanbanCardTemplate(g, opts = {}) {
         data-tooltip=${sevCorrected ? `${badgeLabel(kanbanSev)} — corrected from ${badgeLabel(activeTab.severity)}` : nothing}
         aria-label=${sevCorrected ? `Severity ${badgeLabel(kanbanSev)}, corrected from ${badgeLabel(activeTab.severity)}` : `Severity ${badgeLabel(kanbanSev)}`}
       >${SEVERITY_LETTERS[kanbanSev] ?? '?'}${sevCorrected ? '*' : ''}</span>
-      ${activeEntry?.flagged === true ? html`<span class="kanban-flag" aria-label="Flagged">${FLAG_ICON}</span>` : nothing}
+      ${activeEntry?.flagged === true ? html`<span class="kanban-flag" aria-label="Flagged">${flagIcon()}</span>` : nothing}
       ${action}
     </div>
     <span class="kanban-title">${title}</span>

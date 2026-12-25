@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
+import { CHEVRON_DOWN } from './lit-icons.js'
 
 // The option the arrow `key` moves to from `options[index]`: the one beside it, or in rows as
 // wide as the first, the one in line on the row below or above (the last where that row is
@@ -155,7 +156,7 @@ export class SearchableSelector extends LitElement {
     const tabValue = enabled.find(option => option.value === this.value)?.value ?? enabled[0]?.value
     return html`<button type="button" class="trigger" popovertarget="selector-menu" aria-label=${this.label} aria-haspopup="dialog" aria-expanded=${this._open} ?disabled=${this.disabled}>
       ${selected ? this.optionIcon(selected) : nothing}<span class="name" data-tooltip-truncated data-tooltip=${selected?.label ?? nothing}>${selected?.label ?? this.placeholder}</span>${selected?.detail ? html`<span class=${selected.detailNote ? 'detail is-noted' : 'detail'} ?data-tooltip-truncated=${!selected.detailNote} data-tooltip=${selected.detailNote ?? selected.detail}>${selected.detail}</span>` : nothing}
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      ${CHEVRON_DOWN}
     </button><div class="menu" id="selector-menu" popover="auto" role="dialog" aria-label=${this.label} @beforetoggle=${this._beforeToggle} @toggle=${this._toggle} @keydown=${this._keyDown}>
       <div class="search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
         <input type="search" placeholder=${`${this.searchLabel}…`} aria-label=${this.searchLabel} aria-controls="selector-options" .value=${live(this._query)} @input=${event => { this._query = event.target.value }}>

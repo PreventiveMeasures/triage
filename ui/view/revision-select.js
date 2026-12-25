@@ -4,9 +4,9 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
+import { CHEVRON_DOWN } from './lit-icons.js'
 
 export const commitIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/></svg>`
-const chevronIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>`
 
 const REVISION_TYPES = [
   { kind: 'branch', label: 'Branch', icon: html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="3" r="1.5"/><path d="M4 4.5v7m0-3h3a5 5 0 0 0 5-4"/></svg>` },
@@ -355,11 +355,11 @@ export class RevisionSelect extends LitElement {
         @focus=${() => this.show()} @click=${() => this.show()} @keydown=${this.keyDown}
         @input=${event => { this.change('input', this.kind, event.target.value); this.show({ query: event.target.value }) }}></span>
       ${listed ? html`<button type="button" class="revision-expand" aria-label=${`Show ${this.kind} suggestions`} aria-expanded=${this._open} ?disabled=${this.disabled}
-        @mousedown=${event => event.preventDefault()} @click=${() => { if (this._open) this.close(); else { this.focusName(); this.show() } }}>${chevronIcon}</button>` : nothing}
+        @mousedown=${event => event.preventDefault()} @click=${() => { if (this._open) this.close(); else { this.focusName(); this.show() } }}>${CHEVRON_DOWN}</button>` : nothing}
       <div class="revision-menu" id="revisions" popover="auto" role="listbox" aria-label=${`${label} suggestions`}
         @beforetoggle=${event => { this._open = event.newState === 'open'; delete event.target.dataset.positioned; if (!this._open) this._active = -1 }}>
         <div class="revision-options">${this.sections(choices).map(({ header, index: headerIndex, items }) => header
-          ? html`<button type="button" role="option" class="revision-group" id=${`revision-${headerIndex}`} aria-selected="false" aria-expanded=${header.expanded} ?data-active=${headerIndex === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => { this._active = -1; this.toggleGroup(header.prefix) }}>${chevronIcon}<span>${header.prefix}/</span><span class="count" aria-label=${`${header.count} branches`}>${header.count}</span></button>`
+          ? html`<button type="button" role="option" class="revision-group" id=${`revision-${headerIndex}`} aria-selected="false" aria-expanded=${header.expanded} ?data-active=${headerIndex === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => { this._active = -1; this.toggleGroup(header.prefix) }}>${CHEVRON_DOWN}<span>${header.prefix}/</span><span class="count" aria-label=${`${header.count} branches`}>${header.count}</span></button>`
           : html`<div class="revision-section" role="none">${items.map(({ entry, index }) => html`<button type="button" role="option" id=${`revision-${index}`} aria-label=${ifDefined(entry.label === undefined ? undefined : entry.name)} aria-selected=${entry.name === this.name} ?data-active=${index === this._active} tabindex="-1" @mousedown=${event => event.preventDefault()} @click=${() => this.pick(entry.name)}><span data-tooltip-truncated data-tooltip=${entry.name}>${entry.label ?? entry.name}</span></button>`)}</div>`)}</div>
         ${choices.length > 0 ? nothing : html`<p class="revision-empty">${this._query ? 'No matching suggestions. Enter a revision name to browse.' : `No ${this.kind} suggestions available.`}</p>`}
       </div>

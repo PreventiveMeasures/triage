@@ -1,10 +1,9 @@
 import { css, html, nothing } from 'lit'
-import { appMarkup } from './markup.js'
 import { HoverPreviewElement } from './hover-preview.js'
 import { isHttpUrl } from '@preventive/report'
 import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.ts'
 import { managedFixes, subscribeFixes } from './managed-pull-requests.js'
-import { GITHUB_ICON_SVG } from './icons.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 const labels = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged', completed: 'Completed', not_planned: 'Not planned', duplicate: 'Duplicate', unknown: 'Closed' }
 const prIcon = html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3" r="1.75"/><circle cx="4" cy="13" r="1.75"/><circle cx="12" cy="13" r="1.75"/><path d="M4 4.75v6.5M12 11.25V5a2 2 0 0 0-2-2H8m2-2L8 3l2 2"/></svg>`
@@ -117,7 +116,7 @@ class ManagedFixLink extends HoverPreviewElement {
       @focusin=${this._keepPreview} @focusout=${this._leavePreview}
       @click=${event => { event.stopPropagation(); this._hidePreview() }}>
       <div class="preview-header">
-        <span class="preview-ref">${appMarkup(GITHUB_ICON_SVG)}<span>${name}</span></span>
+        <span class="preview-ref">${GITHUB_ICON}<span>${name}</span></span>
         <span class=${`status ${status}`}>${icon}${data ? labels[status] : pr ? 'Pull request' : 'Issue'}</span>
       </div>
       ${data ? html`<div class="preview-title">${data.title}</div>` : nothing}

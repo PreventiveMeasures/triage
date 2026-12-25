@@ -6,7 +6,7 @@ import { live } from 'lit/directives/live.js'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { emit } from './emit.js'
-import { CODE_MODE_ICON, FILES_MODE_ICON } from './lit-icons.js'
+import { CODE_MODE_ICON, FILES_MODE_ICON, searchIcon } from './lit-icons.js'
 
 const PLACEHOLDER = {
   files:   'Filter files…',
@@ -21,11 +21,6 @@ const MODE_LABEL = {
   issues:  'Search issues',
   largest: 'Largest files',
 }
-
-const SEARCH_ICON = html`<svg class="bundle-code-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-  <circle cx="6.5" cy="6.5" r="4.5"/>
-  <path d="M9.7 9.7L13 13" stroke-linecap="round"/>
-</svg>`
 
 const MODE_ICONS = {
   files: FILES_MODE_ICON,
@@ -58,7 +53,7 @@ class BundleCodeSearch extends StateElement {
     const stored = state.bundleCodeSearchMode
     const activeMode = this.modes.includes(stored) ? stored : 'files'
     const placeholder = PLACEHOLDER[activeMode] ?? PLACEHOLDER.files
-    return html`${SEARCH_ICON}
+    return html`${searchIcon('bundle-code-search-icon')}
       <input
         type="text"
         class="bundle-code-search-input"

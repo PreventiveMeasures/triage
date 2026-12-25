@@ -3,7 +3,8 @@
 // their text read. The last KEPT_TREES read are kept for the session.
 import { LitElement, html, nothing } from 'lit'
 import { fetchRepositoryTree } from './client-managed.js'
-import { number, readingBody, sessionKept, shownElements } from './activity-reads.js'
+import { readingBody, sessionKept, shownElements } from './activity-reads.js'
+import { grouped } from './count.js'
 import { readKept, trimKept } from './kept-entries.js'
 import './bundle-treemap.js'
 
@@ -45,7 +46,7 @@ class RepositoryTreemap extends Shown {
     if (!this.repository?.commit) return nothing
     const entry = treeRead(this.repository)
     if (entry.status !== 'ready') return readingBody(entry, 'Reading its files…', () => { sessionTrees().delete(entry.key); repaint() })
-    return html`${entry.cut ? html`<p class="history-note">Only the ${number(entry.details.fileSizes.size)} files nearest its root are drawn.</p>` : nothing}
+    return html`${entry.cut ? html`<p class="history-note">Only the ${grouped(entry.details.fileSizes.size)} files nearest its root are drawn.</p>` : nothing}
       <bundle-treemap .details=${entry.details}></bundle-treemap>`
   }
 }

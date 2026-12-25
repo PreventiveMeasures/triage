@@ -44,6 +44,7 @@ import { railLetters } from '../view/sidebar-rail.js'
 import '../view/repository-selector.js'
 import '../view/user-selector.js'
 import './repository-aliases.js'
+import { CHEVRON_DOWN } from '../view/lit-icons.js'
 
 function adminAvatar(id, login) {
   return html`<span class="avatar" aria-hidden="true">
@@ -238,7 +239,7 @@ class ManagedAdminHistory extends ManagedPage {
     const kinds = HISTORY_KINDS.filter(kind => kind !== 'access' || this._role === 'admin')
     return html`<select class="kind-filter" aria-label="Filter history by type" .value=${this._filter}
       @change=${(event) => { this._filter = event.target.value; void this._load() }}>
-      <button type="button"><selectedcontent></selectedcontent><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+      <button type="button"><selectedcontent></selectedcontent>${CHEVRON_DOWN}</button>
       <option value="all" ?selected=${this._filter === 'all'}>All activity</option>
       ${kinds.map(kind => html`<option value=${kind} ?selected=${this._filter === kind}>${kindChip(kind)}</option>`)}
     </select>`

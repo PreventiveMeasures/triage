@@ -16,13 +16,14 @@ import { yoursMark, yoursSaid } from './npm-review-presentation.js'
 import { withCompare } from './compare-load.js'
 import { npmDeltaTip, reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { githubUser, githubUserName, knowGithubUsers } from './github-users.js'
-import { GITHUB_ICON_SVG } from './icons.js'
-import { appMarkup } from './markup.js'
+import { GITHUB_ICON } from './lit-icons.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
 import { managedHistory } from './managed-history.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
 import { plainClick, sessionKept } from './activity-reads.js'
+import { grouped, plural } from './count.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 const KEEP_MS = 2 * 60_000
 const RETRY_MS = 30_000
@@ -241,7 +242,6 @@ function untold(repoId, entry, failure) {
   return failure ? failedRead(failure) : unreviewed()
 }
 
-const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 // How long ago `at` was, as the tab says when what it shows was read.
 function ago(at, now = Date.now()) {
   const minutes = Math.floor((now - at) / 60_000)
@@ -437,11 +437,11 @@ function stasisProgress(answers) {
     }
   }
   const done = [...builds.values()].filter(Boolean).length, total = builds.size
-  const said = `Stasis is working out what their stasis.config.json entries reach: ${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} builds made.`
+  const said = `Stasis is working out what their stasis.config.json entries reach: ${grouped(done)} of ${grouped(total)} builds made.`
   return html`<p class="team-deps-quiet team-deps-building" role="status" data-tooltip=${said}><img class="team-deps-stasis" src="./stasis.svg" alt="Stasis">
     <span class="team-deps-progress" role="progressbar" aria-label="Stasis builds made" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${done}><span
       style=${styleMap({ width: `${total ? done / total * 100 : 0}%` })}></span></span>
-    <span class="team-deps-progress-n">${done.toLocaleString('en-US')}/${total.toLocaleString('en-US')}</span></p>`
+    <span class="team-deps-progress-n">${grouped(done)}/${grouped(total)}</span></p>`
 }
 
 // Where a pull request's versions' patches are read: its repository at the commit its lockfiles were read at.
@@ -450,7 +450,6 @@ const readAt = pull => ({ repoId: pull.repo.repoId, head: pull.entry.head ?? nul
 // A list's toggle: its chevron turned while it is open.
 const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // GitHub's mark, before each pull request a tooltip names.
-const GITHUB_ICON = appMarkup(GITHUB_ICON_SVG)
 
 // The rows of its masonry grid a card spans, as tall as it is with the gap under it.
 export function masonrySpan(card) {
@@ -581,7 +580,7 @@ class TeamDependencies extends StateElement {
     const open = this._open.has(key), shown = items.length > upTo ? folded : items.length
     return html`<ul class="team-deps-versions${same ? ' is-same' : ''}">${(open ? items : items.slice(0, shown)).map(row)}</ul>
       ${items.length > shown ? html`<button type="button" class="team-deps-more is-list" aria-expanded=${String(open)} @click=${() => this.toggle(key)}>${CHEVRON}${open
-        ? 'Show fewer' : `and ${(items.length - shown).toLocaleString('en-US')} more`}</button>` : nothing}`
+        ? 'Show fewer' : `and ${grouped(items.length - shown)} more`}</button>` : nothing}`
   }
 
   // A list told by `label` alone till opened, under `key`, and how many past those it lists.
@@ -590,7 +589,7 @@ class TeamDependencies extends StateElement {
     return html`<div class="team-deps-disclosed">
       <button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${() => this.toggle(key)}>${CHEVRON}${label}</button>
       ${open ? html`${this.rows(key, items, row, SHOWN_LISTED)}${unlisted > 0
-        ? html`<p class="team-deps-quiet">and ${unlisted.toLocaleString('en-US')} more, not listed</p>` : nothing}` : nothing}
+        ? html`<p class="team-deps-quiet">and ${grouped(unlisted)} more, not listed</p>` : nothing}` : nothing}
     </div>`
   }
 
@@ -705,7 +704,7 @@ class TeamDependencies extends StateElement {
     // The bar above the lists stays whatever it says, lest what is under it move.
     return html`<div class="team-deps">
       ${dialogTabs({ tabs: tabs.map(([id, label]) => ({ id, label: html`${label}${counts[id] == null || busy && counts[id] === 0 ? nothing
-        : html`<span class="team-deps-tab-n">${counts[id].toLocaleString('en-US')}</span>`}` })), current: tab, prefix: 'team-deps', select: kind => this.pick(kind) })}
+        : html`<span class="team-deps-tab-n">${grouped(counts[id])}</span>`}` })), current: tab, prefix: 'team-deps', select: kind => this.pick(kind) })}
       <div class="team-deps-panel" role="tabpanel" id=${`team-deps-panel-${tab}`} aria-labelledby=${`team-deps-tab-${tab}`}>
       ${tab === 'reviews' ? withCompare(() => html`<dependency-review-list .session=${state.managedSession} .team=${this.team}></dependency-review-list>`) : html`
       <div class="team-deps-bar">
@@ -722,9 +721,8 @@ class TeamDependencies extends StateElement {
           @click=${() => { state.teamDependenciesAllBranches = !every }}></mode-switch>` : nothing}${draftCount > 0 || drafts
           ? html`<mode-switch class="team-deps-drafts" label="Drafts" .checked=${drafts} data-tooltip=${plural(draftCount, 'draft pull request')}
           @click=${() => { state.teamDependenciesDrafts = !drafts }}></mode-switch>` : nothing}</span>` : nothing}
-        ${tab === 'pulls' && reviewed.length > 0 && sorted.length > 1 ? html`<span class="bundles-overview-sort" role="group" aria-label="Pull request order">${Object.entries(SORTS)
-          .map(([value, [label]]) => html`<button type="button" aria-pressed=${String(value === sort)} @click=${() => { state.teamDependenciesSort = value }}>${label}</button>`)}</span>`
-          : nothing}
+        ${tab === 'pulls' && reviewed.length > 0 && sorted.length > 1 ? orderButtons('Pull request order', Object.entries(SORTS).map(([value, [label]]) => [value, label]), sort,
+          value => { state.teamDependenciesSort = value }) : nothing}
       </div>
       ${!busy && reads.length > 0 && reviewed.length === 0 && failures.length === 0
         ? html`<p class="workspace-content-empty">None of this team’s repositories reviews its dependencies for you.</p>` : nothing}
@@ -764,7 +762,7 @@ class TeamDependencies extends StateElement {
           @click=${() => this.toggle(`${key}:covered`)}>${CHEVRON}</button>` : nothing}<a class="team-deps-pull-head" href=${href} target="_blank" rel="noopener noreferrer" @click=${event => this.open(event, pull)}>
           <span class="team-deps-pull-name">${named(pull)}</span>${pull.into ? html`<span class="team-deps-pull-base" data-tooltip=${`Into ${pull.into}`}>→ ${pull.into}</span>` : nothing}${pull.item.draft === true
             ? html`<span class="team-deps-pull-draft">Draft</span>` : nothing}<span class="team-deps-pull-title">${pull.item.title || '(no title)'}</span>
-          ${covered ? html`${pull.others > 0 ? html`<span class="team-deps-count is-wanted">${pull.others.toLocaleString('en-US')} ${pull.others === 1 ? 'other' : 'others'} unreviewed</span>` : nothing}
+          ${covered ? html`${pull.others > 0 ? html`<span class="team-deps-count is-wanted">${grouped(pull.others)} ${pull.others === 1 ? 'other' : 'others'} unreviewed</span>` : nothing}
             <span class="team-deps-under">${few([...new Set(same.map(pkg => standing(pkg, pull).under))])}</span>`
             : pull.failed ? html`<span class="team-deps-count is-failed">review fails</span>`
             : pull.size === 0 ? html`<span class="team-deps-count is-wanted">${plural(pull.others, 'other version')} unreviewed</span>`
@@ -775,8 +773,8 @@ class TeamDependencies extends StateElement {
         ${opened ? html`${this.rows(`${key}:own`, listed, row(pull))}
         ${pull.untold > 0 ? html`<p class="team-deps-quiet">and ${plural(pull.untold, 'more version')} past those listed</p>` : nothing}
         ${this.rows(`${key}:same`, same, row(pull), covered ? SHOWN_VERSIONS : SHOWN_SAME, true)}
-        ${pull.others > 0 ? this.disclosed(`${key}:others`, pull.size > 0 || pull.failed ? `${pull.others.toLocaleString('en-US')} on the base branch`
-          : `Its own versions pass; ${pull.others.toLocaleString('en-US')} on the base branch`,
+        ${pull.others > 0 ? this.disclosed(`${key}:others`, pull.size > 0 || pull.failed ? `${grouped(pull.others)} on the base branch`
+          : `Its own versions pass; ${grouped(pull.others)} on the base branch`,
         prioritized(others.versions), pkg => versionRow(pkg, pull.entry.review, { elsewhere: elsewhere(pkg, pull), involved: among(pkg), here: named(pull), ...readAt(pull) }),
         pull.others - others.versions.length) : nothing}` : nothing}
       </li>`
@@ -784,7 +782,7 @@ class TeamDependencies extends StateElement {
     const apart = cards.filter(one => one.covered), hidden = this._open.has('covered')
     return html`<ol class="team-deps-pulls" aria-label="Pull requests wanting reviews">${cards.filter(one => !one.covered).map(card)}</ol>
       ${apart.length > 0 ? html`<section class="team-deps-covered" aria-label="Pull requests adding only versions listed above">
-        <button type="button" class="team-deps-more" aria-expanded=${String(!hidden)} @click=${() => this.toggle('covered')}>${CHEVRON}${apart.length.toLocaleString('en-US')} more
+        <button type="button" class="team-deps-more" aria-expanded=${String(!hidden)} @click=${() => this.toggle('covered')}>${CHEVRON}${grouped(apart.length)} more
           ${apart.length === 1 ? 'adds' : 'add'} only versions listed above</button>
         ${hidden ? nothing : html`<ol class="team-deps-pulls is-covered">${apart.map(card)}</ol>`}
       </section>` : nothing}`
@@ -815,12 +813,12 @@ class TeamDependencies extends StateElement {
     const listed = [...prioritized(versions), ...failed?.versions ?? []]
     return html`<section class="team-deps-section" aria-label=${`${shorten(repo.name)}’s default branch`}><h2>${shorten(repo.name)}</h2>
       <p class="team-deps-quiet">${plural(count, 'version')} unreviewed${failed?.count
-      ? `, ${failed.count.toLocaleString('en-US')} can’t be reviewed` : ''}${unread.length > 0 ? `, ${plural(unread.length, 'lockfile')} unread` : ''}</p>
+      ? `, ${grouped(failed.count)} can’t be reviewed` : ''}${unread.length > 0 ? `, ${plural(unread.length, 'lockfile')} unread` : ''}</p>
       ${unread.length > 0 ? html`<p class="team-deps-quiet" role="alert">Unread, so what ${unread.length === 1 ? 'it locks isn’t' : 'they lock aren’t'} checked:
         ${unread.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)}</p>` : nothing}
       ${this.rows(`branch:${repo.repoId}`, listed, pkg => versionRow(pkg, read.branch.review, { elsewhere: elsewhere(pkg), involved: among(pkg),
         repoId: repo.repoId, head: read.branch.head ?? null }), SHOWN_LISTED)}
-      ${count > versions.length ? html`<p class="team-deps-quiet">and ${(count - versions.length).toLocaleString('en-US')} more, not listed</p>` : nothing}
+      ${count > versions.length ? html`<p class="team-deps-quiet">and ${grouped(count - versions.length)} more, not listed</p>` : nothing}
     </section>`
   }
 }

@@ -6,6 +6,7 @@ import { state } from '#client/index.js'
 import { fetchBundleValidation, runBundleValidation } from './client-managed.js'
 import { icon } from './repository-tiles.js'
 import { KEEP_MS, aborted, heldAnswers } from './server-asks.js'
+import { grouped, plural } from './count.js'
 
 const validations = heldAnswers(state)
 
@@ -37,7 +38,6 @@ async function validate(bundle) {
   validations.settle(key, running, next)
 }
 
-const plural = (value, noun) => `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
 const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // Why own code wasn't checked: Stasis's reasons, and the app's own where its reader may read only part of its repository.
 const OWN_UNCHECKED = { ...OWN_REASONS, 'no-access': 'you may read only part of its repository' }
@@ -49,7 +49,7 @@ const PACKAGES_SAID = [['lockFailures', 'failing its lockfile', 'failing their l
 
 const when = time => time === null ? '' : new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 function said({ counts, own }) {
-  const told = SAID.filter(([kind]) => counts[kind]).map(([kind, word]) => `${counts[kind].toLocaleString('en-US')} ${word}`)
+  const told = SAID.filter(([kind]) => counts[kind]).map(([kind, word]) => `${grouped(counts[kind])} ${word}`)
   const packages = PACKAGES_SAID.filter(([kind]) => counts[kind]).map(([kind, one, more]) => `${plural(counts[kind], 'package')} ${counts[kind] === 1 ? one : more}`)
   return `${told.length > 0 ? `${told.join(', ')}, of ` : ''}${plural(counts.files, 'file')}${packages.map(text => `; ${text}`).join('')}${own.checked ? '' : '; own code not checked'}`
 }
@@ -68,7 +68,7 @@ function details(validation) {
     <p class="team-deps-quiet">${own.checked ? html`Own code held to <code>${own.repository}</code> at <code>${own.commit.slice(0, 7)}</code>${ref}${own.directory
       ? html` under <code>${own.directory}</code>` : nothing}${counts.eol ? `, ${plural(counts.eol, 'file')} with a checkout’s CRLF line endings` : ''}${own.cut
       ? '; its tree was too large to list whole' : ''}.` : nothing}
-    ${counts.packages ? ` ${plural(counts.validPackages, 'package')} of ${counts.packages.toLocaleString('en-US')} as published.` : ''}
+    ${counts.packages ? ` ${plural(counts.validPackages, 'package')} of ${grouped(counts.packages)} as published.` : ''}
     ${lockfiles?.length ? html` Dependencies held to ${lockfiles.map((path, at) => html`${at ? ', ' : ''}<code>${path}</code>`)}.` : nothing}</p>
     ${problems.length > 0 ? html`<ul class="bundle-validation-list">${problems.map(problem => html`<li class="bundle-validation-row">
       <span class="team-deps-review is-${TONE[problem.kind]}">${problem.kind}</span>

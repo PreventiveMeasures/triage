@@ -26,6 +26,7 @@ import { byFlags } from './file-flags.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { compareModeOf } from '../../common/managed/routes.js'
 import { emit } from './emit.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 // Each import-resolutions table's rendered rows, so a pathological compare
 // stamps out no tens of thousands of nodes; the counts stay exact.
@@ -325,10 +326,8 @@ class BundleCompare extends LitElement {
 
   // Name | Size (| Flags) order for one group, kept per kind in `field`; `sort` the one it is in.
   _sortActions(field, kind, label, flagged = false, sort = this[field][kind]) {
-    return html`<span class="bundles-overview-sort" role="group" aria-label=${`${kind} ${label} order`}>
-      ${[['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []].map(([value, text]) => html`<button type="button" aria-pressed=${String(sort === value)}
-        @click=${() => { this[field] = { ...this[field], [kind]: value } }}>${text}</button>`)}
-    </span>`
+    return orderButtons(`${kind} ${label} order`, [['name', 'Name'], ['size', 'Size'], ...flagged ? [['flags', 'Flags']] : []], sort,
+      value => { this[field] = { ...this[field], [kind]: value } })
   }
 
   // Size order is the largest first, name order breaking ties; Flags order is offered

@@ -5,6 +5,7 @@ import { LitElement, html, nothing } from 'lit'
 import { fetchNpmDeltas } from './client-managed.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
+import { grouped } from './count.js'
 
 const READ_AT_ONCE = 2
 const ASKED_TOGETHER = 50
@@ -126,7 +127,7 @@ export { reviewBase } from '../../common/managed/npm-packages.js'
 
 const fewerToReview = ({ best, additions, deletions }) => !!best && (best.additions !== additions || best.deletions !== deletions)
 const counted = ({ additions, deletions }) =>
-  html`<span class="is-added">+${additions.toLocaleString('en-US')}</span> <span class="is-deleted">−${deletions.toLocaleString('en-US')}</span>`
+  html`<span class="is-added">+${grouped(additions)}</span> <span class="is-deleted">−${grouped(deletions)}</span>`
 
 // What a delta is of, its defaults filled in; `againstOf` is null for the whole package.
 const deltaOf = ({ name, version, base, baseName, patch }) => ({ name, version, base: base ?? '(empty)', baseName: baseName ?? name, patch: patch ?? null })

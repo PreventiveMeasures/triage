@@ -278,7 +278,7 @@ test('the pull requests wanting reviews, fewest first, each version with its rev
 test('the pull requests in the order picked, the newest opened first where none is, or the latest updated; versions in theirs whatever is picked', async () => {
   const view = shown([repo(7, 'org/a'), repo(8, 'org/b')])
   const order = text => cardsOf(text).map(nameOf)
-  const picked = text => [...text.matchAll(/aria-pressed=true @click=[^]*?\}>([^<]+)<\/button>/gu)].map(m => m[1])
+  const picked = text => [...text.matchAll(/aria-pressed=true @click=[^]*?>([^<>]+)<\/button>/gu)].map(m => m[1])
   try {
     let text = await read(view)
     assert.deepEqual(order(text), ['b#2', 'b#6', 'a#1', 'a#9'], 'those adding fewest first, as picked')

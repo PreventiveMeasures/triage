@@ -8,6 +8,7 @@ import { ToolbarControl } from './toolbar-control.js'
 import { state } from '#client/index.js'
 import { NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, runFilterCounts, runFilterValue } from './filters.js'
 import { SOURCE_LABELS } from '@preventive/report'
+import { MENU_CHEVRON } from './lit-icons.js'
 
 const analyzerLabel = (a) => a == null ? '(none)' : SOURCE_LABELS[a] ?? a
 
@@ -66,9 +67,7 @@ class AnalyzerSelect extends ToolbarControl {
       aria-label=${`Filter by ${showValidation ? 'analyzer / model / validation model' : 'analyzer / model'}: ${summary}`}
     >
       <span class="analyzer-btn-label">${summary}</span>
-      <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-        <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      ${MENU_CHEVRON}
     </button>
     <div popover="auto" id="analyzer-select-menu" class="analyzer-menu" @beforetoggle=${this._onToggle}>
       ${shown.map((d, i) => (i === 0 ? this._column(d, counts) : html`<div class="analyzer-menu-sep"></div>${this._column(d, counts)}`))}

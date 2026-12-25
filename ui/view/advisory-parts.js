@@ -1,14 +1,13 @@
 // An advisory's row, as bundle and npm package advisories list them.
 import { html, nothing } from 'lit'
-import { appMarkup } from './markup.js'
-import { GITHUB_ICON_SVG } from './icons.js'
 import { sourceNpmIcon } from './source-file-icon.js'
 // OSV symbol from https://github.com/google/osv.dev/blob/master/docs/images/osv_logo_light-full.svg
 import osvIcon from './osv-icon.svg'
+import { GITHUB_ICON } from './lit-icons.js'
 
 const ADVISORY_SOURCES = new Map([
   ['registry', { label: 'Source: npm registry', icon: sourceNpmIcon }],
-  ['repository', { label: 'Source: GitHub repository', icon: appMarkup(GITHUB_ICON_SVG) }],
+  ['repository', { label: 'Source: GitHub repository', icon: GITHUB_ICON }],
   ['osv', { label: 'Source: OSV', icon: osvIcon }],
 ])
 

@@ -339,7 +339,7 @@ test('packages list Removed | Added | Changed, each package once with its versio
   )
   const markup = renderText(view._renderPackages(rows, 'Before', 'After'))
   assert.deepEqual([...markup.matchAll(/class=bundle-compare-group bundle-compare-(\w+)/gu)].map(m => m[1]), ['removed', 'added', 'changed'])
-  assert.equal([...markup.matchAll(/aria-label=(?:removed|added|changed) package order/gu)].length, 3, 'each group orders by Name | Size')
+  assert.equal([...markup.matchAll(/aria-label="(?:removed|added|changed) package order"/gu)].length, 3, 'each group orders by Name | Size')
   const changed = markup.slice(markup.indexOf('bundle-compare-group bundle-compare-changed'))
   const row = name => changed.match(new RegExp(`data-tooltip=${name}>${name}</span>[^]*?</li>`, 'u'))[0]
   assert.match(row('lodash'), /4\.17\.20<\/span>[^]*4\.17\.21[^]*↑[^]*data-tooltip=50 B → 60 B>\+10 B</u)

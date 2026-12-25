@@ -19,10 +19,10 @@ import { publishDependencyReviews } from './client-managed.js'
 import { later, retryWait } from './server-asks.js'
 import './dependency-review-copy.js'
 import './mode-switch.js'
+import { plural } from './count.js'
 
 // Versions read at once, each with the one it is against, as the server loads few at once (npm-loads.ts).
 const LOADS_AT_ONCE = 2
-const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 // Versions by name, those only a lockfile asks for (`unreached`, marked !) last, as the Dependencies tab lists them.
 const unitOrder = (a, b) => Number(a.unreached === true) - Number(b.unreached === true) || a.name.localeCompare(b.name)
 

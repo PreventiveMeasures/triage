@@ -10,7 +10,7 @@ import { fetchNpmPackage, fetchNpmTags, fetchNpmVersions, prefetchNpmPackage } f
 import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
 import { cleanupGraph2 } from './graph/state.js'
-import { COMMIT_ICON_SVG, GITHUB_ICON_SVG, NPM_ICON_SVG, TAG_ICON_SVG } from './icons.js'
+import { COMMIT_ICON_SVG, NPM_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { setPrettySource } from './pretty-source.js'
@@ -33,6 +33,7 @@ import { sessionKept as keptForSession } from './activity-reads.js'
 
 import './bundle-selector.js'
 import { currentViewSignal } from './view-navigation.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 const NPM_PACKAGE_URL = /^https?:\/\/(?:www\.)?npmjs\.(?:com|org)\/package\/((?:@[^/]+\/)?[^/?#]+)(?:\/v\/([^/?#]+))?\/?(?:[?#].*)?$/u
 
@@ -519,7 +520,7 @@ export function npmOverviewMeta(entry, { prefix = '', githubFigures = nothing, p
     ${published ? html`<dt>Published</dt><dd>${npmRecentRelease(list, published)
       ? html`<span class="npm-recent">${npmPublished(published)}</span>` : npmPublished(published)}</dd>` : nothing}
     ${origin ? html`<dt>GitHub</dt><dd class="bundle-origin-row">
-      <a class="bundle-origin-link" href=${origin.href} target="_blank" rel="noopener noreferrer">${appMarkup(GITHUB_ICON_SVG)}<span>${origin.text}</span></a>
+      <a class="bundle-origin-link" href=${origin.href} target="_blank" rel="noopener noreferrer">${GITHUB_ICON}<span>${origin.text}</span></a>
       ${githubFigures}
     </dd>
     <dt>Commit</dt><dd class="bundle-origin-row">${origin.commit

@@ -9,7 +9,8 @@ import { LitElement, html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { fetchRepositoryCode, fetchRepositoryPull } from './client-managed.js'
-import { number, plainClick, readingBody } from './activity-reads.js'
+import { plainClick, readingBody } from './activity-reads.js'
+import { grouped, plural } from './count.js'
 import { renderComparisonHeader, renderComparisonSummary } from './bundle-compare-picker.js'
 import { unifiedDiff } from './bundle-compare-unified.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
@@ -24,7 +25,6 @@ import { reviewLayout } from './review-layout.js'
 
 const COMMIT = /^[a-f\d]{40}$/iu
 const short = commit => commit.slice(0, 7)
-const plural = (count, noun) => `${number(count)} ${noun}${count === 1 ? '' : 's'}`
 
 export class RepositoryPull extends LitElement {
   static properties = {
@@ -151,7 +151,7 @@ export class RepositoryPull extends LitElement {
       <span class="repository-pull-what"><span class="repository-pull-author">${pull.author ? githubUser(pull.author) : 'Someone'}</span>
         ${pull.state === 'merged' ? 'merged' : 'wants to merge'} ${plural(pull.commits, 'commit')} into ${pull.base ? html`<code>${pull.base}</code>` : 'its base'}
         from ${pull.head ? html`<code>${pull.head}</code>` : 'a deleted branch'}</span>
-      <span class="repository-pull-lines"><span class="is-added">+${number(pull.additions)}</span> <span class="is-deleted">−${number(pull.deletions)}</span></span>
+      <span class="repository-pull-lines"><span class="is-added">+${grouped(pull.additions)}</span> <span class="is-deleted">−${grouped(pull.deletions)}</span></span>
     </div>`
     const commits = html`<a class="repository-pull-link repository-pull-range" href=${`https://github.com/${pull.repo}/compare/${pull.baseCommit}...${pull.headCommit}`}
       target="_blank" rel="noopener noreferrer" data-tooltip=${`${pull.baseCommit} → ${pull.headCommit}`}>${short(pull.baseCommit)}…${short(pull.headCommit)}</a>`

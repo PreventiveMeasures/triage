@@ -132,7 +132,7 @@
   transition: background .12s;
 
   &:first-child { margin-top: 0; }
-  & svg { flex-shrink: 0; }
+  & svg { flex-shrink: 0; width: 20px; height: 20px; }
   &:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 }

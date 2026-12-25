@@ -11,11 +11,12 @@ import { bundleKind } from './ingest.js'
 import { bundlePackageVersions } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { isDirectoryEcosystem, malformedDirectoryPackage } from '../../common/managed/directory-packages.ts'
-import { GITHUB_ICON_SVG, SCAN_ICON_SVG } from './icons.js'
+import { SCAN_ICON_SVG } from './icons.js'
 import { styleMap } from './style-map.js'
 import { advisoryRow } from './advisory-parts.js'
 import './bundle-scope-selector.js'
 import { openAdvisoryDetailsDialog, openWhyDialog } from './lazy-dialogs.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 const localCache = new Map()
 let managedCache = new Map(), managedScope = []
@@ -300,7 +301,7 @@ function renderRepositoryProgress(entry) {
   const said = `Advisories of ${formatCount.format(total)} ${total === 1 ? 'repository' : 'repositories'} on GitHub: ${
     [`${formatCount.format(fresh)} fresh`, ...named(cached, 'cached, as last known'), ...named(unknown, 'unknown, never had yet')].join('; ')}.`
   const width = count => ({ width: `${count / total * 100}%` })
-  return html`<span class="bundle-advisories-github" role="status" data-tooltip=${said}>${appMarkup(GITHUB_ICON_SVG)}<span class="bundle-advisories-progress"
+  return html`<span class="bundle-advisories-github" role="status" data-tooltip=${said}>${GITHUB_ICON}<span class="bundle-advisories-progress"
     role="progressbar" aria-label="Repositories’ advisories fresh from GitHub" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${fresh}><span
     class="is-fresh" style=${styleMap(width(fresh))}></span><span class="is-cached" style=${styleMap(width(cached.length))}></span></span><span
     class="bundle-advisories-progress-n">${formatCount.format(fresh)}/${formatCount.format(total)}</span></span>`

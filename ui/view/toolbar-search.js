@@ -8,11 +8,7 @@ import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { kindConfig } from './kind-config.js'
 import { emit } from './emit.js'
-
-const SEARCH_ICON = html`<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-  <circle cx="11" cy="11" r="7"/>
-  <path d="m20 20-3.5-3.5"/>
-</svg>`
+import { SEARCH_ICON } from './lit-icons.js'
 
 // The logic-NOT sign (¬), which reads as "negate the query" where a
 // circle-slash would read as "clear the field".

@@ -3,6 +3,7 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLevel, npmTierLow } from '../../risk/npm/downloads.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 const HEIGHT = 72
 // The plot runs to the card's right edge, as the switch over it does.
@@ -163,10 +164,7 @@ class NpmDownloadsChart extends LitElement {
 
   _controls(at) {
     return html`<div class="npm-downloads-controls">
-      <span class="bundles-overview-sort" role="group" aria-label="Downloads by">
-        ${Object.entries(PERIODS).map(([unit, { label }]) => html`<button type="button" aria-pressed=${String(this._unit === unit)}
-          @click=${() => { this._unit = unit; this._at = null }}>${label}</button>`)}
-      </span>
+      ${orderButtons('Downloads by', Object.entries(PERIODS).map(([unit, { label }]) => [unit, label]), this._unit, unit => { this._unit = unit; this._at = null })}
       <span class="npm-downloads-readout" aria-live="polite">${at ? html`<strong>${whole.format(at.total)}</strong>
         <span>${PERIODS[this._unit].name(at)}</span>` : nothing}</span>
     </div>`

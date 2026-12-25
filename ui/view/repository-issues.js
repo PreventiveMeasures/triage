@@ -13,7 +13,8 @@ import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtab
 import { githubUser, githubUserName } from './github-users.js'
 import { reviewLine } from './pull-reviews.js'
 import { groupAt, groupOf, knowItems, knownItem, knownItems, readAtOf } from './repository-items.js'
-import { filtered, modeButtons, moreButton, number, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
+import { filtered, modeButtons, moreButton, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
+import { grouped } from './count.js'
 
 export { issueState }
 
@@ -120,7 +121,7 @@ const UNSUPPORTED = { git: 'from git', tarball: 'a tarball not npm’s registry�
 function failedTold({ versions, count, unread, unchecked, cut }) {
   const rest = count - Math.min(versions.length, TOLD_PACKAGES)
   return [count > 0 ? `${versions.slice(0, TOLD_PACKAGES).map(pkg => `${pkg.name}${pkg.version ? `@${pkg.version}` : ''} (${UNSUPPORTED[pkg.unsupported]})`).join(', ')}${rest > 0
-    ? ` and ${number(rest)} more` : ''} can’t be reviewed` : null,
+    ? ` and ${grouped(rest)} more` : ''} can’t be reviewed` : null,
   unread.length > 0 || unchecked > 0 || cut ? 'not every lockfile it changes was read' : null].filter(Boolean).join('; ')
 }
 
@@ -142,16 +143,16 @@ function dependencyLine(entry) {
   }
   const named = pkg => `${pkg.name}@${pkg.version ?? '?'}${pkg.patch ? ', patched' : ''}${pkg.was ? ` (was ${pkg.was.join(', ')}${reviewed(pkg)})` : ` (new${reviewed(pkg)})`}`
   const rest = versions.length - TOLD_PACKAGES
-  const told = [versions.length > 0 ? `New in its lockfiles: ${versions.slice(0, TOLD_PACKAGES).map(named).join(', ')}${rest > 0 ? ` and ${number(rest)}${plus} more` : more ? ' and more' : ''}` : null,
-    others > 0 ? `${number(others)} on the base branch unreviewed` : null,
+  const told = [versions.length > 0 ? `New in its lockfiles: ${versions.slice(0, TOLD_PACKAGES).map(named).join(', ')}${rest > 0 ? ` and ${grouped(rest)}${plus} more` : more ? ' and more' : ''}` : null,
+    others > 0 ? `${grouped(others)} on the base branch unreviewed` : null,
     failed ? `Its review fails: ${failedTold(failed)}` : null,
     entry.pending ? 'Stasis is still working out what its stasis.config.json’s entries reach' : null].filter(Boolean).join('. ')
-  const counted = [fresh ? `${number(fresh)} new` : null, updated ? `${number(updated)} updated` : null].filter(Boolean).join(', ')
-  const wanted = toReview && others ? `${number(toReview)} + ${number(others)} to review`
-    : toReview ? `${number(toReview)} to review` : others ? `${number(others)} unreviewed` : ''
+  const counted = [fresh ? `${grouped(fresh)} new` : null, updated ? `${grouped(updated)} updated` : null].filter(Boolean).join(', ')
+  const wanted = toReview && others ? `${grouped(toReview)} + ${grouped(others)} to review`
+    : toReview ? `${grouped(toReview)} to review` : others ? `${grouped(others)} unreviewed` : ''
   return html`<span class="issue-deps" data-tooltip=${told}>${PACKAGE_ICON}<span class="issue-deps-names">${[...new Set(versions.map(pkg => pkg.name))].join(', ')}</span>
     ${counted ? html`<span class="issue-deps-count">${counted}${plus}</span>` : nothing}
-    ${failed ? html`<span class="issue-deps-review is-failed">${failed.count > 0 ? `${number(failed.count)} can’t be reviewed` : 'lockfiles unread'}</span>`
+    ${failed ? html`<span class="issue-deps-review is-failed">${failed.count > 0 ? `${grouped(failed.count)} can’t be reviewed` : 'lockfiles unread'}</span>`
       : entry.pending ? html`<span class="issue-deps-review is-pending" role="status">${wanted ? `${wanted}, ` : ''}Stasis building…</span>`
       : entry.review ? wanted ? html`<span class="issue-deps-review is-wanted">${wanted}</span>`
       : html`<span class="issue-deps-review is-passed" role="img" aria-label="Every version reviewed">${CHECKS.success[1]}</span>` : nothing}</span>`
@@ -210,7 +211,7 @@ class RepositoryIssues extends Shown {
     const other = sessionLists().get(`${this.repository.repoId}\0${this.kind}\0${otherState}`)
     const now = ready ? listedNow(this.repository.repoId, this.kind, listState, entry) : null
     const counts = now ? now.counts : other?.status === 'ready' ? listedNow(this.repository.repoId, this.kind, otherState, other).counts : null
-    const counted = which => counts ? html`<span class="n">${number(counts[which])}</span>` : nothing
+    const counted = which => counts ? html`<span class="n">${grouped(counts[which])}</span>` : nothing
     const shown = now ? filterIssues(now.items, this._filter) : []
     return html`<div class="history-bar issues-bar">
         ${activityPicker(this.kind)}${modeButtons(this.kind === 'pulls' ? 'Pull requests' : 'Issues', [['open', html`Open${counted('open')}`], ['closed', html`Closed${counted('closed')}`]], listState,
@@ -249,7 +250,7 @@ class RepositoryIssues extends Shown {
     const time = item.updatedAt == null ? null : new Date(item.updatedAt)
     const checks = pulls && item.checks ? CHECKS[item.checks] : null
     const review = pulls && item.state === 'open' && item.review ? REVIEWS[item.review] : null
-    const comments = item.comments > 0 ? `${number(item.comments)} comment${item.comments === 1 ? '' : 's'}` : null
+    const comments = item.comments > 0 ? `${grouped(item.comments)} comment${item.comments === 1 ? '' : 's'}` : null
     const marked = (kind, [name, glyph]) => html`<span class=${`issue-${kind} is-${item[kind]}`} role="img" aria-label=${name} data-tooltip=${name}>${glyph}</span>`
     return html`<span class="issue-rail">
         <span class="issue-state" role="img" aria-label=${stateName}>${STATE_ICONS[this.kind][stateClass]}</span>
@@ -265,7 +266,7 @@ class RepositoryIssues extends Shown {
         </span>
         ${item.labels.length > 0 || item.moreLabels > 0 ? html`<span class="issue-labels">${labelChips(item)}</span>` : nothing}
         ${pulls && item.head ? html`<span class="issue-branch"><code>${item.head}</code>${item.base ? html`<span aria-hidden="true">→</span><code>${item.base}</code>` : nothing}
-          <span class="issue-diff"><span class="is-added">+${number(item.additions)}</span> <span class="is-deleted">−${number(item.deletions)}</span></span></span>` : nothing}
+          <span class="issue-diff"><span class="is-added">+${grouped(item.additions)}</span> <span class="is-deleted">−${grouped(item.deletions)}</span></span></span>` : nothing}
         ${pulls && item.state === 'open' ? reviewLine(item.reviews) : nothing}
         ${dependencies ? dependencyLine(dependencies) : nothing}
       </span>`

@@ -4,6 +4,7 @@
 import { html, nothing, svg } from 'lit'
 import { githubUser } from './github-users.js'
 import { COMMENT_ICON, REVIEWS, icon } from './repository-tiles.js'
+import { grouped } from './count.js'
 
 const CHECK = icon(svg`<path d="M3.5 8.4l2.9 2.9 6.1-6.6"/>`)
 const SPINNER = icon(svg`<circle class="fill" cx="8" cy="8" r="3"/>`)
@@ -29,7 +30,7 @@ const REQUESTED = ['requested', ASKED, 'Review requested']
 
 const short = commit => commit.slice(0, 7)
 const date = at => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-const plural = (count, noun, more = false) => `${count.toLocaleString('en-US')}${more ? '+' : ''} ${noun}${count === 1 && !more ? '' : 's'}`
+const plural = (count, noun, more = false) => `${grouped(count)}${more ? '+' : ''} ${noun}${count === 1 && !more ? '' : 's'}`
 
 // Codex's mark: its code review's state, unless asked again or failed since; null where none.
 function codexStanding(codex) {

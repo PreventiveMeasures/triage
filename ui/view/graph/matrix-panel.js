@@ -4,12 +4,12 @@ import { formatBytes } from '../format.js'
 import { pkgColor } from './utils.js'
 import { countsTowardsCycles } from './cycle-imports.js'
 import { graphTerms, packageVersions } from './data.js'
+import { grouped } from '../count.js'
 
-const number = (n) => n.toLocaleString('en-US')
 
 function rowButton(row, count, select) {
   return html`<button class="g2-dist-item matrix-row-link" @click=${() => select(row.id)}>
-    <span class="g2-dist-dot" style=${styleMap({ background: pkgColor(row.pkg) })}></span><span class="g2-dist-name" data-tooltip-truncated data-tooltip=${row.label}>${row.label}</span><span class="g2-dist-count">${number(count)}</span>
+    <span class="g2-dist-dot" style=${styleMap({ background: pkgColor(row.pkg) })}></span><span class="g2-dist-name" data-tooltip-truncated data-tooltip=${row.label}>${row.label}</span><span class="g2-dist-count">${grouped(count)}</span>
   </button>`
 }
 
@@ -27,14 +27,14 @@ export function renderMatrixPanel(model, graph, selection, { select, expand, exp
     const hubs = [...model.rows].toSorted((a, b) => b.importers - a.importers).slice(0, 15)
     // A lockfile counts dependencies between packages, not their copies.
     const links = packagesOnly ? [...model.byId.values()].reduce((sum, n) => sum + n.dependencies, 0) : model.importCount
-    return html`<div class="matrix-metrics">${packagesOnly ? null : html`<span><b>${number(graph.nodes.length)}</b>files</span>`}<span><b>${number(graph.packages.length)}</b>packages</span><span><b>${number(links)}</b>${terms.links}</span></div>
+    return html`<div class="matrix-metrics">${packagesOnly ? null : html`<span><b>${grouped(graph.nodes.length)}</b>files</span>`}<span><b>${grouped(graph.packages.length)}</b>packages</span><span><b>${grouped(links)}</b>${terms.links}</span></div>
       <p class="matrix-empty">Select a row to inspect a package.<br>Select a cell to see the ${terms.members} behind a dependency.</p>
       <h4>${terms.mostImported}</h4>${hubs.map((n) => rowButton(n, n.importers, select))}
       ${model.cycleCount ? html`<h4>Cyclic groups <b>${model.cycleCount}</b></h4>${model.rows.filter((n) => n.cyclic).slice(0, 12).map((n) => rowButton(n, n.outgoing, select))}` : null}`
   }
   const cell = target ? model.cells.get(row.id)?.get(target.id) : null
   const cycleLabel = cell?.cycleCount < cell?.count
-    ? `${number(cell.cycleCount)} of ${number(cell.count)} ${terms.cellLinks} participate in a cycle` : `${terms.link} participates in a cycle`
+    ? `${grouped(cell.cycleCount)} of ${grouped(cell.count)} ${terms.cellLinks} participate in a cycle` : `${terms.link} participates in a cycle`
   const importGroups = Map.groupBy(cell?.examples ?? [], ([, to]) => to)
   const cycleSize = row.cyclic ? [...model.byId.values()].filter((n) => n.component === row.component).length : 0
   const outgoing = [...(model.cells.get(row.id)?.values() ?? [])].filter((c) => c.to !== row.id).toSorted((a, b) => b.count - a.count)
@@ -49,7 +49,7 @@ export function renderMatrixPanel(model, graph, selection, { select, expand, exp
   return html`<div class="matrix-panel-head"><button class="matrix-selected-name" @click=${() => select(row.id)}>${row.label}</button><button type="button" class="detail-action" @click=${clear} aria-label="Clear matrix selection">×</button></div>
     ${target ? html`<div class="matrix-direction">${terms.linked} →</div><button class="matrix-selected-name" @click=${() => select(target.id)}>${target.label}</button>` : null}
     ${(target ? cell?.cyclic : row.cyclic) ? html`<span class="matrix-cycle-label">${target ? cycleLabel : `Cyclic group · ${cycleSize} members`}</span>` : null}
-    <div class="matrix-metrics"><span><b>${target ? number(cell?.count ?? 0) : number(matrixMembers(graph, row))}</b>${target ? terms.cellLinks : terms.members}</span>${packagesOnly ? null : html`<span><b>${formatBytes(row.size)}</b>source size</span>`}</div>
+    <div class="matrix-metrics"><span><b>${target ? grouped(cell?.count ?? 0) : grouped(matrixMembers(graph, row))}</b>${target ? terms.cellLinks : terms.members}</span>${packagesOnly ? null : html`<span><b>${formatBytes(row.size)}</b>source size</span>`}</div>
     <div class="matrix-actions">
       ${actions}
       <button aria-pressed=${String(neighborhood === row.id)} @click=${() => focus(row.id)}>Neighborhood</button>
@@ -62,8 +62,8 @@ export function renderMatrixPanel(model, graph, selection, { select, expand, exp
         ${countsTowardsCycles(originalPath(from), originalPath(to), graph.ownSourceFiles?.has(to), graph.ownSourceFiles?.has(from)) ? null : html`<span class="matrix-import-excluded">Excluded from cycles</span>`}
       </li>`)}</ul>
     </div>`) : html`<p class="matrix-empty">No direct ${terms.links} in this direction.</p>`}
-    ${cell && cell.count > cell.examples.length ? html`<p class="matrix-empty">Showing ${cell.examples.length} of ${number(cell.count)} ${terms.links}.</p>` : null}
-    ${target.id !== row.id && model.cells.get(target.id)?.has(row.id) ? html`<h4>Reverse direction</h4><button class="g2-dist-item matrix-reverse-link" @click=${() => select(target.id, row.id)}>← ${number(model.cells.get(target.id).get(row.id).count)} ${terms.cellLinks}</button>` : null}`
+    ${cell && cell.count > cell.examples.length ? html`<p class="matrix-empty">Showing ${cell.examples.length} of ${grouped(cell.count)} ${terms.links}.</p>` : null}
+    ${target.id !== row.id && model.cells.get(target.id)?.has(row.id) ? html`<h4>Reverse direction</h4><button class="g2-dist-item matrix-reverse-link" @click=${() => select(target.id, row.id)}>← ${grouped(model.cells.get(target.id).get(row.id).count)} ${terms.cellLinks}</button>` : null}`
       : html`<h4>${terms.outgoing} <b>${outgoing.length}</b></h4>${outgoing.slice(0, 60).map((c) => rowButton(model.byId.get(c.to), c.count, (id) => select(row.id, id)))}
         ${outgoing.length > 60 ? html`<p class="matrix-empty">Showing the 60 strongest of ${outgoing.length} dependencies.</p>` : null}
         <h4>${terms.incoming} <b>${incoming.length}</b></h4>${incoming.slice(0, 60).map((c) => rowButton(model.byId.get(c.from), c.count, (id) => select(id, row.id)))}

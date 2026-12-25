@@ -6,11 +6,7 @@ import { live } from 'lit/directives/live.js'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { emit } from './emit.js'
-
-const SEARCH_ICON = html`<svg class="bundle-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-  <circle cx="6.5" cy="6.5" r="4.5"/>
-  <path d="M9.7 9.7L13 13" stroke-linecap="round"/>
-</svg>`
+import { searchIcon } from './lit-icons.js'
 
 class BundleSearch extends StateElement {
   createRenderRoot() { return this }
@@ -20,7 +16,7 @@ class BundleSearch extends StateElement {
     const regex = state.bundleSearchRegex
     const caseSensitive = state.bundleSearchCase
     const placeholder = regex ? 'Search by regular expression…' : 'Search all source…'
-    return html`${SEARCH_ICON}
+    return html`${searchIcon('bundle-search-icon', 15)}
       <input
         type="text"
         class="bundle-search-input"

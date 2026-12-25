@@ -10,12 +10,7 @@ import { chunkLines, escapeHtml, tableLead } from '../export-view-chunks.js'
 import { trustedHTML } from '../trusted-types.js'
 import codeTokensCSS from '../../styles/code-tokens.css'
 import exportViewCSS from './dialog-export-view.css'
-
-// The clipboard glyph the finding card and Code slide copy with.
-const COPY_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-  <rect x="3" y="2.5" width="8" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-  <rect x="5.5" y="5" width="8" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-</svg>`
+import { copyIcon } from '../lit-icons.js'
 
 // Lines [start, end) as one HTML string: `rows` is Prism's markup per line, else
 // the lines are escaped. Each keeps its newline inside the cell: copied cells
@@ -90,7 +85,7 @@ class ExportViewDialog extends AppDialog {
           data-role="copy"
           data-tooltip=${copyHint}
           @click=${this._onCopy}
-        >${COPY_ICON}${copyLabel}</button>
+        >${copyIcon(12)}${copyLabel}</button>
       </header>
       <div class="evd-code" tabindex="0">
         <div class="evd-lines" style=${styleMap({ '--evd-lineno-width': `${String(count).length}ch` })}>

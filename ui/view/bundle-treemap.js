@@ -11,6 +11,7 @@ import { mixedColor, paletteColor, pkgColor } from './graph/utils.js'
 import { bundlePkgOf, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { treemapGroups } from './treemap-groups.js'
 import './bundle-scope-selector.js'
+import { orderButtons } from './bundle-overview-column.js'
 
 // After single-child collapse, six nested levels is plenty to drill; past
 // them (or once a box is too small) a node aggregates.
@@ -603,13 +604,7 @@ class BundleTreemap extends LitElement {
             .reasons=${scopeOptions(this._reasons)} .value=${this._reason} label="Filter files"
             @scope-change=${this._changeReason}
           ></bundle-scope-selector>` : nothing}
-          ${this._mixedKinds ? html`<span class="bundle-treemap-kind" role="group" aria-label="Show only">
-            ${[['code', 'Code'], ['resources', 'Resources']].map(([kind, label]) => html`<button
-              type="button"
-              aria-pressed=${String(this._kind === kind)}
-              @click=${() => this._toggleKind(kind)}
-            >${label}</button>`)}
-          </span>` : nothing}
+          ${this._mixedKinds ? orderButtons('Show only', [['code', 'Code'], ['resources', 'Resources']], this._kind, kind => this._toggleKind(kind), 'bundle-treemap-kind') : nothing}
           <mode-switch compact
             label="Sunburst" .checked=${sunburst}
             accessible-label="Toggle sunburst view"

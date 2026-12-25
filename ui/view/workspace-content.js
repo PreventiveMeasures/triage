@@ -5,7 +5,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { managedBundleEntry } from './managed-bundle-navigation.js'
 import { managedListedReports, managedReportBundle, managedTeamFindings, managedTeamRepositories, managedTeamTabShown } from './managed-sidebar.js'
 import { canReadRepositoryCode, canScanTeamRisk } from '../../common/managed/roles.ts'
-import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, GITHUB_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
+import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_SVG, REPORT_ICON_SVG, REPO_ICON_SVG, RISK_ICON_SVG,
   TAG_ICON_SVG } from './icons.js'
 import { FILE_ICONS, PRODUCER_LABELS, displayName, reportGroup } from './file-display.js'
 import { bundleCommitHash } from '../../common/bundle-commit.js'
@@ -15,6 +15,7 @@ import { withCompare } from './compare-load.js'
 import { listDate } from './format.js'
 import './repository-last-commit.js'
 import './repository-stasis.js'
+import { GITHUB_ICON } from './lit-icons.js'
 
 // Resolve from the current catalog, so counts and rows share exactly one scope.
 export function workspaceContent(state, workspaces, reportKind = () => null) {
@@ -164,7 +165,7 @@ function contentRowTemplate(kind, item) {
         <span class="workspace-content-name">${report ? displayName(item.name) : bundleNameTemplate(item.name)}${item.hidden
           ? html` <span class="workspace-content-visibility">Hidden</span>` : nothing}</span>
         ${repo || commit !== nothing ? html`<span class="workspace-content-meta">${repo
-          ? html`<span class="workspace-content-repo">${appMarkup(GITHUB_ICON_SVG)}<span>${repo}</span></span>` : nothing}${commit}</span>` : nothing}
+          ? html`<span class="workspace-content-repo">${GITHUB_ICON}<span>${repo}</span></span>` : nothing}${commit}</span>` : nothing}
       </span>
       ${item.available ? report ? html`<span class="workspace-content-findings">${counted(item.findings, 'finding')}</span>
           <span class="workspace-content-producer">${PRODUCER_LABELS[item.group] ?? nothing}</span>`

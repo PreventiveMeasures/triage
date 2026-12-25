@@ -11,6 +11,7 @@ import { graphTerms, packageVersions } from './data.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { pkgRelative } from './file-label.js'
 import { dependencyFilesOn, dependencyNetwork, packageNetwork } from './package-network.js'
+import { SEARCH_ICON } from '../lit-icons.js'
 
 // The bundle layouts, in their selector's order: id, label, icon.
 const BUNDLE_LAYOUTS = [
@@ -95,10 +96,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   // rendered and hidden by CSS while empty, so typing redraws the canvas
   // without re-rendering the topbar.
   const pathFilter = html`<div class="toolbar-search g2-path-filter-wrap">
-    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="7"/>
-      <path d="m20 20-3.5-3.5"/>
-    </svg>
+    ${SEARCH_ICON}
     <input
       type="text"
       class="g2-path-filter"

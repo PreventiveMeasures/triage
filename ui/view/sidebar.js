@@ -53,6 +53,7 @@ import { openBundle, selectBundle } from './bundle-load.js'
 import { installGlobalTooltipListener, installShadowTooltipListener } from './tooltip.js'
 import { bundleCommitTooltip } from './bundle-origin-links.js'
 import { revealFinding } from './finding-link-nav.js'
+import { searchIcon } from './lit-icons.js'
 
 // Set on mount: the `<app-sidebar>` host (where the collapse class lives), its
 // shadow root (where delegates listen, so `e.target` isn't retargeted) and `#file-list`.
@@ -1735,10 +1736,7 @@ class AppSidebar extends LitElement {
         </svg>
       </button>
       <div class="sidebar-search">
-        <svg class="sidebar-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <circle cx="6.5" cy="6.5" r="4.5"/>
-          <path d="M9.7 9.7L13 13" stroke-linecap="round"/>
-        </svg>
+        ${searchIcon('sidebar-search-icon')}
         <input id="sidebar-search-input" type="search" placeholder="Search reports…" aria-label="Search reports" autocomplete="off">
         <sidebar-view-button kind="packages"></sidebar-view-button>
         <sidebar-view-button kind="repositories"></sidebar-view-button>
